@@ -1930,7 +1930,7 @@ function bakedSeed() {
 // committing writes it to the repository, where it replaces the override.
 
 const SKILLS_MAP = process.env.DEV_SKILLS_MAP || 'dev-skills';
-const AI_SKILLS_REPO = process.env.DEV_AI_SKILLS_REPO || 'codyrancher/ai-skills';
+const AI_SKILLS_REPO = process.env.DEV_AI_SKILLS_REPO || 'codyrancher/ai-skills-priv';
 const AI_SKILLS_REF = process.env.DEV_AI_SKILLS_REF || 'main';
 const AI_SKILLS_ROOT = process.env.DEV_AI_SKILLS_ROOT || 'rancher-dashboard';
 const AI_SKILLS_SNAPSHOT = 'dev-ai-skills';
@@ -4116,7 +4116,7 @@ function artifactFile(given, num = null) {
 // Over raw CDP rather than playwright, which is not installed here and would be
 // most of a gigabyte to add for one call. Node 24's global WebSocket drives a
 // single tab well enough, and the page-side half is the same script the
-// `my-pr-create` skill runs (codyrancher/ai-skills, rancher-dashboard/.claude/skills/my-pr-create/upload-github-assets.mjs)
+// `my-pr-create` skill runs (codyrancher/ai-skills-priv, rancher-dashboard/.claude/skills/my-pr-create/upload-github-assets.mjs)
 // - keep the two in step.
 
 const GITHUB_BROWSER_CDP = process.env.GITHUB_BROWSER_CDP || 'http://github-browser.dev-system.svc.cluster.local:9222';
@@ -6837,7 +6837,7 @@ const routes = [
   }],
   ['GET', /^\/templates$/, async() => ({ templates: await apps() })],
   // What a workspace is laid out from: the extension's own files, with the skills, rules and
-  // CLAUDE.md from codyrancher/ai-skills over them. Served because an exec command is URL
+  // CLAUDE.md from codyrancher/ai-skills-priv over them. Served because an exec command is URL
   // arguments and this is most of a megabyte.
   ['GET', /^\/agent-seed$/, async() => agentSeed()],
   ['GET', /^\/agent-seed\/version$/, async() => ({ version: await seedVersion() })],
