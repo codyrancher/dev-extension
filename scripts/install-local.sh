@@ -13,6 +13,10 @@
 set -uo pipefail
 
 V=${1:?usage: install-local.sh <version>}
+# The live cluster's kubeconfig unless one is given: ~/.kube/config here is stale, and a refresh
+# sent to the wrong cluster fails without a word while the upgrade then finds no such version.
+export KUBECONFIG=${KUBECONFIG:-/tmp/claude-1000/live.kubeconfig}
+kubectl get clusterrepo dev-extension >/dev/null || { echo "no dev-extension ClusterRepo through $KUBECONFIG" >&2; exit 1; }
 RANCHER=${RANCHER:-https://rancher.ourhome.dev}
 T=$(tr -d '\r\n' < "${RANCHER_TOKEN_FILE:-/tmp/claude-1000/rtok}")
 INDEX="$RANCHER/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-extension-repo:80/proxy/index.yaml"
@@ -26,7 +30,8 @@ echo "repo lists $V"
 
 OUT=$(mktemp)
 for attempt in 1 2 3 4 5 6; do
-  kubectl patch clusterrepo dev-extension --type merge -p "{\"spec\":{\"forceUpdate\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}}" >/dev/null
+  kubectl patch clusterrepo dev-extension --type merge -p "{\"spec\":{\"forceUpdate\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}}" >/dev/null \
+    || { echo "could not refresh the dev-extension ClusterRepo" >&2; exit 1; }
   sleep 8
   code=$(curl -s -o "$OUT" -w '%{http_code}' -X POST -H "Authorization: Bearer $T" -H 'Content-Type: application/json' \
     "$RANCHER/v1/catalog.cattle.io.clusterrepos/dev-extension?action=upgrade" \
