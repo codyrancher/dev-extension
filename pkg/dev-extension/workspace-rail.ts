@@ -1423,17 +1423,18 @@ const VIDEO_EXT: Record<string, string> = {
 };
 
 /**
- * A recording in a rendered body: a still of it with a play mark, which opens the one player.
+ * A recording in a rendered body: a still of it with a play mark, and a Fill screen button.
  *
  * It was a `<video controls>` in the HTML, the browser's player as it came, playing from a source
  * that could not seek - so a recording in a pull request could be watched but not scrubbed, and it
  * was a different player from the one every viewer uses. A body is `v-html`, which cannot hold a
- * component, so it holds the still and the rail opens the recording in ArtifactViewer (and so in
- * VideoPlayer) on a press, as it already does for a screenshot. `#t=2`, because the first frames
- * of a recording of a page are usually the page before it has painted.
+ * component, so it holds the still, and a press mounts VideoPlayer in its place (the rail's
+ * `playInline`): it plays where it is, so a finding's before and after can play at once. Fill
+ * screen opens every recording in the same body side by side, filling the window. `#t=2`, because
+ * the first frames of a recording of a page are usually the page before it has painted.
  */
 export function videoFrame(src: string, name: string, caption: string): string {
-  return `<span class="md-video" role="button" tabindex="0" data-video="${ escapeHtml(src) }" data-name="${ escapeHtml(name) }" data-caption="${ escapeHtml(caption) }" title="Play the recording"><video src="${ escapeHtml(src) }#t=2" preload="metadata" muted playsinline></video><span class="md-video__play" aria-hidden="true"></span></span>`;
+  return `<span class="md-video" role="button" tabindex="0" data-video="${ escapeHtml(src) }" data-name="${ escapeHtml(name) }" data-caption="${ escapeHtml(caption) }" title="Play the recording"><video src="${ escapeHtml(src) }#t=2" preload="metadata" muted playsinline></video><span class="md-video__play" aria-hidden="true"></span><button type="button" class="md-video__fill" data-fill title="Fill the screen with the recordings in this comment, side by side">&#x2922; Fill screen</button></span>`;
 }
 
 export function renderBody(text: string, kinds: Record<string, string> = {}, evidence?: { pr: number; attachments: LocalAttachment[] }, repo = DEFAULT_REPO): string {

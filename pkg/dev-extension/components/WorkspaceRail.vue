@@ -17,7 +17,9 @@ import WorkspaceReview from './WorkspaceReview.vue';
 import WorkspacePr from './WorkspacePr.vue';
 import WorkspaceBrowser from './WorkspaceBrowser.vue';
 import WorkspaceShare from './WorkspaceShare.vue';
+import { createApp } from 'vue';
 import DevModal from './DevModal.vue';
+import VideoPlayer from './VideoPlayer.vue';
 import DevDialog from './DevDialog.vue';
 import SplitButton from './SplitButton.vue';
 import { CLI_CHOICES } from '../agent-clis.mjs';
@@ -140,7 +142,7 @@ export default {
   name: 'WorkspaceRail',
 
   components: {
-    Banner, RcButton, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, PrButton, CommentDiscussion, CommentAttachments, Reviewers, ArtifactViewer, WorkspaceArtifacts, WorkspaceTools, CodeView, StageSteps, JiraTriage, AsyncButton,
+    Banner, RcButton, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, PrButton, CommentDiscussion, CommentAttachments, Reviewers, ArtifactViewer, WorkspaceArtifacts, WorkspaceTools, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer,
   },
 
   // Every question this rail asks goes through DevDialog (components/ask.ts). The browser's
@@ -192,6 +194,8 @@ export default {
        * of the workspace's own artifacts - which is what makes it something that can be saved.
        */
       shot:        null,
+      /** Fill screen: a comment's recordings side by side over the whole window, `{ title, videos }`. */
+      fill:        null,
       /** Whether this visit has already made sure the workspace can be worked in. */
       tunnelChecked: false,
       /**
@@ -887,6 +891,16 @@ export default {
     clearTimeout(this.settleTimer);
     clearTimeout(this.agentSettleTimer);
     clearTimeout(this.flashTimer);
+    this.sweepInline(true);
+  },
+
+  /*
+   * A body is v-html, and a re-render that changes it replaces the players mounted inside it:
+   * those are their own small apps, so each is unmounted here, which is what gives back the copy
+   * of the file a player may have read into the page (VideoPlayer's object URL).
+   */
+  updated() {
+    this.sweepInline();
   },
 
   methods: {
@@ -1441,13 +1455,25 @@ export default {
      * text, and a link is still a link.
      */
     openShot(event) {
-      // A recording is a still in the body (videoFrame in workspace-rail.ts): it plays in the
-      // viewer's player, the same one every recording plays in.
+      const fill = event?.target?.closest?.('[data-fill]');
+
+      if (fill) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.openFill(fill.closest('.md-body') || fill.parentElement);
+
+        return;
+      }
+      // A recording is a still in the body (videoFrame in workspace-rail.ts). A press plays it
+      // where it is, in the one player, so two in a finding can play at once; once it is playing,
+      // a press is on its own controls and is left to them.
       const frame = event?.target?.closest?.('[data-video]');
 
       if (frame) {
-        event.preventDefault();
-        this.shot = { src: frame.dataset.video, name: frame.dataset.name || 'recording.mp4', caption: frame.dataset.caption || '' };
+        if (!frame.classList.contains('md-video--inline')) {
+          event.preventDefault();
+          this.playInline(frame);
+        }
 
         return;
       }
@@ -1460,6 +1486,73 @@ export default {
       // The caption rides on the element: a body is `v-html`, so by the time this runs the only
       // thing it has is the image that was clicked. See placeAttached in workspace-rail.ts.
       this.shot = { src: img.src, name: img.alt || 'screenshot', caption: img.dataset?.caption || '' };
+    },
+
+    /**
+     * Swap a recording's still for the player, playing, in the same place.
+     *
+     * VideoPlayer is mounted as an app of its own into the body's HTML, because a v-html body
+     * cannot hold a component; `inlinePlayers` keeps each so it can be unmounted (sweepInline).
+     */
+    playInline(frame) {
+      const holder = document.createElement('span');
+
+      holder.className = 'md-video__player';
+      frame.querySelector(':scope > video')?.remove();
+      frame.querySelector(':scope > .md-video__play')?.remove();
+      frame.prepend(holder);
+      frame.classList.add('md-video--inline');
+      frame.removeAttribute('role');
+      frame.removeAttribute('tabindex');
+      frame.removeAttribute('title');
+
+      const app = createApp(VideoPlayer, { src: frame.dataset.video, autoplay: true });
+
+      app.mount(holder);
+      (this.inlinePlayers ||= []).push({ app, holder });
+    },
+
+    /** Unmount the inline players whose body has been replaced, or all of them. */
+    sweepInline(all = false) {
+      if (!this.inlinePlayers?.length) {
+        return;
+      }
+      this.inlinePlayers = this.inlinePlayers.filter(({ app, holder }) => {
+        if (!all && holder.isConnected) {
+          return true;
+        }
+        app.unmount();
+
+        return false;
+      });
+    },
+
+    /** Fill screen: every recording in this body, side by side, playing together. */
+    openFill(body) {
+      const videos = [...(body?.querySelectorAll?.('[data-video]') || [])].map((frame) => ({
+        src: frame.dataset.video, name: frame.dataset.name || 'recording', caption: frame.dataset.caption || '',
+      }));
+
+      if (!videos.length) {
+        return;
+      }
+      // The ones playing in the body stop, so the same recording is not heard twice.
+      for (const video of body.querySelectorAll('.md-video--inline video')) {
+        video.pause();
+      }
+      this.fill = { title: videos.length === 1 ? videos[0].name : `${ videos.length } recordings, side by side`, videos };
+    },
+
+    /** Both from the start at once, or both stopped. */
+    fillPlay(together) {
+      for (const video of this.$refs.fillGrid?.querySelectorAll('video') || []) {
+        if (together) {
+          video.currentTime = 0;
+          video.play().catch(() => {});
+        } else {
+          video.pause();
+        }
+      }
     },
 
     async run(action) {
@@ -4646,6 +4739,53 @@ export default {
         @close="shot = null"
       />
 
+      <!-- Fill screen: a comment's recordings over the whole window, side by side (openFill). -->
+      <DevModal
+        v-if="fill"
+        size="full"
+        :title="fill.title"
+        @close="fill = null"
+      >
+        <template #head>
+          <RcButton
+            variant="secondary"
+            size="small"
+            data-testid="dev-fill-together"
+            @click="fillPlay(true)"
+          >
+            Play together
+          </RcButton>
+          <RcButton
+            variant="secondary"
+            size="small"
+            @click="fillPlay(false)"
+          >
+            Pause
+          </RcButton>
+        </template>
+        <div
+          ref="fillGrid"
+          class="workspace-rail__fill"
+          data-testid="dev-fill"
+          :style="{ '--fill-cols': Math.min(fill.videos.length, 2) }"
+        >
+          <figure
+            v-for="v in fill.videos"
+            :key="v.src"
+            class="workspace-rail__fill-cell"
+          >
+            <figcaption class="workspace-rail__fill-caption">
+              {{ v.caption || v.name }}
+            </figcaption>
+            <VideoPlayer
+              class="workspace-rail__fill-video"
+              :src="v.src"
+              autoplay
+            />
+          </figure>
+        </div>
+      </DevModal>
+
       <!-- The approval: what it says, and the evidence that goes with it. -->
       <DevModal
         v-if="approving"
@@ -5729,6 +5869,44 @@ export default {
    */
   /* A reply since your review: the pages a new round is read for. */
   &__draft-error { margin: var(--dev-space-2) 0 0; }
+
+  // Fill screen: two to a row, each recording as large as its cell allows, none cropped.
+  &__fill {
+    display:               grid;
+    grid-template-columns: repeat(var(--fill-cols, 2), minmax(0, 1fr));
+    grid-auto-rows:        minmax(0, 1fr);
+    gap:                   12px;
+    height:                100%;
+    padding:               0 12px 12px;
+    box-sizing:            border-box;
+
+    @media (max-width: 760px) { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  &__fill-cell {
+    display:        flex;
+    flex-direction: column;
+    gap:            6px;
+    min-height:     0;
+    margin:         0;
+  }
+
+  &__fill-caption {
+    flex:          0 0 auto;
+    overflow:      hidden;
+    color:         var(--muted);
+    font-size:     13px;
+    white-space:   nowrap;
+    text-overflow: ellipsis;
+  }
+
+  &__fill-video {
+    flex:       1 1 auto;
+    width:      100%;
+    height:     100%;
+    min-height: 0;
+    object-fit: contain;
+  }
   &__page-num--new { box-shadow: inset 0 2px 0 var(--link); font-weight: 700; color: var(--link); }
 
   &__msg--draft {

@@ -943,6 +943,32 @@
 .md-body :deep(.md-video:hover .md-video__play),
 .md-body :deep(.md-video:focus-visible .md-video__play) { transform: scale(1.08); background: rgba(0, 0, 0, 0.75); }
 
+/* Playing where it is: the player's own controls take the pointer, and the still's mark is gone. */
+.md-body :deep(.md-video--inline) { cursor: auto; }
+.md-body :deep(.md-video--inline video) { pointer-events: auto; }
+
+/* Fill screen: over the recording's top corner, out of the way of the player's controls. */
+.md-body :deep(.md-video__fill) {
+  position:      absolute;
+  top:           6px;
+  right:         6px;
+  z-index:       1;
+  display:       inline-flex;
+  align-items:   center;
+  height:        24px;
+  padding:       0 8px;
+  border:        0;
+  border-radius: var(--r-sm);
+  background:    rgba(0, 0, 0, 0.6);
+  color:         #fff;
+  font:          inherit;
+  font-size:     12px;
+  line-height:   1;
+  cursor:        pointer;
+}
+.md-body :deep(.md-video__fill:hover),
+.md-body :deep(.md-video__fill:focus-visible) { background: rgba(0, 0, 0, 0.85); }
+
 /* A recording in a comment: as wide as the comment and no wider, never taller than a screenful. */
 .md-body :deep(video) {
   display:       block;
