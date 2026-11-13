@@ -211,7 +211,7 @@ test('findings are posted together, from the pager, once every one is marked goo
   const rail = source('components/WorkspaceRail.vue');
   const post = rail.slice(rail.indexOf('    findingsToPost(section, item) {'), rail.indexOf('    requestChanges() {'));
 
-  assert.match(post, /section\?\.id !== 'findings'/);
+  assert.match(post, /\['findings', 'findings-so-far'\]\.includes\(section\?\.id\)/, 'both findings sections');
   assert.match(post, /ready: good === findings\.length/);
   assert.match(post, /submitFindings\('COMMENT'\)/, 'one review with every finding on it');
   const pager = rail.slice(rail.indexOf('class="workspace-rail__pager"') - 200, rail.indexOf('class="workspace-rail__pager"') + 3000);

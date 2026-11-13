@@ -3450,7 +3450,9 @@ export default {
      * any other section, and for one with nothing left to send.
      */
     findingsToPost(section, item) {
-      if (section?.id !== 'findings' || !this.status?.pr) {
+      // Both of the findings' sections: "so far", while the agent is still reviewing, and "to go
+      // through" once it is done. Going through them can start in either.
+      if (!['findings', 'findings-so-far'].includes(section?.id) || !this.status?.pr) {
         return null;
       }
       const findings = (item.items || []).filter((c) => c.local && !c.answered);
