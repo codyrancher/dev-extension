@@ -138,8 +138,8 @@ test('new-commits script: posts the head and prints the note', { skip: !hasShell
 
   assert.equal(r.code, 0, r.stderr);
   assert.deepEqual(sent(r).message, {
-    title: 'Review #9', newTitle: 'Review #9: new commits', template: 'review-again', pr: 9, from: 'pr-9-again', open: 'new', once: 'review-again:rancher/dashboard#9@abc123',
-  });
+    newTitle: 'Review #9', template: 'review-again', pr: 9, from: 'pr-9-again', find: 'any', open: 'send', once: 'review-again:rancher/dashboard#9@abc123',
+  }, 'the workspace\'s own work on the PR, typed in or resumed - where the button sends it');
   assert.equal(r.stdout.trim().split('\n').pop(), 'Resumed Review #9 in lte-pr-9.');
   const headless = await run(REVIEW_NEW_COMMITS_SCRIPT, { kind: 'pr', repo: 'rancher/dashboard', number: 9 });
 
@@ -210,13 +210,14 @@ test('review script: a teammate\'s PR is reviewed, anyone else\'s only gets its 
   assert.equal(sent(prefix).message.prompt, '', 'a login that is only part of a teammate\'s is not on the team');
 });
 
-test('new-commits script: the same rule, on the PR\'s author', { skip: !hasShell && 'no sh/curl' }, async() => {
+test('new-commits script: a PR I reviewed before is reviewed again whoever wrote it', { skip: !hasShell && 'no sh/curl' }, async() => {
   const payload = (author) => ({
     kind: 'pr', repo: 'rancher/dashboard', number: 9, head: 'abc', commitsSince: 1, author,
   });
 
+  // The first review is the team's call (REVIEW_PR_SCRIPT); a second pass only follows one I made.
   assert.equal(sent(await run(REVIEW_NEW_COMMITS_SCRIPT, payload('rak-phillip'), undefined, { TEAM })).message.template, 'review-again');
-  assert.equal(sent(await run(REVIEW_NEW_COMMITS_SCRIPT, payload('dependabot[bot]'), undefined, { TEAM })).message.template, undefined);
+  assert.equal(sent(await run(REVIEW_NEW_COMMITS_SCRIPT, payload('rushk014'), undefined, { TEAM })).message.template, 'review-again');
 });
 
 test('address-feedback script: a reviewer off the team is left for me, and nothing is asked', { skip: !hasShell && 'no sh/curl' }, async() => {

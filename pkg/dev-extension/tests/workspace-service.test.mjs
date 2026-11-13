@@ -513,12 +513,12 @@ test('the old review route sends what the review script sends, and waits as it d
   assert.deepEqual(requests[1].body.message, { title: 'Conversation', prompt: '', find: 'any' }, 'start=0: a quiet conversation');
 });
 
-test('review-again is once per head commit, and beside an open review rather than in it', async() => {
+test('review-again is once per head commit, and goes into the review itself, as the button does', async() => {
   const { reviewAgainHere, requests } = wrapping();
 
   await reviewAgainHere(9, 'rancher/dashboard', 'abc123');
   assert.deepEqual(requests[0].body.message, {
-    title: 'Review #9', newTitle: 'Review #9: new commits', template: 'review-again', pr: 9, from: 'pr-9-again', open: 'new', once: 'review-again:rancher/dashboard#9@abc123',
+    newTitle: 'Review #9', template: 'review-again', pr: 9, from: 'pr-9-again', find: 'any', open: 'send', once: 'review-again:rancher/dashboard#9@abc123',
   });
   await reviewAgainHere(9, 'rancher/dashboard', '');
   assert.equal('once' in requests[1].body.message, false);
@@ -614,6 +614,35 @@ test('a conversation made new takes newTitle; "any" finds the workspace\'s own w
   const work = conversationIn([['p-ws-1', 'Fix #11'], ['p-ws-2', 'Conversation'], ['p-ws_x-3', 'Discuss comment #4']]);
 
   assert.equal((await work.say('ws', { prompt: 'address it', find: 'any', pr: 12 })).id, 'p-ws-1', 'a Fix, not the newest chat beside it');
+});
+
+test('review-again lands in the review it continues: typed into an open one, resumed in a stopped one, new only when there is none', async() => {
+  const asked = {
+    newTitle: 'Review #9', prompt: 'again', pr: 9, from: 'pr-9-again', find: 'any', open: 'send',
+  };
+  // Open, with an earlier pass beside it and a discussion newer than both: the newest pass, typed in.
+  const open = conversationIn([['p-ws-1', 'Review #9', true], ['p-ws-2', 'Review #9: new commits', true], ['p-ws_x-3', 'Discuss comment #4', true]]);
+  const typed = await open.say('ws', asked);
+
+  assert.equal(typed.id, 'p-ws-2');
+  assert.equal(typed.delivery, 'typed');
+  assert.ok(open.done.includes('type p-ws-2 again'));
+  assert.ok(!open.done.some((d) => d.startsWith('sessions new')), 'nothing started beside it');
+
+  // Stopped: queued into it, which the setup resumes with the message.
+  const stopped = conversationIn([['p-ws-1', 'Review #9']]);
+  const resumed = await stopped.say('ws', asked);
+
+  assert.equal(resumed.id, 'p-ws-1');
+  assert.equal(resumed.delivery, 'queued');
+  assert.ok(stopped.done.includes('queue p-ws-1 again'));
+
+  // None at all: a Review #9 with it.
+  const none = conversationIn([]);
+  const made = await none.say('ws', asked);
+
+  assert.equal(made.reused, false);
+  assert.equal(made.title, 'Review #9');
 });
 
 test('one sentence on how a request went, for the run\'s row', () => {

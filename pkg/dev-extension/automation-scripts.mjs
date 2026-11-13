@@ -101,46 +101,45 @@ export function withoutReviewAction(def) {
 
 /**
  * "Review the new commits", for a pull request reviewed before and asked for again: the workspace's
- * button, as one request to POST /workspaces - the review's own conversation resumed with the
- * my-pr-review-new-commits prompt if it has stopped, or one beside it if it is open, once per head
- * commit (`once`). The event is on stdin and in $EVENT_FILE; node rather than jq to read it, because
- * node is certain to be there.
+ * button, as one request to POST /workspaces. The prompt goes where the button sends it - the
+ * workspace's own work on this pull request (conversation-pick.mjs: the newest Review, Fix or
+ * Feedback, or one named for #N), typed into it if it is open and resumed with it if it has
+ * stopped - once per head commit (`once`). Only when the workspace has no conversation at all is a
+ * "Review #N" started with it.
+ *
+ * It used to step round an open review (`open: 'new'`) and start "Review #N: new commits" beside
+ * it, so the second pass ran in a conversation of its own while the review it continues sat there
+ * with nothing said to it - and the person pressed the button in each workspace to get it where
+ * they wanted it. And it skipped authors not on $TEAM, as the first review does; but this one only
+ * runs on a pull request I have already reviewed, which is my choice made, whoever wrote it.
+ *
+ * The event is on stdin and in $EVENT_FILE; node rather than jq to read it, because node is
+ * certain to be there.
  */
 export const REVIEW_NEW_COMMITS_SCRIPT = `#!/bin/sh
 # Review the new commits on a pull request I reviewed before and am asked to review again: what the
 # workspace's "Review the new commits" button does, as one request to dev-api's workspace API. The
-# review's conversation is resumed with it if it has stopped, or a "Review #N: new commits" starts
-# beside it if it is open - once per head commit. Started only when the author is on my team
-# ($TEAM); otherwise the workspace is made and left.
+# prompt goes into the workspace's own review of it - typed in if it is open, resumed with it if it
+# has stopped - once per head commit. A "Review #N" is started with it only when there is none.
 set -eu
 field() { node -p "String(process.argv[1].split('.').reduce((o, k) => o?.[k], require(process.env.EVENT_FILE).payload) ?? '')" "$1"; }
-${ ON_TEAM }
 ${ WORKSPACE_REQUEST }
 REPO=$(field repo)
 PR=$(field number)
 HEAD=$(field head)
-WHO=$(field author)
 if [ -z "$PR" ] || [ -z "$REPO" ]; then
   echo "No pull request to review: this runs on a review request or a push. To try it by hand, open one of those on Events and use 'Run an automation on this'." >&2
   exit 2
 fi
-if on_team "$WHO"; then
-  START=1
-  echo "Reviewing the new commits on $REPO#$PR up to \${HEAD:-its head}: $(field commitsSince) since my last review."
-else
-  START=0
-  echo "Making sure $REPO#$PR has its workspace and starting no review: @$WHO is not on my team."
-fi
-workspace "$(START=$START node -p '
+echo "Reviewing the new commits on $REPO#$PR up to \${HEAD:-its head}: $(field commitsSince) since my last review."
+workspace "$(node -p '
   const p = require(process.env.EVENT_FILE).payload;
   const n = Number(p.number);
   JSON.stringify({
     name: "pr-" + n, repo: p.repo, title: p.title || "Review #" + n, context: { pr: n },
-    message: process.env.START === "1"
-      ? Object.assign(
-        { title: "Review #" + n, newTitle: "Review #" + n + ": new commits", template: "review-again", pr: n, from: "pr-" + n + "-again", open: "new" },
-        p.head ? { once: "review-again:" + p.repo + "#" + n + "@" + p.head } : {})
-      : { title: "Conversation", prompt: "", find: "any" },
+    message: Object.assign(
+      { newTitle: "Review #" + n, template: "review-again", pr: n, from: "pr-" + n + "-again", find: "any", open: "send" },
+      p.head ? { once: "review-again:" + p.repo + "#" + n + "@" + p.head } : {}),
   })')"
 `;
 

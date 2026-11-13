@@ -13555,7 +13555,9 @@ async function reviewAgainHere(number, repo, head = '', start = true) {
     context: { pr: number },
     message: start
       ? {
-        title: `Review #${ number }`, newTitle: `Review #${ number }: new commits`, template: 'review-again', pr: number, from: `pr-${ number }-again`, open: 'new', ...(head ? { once: `review-again:${ repo }#${ number }@${ head }` } : {}),
+        // Where the workspace's button sends it: its own work on this PR, typed in or resumed. See
+        // REVIEW_NEW_COMMITS_SCRIPT for why not a "new commits" conversation beside an open review.
+        newTitle: `Review #${ number }`, template: 'review-again', pr: number, from: `pr-${ number }-again`, find: 'any', open: 'send', ...(head ? { once: `review-again:${ repo }#${ number }@${ head }` } : {}),
       }
       : { title: QUIET_CONVERSATION_TITLE, prompt: '', find: 'any' },
   }, null, { wait: WS_AUTOMATION_WAIT_S });
