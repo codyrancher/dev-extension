@@ -806,3 +806,49 @@ test('every GitHub write a page makes goes through dev-api, which puts it on the
   assert.match(source, /\['POST', \/\^\\\/github\\\/write\$\/, async\(m, url, body\) => ghWrite\(body\)\]/);
   assert.match(slice('ghWriteApply'), /ghStoreChanged\(item, 'write'\)[\s\S]*CONFIRM_MS/);
 });
+
+/* ── One conversation of a title (lte-pr-1255) ─────────────────────────────────────────────── */
+
+const newCommits = {
+  title: 'Review #1255', newTitle: 'Review #1255: new commits', prompt: 'review the new commits', open: 'new',
+};
+
+test('a push and a re-request in one poll, with the review closed, make one "new commits" conversation, not two', async() => {
+  // The review conversation had been closed: only what the two requests make is there.
+  const it = conversationIn([]);
+  const first = await it.say('lte-pr-1255', newCommits);
+  const second = await it.say('lte-pr-1255', newCommits);
+
+  assert.equal(first.reused, false);
+  assert.equal(second.id, first.id, 'the second goes into the first');
+  assert.equal(second.delivery, 'queued');
+  assert.equal(it.list.filter((c) => c.title === 'Review #1255: new commits').length, 1);
+});
+
+test('new commits go into the "new commits" conversation that is there, running or stopped, rather than a second one', async() => {
+  const running = conversationIn([['p-ws-1', 'Review #1255', true], ['p-ws-2', 'Review #1255: new commits', true]]);
+  const typed = await running.say('ws', newCommits);
+
+  assert.equal(typed.id, 'p-ws-2');
+  assert.equal(typed.delivery, 'typed');
+  assert.ok(!running.done.some((d) => d.startsWith('sessions new')));
+
+  const stopped = conversationIn([['p-ws-1', 'Review #1255', true], ['p-ws-2', 'Review #1255: new commits', false]]);
+  const resumed = await stopped.say('ws', newCommits);
+
+  assert.equal(resumed.id, 'p-ws-2');
+  assert.equal(resumed.delivery, 'queued');
+
+  const review = conversationIn([['p-ws-1', 'Review #1255', false], ['p-ws-2', 'Review #1255: new commits', false]]);
+
+  assert.equal((await review.say('ws', newCommits)).id, 'p-ws-1', 'a stopped review is still resumed first: it knows the most');
+});
+
+test('two requests with one once-key are told apart inside the workspace\'s lock, where the key is written', () => {
+  const request = source.slice(source.indexOf('async function workspaceRequest('), source.indexOf('\n}\n', source.indexOf('async function workspaceRequest(')));
+  const locked = request.slice(request.indexOf('return wsLocked(name, async() => {'));
+
+  assert.ok(locked.indexOf('wsOnceRead()[asked.message.once]') > -1, 'checked inside the lock');
+  assert.ok(locked.indexOf('wsOnceRead()[asked.message.once]') < locked.indexOf('wsConversation(name, message)'), 'before anything is registered');
+  assert.ok(locked.indexOf('wsOnceWrite(message.once') < locked.indexOf('}).then('), 'and written before the lock is let go');
+});

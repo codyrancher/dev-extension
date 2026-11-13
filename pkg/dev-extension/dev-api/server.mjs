@@ -12288,13 +12288,36 @@ async function wsConversation(workspace, message) {
     chosen = (message.title && listed.find((c) => c.title === message.title)) || (message.find === 'any' ? pickConversation(own, { pr: message.pr || 0 }) : null) || null;
   }
 
+  /*
+   * The one a new conversation would be - `newTitle`, "Review #9: new commits" - when there is one
+   * already: two conversations of one title in a workspace are the same conversation twice. Looked
+   * for when the conversation asked for is not there (a review closed since), and when an open one
+   * is stepped round (`open: 'new'`). lte-pr-1255 got two "Review #1255: new commits" from one push
+   * and one re-request arriving in the same poll: its review had been closed, so each request made
+   * the beside-conversation, and neither looked for the other's.
+   */
+  const beside = (exclude) => (message.newTitle && message.find !== 'none' && !message.conversation
+    ? listed.find((c) => c.title === message.newTitle && c.id !== exclude) || null
+    : null);
+  let stepped = false;
+
+  if (!chosen) {
+    chosen = beside('');
+    stepped = !!chosen;
+  } else if (message.open === 'new' && await paneAlive(pod, chosen.id)) {
+    chosen = beside(chosen.id);
+    stepped = true;
+  }
+
   if (chosen && await paneAlive(pod, chosen.id)) {
     const title = chosen.title || chosen.id;
 
-    if (message.open === 'leave') {
+    if (message.open === 'leave' && !stepped) {
       return { ...chosen, reused: true, delivery: 'left' };
     }
-    if (message.open === 'send') {
+    // Typed into: the conversation asked for, with `open: 'send'`, or the one beside it that a
+    // new one would only have duplicated.
+    if (message.open === 'send' || stepped) {
       if (!message.prompt) {
         return { ...chosen, reused: true, delivery: 'none' };
       }
@@ -13011,6 +13034,14 @@ async function workspaceRequest(body, req, { wait = 0 } = {}) {
   const name = resolveName(asked.name, app, names, LTE_APP, LTE_PREFIX);
 
   return wsLocked(name, async() => {
+    // Asked again here, one request at a time: two requests with one key - a push and a re-request
+    // in the same poll, each running the automation - both passed the check above before either had
+    // written the key, and lte-pr-1255 got its new commits reviewed twice side by side.
+    const sentBefore = asked.message?.once ? wsOnceRead()[asked.message.once] : null;
+
+    if (sentBefore) {
+      return { sentBefore };
+    }
     // What another replica wrote, during a roll, before this one decides anything from it.
     wsSetupLoad();
     let instance = await k8s(`${ INSTANCES }/${ name }`).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
@@ -13083,7 +13114,14 @@ async function workspaceRequest(body, req, { wait = 0 } = {}) {
     }
 
     return { name, created, conversation, record, repo, instance };
-  }).then(async({ name, created, conversation, record, repo, instance }) => {
+  }).then(async({
+    name, created, conversation, record, repo, instance, sentBefore,
+  }) => {
+    if (sentBefore) {
+      return {
+        ...sentBefore, already: true, note: `Already sent, on ${ String(sentBefore.at).slice(0, 16).replace('T', ' ') }, to ${ sentBefore.title || sentBefore.conversation } in ${ sentBefore.name }.`,
+      };
+    }
     // Out of the lock: waiting for the setup must not hold back the next request for this workspace.
     const settled = wait > 0 ? await wsSetupSettled(name, Math.min(wait, 1500) * 1000) : null;
     const now = settled || wsSetup.records.get(name) || record;
