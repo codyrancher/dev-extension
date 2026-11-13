@@ -3904,6 +3904,7 @@ export default {
           v-else
           ref="liveTabs"
           class="workspace-rail__live-tabs"
+          :class="{ 'workspace-rail__live-tabs--empty': !railConversations.length }"
           flat
           :default-tab="shownConversation ? shownConversation.id : ''"
           @changed="onLiveTab"
@@ -3961,7 +3962,7 @@ export default {
               class="workspace-rail__resume"
             >
               <div class="workspace-rail__resume-text">
-                This conversation is not running right now. Its history is kept — open it to read it and carry on.
+                This conversation is not running right now. Open it to start the agent here; anything already said in it is kept.
               </div>
               <RcButton
                 primary
@@ -5684,6 +5685,15 @@ export default {
       max-width:  100%;
       overflow:   hidden;
     }
+  }
+
+  /*
+   * No conversations: the strip is only its + row. Left growing, it filled the box with an empty
+   * panel and pushed "No conversation has been started" to the bottom edge, below the fold on a
+   * laptop - a workspace an automation made read as a page that had stalled (lte-pr-857).
+   */
+  &__live-tabs--empty {
+    flex: 0 0 auto;
   }
 
   &__live-terminal {

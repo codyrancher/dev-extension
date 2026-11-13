@@ -11279,6 +11279,9 @@ const REVIEW_TERMINAL_MAP = 'dev-terminal';
 const REVIEW_TERMINAL_FILES = ['shell.sh', 'terminal-tools.sh', 'claude-session.sh', 'claude-credentials.mjs', 'claude-defaults.mjs', 'tmux.conf', 'session-claude.md'];
 const REVIEW_POD_WAIT_MS = 15 * 60_000;
 const REVIEW_EXEC_MS = 180_000;
+/** How long a pull request's checkout is waited for: a clone still landing reads as pending too. */
+const REVIEW_CHECKOUT_TRIES = 5;
+const REVIEW_CHECKOUT_RETRY_MS = 15_000;
 const FLEET_CLUSTERS = '/apis/fleet.cattle.io/v1alpha1/clusters';
 const DEV_API_FOR_PODS = `http://dev-api.${ NAMESPACE }.svc:${ PORT }`;
 
@@ -11506,12 +11509,31 @@ async function prepareReviewWorkspace(target, workspace, number, host, say, { ch
   // pull/<n> is somebody else's work for any other one. With none named, or none readable, the
   // script reads it off the clone, which the pod made from the same value.
   const repo = String((await k8s(`${ INSTANCES }/${ workspace }`).catch(() => null))?.spec?.values?.repo || '').trim();
-  const out = String(await inReviewWorkspace(target, workspace, checkoutScript({
+  const script = checkoutScript({
     name, email, fork: login || 'codyrancher', github, pr: number, repo,
-  }), true));
+  });
+  let out = String(await inReviewWorkspace(target, workspace, script, true));
+
+  /*
+   * The pull request's head, landed. The script prints CHECKOUT-OK last whatever happened above
+   * it, so a fetch that failed went by as a success: lte-pr-857 asked rancher/dashboard for
+   * rancher/security-ui-exts's #857, stayed on main, and the run said "Made" - a review started
+   * there would have read main. CHECKOUT-PENDING is also a clone still landing, so it is asked
+   * again for a minute before it is believed.
+   */
+  for (let tries = 1; number && out.includes('CHECKOUT-PENDING') && tries < REVIEW_CHECKOUT_TRIES; tries++) {
+    say('waiting for the pull request to check out');
+    await new Promise((resolve) => setTimeout(resolve, REVIEW_CHECKOUT_RETRY_MS));
+    out = String(await inReviewWorkspace(target, workspace, script, true));
+  }
 
   if (!out.includes('CHECKOUT-OK') && !out.includes('NO-CHECKOUT')) {
     throw new Error(`Setting up the checkout failed: ${ out.trim().slice(-200) }`);
+  }
+  if (number && out.includes('CHECKOUT-PENDING')) {
+    const why = out.split('\n').map((line) => line.trim()).filter((line) => line && !/^(CHECKOUT-|NO-CHECKOUT)/.test(line)).slice(-2).join(' ');
+
+    throw new Error(`Pull request #${ number }'s head did not check out, so the tree is not the change to review: ${ why.slice(-240) || 'git said nothing' }.`);
   }
 }
 
@@ -11575,7 +11597,43 @@ async function registerReviewConversation(workspace, number, repo, say) {
   return { id, already: false };
 }
 
-/** A review workspace finished, up and prepared - its checkout, skills and tokens - with no conversation in it. */
+/** What a conversation nothing has been said in is called: openConversation's name for the same thing. */
+const QUIET_CONVERSATION_TITLE = 'Conversation';
+
+/**
+ * A conversation in a workspace an automation made but started no agent in (`start=0`: the pull
+ * request's author is not on the team), with nothing queued and its pane not started.
+ *
+ * That path used to make and prepare the workspace and register nothing, so the page came up
+ * with an empty strip under its + and a stage saying "Agent review" - lte-pr-857, which read as
+ * stalled. Now the workspace has a conversation the moment it exists, shown as a tab the person
+ * opens to start the agent (WorkspaceRail's resumeConversation), and nothing is said to it.
+ *
+ * Not titled `Review #<n>`: an open conversation of that name is one registerReviewConversation
+ * leaves alone, so a later start=1 for the same pull request would send no review at all. Not
+ * started either: claude writes no transcript until its first prompt, and rest-idle keeps a
+ * conversation whose transcript it cannot read ("KEEP p-lte-pr-857-1: its transcript could not
+ * be read"), so every pull request off the team would hold an idle claude in the agent pod for
+ * good. A workspace that has any conversation already is left as it is.
+ */
+async function registerQuietConversation(workspace, say) {
+  const listed = (await agentSessions('list', workspace)).out.split('\n').map((line) => line.split('\t')).filter(([id]) => CONVERSATION_ID.test(id || ''));
+
+  if (listed.length) {
+    return { id: listed[listed.length - 1][0], already: true };
+  }
+  say('registering a conversation');
+  const id = (await agentSessions('new', workspace)).out.trim().split('\n').pop() || '';
+
+  if (!CONVERSATION_ID.test(id)) {
+    throw new Error(`The agent pod answered "${ id.slice(0, 80) }" when asked for a conversation.`);
+  }
+  await agentSessions('rename', id, QUIET_CONVERSATION_TITLE);
+
+  return { id, already: false };
+}
+
+/** A review workspace finished, up and prepared - its checkout, skills and tokens - with no agent started in it. */
 async function readyReviewWorkspace(where, number, title, host, say) {
   if (!where.exists) {
     await finishReviewWorkspace(where.name, title, say);
@@ -11618,10 +11676,20 @@ async function startReviewHere(pr, say, { start = true } = {}) {
     host = String((await k8s(`${ INSTANCES }/${ where.name }`).catch(() => null))?.spec?.values?.rancherUrl || '');
   }
   if (!start) {
-    // The workspace, made and prepared, and nothing said to an agent: the person starts the review.
-    await readyReviewWorkspace(where, pr.number, pr.title, host, say);
+    // The workspace, made and prepared, with a conversation in it and nothing said to an agent:
+    // the person starts the review. Registered first, as a review is, so the page has it while
+    // the pod is still coming up and keeps it if preparing fails.
+    const conversation = await registerQuietConversation(where.name, say);
 
-    return { workspace: where.name, conversation: '', already: false, created: !where.exists, started: false };
+    try {
+      await readyReviewWorkspace(where, pr.number, pr.title, host, say);
+    } catch (e) {
+      // Said with the failure, so the run's row names where the work can carry on from.
+      e.quiet = { workspace: where.name, conversation: conversation.id };
+      throw e;
+    }
+
+    return { workspace: where.name, conversation: conversation.id, already: false, created: !where.exists, started: false };
   }
   const conversation = await registerReviewConversation(where.name, pr.number, pr.repo, say);
 
@@ -11733,18 +11801,21 @@ async function reviewAgainHere(number, repo, asked = '', start = true) {
       ? String((await k8s(`${ INSTANCES }/${ where.name }`).catch(() => null))?.spec?.values?.rancherUrl || '')
       : (await makeReviewWorkspace(where.name, repo, `Review #${ number }`, where.instances, say)).rancherUrl;
 
+    // A conversation in it whatever happens next, as startReviewHere's start=0 does.
+    const conversation = await registerQuietConversation(where.name, say);
+
     try {
       await readyReviewWorkspace(where, number, `Review #${ number }`, host, say);
     } catch (e) {
       if (!(e instanceof NeedsDashboard)) {
-        throw e;
+        throw failure(e.status || 500, `${ String(e.message || e).slice(0, 240) } ${ where.name } has its conversation to work in; no review was started.`);
       }
 
-      return { pr: number, repo, waiting: true, steps: notes, note: `${ String(e.message || e).slice(0, 240) } No review was started.` };
+      return { pr: number, repo, waiting: true, workspace: where.name, conversation: conversation.id, steps: notes, note: `${ String(e.message || e).slice(0, 240) } No review was started.` };
     }
 
     return {
-      pr: number, repo, workspace: where.name, created: !where.exists, started: false, steps: notes, note: `${ where.exists ? 'Prepared' : 'Made' } ${ where.name } for the new commits on ${ repo }#${ number }; no review was started in it.`,
+      pr: number, repo, workspace: where.name, conversation: conversation.id, created: !where.exists, started: false, steps: notes, note: `${ where.exists ? 'Prepared' : 'Made' } ${ where.name } for the new commits on ${ repo }#${ number }; no review was started in it${ conversation.already ? '' : ', and it has a conversation to start one in' }.`,
     };
   }
 
@@ -11838,7 +11909,7 @@ async function reviewHere(number, repo, title = '', start = true) {
       ...started,
       steps:   notes,
       note:    !start
-        ? `${ started.created ? 'Made' : 'Prepared' } ${ started.workspace } for ${ repo }#${ number }; no review was started in it.`
+        ? `${ started.created ? 'Made' : 'Prepared' } ${ started.workspace } for ${ repo }#${ number }; no review was started in it, and its conversation is there to start one in.`
         : started.already
           ? `Review #${ number } is already open in ${ started.workspace }; it was left as it is.`
           : `Started Review #${ number } in ${ started.workspace }${ started.created ? ', made for it' : '' }.`,
@@ -11849,7 +11920,10 @@ async function reviewHere(number, repo, title = '', start = true) {
     if (!start) {
       // Nothing to hand over without a review to start: what a dashboard does, it does on its next visit.
       if (e instanceof NeedsDashboard) {
-        return { pr: number, repo, waiting: true, steps: notes, note: `${ message } No review was started.` };
+        return { pr: number, repo, waiting: true, ...(e.quiet || {}), steps: notes, note: `${ message } No review was started.` };
+      }
+      if (e?.quiet) {
+        throw failure(500, `${ message } ${ e.quiet.workspace } has its conversation to work in; no review was started.`);
       }
       throw e;
     }
