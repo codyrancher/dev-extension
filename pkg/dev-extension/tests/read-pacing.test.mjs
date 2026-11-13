@@ -219,3 +219,25 @@ test('findings are posted together, from the pager, once every one is marked goo
   assert.match(pager, /findingsToPost\(shownSection, item\)\.ready/);
   assert.match(pager, /marked good/);
 });
+
+test('the actions row has no Focus, no second Full review and no Demo the change', () => {
+  const rail = source('components/WorkspaceRail.vue');
+  const skills = source('workspace-rail.ts');
+
+  assert.doesNotMatch(rail, /label: 'Focus', run: 'openFocus'/);
+  assert.doesNotMatch(skills, /label: 'Demo the change'/);
+  assert.doesNotMatch(skills, /label: 'Full review', skill: 'my-pr-full-review'/, 'the stage\'s own primary is the review');
+});
+
+test('"For review" ends with the linked pull requests and issues, as buttons that open on GitHub', () => {
+  const rail = source('components/WorkspaceRail.vue');
+  const linked = rail.slice(rail.indexOf('    linkedItems() {'), rail.indexOf('    actionRow() {'));
+
+  assert.match(linked, /closingRefs\(body, this\.repo\)/, 'a review: the issues its pull request closes');
+  assert.ok(linked.includes('/^PR #\\d+/.test(link.label)'), 'a fix: the pull request it became');
+  const at = rail.indexOf('v-for="section in evidence"');
+  const row = rail.slice(at, rail.indexOf('v-if="lookingBack"', at));
+
+  assert.ok(row.indexOf('v-for="link in linkedItems"') > row.indexOf('openCameBack(section)'), 'after the sections');
+  assert.match(row, /target="_blank"/);
+});

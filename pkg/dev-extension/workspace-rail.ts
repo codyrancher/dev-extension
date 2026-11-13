@@ -1601,10 +1601,14 @@ export function skillsFor(kind: WorkspaceStatus['kind'], stage: Stage, reviewed 
       // Two, not three. `my-pr-review` ("Comments only") is the first half of what Full review
       // already does, and offering both at the stage where a review has not started yet is
       // asking somebody to choose between a review and most of a review.
-      return [
-        { label: 'Full review', skill: 'my-pr-full-review', note: 'Demo the change, demo the issue, review the diff, verify, refine and final-pass every comment', fresh: true },
-        { label: 'Demo the change', skill: 'my-pr-demo-changes', note: 'Record what the PR changes, against its own build' },
-      ];
+      /*
+       * None. The stage's own primary is the review - "Full review", or "Review this PR" before
+       * one has run - and a skill button of the same name beside it started the same pass in a
+       * conversation of its own: two buttons for one thing, on the row a person reads to decide.
+       * "Demo the change" went with it, at the user's word: it is a pass of the review, and the
+       * skill is still there to be asked for from a conversation.
+       */
+      return [];
     case 'findings':
       // A second pass has one question - what did they change - and `reviewAgain` on the stage
       // itself is the button that asks it. Verifying, sharpening and final-passing are for
@@ -1626,7 +1630,6 @@ export function skillsFor(kind: WorkspaceStatus['kind'], stage: Stage, reviewed 
        */
       return [
         { label: 'Verify the findings', skill: 'my-pr-comment-verify', note: 'Prove each comment with a recording or a screenshot attached to it' },
-        { label: 'Demo the change', skill: 'my-pr-demo-changes', note: 'Record what the PR changes, against its own build' },
       ];
     case 'submitted':
       // Nothing. The review is filed and it is the developer's turn, so there is no pass over

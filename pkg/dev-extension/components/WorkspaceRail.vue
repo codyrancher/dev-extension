@@ -49,6 +49,7 @@ import { isProjectConversationId } from '../conversation-id.mjs';
 // of the workspace's own. Pure and tested, because this has been wrong three times and each time
 // it looked like the button doing nothing. See conversation-pick.mjs.
 import { isDiscussion } from '../conversation-pick.mjs';
+import { closingRefs } from '../linked-refs.mjs';
 import {
   listConversations, startPaneDetached, workspaceAgentStates, renameConversation, endConversation, forkConversation
 } from '../conversations';
@@ -75,14 +76,14 @@ import { TRIAGE_ACTIONS, JIRA_BASE } from '../jira';
 import { TRIAGE_MOVES, jiraStageOf, actionForStatus } from '../jira-steps.mjs';
 import { movedNote } from '../review-anchors.mjs';
 import { watch } from '../events';
-import { watchGithubItem } from '../github-store';
+import { watchGithubItem, githubStore } from '../github-store';
 import { workspaceNumbers } from '../stage-derive.mjs';
 import JiraTriage from './JiraTriage.vue';
 import AsyncButton from '@shell/components/AsyncButton';
 import {
   deleteWorkspace, devFetch, workspaceMediaListUrl
 } from '../api';
-import { DEV_PRODUCT, BLANK_CLUSTER, WORKSPACES_ROUTE, FOCUS_ROUTE } from '../config/constants';
+import { DEV_PRODUCT, BLANK_CLUSTER, WORKSPACES_ROUTE } from '../config/constants';
 // `this.narrow`: on a phone the conversations are a card of buttons and the chat is a sheet,
 // which is not something a media query can express.
 import { NarrowMixin } from '../design/narrow';
@@ -519,6 +520,41 @@ export default {
     /** The stage being looked at is one that has not come yet: said as ahead, not back. */
     lookingAhead() {
       return this.lookingBack && this.steps.findIndex((s) => s.key === this.viewing) > this.currentIndex;
+    },
+
+    /**
+     * The pull requests and issues this work is linked to, as the last buttons of "For review":
+     * for a review, the issues its pull request says it closes ("Fixes #19752", read off the
+     * description the store holds); for a fix, the pull request it became. Each opens on GitHub.
+     * The workspace's own issue or pull request is not here - the header links it.
+     */
+    linkedItems() {
+      const s = this.status;
+
+      if (!s) {
+        return [];
+      }
+      const out = [];
+
+      if (s.kind === 'review' && s.pr) {
+        const body = githubStore.items[`${ this.repo }#${ s.pr }`]?.detail?.meta?.body || '';
+
+        for (const ref of closingRefs(body, this.repo)) {
+          out.push({
+            key:   `issue:${ ref.repo }#${ ref.number }`,
+            label: ref.repo === this.repo ? `Issue #${ ref.number }` : `${ ref.repo }#${ ref.number }`,
+            url:   `https://github.com/${ ref.repo }/issues/${ ref.number }`,
+          });
+        }
+      } else {
+        for (const link of s.links || []) {
+          if (/^PR #\d+/.test(link.label)) {
+            out.push({ key: `pr:${ link.url }`, label: link.label, url: link.url });
+          }
+        }
+      }
+
+      return out;
     },
 
     /**
@@ -1600,22 +1636,6 @@ export default {
 
     /** The conversation is on the page; every other view opens over it. */
     /**
-     * This workspace's card in the deck, not the deck's first card.
-     *
-     * `ws:<name>` is the key priority.ts gives a workspace item, and Focus already reads a
-     * `card` query out of the URL to decide which one it opens on - so this is a link, with no
-     * new mechanism behind it. A workspace with no card in the deck right now still opens
-     * Focus; it lands on the deck rather than on nothing.
-     */
-    openFocus() {
-      this.$router.push({
-        name:   FOCUS_ROUTE,
-        params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER },
-        query:  { card: `ws:${ this.workspace.name }` },
-      });
-    },
-
-    /**
      * One of "what came back", pressed.
      *
      * A section whose whole content is the way into the diff viewer goes straight there, rather
@@ -1897,21 +1917,8 @@ export default {
       if (!this.action) {
         return [];
       }
-      /*
-       * Focus is on every stage, and it is added here rather than written into each one.
-       *
-       * The deck is where this work is meant to live - the rail is the one piece of it that
-       * still has its own page - so every stage offers the way across, to this workspace's own
-       * card rather than to the top of the deck. Written once because it belongs to all of
-       * them equally: a stage-by-stage copy would be ten chances for one to be forgotten, and
-       * the stages that gained buttons this week would have been the ones that missed it.
-       *
-       * It is a decision, not a prompt, so it sits with "your call" and never on the agent's
-       * side.
-       */
-      const focus = this.workspace?.name
-        ? [{ label: 'Focus', run: 'openFocus', isFocus: true }]
-        : [];
+      // No Focus here any more, at the user's word: the deck is a page of its own, reached from
+      // the sidebar, and a button on every stage's row was one more thing to read past.
       /*
        * A stage may have no primary at all, and that is a real state rather than a gap.
        *
@@ -1922,7 +1929,7 @@ export default {
        * button with no label and no action, which is the one outcome worse than no button.
        */
       const primary = this.action.primary ? [{ ...this.action.primary, isPrimary: true }] : [];
-      const all = [...this.action.tools, ...focus, ...primary];
+      const all = [...this.action.tools, ...primary];
 
       return all.filter((a) => (kind === 'agent' ? this.agentSide(a) : !this.agentSide(a)));
     },
@@ -3883,7 +3890,7 @@ export default {
       <section class="workspace-rail__came-back">
         <h3 class="workspace-rail__came-back-label">{{ lookingAhead ? `Ahead: ${ shownLabel }` : lookingBack ? `From ${ shownLabel }` : current ? 'For review' : 'Reading…' }}</h3>
         <div
-          v-if="!evidence.length"
+          v-if="!evidence.length && !linkedItems.length"
           class="workspace-rail__came-back-empty"
         >
           {{ reading ? 'Reading…' : 'Nothing to show for this stage yet.' }}
@@ -3916,6 +3923,23 @@ export default {
             </span>
             <i class="icon icon-chevron-right" />
           </button>
+          <!--
+            The linked pull requests and issues, last: buttons like the rest, that open on GitHub.
+            See linkedItems.
+          -->
+          <a
+            v-for="link in linkedItems"
+            :key="link.key"
+            :href="link.url"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="workspace-rail__came-back-item"
+            data-testid="dev-for-review-link"
+            :title="`Open ${ link.label } on GitHub`"
+          >
+            <span class="workspace-rail__came-back-name">{{ link.label }}</span>
+            <i class="icon icon-external-link" />
+          </a>
         </div>
         <button
           v-if="lookingBack"
@@ -6329,8 +6353,10 @@ export default {
 
 
   &__came-back-item {
-    display:       inline-flex;
-    align-items:   center;
+    display:         inline-flex;
+    align-items:     center;
+    // The linked pull requests and issues are links drawn as these buttons.
+    text-decoration: none;
     gap:           6px;
     min-height:    0;
     padding:       4px 10px;
