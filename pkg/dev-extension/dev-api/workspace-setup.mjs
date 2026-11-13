@@ -64,10 +64,11 @@ const SETUP_OPENS = ['send', 'leave', 'new'];
 const SETUP_CLIS = ['', 'agy'];
 /**
  * The first messages dev-api writes itself, from the prompts the person can edit: what the review,
- * review-the-new-commits and address-the-feedback buttons say. A script names one rather than
- * carrying a copy of the words, which would go stale the first time the prompt is edited.
+ * review-the-new-commits and address-the-feedback buttons say, and My Work's "Start fix". A script
+ * names one rather than carrying a copy of the words, which would go stale the first time the
+ * prompt is edited.
  */
-export const MESSAGE_TEMPLATES = ['review', 'review-again', 'address-feedback'];
+export const MESSAGE_TEMPLATES = ['review', 'review-again', 'address-feedback', 'fix'];
 
 function setupBad(message) {
   const error = new Error(message);
@@ -112,8 +113,10 @@ function setupNumber(value) {
  *                 else the newest the workspace has, else a new one. 'none': always a new one.
  *   open          when the found conversation's pane is running: 'send' (default) types the message
  *                 into it, 'leave' leaves it alone and says nothing, 'new' starts one beside it.
- *   template      instead of `prompt`: one of MESSAGE_TEMPLATES, which dev-api writes for `pr`.
+ *   template      instead of `prompt`: one of MESSAGE_TEMPLATES, which dev-api writes for `pr` -
+ *                 or, for `fix`, for `issue`.
  *   pr            the pull request a template is about; the workspace's own, from its name, if not.
+ *   issue         the issue a `fix` is about; the workspace's own, from its name, if not.
  *   newTitle      what a conversation made new is called, when that differs from the one looked for
  *                 (`Review #9: new commits` beside an open `Review #9`).
  *   once          a key the message is sent once for: a second request with it says where the first
@@ -222,6 +225,7 @@ export function messageRequest(m) {
     open,
     template,
     pr:       setupNumber(m.pr),
+    issue:    setupNumber(m.issue),
     newTitle: setupText(m.newTitle, 120).replace(/\s+/g, ' ').trim(),
     once,
   };

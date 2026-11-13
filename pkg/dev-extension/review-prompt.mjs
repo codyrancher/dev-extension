@@ -19,6 +19,14 @@ export function reviewAgainPrompt(pr, repo = 'rancher/dashboard') {
 }
 
 /**
+ * What a fix conversation opens with: My Work's "Start fix" words (reviews.ts, `startIssueFix`),
+ * and dev-api's when an automation starts the fix of an issue I am assigned. Prose, as above.
+ */
+export function fixPrompt(issue, repo = 'rancher/dashboard') {
+  return `Use the my-issue-fix skill to fix ${ repo } issue #${ issue } — this project was created for it.`;
+}
+
+/**
  * What "Address the feedback" sends (workspace-rail.ts, `answerFeedback`), as a template: the
  * rail's default, and dev-api's when an automation sends it and nobody has edited the prompt.
  */

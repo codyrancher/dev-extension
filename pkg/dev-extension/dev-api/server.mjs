@@ -48,12 +48,12 @@ import {
   rancherTokenScript, firstWorkingTokenScript, environmentScript, checkoutScript, repoFromGitConfig,
 } from '../workspace-provision.mjs';
 import {
-  reviewPrompt, reviewAgainPrompt, ANSWER_FEEDBACK_TEMPLATE, expandTemplate
+  reviewPrompt, reviewAgainPrompt, fixPrompt, ANSWER_FEEDBACK_TEMPLATE, expandTemplate
 } from '../review-prompt.mjs';
 import { pickConversation, isDiscussion } from '../conversation-pick.mjs';
 import { locationSlug, conversationProject } from '../conversation-id.mjs';
 import {
-  SETUP_STEPS, WORKSPACE_NAME, DELIVERY_WAIT_MS, setupRequest, resolveName, nameContext, newSetup, addConversation, setupToStart, setupToConfirm,
+  SETUP_STEPS, WORKSPACE_NAME, DELIVERY_WAIT_MS, MESSAGE_TEMPLATES, setupRequest, resolveName, nameContext, newSetup, addConversation, setupToStart, setupToConfirm,
   setupAdvance, setupNoted, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, deliveryOf,
 } from './workspace-setup.mjs';
 import { paneSendScript } from '../pane-send.mjs';
@@ -2462,8 +2462,9 @@ const OPENAPI = {
                       cli:          { type: 'string', enum: ['', 'agy'] },
                       find:         { type: 'string', enum: ['title', 'any', 'none'] },
                       open:         { type: 'string', enum: ['send', 'leave', 'new'] },
-                      template:     { type: 'string', enum: ['review', 'review-again', 'address-feedback'], description: 'Instead of prompt: a first message dev-api writes for `pr`, with the person\'s edits.' },
+                      template:     { type: 'string', enum: MESSAGE_TEMPLATES, description: 'Instead of prompt: a first message dev-api writes for `pr` (for `fix`, `issue`), with the person\'s edits.' },
                       pr:           { type: 'integer', description: 'The pull request a template is about; the workspace\'s own by default.' },
+                      issue:        { type: 'integer', description: 'The issue a `fix` is about; the workspace\'s own by default.' },
                       newTitle:     { type: 'string', description: 'What a conversation made new is called, when it differs from `title`.' },
                       once:         { type: 'string', description: 'Sent once for this key: a repeat says where the first went and does nothing.' },
                     },
@@ -12936,10 +12937,19 @@ async function wsSetupSettled(name, timeoutMs = WS_POD_WAIT_MS + 10 * 60_000) {
 /**
  * The words of a named first message, for the pull request it is about: the review, the review of
  * the new commits, and the address-the-feedback prompt with the person's edit of it if there is one
- * (Settings → prompts, `answerFeedback`). Written here so a script names the message rather than
- * carrying a copy that goes stale.
+ * (Settings → prompts, `answerFeedback`) - or, for a fix, the issue it is about: My Work's "Start
+ * fix". Written here so a script names the message rather than carrying a copy that goes stale.
  */
-async function templatePrompt(template, { repo, pr, workspace }) {
+async function templatePrompt(template, {
+  repo, pr, issue, workspace,
+}) {
+  if (template === 'fix') {
+    if (!(issue > 0)) {
+      throw failure(400, 'A "fix" message is about an issue: send "issue", or name the workspace for one.');
+    }
+
+    return fixPrompt(issue, repo);
+  }
   if (!(pr > 0)) {
     throw failure(400, `A "${ template }" message is about a pull request: send "pr", or name the workspace for one.`);
   }
@@ -13092,7 +13102,9 @@ async function workspaceRequest(body, req, { wait = 0 } = {}) {
     const message = asked.message?.template
       ? {
         ...asked.message,
-        prompt: await templatePrompt(asked.message.template, { repo, pr: asked.message.pr || nameContext(name).pr, workspace: name }),
+        prompt: await templatePrompt(asked.message.template, {
+          repo, pr: asked.message.pr || nameContext(name).pr, issue: asked.message.issue || nameContext(name).issue, workspace: name,
+        }),
       }
       : asked.message;
     const conversation = message ? await wsConversation(name, message) : null;

@@ -33,7 +33,7 @@ import type { GithubBoardStatus } from './github';
 import { source } from './source-cache.mjs';
 import { DEV_API_IN_CLUSTER, lteName } from './config/constants';
 import { defaultRancherValues, lastRancherValues } from './ranchers';
-import { reviewPrompt as sharedReviewPrompt } from './review-prompt.mjs';
+import { reviewPrompt as sharedReviewPrompt, fixPrompt as sharedFixPrompt } from './review-prompt.mjs';
 import { TRIAGE_ACTIONS, jiraWorkspaceName, roleForStep } from './jira-steps.mjs';
 import { diffAnchors, resolveAnchors, lostMessage } from './review-anchors.mjs';
 import { itemOfPath, writeGithub } from './github-store';
@@ -782,8 +782,8 @@ export function reviewPrompt(pr: number, repo = DEFAULT_REPO): string {
 }
 
 export function fixPrompt(num: number, repo = DEFAULT_REPO): string {
-  // Prose, not `/my-issue-fix` - see reviewPrompt.
-  return `Use the my-issue-fix skill to fix ${ repo } issue #${ num } — this project was created for it.`;
+  // review-prompt.mjs, which dev-api starts the fix of an assigned issue with too.
+  return sharedFixPrompt(num, repo);
 }
 
 /**

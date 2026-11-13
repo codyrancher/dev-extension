@@ -58,7 +58,7 @@ test('a request is checked and put in one shape', () => {
   assert.equal(r.title, 'Fix the thing');
   assert.equal(r.create, true);
   assert.deepEqual(r.message, {
-    prompt: 'Review it', title: 'Review #123', conversation: '', from: '', context: '', cli: '', find: 'title', open: 'send', template: '', pr: null, newTitle: '', once: '',
+    prompt: 'Review it', title: 'Review #123', conversation: '', from: '', context: '', cli: '', find: 'title', open: 'send', template: '', pr: null, issue: null, newTitle: '', once: '',
   });
   assert.equal(setupRequest({ name: 'x', create: false }).create, false);
   assert.equal(setupRequest({ name: 'x' }).message, null, 'no message: a workspace with nothing started in it');
@@ -549,6 +549,7 @@ test('a named message is written by dev-api, the person\'s edit of the feedback 
     failure:                  (status, message) => Object.assign(new Error(message), { status }),
     reviewPrompt:             (pr, repo) => `review ${ repo }#${ pr }`,
     reviewAgainPrompt:        (pr, repo) => `again ${ repo }#${ pr }`,
+    fixPrompt:                (issue, repo) => `fix ${ repo }#${ issue }`,
     promptOverrides:          async() => ({ answerFeedback: 'Mine: {{ subject }} in {{ workspace }}' }),
     ANSWER_FEEDBACK_TEMPLATE: 'default {{ pr }}',
     expandTemplate:           (t, v) => t.replace(/\{\{\s*(\w+)\s*\}\}/g, (m, k) => v[k] ?? ''),
@@ -562,6 +563,43 @@ test('a named message is written by dev-api, the person\'s edit of the feedback 
   assert.throws(() => setupRequest({ name: 'x', message: { template: 'review', prompt: 'and words' } }), /not both/);
   assert.throws(() => setupRequest({ name: 'x', message: { template: 'deploy' } }), /"template" is one of/);
   assert.throws(() => setupRequest({ name: 'x', message: { once: 'a b' } }), /"once"/);
+});
+
+test('a fix is written for the issue it is about, in My Work\'s words, and is refused without one', async() => {
+  const { fixPrompt } = await import('../review-prompt.mjs');
+  const stubs = {
+    failure:                  (status, message) => Object.assign(new Error(message), { status }),
+    reviewPrompt:             () => assert.fail('a fix is not a review'),
+    reviewAgainPrompt:        () => assert.fail('a fix is not a review'),
+    fixPrompt,
+    promptOverrides:          async() => ({}),
+    ANSWER_FEEDBACK_TEMPLATE: '',
+    expandTemplate:           () => assert.fail('a fix has no template to fill'),
+  };
+  const templatePrompt = built(stubs, slice('templatePrompt'), 'templatePrompt');
+
+  // The words the "Start fix" button always sent (reviews.ts), em dash and all.
+  assert.equal(await templatePrompt('fix', { repo: 'rancher/dashboard', issue: 4152, pr: null }), 'Use the my-issue-fix skill to fix rancher/dashboard issue #4152 — this project was created for it.');
+  assert.equal(await templatePrompt('fix', { repo: 'rancher/dashboard', issue: 4152, pr: 19836 }), fixPrompt(4152, 'rancher/dashboard'), 'the issue, not a pull request that closes it');
+  await assert.rejects(templatePrompt('fix', { repo: 'a/b', issue: null, pr: 9 }), (e) => e.status === 400 && /about an issue/.test(e.message), 'a pull request is not an issue to fix');
+
+  // The request: `fix` is a template, and the issue a number like `pr`.
+  const asked = setupRequest({
+    name: 'issue-4152', message: {
+      title: 'Fix #4152', template: 'fix', issue: '4152', from: 'issue-4152-fix', open: 'leave',
+    },
+  });
+
+  assert.equal(asked.message.template, 'fix');
+  assert.equal(asked.message.issue, 4152);
+  assert.equal(asked.message.pr, null);
+  assert.equal(setupRequest({ name: 'x', message: { template: 'fix', issue: -3 } }).message.issue, null, 'not an issue number: the name\'s is used');
+  assert.throws(() => setupRequest({ name: 'x', message: { template: 'fix', prompt: 'and words' } }), /not both/);
+
+  // dev-api gives it the message's issue, else the one the workspace is named for (lte-issue-4152).
+  assert.match(slice('workspaceRequest'), /templatePrompt\(asked\.message\.template, \{[^}]*issue: asked\.message\.issue \|\| nameContext\(name\)\.issue/);
+  // One copy of the words: the button's fixPrompt is the shared one.
+  assert.match(read('reviews.ts'), /export function fixPrompt\(num: number, repo = DEFAULT_REPO\): string \{\n[^\n]*\n  return sharedFixPrompt\(num, repo\);/);
 });
 
 test('a conversation made new takes newTitle; "any" finds the workspace\'s own work on the PR first', async() => {

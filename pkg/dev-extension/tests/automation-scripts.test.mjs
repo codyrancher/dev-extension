@@ -7,7 +7,8 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import {
-  REVIEW_PR_SCRIPT, REVIEW_PR_CONDITION, REVIEW_NEW_COMMITS_SCRIPT, REVIEW_NEW_COMMITS_CONDITION, ADDRESS_FEEDBACK_SCRIPT, ADDRESS_FEEDBACK_CONDITION, withoutReviewAction,
+  REVIEW_PR_SCRIPT, REVIEW_PR_CONDITION, REVIEW_NEW_COMMITS_SCRIPT, REVIEW_NEW_COMMITS_CONDITION, ADDRESS_FEEDBACK_SCRIPT, ADDRESS_FEEDBACK_CONDITION, FIX_ASSIGNED_SCRIPT, FIX_ASSIGNED_CONDITION,
+  withoutReviewAction,
 } from '../automation-scripts.mjs';
 import { actionOf } from '../dev-api/automation-rules.mjs';
 
@@ -231,4 +232,83 @@ test('address-feedback script: a reviewer off the team is left for me, and nothi
 
   assert.equal(mate.asked.length, 1);
   assert.equal(mate.stdout.trim().split('\n').pop(), 'Sent to Fix #11 in issue-11.');
+});
+
+/** An issue assigned to me, as the events poll records it (issue.assigned on rancher/dashboard#4152). */
+const assignedIssue = (over = {}) => ({
+  kind:      'issue',
+  repo:      'rancher/dashboard',
+  number:    4152,
+  title:     'Cannot redirect back to "previous" page & after login',
+  url:       'https://github.com/rancher/dashboard/issues/4152',
+  state:     'open',
+  draft:     false,
+  author:    'link-duan',
+  labels:    ['area/auth', 'kind/bug'],
+  assignees: ['codyrancher', 'izaac'],
+  roles:     {
+    assignee: true, requested: false, reviewer: false, author: false, workspace: false
+  },
+  self: false,
+  ...over,
+});
+
+test('fix script: one request to the workspace API, the fix as the issue workspace\'s first message, and its one sentence', { skip: !hasShell && 'no sh/curl' }, async() => {
+  const r = await run(FIX_ASSIGNED_SCRIPT, assignedIssue(), { status: 200, body: { note: 'Fix #4152 in lte-issue-4152 took its first message.' } });
+
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(sent(r), {
+    name:    'issue-4152',
+    repo:    'rancher/dashboard',
+    title:   'Cannot redirect back to "previous" page & after login',
+    context: { issue: 4152 },
+    message: {
+      title: 'Fix #4152', template: 'fix', issue: 4152, from: 'issue-4152-fix', open: 'leave',
+    },
+  });
+  assert.match(r.stdout, /Fixing rancher\/dashboard#4152/);
+  assert.equal(r.stdout.trim().split('\n').pop(), 'Fix #4152 in lte-issue-4152 took its first message.', 'the last line is what the run shows');
+});
+
+test('fix script: the team does not come into it - an issue is mine because it was assigned to me', { skip: !hasShell && 'no sh/curl' }, async() => {
+  const r = await run(FIX_ASSIGNED_SCRIPT, assignedIssue({ author: 'someone-off-the-team' }), undefined, { TEAM });
+
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(sent(r).message.template, 'fix');
+});
+
+test('fix script: a pull request assigned to me starts no fix, and asks nothing', { skip: !hasShell && 'no sh/curl' }, async() => {
+  const r = await run(FIX_ASSIGNED_SCRIPT, assignedIssue({ kind: 'pr', number: 19836, branch: 'fix-4152' }));
+
+  assert.equal(r.code, 2);
+  assert.equal(r.asked.length, 0);
+  assert.match(r.stderr, /rancher\/dashboard#19836 is a pull request/);
+});
+
+test('fix script: by hand there is no issue, so it says how to try it and asks nothing', { skip: !hasShell && 'no sh/curl' }, async() => {
+  const r = await run(FIX_ASSIGNED_SCRIPT, null);
+
+  assert.equal(r.code, 2);
+  assert.equal(r.asked.length, 0);
+  assert.match(r.stderr, /No issue to fix.*Run an automation on this/);
+});
+
+test('fix script: dev-api refusing is a failed run with its answer', { skip: !hasShell && 'no sh/curl' }, async() => {
+  const r = await run(FIX_ASSIGNED_SCRIPT, assignedIssue(), { status: 400, body: { error: 'A "fix" message is about an issue.' } });
+
+  assert.notEqual(r.code, 0);
+  assert.match(r.stderr, /about an issue/);
+});
+
+test('fix condition: an open issue assigned to me that has no workspace yet', async() => {
+  const vm = await import('node:vm');
+  const { conditionScope } = await import('../dev-api/automation-rules.mjs');
+  const holds = (payload, workspace = '') => FIX_ASSIGNED_CONDITION.split('\n').every((line) => vm.runInContext(`(${ line }\n)`, vm.createContext(conditionScope({ payload, workspace }, 'codyrancher'))));
+
+  assert.deepEqual(FIX_ASSIGNED_CONDITION.split('\n'), ["p.kind === 'issue'", "p.state === 'open'", 'p.roles.assignee', '!workspace']);
+  assert.equal(holds(assignedIssue()), true);
+  assert.equal(holds(assignedIssue(), 'lte-issue-4152'), false, 'a workspace for it is work already started: a stopped fix would be started over');
+  assert.equal(holds(assignedIssue({ kind: 'pr' })), false, 'a pull request is not an issue to fix');
+  assert.equal(holds(assignedIssue({ state: 'closed' })), false, 'nothing to fix in a closed issue');
+  assert.equal(holds(assignedIssue({ roles: { assignee: false } })), false, 'somebody else\'s');
 });

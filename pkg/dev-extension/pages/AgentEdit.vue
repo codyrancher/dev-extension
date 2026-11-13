@@ -26,7 +26,7 @@ import {
 } from '../config/constants';
 
 import {
-  REVIEW_NEW_COMMITS_SCRIPT, REVIEW_NEW_COMMITS_CONDITION, REVIEW_PR_SCRIPT, REVIEW_PR_CONDITION, ADDRESS_FEEDBACK_SCRIPT, ADDRESS_FEEDBACK_CONDITION
+  REVIEW_NEW_COMMITS_SCRIPT, REVIEW_NEW_COMMITS_CONDITION, REVIEW_PR_SCRIPT, REVIEW_PR_CONDITION, ADDRESS_FEEDBACK_SCRIPT, ADDRESS_FEEDBACK_CONDITION, FIX_ASSIGNED_SCRIPT, FIX_ASSIGNED_CONDITION
 } from '../automation-scripts.mjs';
 
 const SCRIPT_EXAMPLE_STAGE = `# $EVENT_WORKSPACE reached $(jq -r .payload.toLabel "$EVENT_FILE").
@@ -68,6 +68,15 @@ const TEMPLATES = {
     },
     evt: {
       source: 'github', names: 'pr.reviewed', repos: '', authors: '', condition: ADDRESS_FEEDBACK_CONDITION,
+    },
+  },
+  // An issue assigned to me: its workspace made and the fix started, as My Work's "Start fix" does.
+  'fix-when-assigned': {
+    def: {
+      name: 'fix-when-assigned', description: 'Starts the fix of each issue I am assigned - what My Work\'s "Start fix" does: the issue\'s workspace, and a Fix #N conversation with the fix as its first message.', action: 'script', script: FIX_ASSIGNED_SCRIPT, timeoutSec: 1800,
+    },
+    evt: {
+      source: 'github', names: 'issue.assigned', repos: '', authors: '', condition: FIX_ASSIGNED_CONDITION,
     },
   },
   'stage-script': {

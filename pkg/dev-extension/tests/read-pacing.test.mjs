@@ -177,3 +177,20 @@ test('the conversations strip\'s + has dev-api prepare the workspace before its 
     assert.ok(start.indexOf('prepareWorkspaceNow(this.workspace.name)') < start.indexOf(starts), file);
   }
 });
+
+test('the Tools bar has one Static site share entry, which opens the list of everything shared', () => {
+  const tools = source('components/WorkspaceTools.vue');
+  const entries = tools.slice(tools.indexOf('    entries() {'), tools.indexOf('    opened() {'));
+
+  assert.match(entries, /this\.sharesEntry,/, 'one entry for the shares');
+  assert.doesNotMatch(entries, /shareRows\.map/, 'not one per share');
+  assert.match(tools, /label:\s+'Static site share'/);
+  // The list: both of this panel's sites, and every one an agent made, each with its own actions.
+  const panel = tools.slice(tools.indexOf('v-else-if="opened.shares"'), tools.indexOf('v-else-if="opened.self"'));
+
+  assert.match(panel, /v-for="site in shareRows"/);
+  assert.match(panel, /v-for="a in agentMade"/);
+  for (const act of ['rebuild(site.kind)', 'unshare(site.kind)', 'picking = site.kind']) {
+    assert.ok(panel.includes(act), act);
+  }
+});

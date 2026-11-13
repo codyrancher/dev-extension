@@ -192,3 +192,49 @@ workspace "$(WS=$WS node -p '
 
 /** My pull request, a review asking for changes, and a workspace that holds the work. */
 export const ADDRESS_FEEDBACK_CONDITION = "p.roles.author\np.review.state === 'changes_requested'\nworkspace";
+
+/**
+ * "Fix the issue", for an issue I am assigned: My Work's "Start fix", as one request to POST
+ * /workspaces - the issue-<number> workspace made if it is not there, and a "Fix #<n>" conversation
+ * in it whose first message is the fix (dev-api writes it: `template: 'fix'`). A fix that is open is
+ * left alone.
+ *
+ * No team rule: $TEAM is about whose pull request is reviewed or whose review is answered, and an
+ * issue is mine to fix because it was assigned to me, whoever wrote it up.
+ */
+export const FIX_ASSIGNED_SCRIPT = `#!/bin/sh
+# Fix an issue I am assigned: what My Work's "Start fix" does. One request to dev-api's workspace
+# API makes the issue's workspace if it is not there and gives a "Fix #N" conversation in it the fix
+# as its first message; dev-api starts it once the workspace is ready. A fix already open is left
+# alone. Whoever wrote the issue, the fix starts: being assigned it is what makes it mine, so my
+# team ($TEAM), which is about whose pull request it is, does not come into it.
+set -eu
+field() { node -p "String(process.argv[1].split('.').reduce((o, k) => o?.[k], require(process.env.EVENT_FILE).payload) ?? '')" "$1"; }
+${ WORKSPACE_REQUEST }
+REPO=$(field repo)
+ISSUE=$(field number)
+KIND=$(field kind)
+if [ "$KIND" = "pr" ]; then
+  echo "$REPO#$ISSUE is a pull request, not an issue, so no fix was started: this runs on an issue I am assigned." >&2
+  exit 2
+fi
+if [ "$KIND" != "issue" ] || [ -z "$ISSUE" ] || [ -z "$REPO" ]; then
+  echo "No issue to fix: this runs on an issue I am assigned. To try it by hand, open one on Events and use 'Run an automation on this'." >&2
+  exit 2
+fi
+echo "Fixing $REPO#$ISSUE, assigned to me."
+workspace "$(node -p '
+  const p = require(process.env.EVENT_FILE).payload;
+  const n = Number(p.number);
+  JSON.stringify({
+    name: "issue-" + n, repo: p.repo, title: p.title || "", context: { issue: n },
+    message: { title: "Fix #" + n, template: "fix", issue: n, from: "issue-" + n + "-fix", open: "leave" },
+  })')"
+`;
+
+/**
+ * An issue, open, assigned to me, and no workspace for it yet. One that has a workspace is work I
+ * started myself - a fix from My Work, then the assignment to say so - and a fix there that has
+ * stopped would be resumed with the fix from the start, over whatever it had done.
+ */
+export const FIX_ASSIGNED_CONDITION = "p.kind === 'issue'\np.state === 'open'\np.roles.assignee\n!workspace";

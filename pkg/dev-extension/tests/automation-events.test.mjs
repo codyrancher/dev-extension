@@ -67,6 +67,28 @@ test('an item that appears after the baseline is an assignment', () => {
   assert.equal(round.events[0].subject, 'rancher/dashboard#101');
 });
 
+test('an issue assigned to me carries what the fix automation reads, however it comes to be mine', () => {
+  const reads = (e) => ({
+    name: e.name, kind: e.payload.kind, repo: e.payload.repo, number: e.payload.number, title: e.payload.title, state: e.payload.state, assignee: e.payload.roles.assignee,
+  });
+  const want = {
+    name: 'issue.assigned', kind: 'issue', repo: 'rancher/dashboard', number: 101, title: 'Fix the thing', state: 'open', assignee: true,
+  };
+  // New to the assigned search after the baseline.
+  const fresh = githubRound({ items: {}, baselined: true, sets: WATCH_SETS }, [issue()], { me: ME, now: T1 });
+
+  assert.deepEqual(fresh.events.map(reads), [want]);
+  // Watched already because a workspace is about it (a fix started by hand), and then assigned to me.
+  const watched = itemEvents(null, issue({ assignees: { nodes: [] } }), {
+    me: ME, now: T0, quiet: true, hint: { workspace: true },
+  }).snapshot;
+  const { events } = itemEvents(watched, issue({ updatedAt: T1 }), { me: ME, now: T1, hint: { workspace: true } });
+
+  assert.deepEqual(events.map(reads), [want]);
+  // A pull request assigned to me is its own event, which the fix automation does not listen for.
+  assert.deepEqual(names(githubRound({ items: {}, baselined: true, sets: WATCH_SETS }, [pr()], { me: ME, now: T1 }).events), ['pr.assigned']);
+});
+
 test('a new comment, an edit to one, and an old one coming back into the window', () => {
   const window = Array.from({ length: 30 }, (_, i) => ({
     id: `c${ i }`, createdAt: `2026-11-0${ 1 + (i % 8) }T00:00:${ String(i).padStart(2, '0') }Z`, body: `c${ i }`, author: { login: 'x' },

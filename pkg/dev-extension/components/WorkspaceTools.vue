@@ -78,11 +78,12 @@ export default {
       released: false,
       stopTools: null,
       /*
-       * The two shares, beside the tools rather than on a tab of their own.
+       * The static sites this workspace shares, beside the tools rather than on a tab of their own.
        *
        * A share is not a leased tool - it is an Installation that outlives the lease and has a
        * public address - but it answers the same question the tools row answers, "what can
-       * this workspace give me", and it was two clicks away on another tab.
+       * this workspace give me". Two kinds are built here, the dashboard and its Storybook, each
+       * an Installation of the dashboard-preview App; an agent can make more (agentMade).
        */
       shares:   { dashboard: null, storybook: null },
       /** Which Rancher a share talks to; the starred one unless somebody picks another. */
@@ -112,44 +113,59 @@ export default {
      * say what *can* be attached as what is: the agent knows the four, and the person looking at
      * the page should not have to.
      */
-    /** The two shares, as rows of the same shape the tools use. */
+    /**
+     * The sites this panel builds - the branch's Rancher dashboard and its Storybook, each an
+     * Installation of the dashboard-preview App - with what each is doing now. A share an agent
+     * made is listed beside them (agentMade), not folded into one of these: it is a different App
+     * under its own name, managed where it was made.
+     */
     shareRows() {
       return [
-        { kind: 'dashboard', label: 'Rancher share', icon: 'icon-longhorn', what: 'Build this branch and serve it on a public address' },
-        { kind: 'storybook', label: 'Storybook share', icon: 'icon-folder', what: 'Build this branch\'s Storybook and serve it on a public address' },
+        { kind: 'dashboard', label: 'Rancher dashboard', icon: 'icon-longhorn', what: 'This branch\'s dashboard, built and served on a public address' },
+        { kind: 'storybook', label: 'Storybook', icon: 'icon-folder', what: 'This branch\'s Storybook, built and served on a public address' },
       ].map((row) => {
         const state = this.shares[row.kind];
-        /*
-         * A share an agent made counts as this one being built.
-         *
-         * The panel asked only about its own mechanism, so a workspace with two working public
-         * links reported "not built" beside them. Matched by the suffix the skill uses: a
-         * `-storybook` one is the Storybook row and anything else is the dashboard's, which is
-         * as much as the name says and more than nothing.
-         */
-        const mine = this.agentMade.filter((a) => (row.kind === 'storybook'
-          ? /storybook/i.test(a.suffix)
-          : !/storybook/i.test(a.suffix)));
+        // Whether a share EXISTS, which is not the same as whether it is serving yet. The buttons
+        // key off this - offering "Build" for one that exists would try to create a second
+        // Installation under a name that is derived and therefore taken.
+        const up = !!state?.exists;
+        const status = up ? (state.state || 'building') : 'absent';
 
         return {
           ...row,
           state,
-          agent: mine,
-          // The public sslip name when there is one, else whatever address it has.
+          up,
+          status,
+          statusText: { absent: 'not shared', building: 'building', serving: 'serving', failed: 'failed' }[status] || status,
           // Where to go, when there is somewhere: the public name first, else the proxied url.
-          href:  state?.host ? `https://${ state.host }` : (state?.url || mine[0]?.url || ''),
-          // Whether a share EXISTS, which is not the same as whether it is serving yet. The
-          // buttons key off this - offering "Share" for one that already exists would try to
-          // create a second Installation under a name that is derived and therefore taken.
-          // Built by either route. `exists` alone is this panel's own share and was the whole
-          // of the wrong answer.
-          up:    !!state?.exists || mine.length > 0,
-          /** Whether the only thing built here is an agent's, which this panel cannot manage. */
-          agentOnly: !state?.exists && mine.length > 0,
-          where:     state?.rancherUrl || '',
-          whereName: (this.ranchers.find((r) => r.url === state?.rancherUrl) || {}).name || '',
+          href:       state?.host ? `https://${ state.host }` : (state?.url || ''),
+          where:      state?.rancherUrl || '',
+          whereName:  (this.ranchers.find((r) => r.url === state?.rancherUrl) || {}).name || '',
         };
       });
+    },
+
+    /**
+     * The one entry the bar shows for all of them: "Static site share", and how many are up.
+     *
+     * It was two chips, "Rancher share" and "Storybook share", each with its own view - and blind
+     * to an agent's, which it tried to fold into whichever chip its name suggested. One entry that
+     * opens the list of everything this workspace is sharing says it in one place.
+     */
+    sharesEntry() {
+      const shared = this.shareRows.filter((row) => row.up).length + this.agentMade.length;
+      const building = this.shareRows.some((row) => row.status === 'building');
+
+      return {
+        id:     'shares',
+        kind:   'shares',
+        label:  'Static site share',
+        icon:   'icon-globe',
+        what:   'Static builds of this branch - its dashboard and its Storybook, and any an agent made - served on public addresses.',
+        up:     shared > 0,
+        state:  building ? 'building' : shared ? `${ shared } shared` : 'none shared',
+        shares: true,
+      };
     },
 
     rows() {
@@ -198,9 +214,7 @@ export default {
     entries() {
       return [
         ...this.selfRows,
-        ...this.shareRows.map((row) => ({
-          id: `share:${ row.kind }`, kind: row.kind, label: row.label, icon: row.icon, what: row.what, up: row.up, state: row.up ? 'built' : 'not built', share: row,
-        })),
+        this.sharesEntry,
         // Leased tools only. An all-in-one workspace has none to attach, and listing them as
         // "not attached" would offer something it cannot do.
         ...(this.server ? [] : this.rows).map((row) => ({
@@ -364,15 +378,13 @@ export default {
      * talking to that Rancher" - and which code path it takes is just whether a build exists.
      */
     /**
-     * Open one entry's view, and read the Ranchers while it is being read.
-     *
-     * The list is only needed by a share, and only once the person is deciding something - so
-     * it is fetched here rather than with the bar, which is drawn on every workspace page.
+     * Open one entry's view. The shares are read again as their list opens, so it says what is
+     * being shared now - and the Ranchers with them, which only a share's choices need.
      */
     openEntry(entry) {
       this.open = entry.id;
       this.picking = '';
-      if (entry.share && !this.ranchers.length) {
+      if (entry.shares) {
         this.readShares().catch(() => {});
       }
     },
@@ -432,8 +444,9 @@ export default {
       try {
         await removePreview(this.$store, this.workspace, kind);
         this.shares = { ...this.shares, [kind]: null };
-        // Nothing left to manage: the view goes with what it was about.
-        this.closeEntry();
+        this.$emit('notice', `The ${ kind === 'storybook' ? 'Storybook' : 'dashboard' } site is taken down.`);
+        // The list stays open: it holds the other sites, and this one's Build button.
+        await this.readShares();
       } catch (e) {
         this.$emit('error', e);
       } finally {
@@ -556,7 +569,7 @@ export default {
         <span class="workspace-tools__name">{{ entry.label }}</span>
         <span class="workspace-tools__state">{{ entry.state }}</span>
         <i
-          v-if="busy === entry.kind || shareBusy === entry.kind"
+          v-if="busy === entry.kind || (entry.shares ? !!shareBusy : shareBusy === entry.kind)"
           class="icon icon-spinner icon-spin"
         />
       </button>
@@ -615,118 +628,150 @@ export default {
         </div>
       </div>
 
-      <!-- A share: where it is, what it talks to, and the three things that change it. -->
+      <!--
+        Every static site this workspace shares, one row each: what it is, whether it is up, where
+        it is and what it talks to, and what can be done to it. The two this panel builds can be
+        built, rebuilt, pointed at another Rancher and released here; an agent's is listed with
+        its address and managed where it was made.
+      -->
       <div
-        v-else-if="opened.share"
+        v-else-if="opened.shares"
         class="workspace-tools__panel"
       >
         <p class="workspace-tools__what">{{ opened.what }}</p>
-        <dl class="workspace-tools__facts">
-          <dt>State</dt>
-          <dd>{{ opened.share.up ? 'Built and serving' : 'Not built' }}</dd>
-          <!--
-            Said out loud when the thing that is serving is not this panel's. An agent's share
-            is a different App under a different name, so Rebuild, Point at and Release here
-            would act on a share that does not exist and report success doing it.
-          -->
-          <template v-if="opened.share.agent.length">
-            <dt>Made by</dt>
-            <dd>
-              <span>the agent, with the rancher-share skill</span>
-              <ul class="workspace-tools__agent-shares">
-                <li
-                  v-for="a in opened.share.agent"
-                  :key="a.name"
-                >
+        <ul class="workspace-tools__sites">
+          <li
+            v-for="site in shareRows"
+            :key="site.kind"
+            class="workspace-tools__site"
+            :data-testid="`static-site-${ site.kind }`"
+          >
+            <div class="workspace-tools__site-head">
+              <i
+                class="icon"
+                :class="site.icon"
+              />
+              <span class="workspace-tools__site-name">{{ site.label }}</span>
+              <span
+                class="workspace-tools__site-state"
+                :class="`workspace-tools__site-state--${ site.status }`"
+              >{{ site.statusText }}</span>
+            </div>
+            <dl
+              v-if="site.up"
+              class="workspace-tools__facts"
+            >
+              <template v-if="site.href">
+                <dt>Address</dt>
+                <dd>
                   <a
-                    v-if="a.url"
-                    :href="a.url"
+                    :href="site.href"
                     target="_blank"
                     rel="noopener noreferrer"
-                  >{{ a.name }}</a>
-                  <span v-else>{{ a.name }} — no public name yet</span>
-                </li>
-              </ul>
-            </dd>
-          </template>
-          <template v-if="opened.share.href">
-            <dt>Address</dt>
-            <dd>
+                  >{{ site.href }}</a>
+                </dd>
+              </template>
+              <dt>Talks to</dt>
+              <dd>{{ site.whereName || site.where || 'nothing yet' }}</dd>
+              <template v-if="site.status === 'failed' && site.state?.detail">
+                <dt>Why</dt>
+                <dd>{{ site.state.detail }}</dd>
+              </template>
+            </dl>
+            <p
+              v-else
+              class="workspace-tools__what"
+            >
+              {{ site.what }}.
+            </p>
+            <div class="workspace-tools__actions">
+              <template v-if="site.up">
+                <a
+                  v-if="site.href"
+                  :href="site.href"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="btn role-primary btn-sm"
+                >Open</a>
+                <button
+                  type="button"
+                  class="btn role-secondary btn-sm"
+                  :disabled="!!shareBusy"
+                  title="Build it again from the branch as it is now."
+                  @click="rebuild(site.kind)"
+                >
+                  {{ shareBusy === site.kind ? 'Working…' : 'Rebuild' }}
+                </button>
+                <button
+                  type="button"
+                  class="btn role-secondary btn-sm"
+                  :disabled="!!shareBusy"
+                  title="Point it at another Rancher. A build is routed for its target, so this rebuilds it."
+                  @click="picking = site.kind"
+                >
+                  Point at another Rancher
+                </button>
+                <button
+                  type="button"
+                  class="btn role-secondary btn-sm workspace-tools__danger"
+                  :disabled="!!shareBusy"
+                  title="Take this site down."
+                  @click="unshare(site.kind)"
+                >
+                  Release
+                </button>
+              </template>
+              <button
+                v-else
+                type="button"
+                class="btn role-primary btn-sm"
+                :disabled="!!shareBusy"
+                @click="picking = site.kind"
+              >
+                {{ shareBusy === site.kind ? 'Building…' : 'Build and share' }}
+              </button>
+            </div>
+          </li>
+          <li
+            v-for="a in agentMade"
+            :key="a.name"
+            class="workspace-tools__site"
+            data-testid="static-site-agent"
+          >
+            <div class="workspace-tools__site-head">
+              <i class="icon icon-globe" />
+              <span class="workspace-tools__site-name">{{ a.suffix || a.name }}</span>
+              <span class="workspace-tools__site-state workspace-tools__site-state--agent">made by the agent</span>
+            </div>
+            <dl class="workspace-tools__facts">
+              <dt>Address</dt>
+              <dd>
+                <a
+                  v-if="a.url"
+                  :href="a.url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >{{ a.url }}</a>
+                <span v-else>no public name yet</span>
+              </dd>
+            </dl>
+            <p class="workspace-tools__what">
+              Built with the rancher-share skill and managed where it was made: ask the agent to
+              rebuild it or take it down.
+            </p>
+            <div
+              v-if="a.url"
+              class="workspace-tools__actions"
+            >
               <a
-                :href="opened.share.href"
+                :href="a.url"
                 target="_blank"
                 rel="noopener noreferrer"
-              >{{ opened.share.href }}</a>
-            </dd>
-          </template>
-          <template v-if="opened.share.up">
-            <dt>Talks to</dt>
-            <dd>{{ opened.share.whereName || opened.share.where || 'nothing yet' }}</dd>
-          </template>
-        </dl>
-        <p
-          v-if="opened.share.agentOnly"
-          class="workspace-tools__what"
-        >
-          This one was built by an agent and is managed where it was made - ask it to rebuild or
-          take it down. Building one here puts a second share beside it, under this panel's own
-          name.
-        </p>
-        <div class="workspace-tools__actions">
-          <template v-if="opened.share.up && !opened.share.agentOnly">
-            <a
-              v-if="opened.share.href"
-              :href="opened.share.href"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="btn role-primary btn-sm"
-            >Open</a>
-            <button
-              type="button"
-              class="btn role-secondary btn-sm"
-              :disabled="!!shareBusy"
-              title="Build it again from the branch as it is now."
-              @click="rebuild(opened.kind)"
-            >
-              {{ shareBusy === opened.kind ? 'Working…' : 'Rebuild' }}
-            </button>
-            <button
-              type="button"
-              class="btn role-secondary btn-sm"
-              :disabled="!!shareBusy"
-              title="Point it at another Rancher. A build is routed for its target, so this rebuilds it."
-              @click="picking = opened.kind"
-            >
-              Point at another Rancher
-            </button>
-            <button
-              type="button"
-              class="btn role-secondary btn-sm workspace-tools__danger"
-              :disabled="!!shareBusy"
-              title="Take the share down."
-              @click="unshare(opened.kind)"
-            >
-              Release
-            </button>
-          </template>
-          <a
-            v-if="opened.share.agentOnly && opened.share.href"
-            :href="opened.share.href"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="btn role-primary btn-sm"
-          >Open</a>
-          <button
-            v-if="!opened.share.up || opened.share.agentOnly"
-            type="button"
-            class="btn btn-sm"
-            :class="opened.share.agentOnly ? 'role-secondary' : 'role-primary'"
-            :disabled="!!shareBusy"
-            @click="picking = opened.kind"
-          >
-            {{ shareBusy === opened.kind ? 'Building…' : opened.share.agentOnly ? 'Build one here as well' : 'Build and share' }}
-          </button>
-        </div>
+                class="btn role-primary btn-sm"
+              >Open</a>
+            </div>
+          </li>
+        </ul>
       </div>
 
       <!-- The workspace's own dev server: the one thing that can be done to it. -->
@@ -1051,15 +1096,63 @@ export default {
   gap:       8px;
 }
 
-/* Taking a public address down is not the same weight as opening it. */
-.workspace-tools__agent-shares {
-  list-style: none;
-  margin:     4px 0 0;
-  padding:    0;
-  font-size:  12px;
-  word-break: break-all;
+/* The static sites, one bordered row each - the list the share entry opens. Top level, as above. */
+.workspace-tools__sites {
+  list-style:     none;
+  margin:         0;
+  padding:        0;
+  display:        flex;
+  flex-direction: column;
+  gap:            12px;
 }
 
+.workspace-tools__site {
+  display:        flex;
+  flex-direction: column;
+  gap:            10px;
+  padding:        12px 14px;
+  border:         1px solid var(--border);
+  border-radius:  var(--r-sm);
+  background:     var(--box-bg);
+}
+
+.workspace-tools__site-head {
+  display:     flex;
+  align-items: center;
+  gap:         8px;
+  font-size:   14px;
+}
+
+.workspace-tools__site-name {
+  font-weight: 600;
+  color:       var(--body-text);
+}
+
+.workspace-tools__site-state {
+  margin-left:   auto;
+  padding:       1px 8px;
+  border-radius: 10px;
+  font-size:     11px;
+  color:         var(--muted);
+  border:        1px solid var(--border);
+
+  &--serving {
+    color:        var(--success);
+    border-color: var(--success);
+  }
+
+  &--building {
+    color:        var(--warning);
+    border-color: var(--warning);
+  }
+
+  &--failed {
+    color:        var(--error);
+    border-color: var(--error);
+  }
+}
+
+/* Taking a public address down is not the same weight as opening it. */
 .workspace-tools__danger {
   color:        var(--error);
   border-color: var(--error);

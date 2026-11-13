@@ -338,6 +338,13 @@ export default {
         Address feedback when a review asks for changes
       </router-link>
       <router-link
+        :to="editTo('', 'fix-when-assigned')"
+        class="autos__template"
+        data-testid="automation-template-fix-assigned"
+      >
+        Fix issues I'm assigned
+      </router-link>
+      <router-link
         :to="editTo('', 'stage-script')"
         class="autos__template"
       >
