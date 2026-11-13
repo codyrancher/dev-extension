@@ -26,9 +26,8 @@ import { putArtifact } from '../workspace-tools';
 import CommentAttachments from './pr/CommentAttachments.vue';
 import ArtifactThumb from './pr/ArtifactThumb.vue';
 import { TRIAGE_MOVES, answeredBy } from '../jira-steps.mjs';
-import { startConclusionDiscussion, sayInConversation } from '../reviews';
-import { listConversations, paneCommand } from '../conversations';
-import StudioTerminal from './StudioTerminal.vue';
+import CommentDiscussion from './pr/CommentDiscussion.vue';
+import PrButton from './pr/PrButton.vue';
 
 /** A blank form: nothing ticked, nothing to send. */
 function blank() {
@@ -48,7 +47,7 @@ export default {
   name: 'JiraTriage',
 
   components: {
-    RcButton, AsyncButton, Banner, Stack, Row, StudioTerminal, CommentAttachments, ArtifactThumb,
+    RcButton, AsyncButton, Banner, Stack, Row, CommentDiscussion, PrButton, CommentAttachments, ArtifactThumb,
   },
 
   props: {
@@ -117,22 +116,10 @@ export default {
        * right before pressing Apply.
        */
       talking:  false,
-      talk:     '',
-      /** The conversation the discussion is held in, once there is one. */
-      conversation: null,
-      /*
-       * The evidence: what will go onto the ticket when Apply is pressed, and what there is to
-       * choose from.
-       *
-       * `staged` is the list, each `{ path, name, caption, kind, url, byAgent }`. Nothing is
-       * uploaded until Apply - see the note on `stage` - so this is a plan rather than a record.
-       * `media` is the workspace's own recordings and screenshots, read once when the ticket is,
-       * and `busy` is the path being put into the workspace from this machine.
-       */
-      staged:   [],
-      media:    [],
-      busy:     '',
-      opening:  false,
+      /** The discussion's conversation once there is one, so closing and reopening reattaches. */
+      session:  '',
+      /** Whether the conclusion is being read again, after the discussion corrected it. */
+      rereading: false,
     };
   },
 
@@ -310,54 +297,17 @@ export default {
 
   methods: {
     /**
-     * Talk it through instead of rewriting it.
+     * Talk it through instead of rewriting it - in the same discussion panel a finding has
+     * (CommentDiscussion): a conversation in the bug's own workspace, scoped to this conclusion,
+     * opened under it. The agent is told what it concluded and given the route that amends it -
+     * see conclusionPrompt - so the two halves of "this is nearly right" compose: argue about it
+     * here, and the corrected wording is what "Fill the form in with it" then picks up.
      *
-     * A conversation in the bug's own workspace, scoped to this conclusion, the way a PR
-     * comment's discussion is scoped to that comment (CommentDiscussion). The agent is told
-     * what it concluded and given the route that amends it - see conclusionPrompt - so the two
-     * halves of "this is nearly right" compose: argue about it here, and the corrected wording
-     * is what "Fill the form in with it" then picks up.
-     *
-     * The conversation is reattached rather than restarted when one is already open for this
-     * bug: a second press, or coming back to the dialog tomorrow, lands in the thread that was
-     * already about it. Titled `Discuss <KEY>`, which is also what keeps it out of the stage's
-     * tab strip - see railConversations.
+     * One per bug, `Discuss <KEY>`: a second press, or coming back to the dialog tomorrow, lands in
+     * the thread that was already about it. That title also keeps it out of the stage's tab strip.
      */
-    async discuss() {
-      if (this.opening) {
-        return;
-      }
-      this.opening = true;
-      this.error = '';
-
-      try {
-        const title = `Discuss ${ this.bug }`;
-        const existing = (await listConversations(this.workspace).catch(() => [])).find((c) => c.title === title);
-
-        this.conversation = existing || await startConclusionDiscussion(this.workspace, this.bug, this.recommendation, this.talk.trim());
-        if (existing && this.talk.trim()) {
-          await sayInConversation(existing, this.talk.trim());
-        }
-        this.talk = '';
-        this.talking = true;
-      } catch (e) {
-        this.error = e?.message || String(e);
-      } finally {
-        this.opening = false;
-      }
-    },
-
-    /** A further line into a discussion that is already running. */
-    async say() {
-      const message = this.talk.trim();
-
-      if (!message || !this.conversation) {
-        return;
-      }
-      this.talk = '';
-      await sayInConversation(this.conversation, message).catch((e) => {
-        this.error = e?.message || String(e);
-      });
+    toggleDiscuss() {
+      this.talking = !this.talking;
     },
 
     /**
@@ -368,7 +318,8 @@ export default {
      * rather than watched: a poll against Jira every few seconds while somebody types is not
      * worth what it would cost, and the person knows when they have settled it.
      */
-    async reread(done) {
+    async reread(done = () => {}) {
+      this.rereading = true;
       try {
         await this.load();
         if (this.preset === 'recommendation') {
@@ -379,12 +330,9 @@ export default {
       } catch (e) {
         this.error = e?.message || String(e);
         done(false);
+      } finally {
+        this.rereading = false;
       }
-    },
-
-    /** The argv of the discussion's pane: claude in the workspace, reached through the agent pod. */
-    paneFor(id) {
-      return paneCommand(this.workspace, id);
     },
 
     /** Open the conclusion for correction, on a copy, so Cancel leaves what was filed alone. */
@@ -799,36 +747,37 @@ export default {
             v-if="recommendation.editedAt"
             class="text-muted jira-triage__note"
           >edited</span>
-          <!--
-            The conclusion is prose somebody disagrees with, so it is prose somebody can fix.
-            It was read-only, which left "the agent got this wrong" with nowhere to go but Put
-            it aside - and putting a conclusion aside throws away the evidence attached to it
-            along with the one sentence that was wrong.
-          -->
-          <RcButton
-            v-if="!editing"
-            small
-            class="jira-triage__edit"
-            @click="startEdit"
-          >Edit it</RcButton>
-          <!--
-            And the other way of putting it right: ask the agent about it. What is wrong with a
-            conclusion is often a thing the agent knows and the person does not - which version
-            it reproduced on, what the reporter's log actually said - and that is a conversation
-            rather than a textarea. See `discuss`.
-          -->
-          <RcButton
-            v-if="workspace && !talking"
-            small
-            class="jira-triage__edit"
-            :disabled="opening"
-            @click="discuss"
-          >{{ opening ? 'Opening…' : 'Discuss it' }}</RcButton>
         </Row>
         <p
           v-if="recommendation.reason && !editing"
           class="jira-triage__why"
         >{{ recommendation.reason }}</p>
+        <!--
+          What can be done about the conclusion, under it - the row a finding has. It is prose
+          somebody disagrees with, so it can be fixed by hand (Edit), or talked through with the
+          agent (Discuss), which often knows what the person does not: which version it reproduced
+          on, what the reporter's log said. Putting it aside throws away the evidence with it.
+        -->
+        <div
+          v-if="!editing"
+          class="jira-triage__actions"
+        >
+          <PrButton
+            size="sm"
+            @click="startEdit"
+          >
+            Edit
+          </PrButton>
+          <PrButton
+            v-if="workspace"
+            size="sm"
+            :variant="talking ? 'accent' : 'default'"
+            data-testid="jira-conclusion-discuss"
+            @click="toggleDiscuss"
+          >
+            {{ talking ? 'Discussing' : 'Discuss' }}
+          </PrButton>
+        </div>
         <template v-if="editing">
           <textarea
             v-model="edit.reason"
@@ -857,52 +806,31 @@ export default {
         </template>
 
         <!--
-          The discussion, under the conclusion it is about - the shape a PR comment's discussion
-          has (CommentDiscussion), for the same reason: the thread belongs with the thing being
-          argued about, not as another tab across the top of the page.
-
-          It stays on the page while the form below is filled in, because the point of it is to
-          settle the wording before Apply. The agent amends the proposal over the API, so
-          "Re-read it" is how this panel picks that up - see `reread`.
+          The discussion, under the conclusion it is about: the one discussion panel, the same as a
+          finding's. It stays while the form below is filled in, because the point of it is to
+          settle the wording before Apply. The agent amends the proposal over the API, so Re-read
+          is how this panel picks that up - see `reread`. Closing it leaves the conversation running.
         -->
-        <Stack
-          v-if="talking && conversation"
-          gap="3"
-          class="jira-triage__talk"
+        <CommentDiscussion
+          v-if="talking && workspace"
+          :workspace="workspace"
+          :conclusion="{ bug, recommendation }"
+          :session="session"
+          @session="session = $event"
+          @close="talking = false"
         >
-          <StudioTerminal
-            :key="conversation.id"
-            class="jira-triage__term"
-            :session="conversation.id"
-            :command="paneFor(conversation.id)"
-          />
-          <Row
-            gap="3"
-            align="center"
-          >
-            <input
-              v-model="talk"
-              class="jira-triage__line"
-              type="text"
-              aria-label="Say something into the discussion"
-              placeholder="Say something into the discussion — Enter to send"
-              @keydown.enter.prevent="say"
+          <template #actions>
+            <PrButton
+              size="mini"
+              variant="ghost"
+              :disabled="rereading"
+              title="Read the conclusion again, with whatever the discussion corrected"
+              @click="reread()"
             >
-            <AsyncButton
-              mode="apply"
-              action-label="Re-read it"
-              waiting-label="Reading"
-              success-label="Re-read"
-              size="sm"
-              @click="(done) => reread(done)"
-            />
-            <RcButton
-              small
-              @click="talking = false"
-            >Hide it</RcButton>
-          </Row>
-          <span class="text-muted jira-triage__note">The conversation keeps running when this is hidden. Nothing it says reaches the reporter — it corrects the proposal, and Apply is still yours to press.</span>
-        </Stack>
+              {{ rereading ? 'Reading…' : 'Re-read it' }}
+            </PrButton>
+          </template>
+        </CommentDiscussion>
 
         <Row
           gap="3"
@@ -1279,7 +1207,6 @@ export default {
   &__why { margin: 0; white-space: pre-wrap; }
 
   /* Pushed to the end of the heading row, so "Edit it" is not a third word in the title. */
-  &__edit { margin-left: auto; }
 
   /*
    * The conclusion under correction. Monospace is wrong here - this is a sentence somebody
@@ -1416,30 +1343,11 @@ export default {
     white-space:   nowrap;
   }
 
-  /*
-   * The discussion, inside a dialog that is 720px wide and scrolls. A fixed height rather than a
-   * flexed one: the dialog's body is the scroller, so a terminal told to fill its parent in here
-   * collapses to nothing - there is no height to fill.
-   */
-  &__talk {
-    padding-top:   var(--dev-space-4);
-    border-top:    1px solid var(--border);
-  }
-
-  &__term {
-    height:        300px;
-    min-height:    0;
-    border:        1px solid var(--border);
-    border-radius: var(--dev-r-ctl);
-    overflow:      hidden;
-  }
-
-  &__line {
-    flex:      1 1 auto;
-    min-width: 0;
-    height:    30px;
-    padding:   0 var(--dev-space-3);
-    font-size: 13px;
+  /* Under the conclusion: Edit and Discuss, the row a finding's actions sit in. */
+  &__actions {
+    display:   flex;
+    flex-wrap: wrap;
+    gap:       var(--dev-space-2, 8px);
   }
 }
 </style>

@@ -291,6 +291,8 @@ export default {
       prompts:     {},
       promptDraft: '',
       promptSaving: '',
+      /** Whether the findings' Post is sending them. */
+      postingFindings: false,
       /** Which thread each paged section is showing, by that section's title. */
       pages:       {},
       /** Rows opened to look closer: commits (their patch, read once) and comments (their chain and code). */
@@ -678,8 +680,8 @@ export default {
           // `comment` for a finding, `reply` for a draft of yours on GitHub - which the rail
           // keys `gh<id>`, so the key is rebuilt here rather than the bare id being handed on
           // to maps that do not hold it.
-          const discussed = /^Discuss (comment|reply|draft) #(\d+)/.exec(String(c.title || ''));
-          const comment = discussed ? `${ ({ reply: 'gh', draft: 'rd' })[discussed[1]] || '' }${ discussed[2] }` : '';
+          const discussed = /^Discuss (comment|reply|draft|thread) #(\d+)/.exec(String(c.title || ''));
+          const comment = discussed ? `${ ({ reply: 'gh', draft: 'rd', thread: 'gh' })[discussed[1]] || '' }${ discussed[2] }` : '';
 
           return { id: c.id, title: c.title || 'Conversation', comment };
         });
@@ -2056,6 +2058,43 @@ export default {
       return drafts.length ? [...(c.thread || []), ...drafts] : (c.thread || []);
     },
 
+    /**
+     * A thread already on GitHub, talked over in the same panel as a finding: keyed `gh<id>` like
+     * the GitHub messages, by the thread's own id, which is its first comment's.
+     */
+    threadKey(c) {
+      return `gh${ c.id }`;
+    },
+
+    threadComment(c) {
+      const first = (c.thread || [])[0] || {};
+
+      return {
+        id: c.id, body: first.body || c.body || '', path: c.path || '', line: c.line || null, author: first.who || '',
+      };
+    },
+
+    toggleDiscussThread(c) {
+      const key = this.threadKey(c);
+      const open = !this.discussing[key];
+
+      this.discussing = { ...this.discussing, [key]: open };
+      if (open) {
+        rememberOpenDiscussion(this.status?.pr || 0, key, this.discussSession[key] || '');
+      } else {
+        forgetDiscussion(this.status?.pr || 0, key);
+      }
+    },
+
+    rememberThreadDiscussion(c, session) {
+      const key = this.threadKey(c);
+
+      this.discussSession = { ...this.discussSession, [key]: session };
+      if (this.discussing[key]) {
+        rememberOpenDiscussion(this.status?.pr || 0, key, session);
+      }
+    },
+
     startMsgEdit(t) {
       this.editingMsg = t.id;
       this.editMsgDraft = t.body || '';
@@ -3353,7 +3392,7 @@ export default {
         throw new Error('This workspace is not named for a PR.');
       }
       const n = this.findingCount;
-      const what = event === 'REQUEST_CHANGES' ? 'as changes to make' : 'as an approval';
+      const what = event === 'REQUEST_CHANGES' ? 'as changes to make' : event === 'APPROVE' ? 'as an approval' : 'as review comments';
       /*
        * Evidence is uploaded through the shared browser's GitHub session, and if that session
        * is gone the whole submit fails - deliberately, because a review that lands with its
@@ -3403,6 +3442,41 @@ export default {
 
       this.notice = `${ posted } comment${ posted === 1 ? '' : 's' } posted to PR #${ this.status.pr } ${ what }.${ movedNote(moved) }${ url ? ` ${ url }` : '' }`;
       await this.settle();
+    },
+
+    /**
+     * How far the findings section is through being marked: every finding and how many are
+     * marked good, and whether all of them are - which is when they can go out together. Null for
+     * any other section, and for one with nothing left to send.
+     */
+    findingsToPost(section, item) {
+      if (section?.id !== 'findings' || !this.status?.pr) {
+        return null;
+      }
+      const findings = (item.items || []).filter((c) => c.local && !c.answered);
+
+      if (!findings.length) {
+        return null;
+      }
+      const good = findings.filter((c) => c.status === 'approved').length;
+
+      return { all: findings.length, good, ready: good === findings.length };
+    },
+
+    /** Every finding, marked good, as one review: the comments posted together, in one go. */
+    async postAllFindings() {
+      if (this.postingFindings) {
+        return;
+      }
+      this.postingFindings = true;
+      this.error = '';
+      try {
+        await this.submitFindings('COMMENT');
+      } catch (e) {
+        this.noteError(e);
+      } finally {
+        this.postingFindings = false;
+      }
     },
 
     requestChanges() {
@@ -4283,9 +4357,10 @@ export default {
                 <span class="workspace-rail__comments-count">{{ threadSummary(item) }}</span>
               </div>
               <div
-                v-if="item.paged && item.items.length > 1"
+                v-if="(item.paged && item.items.length > 1) || findingsToPost(shownSection, item)"
                 class="workspace-rail__pager"
               >
+                <template v-if="item.paged && item.items.length > 1">
                 <button
                   type="button"
                   class="workspace-rail__page-step"
@@ -4313,6 +4388,30 @@ export default {
                   @click="turn(shownSection, item, 1, $event)"
                 >Next ›</button>
                 <span class="workspace-rail__page-of">{{ pageOf(shownSection, item) + 1 }} of {{ item.items.length }}</span>
+                </template>
+                <!--
+                  The findings, sent together: once every one is marked good, one review with all
+                  of them on it - Post, at the end of the pager, where going through them ends.
+                  Until then it says how far through they are, so the button's absence explains
+                  itself.
+                -->
+                <span
+                  v-if="findingsToPost(shownSection, item)"
+                  class="workspace-rail__post"
+                  data-testid="dev-findings-post"
+                >
+                  <span class="workspace-rail__post-count">{{ findingsToPost(shownSection, item).good }} of {{ findingsToPost(shownSection, item).all }} marked good</span>
+                  <PrButton
+                    v-if="findingsToPost(shownSection, item).ready"
+                    size="sm"
+                    variant="primary"
+                    :disabled="postingFindings"
+                    :waiting="postingFindings"
+                    @click="postAllFindings"
+                  >
+                    {{ postingFindings ? 'Posting…' : `Post ${ findingsToPost(shownSection, item).all } finding${ findingsToPost(shownSection, item).all === 1 ? '' : 's' }` }}
+                  </PrButton>
+                </span>
               </div>
               <!--
                 One card per thread, in GitHub's order (the file's place in the PR, then the
@@ -4621,6 +4720,19 @@ export default {
                     >
                       {{ c.where === 'discussion' ? 'Comment' : 'Reply' }}
                     </PrButton>
+                    <!--
+                      Talk it over with the agent before answering: the same Discuss, and the same
+                      panel under it, as a finding has. The agent may draft the answer; posting it
+                      stays the Reply beside this.
+                    -->
+                    <PrButton
+                      size="sm"
+                      :variant="discussing[threadKey(c)] ? 'accent' : 'default'"
+                      data-testid="dev-thread-discuss"
+                      @click="toggleDiscussThread(c)"
+                    >
+                      {{ discussing[threadKey(c)] ? 'Discussing' : 'Discuss' }}
+                    </PrButton>
                   </div>
                   <div
                     v-else
@@ -4653,6 +4765,17 @@ export default {
                     </div>
                   </div>
                 </template>
+                <CommentDiscussion
+                  v-if="!c.local && status.pr && discussing[threadKey(c)]"
+                  :pr="status.pr"
+                  :repo="repo"
+                  :workspace="workspace.name"
+                  :comment="threadComment(c)"
+                  lives="thread"
+                  :session="discussSession[threadKey(c)] || ''"
+                  @session="rememberThreadDiscussion(c, $event)"
+                  @close="toggleDiscussThread(c)"
+                />
                 <!--
                   A finding of yours that has not gone to GitHub yet: the PR panel's own
                   actions on it, here, because going through the findings is this stage and
@@ -6420,6 +6543,18 @@ export default {
    * some would want `--pager-stick` set to minus it - the 20px that was assumed for this one put
    * the pager half under the modal's header.
    */
+  &__post {
+    display:     inline-flex;
+    align-items: center;
+    gap:         var(--dev-space-3, 12px);
+    margin-left: auto;
+  }
+
+  &__post-count {
+    font-size: 12px;
+    color:     var(--muted);
+  }
+
   &__pager {
     position:      sticky;
     top:           var(--pager-stick, 0px);

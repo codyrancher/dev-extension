@@ -194,3 +194,28 @@ test('the Tools bar has one Static site share entry, which opens the list of eve
     assert.ok(panel.includes(act), act);
   }
 });
+
+test('one discussion panel: a finding, a pull request\'s thread and a Jira conclusion are discussed in the same component', () => {
+  const rail = source('components/WorkspaceRail.vue');
+  const jira = source('components/JiraTriage.vue');
+
+  assert.match(jira, /<CommentDiscussion[\s\S]{0,200}:conclusion="\{ bug, recommendation \}"/, 'the conclusion uses the panel');
+  assert.doesNotMatch(jira, /StudioTerminal|sayInConversation|placeholder="Say something into the discussion/, 'not a pane and an input line of its own');
+  assert.match(jira, /class="jira-triage__actions"[\s\S]{0,400}Edit[\s\S]{0,400}Discussing' : 'Discuss'/, 'Edit and Discuss under the conclusion, as under a finding');
+  assert.match(rail, /lives="thread"/, 'a thread on GitHub is discussed in the panel too');
+  assert.match(rail, /data-testid="dev-thread-discuss"/);
+  assert.match(rail, /\/\^Discuss \(comment\|reply\|draft\|thread\) #/, 'and is found again after a reload');
+});
+
+test('findings are posted together, from the pager, once every one is marked good', () => {
+  const rail = source('components/WorkspaceRail.vue');
+  const post = rail.slice(rail.indexOf('    findingsToPost(section, item) {'), rail.indexOf('    requestChanges() {'));
+
+  assert.match(post, /section\?\.id !== 'findings'/);
+  assert.match(post, /ready: good === findings\.length/);
+  assert.match(post, /submitFindings\('COMMENT'\)/, 'one review with every finding on it');
+  const pager = rail.slice(rail.indexOf('class="workspace-rail__pager"') - 200, rail.indexOf('class="workspace-rail__pager"') + 3000);
+
+  assert.match(pager, /findingsToPost\(shownSection, item\)\.ready/);
+  assert.match(pager, /marked good/);
+});

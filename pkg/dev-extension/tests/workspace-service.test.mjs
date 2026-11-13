@@ -965,3 +965,11 @@ test('two requests with one once-key are told apart inside the workspace\'s lock
   assert.ok(locked.indexOf('wsOnceRead()[asked.message.once]') < locked.indexOf('wsConversation(name, message)'), 'before anything is registered');
   assert.ok(locked.indexOf('wsOnceWrite(message.once') < locked.indexOf('}).then('), 'and written before the lock is let go');
 });
+
+test('a thread already on GitHub is discussed with no way to change it, and the answer is the person\'s to post', async() => {
+  const reviews = read('reviews.ts');
+  const prompt = reviews.slice(reviews.indexOf('export function discussPrompt('), reviews.indexOf('\n}\n', reviews.indexOf('export function discussPrompt(')));
+
+  assert.match(prompt, /lives === 'thread'[\s\S]*started by/);
+  assert.match(prompt, /do not edit, resolve or reply to it yourself/);
+});

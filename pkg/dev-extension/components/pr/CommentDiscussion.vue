@@ -1,6 +1,8 @@
 <script>
-// Inline discussion for one pending review comment, or for a few selected lines: the chat onto a
-// conversation scoped to that comment, opened as soon as Discuss is pressed.
+// Inline discussion of one thing on the page: a finding, a reply of yours, a thread on GitHub, a few
+// selected lines, or a Jira bug's conclusion. The chat onto a conversation scoped to that one
+// thing, opened as soon as Discuss is pressed - and the one discussion panel the product has, so a
+// finding, a pull request's thread and a triage conclusion are talked over in exactly the same way.
 //
 // What the agent needs to know - the comment, the file and line, the routes it may use - is given
 // to it quietly (startDiscussion stages it; the pane's hook hands it over with the first prompt),
@@ -17,9 +19,9 @@ import { Banner } from '@components/Banner';
 import StudioTerminal from '../StudioTerminal.vue';
 import PrButton from './PrButton.vue';
 import {
-  startDiscussion, discussPrompt, linesPrompt, DEFAULT_REPO
+  startDiscussion, startConclusionDiscussion, discussPrompt, linesPrompt, DEFAULT_REPO
 } from '../../reviews';
-import { paneCommand } from '../../conversations';
+import { paneCommand, listConversations } from '../../conversations';
 
 export default {
   name: 'CommentDiscussion',
@@ -31,9 +33,10 @@ export default {
   emits: ['close', 'session'],
 
   props: {
+    /** The pull request; 0 for a Jira conclusion, which is about a bug. */
     pr: {
-      type:     Number,
-      required: true,
+      type:    Number,
+      default: 0,
     },
     repo: {
       type:    String,
@@ -54,11 +57,20 @@ export default {
       default: null,
     },
     /**
+     * A Jira bug's conclusion, `{ bug, recommendation }`: the agent is told what it concluded and
+     * given the route that amends it (conclusionPrompt). One conversation per bug, `Discuss <KEY>`,
+     * picked up again rather than started twice.
+     */
+    conclusion: {
+      type:    Object,
+      default: null,
+    },
+    /**
      * Where `comment` lives, which decides what the agent is told it may do with it.
      *
      * `local` is a finding in dev-api's store and is the default, because that is what every
      * caller but one has. `github` is a draft reply in the person's unsubmitted review, which
-     * the agent cannot write to - see discussPrompt.
+     * the agent cannot write to, and `thread` a thread already on GitHub - see discussPrompt.
      */
     lives: {
       type:    String,
@@ -87,6 +99,9 @@ export default {
 
   computed: {
     where() {
+      if (this.conclusion) {
+        return `${ this.conclusion.bug } · the agent's conclusion`;
+      }
       if (this.lines) {
         return `${ this.lines.path }:${ this.lines.startLine ? `${ this.lines.startLine }-${ this.lines.line }` : this.lines.line }`;
       }
@@ -99,6 +114,9 @@ export default {
     },
 
     title() {
+      if (this.conclusion) {
+        return `Discuss ${ this.conclusion.bug }`;
+      }
       if (this.lines) {
         return `Discuss ${ this.lines.path.split('/').pop() }:${ this.lines.line }`;
       }
@@ -113,7 +131,7 @@ export default {
        * question asked inside a draft-reply discussion comes back pointing at a finding that
        * does not exist.
        */
-      return `Discuss ${ ({ github: 'reply', draft: 'draft' })[this.lives] || 'comment' } #${ this.comment?.id }`;
+      return `Discuss ${ ({ github: 'reply', draft: 'draft', thread: 'thread' })[this.lives] || 'comment' } #${ this.comment?.id }`;
     },
   },
 
@@ -135,6 +153,17 @@ export default {
 
       try {
         const message = this.draft.trim();
+
+        if (this.conclusion) {
+          const existing = (await listConversations(this.workspace).catch(() => [])).find((c) => c.title === this.title);
+          const conversation = existing || await startConclusionDiscussion(this.workspace, this.conclusion.bug, this.conclusion.recommendation, message);
+
+          this.current = conversation.id;
+          this.draft = '';
+          this.$emit('session', conversation.id);
+
+          return;
+        }
         const context = this.lines
           ? linesPrompt(this.pr, this.lines, '', this.repo, true)
           : discussPrompt(this.pr, this.comment, '', this.repo, this.lives, true);
@@ -173,6 +202,8 @@ export default {
         v-if="current"
         class="cd__session"
       >{{ current }}</span>
+      <!-- What a caller adds beside the close: a Jira conclusion's Re-read, for one. -->
+      <slot name="actions" />
       <PrButton
         variant="ghost"
         size="mini"
@@ -196,7 +227,7 @@ export default {
       <span
         v-if="starting"
         class="cd__hint"
-      >Opening a conversation about {{ lines ? 'these lines' : 'this comment' }}…</span>
+      >Opening a conversation about {{ conclusion ? 'the conclusion' : lines ? 'these lines' : 'this comment' }}…</span>
       <PrButton
         v-else-if="error"
         variant="primary"

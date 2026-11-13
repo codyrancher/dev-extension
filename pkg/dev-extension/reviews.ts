@@ -1083,7 +1083,7 @@ export function quietContext(text: string): string {
  */
 export function discussPrompt(
   num: number,
-  comment: Pick<LocalComment, 'id' | 'body' | 'path' | 'line'>,
+  comment: Pick<LocalComment, 'id' | 'body' | 'path' | 'line'> & { author?: string },
   message: string,
   repo = DEFAULT_REPO,
   /**
@@ -1098,7 +1098,7 @@ export function discussPrompt(
    * that costs more than doing nothing, so a GitHub comment is given no write routes at all and
    * told plainly to hand the wording back.
    */
-  lives: 'local' | 'github' | 'draft' = 'local',
+  lives: 'local' | 'github' | 'draft' | 'thread' = 'local',
   /** Given as hidden context rather than said as the first message: see stageSessionContext. */
   quiet = false,
 ): string {
@@ -1110,7 +1110,9 @@ export function discussPrompt(
       ? ` The user's opening message about it: "${ message.replace(/\s+/g, ' ').slice(0, 600) }" — address that directly first.`
       : ' Anything after this sentence is their question — answer that; if there is nothing there, start with your read of the code in question and whether the comment holds up.';
   const apiHint = API_HINT;
-  const subject = lives === 'github'
+  const subject = lives === 'thread'
+    ? `a review thread already on GitHub, started by ${ comment.author ? `@${ comment.author }` : 'someone' } (GitHub comment #${ comment.id })`
+    : lives === 'github'
     ? `the user's own unsubmitted reply (GitHub review comment #${ comment.id })`
     : lives === 'draft'
       ? `reply draft #${ comment.id }, an unposted answer drafted into a review thread for the user to send`
@@ -1119,7 +1121,13 @@ export function discussPrompt(
    * A drafted reply is in the harness API's own store (reply-drafts), so unlike a GitHub draft
    * the agent can rewrite it - and must not post it: sending is the person's, from the panel.
    */
-  const ending = lives === 'draft'
+  /*
+   * A thread already on GitHub is the reviewers' as much as the user's: it can be talked over -
+   * whether it holds up, what answering it would take - and the answer is the user's to post.
+   */
+  const ending = lives === 'thread'
+    ? ` The whole thread: curl -s ${ apiHint }/${ num }/threads. It is posted and partly somebody else's, so do not edit, resolve or reply to it yourself. When the user settles on what to say, give them the reply in a fenced block to post with Reply on that thread.`
+    : lives === 'draft'
     ? ` The draft and the thread it answers: curl -s ${ apiHint }/${ num }/reply-drafts and curl -s ${ apiHint }/${ num }/threads. When the user settles on improved wording, update the draft: curl -s -X PUT ${ apiHint }/${ num }/reply-drafts/${ comment.id } -H 'Content-Type: application/json' -d '{"body":"<new text>"}'. If they decide to drop it: curl -s -X DELETE ${ apiHint }/${ num }/reply-drafts/${ comment.id }. Never post it or any other reply to GitHub yourself — the user sends it from the panel.`
     : lives === 'github'
     ? ` This comment is a draft in the user's unsubmitted review on GitHub, not in the harness API, so you cannot change or delete it yourself and must not try — there is no route that would work, and the delete route for harness findings answers "ok" without deleting anything of GitHub's. When the user settles on improved wording, give them the final text in a fenced block and tell them to paste it into Edit on that reply.`
