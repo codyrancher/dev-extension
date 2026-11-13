@@ -138,7 +138,11 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0):
   if (s.kind === 'review') {
     switch (stage) {
     case 'agent':
-      if (s.agent === 'none') {
+      // No pass has run: no agent at all, or one that is idle with no run record behind it
+      // ("not started", stage-derive.mjs). The second is the conversation an automation leaves
+      // when it starts no review (a PR from outside the team); reading it as "The agent
+      // stopped" offered Full review twice and never "Review this PR".
+      if (s.agent === 'none' || ((s.agent === 'idle' || s.agent === 'finished') && s.label === 'not started')) {
         return {
           headline: 'No review has run yet', detail: 'Starts a review conversation over the PR; its findings land on the left as it goes.', primary: { label: 'Review this PR', run: 'startReview' }, tools: [],
         };
