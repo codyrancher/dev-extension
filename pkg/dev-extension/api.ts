@@ -3068,7 +3068,10 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
         apiGroups: ['appsplus.io'], resources: ['apps'], verbs: ['get', 'list']
       },
       {
-        apiGroups: ['appsplus.io'], resources: ['appinstances'], verbs: ['get', 'list', 'create', 'delete']
+        // `patch` to take the cleanup finalizer off once an Installation's Bundles are gone
+        // (finishDeletes in server.mjs). apps-plus-api did that until Extension Studio went; it
+        // ran on Studio's cluster-admin account, so nobody noticed this role could not.
+        apiGroups: ['appsplus.io'], resources: ['appinstances'], verbs: ['get', 'list', 'create', 'delete', 'patch']
       },
       // The review store: a ConfigMap per pull request in dev-system, which the API reads and
       // writes for the agents and the browser both. And the GitHub token, which is in the
@@ -3124,7 +3127,8 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
       // writes one: a review an automation starts makes its workspace with nobody's dashboard open,
       // so the Bundle the Apps Plus model would render on save is rendered by this API instead.
       {
-        apiGroups: ['fleet.cattle.io'], resources: ['bundles'], verbs: ['get', 'list', 'create', 'update', 'patch']
+        // `delete` for the same teardown: a deleted Installation's Bundles go first.
+        apiGroups: ['fleet.cattle.io'], resources: ['bundles'], verbs: ['get', 'list', 'create', 'update', 'patch', 'delete']
       },
       {
         apiGroups: ['fleet.cattle.io'], resources: ['bundledeployments'], verbs: ['get', 'list', 'delete']
