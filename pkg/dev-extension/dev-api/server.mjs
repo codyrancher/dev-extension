@@ -1606,7 +1606,6 @@ async function ciFailureLog(repo, num, checkId) {
 
 // -- Pull requests, comments, runs -----------------------------------------------------------
 
-
 /*
  * Where a pull request's review state lives, and why it moved out of a ConfigMap.
  *
@@ -2432,6 +2431,9 @@ const OPENAPI = {
           'new one). `open` is what happens when the found one is running: `send` (default) types the',
           'message in, `leave` leaves it alone, `new` starts one beside it. A running conversation',
           'waiting on an answer is never typed into (409).',
+          '',
+          '`?wait=<seconds>` (at most 1500) answers once the setup has settled - done, waiting or',
+          'failed - and `note` then says how it ended: what an automation\'s script prints.',
         ].join('\n'),
         requestBody: {
           content: {
@@ -2459,6 +2461,10 @@ const OPENAPI = {
                       cli:          { type: 'string', enum: ['', 'agy'] },
                       find:         { type: 'string', enum: ['title', 'any', 'none'] },
                       open:         { type: 'string', enum: ['send', 'leave', 'new'] },
+                      template:     { type: 'string', enum: ['review', 'review-again', 'address-feedback'], description: 'Instead of prompt: a first message dev-api writes for `pr`, with the person\'s edits.' },
+                      pr:           { type: 'integer', description: 'The pull request a template is about; the workspace\'s own by default.' },
+                      newTitle:     { type: 'string', description: 'What a conversation made new is called, when it differs from `title`.' },
+                      once:         { type: 'string', description: 'Sent once for this key: a repeat says where the first went and does nothing.' },
                     },
                   },
                 },
@@ -6191,7 +6197,6 @@ const QUESTION_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode']);
  */
 const CONVERSATION_ID = /^(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/;
 
-
 /** Which agent pod the last listing came from, and when this process first saw that one. */
 let agentSeen = { pod: '', since: 0 };
 /** What this process knows about its own looking. In memory: a write per tick to say "nothing
@@ -6203,7 +6208,6 @@ let ticking = null;
 let noAgentPod = false;
 /** A short memo, so a dozen browser tabs polling do not each cost an apiserver read. */
 let memo = { at: 0, doc: null };
-
 
 /**
  * The bucket a conversation falls in, from what the pod reported about it.
@@ -6307,7 +6311,6 @@ function conversationState(a, podStartedMs = 0) {
   }
 }
 
-
 const freshDoc = () => ({
   v: 1, epoch: `${ Date.now().toString(36) }${ Math.random().toString(36).slice(2, 6) }`, at: '', pod: '', items: {},
 });
@@ -6346,7 +6349,6 @@ async function writeConversations(doc, changed) {
 
   await writeDoc(CONVERSATIONS_DOC, CONVERSATIONS_KEY, doc, CONVERSATION_LABELS);
 }
-
 
 /**
  * The running agent pod, or null. `Running` rather than `Ready`: this pod has no probes.
@@ -6481,7 +6483,6 @@ function rowOf(id, head) {
     transcript:   String(hook.transcript || ''),
   };
 }
-
 
 /**
  * Fold one observation in, and move a counter where something moved.
@@ -6619,7 +6620,6 @@ async function absorb(rows, pod, podStartedMs, listing, started) {
   }
 }
 
-
 /**
  * The hook firings a conversation recorded between the last one this watcher saw and the one it is
  * looking at now.
@@ -6719,7 +6719,6 @@ function hookEvents(id, limit) {
     return { mount: false, events: [] };
   }
 }
-
 
 /**
  * The two things a stopped conversation's card needs that the state file does not carry: what
@@ -6831,7 +6830,6 @@ function tailLines(file, bytes = TAIL_BYTES) {
     }
   }
 }
-
 
 /**
  * One tick at a time, whichever kind.
@@ -7594,7 +7592,7 @@ const routes = [
    * Answers once the Installation exists and the conversation is registered with its message
    * queued; the setup that carries the rest is `GET /workspaces/{name}/setup`, pushed as it moves.
    */
-  ['POST', /^\/workspaces$/, async(m, url, body, req) => workspaceRequest(body, req)],
+  ['POST', /^\/workspaces$/, async(m, url, body, req) => workspaceRequest(body, req, { wait: Number(url.searchParams.get('wait')) || 0 })],
   ['GET', /^\/workspaces\/setup$/, async() => {
     wsSetupLoad();
 
@@ -9250,7 +9248,6 @@ function workspaceMediaPath(ws, rel) {
   }
 }
 
-
 // ── The event socket ────────────────────────────────────────────────────────────────────────
 //
 // One WebSocket per page, carrying everything the page used to poll for.
@@ -10191,19 +10188,6 @@ async function startAutoRun(def, run, event = null, context = null) {
   } catch (e) {
     updateAutoRun(def.name, run.id, { state: 'failed', note: String(e?.message || e).slice(0, 300), endedAt: new Date().toISOString() });
   }
-}
-
-/** A review run still going for this pull request, from any automation, or null. */
-function liveReviewOf(pr) {
-  for (const name of autoRunNames()) {
-    const run = autoRuns(name).find((r) => r.kind === 'review' && LIVE_RUN_STATES.has(r.state) && r.pr?.repo === pr.repo && r.pr?.number === pr.number);
-
-    if (run) {
-      return run;
-    }
-  }
-
-  return null;
 }
 
 /** Reviews waiting for a dashboard, oldest first: what a dashboard's tick asks for. */
@@ -12002,11 +11986,6 @@ async function conversationsIn(workspace) {
     .map(([id, title]) => ({ id, title: String(title || '').trim() }));
 }
 
-/** A workspace's own conversations, the discussions under lines left out. */
-async function workspaceOwnConversations(workspace) {
-  return (await conversationsIn(workspace)).filter((c) => !isDiscussion(c.title));
-}
-
 function inAgent(pod, argv, timeoutMs = 30_000) {
   return podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, argv, timeoutMs).then(String);
 }
@@ -12125,7 +12104,9 @@ async function wsConversation(workspace, message) {
   } else if (message.find !== 'none') {
     const own = listed.filter((c) => !isDiscussion(c.title));
 
-    chosen = (message.title && listed.find((c) => c.title === message.title)) || (message.find === 'any' ? own[own.length - 1] : null) || null;
+    // `any`: the one of that title, else the workspace's own work on this pull request - a Fix, a
+    // Review, a Feedback - else its newest (conversation-pick.mjs, what the rail's buttons pick).
+    chosen = (message.title && listed.find((c) => c.title === message.title)) || (message.find === 'any' ? pickConversation(own, { pr: message.pr || 0 }) : null) || null;
   }
 
   if (chosen && await paneAlive(pod, chosen.id)) {
@@ -12176,7 +12157,7 @@ async function wsConversation(workspace, message) {
   if (!CONVERSATION_ID.test(id)) {
     throw new Error(`The agent pod answered "${ id.slice(0, 80) }" when asked for a conversation.`);
   }
-  const title = message.title || '';
+  const title = message.newTitle || message.title || '';
 
   if (title) {
     await agentSessions('rename', id, title);
@@ -12744,11 +12725,104 @@ async function wsSetupSettled(name, timeoutMs = WS_POD_WAIT_MS + 10 * 60_000) {
 // -- The routes' work -------------------------------------------------------------------------
 
 /**
+ * The words of a named first message, for the pull request it is about: the review, the review of
+ * the new commits, and the address-the-feedback prompt with the person's edit of it if there is one
+ * (Settings → prompts, `answerFeedback`). Written here so a script names the message rather than
+ * carrying a copy that goes stale.
+ */
+async function templatePrompt(template, { repo, pr, workspace }) {
+  if (!(pr > 0)) {
+    throw failure(400, `A "${ template }" message is about a pull request: send "pr", or name the workspace for one.`);
+  }
+  if (template === 'review') {
+    return reviewPrompt(pr, repo);
+  }
+  if (template === 'review-again') {
+    return reviewAgainPrompt(pr, repo);
+  }
+  const edited = (await promptOverrides().catch(() => ({})))?.answerFeedback || ANSWER_FEEDBACK_TEMPLATE;
+
+  return expandTemplate(edited, {
+    repo, pr: `#${ pr }`, prNumber: String(pr), subject: `${ repo } PR #${ pr }`, workspace,
+  });
+}
+
+/** Messages sent once (`message.once`): key -> where it went. Kept a month, on the shared disk. */
+const WS_ONCE_FILE = path.join(WORKSPACES_ROOT, '.workspace-once.json');
+const WS_ONCE_KEEP_MS = 30 * 24 * 60 * 60_000;
+
+function wsOnceRead() {
+  try {
+    const held = JSON.parse(fs.readFileSync(WS_ONCE_FILE, 'utf8'));
+
+    return held && typeof held === 'object' ? held : {};
+  } catch {
+    return {};
+  }
+}
+
+function wsOnceWrite(key, value) {
+  const now = Date.now();
+  const held = Object.fromEntries(Object.entries(wsOnceRead()).filter(([, v]) => now - (Date.parse(v?.at || '') || 0) < WS_ONCE_KEEP_MS));
+
+  held[key] = { ...value, at: new Date(now).toISOString() };
+  try {
+    const tmp = `${ WS_ONCE_FILE }.${ process.pid }.tmp`;
+
+    fs.writeFileSync(tmp, JSON.stringify(held));
+    fs.renameSync(tmp, WS_ONCE_FILE);
+  } catch (e) {
+    console.error('[dev-api] workspace: a sent-once key could not be kept:', e.message || e);
+  }
+}
+
+/**
+ * One sentence on what a request did, for the run's row of a script that made it: where the message
+ * went, and - when the request waited (`?wait=`) - how the setup ended.
+ */
+function requestNote(name, conversation, record, settled) {
+  const said = conversation ? (conversation.title || conversation.id) : '';
+
+  if (conversation?.delivery === 'left') {
+    return `${ said } is already open in ${ name }; it was left as it is.`;
+  }
+  if (conversation?.delivery === 'typed') {
+    return `Sent to ${ said } in ${ name }.`;
+  }
+  const quiet = !conversation || conversation.delivery === 'none';
+  const what = !conversation ? name
+    : quiet ? `${ said } in ${ name }, with nothing said to it,`
+      : `${ said } in ${ name }`;
+
+  if (!settled || !record) {
+    return quiet
+      ? `${ what } is there; dev-api is setting the workspace up, and its page shows how far it has got.`
+      : `${ what } has its message queued; dev-api starts it once the workspace is ready, and its page shows how far it has got.`;
+  }
+  if (record.state === 'done') {
+    return quiet ? `${ what } is ready.` : `${ what } ${ conversation.reused ? 'was resumed with the message' : 'took its first message' }.`;
+  }
+  if (record.state === 'waiting') {
+    return `${ what } is waiting: ${ record.error } It goes on by itself once that is given.`;
+  }
+
+  return `${ what } is not started: setting the workspace up stopped at "${ record.step }": ${ record.error } Retry it from the workspace's page.`;
+}
+
+/**
  * `POST /workspaces`: the workspace, made if it is not there, and the conversation with its first
  * message, registered - then the setup that carries the rest. See setupRequest for the body.
  */
-async function workspaceRequest(body, req) {
+async function workspaceRequest(body, req, { wait = 0 } = {}) {
   const asked = setupRequest(body);
+  const once = asked.message?.once ? wsOnceRead()[asked.message.once] : null;
+
+  // Sent before under this key: said where, and nothing is made or sent.
+  if (once) {
+    return {
+      ...once, already: true, note: `Already sent, on ${ String(once.at).slice(0, 16).replace('T', ' ') }, to ${ once.title || once.conversation } in ${ once.name }.`,
+    };
+  }
   const instances = (await installations('workspaces'))?.items || [];
   const names = new Set([
     ...instances.map((i) => i.metadata?.labels?.[LABEL_WORKSPACE]).filter(Boolean),
@@ -12797,25 +12871,56 @@ async function workspaceRequest(body, req) {
     wsSetupKick(name);
     workspaceMoved(name);
 
-    const conversation = asked.message ? await wsConversation(name, asked.message) : null;
+    const repo = String(instance?.spec?.values?.repo || asked.repo || DEFAULT_REPO);
+    const message = asked.message?.template
+      ? {
+        ...asked.message,
+        prompt: await templatePrompt(asked.message.template, { repo, pr: asked.message.pr || nameContext(name).pr, workspace: name }),
+      }
+      : asked.message;
+    const conversation = message ? await wsConversation(name, message) : null;
 
     if (conversation) {
-      addConversation(record, conversation, asked.message);
+      addConversation(record, conversation, message);
       wsSetupSave(record);
       wsSetupKick(name);
     }
     console.log(`[dev-api] workspace ${ name }: ${ created ? 'made' : 'asked for' }${ conversation ? `, ${ conversation.title || conversation.id } ${ conversation.delivery }` : '' }`);
 
+    const pr = message?.pr || nameContext(name).pr;
+
+    // A review started is a review starting, on the record the review stage reads, until the
+    // agent's own skill reports where it is.
+    if (message?.template === 'review' && pr && (conversation.delivery === 'queued' || conversation.delivery === 'typed')) {
+      const previous = (await readReview(pr, 'run.json').catch(() => null)) || {};
+
+      await writeReview(pr, 'run.json', {
+        pr, project: name, state: 'starting', note: 'started; dev-api is setting up the workspace', startedAt: previous.startedAt || new Date().toISOString(), updatedAt: new Date().toISOString(),
+      }).catch(() => {});
+      rememberReviewWorkspace(pr, { project: name });
+    }
+    if (message?.once && conversation && conversation.delivery !== 'left') {
+      wsOnceWrite(message.once, { name, conversation: conversation.id, title: conversation.title || '' });
+    }
+
+    return { name, created, conversation, record, repo, instance };
+  }).then(async({ name, created, conversation, record, repo, instance }) => {
+    // Out of the lock: waiting for the setup must not hold back the next request for this workspace.
+    const settled = wait > 0 ? await wsSetupSettled(name, Math.min(wait, 1500) * 1000) : null;
+    const now = settled || wsSetup.records.get(name) || record;
+
     return {
       name,
       namespace:    `dev-${ name }`,
       created,
-      app:          instance?.spec?.app || app,
-      repo:         String(instance?.spec?.values?.repo || asked.repo || DEFAULT_REPO),
+      app:          instance?.spec?.app || asked.app || LTE_APP,
+      repo,
       conversation: conversation ? {
         id: conversation.id, title: conversation.title || '', reused: !!conversation.reused, delivery: conversation.delivery,
       } : null,
-      setup: setupSummary(record),
+      setup:        setupSummary(now),
+      waiting:      now?.state === 'waiting' || undefined,
+      note:         requestNote(name, conversation, now, !!settled),
     };
   });
 }
@@ -12988,78 +13093,33 @@ async function removeTree(name) {
 
 // -- What the automations ask for ------------------------------------------------------------
 
-/** The workspace a pull request's review is in: `pr-<n>` if that exists, else the leased `lte-pr-<n>`. */
-function reviewWorkspaceFor(number) {
-  return `pr-${ number }`;
-}
-
-/** What a script prints for a setup that has settled, or is still going after the wait. */
-function settledNote(name, record, what) {
-  if (!record) {
-    return `${ what } in ${ name }; it is still being set up, and the workspace's page shows where it is.`;
-  }
-  if (record.state === 'done') {
-    return `${ what } in ${ name }.`;
-  }
-  if (record.state === 'waiting') {
-    return `${ what } in ${ name }, waiting to start: ${ record.error } It starts by itself once that is given.`;
-  }
-
-  return `${ what } in ${ name }, but its setup stopped at ${ record.step }: ${ record.error } Retry it from the workspace's page.`;
-}
-
 /**
- * One review - My Work's Review button, for a script: the workspace made if it is not there, and a
- * `Review #<n>` conversation in it with the review prompt. An open review is left exactly as it is.
- * `start` false is a pull request whose author is off the team: the workspace made and prepared, a
- * quiet conversation in it, and nothing said to an agent.
+ * What the automations ask for, as the same requests their scripts send to `POST /workspaces`
+ * (automation-scripts.mjs). These routes - review, review-again, address-feedback - came first and
+ * are kept for anything that still calls them; they are nothing but those requests now.
  */
-async function reviewHere(number, repo, title = '', start = true) {
-  const pr = { repo, number, title: title || `Review #${ number }` };
-  const waiting = start && liveReviewOf(pr);
+const WS_AUTOMATION_WAIT_S = WS_AUTOMATION_WAIT_MS / 1000;
 
-  if (waiting) {
-    return { pr: number, repo, waiting: true, run: waiting.id, note: `A review of ${ repo }#${ number } is already waiting to start: ${ waiting.note || waiting.state }.` };
-  }
-  const answer = await workspaceRequest({
-    name:    reviewWorkspaceFor(number),
+/** A review, or for an author off the team (`start` false) the workspace with a quiet conversation in it. */
+function reviewRequest(number, repo, title, start) {
+  return {
+    name:    `pr-${ number }`,
     repo,
-    title:   pr.title,
+    title:   title || `Review #${ number }`,
     context: { pr: number },
     message: start
-      ? { title: `Review #${ number }`, prompt: reviewPrompt(number, repo), from: `pr-${ number }-review`, open: 'leave' }
+      ? {
+        title: `Review #${ number }`, template: 'review', pr: number, from: `pr-${ number }-review`, open: 'leave',
+      }
       : { title: QUIET_CONVERSATION_TITLE, prompt: '', find: 'any' },
-  }, null);
-  const workspace = answer.name;
-  const conversation = answer.conversation;
+  };
+}
 
-  if (start && conversation.delivery === 'left') {
-    return {
-      pr: number, repo, workspace, conversation: conversation.id, already: true, created: false, note: `Review #${ number } is already open in ${ workspace }; it was left as it is.`,
-    };
-  }
-  if (start) {
-    const previous = (await readReview(number, 'run.json').catch(() => null)) || {};
-
-    await writeReview(number, 'run.json', {
-      pr: number, project: workspace, state: 'starting', note: 'started by an automation; preparing the workspace', startedAt: previous.startedAt || new Date().toISOString(), updatedAt: new Date().toISOString(),
-    }).catch(() => {});
-    rememberReviewWorkspace(number, { project: workspace });
-  }
-  const record = await wsSetupSettled(workspace, WS_AUTOMATION_WAIT_MS);
-  const what = start ? `Started Review #${ number }${ answer.created ? ', made for it,' : '' }` : `${ answer.created ? 'Made' : 'Prepared' } the workspace for ${ repo }#${ number } with a conversation to start one in; no review was started`;
+async function reviewHere(number, repo, title = '', start = true) {
+  const answer = await workspaceRequest(reviewRequest(number, repo, title, start), null, { wait: WS_AUTOMATION_WAIT_S });
 
   return {
-    pr:           number,
-    repo,
-    workspace,
-    conversation: conversation.id,
-    already:      false,
-    created:      answer.created,
-    started:      start,
-    waiting:      record?.state === 'waiting' || undefined,
-    setup:        setupSummary(record),
-    note:         settledNote(workspace, record, what),
+    pr: number, repo, workspace: answer.name, conversation: answer.conversation?.id, created: answer.created, started: start, already: answer.conversation?.delivery === 'left', waiting: answer.waiting, setup: answer.setup, note: answer.note,
   };
 }
 
@@ -13067,13 +13127,7 @@ const reviewFlights = new Map();
 
 /** A review run waiting in an automation's list, started: the workspace and its Review #<n> conversation. */
 async function startReviewHere(pr) {
-  const answer = await workspaceRequest({
-    name:    reviewWorkspaceFor(pr.number),
-    repo:    pr.repo,
-    title:   pr.title || `Review #${ pr.number }`,
-    context: { pr: pr.number },
-    message: { title: `Review #${ pr.number }`, prompt: reviewPrompt(pr.number, pr.repo), from: `pr-${ pr.number }-review`, open: 'leave' },
-  }, null);
+  const answer = await workspaceRequest(reviewRequest(pr.number, pr.repo, pr.title, true), null);
 
   return {
     workspace: answer.name, conversation: answer.conversation.id, already: answer.conversation.delivery === 'left', created: answer.created,
@@ -13091,90 +13145,27 @@ function reviewOnce(number, repo, title, start = true) {
 }
 
 /*
- * "Review the new commits", for an automation script: what the workspace's button does, when a pull
- * request somebody reviewed has new commits and asks for their review again.
- *
- * The prompt goes to the review's conversation if its pane has stopped - started again, it reviews
- * with everything it already knows - else to the latest second pass that has stopped; an open one
- * is somebody's, so the pass gets a conversation of its own beside it. Once per head commit: the
- * same commits asked for twice start one pass, and the second call says where it went.
+ * Review the new commits: into the review's own conversation if it has stopped - it reviews with
+ * everything it already knows - else, beside an open one, a conversation of its own. Once per head
+ * commit: a push and a re-request arriving in one poll start one pass.
  */
 const reviewAgainFlights = new Map();
 
-async function reviewAgainHere(number, repo, asked = '', start = true) {
-  const workspace = reviewWorkspaceFor(number);
-  const title = `Review #${ number }`;
-  const again = `${ title }: new commits`;
-
-  if (!start) {
-    const answer = await workspaceRequest({
-      name: workspace, repo, title, context: { pr: number }, message: { title: QUIET_CONVERSATION_TITLE, prompt: '', find: 'any' },
-    }, null);
-    const record = await wsSetupSettled(answer.name, WS_AUTOMATION_WAIT_MS);
-
-    return {
-      pr: number, repo, workspace: answer.name, conversation: answer.conversation.id, created: answer.created, started: false, waiting: record?.state === 'waiting' || undefined, note: settledNote(answer.name, record, `Prepared the workspace for the new commits on ${ repo }#${ number }; no review was started`),
-    };
-  }
-  let head = asked;
-
-  if (!head) {
-    head = String((await ghRest('GET', `/repos/${ repo }/pulls/${ number }`))?.head?.sha || '');
-  }
-  const before = await readReview(number, 'again.json').catch(() => null);
-
-  if (head && before?.head === head) {
-    return {
-      ...before, already: true, note: `The commits up to ${ head.slice(0, 7) } were already sent for review, to ${ before.title || before.conversation } in ${ before.workspace }.`
-    };
-  }
-  // Which conversation: the review, then the latest second pass, whichever has stopped.
-  const instances = (await installations('reviews'))?.items || [];
-  const name = resolveName(workspace, LTE_APP, new Set([...instances.map((i) => i.metadata?.labels?.[LABEL_WORKSPACE]).filter(Boolean), ...(workspaceDirs() || [])]), LTE_APP, LTE_PREFIX);
-  let target = '';
-
-  if (instances.some((i) => i.metadata?.name === name)) {
-    const listed = await conversationsIn(name).catch(() => []);
-    const { pod } = await agentSessions('ids');
-    const candidates = [...listed.filter((c) => c.title === title), ...listed.filter((c) => c.title === again).reverse()];
-
-    for (const c of candidates) {
-      if (!(await paneAlive(pod, c.id))) {
-        target = c.id;
-        break;
-      }
-    }
-  }
+async function reviewAgainHere(number, repo, head = '', start = true) {
   const answer = await workspaceRequest({
-    name:    workspace,
+    name:    `pr-${ number }`,
     repo,
-    title,
+    title:   `Review #${ number }`,
     context: { pr: number },
-    message: target
-      ? { conversation: target, prompt: reviewAgainPrompt(number, repo) }
-      : { title: again, prompt: reviewAgainPrompt(number, repo), from: `pr-${ number }-again`, find: 'none' },
-  }, null);
-  const record = {
-    pr:           number,
-    repo,
-    head,
-    workspace:    answer.name,
-    conversation: answer.conversation.id,
-    title:        answer.conversation.title || (target ? title : again),
-    resumed:      !!target,
-    created:      answer.created,
-    at:           new Date().toISOString(),
-  };
-
-  await writeReview(number, 'again.json', record).catch(() => {});
-  const settled = await wsSetupSettled(answer.name, WS_AUTOMATION_WAIT_MS);
+    message: start
+      ? {
+        title: `Review #${ number }`, newTitle: `Review #${ number }: new commits`, template: 'review-again', pr: number, from: `pr-${ number }-again`, open: 'new', ...(head ? { once: `review-again:${ repo }#${ number }@${ head }` } : {}),
+      }
+      : { title: QUIET_CONVERSATION_TITLE, prompt: '', find: 'any' },
+  }, null, { wait: WS_AUTOMATION_WAIT_S });
 
   return {
-    ...record,
-    already: false,
-    waiting: settled?.state === 'waiting' || undefined,
-    setup:   setupSummary(settled),
-    note:    settledNote(answer.name, settled, `${ target ? 'Resumed' : 'Started' } ${ record.title }${ record.created ? ', made for it,' : '' }`),
+    pr: number, repo, head, workspace: answer.name, conversation: answer.conversation?.id || answer.conversation, created: answer.created, started: start, already: !!answer.already, waiting: answer.waiting, setup: answer.setup, note: answer.note,
   };
 }
 
@@ -13189,57 +13180,34 @@ function reviewAgainOnce(number, repo, head, start = true) {
 }
 
 /**
- * "Address the feedback", the developer workspace's button, for a script: the my-pr-address-feedback
- * prompt (the person's edit of it, if there is one) into the workspace's own conversation - the
- * fix's, which has every round's context - typed in if its pane is up, queued and resumed if it
- * stopped, or a new "Feedback on #N" when there is none. A conversation waiting on the person's
- * answer is not typed into: the prompt would land as the answer.
+ * Address the feedback: the prompt (the person's edit of it) into the workspace's own work on the
+ * pull request - typed in if it is running, resumed with it if it stopped - or a new "Feedback on #N".
+ * A conversation waiting on the person's answer is not typed into: the prompt would land as the answer.
  */
 const feedbackFlights = new Map();
 
 async function addressFeedbackHere(workspace, repo, number) {
-  if (!WORKSPACE_NAME.test(workspace) || !fs.existsSync(path.join(WORKSPACES_ROOT, workspace))) {
-    throw failure(404, `There is no workspace called ${ workspace }.`);
-  }
-  const template = (await promptOverrides().catch(() => ({})))?.answerFeedback || ANSWER_FEEDBACK_TEMPLATE;
-  const text = expandTemplate(template, {
-    repo, pr: `#${ number }`, prNumber: String(number), subject: `${ repo } PR #${ number }`, workspace,
-  });
-  const chosen = pickConversation(await workspaceOwnConversations(workspace), { pr: number });
-  let answer;
-
   try {
-    answer = await workspaceRequest({
+    const answer = await workspaceRequest({
       name:    workspace,
+      repo,
       create:  false,
-      message: chosen
-        ? { conversation: chosen.id, prompt: text }
-        : { title: `Feedback on #${ number }`, prompt: text, from: `pr-${ number }-feedback`, find: 'none' },
-    }, null);
+      message: {
+        template: 'address-feedback', pr: number, find: 'any', newTitle: `Feedback on #${ number }`, from: `pr-${ number }-feedback`,
+      },
+    }, null, { wait: WS_AUTOMATION_WAIT_S });
+
+    return {
+      workspace, pr: number, repo, conversation: answer.conversation?.id, waiting: answer.waiting, setup: answer.setup, note: answer.note,
+    };
   } catch (e) {
-    if (e.status === 409 && chosen) {
+    if (e.status === 409 && /waiting on your answer/.test(e.message)) {
       return {
-        workspace, pr: number, repo, conversation: chosen.id, skipped: true, note: `${ chosen.title || chosen.id } in ${ workspace } is waiting on your answer, so the feedback was not typed into it; answer it, then press Address the feedback.`,
+        workspace, pr: number, repo, skipped: true, note: e.message,
       };
     }
     throw e;
   }
-  const c = answer.conversation;
-  const name = c.title || c.id;
-  const base = { workspace, pr: number, repo, conversation: c.id };
-
-  if (c.delivery === 'typed') {
-    return { ...base, note: `Sent to ${ name } in ${ workspace }.` };
-  }
-  const record = await wsSetupSettled(workspace, WS_AUTOMATION_WAIT_MS);
-
-  return {
-    ...base,
-    started: !chosen,
-    resumed: !!chosen,
-    waiting: record?.state === 'waiting' || undefined,
-    note:    settledNote(workspace, record, chosen ? `${ name } had stopped; it started again with the feedback` : `Started ${ name }: the workspace had no conversation of its own`),
-  };
 }
 
 function addressFeedbackOnce(workspace, repo, number) {

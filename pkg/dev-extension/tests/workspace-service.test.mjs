@@ -17,7 +17,7 @@ import {
   SETUP_STEPS, STEP_NOTES, SETUP_RETRY_MS, MAX_ATTEMPTS, PROMPT_MAX, setupRequest, resolveName, nameContext, newSetup, addConversation,
   setupToStart, setupToConfirm, setupAdvance, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, deliveryOf, setupNoted,
 } from '../dev-api/workspace-setup.mjs';
-import { isDiscussion } from '../conversation-pick.mjs';
+import { isDiscussion, pickConversation } from '../conversation-pick.mjs';
 import { locationSlug } from '../conversation-id.mjs';
 
 const source = fs.readFileSync(new URL('../dev-api/server.mjs', import.meta.url), 'utf8');
@@ -58,7 +58,7 @@ test('a request is checked and put in one shape', () => {
   assert.equal(r.title, 'Fix the thing');
   assert.equal(r.create, true);
   assert.deepEqual(r.message, {
-    prompt: 'Review it', title: 'Review #123', conversation: '', from: '', context: '', cli: '', find: 'title', open: 'send',
+    prompt: 'Review it', title: 'Review #123', conversation: '', from: '', context: '', cli: '', find: 'title', open: 'send', template: '', pr: null, newTitle: '', once: '',
   });
   assert.equal(setupRequest({ name: 'x', create: false }).create, false);
   assert.equal(setupRequest({ name: 'x' }).message, null, 'no message: a workspace with nothing started in it');
@@ -271,6 +271,7 @@ function conversationIn(existing = []) {
       return list.find((c) => c.id === id)?.alive ? 'SENT' : 'NOPANE';
     },
     isDiscussion,
+    pickConversation,
     locationSlug,
     PANE_SEND_FAILURE: {},
   };
@@ -477,62 +478,118 @@ test('a dashboard\'s token that does not work is said, and not asked for again w
 
 /* ── What the automations ask for ───────────────────────────────────────────────────────────── */
 
-function reviewing({ delivery = 'queued', created = true } = {}) {
+/** The old review routes, which are now the scripts' own requests: what they send to workspaceRequest. */
+function wrapping(answer = {}) {
   const requests = [];
-  const writes = [];
   const stubs = {
-    workspaceRequest:         async(body) => {
-      requests.push(body);
+    workspaceRequest: async(body, req, opts) => {
+      requests.push({ body, opts });
 
       return {
-        name: 'lte-pr-9', created, conversation: { id: 'p-lte-pr-9-1', title: body.message.title, delivery },
+        name: 'lte-pr-9', created: true, conversation: { id: 'p-lte-pr-9-1', title: body.message.title, delivery: 'queued' }, note: 'a sentence', ...answer,
       };
     },
-    wsSetupSettled:           async() => ({ state: 'done', step: 'delivered' }),
-    WS_AUTOMATION_WAIT_MS:    1,
-    readReview:               async() => null,
-    writeReview:              async(n, file, body) => writes.push([file, body.state]),
-    rememberReviewWorkspace:  () => {},
-    liveReviewOf:             () => null,
-    reviewPrompt:             (n, repo) => `review ${ repo }#${ n }`,
-    setupSummary,
+    WS_AUTOMATION_WAIT_S: 480,
   };
-  const code = [line('const QUIET_CONVERSATION_TITLE ='), slice('reviewWorkspaceFor'), slice('settledNote'), slice('reviewHere')].join('\n');
+  const code = [line('const QUIET_CONVERSATION_TITLE ='), slice('reviewRequest'), slice('reviewHere'), slice('reviewAgainHere'), slice('addressFeedbackHere')].join('\n');
 
-  return { reviewHere: built(stubs, code, 'reviewHere'), requests, writes };
+  return { ...built(stubs, `${ code }\nconst all = { reviewHere, reviewAgainHere, addressFeedbackHere };`, 'all'), requests };
 }
 
-test('a review is the review\'s own conversation with its prompt, and an open one is left alone', async() => {
-  const { reviewHere, requests, writes } = reviewing();
+test('the old review route sends what the review script sends, and waits as it does', async() => {
+  const { reviewHere, requests } = wrapping();
   const answer = await reviewHere(9, 'rancher/dashboard', 'A title');
 
   assert.deepEqual(requests[0], {
-    name:    'pr-9',
-    repo:    'rancher/dashboard',
-    title:   'A title',
-    context: { pr: 9 },
-    message: {
-      title: 'Review #9', prompt: 'review rancher/dashboard#9', from: 'pr-9-review', open: 'leave',
+    body: {
+      name: 'pr-9', repo: 'rancher/dashboard', title: 'A title', context: { pr: 9 }, message: {
+        title: 'Review #9', template: 'review', pr: 9, from: 'pr-9-review', open: 'leave',
+      },
     },
+    opts: { wait: 480 },
   });
-  assert.deepEqual(writes, [['run.json', 'starting']]);
-  assert.match(answer.note, /^Started Review #9, made for it, in lte-pr-9\.$/);
-
-  const open = reviewing({ delivery: 'left', created: false });
-  const left = await open.reviewHere(9, 'rancher/dashboard');
-
-  assert.equal(left.already, true);
-  assert.deepEqual(open.writes, [], 'the open review\'s own record stays as it says');
+  assert.equal(answer.note, 'a sentence');
+  await reviewHere(857, 'rancher/security-ui-exts', '', false);
+  assert.deepEqual(requests[1].body.message, { title: 'Conversation', prompt: '', find: 'any' }, 'start=0: a quiet conversation');
 });
 
-test('start=0 makes and prepares the workspace with a quiet conversation in it, and says nothing to an agent', async() => {
-  const { reviewHere, requests, writes } = reviewing({ delivery: 'none' });
-  const answer = await reviewHere(857, 'rancher/security-ui-exts', '', false);
+test('review-again is once per head commit, and beside an open review rather than in it', async() => {
+  const { reviewAgainHere, requests } = wrapping();
 
-  assert.deepEqual(requests[0].message, { title: 'Conversation', prompt: '', find: 'any' });
-  assert.deepEqual(writes, []);
-  assert.equal(answer.started, false);
-  assert.match(answer.note, /no review was started/);
+  await reviewAgainHere(9, 'rancher/dashboard', 'abc123');
+  assert.deepEqual(requests[0].body.message, {
+    title: 'Review #9', newTitle: 'Review #9: new commits', template: 'review-again', pr: 9, from: 'pr-9-again', open: 'new', once: 'review-again:rancher/dashboard#9@abc123',
+  });
+  await reviewAgainHere(9, 'rancher/dashboard', '');
+  assert.equal('once' in requests[1].body.message, false);
+});
+
+test('address-feedback goes to the workspace\'s own work on the PR, and a conversation waiting on me is a skip', async() => {
+  const { addressFeedbackHere, requests } = wrapping();
+
+  await addressFeedbackHere('issue-11', 'rancher/dashboard', 12);
+  assert.deepEqual(requests[0].body, {
+    name: 'issue-11', repo: 'rancher/dashboard', create: false, message: {
+      template: 'address-feedback', pr: 12, find: 'any', newTitle: 'Feedback on #12', from: 'pr-12-feedback',
+    },
+  });
+
+  const stubs = {
+    workspaceRequest:     async() => { throw Object.assign(new Error('Fix #11 is waiting on your answer, so nothing was typed into it.'), { status: 409 }); },
+    WS_AUTOMATION_WAIT_S: 1,
+  };
+  const skip = await built(stubs, slice('addressFeedbackHere'), 'addressFeedbackHere')('issue-11', 'rancher/dashboard', 12);
+
+  assert.equal(skip.skipped, true);
+  assert.match(skip.note, /waiting on your answer/);
+});
+
+test('a named message is written by dev-api, the person\'s edit of the feedback prompt included', async() => {
+  const stubs = {
+    failure:                  (status, message) => Object.assign(new Error(message), { status }),
+    reviewPrompt:             (pr, repo) => `review ${ repo }#${ pr }`,
+    reviewAgainPrompt:        (pr, repo) => `again ${ repo }#${ pr }`,
+    promptOverrides:          async() => ({ answerFeedback: 'Mine: {{ subject }} in {{ workspace }}' }),
+    ANSWER_FEEDBACK_TEMPLATE: 'default {{ pr }}',
+    expandTemplate:           (t, v) => t.replace(/\{\{\s*(\w+)\s*\}\}/g, (m, k) => v[k] ?? ''),
+  };
+  const templatePrompt = built(stubs, slice('templatePrompt'), 'templatePrompt');
+
+  assert.equal(await templatePrompt('review', { repo: 'a/b', pr: 9 }), 'review a/b#9');
+  assert.equal(await templatePrompt('review-again', { repo: 'a/b', pr: 9 }), 'again a/b#9');
+  assert.equal(await templatePrompt('address-feedback', { repo: 'a/b', pr: 12, workspace: 'issue-11' }), 'Mine: a/b PR #12 in issue-11');
+  await assert.rejects(templatePrompt('review', { repo: 'a/b', pr: null }), (e) => e.status === 400);
+  assert.throws(() => setupRequest({ name: 'x', message: { template: 'review', prompt: 'and words' } }), /not both/);
+  assert.throws(() => setupRequest({ name: 'x', message: { template: 'deploy' } }), /"template" is one of/);
+  assert.throws(() => setupRequest({ name: 'x', message: { once: 'a b' } }), /"once"/);
+});
+
+test('a conversation made new takes newTitle; "any" finds the workspace\'s own work on the PR first', async() => {
+  const beside = conversationIn([['p-ws-1', 'Review #9', true]]);
+  const c = await beside.say('ws', {
+    title: 'Review #9', newTitle: 'Review #9: new commits', prompt: 'again', open: 'new',
+  });
+
+  assert.equal(c.title, 'Review #9: new commits');
+  assert.ok(beside.done.includes(`sessions rename ${ c.id } Review #9: new commits`));
+
+  const work = conversationIn([['p-ws-1', 'Fix #11'], ['p-ws-2', 'Conversation'], ['p-ws_x-3', 'Discuss comment #4']]);
+
+  assert.equal((await work.say('ws', { prompt: 'address it', find: 'any', pr: 12 })).id, 'p-ws-1', 'a Fix, not the newest chat beside it');
+});
+
+test('one sentence on how a request went, for the run\'s row', () => {
+  const requestNote = built({}, slice('requestNote'), 'requestNote');
+  const c = (delivery, reused = false) => ({
+    id: 'p-ws-1', title: 'Review #9', delivery, reused,
+  });
+
+  assert.equal(requestNote('lte-pr-9', c('left'), null, false), 'Review #9 is already open in lte-pr-9; it was left as it is.');
+  assert.equal(requestNote('lte-pr-9', c('typed'), null, false), 'Sent to Review #9 in lte-pr-9.');
+  assert.match(requestNote('lte-pr-9', c('queued'), { state: 'done' }, true), /^Review #9 in lte-pr-9 took its first message\.$/);
+  assert.match(requestNote('lte-pr-9', c('queued', true), { state: 'done' }, true), /was resumed with the message/);
+  assert.match(requestNote('lte-pr-9', c('queued'), { state: 'failed', step: 'pod', error: 'no pod' }, true), /stopped at "pod": no pod Retry it/);
+  assert.match(requestNote('lte-pr-9', c('queued'), null, false), /has its message queued; dev-api starts it/);
 });
 
 /* ── Seeing the first message taken ─────────────────────────────────────────────────────────── */
@@ -624,7 +681,7 @@ test('a stopped conversation sent something is resumed with it, not without it',
 
 test('the routes are there, and the setups are pushed and swept', () => {
   for (const route of [
-    "['POST', /^\\/workspaces$/",
+    "['POST', /^\\/workspaces$/, async(m, url, body, req) => workspaceRequest(body, req, { wait: Number(url.searchParams.get('wait')) || 0 })]",
     "['GET', /^\\/workspaces\\/setup$/",
     "['POST', /^\\/workspaces\\/([a-z0-9][a-z0-9-]{0,40})\\/setup\\/retry$/",
     "['POST', /^\\/workspaces\\/([a-z0-9][a-z0-9-]{0,40})\\/rancher-token$/",

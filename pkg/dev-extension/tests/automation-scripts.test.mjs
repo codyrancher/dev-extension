@@ -73,17 +73,31 @@ test('the review condition: asked by name, not mine, not a draft, not reviewed b
   assert.deepEqual(REVIEW_PR_CONDITION.split('\n'), ['!p.draft', '!p.roles.author', 'p.roles.requested', '!p.roles.reviewer']);
 });
 
-test('review script: asks dev-api for the review, with the title, and prints its one sentence', { skip: !hasShell && 'no sh/curl' }, async() => {
+/** The one request a script makes: POST /workspaces, waiting for the setup to settle. */
+const sent = (r) => {
+  assert.equal(r.asked.length, 1);
+  assert.equal(r.asked[0].method, 'POST');
+  assert.equal(r.asked[0].url, '/workspaces?wait=480');
+  assert.equal(r.asked[0].type, 'application/json');
+
+  return JSON.parse(r.asked[0].body);
+};
+
+test('review script: one request to the workspace API, the review as its first message, and its one sentence', { skip: !hasShell && 'no sh/curl' }, async() => {
   const r = await run(REVIEW_PR_SCRIPT, {
     kind: 'pr', repo: 'rancher/dashboard', number: 7, title: 'Fix "quotes" & things',
   });
 
   assert.equal(r.code, 0, r.stderr);
-  assert.equal(r.asked.length, 1);
-  assert.equal(r.asked[0].method, 'POST');
-  assert.equal(r.asked[0].url, '/my-work/pr/7/review?repo=rancher/dashboard&start=1', 'no team set is everyone');
-  assert.equal(r.asked[0].type, 'application/json');
-  assert.deepEqual(JSON.parse(r.asked[0].body), { title: 'Fix "quotes" & things' });
+  assert.deepEqual(sent(r), {
+    name:    'pr-7',
+    repo:    'rancher/dashboard',
+    title:   'Fix "quotes" & things',
+    context: { pr: 7 },
+    message: {
+      title: 'Review #7', template: 'review', pr: 7, from: 'pr-7-review', open: 'leave',
+    },
+  }, 'no team set is everyone');
   assert.equal(r.stdout.trim().split('\n').pop(), 'Started Review #7 in lte-pr-7.', 'the last line is what the run shows');
 });
 
@@ -102,14 +116,33 @@ test('review script: dev-api refusing is a failed run with its answer', { skip: 
   assert.match(r.stderr, /no pod/);
 });
 
+test('a conversation waiting on my answer is said, and is not a failed run; any other refusal is', { skip: !hasShell && 'no sh/curl' }, async() => {
+  const event = {
+    kind: 'pr', repo: 'rancher/dashboard', number: 12, review: { state: 'changes_requested', author: 'someone' },
+  };
+  const waiting = await run(ADDRESS_FEEDBACK_SCRIPT, event, { status: 409, body: { error: 'Fix #11 is waiting on your answer, so nothing was typed into it.' } }, { EVENT_WORKSPACE: 'issue-11' });
+
+  assert.equal(waiting.code, 0, waiting.stderr);
+  assert.match(waiting.stdout.trim().split('\n').pop(), /waiting on your answer/);
+  const deleting = await run(ADDRESS_FEEDBACK_SCRIPT, event, { status: 409, body: { error: 'issue-11 is being deleted.' } }, { EVENT_WORKSPACE: 'issue-11' });
+
+  assert.notEqual(deleting.code, 0);
+  assert.match(deleting.stderr, /being deleted/);
+});
+
 test('new-commits script: posts the head and prints the note', { skip: !hasShell && 'no sh/curl' }, async() => {
   const r = await run(REVIEW_NEW_COMMITS_SCRIPT, {
     kind: 'pr', repo: 'rancher/dashboard', number: 9, head: 'abc123', commitsSince: 2,
   }, { status: 200, body: { note: 'Resumed Review #9 in lte-pr-9.' } });
 
   assert.equal(r.code, 0, r.stderr);
-  assert.equal(r.asked[0].url, '/my-work/pr/9/review-again?repo=rancher/dashboard&head=abc123&start=1');
+  assert.deepEqual(sent(r).message, {
+    title: 'Review #9', newTitle: 'Review #9: new commits', template: 'review-again', pr: 9, from: 'pr-9-again', open: 'new', once: 'review-again:rancher/dashboard#9@abc123',
+  });
   assert.equal(r.stdout.trim().split('\n').pop(), 'Resumed Review #9 in lte-pr-9.');
+  const headless = await run(REVIEW_NEW_COMMITS_SCRIPT, { kind: 'pr', repo: 'rancher/dashboard', number: 9 });
+
+  assert.equal('once' in sent(headless).message, false, 'no head, no key: it would hold back every later pass');
 });
 
 test('address-feedback script: into the event\'s workspace, for that PR, and prints the note', { skip: !hasShell && 'no sh/curl' }, async() => {
@@ -118,8 +151,14 @@ test('address-feedback script: into the event\'s workspace, for that PR, and pri
   }, { status: 200, body: { note: 'Sent to Fix #11 in issue-11.' } }, { EVENT_WORKSPACE: 'issue-11' });
 
   assert.equal(r.code, 0, r.stderr);
-  assert.equal(r.asked[0].method, 'POST');
-  assert.equal(r.asked[0].url, '/workspaces/issue-11/address-feedback?pr=12&repo=rancher/dashboard');
+  assert.deepEqual(sent(r), {
+    name:    'issue-11',
+    repo:    'rancher/dashboard',
+    create:  false,
+    message: {
+      template: 'address-feedback', pr: 12, find: 'any', newTitle: 'Feedback on #12', from: 'pr-12-feedback',
+    },
+  });
   assert.match(r.stdout, /someone's review of rancher\/dashboard#12 in issue-11/);
   assert.equal(r.stdout.trim().split('\n').pop(), 'Sent to Fix #11 in issue-11.');
 });
@@ -159,15 +198,15 @@ test('review script: a teammate\'s PR is reviewed, anyone else\'s only gets its 
   const mate = await run(REVIEW_PR_SCRIPT, pr('AAlves08'), undefined, { TEAM });
 
   assert.equal(mate.code, 0, mate.stderr);
-  assert.match(mate.asked[0].url, /&start=1$/, 'case does not matter: GitHub logins are not case-sensitive');
+  assert.equal(sent(mate).message.template, 'review', 'case does not matter: GitHub logins are not case-sensitive');
   const other = await run(REVIEW_PR_SCRIPT, pr('someone-else'), { status: 200, body: { note: 'Made lte-pr-7 for rancher/dashboard#7; no review was started in it.' } }, { TEAM });
 
   assert.equal(other.code, 0, other.stderr);
-  assert.match(other.asked[0].url, /&start=0$/);
+  assert.deepEqual(sent(other).message, { title: 'Conversation', prompt: '', find: 'any' }, 'the workspace, and a conversation nothing is said to');
   assert.match(other.stdout, /@someone-else is not on my team/);
   const prefix = await run(REVIEW_PR_SCRIPT, pr('nwma'), undefined, { TEAM });
 
-  assert.match(prefix.asked[0].url, /&start=0$/, 'a login that is only part of a teammate\'s is not on the team');
+  assert.equal(sent(prefix).message.prompt, '', 'a login that is only part of a teammate\'s is not on the team');
 });
 
 test('new-commits script: the same rule, on the PR\'s author', { skip: !hasShell && 'no sh/curl' }, async() => {
@@ -175,8 +214,8 @@ test('new-commits script: the same rule, on the PR\'s author', { skip: !hasShell
     kind: 'pr', repo: 'rancher/dashboard', number: 9, head: 'abc', commitsSince: 1, author,
   });
 
-  assert.match((await run(REVIEW_NEW_COMMITS_SCRIPT, payload('rak-phillip'), undefined, { TEAM })).asked[0].url, /&start=1$/);
-  assert.match((await run(REVIEW_NEW_COMMITS_SCRIPT, payload('dependabot[bot]'), undefined, { TEAM })).asked[0].url, /&start=0$/);
+  assert.equal(sent(await run(REVIEW_NEW_COMMITS_SCRIPT, payload('rak-phillip'), undefined, { TEAM })).message.template, 'review-again');
+  assert.equal(sent(await run(REVIEW_NEW_COMMITS_SCRIPT, payload('dependabot[bot]'), undefined, { TEAM })).message.template, undefined);
 });
 
 test('address-feedback script: a reviewer off the team is left for me, and nothing is asked', { skip: !hasShell && 'no sh/curl' }, async() => {

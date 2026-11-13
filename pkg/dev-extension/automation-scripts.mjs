@@ -7,7 +7,27 @@
  * What a script prints from dev-api's answer: its `note` (one sentence on what happened), else the
  * answer as it came. The run's row shows a script's last line, so this is that line.
  */
-const SAY_NOTE = `node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{try{const r=JSON.parse(s);console.log(r.note||s.trim())}catch{console.log(s.trim())}})'`;
+const SAY_NOTE = `node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{try{const r=JSON.parse(s);console.log(r.note||r.error||s.trim())}catch{console.log(s.trim())}})'`;
+
+/**
+ * One request to dev-api's workspace API (POST /workspaces), and one line on how it went.
+ *
+ * The workspace is made if it is not there and the conversation's first message queued, in one
+ * call; dev-api carries the rest - the pod, its preparation, the conversation started, the message
+ * seen taken - whether or not anything is still waiting. The script waits for that to settle
+ * (`?wait=`) so the run's row says how it ended rather than that it began. A conversation waiting on
+ * my answer is not typed into (409); that is said, and is not a failed run.
+ */
+export const WORKSPACE_REQUEST = `workspace() {
+  OUT=$(curl -sS --max-time 1700 -w '\\n%{http_code}' -X POST -H 'Content-Type: application/json' -d "$1" "$DEV_API/workspaces?wait=480") || { printf '%s\\n' "$OUT" >&2; exit 1; }
+  CODE=$(printf '%s' "$OUT" | tail -n 1)
+  OUT=$(printf '%s' "$OUT" | sed '$d')
+  case "$CODE" in
+    2??) printf '%s' "$OUT" | ${ SAY_NOTE } ;;
+    409) if printf '%s' "$OUT" | grep -q 'waiting on your answer'; then printf '%s' "$OUT" | ${ SAY_NOTE }; else printf '%s\\n' "$OUT" >&2; exit 1; fi ;;
+    *) printf '%s\\n' "$OUT" >&2; exit 1 ;;
+  esac
+}`;
 
 /**
  * Whether a GitHub login is on the person's team: $TEAM, which dev-api gives every script run from
@@ -22,19 +42,21 @@ const ON_TEAM = `on_team() {
 }`;
 
 /**
- * "Review the pull request", for one I am asked to review: My Work's Review button, through dev-api
- * (POST /my-work/pr/{n}/review). The pr-<number> workspace is made if it is not there, on the
- * Rancher the latest workspace uses, prepared, and the my-pr-full-review skill started in a
- * conversation in it. A review conversation that is open is left alone. When only a dashboard can
- * start it (a new workspace needs a Rancher token and none works from here), dev-api queues it and
- * the next open dashboard starts it.
+ * "Review the pull request", for one I am asked to review: My Work's Review button, as one request
+ * to POST /workspaces - the pr-<number> workspace made if it is not there, on the Rancher the latest
+ * workspace uses, and a "Review #<n>" conversation in it whose first message is the review (dev-api
+ * writes it: `template: 'review'`). A review conversation that is open is left alone.
  */
 export const REVIEW_PR_SCRIPT = `#!/bin/sh
-# Review a pull request I am asked to review: what My Work's Review button does, through dev-api.
-# Started only when its author is on my team ($TEAM); otherwise the workspace is made and left.
+# Review a pull request I am asked to review: what My Work's Review button does. One request to
+# dev-api's workspace API makes the workspace if it is not there and gives a "Review #N"
+# conversation in it the review as its first message; dev-api starts it once the workspace is ready.
+# A review already open is left alone. Started only when the author is on my team ($TEAM);
+# otherwise the workspace is made, with a conversation in it that nothing is said to.
 set -eu
 field() { node -p "String(process.argv[1].split('.').reduce((o, k) => o?.[k], require(process.env.EVENT_FILE).payload) ?? '')" "$1"; }
 ${ ON_TEAM }
+${ WORKSPACE_REQUEST }
 REPO=$(field repo)
 PR=$(field number)
 WHO=$(field author)
@@ -49,9 +71,15 @@ else
   START=0
   echo "Making the workspace for $REPO#$PR and starting no review: @$WHO is not on my team."
 fi
-BODY=$(node -p "JSON.stringify({ title: require(process.env.EVENT_FILE).payload.title || '' })")
-OUT=$(curl -sS --fail-with-body --max-time 1700 -X POST -H 'Content-Type: application/json' -d "$BODY" "$DEV_API/my-work/pr/$PR/review?repo=$REPO&start=$START") || { echo "$OUT" >&2; exit 1; }
-printf '%s' "$OUT" | ${ SAY_NOTE }
+workspace "$(START=$START node -p '
+  const p = require(process.env.EVENT_FILE).payload;
+  const n = Number(p.number);
+  JSON.stringify({
+    name: "pr-" + n, repo: p.repo, title: p.title || "", context: { pr: n },
+    message: process.env.START === "1"
+      ? { title: "Review #" + n, template: "review", pr: n, from: "pr-" + n + "-review", open: "leave" }
+      : { title: "Conversation", prompt: "", find: "any" },
+  })')"
 `;
 
 /** Asked to review it by name, not my own, not a draft, and not reviewed by me before. */
@@ -72,17 +100,22 @@ export function withoutReviewAction(def) {
 }
 
 /**
- * "Review the new commits", for a pull request reviewed before and asked for again: the
- * workspace's button, through dev-api (POST /my-work/pr/{n}/review-again). The event is on stdin
- * and in $EVENT_FILE; node rather than jq to read it, because node is certain to be there.
+ * "Review the new commits", for a pull request reviewed before and asked for again: the workspace's
+ * button, as one request to POST /workspaces - the review's own conversation resumed with the
+ * my-pr-review-new-commits prompt if it has stopped, or one beside it if it is open, once per head
+ * commit (`once`). The event is on stdin and in $EVENT_FILE; node rather than jq to read it, because
+ * node is certain to be there.
  */
 export const REVIEW_NEW_COMMITS_SCRIPT = `#!/bin/sh
-# Review the new commits on a pull request I reviewed before and am asked to review again:
-# what the workspace's "Review the new commits" button does, through dev-api.
-# Started only when the PR's author is on my team ($TEAM); otherwise the workspace is made and left.
+# Review the new commits on a pull request I reviewed before and am asked to review again: what the
+# workspace's "Review the new commits" button does, as one request to dev-api's workspace API. The
+# review's conversation is resumed with it if it has stopped, or a "Review #N: new commits" starts
+# beside it if it is open - once per head commit. Started only when the author is on my team
+# ($TEAM); otherwise the workspace is made and left.
 set -eu
 field() { node -p "String(process.argv[1].split('.').reduce((o, k) => o?.[k], require(process.env.EVENT_FILE).payload) ?? '')" "$1"; }
 ${ ON_TEAM }
+${ WORKSPACE_REQUEST }
 REPO=$(field repo)
 PR=$(field number)
 HEAD=$(field head)
@@ -98,8 +131,17 @@ else
   START=0
   echo "Making sure $REPO#$PR has its workspace and starting no review: @$WHO is not on my team."
 fi
-OUT=$(curl -sS --fail-with-body --max-time 1700 -X POST "$DEV_API/my-work/pr/$PR/review-again?repo=$REPO&head=$HEAD&start=$START") || { echo "$OUT" >&2; exit 1; }
-printf '%s' "$OUT" | ${ SAY_NOTE }
+workspace "$(START=$START node -p '
+  const p = require(process.env.EVENT_FILE).payload;
+  const n = Number(p.number);
+  JSON.stringify({
+    name: "pr-" + n, repo: p.repo, title: p.title || "Review #" + n, context: { pr: n },
+    message: process.env.START === "1"
+      ? Object.assign(
+        { title: "Review #" + n, newTitle: "Review #" + n + ": new commits", template: "review-again", pr: n, from: "pr-" + n + "-again", open: "new" },
+        p.head ? { once: "review-again:" + p.repo + "#" + n + "@" + p.head } : {})
+      : { title: "Conversation", prompt: "", find: "any" },
+  })')"
 `;
 
 /**
@@ -111,17 +153,21 @@ export const REVIEW_NEW_COMMITS_CONDITION = "!p.draft\n!p.roles.author\np.roles.
 
 /**
  * "Address the feedback", for a review asking for changes on a pull request of mine: the developer
- * workspace's button, through dev-api (POST /workspaces/{ws}/address-feedback). The event's
- * workspace is the one whose stage holds the PR. The prompt goes into the workspace's own
- * conversation - typed in, or resumed with it - and never into one waiting on my answer.
+ * workspace's button, as one request to POST /workspaces for the event's workspace (the one whose
+ * stage holds the PR). The prompt - my edit of it, if there is one - goes into the workspace's own
+ * work on the PR, typed in or resumed with it, or a new "Feedback on #N"; never into one waiting on
+ * my answer.
  */
 export const ADDRESS_FEEDBACK_SCRIPT = `#!/bin/sh
 # Address the review feedback on a pull request of mine: the developer workspace's "Address the
-# feedback" button, through dev-api. Only for a reviewer on my team ($TEAM); anyone else's
-# review is left for me.
+# feedback" button, as one request to dev-api's workspace API. The prompt goes into the workspace's
+# own conversation about the PR - typed in if it is running, resumed with it if it stopped - or a new
+# "Feedback on #N", and never into one waiting on my answer. Only for a reviewer on my team ($TEAM);
+# anyone else's review is left for me.
 set -eu
 field() { node -p "String(process.argv[1].split('.').reduce((o, k) => o?.[k], require(process.env.EVENT_FILE).payload) ?? '')" "$1"; }
 ${ ON_TEAM }
+${ WORKSPACE_REQUEST }
 REPO=$(field repo)
 PR=$(field number)
 WHO=$(field review.author)
@@ -135,8 +181,13 @@ if ! on_team "$WHO"; then
   exit 0
 fi
 echo "Addressing @$WHO's review of $REPO#$PR in $WS."
-OUT=$(curl -sS --fail-with-body --max-time 1700 -X POST "$DEV_API/workspaces/$WS/address-feedback?pr=$PR&repo=$REPO") || { echo "$OUT" >&2; exit 1; }
-printf '%s' "$OUT" | ${ SAY_NOTE }
+workspace "$(WS=$WS node -p '
+  const p = require(process.env.EVENT_FILE).payload;
+  const n = Number(p.number);
+  JSON.stringify({
+    name: process.env.WS, repo: p.repo, create: false,
+    message: { template: "address-feedback", pr: n, find: "any", newTitle: "Feedback on #" + n, from: "pr-" + n + "-feedback" },
+  })')"
 `;
 
 /** My pull request, a review asking for changes, and a workspace that holds the work. */
