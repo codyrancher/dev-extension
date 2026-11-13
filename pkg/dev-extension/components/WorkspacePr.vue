@@ -13,6 +13,7 @@ import {
   computed, onBeforeUnmount, onMounted, reactive, ref, watch, nextTick
 } from 'vue';
 import { watch as watchPath, nudge } from '../events';
+import { watchGithubItem } from '../github-store';
 import { useStore } from 'vuex';
 import { watchPopouts } from '../md-popout.mjs';
 import { movedNote } from '../review-anchors.mjs';
@@ -32,7 +33,7 @@ import { useAsk } from './ask';
 import {
   prDetail, listComments, addComment, updateComment, deleteComment, approvePr, submitReview, mergePr,
   replyToComment, prFile, commitsDiff, ciFailures, ciFailureDetail, reviewRun, commentsRevision, cancelReview,
-  startPrReview, startCiTriage, DEFAULT_REPO
+  startPrReview, startCiTriage, forgetPrDetail, DEFAULT_REPO
 } from '../reviews';
 import type { LocalComment, ReviewRun } from '../reviews';
 import { paneCommand } from '../conversations';
@@ -105,6 +106,8 @@ const combinedDiff = ref(true);
 const rangeFiles = ref<Json[] | null>(null);
 const rangeLoading = ref(false);
 let stopComments: (() => void) | null = null;
+/** The GitHub store's subscription for this pull request: a push is a change on GitHub. */
+let stopGithub: (() => void) | null = null;
 /** Set before the hub is touched, so the awaited half of `onMounted` cannot subscribe after this is gone. */
 let unmounted = false;
 
@@ -240,6 +243,14 @@ onMounted(async() => {
   }
   stopRun = watchPath(`/my-work/pr/${ number.value }/review-run`, (seen) => showRun(seen), { every: 5000 });
   watchCommentRevision();
+  // dev-api's store pushes the pull request the moment it moves on GitHub; the first push is what
+  // `load` just read. See github-store.ts.
+  stopGithub = watchGithubItem(repo.value, number.value, (item, first) => {
+    if (!first) {
+      forgetPrDetail(number.value, repo.value);
+      load();
+    }
+  });
   sizeReviewPanel();
   rootObserver = new ResizeObserver(sizeReviewPanel);
   if (rootEl.value) {
@@ -282,6 +293,7 @@ onBeforeUnmount(() => {
   unmounted = true;
   stopRun?.();
   stopComments?.();
+  stopGithub?.();
   document.removeEventListener('visibilitychange', onVisibility);
   narrowMq?.removeEventListener('change', onNarrow);
   nearObserver?.disconnect();

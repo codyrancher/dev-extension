@@ -15,6 +15,9 @@
  * because it is the same instant written as an ISO string; a reader who wants to know how fresh a
  * snapshot is wants the value sitting in it, not a push telling them a second has gone by.
  *
+ * `checkedAt` is the GitHub store's: when an item was last checked against GitHub, which moves
+ * on every revalidation whether or not anything on GitHub did.
+ *
  * Shared rather than written twice: dev-api decides what to send and the browser decides what to
  * hand a listener, and the two disagreeing is its own bug. `scripts/gen-dev-api.mjs` inlines this
  * into the packed server; `events.ts` imports it directly.
@@ -23,7 +26,7 @@
  */
 
 /** Fields present in an answer that are never the reason it changed, at any depth. */
-export const NOT_NEWS = ['ageMs', 'watchedAt'];
+export const NOT_NEWS = ['ageMs', 'watchedAt', 'checkedAt'];
 
 /**
  * Clocks that matter up to a threshold and are all the same above it.

@@ -72,6 +72,8 @@ import { TRIAGE_ACTIONS, JIRA_BASE } from '../jira';
 import { TRIAGE_MOVES, jiraStageOf, actionForStatus } from '../jira-steps.mjs';
 import { movedNote } from '../review-anchors.mjs';
 import { watch } from '../events';
+import { watchGithubItem } from '../github-store';
+import { workspaceNumbers } from '../stage-derive.mjs';
 import JiraTriage from './JiraTriage.vue';
 import AsyncButton from '@shell/components/AsyncButton';
 import {
@@ -95,14 +97,6 @@ const EVIDENCE_MS = 60000;
  * expensive read happens only when the answer has moved. See commentsRevision: it is a stat.
  */
 const COMMENTS_MS = 2500;
-/**
- * How often the page asks GitHub where the work is, when nothing has been pressed. It used to
- * be five minutes, which is how long a stage that had already moved could sit there saying the
- * old thing. Anything the page itself does re-reads at once (see `settle`); this is for what
- * happens elsewhere - a reviewer approving, the developer pushing.
- */
-const GITHUB_MS = 2 * 60000;
-
 /**
  * The runs that file a verdict on the pull request.
  *
@@ -275,6 +269,10 @@ export default {
       stopPopouts: null,
       // The event socket's unwatch for this column's comment marker; see watchPrComments.
       stopComments: null,
+      // The GitHub store's subscriptions for this workspace's pull request and issue; see watchGithub.
+      stopGithub:     [],
+      // The unwatch for the pushed workspace statuses; see mounted.
+      stopStatusPush: null,
       /** The conversation, in its own window over the page. */
       popped:      false,
       /** The conversation being forked, by id, while its copy is being made. */
@@ -857,8 +855,15 @@ export default {
       // Which panes are up, on the same beat as the status: the panel under the action bar
       // appears and goes on its own as agents start and stop.
       setInterval(() => this.refreshLive(), STATUS_MS),
-      setInterval(() => this.refreshStatus(true), GITHUB_MS),
     ];
+    /*
+     * GitHub arrives rather than being asked for. dev-api's store holds this workspace's pull
+     * request and issue and pushes them the moment either moves (github-store.ts), and derives
+     * the stage from the same copy and pushes that too - so the two-minute "read GitHub again"
+     * this used to run is gone, and a review posted elsewhere shows here within seconds.
+     */
+    this.stopStatusPush = watch('/workspaces/status', () => setTimeout(() => this.refreshStatus(false), 0), { every: STATUS_MS });
+    this.$watch(() => [this.status?.pr || 0, this.repo], () => this.watchGithub(), { immediate: true });
     // The column carries the one read on this page that is still an exec on a beat, the branch, so
     // it rests while nobody can see it and catches up once on their return.
     this.stopEvidenceBeat = everyWhileShown(() => this.refreshEvidence(), EVIDENCE_MS);
@@ -884,6 +889,8 @@ export default {
     window.removeEventListener('popstate', this.onSheetPop);
     this.stopPopouts?.();
     this.stopComments?.();
+    this.stopStatusPush?.();
+    this.stopGithub.forEach((stop) => stop());
     this.timers.forEach((t) => clearInterval(t));
     this.stopEvidenceBeat?.();
     clearTimeout(this.statusRetryTimer);
@@ -2050,7 +2057,7 @@ export default {
       this.msgBusy = t.id;
       this.error = '';
       try {
-        await editReviewComment(t.id, body, this.repo);
+        await editReviewComment(t.id, body, this.repo, this.status?.pr || 0);
         amendPrReviewComment(this.status.pr, t.id, body, this.repo);
         /*
          * Only if the box is still this message's.
@@ -2100,7 +2107,7 @@ export default {
       this.msgBusy = t.id;
       this.error = '';
       try {
-        await deleteReviewComment(t.id, this.repo);
+        await deleteReviewComment(t.id, this.repo, this.status?.pr || 0);
         amendPrReviewComment(this.status.pr, t.id, null, this.repo);
         if (this.discussing[this.msgKey(t)]) {
           this.toggleDiscussMsg(c, t);
@@ -2687,6 +2694,35 @@ export default {
      * happens exactly as often as something happened.
      */
     /** Follow the marker for whichever pull request this column is now about. */
+    /**
+     * This workspace's pull request and issue, as dev-api's store pushes them. A push that is not
+     * the first is a change on GitHub - a comment, a review, a push, a check finishing - and the
+     * column is drawn again from it. The first is what the column was already drawn from.
+     */
+    watchGithub() {
+      this.stopGithub.forEach((stop) => stop());
+      this.stopGithub = [];
+      const repo = this.repo;
+      const pr = this.status?.pr || 0;
+      const { issue } = workspaceNumbers(this.workspace?.name || '');
+      const moved = (item, first) => {
+        if (first) {
+          return;
+        }
+        if (item.kind === 'pr') {
+          forgetPrDetail(item.number, repo);
+        }
+        this.refreshEvidence();
+      };
+
+      if (pr) {
+        this.stopGithub.push(watchGithubItem(repo, pr, moved));
+      }
+      if (issue) {
+        this.stopGithub.push(watchGithubItem(repo, issue, moved));
+      }
+    },
+
     watchPrComments(pr) {
       this.stopComments?.();
       this.stopComments = null;

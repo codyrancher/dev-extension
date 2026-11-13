@@ -13,6 +13,7 @@
  * for two lists of twenty. Here it is one.
  */
 import { githubToken } from './api';
+import { refreshGithub, itemOfPath, readGithubItem } from './github-store';
 
 /**
  * The repository the unassigned search is scoped to.
@@ -1083,8 +1084,18 @@ async function rest(method: string, path: string, body?: unknown, cache?: Reques
 
     throw new Error(`GitHub answered ${ response.status }: ${ String(why).slice(0, 200) }`);
   }
+  const answer = response.status === 204 ? {} : await response.json();
 
-  return response.status === 204 ? {} : response.json();
+  // A change: dev-api's store reads the item again before this returns. See github-store.ts.
+  if (method !== 'GET') {
+    const item = itemOfPath(path);
+
+    if (item) {
+      await refreshGithub([item]);
+    }
+  }
+
+  return answer;
 }
 
 /** Put the issue in your name, which is what taking a piece of work means to everybody else. */
@@ -1332,6 +1343,7 @@ export async function markReadyForReview(repo: string, number: number): Promise<
       markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } }
     }
   `, { id: pr.id });
+  await refreshGithub([{ repo, number }]);
 }
 
 /**
@@ -1409,33 +1421,29 @@ export async function issueBody(repo: string, number: number): Promise<{
   /** Every assignee. Who counts as "somebody else" is the caller's business; see readArtifacts. */
   assignees: string[];
 }> {
-  const data = await graphql(`
-    query Issue($owner: String!, $name: String!, $number: Int!) {
-      repository(owner: $owner, name: $name) {
-        issue(number: $number) {
-          title body url createdAt
-          labels(first: 10) { nodes { name } }
-          comments(last: 20) { totalCount nodes { body createdAt author { login } } }
-          assignees(first: 3) { nodes { login } }
-        }
-      }
-    }
-  `, { ...splitRepo(repo), number });
-  const issue = data.repository?.issue || {};
+  // From dev-api's GitHub store, which holds the issues the workspaces are about and keeps them
+  // current; one it does not hold yet is read once and kept while it is asked about.
+  const item = await readGithubItem(repo, number);
+
+  if (item.kind !== 'issue' || !item.detail) {
+    throw new Error(`${ repo }#${ number } is not an issue.`);
+  }
+  const meta = item.detail.meta || {};
+  const comments: Json[] = item.detail.comments || [];
 
   return {
-    title:     issue.title || '',
-    body:      issue.body || '',
-    url:       issue.url || '',
-    labels:    (issue.labels?.nodes || []).map((node: Json) => String(node?.name || '')).filter(Boolean),
-    comments:  Number(issue.comments?.totalCount || 0),
-    comments_list: (issue.comments?.nodes || []).map((node: Json) => ({
-      author: String(node?.author?.login || 'somebody'),
-      body:   String(node?.body || ''),
-      at:     String(node?.createdAt || ''),
+    title:         meta.title || '',
+    body:          meta.body || '',
+    url:           meta.url || '',
+    labels:        meta.labels || [],
+    comments:      Number(item.detail.commentCount || 0),
+    comments_list: comments.slice(-20).map((one: Json) => ({
+      author: String(one?.author || 'somebody'),
+      body:   String(one?.body || ''),
+      at:     String(one?.createdAt || ''),
     })).filter((one: { body: string }) => one.body),
-    createdAt: issue.createdAt || '',
-    assignees: (issue.assignees?.nodes || []).map((node: Json) => String(node?.login || '')).filter(Boolean),
+    createdAt: meta.createdAt || '',
+    assignees: meta.assignees || [],
   };
 }
 

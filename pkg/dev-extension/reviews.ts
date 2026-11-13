@@ -41,6 +41,7 @@ import { reviewPrompt as sharedReviewPrompt } from './review-prompt.mjs';
 import { TRIAGE_ACTIONS, jiraWorkspaceName, roleForStep } from './jira-steps.mjs';
 import { diffAnchors, resolveAnchors, lostMessage } from './review-anchors.mjs';
 import { note } from './dev-log.mjs';
+import { refreshGithub, itemOfPath } from './github-store';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -358,8 +359,22 @@ async function gh(method: string, path: string, body?: Json): Promise<Json> {
   if (!response.ok) {
     throw new Error(`GitHub ${ method } ${ path } answered ${ response.status }: ${ text.slice(0, 300) }`);
   }
+  // A change: dev-api's store reads the item again before this returns, so whatever the caller
+  // reads next is the item as it now is, and every page watching it is pushed the change.
+  if (method !== 'GET') {
+    await changedOnGithub(itemOfPath(path));
+  }
 
   return text ? JSON.parse(text) : null;
+}
+
+/** The pull request or issue a write touched, read again by dev-api and forgotten here. */
+async function changedOnGithub(item: { repo: string; number: number } | null): Promise<void> {
+  if (!item) {
+    return;
+  }
+  prDetail.forget(item.number, item.repo);
+  await refreshGithub([item]);
 }
 
 /**
@@ -514,12 +529,15 @@ export async function reviewWithBody(num: number, repo: string, event: 'COMMENT'
  * `id` is the comment's, not the pull request's: `/pulls/comments/:id` is addressed by comment
  * across the repository, which is why the number here is nothing like the one in the paths above.
  */
-export async function editReviewComment(id: number, body: string, repo = DEFAULT_REPO): Promise<void> {
+/** `num` is the pull request the comment is on: the path does not say, and the store has to be told. */
+export async function editReviewComment(id: number, body: string, repo = DEFAULT_REPO, num = 0): Promise<void> {
   await gh('PATCH', `/repos/${ repo }/pulls/comments/${ id }`, { body });
+  await changedOnGithub(num ? { repo, number: num } : null);
 }
 
-export async function deleteReviewComment(id: number, repo = DEFAULT_REPO): Promise<void> {
+export async function deleteReviewComment(id: number, repo = DEFAULT_REPO, num = 0): Promise<void> {
   await gh('DELETE', `/repos/${ repo }/pulls/comments/${ id }`);
+  await changedOnGithub(num ? { repo, number: num } : null);
 }
 
 /** A reply an agent drafted into a thread, as dev-api keeps it (`/my-work/pr/<n>/reply-draft`). */
@@ -751,8 +769,9 @@ export async function approveAndMerge(num: number, repo = DEFAULT_REPO): Promise
 }
 
 /** Re-run every failed workflow run behind a PR's red checks. */
-export async function rerunFailedJobs(pr: { repo: string; runs: Json[] }): Promise<number> {
+export async function rerunFailedJobs(pr: { repo: string; runs: Json[]; number?: number }): Promise<number> {
   await Promise.all((pr.runs || []).map((run) => rerunFailed(pr.repo, run)));
+  await changedOnGithub(pr.number ? { repo: pr.repo, number: pr.number } : null);
 
   return (pr.runs || []).length;
 }

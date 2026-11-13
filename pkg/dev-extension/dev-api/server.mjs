@@ -23,6 +23,11 @@ import { spawn } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { encodeFrame, closeFrame, decodeFrames, joinFrames, handshakeResponse, OP_TEXT, OP_PING, OP_PONG, OP_CLOSE } from './ws-frame.mjs';
 import { newsOf } from './news.mjs';
+import {
+  itemKey, parseItemKey, itemFileName, newItem, takeDetail, isWanted, pullPaths, checkPaths, PART_FROM, assemblePull, latestRuns, ciFromRest,
+  ISSUE_QUERY, issueDetailFrom, itemSummary, clockQuery, clockOf, clockMoved, feedMoves,
+  CLOCK_POLL_MS, FEED_POLL_MS, REVALIDATE_MS, VIEWED_KEEP_MS, READ_CONCURRENCY, RETRY_MS, CLOCK_BATCH,
+} from './github-store.mjs';
 import { sweepHousekeeping, singleFlight, sweepsAreWorking, firstSweepDelay, nextSweepDelay, SWEEP_EVERY_MS } from './housekeeping.mjs';
 import { numbersIn } from '../artifact-subjects.mjs';
 import { branchState } from './branch-state.mjs';
@@ -1235,59 +1240,23 @@ async function ghRest(method, apiPath, body) {
 }
 
 /*
- * Reading a pull request without reading it again.
+ * One GET, revalidated: what the GitHub store reads every REST resource with.
  *
- * prDetail is six to eight GitHub calls - the pull request, its files, its review comments, its
- * discussion, its reviews, its commits, then check runs and the combined status - and the rail
- * asks for it on a timer, for every workspace, for as long as one is open. Most of those answers
- * are identical to the last one: a pull request that nobody has touched since the last poll has
- * the same commits, the same files and the same reviews it had a minute ago.
+ * `held` is what the last read of this path kept - its ETag and the part it was mapped to. With
+ * an ETag, GitHub answers 304 and no body when nothing has changed, which costs nothing against
+ * the rate limit; the store then keeps the part it already has. Per RESOURCE, which a timestamp
+ * could not be: a check run finishing does not move a pull request's `updated_at`, so a read
+ * keyed on it would have shown stale CI for as long as nothing else changed.
  *
- * So the answers are kept and re-validated rather than re-fetched. Every GET carries the ETag
- * GitHub gave for that exact URL; GitHub answers 304 and no body when nothing has changed, which
- * is a fraction of the bytes and - the part that matters on a shared token - does not count
- * against the rate limit at all. A changed resource answers 200 as usual and the new body is
- * kept in its place. This is per RESOURCE, which a timestamp could not be: a pull request's
- * `updated_at` does not move when a check run finishes, so a CI-only change would have been
- * missed by a cache keyed on it, and every other poll would still have re-read six resources to
- * notice one.
- *
- * ONLY for a pull request that has a workspace, which is what is actually polled in a loop, and
- * the cache lives in that workspace's own directory: it is scoped to the thing it serves, it is
- * disposable with it, and it is not another store for somebody to wonder about later. Everything
- * else goes through ghRest unchanged and uncached.
+ * Answers `{ status: 304 }` when unchanged, else `{ status: 200, etag, body }`. Throws on
+ * anything else, with GitHub's own words.
  */
-function ghCacheFile(num) {
-  const ws = workspaceForPr(num);
-
-  return ws ? `${ WORKSPACES_ROOT }/${ ws }/.gh-cache.json` : '';
-}
-
-function readGhCache(file) {
-  if (!file) {
-    return null;
-  }
-
-  return readStoreDoc(file) || {};
-}
-
-/**
- * One GET, revalidated.
- *
- * `cache` is the whole document and is mutated in place; the caller writes it once at the end
- * rather than once per call. A cache with no entry, or a body that will not parse, simply reads
- * normally - this must never be the reason a page cannot load a pull request.
- */
-async function ghRevalidate(cache, apiPath) {
-  if (!cache) {
-    return ghRest('GET', apiPath);
-  }
-  const token = await githubToken();
+async function ghConditional(apiPath, held) {
+  const token = await githubToken('');
 
   if (!token) {
     throw failure(503, 'No GitHub token is set. Add one in the Dev extension\'s Settings.');
   }
-  const held = cache[apiPath];
   const response = await fetch(`https://api.github.com${ apiPath }`, {
     signal:  AbortSignal.timeout(60_000),
     headers: {
@@ -1298,35 +1267,29 @@ async function ghRevalidate(cache, apiPath) {
     },
   });
 
-  // Unchanged since we last asked. No body is sent, and none is needed.
+  noteRestRate(response);
   if (response.status === 304 && held) {
-    return held.body ?? null;
+    return { status: 304 };
   }
-
   const text = await response.text();
 
   if (!response.ok) {
-    // A cached answer is better than an error for a read that is only refreshing the page, but
-    // not for one that has never succeeded - then there is nothing to show and the caller has
-    // to hear why.
-    if (held) {
-      console.error(`[dev-api] GitHub ${ apiPath } -> ${ response.status }; serving the kept copy`);
-
-      return held.body ?? null;
-    }
-    throw failure(502, `GitHub GET ${ apiPath } -> ${ response.status }: ${ text.slice(0, 400) }`);
+    throw failure(response.status === 404 ? 404 : 502, `GitHub GET ${ apiPath } -> ${ response.status }: ${ text.slice(0, 400) }`);
   }
 
-  const parsed = text ? JSON.parse(text) : null;
-  const etag = response.headers.get('etag') || '';
+  return {
+    status: 200, etag: response.headers.get('etag') || '', body: text ? JSON.parse(text) : null, poll: Number(response.headers.get('x-poll-interval')) || 0,
+  };
+}
 
-  if (etag) {
-    cache[apiPath] = { etag, body: parsed };
-  } else {
-    delete cache[apiPath];
+/** What the REST rate limit says, kept for GET /github/status: the store's reads come out of it. */
+function noteRestRate(response) {
+  const remaining = Number(response.headers.get('x-ratelimit-remaining'));
+  const reset = Number(response.headers.get('x-ratelimit-reset'));
+
+  if (Number.isFinite(remaining) && reset && response.headers.get('x-ratelimit-resource') !== 'graphql') {
+    ghStore.restRate = { remaining, resetAt: new Date(reset * 1000).toISOString() };
   }
-
-  return parsed;
 }
 
 async function graphql(query, variables) {
@@ -1368,65 +1331,6 @@ async function repoOf(url) {
 // -- CI --------------------------------------------------------------------------------------
 
 const BAD_CONCLUSIONS = ['failure', 'timed_out', 'startup_failure', 'action_required', 'cancelled'];
-
-function latestRuns(checkRuns) {
-  const latest = new Map();
-
-  for (const r of checkRuns?.check_runs || []) {
-    const prev = latest.get(r.name);
-    const at = r.completed_at || r.started_at || '';
-
-    if (!prev || at >= (prev.completed_at || prev.started_at || '')) {
-      latest.set(r.name, r);
-    }
-  }
-
-  return [...latest.values()];
-}
-
-function ciFromRest(checkRuns, statuses) {
-  const runs = latestRuns(checkRuns);
-  const ctxs = new Map();
-
-  for (const c of statuses?.statuses || []) {
-    const prev = ctxs.get(c.context);
-
-    if (!prev || (c.created_at || '') >= (prev.created_at || '')) {
-      ctxs.set(c.context, c);
-    }
-  }
-
-  if (!runs.length && !ctxs.size) {
-    return null;
-  }
-
-  let pending = 0;
-  let failing = 0;
-  let total = 0;
-  let failingUrl = null;
-
-  for (const r of runs) {
-    total++;
-    if (r.status !== 'completed') {
-      pending++;
-    } else if (['failure', 'timed_out', 'startup_failure'].includes(r.conclusion)) {
-      failing++;
-      failingUrl = failingUrl || r.details_url || r.html_url || null;
-    }
-  }
-
-  for (const c of ctxs.values()) {
-    total++;
-    if (c.state === 'pending') {
-      pending++;
-    } else if (['failure', 'error'].includes(c.state)) {
-      failing++;
-      failingUrl = failingUrl || c.target_url || null;
-    }
-  }
-
-  return { pending, failing, total, failingUrl };
-}
 
 function jobIdFrom(url) {
   const m = String(url || '').match(/\/job\/(\d+)/);
@@ -2798,6 +2702,60 @@ const OPENAPI = {
         operationId: 'deleteCard',
         summary:     'Drop the edit and go back to the card the extension ships.',
         responses:   { 200: { description: 'Dropped.' } },
+      },
+    },
+    /*
+     * The GitHub store: one copy of every issue and pull request a workspace is about, or a page
+     * has asked for lately, kept current by the repositories' event feeds and a clock read every
+     * twenty seconds. Read these rather than GitHub: they are what every page is shown.
+     */
+    '/github/items': {
+      get: {
+        operationId: 'githubItems',
+        summary:     'Every held issue and pull request, a line each.',
+        description: [
+          'A line per item: its state, title, checks, approvals and who is asked, and `workspaces`',
+          '(the workspaces it is the work of), `watch` (the person\'s part in it) and `viewed`',
+          '(a page asked for it lately). `rev` moves whenever any item does; each line\'s `rev` when',
+          'that item does. Watchable: pushed the moment anything in it moves.',
+        ].join('\n'),
+        responses: { 200: { description: '{ rev, items: [{ key, repo, number, kind, rev, title, url, state, draft, ci, approved, reviewers, workspaces, watch, viewed, changedAt, checkedAt, error }] }' } },
+      },
+    },
+    '/github/items/{owner}/{name}/{num}': {
+      parameters: [
+        { name: 'owner', in: 'path', required: true, schema: { type: 'string' } },
+        { name: 'name', in: 'path', required: true, schema: { type: 'string' } },
+        { name: 'num', in: 'path', required: true, schema: { type: 'integer' }, description: 'The issue or pull request number.' },
+      ],
+      get: {
+        operationId: 'githubItem',
+        summary:     'One issue or pull request, whole, from the store - read from GitHub first if it is not held.',
+        description: [
+          'A pull request\'s `detail` is { meta, commits, files, reviewComments, discussion, reviews } -',
+          'the GitHub half of GET /my-work/pr/{num}. An issue\'s is { meta, comments, commentCount }.',
+          'Asking keeps the item held, and current, for half an hour. Watchable: pushed as it moves.',
+        ].join('\n'),
+        responses: { 200: { description: '{ key, repo, number, kind, rev, checkedAt, changedAt, error, detail }' } },
+      },
+    },
+    '/github/refresh': {
+      post: {
+        operationId: 'githubRefresh',
+        summary:     'Read these items from GitHub now, and answer once they are read.',
+        description: [
+          'For whoever has just changed one on GitHub - posted a review, merged, asked a reviewer -',
+          'so every page watching it hears the change now rather than on the next clock read. Body:',
+          '`{"items": [{"repo": "owner/name", "number": 1}]}`, twenty at most.',
+        ].join('\n'),
+        responses: { 200: { description: '{ items: [{ key, rev, changed, error }] }' } },
+      },
+    },
+    '/github/status': {
+      get: {
+        operationId: 'githubStoreStatus',
+        summary:     'What the store\'s loops are doing: the clock, each event feed, reads waiting and failing, the rate limits.',
+        responses:   { 200: { description: '{ running, rev, items, reading, waiting, failing, reads, changes, clock, feeds, revalidated, rate, recent }' } },
       },
     },
     /*
@@ -4554,116 +4512,626 @@ function decorate(c) {
   };
 }
 
-async function prDetail(repo, num) {
-  // Kept and revalidated for a pull request that has a workspace - the ones polled in a loop.
-  // See ghRevalidate: every GET below carries its ETag, and an unchanged resource answers 304
-  // with no body and no cost to the rate limit. One read of the cache, one write at the end.
-  const cacheFile = ghCacheFile(num);
-  const cache = readGhCache(cacheFile);
-  const get = (apiPath) => ghRevalidate(cache, apiPath);
-  const [meta, files, reviewComments, discussion, reviews, commits] = await Promise.all([
-    get(`/repos/${ repo }/pulls/${ num }`),
-    get(`/repos/${ repo }/pulls/${ num }/files?per_page=100`).catch(() => []),
-    get(`/repos/${ repo }/pulls/${ num }/comments?per_page=100`).catch(() => []),
-    get(`/repos/${ repo }/issues/${ num }/comments?per_page=100`).catch(() => []),
-    get(`/repos/${ repo }/pulls/${ num }/reviews?per_page=100`).catch(() => []),
-    get(`/repos/${ repo }/pulls/${ num }/commits?per_page=100`).catch(() => []),
-  ]);
-  // /pulls/:n/comments leaves out the comments of a PENDING (unsubmitted) review. GitHub only
-  // shows the asking user their own pending reviews, so those comments come in flagged.
-  const pendingReviews = (reviews || []).filter((r) => r.state === 'PENDING');
-  const pendingGhComments = (await Promise.all(pendingReviews.map((r) => ghRest('GET', `/repos/${ repo }/pulls/${ num }/reviews/${ r.id }/comments?per_page=100`).catch(() => [])))).flat();
-  const latestByUser = new Map();
+// ── The GitHub store ─────────────────────────────────────────────────────────────────────────
+//
+// What it is and what keeps it current: github-store.mjs. Here are the items in memory, their
+// files on the shared disk, the loops that read GitHub, and the telling - the hub pushing a moved
+// item to the pages watching it, and the workspaces it belongs to having their stages derived
+// again on the spot rather than on the status tick's next pass.
+//
+// The loops run in the process holding the automations lease, like the status tick and for the
+// same reason: one reader of GitHub, however many processes a rollout briefly has. Any process
+// answers a page from what it holds, reading through when it holds nothing.
 
-  for (const r of reviews || []) {
-    if (['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)) {
-      latestByUser.set(r.user?.login || '?', r.state);
+const GH_STORE_DIR = `${ WORKSPACES_ROOT }/.github-store/items`;
+const GH_STORE_TICK_MS = 5_000;
+/** How often who wants what is worked out again: the workspace list, and the items each is about. */
+const GH_WANTED_MS = 15_000;
+/** A read the clock or the feed asked for that found nothing new is tried once more this much later. */
+const GH_RECHECK_MS = 15_000;
+/** Short of GraphQL points: the clock slows to this, so the last of them are not spent here. */
+const GH_CLOCK_SLOW_MS = 2 * 60_000;
+
+const ghStore = {
+  items:        new Map(),
+  /** Moves whenever any item does, or the set does: the list's own revision. */
+  rev:          0,
+  loaded:       false,
+  /** repo -> its event feed: { etag, newest, nextAt, at, error, moved } */
+  feeds:        new Map(),
+  clock:        { at: 0, nextAt: 0, error: '', items: 0 },
+  revalidateAt: 0,
+  wantedAt:     0,
+  restRate:     null,
+  graphRate:    null,
+  reads:        0,
+  changes:      0,
+  draining:     0,
+  /** The last few changes, newest first, for GET /github/status. */
+  log:          [],
+};
+
+function ghStoreLoad() {
+  if (ghStore.loaded) {
+    return;
+  }
+  ghStore.loaded = true;
+  ghStore.revalidateAt = Date.now();
+  let names = [];
+
+  try {
+    names = fs.readdirSync(GH_STORE_DIR);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const doc = name.endsWith('.json') ? readStoreDoc(`${ GH_STORE_DIR }/${ name }`) : null;
+    const ref = parseItemKey(doc?.key);
+
+    if (!ref || !doc.detail) {
+      continue;
     }
+    const item = Object.assign(newItem(ref.repo, ref.number), {
+      kind: doc.kind || '', rev: Number(doc.rev) || 1, hash: doc.hash || '', detail: doc.detail, parts: doc.parts || {}, readAt: Number(doc.readAt) || 0, changedAt: Number(doc.changedAt) || 0,
+    });
+
+    // Who wants it is worked out on the first tick; until then it is kept as if a page had asked.
+    item.roles.viewedUntil = Date.now() + VIEWED_KEEP_MS;
+    ghStore.items.set(item.key, item);
+    ghStore.rev = Math.max(ghStore.rev, item.rev);
+  }
+}
+
+function ghStoreSave(item) {
+  try {
+    writeStoreDoc(`${ GH_STORE_DIR }/${ itemFileName(item.key) }`, {
+      key: item.key, repo: item.repo, number: item.number, kind: item.kind, rev: item.rev, hash: item.hash, detail: item.detail, parts: item.parts, readAt: item.readAt, changedAt: item.changedAt,
+    });
+  } catch (e) {
+    console.error(`[dev-api] github store: ${ item.key } could not be saved:`, e.message || e);
+  }
+}
+
+function ghStoreForget(item) {
+  ghStore.items.delete(item.key);
+  try {
+    fs.unlinkSync(`${ GH_STORE_DIR }/${ itemFileName(item.key) }`);
+  } catch { /* never saved */ }
+}
+
+function ghStoreItem(repo, number) {
+  ghStoreLoad();
+  const key = itemKey(repo, number);
+  let item = ghStore.items.get(key);
+
+  if (!item) {
+    item = newItem(repo, number);
+    ghStore.items.set(key, item);
   }
 
-  const states = [...latestByUser.values()];
-  const approved = states.includes('APPROVED') && !states.includes('CHANGES_REQUESTED');
-  const headSha = meta.head?.sha || '';
-  // CI, and the reason this is revalidated per resource rather than keyed on the pull request's
-  // `updated_at`: a check run finishing does not move that timestamp, so a cache built on it
-  // would show stale CI for as long as nothing else about the pull request changed.
-  const [checkRuns, statuses] = headSha ? await Promise.all([
-    get(`/repos/${ repo }/commits/${ headSha }/check-runs?per_page=100`).catch(() => null),
-    get(`/repos/${ repo }/commits/${ headSha }/status`).catch(() => null),
-  ]) : [null, null];
-  // `diff_hunk` is GitHub's own context for the comment - the hunk as it was when the comment
-  // was left - which is the code to show for a comment whose line the diff has since moved
-  // past (`line` null: outdated; `original_line` is the line in that hunk).
-  const mapGhComment = (c, pending) => ({
-    id: c.id, path: c.path, line: c.line ?? c.original_line ?? null, side: c.side || 'RIGHT', author: c.user?.login, body: c.body, createdAt: c.created_at, inReplyTo: c.in_reply_to_id ?? null, pending, outdated: c.line == null && c.original_line != null, originalLine: c.original_line ?? null, diffHunk: c.diff_hunk || '', position: c.position ?? c.original_position ?? null,
-  });
+  return item;
+}
 
-  // Once, after every call has had its say. A cache that cannot be written is not an error:
-  // the answer above is already correct, and the next read simply revalidates nothing.
-  if (cacheFile) {
+/** Say an item wants reading. The first reason given is the one kept; it only says why. */
+function ghStoreMark(item, why) {
+  if (!item.dirty) {
+    item.dirty = why;
+  }
+  setImmediate(ghStoreDrain);
+}
+
+/** The list moved - an item's roles, an item gone - without any item's own revision moving. */
+function ghStoreListMoved() {
+  ghStore.rev++;
+  hubPublish((pathname) => pathname === '/github/items');
+}
+
+/**
+ * Who wants what. Every workspace is about its pull request or issue, and a fix about the pull
+ * request its branch became; the events poll says which the person is part of and how. An item
+ * nobody wants any more - its workspace gone, no page asking - is let go, file and all.
+ */
+async function ghStoreWanted() {
+  const { list } = await workspacesForStatus();
+  const now = Date.now();
+  const wanted = new Map();
+  const add = (repo, number, kind, ws) => {
+    if (!REPO_NAME.test(repo || '') || !(number > 0)) {
+      return;
+    }
+    const key = itemKey(repo, number);
+    const held = wanted.get(key) || {
+      repo, number, kind, workspaces: new Set(),
+    };
+
+    held.workspaces.add(ws);
+    wanted.set(key, held);
+  };
+
+  for (const w of list) {
+    const n = workspaceNumbers(w.name);
+
+    if (n.bug) {
+      continue;
+    }
+    if (n.pr) {
+      add(w.repo, n.pr, 'pr', w.name);
+    }
+    if (n.issue) {
+      add(w.repo, n.issue, 'issue', w.name);
+    }
+    const linked = Number(wsStatus.inputs[w.name]?.pr) || 0;
+
+    if (linked && linked !== n.pr) {
+      add(w.repo, linked, 'pr', w.name);
+    }
+  }
+  for (const want of wanted.values()) {
+    const item = ghStoreItem(want.repo, want.number);
+
+    if (!item.detail && !item.kind) {
+      item.kind = want.kind;
+    }
+  }
+  const watch = new Map(Object.values(auto.state?.github?.items || {}).map((s) => [itemKey(s.repo, s.number), s.roles || {}]));
+  let moved = false;
+
+  for (const item of [...ghStore.items.values()]) {
+    const workspaces = [...(wanted.get(item.key)?.workspaces || [])].sort();
+    const w = watch.get(item.key) || {};
+    const roles = {
+      workspaces,
+      watch: Object.fromEntries(Object.entries({
+        assigned: !!w.assignee, requested: !!w.requested, reviewed: !!w.reviewer, authored: !!w.author,
+      }).filter(([, on]) => on)),
+      viewedUntil: item.roles.viewedUntil,
+    };
+
+    if (JSON.stringify(roles) !== JSON.stringify(item.roles)) {
+      item.roles = roles;
+      moved = true;
+    }
+    if (!isWanted(item, now)) {
+      ghStoreForget(item);
+      moved = true;
+      continue;
+    }
+    if (!item.detail && !item.dirty) {
+      ghStoreMark(item, 'new');
+    }
+  }
+  if (moved) {
+    ghStoreListMoved();
+  }
+}
+
+/** What an item is, when nothing has said: one clock read answers it. */
+async function ghStoreKindOf(item) {
+  const answer = await graphqlPartial(clockQuery([item]), {});
+  const clock = clockOf(answer.data?.c0?.issueOrPullRequest);
+
+  if (!clock) {
+    throw failure(404, `${ item.key } is not an issue or a pull request this token can see.`);
+  }
+  item.kind = clock.kind;
+  item.clock = clock;
+}
+
+/** A pull request's resources, each revalidated with its ETag; true when the detail changed. */
+async function readPullItem(item) {
+  const { repo, number } = item;
+  const paths = pullPaths(repo, number);
+  const parts = { ...item.parts };
+  const readPart = async(name, apiPath, optional) => {
+    const held = parts[name]?.path === apiPath ? parts[name] : null;
+
     try {
-      writeStoreDoc(cacheFile, cache);
-    } catch { /* the workspace may have gone while this was reading */ }
+      const got = await ghConditional(apiPath, held);
+
+      if (got.status !== 304) {
+        parts[name] = { path: apiPath, etag: got.etag, value: PART_FROM[name](got.body) };
+      }
+    } catch (e) {
+      // A part that would not read this time is kept as it was and read again next time. The
+      // pull request itself is not optional: without it there is nothing to show.
+      if (!optional) {
+        throw e;
+      }
+    }
+  };
+
+  await Promise.all([
+    readPart('meta', paths.meta, false),
+    ...['files', 'comments', 'discussion', 'reviews', 'commits'].map((name) => readPart(name, paths[name], true)),
+  ]);
+  const sha = parts.meta?.value?.headSha;
+
+  if (sha) {
+    const checks = checkPaths(repo, sha);
+
+    await Promise.all([readPart('checkRuns', checks.checkRuns, true), readPart('statuses', checks.statuses, true)]);
+  } else {
+    delete parts.checkRuns;
+    delete parts.statuses;
+  }
+  item.parts = parts;
+  const values = Object.fromEntries(Object.entries(parts).map(([name, part]) => [name, part.value]));
+  // The comments of the token owner's own unsubmitted review, which only the review gives.
+  const pending = (await Promise.all((values.reviews || [])
+    .filter((r) => r.state === 'PENDING')
+    .map((r) => ghConditional(`/repos/${ repo }/pulls/${ number }/reviews/${ r.id }/comments?per_page=100`, null).then((got) => got.body || []).catch(() => [])))).flat();
+
+  return takeDetail(item, 'pr', assemblePull(repo, values, pending), Date.now());
+}
+
+async function readIssueItem(item) {
+  const [owner, name] = item.repo.split('/');
+  const issue = (await graphqlPartial(ISSUE_QUERY, { owner, name, number: item.number })).data?.repository?.issue;
+
+  if (!issue) {
+    throw failure(404, `${ item.key } is not an issue this token can see.`);
+  }
+
+  return takeDetail(item, 'issue', issueDetailFrom(item.repo, issue), Date.now());
+}
+
+/**
+ * Read an item now. One read at a time per item: a second asker waits on the first. A mark that
+ * arrives while it reads is kept, so what moved during the read is read again after it.
+ */
+function ghStoreRead(item) {
+  if (item.inflight) {
+    return item.inflight;
+  }
+  const why = item.dirty || 'asked';
+
+  item.dirty = '';
+  item.inflight = (async() => {
+    try {
+      if (!item.kind) {
+        await ghStoreKindOf(item);
+      }
+      const changed = item.kind === 'issue' ? await readIssueItem(item) : await readPullItem(item);
+
+      ghStore.reads++;
+      if (changed) {
+        ghStoreChanged(item, why);
+      } else if (['clock', 'feed', 'refresh'].includes(why)) {
+        // GitHub's REST answers can trail what its clock or feed already said; look once more.
+        item.recheckAt = Date.now() + GH_RECHECK_MS;
+      }
+    } catch (e) {
+      const before = item.error;
+
+      item.error = String(e?.message || e).slice(0, 300);
+      item.retryAt = Date.now() + RETRY_MS;
+      item.dirty = item.dirty || why;
+      // A pull request's number that answers 404 may be an issue's: found out again next time.
+      if (e?.status === 404 && !item.detail) {
+        item.kind = '';
+      }
+      if (item.error !== before) {
+        ghStoreListMoved();
+        hubPublish((pathname) => pathname === `/github/items/${ item.repo }/${ item.number }`);
+      }
+      throw e;
+    } finally {
+      item.inflight = null;
+    }
+
+    return item;
+  })();
+
+  return item.inflight;
+}
+
+/** The reads that are due, a few at a time, the ones a person is waiting on first. */
+function ghStoreDrain() {
+  if (!auto.holder) {
+    return;
+  }
+  const now = Date.now();
+  const rank = (item) => (item.dirty === 'refresh' ? 0 : item.roles.workspaces.length ? 1 : 2);
+  const due = [...ghStore.items.values()]
+    .filter((item) => item.dirty && !item.inflight && (item.retryAt || 0) <= now)
+    .sort((a, b) => rank(a) - rank(b));
+
+  while (ghStore.draining < READ_CONCURRENCY && due.length) {
+    const item = due.shift();
+
+    ghStore.draining++;
+    ghStoreRead(item).catch(() => {}).finally(() => {
+      ghStore.draining--;
+      setImmediate(ghStoreDrain);
+    });
+  }
+}
+
+/** An item moved: kept, pushed to whoever watches it, and its workspaces' stages derived again now. */
+function ghStoreChanged(item, why) {
+  ghStore.rev++;
+  ghStore.changes++;
+  ghStore.log.unshift({ key: item.key, rev: item.rev, why, at: new Date().toISOString() });
+  ghStore.log.length = Math.min(ghStore.log.length, 30);
+  ghStoreSave(item);
+  hubPublish((pathname) => pathname === '/github/items' ||
+    pathname === `/github/items/${ item.repo }/${ item.number }` ||
+    (item.kind === 'pr' && pathname === `/my-work/pr/${ item.number }`));
+  for (const name of item.roles.workspaces) {
+    workspaceMoved(name);
+  }
+  if (item.roles.workspaces.length) {
+    kickStatusTick();
+  }
+}
+
+/** Every held item's clock, in one query a batch; an item whose clock moved is read. */
+async function ghStoreClockTick() {
+  const now = Date.now();
+
+  if (now < ghStore.clock.nextAt) {
+    return;
+  }
+  const short = auto.rate?.remaining < 500;
+
+  ghStore.clock.nextAt = now + (short ? GH_CLOCK_SLOW_MS : CLOCK_POLL_MS);
+  const held = [...ghStore.items.values()].filter((item) => isWanted(item, now));
+
+  try {
+    for (let i = 0; i < held.length; i += CLOCK_BATCH) {
+      const batch = held.slice(i, i + CLOCK_BATCH);
+      const data = (await graphqlPartial(clockQuery(batch), {})).data || {};
+
+      if (data.rateLimit) {
+        ghStore.graphRate = data.rateLimit;
+      }
+      batch.forEach((item, at) => {
+        const clock = clockOf(data[`c${ at }`]?.issueOrPullRequest);
+
+        if (!clock) {
+          return;
+        }
+        if (!item.kind) {
+          item.kind = clock.kind;
+        }
+        if (clockMoved(item.clock, clock)) {
+          ghStoreMark(item, 'clock');
+        }
+        item.clock = clock;
+      });
+    }
+    ghStore.clock = {
+      ...ghStore.clock, at: now, error: '', items: held.length,
+    };
+  } catch (e) {
+    ghStore.clock.error = String(e?.message || e).slice(0, 300);
+  }
+}
+
+/**
+ * Each held repository's event feed. A minute apart at most (GitHub may ask for longer), with its
+ * ETag, so a repository where nothing happened costs nothing. What it names that is held is read.
+ */
+async function ghStoreFeedTick(me) {
+  const now = Date.now();
+  const byRepo = new Map();
+
+  for (const item of ghStore.items.values()) {
+    if (isWanted(item, now)) {
+      byRepo.set(item.repo, [...(byRepo.get(item.repo) || []), item]);
+    }
+  }
+  for (const repo of [...ghStore.feeds.keys()]) {
+    if (!byRepo.has(repo)) {
+      ghStore.feeds.delete(repo);
+    }
+  }
+  for (const [repo, items] of byRepo) {
+    const feed = ghStore.feeds.get(repo) || {
+      etag: '', newest: '', nextAt: 0, at: 0, error: '', moved: 0,
+    };
+
+    ghStore.feeds.set(repo, feed);
+    if (now < feed.nextAt) {
+      continue;
+    }
+    feed.nextAt = now + FEED_POLL_MS;
+    try {
+      const got = await ghConditional(`/repos/${ repo }/events?per_page=100`, feed.etag ? { etag: feed.etag } : null);
+
+      feed.at = now;
+      feed.error = '';
+      if (got.status === 304) {
+        continue;
+      }
+      feed.etag = got.etag;
+      if (got.poll) {
+        feed.nextAt = now + Math.max(FEED_POLL_MS, got.poll * 1000);
+      }
+      const moves = feedMoves(Array.isArray(got.body) ? got.body : [], { after: feed.newest, me });
+
+      feed.newest = moves.newest;
+      for (const item of items) {
+        const meta = item.detail?.meta || {};
+        const pushed = item.kind === 'pr' && meta.headRef && moves.branches.has(meta.headRef) && (!meta.headRepo || meta.headRepo === repo);
+
+        if (moves.numbers.has(item.number) || pushed) {
+          feed.moved++;
+          ghStoreMark(item, 'feed');
+        }
+      }
+      // A review asked of the person, or something assigned to them: the events poll, which
+      // finds their work, looks now rather than in up to three minutes.
+      if (moves.concerns) {
+        auto.pollNext = 0;
+      }
+    } catch (e) {
+      feed.error = String(e?.message || e).slice(0, 300);
+      feed.nextAt = now + FEED_POLL_MS * 3;
+    }
+  }
+}
+
+const ghStoreTick = singleFlight(async() => {
+  if (!auto.holder) {
+    return;
+  }
+  ghStoreLoad();
+  const now = Date.now();
+
+  if (now - ghStore.wantedAt > GH_WANTED_MS) {
+    ghStore.wantedAt = now;
+    await ghStoreWanted();
+  }
+  if (now - ghStore.revalidateAt > REVALIDATE_MS) {
+    ghStore.revalidateAt = now;
+    for (const item of ghStore.items.values()) {
+      ghStoreMark(item, 'revalidate');
+    }
+  }
+  for (const item of ghStore.items.values()) {
+    if (item.recheckAt && item.recheckAt <= now) {
+      item.recheckAt = 0;
+      ghStoreMark(item, 'recheck');
+    }
+  }
+  const me = await githubViewer().catch(() => '');
+
+  await Promise.all([ghStoreClockTick(), ghStoreFeedTick(me)]);
+  ghStoreDrain();
+});
+
+/**
+ * An item for a page: what is held, else read now. Being asked keeps it held for a while, and the
+ * loops keep it current for as long as it is. A process not running the loops reads through when
+ * what it holds is more than half a minute old, since nothing else will.
+ */
+async function ghStoreDetail(repo, number, kind = '') {
+  const item = ghStoreItem(repo, number);
+  const now = Date.now();
+  const listed = isWanted(item, now);
+
+  item.roles.viewedUntil = now + VIEWED_KEEP_MS;
+  if (!item.kind && kind) {
+    item.kind = kind;
+  }
+  if (!listed) {
+    ghStoreListMoved();
+  }
+  if (item.detail && (auto.holder || now - item.readAt < 30_000)) {
+    return item;
+  }
+  await ghStoreRead(item);
+
+  return item;
+}
+
+/** Read these again now and wait for it: a page has just changed them on GitHub. */
+async function ghStoreRefresh(refs) {
+  return Promise.all(refs.map(async({ repo, number }) => {
+    const item = ghStoreItem(repo, number);
+    const before = item.rev;
+
+    item.roles.viewedUntil = Math.max(item.roles.viewedUntil, Date.now() + VIEWED_KEEP_MS);
+    // A read already under way began before the change; this one has to begin after it.
+    if (item.inflight) {
+      await item.inflight.catch(() => {});
+    }
+    item.dirty = 'refresh';
+    item.retryAt = 0;
+    await ghStoreRead(item).catch(() => {});
+
+    return {
+      key: item.key, rev: item.rev, changed: item.rev !== before, error: item.error || '',
+    };
+  }));
+}
+
+/** GET /github/items: one line per held item. */
+function ghStoreList() {
+  ghStoreLoad();
+  const now = Date.now();
+
+  return {
+    rev:   ghStore.rev,
+    items: [...ghStore.items.values()]
+      .filter((item) => isWanted(item, now))
+      .sort((a, b) => a.key.localeCompare(b.key))
+      .map((item) => itemSummary(item, now)),
+  };
+}
+
+/** GET /github/items/{owner}/{name}/{num}: the whole of one item. */
+function ghStoreAnswer(item) {
+  return {
+    key:       item.key,
+    repo:      item.repo,
+    number:    item.number,
+    kind:      item.kind,
+    rev:       item.rev,
+    checkedAt: item.readAt ? new Date(item.readAt).toISOString() : null,
+    changedAt: item.changedAt ? new Date(item.changedAt).toISOString() : null,
+    error:     item.error || '',
+    detail:    item.detail,
+  };
+}
+
+/** GET /github/status: what the loops are doing, for a person wondering why something is stale. */
+function ghStoreStatus() {
+  ghStoreLoad();
+  const now = Date.now();
+  const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
+
+  return {
+    running:  !!auto.holder,
+    rev:      ghStore.rev,
+    items:    [...ghStore.items.values()].filter((item) => isWanted(item, now)).length,
+    reading:  [...ghStore.items.values()].filter((item) => item.inflight).map((item) => item.key),
+    waiting:  [...ghStore.items.values()].filter((item) => item.dirty).map((item) => ({ key: item.key, why: item.dirty, retryAt: iso(item.retryAt) })),
+    failing:  [...ghStore.items.values()].filter((item) => item.error).map((item) => ({ key: item.key, error: item.error })),
+    reads:    ghStore.reads,
+    changes:  ghStore.changes,
+    clock:    {
+      every: CLOCK_POLL_MS, at: iso(ghStore.clock.at), next: iso(ghStore.clock.nextAt), error: ghStore.clock.error, items: ghStore.clock.items,
+    },
+    feeds: Object.fromEntries([...ghStore.feeds.entries()].map(([repo, f]) => [repo, {
+      at: iso(f.at), next: iso(f.nextAt), error: f.error, newest: f.newest, moved: f.moved,
+    }])),
+    revalidated: iso(ghStore.revalidateAt),
+    rate:        { rest: ghStore.restRate, graphql: ghStore.graphRate || auto.rate || null },
+    recent:      ghStore.log,
+  };
+}
+
+let statusKick = null;
+
+/** Derive the workspaces' statuses soon - a moment, so a burst of changes is one pass. */
+function kickStatusTick() {
+  if (statusKick) {
+    return;
+  }
+  statusKick = setTimeout(async() => {
+    statusKick = null;
+    // A pass already under way took its inputs before this change; run one more after it.
+    if (await workspaceStatusTick().catch(() => null) === false) {
+      setTimeout(kickStatusTick, 1_000);
+    }
+  }, 300);
+}
+
+async function prDetail(repo, num) {
+  const item = await ghStoreDetail(repo, num, 'pr');
+
+  if (item.kind !== 'pr' || !item.detail) {
+    throw failure(404, `${ repo }#${ num } is not a pull request.`);
   }
 
   return {
-    meta: {
-      number:       meta.number,
-      title:        meta.title,
-      body:         meta.body || '',
-      url:          meta.html_url,
-      author:       meta.user?.login,
-      state:        meta.draft ? 'DRAFT' : (meta.state || '').toUpperCase(),
-      baseRef:      meta.base?.ref,
-      headRef:      meta.head?.ref,
-      headSha,
-      additions:    meta.additions,
-      deletions:    meta.deletions,
-      changedFiles: meta.changed_files,
-      approved,
-      approvedBy:     [...latestByUser.entries()].filter(([, s]) => s === 'APPROVED').map(([u]) => u),
-      // Who has been asked. GitHub has it on the pull request itself and this never passed it
-      // on, so a page wanting to know who was already asked had either to ask GitHub again or
-      // to suggest someone who is already on it.
-      reviewers:      (meta.requested_reviewers || []).map((u) => u?.login).filter(Boolean),
-      reviewTeams:    (meta.requested_teams || []).map((t) => t?.slug).filter(Boolean),
-      merged:         !!meta.merged,
-      draft:          !!meta.draft,
-      mergeable:      meta.mergeable,
-      mergeableState: meta.mergeable_state || null,
-      ci:             ciFromRest(checkRuns, statuses),
-      repo,
-    },
-    commits: (commits || []).map((c) => ({
-      sha:     c.sha,
-      message: (c.commit?.message || '').split('\n')[0].slice(0, 120),
-      author:  c.commit?.author?.name || c.author?.login || 'unknown',
-      // The GitHub account behind it, where GitHub could match one: `author` is the name in the
-      // commit, which is no use for telling your own pushes from somebody else's.
-      login:   c.author?.login || c.committer?.login || '',
-      // The committer's date, not the author's: a rebase keeps the author date, and what the
-      // page wants to know is when the commit reached the branch.
-      date:    c.commit?.committer?.date || c.commit?.author?.date || null,
-    })),
-    files: (files || []).map((f) => ({
-      path: f.filename, status: f.status, additions: f.additions, deletions: f.deletions, patch: f.patch || '',
-    })),
-    reviewComments: [
-      ...(reviewComments || []).map((c) => mapGhComment(c, false)),
-      ...pendingGhComments.map((c) => mapGhComment(c, true)),
-    ],
-    discussion:     (discussion || []).map((c) => ({
-      id: c.id, author: c.user?.login, body: c.body, createdAt: c.created_at,
-    })),
+    ...item.detail,
     localComments: (await localComments(num)).map(decorate),
     replyDrafts:   await replyDrafts(num),
     run:           await readReview(num, 'run.json'),
     viewer:        await githubViewer(),
-    // Every review submitted on the PR, whoever submitted it and from wherever: the rail's
-    // "Submitted" reads these too, so a review left on GitHub itself counts.
-    reviews:       (reviews || []).filter((r) => r.state !== 'PENDING').map((r) => ({
-      author: r.user?.login || '', state: r.state, submittedAt: r.submitted_at || null,
-    })),
   };
 }
 
@@ -7234,6 +7702,27 @@ const routes = [
     await confluenceFetch(`/rest/api/content/${ m[1] }?expand=body.view,space,version,ancestors`), CONFLUENCE_BASE,
   )],
   ['GET', /^\/my-work\/pr\/(\d+)$/, async(m, url) => prDetail(await repoOf(url), Number(m[1]))],
+  /*
+   * The GitHub store (github-store.mjs): the issues and pull requests the workspaces are about,
+   * and any a page has asked for lately, held here and kept current. The list carries a line per
+   * item; an item's own path carries all of it. Both are watchable and pushed as they move.
+   */
+  ['GET', /^\/github\/items$/, async() => ghStoreList()],
+  ['GET', /^\/github\/items\/([\w.-]+)\/([\w.-]+)\/(\d+)$/, async(m) => ghStoreAnswer(await ghStoreDetail(`${ m[1] }/${ m[2] }`, Number(m[3])))],
+  ['GET', /^\/github\/status$/, async() => ghStoreStatus()],
+  // A page that has just changed something on GitHub says so, and is answered once it is read.
+  ['POST', /^\/github\/refresh$/, async(m, url, body) => {
+    const refs = (Array.isArray(body?.items) ? body.items : [])
+      .filter((r) => REPO_NAME.test(String(r?.repo || '')) && Number(r?.number) > 0)
+      .slice(0, 20)
+      .map((r) => ({ repo: String(r.repo), number: Number(r.number) }));
+
+    if (!refs.length) {
+      throw failure(400, 'Say which: {"items": [{"repo": "owner/name", "number": 1}]}.');
+    }
+
+    return { items: await ghStoreRefresh(refs) };
+  }],
   // Whether evidence can be uploaded at all, before a review is submitted rather than after.
   ['GET', /^\/github\/session$/, () => githubBrowserSession()],
   ['GET', /^\/my-work\/pr\/(\d+)\/comments$/, async(m) => (await localComments(Number(m[1]))).map(decorate)],
@@ -8809,6 +9298,11 @@ const WATCHABLE = [
   [/^\/vpn$/, 5_000],
   [/^\/workspaces\/status$/, 3_000],
   [/^\/automations\/runs\/r[0-9a-z]{10,24}$/, 2_000],
+  // The GitHub store. Pushed the moment an item moves (hubPublish); the minute is only the floor
+  // for a change that somehow did not say so.
+  [/^\/github\/items$/, 60_000],
+  [/^\/github\/items\/[\w.-]+\/[\w.-]+\/\d+$/, 60_000],
+  [/^\/github\/status$/, 10_000],
 ];
 
 /** How often a page may ask for the same path, at most, whatever it says it wants. */
@@ -8897,6 +9391,31 @@ async function pump(watch) {
     }
   } finally {
     watch.reading = false;
+    // Told to read again while it was reading: what it just sent may predate the change.
+    if (watch.again) {
+      watch.again = false;
+      if (watches.get(watch.key) === watch) {
+        setImmediate(() => pump(watch));
+      }
+    }
+  }
+}
+
+/**
+ * Read the watched paths `test` picks now, rather than on their next tick: something has just
+ * changed what they answer. This is what makes a watch a push - the interval beside each path in
+ * WATCHABLE is then only how stale a change nobody announced can get.
+ */
+function hubPublish(test) {
+  for (const watch of watches.values()) {
+    if (!test(watch.path.split('?')[0], watch.path)) {
+      continue;
+    }
+    if (watch.reading) {
+      watch.again = true;
+    } else {
+      pump(watch);
+    }
   }
 }
 
@@ -10023,6 +10542,11 @@ async function pollGithubEvents(force = false) {
     }
     for (const node of nodes) {
       if (moved.has(node.id)) {
+        const held = ghStore.items.get(itemKey(node.repository?.nameWithOwner || '', node.number));
+
+        if (held) {
+          ghStoreMark(held, 'events-poll');
+        }
         for (const name of workspacesAbout(node.repository?.nameWithOwner, node.__typename === 'PullRequest' ? 'pr' : 'issue', node.number, node.headRefName || '')) {
           workspaceMoved(name);
         }
@@ -10405,7 +10929,7 @@ const STATUS_TICK_MS = 15_000;
 /** A pull request nothing has said moved is still read again this often, in case something was missed. */
 const STATUS_GITHUB_EVERY_MS = 15 * 60_000;
 /** Pull requests read from GitHub per tick at most, so a fresh start spreads its reads out. */
-const STATUS_READS_PER_TICK = 4;
+const STATUS_READS_PER_TICK = 8;
 /** After a read fails, how long before that workspace is tried again. */
 const STATUS_RETRY_MS = 2 * 60_000;
 
@@ -10616,16 +11140,24 @@ async function branchPullRequestOf(repo, branch) {
 async function readWorkspaceGithub(w, i) {
   const { pr, issue } = workspaceNumbers(w.name);
 
+  // Which pull request a fix's is, asked of GitHub only while there is none yet and on the slow
+  // fallback after: the store pushes every change to the pull request itself, and asking which it
+  // is on each of those would be a GraphQL read per comment.
+  const relink = !i.pr || !i.linkAt || Date.now() - i.linkAt > STATUS_GITHUB_EVERY_MS;
+
   if (pr) {
     i.pr = pr;
-  } else if (issue) {
+  } else if (issue && relink) {
     const linked = await linkedPullRequestOf(w.repo, issue);
 
     i.pr = linked.pr;
     i.issueTitle = linked.title || i.issueTitle || '';
-  } else {
+    i.linkAt = Date.now();
+  } else if (!issue && relink) {
     i.pr = await branchPullRequestOf(w.repo, i.branch || '');
+    i.linkAt = Date.now();
   }
+  // From the store, which holds it current: no GitHub read here unless it holds nothing yet.
   i.detail = i.pr ? stageInputs(await prDetail(w.repo, i.pr)) : null;
   i.detailAt = Date.now();
   i.fresh = false;
@@ -10830,6 +11362,7 @@ const workspaceStatusTick = singleFlight(async() => {
   wsStatus.statuses = next;
   if (JSON.stringify(next) !== before) {
     autoWriteJson(statusPath(), next);
+    hubPublish((pathname) => pathname === '/workspaces/status');
   }
   autoWriteJson(statusInputsPath(), wsStatus.inputs);
 });
@@ -12882,6 +13415,10 @@ server.listen(PORT, () => {
   setTimeout(() => workspaceStatusTick().catch(() => {}), 12_000);
   setInterval(() => workspaceStatusTick().catch((e) => console.error('[dev-api] workspace statuses tick failed:', e.message || e)), STATUS_TICK_MS);
   setInterval(() => automationTick().catch((e) => console.error('[dev-api] automations tick failed:', e.message || e)), AUTO_TICK_MS);
+  // The GitHub store's loops - the clock, the event feeds, the reads - in the same process as the
+  // two above, once it holds the lease. See github-store.mjs.
+  setTimeout(() => ghStoreTick().catch(() => {}), 10_000);
+  setInterval(() => ghStoreTick().catch((e) => console.error('[dev-api] github store tick failed:', e.message || e)), GH_STORE_TICK_MS);
   // Strata's daily backup, checked by the same process that holds the lease. See strataBackupTick.
   setTimeout(() => strataBackupTick().catch(() => {}), 5 * 60_000);
   setInterval(() => strataBackupTick().catch((e) => console.error('[dev-api] strata backup tick failed:', e.message || e)), STRATA_BACKUP_TICK_MS);

@@ -1,0 +1,170 @@
+/**
+ * The page's copy of dev-api's GitHub store, kept by what dev-api pushes.
+ *
+ * dev-api holds one copy of every issue and pull request a workspace is about (and any a page has
+ * asked for lately), keeps it current from GitHub's event feeds and a clock read every twenty
+ * seconds, and pushes an item down the event socket the moment it moves - see
+ * dev-api/github-store.mjs. This is the receiving end: a reactive map a component can read, and a
+ * subscription that tells it when the item it shows has moved, so it redraws then rather than
+ * on a timer of its own.
+ *
+ * dev-api is the authority. A page never decides an item is stale and asks GitHub; it asks dev-api
+ * to look (`refreshGithub`) after it has changed something itself, and the answer arrives the same
+ * way every other change does.
+ */
+import { reactive } from 'vue';
+import { clusterBase, devFetch } from './api';
+import { watch } from './events';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any;
+
+const DEV_API = `${ clusterBase('local') }/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy`;
+
+/** One line of GET /github/items. Every field after `rev` is absent until the item has been read. */
+export interface GithubLine {
+  key: string;
+  repo: string;
+  number: number;
+  kind: 'pr' | 'issue' | '';
+  rev: number;
+  checkedAt: string | null;
+  changedAt: string | null;
+  error: string;
+  /** The workspaces this is the work of. */
+  workspaces: string[];
+  /** The person's part in it, as the events poll found it. */
+  watch: { assigned?: boolean; requested?: boolean; reviewed?: boolean; authored?: boolean };
+  viewed: boolean;
+  title?: string;
+  url?: string;
+  author?: string;
+  state?: 'open' | 'closed' | 'merged';
+  draft?: boolean;
+  approved?: boolean;
+  approvedBy?: string[];
+  reviewers?: string[];
+  labels?: string[];
+  assignees?: string[];
+  ci?: { pending: number; failing: number; total: number; failingUrl: string | null } | null;
+  headSha?: string;
+  headRef?: string;
+  comments?: number;
+  lastCommitAt?: string | null;
+  lastCommentAt?: string | null;
+  updatedAt?: string | null;
+}
+
+/** GET /github/items/{owner}/{name}/{num}. */
+export interface GithubItem {
+  key: string;
+  repo: string;
+  number: number;
+  kind: 'pr' | 'issue' | '';
+  rev: number;
+  checkedAt: string | null;
+  changedAt: string | null;
+  error: string;
+  detail: Json;
+}
+
+export const githubStore = reactive({
+  /** key -> its line, while something on the page watches the list. */
+  lines: {} as Record<string, GithubLine>,
+  /** key -> the whole item, for each item something on the page watches. */
+  items: {} as Record<string, GithubItem>,
+});
+
+export function itemKey(repo: string, number: number): string {
+  return `${ repo }#${ Number(number) }`;
+}
+
+function itemPath(repo: string, number: number): string {
+  return `/github/items/${ repo }/${ Number(number) }`;
+}
+
+/**
+ * Watch every held item's line. Lines are replaced only where they changed, so a component
+ * reading one item's line redraws when that item moves and not when another does.
+ */
+export function watchGithubLines(onChange?: (lines: GithubLine[]) => void): () => void {
+  return watch('/github/items', (value: Json) => {
+    const lines: GithubLine[] = Array.isArray(value?.items) ? value.items : [];
+    const keep = new Set<string>();
+
+    for (const line of lines) {
+      keep.add(line.key);
+      const held = githubStore.lines[line.key];
+
+      if (!held || JSON.stringify(held) !== JSON.stringify(line)) {
+        githubStore.lines[line.key] = line;
+      }
+    }
+    for (const key of Object.keys(githubStore.lines)) {
+      if (!keep.has(key)) {
+        delete githubStore.lines[key];
+      }
+    }
+    onChange?.(lines);
+  }, { every: 60_000 });
+}
+
+/**
+ * Watch one item. `onChange` hears the item each time its revision moves, and once when it first
+ * arrives (`first` true) - which is when a component that already drew from something else can
+ * tell the two apart and not redraw for nothing.
+ */
+export function watchGithubItem(repo: string, number: number, onChange?: (item: GithubItem, first: boolean) => void): () => void {
+  if (!repo || !(number > 0)) {
+    return () => undefined;
+  }
+  let seen = -1;
+
+  return watch(itemPath(repo, number), (value: Json) => {
+    if (!value?.key) {
+      return;
+    }
+    githubStore.items[value.key] = value;
+    if (value.rev !== seen) {
+      const first = seen === -1;
+
+      seen = value.rev;
+      onChange?.(value, first);
+    }
+  }, { every: 60_000 });
+}
+
+/** The item as last pushed, if something is watching it. */
+export function githubItem(repo: string, number: number): GithubItem | undefined {
+  return githubStore.items[itemKey(repo, number)];
+}
+
+/** The item from dev-api, whether or not anything watches it: held there, or read from GitHub now. */
+export function readGithubItem(repo: string, number: number): Promise<GithubItem> {
+  return devFetch(`${ DEV_API }${ itemPath(repo, number) }`);
+}
+
+/**
+ * Tell dev-api these items have just been changed on GitHub, and wait for it to have read them.
+ * Every page watching one hears the change from the push that follows. Never throws: the change
+ * itself has been made, and an older dev-api without the route only means the push comes later.
+ */
+export async function refreshGithub(refs: { repo: string; number: number }[]): Promise<void> {
+  const items = refs.filter((r) => /^[\w.-]+\/[\w.-]+$/.test(r?.repo || '') && Number(r?.number) > 0);
+
+  if (!items.length) {
+    return;
+  }
+  try {
+    await devFetch(`${ DEV_API }/github/refresh`, { method: 'POST', body: JSON.stringify({ items }), timeoutMs: 30_000 });
+  } catch {
+    // See above.
+  }
+}
+
+/** The item a GitHub REST path is about - `/repos/{owner}/{name}/(pulls|issues)/{n}...` - if any. */
+export function itemOfPath(path: string): { repo: string; number: number } | null {
+  const m = /^\/repos\/([\w.-]+\/[\w.-]+)\/(?:pulls|issues)\/(\d+)(?:[/?]|$)/.exec(String(path || ''));
+
+  return m ? { repo: m[1], number: Number(m[2]) } : null;
+}

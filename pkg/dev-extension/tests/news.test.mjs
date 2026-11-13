@@ -26,10 +26,15 @@ test('a change hidden behind a moving age is still news', () => {
 });
 
 test('every field it drops is one it is allowed to drop', () => {
-  const full = { keep: 1, ageMs: 5, watchedAt: 'x' };
+  const full = {
+    keep: 1, ageMs: 5, watchedAt: 'x', checkedAt: 'y',
+  };
 
   assert.equal(newsOf(full), JSON.stringify({ keep: 1 }));
-  assert.deepEqual(NOT_NEWS, ['ageMs', 'watchedAt']);
+  // `checkedAt` is when the GitHub store last checked an item against GitHub: it moves on every
+  // revalidation, and a whole pull request pushed to say "still the same" is the wall of 200s
+  // the hub exists to end.
+  assert.deepEqual(NOT_NEWS, ['ageMs', 'watchedAt', 'checkedAt']);
 });
 
 test('freshness inside an array is found too — it had somewhere to hide, and that was the bug', () => {
