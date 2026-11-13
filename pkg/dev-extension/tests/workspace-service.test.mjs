@@ -790,3 +790,19 @@ test('one preparation of a tree at a time, and the stamp is checked inside the l
   assert.match(source, /async prepare\(record, say\) \{\n\s*await wsPrepareOnce\(/);
   assert.match(slice('workspacePrepare'), /wsPrepareOnce\(/);
 });
+
+test('every GitHub write a page makes goes through dev-api, which puts it on the store', () => {
+  const reviews = read('reviews.ts');
+  const github = read('github.ts');
+  const gh = reviews.slice(reviews.indexOf('async function gh('), reviews.indexOf('\n}\n', reviews.indexOf('async function gh(')));
+  const rest = github.slice(github.indexOf('async function rest('), github.indexOf('\n}\n', github.indexOf('async function rest(')));
+
+  assert.ok(gh.indexOf("method !== 'GET'") < gh.indexOf('fetch(`https://api.github.com'), 'a change never reaches the direct fetch');
+  assert.match(gh, /writeGithub\(method, path, body, target\)/);
+  assert.match(rest, /writeGithub\(method, path, body, itemOfPath\(path\)\)/);
+  assert.match(github.slice(github.indexOf('export async function rerunFailed(')), /^[\s\S]{0,400}writeGithub\('POST'/);
+  assert.match(github.slice(github.indexOf('export async function markReadyForReview(')), /^[\s\S]{0,300}markReady\(repo, number\)/);
+  assert.doesNotMatch(gh + rest, /method: 'POST'|method: 'PUT'|method: 'PATCH'|method: 'DELETE'/);
+  assert.match(source, /\['POST', \/\^\\\/github\\\/write\$\/, async\(m, url, body\) => ghWrite\(body\)\]/);
+  assert.match(slice('ghWriteApply'), /ghStoreChanged\(item, 'write'\)[\s\S]*CONFIRM_MS/);
+});

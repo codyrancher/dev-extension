@@ -244,3 +244,118 @@ test('a feed says which items moved since the last event seen, and whether any c
   assert.equal(feedMoves(FEED, { after: '105', me: 'me' }).numbers.size, 0);
   assert.equal(feedMoves(FEED, { after: '102', me: 'someone-else' }).concerns, false);
 });
+
+/* ── Writes made through dev-api ───────────────────────────────────────────────────────────── */
+
+const W = await import('../dev-api/github-store.mjs');
+const me = { login: 'codyrancher' };
+
+test('only the writes a page makes are passed to GitHub', () => {
+  assert.ok(W.writeAllowed('POST', '/repos/rancher/dashboard/pulls/9/reviews'));
+  assert.ok(W.writeAllowed('DELETE', '/repos/rancher/dashboard/pulls/comments/123'));
+  assert.ok(W.writeAllowed('PUT', '/repos/rancher/dashboard/pulls/9/merge'));
+  assert.ok(W.writeAllowed('POST', '/repos/rancher/dashboard/actions/runs/77/rerun-failed-jobs'));
+  assert.equal(W.writeAllowed('DELETE', '/repos/rancher/dashboard'), false, 'not a repository');
+  assert.equal(W.writeAllowed('PUT', '/repos/rancher/dashboard/contents/x.md'), false, 'not a file');
+  assert.equal(W.writeAllowed('GET', '/repos/rancher/dashboard/pulls/9'), false, 'reads are not writes');
+  assert.equal(W.writeAllowed('POST', '/repos/rancher/dashboard/pulls/9/reviews/../../../hooks'), false);
+});
+
+test('a review asking for changes is on the item at once: the review, its comments, and me off the reviewers', () => {
+  const effect = W.writeEffect('POST', '/repos/rancher/security-ui-exts/pulls/857/reviews', {
+    event: 'REQUEST_CHANGES', body: 'see inline', comments: [{ path: 'a.vue', line: 12, side: 'RIGHT', body: 'Automatic removal assumes the worst' }],
+  }, {
+    id: 99, user: me, state: 'CHANGES_REQUESTED', submitted_at: '2026-11-13T15:00:37Z',
+  }, null, Date.parse('2026-11-13T15:00:38Z'));
+
+  assert.deepEqual(effect.item, { repo: 'rancher/security-ui-exts', number: 857 });
+  assert.deepEqual(effect.fetch, [{ path: '/repos/rancher/security-ui-exts/pulls/857/reviews/99/comments?per_page=100', part: 'comments' }]);
+  const values = W.applyOps({
+    meta: { reviewers: ['codyrancher', 'someone'], updatedAt: '2026-11-13T14:00:00Z' }, reviews: [], comments: [],
+  }, effect.ops);
+
+  assert.deepEqual(values.reviews, [{ id: 99, author: 'codyrancher', state: 'CHANGES_REQUESTED', submittedAt: '2026-11-13T15:00:37Z' }]);
+  assert.deepEqual(values.meta.reviewers, ['someone']);
+  assert.equal(values.comments.length, 1);
+  assert.equal(values.comments[0].body, 'Automatic removal assumes the worst');
+  assert.equal(values.comments[0].author, 'codyrancher');
+  const detail = W.assemblePull('rancher/security-ui-exts', values, []);
+
+  assert.deepEqual(detail.reviews.map((r) => r.state), ['CHANGES_REQUESTED'], 'what the stage reads');
+});
+
+test('a read that has not caught up cannot take the write back off; one that has, ends it', () => {
+  const at = Date.parse('2026-11-13T15:00:38Z');
+  const ops = W.writeEffect('POST', '/repos/a/b/pulls/9/reviews', {}, { id: 99, user: me, state: 'APPROVED', submitted_at: '2026-11-13T15:00:37Z' }).ops;
+  const held = ops.map((op) => ({ op, at }));
+  const stale = { meta: { reviewers: ['codyrancher'], updatedAt: '2026-11-13T14:00:00Z' }, reviews: [] };
+  const lagging = W.withWrites(stale, held, at + 3_000);
+
+  assert.equal(lagging.values.reviews.length, 1, 'still shown');
+  assert.equal(lagging.held.length, 2);
+  const caughtUp = W.withWrites({
+    meta: { reviewers: [], updatedAt: '2026-11-13T15:00:37Z' }, reviews: [{ id: 99, author: 'codyrancher', state: 'APPROVED', submittedAt: '2026-11-13T15:00:37Z' }],
+  }, held, at + 10_000);
+
+  assert.equal(caughtUp.held.length, 0, 'the read shows it: nothing held');
+  assert.equal(W.withWrites(stale, held, at + W.WRITE_HOLD_MS + 1).held.length, 0, 'and nothing is held for ever');
+});
+
+test('a read made after the write is GitHub\'s word on the item\'s own fields, even where they moved on since', () => {
+  const at = Date.parse('2026-11-13T15:00:38Z');
+  const held = [{ op: { part: 'meta', merge: { reviewers: ['a'] } }, at }];
+  const later = { meta: { reviewers: ['a', 'b'], updatedAt: '2026-11-13T15:01:10Z' } };
+
+  assert.deepEqual(W.withWrites(later, held, at + 40_000).values.meta.reviewers, ['a', 'b'], 'someone else added since: not undone');
+});
+
+test('a reply, an edit and a delete are each one edit, and a comment\'s pull request is told when the path cannot say', () => {
+  const reply = W.writeEffect('POST', '/repos/a/b/pulls/9/comments/5/replies', { body: 'ok' }, {
+    id: 6, user: me, body: 'ok', path: 'x.js', line: 3, in_reply_to_id: 5, created_at: '2026-11-13T15:00:00Z',
+  });
+
+  assert.equal(reply.ops[0].add.inReplyTo, 5);
+  const edit = W.writeEffect('PATCH', '/repos/a/b/pulls/comments/6', { body: 'better' }, {
+    id: 6, user: me, body: 'better', path: 'x.js', line: 3, pull_request_url: 'https://api.github.com/repos/a/b/pulls/9',
+  });
+
+  assert.deepEqual(edit.item, { repo: 'a/b', number: 9 });
+  assert.equal(W.applyOps({ comments: [reply.ops[0].add] }, edit.ops).comments[0].body, 'better');
+  const gone = W.writeEffect('DELETE', '/repos/a/b/pulls/comments/6', undefined, null, { repo: 'a/b', number: 9 });
+
+  assert.deepEqual(gone.item, { repo: 'a/b', number: 9 });
+  assert.deepEqual(W.applyOps({ comments: [reply.ops[0].add] }, gone.ops).comments, []);
+  assert.equal(W.writeEffect('DELETE', '/repos/a/b/pulls/comments/6', undefined, null).item, null, 'no number anywhere: nothing to put it on');
+});
+
+test('a merge, reviewers and an edit of the pull request change only what they changed', () => {
+  const merged = W.applyOps({ meta: { state: 'OPEN', merged: false } }, W.writeEffect('PUT', '/repos/a/b/pulls/9/merge', {}, { merged: true, sha: 'abc' }).ops).meta;
+
+  assert.equal(merged.merged, true);
+  assert.equal(merged.state, 'CLOSED');
+  const pr = {
+    number: 9, title: 'T2', body: 'B', state: 'open', draft: false, base: { ref: 'main' }, head: { sha: 'new' }, updated_at: '2026-11-13T15:00:00Z', requested_reviewers: [{ login: 'x' }], requested_teams: [],
+  };
+  const reviewers = W.writeEffect('POST', '/repos/a/b/pulls/9/requested_reviewers', { reviewers: ['x'] }, pr).ops[0].merge;
+
+  assert.deepEqual(reviewers, { reviewers: ['x'], reviewTeams: [] });
+  const edit = W.writeEffect('PATCH', '/repos/a/b/pulls/9', { title: 'T2' }, pr).ops[0].merge;
+
+  assert.deepEqual(Object.keys(edit).sort(), ['baseRef', 'body', 'draft', 'state', 'title'], 'not the head or the time it happened to answer with');
+  assert.deepEqual(W.opsFor('pr', [{ part: 'meta', merge: { state: 'closed' } }])[0].merge.state, 'CLOSED');
+});
+
+test('an issue\'s comment and assignees go on its own detail, and its count moves', () => {
+  const comment = W.writeEffect('POST', '/repos/a/b/issues/12/comments', { body: 'hi' }, {
+    id: 1, user: me, body: 'hi', created_at: '2026-11-13T15:00:00Z',
+  });
+  const assigned = W.writeEffect('POST', '/repos/a/b/issues/12/assignees', { assignees: ['codyrancher'] }, { assignees: [me] });
+  const detail = W.applyToIssue({ meta: { state: 'open', assignees: [] }, comments: [], commentCount: 4 }, [...comment.ops, ...assigned.ops]);
+
+  assert.deepEqual(detail.comments.map((c) => c.body), ['hi']);
+  assert.equal(detail.commentCount, 5);
+  assert.deepEqual(detail.meta.assignees, ['codyrancher']);
+  const closed = W.applyToIssue({ meta: { state: 'open' }, comments: [] }, W.writeEffect('PATCH', '/repos/a/b/issues/12', { state: 'closed' }, { state: 'closed' }).ops);
+
+  assert.equal(closed.meta.state, 'closed');
+});

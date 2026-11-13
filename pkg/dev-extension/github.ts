@@ -13,7 +13,9 @@
  * for two lists of twenty. Here it is one.
  */
 import { githubToken } from './api';
-import { refreshGithub, itemOfPath, readGithubItem } from './github-store';
+import {
+  itemOfPath, readGithubItem, writeGithub, markReady
+} from './github-store';
 
 /**
  * The repository the unassigned search is scoped to.
@@ -737,18 +739,10 @@ export async function setIssueStatus(repo: string, number: number, wanted: strin
  * went red and running all fifty again. It is a REST call because there is no mutation for it,
  * and it answers 201 with no body.
  */
-export async function rerunFailed(repo: string, run: GithubRun): Promise<void> {
-  const token = await githubToken();
-  const response = await fetch(`https://api.github.com/repos/${ repo }/actions/runs/${ run.id }/rerun-failed-jobs`, {
-    method:  'POST',
-    headers: { authorization: `Bearer ${ token }`, accept: 'application/vnd.github+json' },
-  });
-
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-
-    throw new Error(body.message || `GitHub answered ${ response.status }.`);
-  }
+export async function rerunFailed(repo: string, run: GithubRun, pr = 0): Promise<void> {
+  // Through dev-api, which reads the pull request's checks again as they start rather than when the
+  // clock next looks.
+  await writeGithub('POST', `/repos/${ repo }/actions/runs/${ run.id }/rerun-failed-jobs`, undefined, pr > 0 ? { repo, number: pr } : null);
 }
 
 /**
@@ -1056,6 +1050,11 @@ export async function linkedPullRequest(repo: string, issue: number): Promise<nu
  * GitHub: it answers with `access-control-allow-origin: *`, so a browser can.
  */
 async function rest(method: string, path: string, body?: unknown, cache?: RequestCache): Promise<Json> {
+  // A change is dev-api's to make: it puts GitHub's answer on its store at once and pushes it. See
+  // github-store.ts, writeGithub.
+  if (method !== 'GET') {
+    return (await writeGithub(method, path, body, itemOfPath(path))) || {};
+  }
   const token = await githubToken();
 
   if (!token) {
@@ -1066,9 +1065,7 @@ async function rest(method: string, path: string, body?: unknown, cache?: Reques
     headers: {
       authorization: `Bearer ${ token }`,
       accept:        'application/vnd.github+json',
-      ...(body ? { 'content-type': 'application/json' } : {}),
     },
-    ...(body ? { body: JSON.stringify(body) } : {}),
     ...(cache ? { cache } : {}),
   });
 
@@ -1084,18 +1081,8 @@ async function rest(method: string, path: string, body?: unknown, cache?: Reques
 
     throw new Error(`GitHub answered ${ response.status }: ${ String(why).slice(0, 200) }`);
   }
-  const answer = response.status === 204 ? {} : await response.json();
 
-  // A change: dev-api's store reads the item again before this returns. See github-store.ts.
-  if (method !== 'GET') {
-    const item = itemOfPath(path);
-
-    if (item) {
-      await refreshGithub([item]);
-    }
-  }
-
-  return answer;
+  return response.status === 204 ? {} : response.json();
 }
 
 /** Put the issue in your name, which is what taking a piece of work means to everybody else. */
@@ -1325,25 +1312,8 @@ export function githubLogin(): Promise<string> {
  * thing GitHub's UI is otherwise needed for at the draft stage.
  */
 export async function markReadyForReview(repo: string, number: number): Promise<void> {
-  const data = await graphql(`
-    query PullRequestId($owner: String!, $name: String!, $number: Int!) {
-      repository(owner: $owner, name: $name) { pullRequest(number: $number) { id isDraft } }
-    }
-  `, { ...splitRepo(repo), number });
-  const pr = data.repository?.pullRequest;
-
-  if (!pr?.id) {
-    throw new Error(`PR #${ number } was not found in ${ repo }.`);
-  }
-  if (!pr.isDraft) {
-    return;
-  }
-  await graphql(`
-    mutation MarkReady($id: ID!) {
-      markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } }
-    }
-  `, { id: pr.id });
-  await refreshGithub([{ repo, number }]);
+  // dev-api asks GitHub and puts the answer on its store at once, so the stage moves on now.
+  await markReady(repo, number);
 }
 
 /**

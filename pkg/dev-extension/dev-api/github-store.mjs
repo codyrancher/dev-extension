@@ -581,3 +581,291 @@ export function feedMoves(events, { after = '', me = '' } = {}) {
     numbers, branches, concerns, newest,
   };
 }
+
+// ── Writes: what a change made here does to the item, before GitHub's reads say so ───────────
+//
+// A write's own answer is the first word on what it did: the review it posted, the reply, the
+// comment it edited, the pull request after its reviewers changed. GitHub's reads trail its
+// writes - a review requesting changes, read back two seconds later, came back with the review
+// and without its comment, and the rest arrived with the clock half a minute on - so the store
+// does not wait for them. A write made through dev-api is turned into edits of the parts it
+// touched (`writeEffect`), the edits are put on the item at once and pushed, and they are held
+// over every read until a read shows them (`withWrites`) or WRITE_HOLD_MS passes. Reads go on
+// confirming at CONFIRM_MS, so what GitHub settles on - a review's effect on `updated_at`, a
+// decision - follows within seconds, and a read that lags cannot take the write back off a page.
+
+/** How long a write's answer is held over reads that do not show it yet. */
+export const WRITE_HOLD_MS = 2 * 60_000;
+
+/** When a written item is read again to confirm the write, after it. */
+export const CONFIRM_MS = [3_000, 10_000, 30_000];
+
+const RP = '/repos/([\\w.-]+/[\\w.-]+)';
+const wp = (tail) => new RegExp(`^${ RP }${ tail }$`);
+
+/** The writes dev-api makes for a page: each method and path pattern it passes to GitHub, and no other. */
+export const GITHUB_WRITES = [
+  ['POST', wp('/pulls/(\\d+)/reviews')],
+  ['POST', wp('/pulls/(\\d+)/comments/(\\d+)/replies')],
+  ['POST', wp('/issues/(\\d+)/comments')],
+  ['PATCH', wp('/pulls/comments/(\\d+)')],
+  ['DELETE', wp('/pulls/comments/(\\d+)')],
+  ['PATCH', wp('/issues/comments/(\\d+)')],
+  ['DELETE', wp('/issues/comments/(\\d+)')],
+  ['PUT', wp('/pulls/(\\d+)/merge')],
+  ['POST', wp('/pulls/(\\d+)/requested_reviewers')],
+  ['DELETE', wp('/pulls/(\\d+)/requested_reviewers')],
+  ['PATCH', wp('/pulls/(\\d+)')],
+  ['PATCH', wp('/issues/(\\d+)')],
+  ['POST', wp('/issues/(\\d+)/assignees')],
+  ['DELETE', wp('/issues/(\\d+)/assignees')],
+  ['POST', wp('/issues/(\\d+)/labels')],
+  ['PUT', wp('/issues/(\\d+)/labels')],
+  ['DELETE', wp('/issues/(\\d+)/labels/[^/]+')],
+  ['POST', wp('/actions/runs/(\\d+)/rerun-failed-jobs')],
+  ['POST', wp('/actions/jobs/(\\d+)/rerun')],
+  ['DELETE', wp('/git/refs/heads/[\\w./-]+')],
+];
+
+/** Whether dev-api makes this write for a page. */
+export function writeAllowed(method, path) {
+  return GITHUB_WRITES.some(([m, re]) => m === method && re.test(String(path || '')));
+}
+
+function writeNumberAt(url, kind) {
+  return Number(new RegExp(`/${ kind }/(\\d+)$`).exec(String(url || ''))?.[1]) || 0;
+}
+
+/**
+ * What a write did, from its own answer: the item it is about (from the path, the answer, or the
+ * caller's `asked` {repo, number} where neither says), the edits to its parts, and what to fetch to
+ * finish them - a posted review's own inline comments, which its answer leaves out.
+ *
+ * Edits (`ops`) are made to the parts' values (a pull request's) or to `meta` and `discussion` (an
+ * issue's, see applyToIssue):
+ *   { part, add }       a list entry, by id; `match` {path, body} stands in for an id not known yet
+ *   { part, replace }   a list entry, by id
+ *   { part, remove }    a list entry's id
+ *   { part: 'meta', merge }    fields of the pull request or issue
+ *   { part: 'meta', without }  logins to take out of meta lists - a review answers a request for one
+ */
+export function writeEffect(method, path, request, response, asked = null, now = Date.now()) {
+  const at = new Date(now).toISOString();
+  const r = response && typeof response === 'object' ? response : {};
+  const req = request && typeof request === 'object' ? request : {};
+  let m;
+  const out = (repo, number, ops = [], fetch = []) => ({
+    item: repo && number ? { repo, number: Number(number) } : (asked?.repo && asked?.number ? { repo: asked.repo, number: Number(asked.number) } : null),
+    ops,
+    fetch,
+  });
+
+  if (method === 'POST' && (m = wp('/pulls/(\\d+)/reviews').exec(path))) {
+    const [, repo, n] = m;
+    const login = r.user?.login || '';
+    const inline = Array.isArray(req.comments) ? req.comments : [];
+    const ops = [{ part: 'reviews', add: PART_FROM.reviews([r])[0] }];
+
+    if (login) {
+      ops.push({ part: 'meta', without: { reviewers: [login] } });
+    }
+    // The inline comments, as they were sent, until their own read gives them ids.
+    inline.forEach((c, i) => ops.push({
+      part:  'comments',
+      add:   {
+        ...reviewCommentFrom({
+          id: `posted-${ r.id }-${ i }`, path: c.path, line: c.line ?? null, side: c.side || 'RIGHT', user: r.user, body: c.body, created_at: r.submitted_at || at,
+        }, false),
+        startLine: c.start_line ?? null,
+      },
+      match: { path: c.path, body: c.body },
+    }));
+
+    return out(repo, n, ops, r.id && inline.length ? [{ path: `/repos/${ repo }/pulls/${ n }/reviews/${ r.id }/comments?per_page=100`, part: 'comments' }] : []);
+  }
+  if (method === 'POST' && (m = wp('/pulls/(\\d+)/comments/(\\d+)/replies').exec(path))) {
+    return out(m[1], m[2], [{ part: 'comments', add: reviewCommentFrom(r, false) }]);
+  }
+  if (method === 'POST' && (m = wp('/issues/(\\d+)/comments').exec(path))) {
+    return out(m[1], m[2], [{ part: 'discussion', add: PART_FROM.discussion([r])[0] }]);
+  }
+  if ((m = wp('/pulls/comments/(\\d+)').exec(path))) {
+    const n = writeNumberAt(r.pull_request_url, 'pulls');
+
+    return method === 'DELETE'
+      ? out(asked?.repo || m[1], asked?.number || 0, [{ part: 'comments', remove: Number(m[2]) }])
+      : out(m[1], n || asked?.number, [{ part: 'comments', replace: reviewCommentFrom(r, false) }]);
+  }
+  if ((m = wp('/issues/comments/(\\d+)').exec(path))) {
+    const n = writeNumberAt(r.issue_url, 'issues');
+
+    return method === 'DELETE'
+      ? out(asked?.repo || m[1], asked?.number || 0, [{ part: 'discussion', remove: Number(m[2]) }])
+      : out(m[1], n || asked?.number, [{ part: 'discussion', replace: PART_FROM.discussion([r])[0] }]);
+  }
+  if (method === 'PUT' && (m = wp('/pulls/(\\d+)/merge').exec(path))) {
+    return out(m[1], m[2], r.merged ? [{
+      part: 'meta', merge: {
+        merged: true, state: 'CLOSED', mergedAt: at, closedAt: at,
+      },
+    }] : []);
+  }
+  if ((m = wp('/pulls/(\\d+)/requested_reviewers').exec(path))) {
+    const meta = r.number ? PART_FROM.meta(r) : null;
+
+    return out(m[1], m[2], meta ? [{ part: 'meta', merge: { reviewers: meta.reviewers, reviewTeams: meta.reviewTeams } }] : []);
+  }
+  if (method === 'PATCH' && (m = wp('/pulls/(\\d+)').exec(path))) {
+    const meta = r.number ? PART_FROM.meta(r) : null;
+
+    // What an edit of a pull request can change, and nothing it only happened to answer with.
+    return out(m[1], m[2], meta ? [{
+      part: 'meta', merge: {
+        title: meta.title, body: meta.body, state: meta.state, draft: meta.draft, baseRef: meta.baseRef,
+      },
+    }] : []);
+  }
+  if (method === 'PATCH' && (m = wp('/issues/(\\d+)').exec(path))) {
+    const merge = {};
+
+    for (const [key, value] of [['title', r.title], ['body', r.body], ['state', r.state]]) {
+      if (value != null) {
+        merge[key] = value;
+      }
+    }
+    if (Array.isArray(r.labels)) {
+      merge.labels = r.labels.map((l) => l?.name).filter(Boolean);
+    }
+    if (Array.isArray(r.assignees)) {
+      merge.assignees = r.assignees.map((u) => u?.login).filter(Boolean);
+    }
+
+    return out(m[1], m[2], Object.keys(merge).length ? [{ part: 'meta', merge }] : []);
+  }
+  if ((m = wp('/issues/(\\d+)/assignees').exec(path))) {
+    return out(m[1], m[2], Array.isArray(r.assignees) ? [{ part: 'meta', merge: { assignees: r.assignees.map((u) => u?.login).filter(Boolean) } }] : []);
+  }
+  if ((m = wp('/issues/(\\d+)/labels(?:/[^/]+)?').exec(path))) {
+    return out(m[1], m[2], Array.isArray(response) ? [{ part: 'meta', merge: { labels: response.map((l) => l?.name).filter(Boolean) } }] : []);
+  }
+
+  // A re-run, a branch removed: nothing in the answer to put on the item, only reads to confirm.
+  return out(asked?.repo || '', asked?.number || 0);
+}
+
+function writeListOf(values, part) {
+  return Array.isArray(values[part]) ? values[part] : [];
+}
+
+function writeSameJson(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** Whether what was read already says what an edit says. */
+export function opReflected(values, op) {
+  if (op.part === 'meta') {
+    const meta = values.meta || {};
+
+    if (op.merge) {
+      return Object.entries(op.merge).every(([key, value]) => value === undefined || writeSameJson(meta[key], value));
+    }
+    if (op.without) {
+      return Object.entries(op.without).every(([key, gone]) => !(meta[key] || []).some((x) => gone.includes(x)));
+    }
+
+    return true;
+  }
+  const list = writeListOf(values, op.part);
+
+  if (op.add) {
+    return list.some((e) => e.id === op.add.id || (op.match && e.path === op.match.path && e.body === op.match.body && !String(e.id).startsWith('posted-')));
+  }
+  if (op.replace) {
+    return list.some((e) => e.id === op.replace.id && writeSameJson(e, op.replace));
+  }
+  if (op.remove != null) {
+    return !list.some((e) => e.id === op.remove);
+  }
+
+  return true;
+}
+
+/** The parts' values with these edits made. Nothing given is changed in place. */
+export function applyOps(values, ops) {
+  const next = { ...values };
+
+  for (const op of ops) {
+    if (op.part === 'meta') {
+      const meta = { ...(next.meta || {}) };
+
+      if (op.merge) {
+        for (const [key, value] of Object.entries(op.merge)) {
+          if (value !== undefined) {
+            meta[key] = value;
+          }
+        }
+      }
+      for (const [key, gone] of Object.entries(op.without || {})) {
+        meta[key] = (meta[key] || []).filter((x) => !gone.includes(x));
+      }
+      next.meta = meta;
+      continue;
+    }
+    const list = writeListOf(next, op.part);
+
+    if (op.add) {
+      // A stand-in for an id not known yet goes once the real entry is there.
+      const there = list.some((e) => e.id === op.add.id || (op.match && e.path === op.match.path && e.body === op.match.body));
+
+      next[op.part] = there ? list : [...list, op.add];
+    } else if (op.replace) {
+      next[op.part] = list.map((e) => (e.id === op.replace.id ? op.replace : e));
+    } else if (op.remove != null) {
+      next[op.part] = list.filter((e) => e.id !== op.remove);
+    }
+  }
+
+  return next;
+}
+
+/**
+ * What was read, with the writes made here that it does not show yet put back on it. `held` is
+ * [{ op, at }]; what comes back is the values to assemble and the writes still worth holding -
+ * those not yet reflected and not older than WRITE_HOLD_MS.
+ */
+export function withWrites(values, held, now = Date.now()) {
+  // A read that says the item was updated at or after the write was made after it: its own fields
+  // are what GitHub settled on, including anything changed since, and the write's are not held
+  // over them. Two seconds either way for the two clocks.
+  const updated = Date.parse(values.meta?.updatedAt || '') || 0;
+  const still = (held || []).filter((h) => now - h.at < WRITE_HOLD_MS && !opReflected(values, h.op) &&
+    !(h.op.part === 'meta' && updated && updated >= h.at - 2000));
+
+  return { values: still.length ? applyOps(values, still.map((h) => h.op)) : values, held: still };
+}
+
+/**
+ * Edits made ready for an item of this kind: a pull request's state is GitHub's uppercase one
+ * (PART_FROM.meta) and an issue's lowercase, whichever endpoint answered.
+ */
+export function opsFor(kind, ops) {
+  return ops.map((op) => (op.part === 'meta' && op.merge?.state
+    ? { ...op, merge: { ...op.merge, state: kind === 'issue' ? String(op.merge.state).toLowerCase() : String(op.merge.state).toUpperCase() } }
+    : op));
+}
+
+/**
+ * An issue's detail with edits made: its `meta`, and its `comments` as the `discussion` part. The
+ * comment count moves with what was added or taken away.
+ */
+export function applyToIssue(detail, ops) {
+  const before = detail.comments || [];
+  const values = applyOps({ meta: detail.meta, discussion: before }, opsFor('issue', ops));
+
+  return {
+    ...detail,
+    meta:         values.meta,
+    comments:     values.discussion,
+    commentCount: Math.max(0, Number(detail.commentCount || 0) + values.discussion.length - before.length),
+  };
+}

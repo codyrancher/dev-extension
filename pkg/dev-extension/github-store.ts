@@ -8,9 +8,9 @@
  * subscription that tells it when the item it shows has moved, so it redraws then rather than
  * on a timer of its own.
  *
- * dev-api is the authority. A page never decides an item is stale and asks GitHub; it asks dev-api
- * to look (`refreshGithub`) after it has changed something itself, and the answer arrives the same
- * way every other change does.
+ * dev-api is the authority. A page never decides an item is stale and asks GitHub. A change it makes
+ * goes through dev-api too (`writeGithub`), which puts GitHub's answer on the item before any read
+ * could and pushes it, so the page that made the change sees it at once - and so does every other.
  */
 import { reactive } from 'vue';
 import { clusterBase, devFetch } from './api';
@@ -167,4 +167,28 @@ export function itemOfPath(path: string): { repo: string; number: number } | nul
   const m = /^\/repos\/([\w.-]+\/[\w.-]+)\/(?:pulls|issues)\/(\d+)(?:[/?]|$)/.exec(String(path || ''));
 
   return m ? { repo: m[1], number: Number(m[2]) } : null;
+}
+
+/**
+ * A change to GitHub, made by dev-api (POST /github/write): a review, a reply, a comment edited or
+ * removed, a merge, reviewers, a re-run. dev-api puts GitHub's answer on the item it is about at
+ * once and pushes it, then reads it again over the next half minute to take what GitHub settled on.
+ * Answers GitHub's own answer, as a direct call would have. `item` names the pull request or issue
+ * when the path does not (a comment is addressed by its own id). Throws GitHub's refusal as it was.
+ */
+export async function writeGithub(method: string, path: string, body?: unknown, item?: { repo: string; number: number } | null): Promise<Json> {
+  const answer = await devFetch(`${ DEV_API }/github/write`, {
+    method:    'POST',
+    body:      JSON.stringify({
+      method, path, ...(body === undefined ? {} : { body }), ...(item && item.number > 0 ? { item } : {}),
+    }),
+    timeoutMs: 120_000,
+  });
+
+  return answer?.answer ?? null;
+}
+
+/** Take a draft pull request out of draft, through dev-api, which puts it on the store at once. */
+export async function markReady(repo: string, number: number): Promise<void> {
+  await devFetch(`${ DEV_API }/github/write`, { method: 'POST', body: JSON.stringify({ action: 'mark-ready', item: { repo, number } }), timeoutMs: 120_000 });
 }

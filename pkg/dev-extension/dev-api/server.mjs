@@ -25,6 +25,7 @@ import { encodeFrame, closeFrame, decodeFrames, joinFrames, handshakeResponse, O
 import { newsOf } from './news.mjs';
 import {
   itemKey, parseItemKey, itemFileName, newItem, takeDetail, isWanted, pullPaths, checkPaths, PART_FROM, assemblePull, latestRuns, ciFromRest,
+  reviewCommentFrom, writeAllowed, writeEffect, withWrites, applyToIssue, opsFor, CONFIRM_MS,
   ISSUE_QUERY, issueDetailFrom, itemSummary, clockQuery, clockOf, clockMoved, feedMoves,
   CLOCK_POLL_MS, FEED_POLL_MS, REVALIDATE_MS, VIEWED_KEEP_MS, READ_CONCURRENCY, RETRY_MS, CLOCK_BATCH,
 } from './github-store.mjs';
@@ -2826,6 +2827,21 @@ const OPENAPI = {
         responses: { 200: { description: '{ key, repo, number, kind, rev, checkedAt, changedAt, error, detail }' } },
       },
     },
+    '/github/write': {
+      post: {
+        operationId: 'writeGithub',
+        summary:     'A change to GitHub made here, and put on the store before any read: a review, a reply, a comment edited or removed, a merge, reviewers, a re-run.',
+        description: [
+          '`{method, path, body?, item?}` for one of the REST writes a page makes (GITHUB_WRITES in',
+          'github-store.mjs) - `item` {repo, number} names the pull request or issue when the path',
+          'does not - or `{action: "mark-ready", item}`. GitHub\'s answer goes onto the item at once and',
+          'is pushed to every page watching it; the write is held over reads that trail it, and the item',
+          'is read again over the next half minute. Answers `{answer, item}`: GitHub\'s own answer and the',
+          'item\'s revision. A refusal is GitHub\'s status and words.',
+        ].join('\n'),
+        responses: { 200: { description: '{answer, item: {key, rev, changed}}.' }, 403: { description: 'Not a write made here.' } },
+      },
+    },
     '/github/refresh': {
       post: {
         operationId: 'githubRefresh',
@@ -4672,7 +4688,7 @@ function ghStoreLoad() {
 function ghStoreSave(item) {
   try {
     writeStoreDoc(`${ GH_STORE_DIR }/${ itemFileName(item.key) }`, {
-      key: item.key, repo: item.repo, number: item.number, kind: item.kind, rev: item.rev, hash: item.hash, detail: item.detail, parts: item.parts, readAt: item.readAt, changedAt: item.changedAt,
+      key: item.key, repo: item.repo, number: item.number, kind: item.kind, rev: item.rev, hash: item.hash, detail: item.detail, parts: item.parts, pending: item.pending, issueRead: item.issueRead, readAt: item.readAt, changedAt: item.changedAt,
     });
   } catch (e) {
     console.error(`[dev-api] github store: ${ item.key } could not be saved:`, e.message || e);
@@ -4843,12 +4859,36 @@ async function readPullItem(item) {
   }
   item.parts = parts;
   const values = Object.fromEntries(Object.entries(parts).map(([name, part]) => [name, part.value]));
+
   // The comments of the token owner's own unsubmitted review, which only the review gives.
-  const pending = (await Promise.all((values.reviews || [])
+  item.pending = (await Promise.all((values.reviews || [])
     .filter((r) => r.state === 'PENDING')
     .map((r) => ghConditional(`/repos/${ repo }/pulls/${ number }/reviews/${ r.id }/comments?per_page=100`, null).then((got) => got.body || []).catch(() => [])))).flat();
 
-  return takeDetail(item, 'pr', assemblePull(repo, values, pending), Date.now());
+  return ghStoreTakePull(item);
+}
+
+/**
+ * A pull request's detail from its parts, with the writes made here that the parts do not show yet
+ * put back on it (see withWrites): what a read takes, and what a write takes before any read.
+ */
+function ghStoreTakePull(item, now = Date.now()) {
+  const values = Object.fromEntries(Object.entries(item.parts || {}).map(([name, part]) => [name, part.value]));
+  const { values: shown, held } = withWrites(values, ghHeld(item), now);
+
+  ghKeepHeld(item, held);
+
+  return takeDetail(item, 'pr', assemblePull(item.repo, shown, item.pending || []), now);
+}
+
+/** The same for an issue: its last read, and the writes it does not show yet. */
+function ghStoreTakeIssue(item, now = Date.now()) {
+  const read = item.issueRead;
+  const { held } = withWrites({ meta: read.meta, discussion: read.comments || [] }, ghHeld(item), now);
+
+  ghKeepHeld(item, held);
+
+  return takeDetail(item, 'issue', held.length ? applyToIssue(read, held.map((h) => h.op)) : read, now);
 }
 
 async function readIssueItem(item) {
@@ -4859,7 +4899,9 @@ async function readIssueItem(item) {
     throw failure(404, `${ item.key } is not an issue this token can see.`);
   }
 
-  return takeDetail(item, 'issue', issueDetailFrom(item.repo, issue), Date.now());
+  item.issueRead = issueDetailFrom(item.repo, issue);
+
+  return ghStoreTakeIssue(item);
 }
 
 /**
@@ -4918,7 +4960,8 @@ function ghStoreDrain() {
     return;
   }
   const now = Date.now();
-  const rank = (item) => (item.dirty === 'refresh' ? 0 : item.roles.workspaces.length ? 1 : 2);
+  // What a person just did comes first: their write confirmed, or what a page asked to be read now.
+  const rank = (item) => (['refresh', 'write', 'confirm'].includes(item.dirty) ? 0 : item.roles.workspaces.length ? 1 : 2);
   const due = [...ghStore.items.values()]
     .filter((item) => item.dirty && !item.inflight && (item.retryAt || 0) <= now)
     .sort((a, b) => rank(a) - rank(b));
@@ -5111,6 +5154,140 @@ async function ghStoreDetail(repo, number, kind = '') {
   await ghStoreRead(item);
 
   return item;
+}
+
+// ── Writes, made here and put on the store at once ────────────────────────────────────────────
+//
+// A page's change to GitHub - a review, a reply, a comment edited or removed, a merge, reviewers,
+// a pull request marked ready - is made by dev-api (POST /github/write), so its answer goes into
+// the store before any read could: the item's revision moves and every page watching it is pushed
+// the change in the same second, its workspace's stage with it. GitHub's reads trail its writes
+// by seconds, so the write is held over the reads that follow until they show it (withWrites in
+// github-store.mjs), and the item is read again at CONFIRM_MS to take what GitHub settled on.
+
+/** Writes made here and held over reads that do not show them yet: item key -> [{ op, at }]. */
+const ghHeldWrites = new Map();
+
+function ghHeld(item) {
+  return ghHeldWrites.get(item.key) || [];
+}
+
+function ghKeepHeld(item, held) {
+  if (held.length) {
+    ghHeldWrites.set(item.key, held);
+  } else {
+    ghHeldWrites.delete(item.key);
+  }
+}
+
+/** One write to GitHub's REST API, with GitHub's own status on a refusal so a page can tell one from another. */
+async function ghRestWrite(method, apiPath, body) {
+  const token = await githubToken();
+
+  if (!token) {
+    throw failure(503, 'No GitHub token is set. Add one in the Dev extension\'s Settings.');
+  }
+  const response = await fetch(`https://api.github.com${ apiPath }`, {
+    method,
+    signal:  AbortSignal.timeout(60_000),
+    headers: {
+      authorization: `Bearer ${ token }`, accept: 'application/vnd.github+json', 'user-agent': 'dev-extension', ...(body ? { 'content-type': 'application/json' } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await response.text();
+
+  noteRestRate(response);
+  if (!response.ok) {
+    throw failure(response.status >= 400 && response.status < 500 ? response.status : 502, `GitHub ${ method } ${ apiPath } answered ${ response.status }: ${ text.slice(0, 300) }`);
+  }
+
+  return text ? JSON.parse(text) : null;
+}
+
+/**
+ * Put a write's effect on its item now: what it fetches to finish (a review's inline comments, read
+ * fresh by their review's id), the edits held, the detail taken and pushed, and confirming reads
+ * scheduled. An item never read here is read first, and the write goes over that.
+ */
+async function ghWriteApply(effect, what) {
+  if (!effect.item) {
+    return null;
+  }
+  const item = ghStoreItem(effect.item.repo, effect.item.number);
+  let ops = effect.ops;
+
+  item.roles.viewedUntil = Math.max(item.roles.viewedUntil, Date.now() + VIEWED_KEEP_MS);
+  for (const f of effect.fetch) {
+    const got = await ghRest('GET', f.path).catch(() => null);
+
+    if (Array.isArray(got) && got.length) {
+      const review = /\/reviews\/(\d+)\/comments/.exec(f.path)?.[1];
+
+      ops = ops.filter((op) => !(review && String(op.add?.id || '').startsWith(`posted-${ review }-`)));
+      ops.push(...got.map((c) => ({ part: f.part, add: reviewCommentFrom(c, false) })));
+    }
+  }
+  // A read under way began before the write; what it brings back must not be the last word.
+  if (item.inflight) {
+    await item.inflight.catch(() => {});
+  }
+  if (!item.kind || (item.kind === 'pr' && !item.parts) || (item.kind === 'issue' && !item.issueRead)) {
+    item.dirty = 'write';
+    await ghStoreRead(item).catch(() => {});
+  }
+  const now = Date.now();
+
+  ghKeepHeld(item, [...ghHeld(item), ...opsFor(item.kind || 'pr', ops).map((op) => ({ op, at: now }))]);
+  const changed = item.kind === 'issue' && item.issueRead ? ghStoreTakeIssue(item, now) : (item.parts ? ghStoreTakePull(item, now) : false);
+
+  if (changed) {
+    ghStoreChanged(item, 'write');
+  }
+  console.log(`[dev-api] github: ${ what } -> ${ item.key }${ changed ? ` rev ${ item.rev }` : ' (nothing to show until GitHub reads say so)' }`);
+  for (const ms of CONFIRM_MS) {
+    setTimeout(() => ghStoreMark(item, 'confirm'), ms).unref?.();
+  }
+
+  return { key: item.key, rev: item.rev, changed };
+}
+
+/**
+ * POST /github/write: a page's change to GitHub, made here. `{method, path, body, item?}` for a REST
+ * write on the allowed list (GITHUB_WRITES), where `item` {repo, number} names the pull request or
+ * issue when the path does not; or `{action: 'mark-ready', item}`. Answers `{answer, item}`: GitHub's
+ * own answer, and the store item's revision after the write went on it.
+ */
+async function ghWrite(body) {
+  const asked = body?.item && REPO_NAME.test(String(body.item.repo || '')) && Number(body.item.number) > 0
+    ? { repo: String(body.item.repo), number: Number(body.item.number) }
+    : null;
+
+  if (body?.action === 'mark-ready') {
+    if (!asked) {
+      throw failure(400, 'Say which pull request: {"action": "mark-ready", "item": {"repo": "owner/name", "number": 1}}.');
+    }
+    const [owner, name] = asked.repo.split('/');
+    const pr = (await graphql('query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { id isDraft } } }', { owner, name, number: asked.number }))?.repository?.pullRequest;
+
+    if (!pr?.id) {
+      throw failure(404, `PR #${ asked.number } was not found in ${ asked.repo }.`);
+    }
+    if (pr.isDraft) {
+      await graphql('mutation MarkReady($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }', { id: pr.id });
+    }
+
+    return { answer: { isDraft: false }, item: await ghWriteApply({ item: asked, ops: [{ part: 'meta', merge: { draft: false, state: 'OPEN' } }], fetch: [] }, 'mark ready') };
+  }
+  const method = String(body?.method || '').toUpperCase();
+  const apiPath = String(body?.path || '');
+
+  if (!writeAllowed(method, apiPath)) {
+    throw failure(403, `dev-api does not make that change on GitHub: ${ method } ${ apiPath.slice(0, 120) }.`);
+  }
+  const answer = await ghRestWrite(method, apiPath, body?.body);
+
+  return { answer, item: await ghWriteApply(writeEffect(method, apiPath, body?.body, answer, asked), `${ method } ${ apiPath }`) };
 }
 
 /** Read these again now and wait for it: a page has just changed them on GitHub. */
@@ -7724,6 +7901,8 @@ const routes = [
   ['GET', /^\/github\/items\/([\w.-]+)\/([\w.-]+)\/(\d+)$/, async(m) => ghStoreAnswer(await ghStoreDetail(`${ m[1] }/${ m[2] }`, Number(m[3])))],
   ['GET', /^\/github\/status$/, async() => ghStoreStatus()],
   // A page that has just changed something on GitHub says so, and is answered once it is read.
+  // A page's change to GitHub, made here and put on the store before any read: see ghWrite.
+  ['POST', /^\/github\/write$/, async(m, url, body) => ghWrite(body)],
   ['POST', /^\/github\/refresh$/, async(m, url, body) => {
     const refs = (Array.isArray(body?.items) ? body.items : [])
       .filter((r) => REPO_NAME.test(String(r?.repo || '')) && Number(r?.number) > 0)
