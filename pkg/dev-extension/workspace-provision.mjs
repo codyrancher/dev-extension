@@ -270,22 +270,94 @@ chown -R node:node $WS/.kube && chmod 600 $WS/.kube/config` : 'true',
   ].join('\n');
 }
 
+/** The one repository whose checkout gets a fork as origin; every other one keeps the repository itself. */
+const FORKED_REPO = 'rancher/dashboard';
+const REPO_SLUG = /^[\w.-]+\/[\w.-]+$/;
+
+/** `owner/name` of a remote URL on GitHub - https, with or without credentials, or ssh - and '' for anything else. */
+export function githubRepo(url) {
+  const m = /^(?:https?:\/\/(?:[^@/\s]+@)?|ssh:\/\/git@|git@)github\.com[:/]+([\w.-]+\/[\w.-]+?)(?:\.git)?\/*$/i.exec(String(url || '').trim());
+
+  return m ? m[1] : '';
+}
+
 /**
- * The checkout the way the harness's init.sh left it: the fork as origin and rancher/dashboard as
- * upstream, the identity, the credential helper, the harness's files kept out of the tree, and the
- * PR checked out when the workspace is for one. Prints CHECKOUT-OK, NO-CHECKOUT while there is no
- * clone yet, and CHECKOUT-PENDING while a clone or a PR fetch has not landed.
+ * Which repository a checkout is of, from its two remotes: origin, unless upstream is the same
+ * name under another owner - the layout checkoutScript makes for rancher/dashboard, with the fork
+ * as origin. An `upstream` of another name is not the repository: the checkout script added
+ * rancher/dashboard as upstream to every checkout until it learned otherwise, so a
+ * rancher/security-ui-exts tree can still carry one. '' when there is no origin on GitHub to read.
+ */
+export function checkoutRepo(origin, upstream) {
+  const name = (slug) => String(slug || '').split('/')[1]?.toLowerCase() || '';
+
+  if (upstream && origin && name(upstream) === name(origin)) {
+    return upstream;
+  }
+
+  return origin || '';
+}
+
+/** checkoutRepo, read off a checkout's `.git/config` text: what dev-api has for a tree whose Installation is gone. */
+export function repoFromGitConfig(text) {
+  const urls = {};
+  let remote = '';
+
+  for (const raw of String(text || '').split('\n')) {
+    const line = raw.trim();
+    const section = /^\[\s*([\w.-]+)(?:\s+"([^"]*)")?\s*\]/.exec(line);
+
+    if (section) {
+      remote = section[1].toLowerCase() === 'remote' ? section[2] || '' : '';
+      continue;
+    }
+    const url = remote ? /^url\s*=\s*(\S+)/i.exec(line) : null;
+
+    if (url && !(remote in urls)) {
+      urls[remote] = githubRepo(url[1]);
+    }
+  }
+
+  return checkoutRepo(urls.origin || '', urls.upstream || '');
+}
+
+/**
+ * The checkout the way the harness's init.sh left it - the fork as origin and rancher/dashboard
+ * as upstream, for a rancher/dashboard workspace - the identity, the credential helper, the
+ * harness's files kept out of the tree, and the PR checked out when the workspace is for one.
+ * Prints CHECKOUT-OK, NO-CHECKOUT while there is no clone yet, and CHECKOUT-PENDING while a
+ * clone or a PR fetch has not landed.
+ *
+ * `upstream` is the repository the workspace is for, whichever that is, because the PR is fetched
+ * from it. It used to be rancher/dashboard for every workspace, so a review of
+ * rancher/longhorn-ui-extension#18 fetched rancher/dashboard's pull/18 - "More no dapper", from
+ * 2019 - and one of rancher/security-ui-exts#857 fetched nothing (rancher/dashboard#857 is an
+ * issue) and sat on main for good, CHECKOUT-PENDING on every load. `repo` is the Installation's
+ * when the caller has it; without it, the repository is read off the clone's own remotes, which
+ * the pod made from the same value (checkoutRepo). An `upstream` naming another repository is
+ * pointed at this one, which is what mends a checkout the old script set up.
  */
 export function checkoutScript({
-  name = '', email = '', fork = 'codyrancher', github = '', pr = 0,
+  name = '', email = '', fork = 'codyrancher', github = '', pr = 0, repo = '',
 }) {
+  const asked = REPO_SLUG.test(String(repo || '').trim()) ? String(repo).trim() : '';
+
   return [
     `cd $WS/dashboard 2>/dev/null || { echo NO-CHECKOUT; exit 0; }`,
     name ? `git config user.name ${ JSON.stringify(name) }` : 'true',
     email ? `git config user.email ${ JSON.stringify(email) }` : 'true',
     github ? 'git config credential.helper "store --file=$WS/.git-credentials"' : 'true',
-    `if git remote get-url origin 2>/dev/null | grep -q 'github.com/rancher/dashboard'; then git remote rename origin upstream; git remote add origin https://github.com/${ fork }/dashboard.git; fi`,
-    'git remote get-url upstream >/dev/null 2>&1 || git remote add upstream https://github.com/rancher/dashboard.git',
+    // githubRepo and checkoutRepo, in the shell. The URL as configured, not as `get-url` rewrites it.
+    `slug() { git config --get "remote.$1.url" 2>/dev/null | sed -n -E -e 's#^(https?://([^@/]+@)?|ssh://git@|git@)github\\.com[:/]+##p' | sed -E -e 's#/+$##' -e 's#\\.git$##' | grep -E '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || true; }`,
+    `lower() { printf '%s' "$1" | tr 'A-Z' 'a-z'; }`,
+    `REPO='${ asked }'`,
+    'if [ -z "$REPO" ]; then O=$(slug origin); U=$(slug upstream); if [ -n "$U" ] && [ -n "$O" ] && [ "$(lower "${U#*/}")" = "$(lower "${O#*/}")" ]; then REPO=$U; else REPO=$O; fi; fi',
+    // Nothing on GitHub to read yet - the App has run git init and not added origin - is left as
+    // it is: no repository is guessed at, and the PR fetch below waits for the next run.
+    'if [ -n "$REPO" ]; then',
+    `  if [ "$(lower "$REPO")" = ${ FORKED_REPO } ] && [ "$(lower "$(slug origin)")" = ${ FORKED_REPO } ]; then git remote rename origin upstream; git remote add origin https://github.com/${ fork }/dashboard.git; fi`,
+    '  if [ "$(lower "$(slug upstream)")" != "$(lower "$REPO")" ]; then git remote set-url upstream "https://github.com/$REPO.git" 2>/dev/null || git remote add upstream "https://github.com/$REPO.git"; fi',
+    'fi',
     'mkdir -p .git/info',
     "for P in '.mcp.json' '.claude/' '.vscode/' '.install-done' '.claude.json' 'vue.config.orig.js'; do grep -qxF \"$P\" .git/info/exclude 2>/dev/null || echo \"$P\" >> .git/info/exclude; done",
     // An earlier version marked the checkout's vue.config.js skip-worktree; undone.

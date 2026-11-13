@@ -395,9 +395,10 @@ function ghLogin(token: string): Promise<{ login: string; name: string; email: s
 }
 
 /**
- * The checkout the way init.sh left it: the fork as origin and rancher/dashboard as upstream,
- * the identity, the credential helper, the harness's files kept out of the tree, and the PR
- * checked out when the workspace is for one. Plus playwright-core beside browser.mjs.
+ * The checkout the way init.sh left it: the workspace's repository as upstream (with the fork as
+ * origin, for rancher/dashboard), the identity, the credential helper, the harness's files kept
+ * out of the tree, and the PR checked out from upstream when the workspace is for one. Plus
+ * playwright-core beside browser.mjs. The repository is read off the clone (checkoutScript).
  */
 async function ensureCheckout(target: WorkspaceTarget, ctx: WorkspaceContext, github: string): Promise<boolean> {
   const who = github ? await ghLogin(github) : { login: '', name: '', email: '' };

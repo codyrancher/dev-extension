@@ -39,7 +39,7 @@ import {
 import { renderAppTemplates } from '../render-core.mjs';
 import {
   seedMark, workspaceTree, rootScript, nodeScript, rootCommand, nodeCommand, baseScript, seedCheckScript, seedCurrent, seedScript, toolsCheckScript, toolsMissing, toolsScript,
-  rancherTokenScript, firstWorkingTokenScript, environmentScript, checkoutScript,
+  rancherTokenScript, firstWorkingTokenScript, environmentScript, checkoutScript, repoFromGitConfig,
 } from '../workspace-provision.mjs';
 import {
   reviewPrompt, reviewAgainPrompt, ANSWER_FEEDBACK_TEMPLATE, expandTemplate
@@ -2512,11 +2512,10 @@ const OPENAPI = {
           'fallback, because the fallback would be a clone, an install and a compile of the',
           'wrong tree.',
           '',
-          'Two things under the checkout have not caught up with it, and an agent working in a',
-          'workspace for another repository should check rather than assume: the tree is called',
-          '`dashboard` whatever the repository is, and the `upstream` remote and the one-time',
-          `pull-request fetch both still point at ${ DEFAULT_REPO }. Read \`git remote -v\` and`,
-          'pass `gh -R owner/name` explicitly.',
+          'The tree is called `dashboard` whatever the repository is. Its `upstream` remote is the',
+          'workspace\'s repository and the one-time pull-request fetch comes from it; a checkout',
+          `set up before that was so can still have ${ DEFAULT_REPO } as upstream until it is next`,
+          'prepared. Read `git remote -v` and pass `gh -R owner/name` explicitly.',
         ].join('\n'),
         requestBody: {
           content: {
@@ -8263,6 +8262,29 @@ function workspaceDirs() {
 }
 
 /**
+ * The repository a workspace's tree is a checkout of, from its `.git/config`: '' when it has none
+ * on GitHub to read. For a tree with no Installation to say, which used to be rancher/dashboard
+ * whatever was cloned - and so a deleted review of another repository's #18 came back as
+ * rancher/dashboard's #18. Read, never followed: the tree is the workspace's to write, so a link
+ * or an oversized file in place of the config is no answer.
+ */
+function treeRepo(name) {
+  try {
+    const file = path.join(WORKSPACES_ROOT, name, 'dashboard', '.git', 'config');
+    const seen = fs.lstatSync(file);
+
+    if (!seen.isFile() || seen.size > 64 * 1024) {
+      return '';
+    }
+    const repo = repoFromGitConfig(fs.readFileSync(file, 'utf8'));
+
+    return REPO_NAME.test(repo) ? repo : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
  * A workspace that is only a directory: no namespace, no Installation, nothing running.
  *
  * Which is a real state and not an error. It is what a workspace is after its cluster objects
@@ -8402,8 +8424,13 @@ async function reconcileRegistrar(instances) {
      * was published with no `repo`, every page read `rancher/dashboard`, and GitHub answered
      * 404 for a number that is somebody else's. `lte-pr-1202` is
      * harvester/harvester-ui-extension and had no rail at all because of it.
+     *
+     * A tree whose Installation is gone reads it off its own checkout (treeRepo). Otherwise it
+     * fell to rancher/dashboard too: lte-pr-18, deleted, left a tree of
+     * rancher/longhorn-ui-extension behind, and the sidebar listed it as rancher/dashboard#18,
+     * "More no dapper", Merged in 2019.
      */
-    const repo = String(inst?.spec?.values?.repo || '').trim();
+    const repo = String(inst?.spec?.values?.repo || '').trim() || (inst ? '' : treeRepo(name));
 
     if (repo) {
       ws.repo = repo;
@@ -10533,7 +10560,7 @@ async function workspacesForStatus() {
   // A workspace that is only its tree - its cluster objects gone or not there yet - is still work.
   for (const name of workspaceDirs() || []) {
     if (!list.has(name) && !others.has(name)) {
-      list.set(name, { name, repo: DEFAULT_REPO, role: '' });
+      list.set(name, { name, repo: treeRepo(name) || DEFAULT_REPO, role: '' });
     }
   }
 
@@ -11475,8 +11502,12 @@ async function prepareReviewWorkspace(target, workspace, number, host, say, { ch
   }
   const name = await secretFromStores('GIT_NAME').catch(() => '');
   const email = await secretFromStores('GIT_EMAIL').catch(() => '');
+  // The pull request is fetched from the repository the Installation names: rancher/dashboard's
+  // pull/<n> is somebody else's work for any other one. With none named, or none readable, the
+  // script reads it off the clone, which the pod made from the same value.
+  const repo = String((await k8s(`${ INSTANCES }/${ workspace }`).catch(() => null))?.spec?.values?.repo || '').trim();
   const out = String(await inReviewWorkspace(target, workspace, checkoutScript({
-    name, email, fork: login || 'codyrancher', github, pr: number,
+    name, email, fork: login || 'codyrancher', github, pr: number, repo,
   }), true));
 
   if (!out.includes('CHECKOUT-OK') && !out.includes('NO-CHECKOUT')) {
