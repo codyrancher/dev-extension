@@ -5,7 +5,7 @@
 // whenever the seed's version moves (an agent may have saved one).
 import { devApi } from './reviews';
 import { listAllWorkspaces } from './api';
-import { ensureWorkspaceReady } from './workspace-tools';
+import { prepareWorkspaceNow } from './workspace-service';
 
 export interface SkillSummary {
   name: string;
@@ -61,8 +61,8 @@ export async function seedVersion(): Promise<string> {
 
 /**
  * Lay the current skills out in every running workspace on this cluster, one after another.
- * ensureWorkspaceReady is cheap when a workspace already has the seed at this version and a
- * few seconds when it does not. Failures are reported per workspace, not thrown.
+ * dev-api prepares each (workspace-service.ts): cheap when a workspace already has the seed at this
+ * version and a few seconds when it does not. Failures are reported per workspace, not thrown.
  */
 export async function refreshSkillsEverywhere(onNote?: (note: string) => void): Promise<{ done: string[]; failed: { name: string; error: string }[] }> {
   const workspaces = (await listAllWorkspaces().catch(() => [])).filter((w) => (w.cluster || 'local') === 'local' && !w.preview && w.state === 'running');
@@ -72,7 +72,7 @@ export async function refreshSkillsEverywhere(onNote?: (note: string) => void): 
   for (const w of workspaces) {
     onNote?.(`updating ${ w.name }…`);
     try {
-      await ensureWorkspaceReady(w.name);
+      await prepareWorkspaceNow(w.name);
       done.push(w.name);
     } catch (e) {
       failed.push({ name: w.name, error: (e as Error)?.message || String(e) });

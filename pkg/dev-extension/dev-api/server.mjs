@@ -50,6 +50,11 @@ import {
   reviewPrompt, reviewAgainPrompt, ANSWER_FEEDBACK_TEMPLATE, expandTemplate
 } from '../review-prompt.mjs';
 import { pickConversation, isDiscussion } from '../conversation-pick.mjs';
+import { locationSlug, conversationProject } from '../conversation-id.mjs';
+import {
+  SETUP_STEPS, WORKSPACE_NAME, DELIVERY_WAIT_MS, setupRequest, resolveName, nameContext, newSetup, addConversation, setupToStart, setupToConfirm,
+  setupAdvance, setupNoted, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, deliveryOf,
+} from './workspace-setup.mjs';
 import { paneSendScript } from '../pane-send.mjs';
 import { withoutReviewAction } from '../automation-scripts.mjs';
 import { VPN_NAME, VPN_CONTROL_PORT, vpnObjects } from '../vpn-pod.mjs';
@@ -2403,23 +2408,30 @@ const OPENAPI = {
       },
       post: {
         operationId: 'createWorkspace',
-        summary:     'Make a workspace.',
+        summary:     'Make a workspace, or start work in one: the one way either is done, for a page, an automation or an agent.',
         description: [
-          'Defaults to the leased App (`lte-workspace`), which is what new work gets everywhere',
-          'else: the checkout and the command-line tools, with nothing running until a tool is',
-          'attached. A leased workspace wears its kind in its name, so a name without the `lte-`',
-          'prefix is given one; the answer says the name it ended up with.',
+          'Answers once the workspace\'s Installation exists and - when `message` is given - its',
+          'conversation is registered with the message queued. Everything after that is a *setup*',
+          'dev-api carries through on its own, whether or not the caller is still there: the',
+          'workspace rendered, its pod woken and waited for until it has cloned and installed, the',
+          'pod prepared (skills, gh, tokens, checkout), the conversation\'s pane started, and the',
+          'message seen taken - typed in if the pane started without reading it. Read it, or watch',
+          'it on the event socket, at `/workspaces/{name}/setup`.',
+          '',
+          'A workspace that already exists is used as it is: the request then only starts the',
+          'conversation. Work that has a `pr-<n>` workspace keeps it; otherwise a leased workspace',
+          'wears its kind in its name (`lte-` is added), and the answer says the name it ended up with.',
           '',
           '`repo` is what the workspace clones and what every page about it asks GitHub about.',
-          `It defaults to ${ DEFAULT_REPO }; name another as owner/name and a workspace is made`,
-          'for that repository instead. Anything that is not owner/name is a 400 rather than a',
-          'fallback, because the fallback would be a clone, an install and a compile of the',
-          'wrong tree.',
+          `It defaults to ${ DEFAULT_REPO }. The tree is called \`dashboard\` whatever the repository is;`,
+          'read `git remote -v` and pass `gh -R owner/name` explicitly.',
           '',
-          'The tree is called `dashboard` whatever the repository is. Its `upstream` remote is the',
-          'workspace\'s repository and the one-time pull-request fetch comes from it; a checkout',
-          `set up before that was so can still have ${ DEFAULT_REPO } as upstream until it is next`,
-          'prepared. Read `git remote -v` and pass `gh -R owner/name` explicitly.',
+          'The message: `prompt` is what is said (empty registers a conversation and says nothing).',
+          '`title` names the conversation and is how an existing one is found; `conversation` names',
+          'one by id instead. `find` is `title` (default), `any` (else the newest) or `none` (always a',
+          'new one). `open` is what happens when the found one is running: `send` (default) types the',
+          'message in, `leave` leaves it alone, `new` starts one beside it. A running conversation',
+          'waiting on an answer is never typed into (409).',
         ].join('\n'),
         requestBody: {
           content: {
@@ -2428,16 +2440,87 @@ const OPENAPI = {
                 type:       'object',
                 required:   ['name'],
                 properties: {
-                  name:    { type: 'string', description: 'Lowercase letters, numbers and dashes, 40 characters or fewer.' },
-                  app:     { type: 'string', description: `The Apps Plus app to make it from. Defaults to ${ LTE_APP }.` },
-                  cluster: { type: 'string', description: 'Which cluster it runs on. Defaults to local.' },
-                  repo:    { type: 'string', description: `owner/name. Defaults to ${ DEFAULT_REPO }.` },
+                  name:       { type: 'string', description: 'Lowercase letters, numbers and dashes, 40 characters or fewer.' },
+                  app:        { type: 'string', description: `The Apps Plus app to make it from. Defaults to ${ LTE_APP }.` },
+                  repo:       { type: 'string', description: `owner/name. Defaults to ${ DEFAULT_REPO }.` },
+                  title:      { type: 'string', description: 'What it is about, shown beside its name.' },
+                  rancherUrl: { type: 'string', description: 'The Rancher its tools point at. Defaults to the one the newest workspace uses.' },
+                  role:       { type: 'string', description: 'Which nav group it belongs in.' },
+                  context:    { type: 'object', description: '{issue, pr} the skills are laid out for. Read off the name by default.' },
+                  create:     { type: 'boolean', description: 'false: refuse (404) rather than make one that is not there.' },
+                  message:    {
+                    type:       'object',
+                    properties: {
+                      prompt:       { type: 'string' },
+                      title:        { type: 'string' },
+                      conversation: { type: 'string' },
+                      from:         { type: 'string', description: 'Where it was started; goes into a new conversation\'s id.' },
+                      context:      { type: 'string', description: 'Context the agent gets with the first message and the chat does not show.' },
+                      cli:          { type: 'string', enum: ['', 'agy'] },
+                      find:         { type: 'string', enum: ['title', 'any', 'none'] },
+                      open:         { type: 'string', enum: ['send', 'leave', 'new'] },
+                    },
+                  },
                 },
               },
             },
           },
         },
-        responses: { 200: { description: 'The workspace: the name it ended up with, its namespace, its App and its repository.' }, 400: { description: 'The name or the repository is not one.' }, 409: { description: 'One of that name already exists.' } },
+        responses: {
+          200: { description: '{name, created, app, repo, conversation: {id, title, reused, delivery}, setup}.' },
+          400: { description: 'Something in the request is not what it says.' },
+          404: { description: '`create: false`, or a `conversation` the workspace does not have.' },
+          409: { description: 'The workspace is being deleted, or the conversation is waiting on an answer.' },
+        },
+      },
+    },
+    '/workspaces/setup': {
+      get: {
+        operationId: 'listWorkspaceSetups',
+        summary:     'Every setup dev-api holds: what is being made or started, where each got to, and why any stopped.',
+        responses:   { 200: { description: '{setups: [...]}, newest first.' } },
+      },
+    },
+    '/workspaces/{name}/setup': {
+      get: {
+        operationId: 'getWorkspaceSetup',
+        summary:     'One workspace\'s setup: its step, state (working, waiting, failed, done), note, error and conversations.',
+        responses:   { 200: { description: '{name, setup} - setup is null when there is none.' } },
+      },
+    },
+    '/workspaces/{name}/setup/retry': {
+      post: {
+        operationId: 'retryWorkspaceSetup',
+        summary:     'Try a stopped or waiting setup again now, from the step it stopped at.',
+        responses:   { 200: { description: 'The setup.' }, 404: { description: 'No setup.' } },
+      },
+    },
+    '/workspaces/{name}/rancher-token': {
+      post: {
+        operationId: 'giveWorkspaceRancherToken',
+        summary:     'A dashboard\'s Rancher token for a setup waiting on one. Refused from inside a workspace.',
+        responses:   { 200: { description: 'Taken; a waiting setup goes on.' } },
+      },
+    },
+    '/workspaces/{name}/prepare': {
+      post: {
+        operationId: 'prepareWorkspace',
+        summary:     'Prepare its pod - skills, gh, tokens, checkout - unless it already is for this pod and these skills. `?force=1` redoes it.',
+        responses:   { 200: { description: '{prepared, skipped}.' }, 409: { description: 'Its pod is not up.' } },
+      },
+    },
+    '/workspaces/{name}/running': {
+      post: {
+        operationId: 'setWorkspaceRunning',
+        summary:     'Start or stop its pod: `{"running": true|false}`.',
+        responses:   { 200: { description: '{name, running}.' }, 404: { description: 'No such workspace.' } },
+      },
+    },
+    '/workspaces/{name}/role': {
+      put: {
+        operationId: 'setWorkspaceRole',
+        summary:     'Which nav group it is in: `{"role": "review"}`.',
+        responses:   { 200: { description: '{name, role}.' } },
       },
     },
     '/workspaces/{name}': {
@@ -2445,15 +2528,13 @@ const OPENAPI = {
         operationId: 'deleteWorkspace',
         summary:     'Remove a workspace and release everything it holds.',
         description: [
-          'The other half of the POST, and what makes a workspace something to take and give',
-          'back rather than something to accumulate.',
-          '',
-          'Tools are released first - a dev server should stop compiling now rather than through',
-          'the teardown. The tree is NOT removed here: it stays on the disk, listed as a workspace',
-          'with nothing running, until a person deletes it from the page, which keeps its',
-          'artifacts first.',
+          'Its conversations, its tools (a dev server stops now, not through the teardown), its',
+          'Installation (whose Bundle takes the namespace), its shares and its credentials binding.',
+          'With `?tree=1` its tree on the node goes too, its artifacts kept under .artifacts first;',
+          'without it the tree stays, listed as a workspace with nothing running, until somebody',
+          'deletes it from the page - what an agent giving back a workspace it borrowed wants.',
         ].join('\n'),
-        responses: { 200: { description: 'Deleted.' }, 404: { description: 'No workspace of that name.' } },
+        responses: { 200: { description: '{deleted, conversations, tree}.' }, 404: { description: 'Nothing of that name.' } },
       },
     },
     /*
@@ -5330,77 +5411,6 @@ async function apps() {
   }));
 }
 
-function nameError(name) {
-  if (!name) {
-    return 'A name is required.';
-  }
-  if (name.length > 40) {
-    return 'A name has to be 40 characters or fewer.';
-  }
-
-  return /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(name) ? '' : 'A name can hold lowercase letters, numbers and dashes, and has to start and end with one of the first two.';
-}
-
-async function makeWorkspace(name, appId, cluster = 'local', owner = '', repo = '') {
-  const known = await apps();
-
-  if (!known.some((app) => app.id === appId)) {
-    throw failure(400, `No Apps Plus app called ${ appId }. There is ${ known.map((app) => app.id).join(', ') || 'none' }.`);
-  }
-
-  // A leased workspace wears its kind in its name, the same way the create page puts it there:
-  // every list, namespace and tree then says which kind it is without reading the App off the
-  // Installation, and `isLte` in the extension is a question about a name. The caller is told
-  // the name it ended up with, in the answer below.
-  if (appId.startsWith(LTE_PREFIX) && !name.startsWith(LTE_PREFIX)) {
-    name = `${ LTE_PREFIX }${ name }`;
-  }
-
-  const namespace = `dev-${ name }`;
-  const created = await create(INSTANCES, {
-    apiVersion: 'appsplus.io/v1alpha1',
-    kind:       'AppInstance',
-    // Whose it is, when it can be known: an agent making a workspace from inside its own is
-    // making it for the person whose workspace that is. Without this, a workspace made through
-    // this route would be the one kind nothing can resolve a credential for - see ownerOfCaller.
-    metadata:   {
-      name,
-      labels: {
-        [LABEL_WORKSPACE]: name, [LABEL_APP]: appId, [LABEL_CLUSTER]: cluster, ...(owner ? { 'dev.rancher.io/owner': owner } : {}),
-      },
-    },
-    spec:       {
-      app:              appId,
-      namespace,
-      targets:          [{ clusterName: cluster }],
-      /*
-       * Which repository this workspace is for.
-       *
-       * Every workspace App carries a `repo` value defaulting to rancher/dashboard, the clone in
-       * its template is `https://github.com/${ repo }`, and the pages read it back off the
-       * Installation - so the whole way down was ready and this was the one step that could not
-       * say it. A workspace made through here was always rancher/dashboard's, whatever it was
-       * for, which is the one thing this route could not express and a person creating one from
-       * the page already could (reviews.ts, ensureWorkspace).
-       *
-       * Written only when it is not the default, the same rule the page follows: an ordinary
-       * dashboard workspace's values stay exactly as they were rather than gaining a key that
-       * says what omission already said.
-       */
-      values:           { hostCluster: cluster, ...(repo && repo !== DEFAULT_REPO ? { repo } : {}) },
-      provisionCluster: { enabled: false },
-    },
-  });
-
-  if (!created) {
-    throw failure(409, `A workspace called ${ name } already exists.`);
-  }
-
-  return {
-    name, namespace, app: appId, repo: repo || DEFAULT_REPO, rendered: false,
-  };
-}
-
 // -- Tools: leased, rendered here, swept here ------------------------------------------------
 //
 // A leased (`lte-`) workspace runs nothing. Everything that costs something while it is up is a
@@ -6181,12 +6191,6 @@ const QUESTION_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode']);
  */
 const CONVERSATION_ID = /^(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/;
 
-/** The workspace an id belongs to, or '' for the drawer's. Mirrors conversationProject. */
-function conversationProject(id) {
-  const m = /^p-([a-z0-9-]+?)(?:_[a-z0-9-]+)?-\d+$/.exec(String(id || ''));
-
-  return m ? m[1] : '';
-}
 
 /** Which agent pod the last listing came from, and when this process first saw that one. */
 let agentSeen = { pod: '', since: 0 };
@@ -7581,72 +7585,83 @@ const routes = [
       })),
     };
   }],
-  ['POST', /^\/workspaces$/, async(m, url, body, req) => {
-    const problem = nameError(body.name);
-
-    if (problem) {
-      throw failure(400, problem);
-    }
-
-    /*
-     * Which repository. Refused rather than ignored when it is not `owner/name`: the fallback
-     * `repoOf` does for a read is right there - a bad query parameter answers about
-     * rancher/dashboard instead of 400ing - but this call makes something, and silently making
-     * a rancher/dashboard workspace for somebody who asked for another repository is a clone,
-     * an install and a compile spent on the wrong tree before anyone can see it was wrong.
-     */
-    const repo = String(body.repo || '').trim();
-
-    if (repo && !REPO_NAME.test(repo)) {
-      throw failure(400, `"${ repo }" is not a repository. Name one as owner/name, like ${ DEFAULT_REPO }.`);
-    }
-
-    // The leased App by default, which is what new work gets everywhere else: this is the path
-    // with no browser behind it - an agent, a script - and it used to be the one place that
-    // still made an all-in-one workspace without being asked to.
-    return makeWorkspace(body.name, body.app || body.template || LTE_APP, body.cluster || 'local', await ownerOfCaller(req), repo);
-  }],
-
   /*
-   * Remove a workspace, so an agent can take one and give it back.
+   * The one way a workspace is made, has work started in it, or is removed - for the pages, the
+   * automations and an agent alike. See "Workspaces: the one service" below, and setupRequest in
+   * workspace-setup.mjs for the body: `{name, repo?, title?, app?, rancherUrl?, role?, context?,
+   * create?, message?: {prompt, title?, conversation?, from?, context?, cli?, find?, open?}}`.
    *
-   * `POST /workspaces` has been here all along and there was no way to undo it: a workspace an
-   * agent made for one job stayed until a person deleted it from the page. Making workspaces
-   * disposable - which is what the task asks for - needs both halves, and this is the other one.
-   *
-   * It releases the tools first, for the reason the page's own delete does: the sweep would get
-   * them within the minute anyway, but a dev server should stop compiling now rather than
-   * through the teardown, and a delete that stalls on something else has still freed the
-   * expensive part.
-   *
-   * It ends the workspace's conversations too, because they live in the agent pod and nothing that
-   * goes with the Installation takes them. A conversation that deletes its own workspace ends
-   * itself here. The transcripts stay.
-   *
-   * It does NOT remove the tree, so that the one path that removes a tree on request stays the
-   * page's (`removeWorkspaceTree`), and the artifacts are kept first. What it leaves is a tree on
-   * the disk, which the registrar lists as a workspace with nothing running; housekeeping keeps
-   * whatever the registrar lists, so that tree stays until a person deletes it from the page.
+   * Answers once the Installation exists and the conversation is registered with its message
+   * queued; the setup that carries the rest is `GET /workspaces/{name}/setup`, pushed as it moves.
    */
-  ['DELETE', /^\/workspaces\/([a-z0-9-]+)$/, async(m) => {
-    const name = m[1];
-    const instance = await k8s(`${ INSTANCES }/${ name }`).catch(() => null);
+  ['POST', /^\/workspaces$/, async(m, url, body, req) => workspaceRequest(body, req)],
+  ['GET', /^\/workspaces\/setup$/, async() => {
+    wsSetupLoad();
 
-    if (!instance) {
-      throw failure(404, `No workspace called ${ name }.`);
+    return { setups: [...wsSetup.records.values()].map(setupSummary).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))) };
+  }],
+  ['GET', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/setup$/, async(m) => {
+    wsSetupLoad();
+
+    return { name: m[1], setup: setupSummary(wsSetup.records.get(m[1])) };
+  }],
+  // Try a stopped or waiting setup again now, from the step it is on.
+  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/setup\/retry$/, async(m) => {
+    wsSetupLoad();
+    const record = wsSetup.records.get(m[1]);
+
+    if (!record) {
+      throw failure(404, `${ m[1] } has no setup to retry.`);
+    }
+    if (record.state !== 'done') {
+      setupResumed(record);
+      wsSetupSave(record);
+      wsSetupKick(m[1]);
     }
 
-    // Best effort, each on its own: a tool that will not release must not keep the workspace.
-    await Promise.all(TOOL_KINDS.map((kind) => stopTool(name, kind).catch(() => null)));
-    await k8s(`${ INSTANCES }/${ name }`, { method: 'DELETE' });
-    await heldConversations().then(async(ids) => {
-      for (const id of (ids || []).filter((held) => conversationProject(held) === name)) {
-        await endHeldConversation(id).catch(() => false);
-      }
-    }).catch(() => null);
-
-    return { name, deleted: true, note: 'Tools released. The tree and its artifacts stay on the disk until a person deletes the workspace from the page.' };
+    return { name: m[1], setup: setupSummary(record) };
   }],
+  /*
+   * A Rancher token a dashboard minted for a setup waiting on one (`needs: 'rancher-token'`). Kept in
+   * memory for the setup's next attempt, written only into the workspace's own .env, never logged.
+   * Only from a dashboard: a workspace's own pod has no business handing another one a token.
+   */
+  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/rancher-token$/, async(m, url, body, req) => {
+    if ((await callerOf(req).catch(() => ({}))).workspace) {
+      throw failure(403, 'A token is handed over by a dashboard, not from inside a workspace.');
+    }
+    const token = String(body?.token || '');
+
+    if (!/^[A-Za-z0-9_-]+:[A-Za-z0-9]+$/.test(token)) {
+      throw failure(400, 'Send {"token": "<name>:<secret>", "rancher": "<the Rancher it was minted on>"}.');
+    }
+    const rancher = String(body?.rancher || '').replace(/\/+$/, '');
+
+    wsSetup.tokens.set(m[1], { token, at: Date.now(), rancher: /^https?:\/\/[^'\s]+$/.test(rancher) ? rancher : '' });
+    wsSetupLoad();
+    const record = wsSetup.records.get(m[1]);
+
+    if (record && record.state === 'waiting') {
+      setupResumed(record);
+      wsSetupSave(record);
+      wsSetupKick(m[1]);
+    }
+
+    return { name: m[1], taken: true, setup: setupSummary(record) };
+  }],
+  // Prepare a workspace for a page that is opening it; cheap when it already is. `?force=1` redoes it.
+  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/prepare$/, async(m, url) => workspacePrepare(m[1], url.searchParams.get('force') === '1')],
+  // Start or stop one: `{"running": true|false}`.
+  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/running$/, async(m, url, body) => workspaceRunning(m[1], body?.running !== false)],
+  // Which nav group it is in: `{"role": "review"}`.
+  ['PUT', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/role$/, async(m, url, body) => workspaceRole(m[1], String(body?.role || ''))],
+  /*
+   * Remove a workspace: its conversations, tools, Installation, shares and bindings, and with
+   * `?tree=1` its tree on the node (its artifacts kept under .artifacts first). Without `tree`, the
+   * tree stays, listed as a workspace with nothing running, until somebody deletes it from the page -
+   * what an agent giving back a workspace it borrowed wants.
+   */
+  ['DELETE', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})$/, async(m, url) => workspaceDelete(m[1], { tree: url.searchParams.get('tree') === '1' })],
 
   // -- Tools ---------------------------------------------------------------------------------
   //
@@ -8401,16 +8416,7 @@ const routes = [
     try {
       return await reviewAgainOnce(Number(m[1]), await repoOf(url), url.searchParams.get('head') || '', url.searchParams.get('start') !== '0');
     } catch (e) {
-      if (e?.registered) {
-        // Queued in the workspace already: a dashboard's sweep prepares it and starts it.
-        const later = `${ e.registered.title } is in ${ e.registered.workspace }, waiting to start: ${ String(e.message || e).slice(0, 240) } It starts once the workspace is up and a dashboard is open.`;
-
-        if (e instanceof NeedsDashboard) {
-          return { pr: Number(m[1]), waiting: true, ...e.registered, note: later };
-        }
-        throw failure(500, later);
-      }
-      throw failure(e instanceof NeedsDashboard ? 409 : e.status || 500, e.message || String(e));
+      throw failure(e.status || 500, e.message || String(e));
     }
   }],
   ['GET', /^\/my-work\/pr\/(\d+)\/ci$/, async(m, url) => ciFailures(await repoOf(url), Number(m[1]))],
@@ -9303,6 +9309,9 @@ const WATCHABLE = [
   [/^\/github\/items$/, 60_000],
   [/^\/github\/items\/[\w.-]+\/[\w.-]+\/\d+$/, 60_000],
   [/^\/github\/status$/, 10_000],
+  // Workspace setups: pushed as each one moves (wsSetupPublish); the floor is for another replica's.
+  [/^\/workspaces\/setup$/, 15_000],
+  [/^\/workspaces\/[a-z0-9-]+\/setup$/, 15_000],
 ];
 
 /** How often a page may ask for the same path, at most, whatever it says it wants. */
@@ -11791,103 +11800,467 @@ function stopResourceWatches() {
   resourceWatch.seen = null;
 }
 
-// ── Starting a review, here ─────────────────────────────────────────────────────────────────
+// ── Workspaces: the one service that makes them, starts work in them, prepares and removes them ──
 //
-// What My Work's Review button does, done by this service so a review an automation asks for
-// starts whether or not a dashboard is open: the pull request's workspace made if it is not there,
-// its pod prepared, and a `Review #<n>` conversation started in it with the button's own prompt.
+// Everything that makes a workspace, starts a conversation in one with its first message, starts or
+// stops one, or deletes one, comes here: the dashboard's buttons, the automations, an agent's
+// `POST /workspaces`. See workspace-setup.mjs for why there is one path, and what a setup is.
 //
-// Every part is the dashboard's own, shared rather than copied: the Installation is rendered into
-// its Fleet Bundle with ../render-core.mjs (what the Apps Plus model renders with on save), the pod
-// is prepared with ../workspace-provision.mjs's scripts (what workspace-tools.ts runs), and the
-// prompt is ../review-prompt.mjs. The conversation is the agent pod's `sessions.sh` and `shell.sh`,
-// as for any other.
+// `POST /workspaces` answers once the Installation exists and the conversation is registered with
+// its message queued - a second or two - and the rest is a setup, carried through here whether or
+// not anything is still listening: the Bundle rendered (../render-core.mjs, what the Apps Plus
+// model renders with on save), the namespace given what the product adds beside the App's objects,
+// the pod woken and waited for until it has cloned and installed, the pod prepared
+// (../workspace-provision.mjs's scripts, what workspace-tools.ts used to run from the page), the
+// conversation's pane started in the agent pod, and its first message seen taken - typed in, if
+// the pane started without reading its queue. Each step can be run again, so a setup stopped by a
+// restart, or retried after a failure, picks up at the step it was on. The record is on the shared
+// disk, and pushed to every page watching `/workspaces/setup` or `/workspaces/{name}/setup`.
 //
-// The one thing only a dashboard has is a session to mint a Rancher token with. A workspace that
-// already has a working token keeps it; a new one is given one of the person's own that already
-// works, from another of their workspaces. If there is none, the review waits for a dashboard, as
-// it did before (`needsDashboard`).
+// The one thing only a dashboard has is a session to mint a Rancher token with. A workspace keeps a
+// token that works; a new one is given one of the person's own that already works, from another
+// of their workspaces; failing both, the setup waits (`needs: 'rancher-token'`) and the next
+// dashboard to see it mints one and hands it over (POST /workspaces/{name}/rancher-token).
 
-const REVIEW_TERMINAL_MAP = 'dev-terminal';
-const REVIEW_TERMINAL_FILES = ['shell.sh', 'terminal-tools.sh', 'claude-session.sh', 'claude-credentials.mjs', 'claude-defaults.mjs', 'tmux.conf', 'session-claude.md'];
-const REVIEW_POD_WAIT_MS = 15 * 60_000;
-const REVIEW_EXEC_MS = 180_000;
+const WS_TERMINAL_MAP = 'dev-terminal';
+const WS_TERMINAL_FILES = ['shell.sh', 'terminal-tools.sh', 'claude-session.sh', 'claude-credentials.mjs', 'claude-defaults.mjs', 'tmux.conf', 'session-claude.md'];
+/** How long a pod is given to come up, clone and install, in one attempt. */
+const WS_POD_WAIT_MS = 20 * 60_000;
+const WS_EXEC_MS = 180_000;
 /** How long a pull request's checkout is waited for: a clone still landing reads as pending too. */
-const REVIEW_CHECKOUT_TRIES = 5;
-const REVIEW_CHECKOUT_RETRY_MS = 15_000;
+const WS_CHECKOUT_TRIES = 5;
+const WS_CHECKOUT_RETRY_MS = 15_000;
 const FLEET_CLUSTERS = '/apis/fleet.cattle.io/v1alpha1/clusters';
 const DEV_API_FOR_PODS = `http://dev-api.${ NAMESPACE }.svc:${ PORT }`;
+const WS_SETUP_DIR = path.join(WORKSPACES_ROOT, '.workspace-setup');
+const WS_SETUP_TICK_MS = 5_000;
+/** Setups carried at once by the tick. A request from a page is started whatever this says. */
+const WS_SETUP_CONCURRENCY = 4;
+/** A token a dashboard handed over is used for this long, then forgotten. */
+const WS_TOKEN_KEEP_MS = 10 * 60_000;
+/** The agent pod's own durable directory, where its queue and sessions are. */
+const AGENT_DIR = '/workspace';
 
-/** A reason the review cannot be started here, and is left for a dashboard. */
+/**
+ * What a conversation nothing has been said in is called: openConversation's name for the same thing.
+ * A workspace an automation makes for a pull request whose author is off the team gets one of
+ * these, not a `Review #<n>` - an open conversation of that name is one a later review leaves alone.
+ */
+const QUIET_CONVERSATION_TITLE = 'Conversation';
+
+/** How long an automation's route waits for its setup to settle before answering that it is still going. */
+const WS_AUTOMATION_WAIT_MS = 8 * 60_000;
+
+/** A step that cannot go on until a dashboard gives it something: a Rancher token. */
 class NeedsDashboard extends Error {}
 
-/** The workspace a pull request's review is in: `pr-<n>` if that exists, else the leased `lte-pr-<n>`. */
-async function reviewWorkspaceName(number) {
-  const instances = await installations('reviews');
-  const names = new Set((instances?.items || []).map((i) => i.metadata?.labels?.[LABEL_WORKSPACE]).filter(Boolean));
-  const dirs = new Set(workspaceDirs() || []);
-  const plain = `pr-${ number }`;
+/** A failure no retry could change: the setup stops at once. */
+function finalFailure(message) {
+  const error = new Error(message);
 
-  if (names.has(plain) || dirs.has(plain)) {
-    return { name: plain, exists: true };
+  error.final = true;
+
+  return error;
+}
+
+const wsSetup = {
+  /** name -> its setup record, as on the disk. */
+  records: new Map(),
+  /** name -> the mtime of its file when last read or written here. */
+  mtimes:  new Map(),
+  /** name -> the run carrying it, while one is. */
+  running: new Map(),
+  /** Names asked for again while a run was going: run once more when it ends. */
+  again:   new Set(),
+  /** name -> { token, at }: a Rancher token a dashboard minted for it. Never written down. */
+  tokens:  new Map(),
+  /** name -> the tail of the requests for it, one at a time. */
+  locks:   new Map(),
+  /** name -> what its pod was last fully prepared for, so a page opening it does not redo it. */
+  prepared: new Map(),
+  /** name -> when a token a dashboard handed over did not work: not asked for again for an hour. */
+  tokenFailed: new Map(),
+};
+
+function wsSetupFile(name) {
+  return path.join(WS_SETUP_DIR, `${ name }.json`);
+}
+
+/** Read what the disk has that this process does not: another replica's writes, or a boot. */
+function wsSetupLoad() {
+  let entries;
+
+  try {
+    entries = fs.readdirSync(WS_SETUP_DIR);
+  } catch {
+    return;
   }
-  const leased = `${ LTE_PREFIX }pr-${ number }`;
+  const seen = new Set();
 
-  return { name: leased, exists: names.has(leased), instances: instances?.items || [] };
+  for (const entry of entries) {
+    const name = entry.endsWith('.json') ? entry.slice(0, -5) : '';
+
+    if (!WORKSPACE_NAME.test(name)) {
+      continue;
+    }
+    seen.add(name);
+    if (wsSetup.running.has(name)) {
+      continue;
+    }
+    try {
+      const at = fs.statSync(wsSetupFile(name)).mtimeMs;
+
+      if (wsSetup.mtimes.get(name) === at && wsSetup.records.has(name)) {
+        continue;
+      }
+      const record = JSON.parse(fs.readFileSync(wsSetupFile(name), 'utf8'));
+
+      // The directory is on the node's shared disk, so what is read back is checked before an id
+      // goes anywhere near a shell: a conversation that is not one is dropped.
+      if (record && Array.isArray(record.conversations)) {
+        record.conversations = record.conversations.filter((c) => CONVERSATION_ID.test(String(c?.id || '')) && ['', 'agy'].includes(c.cli || ''));
+      }
+      if (record?.name === name && SETUP_STEPS.includes(record.step)) {
+        wsSetup.records.set(name, record);
+        wsSetup.mtimes.set(name, at);
+      }
+    } catch { /* half-written by another replica: next tick */ }
+  }
+  for (const name of [...wsSetup.records.keys()]) {
+    if (!seen.has(name) && !wsSetup.running.has(name)) {
+      wsSetup.records.delete(name);
+      wsSetup.mtimes.delete(name);
+    }
+  }
+}
+
+function wsSetupPublish(name) {
+  hubPublish((p) => p === '/workspaces/setup' || p === `/workspaces/${ name }/setup`);
+}
+
+function wsSetupSave(record) {
+  wsSetup.records.set(record.name, record);
+  try {
+    fs.mkdirSync(WS_SETUP_DIR, { recursive: true });
+    const file = wsSetupFile(record.name);
+    const tmp = `${ file }.${ process.pid }.tmp`;
+
+    fs.writeFileSync(tmp, JSON.stringify(record));
+    fs.renameSync(tmp, file);
+    wsSetup.mtimes.set(record.name, fs.statSync(file).mtimeMs);
+  } catch (e) {
+    console.error(`[dev-api] workspace setup ${ record.name }: could not be saved:`, e.message || e);
+  }
+  wsSetupPublish(record.name);
+}
+
+function wsSetupForget(name) {
+  wsSetup.records.delete(name);
+  wsSetup.mtimes.delete(name);
+  try {
+    fs.rmSync(wsSetupFile(name), { force: true });
+  } catch { /* gone already */ }
+  wsSetupPublish(name);
+}
+
+/** One request at a time per workspace: two presses of one button make one conversation. */
+function wsLocked(name, fn) {
+  const before = wsSetup.locks.get(name) || Promise.resolve();
+  const mine = before.catch(() => {}).then(fn);
+  const tail = mine.catch(() => {});
+
+  wsSetup.locks.set(name, tail);
+  tail.then(() => {
+    if (wsSetup.locks.get(name) === tail) {
+      wsSetup.locks.delete(name);
+    }
+  });
+
+  return mine;
+}
+
+// -- The agent pod: conversations, their queues and their panes ------------------------------
+
+/** A sessions.sh verb in the agent pod. */
+async function agentSessions(...args) {
+  const pod = await agentPod();
+
+  if (!pod) {
+    throw new Error('The agent pod is not running, so there is nowhere to hold the conversation.');
+  }
+
+  return { pod, out: String(await podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, ['/bin/sh', '/seed/sessions.sh', ...args], 30_000)) };
+}
+
+/** A workspace's conversations, oldest first, as sessions.sh lists them: [{ id, title }]. */
+async function conversationsIn(workspace) {
+  const own = new RegExp(`^p-${ workspace }(_[a-z0-9-]+)?-\\d+$`);
+
+  return (await agentSessions('list', workspace)).out.split('\n')
+    .map((line) => line.split('\t'))
+    .filter(([id]) => CONVERSATION_ID.test(id || '') && own.test(id))
+    .map(([id, title]) => ({ id, title: String(title || '').trim() }));
+}
+
+/** A workspace's own conversations, the discussions under lines left out. */
+async function workspaceOwnConversations(workspace) {
+  return (await conversationsIn(workspace)).filter((c) => !isDiscussion(c.title));
+}
+
+function inAgent(pod, argv, timeoutMs = 30_000) {
+  return podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, argv, timeoutMs).then(String);
+}
+
+/** Whether a conversation's pane is running: a tmux session is what a person is attached to. */
+async function paneAlive(pod, id) {
+  const out = await inAgent(pod, ['/bin/sh', '-c', 'su node -c "tmux has-session -t mc-$1" >/dev/null 2>&1 && echo ALIVE || echo GONE', 'alive', id], 20_000);
+
+  return !out.includes('GONE');
+}
+
+/** A file under the agent pod's directory, written whole and owned by the pane's user. */
+async function agentFile(pod, dir, id, text, said) {
+  const out = await inAgent(pod, ['/bin/sh', '-c',
+    `mkdir -p "${ AGENT_DIR }/$1" && echo "$3" | base64 -d > "${ AGENT_DIR }/$1/$2" && chown 1000:1000 "${ AGENT_DIR }/$1" "${ AGENT_DIR }/$1/$2" 2>/dev/null; echo WRITTEN`,
+    'write', dir, id, Buffer.from(text, 'utf8').toString('base64')]);
+
+  if (!out.includes('WRITTEN')) {
+    throw new Error(`${ said } could not be written into the agent pod.`);
+  }
+}
+
+/** The message a conversation opens with: claude-session.sh hands the file to claude when the pane starts. */
+function queueFirstMessage(pod, id, text) {
+  return agentFile(pod, '.queue', id, text, 'The first message');
+}
+
+/** Context the agent is given with the first thing said, and the chat does not draw (chat-hook.mjs). */
+function stageContext(pod, id, text) {
+  return agentFile(pod, 'sessions', `${ id }.context.md`, text, 'The conversation\'s context');
+}
+
+/** What each end of pane-send.mjs's script means, said the way a page shows it. */
+const PANE_SEND_FAILURE = {
+  NOAGENT:  'its pane is at a shell, not the agent, so nothing was typed into it',
+  NOBUFFER: 'tmux refused the buffer the message is pasted from',
+  NOPANE:   'its pane went away while the message was being typed',
+  STUCK:    'the message is sitting in its prompt box unsent',
+  NOTTYPED: 'it never took the message; it may have been compacting',
+};
+
+/**
+ * Whether the agent is what the pane is running - not the shell it drops to when claude is not
+ * installed yet, is interrupted, or keeps failing. A message typed into that shell would be run.
+ */
+async function agentInPane(pod, id) {
+  if (!CONVERSATION_ID.test(id)) {
+    return false;
+  }
+  const out = await inAgent(pod, ['/bin/sh', '-c', 'su node -c "tmux display-message -p -t mc-$1 \'#{pane_current_command}\'" 2>/dev/null', 'which', id], 20_000);
+  const command = out.trim().split('\n').pop() || '';
+
+  return !!command && !['bash', 'sh', 'dash', 'zsh', 'login'].includes(command);
+}
+
+/** Type a message into a running pane, the way a person would. The script's last word: SENT, NOPANE, … */
+async function typeIntoPane(pod, id, text) {
+  if (!CONVERSATION_ID.test(id)) {
+    throw new Error(`"${ String(id).slice(0, 60) }" is not a conversation id.`);
+  }
+  if (!(await agentInPane(pod, id))) {
+    return 'NOAGENT';
+  }
+  const file = `/tmp/.say-${ Date.now().toString(36) }${ crypto.randomBytes(2).toString('hex') }`;
+  const probe = (text.split('\n').find((l) => l.trim()) || text).trim().slice(0, 48);
+
+  return (await inAgent(pod, ['/bin/sh', '-c', [
+    `export PATH=${ AGENT_DIR }/.home/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH`,
+    `echo ${ Buffer.from(text, 'utf8').toString('base64') } | base64 -d > ${ file }`,
+    `echo ${ Buffer.from(probe, 'utf8').toString('base64') } | base64 -d > ${ file }.frag`,
+    `chmod 666 ${ file } ${ file }.frag 2>/dev/null || true`,
+    `as_user() { if [ "$(id -u)" = 0 ]; then setpriv --reuid=1000 --regid=1000 --init-groups env HOME=${ AGENT_DIR }/.home "$@"; else env HOME=${ AGENT_DIR }/.home "$@"; fi; }`,
+    ...paneSendScript({
+      pane: `mc-${ id }`, file, frag: `${ file }.frag`, events: `${ AGENT_DIR }/sessions/${ id }.events.jsonl`, as: 'as_user ',
+    }),
+  ].join('\n')], 120_000)).trim().split('\n').pop() || '';
+}
+
+/** A conversation's pane, started detached in the workspace's checkout: claude reads what is queued. */
+async function wsStartPane(workspace, id, cli = '') {
+  if (!CONVERSATION_ID.test(id) || !['', 'agy'].includes(cli)) {
+    throw new Error(`"${ String(id).slice(0, 60) }" is not a conversation to start.`);
+  }
+  const { pod } = await agentSessions('ids');
+
+  await inAgent(pod, ['/bin/sh', '/seed/shell.sh', id, `/workspaces/${ workspace }/dashboard`, `${ AGENT_DIR }/.home`, 'start', `/workspaces/${ workspace }/bin/dev-shell`, ...(cli ? [cli] : [])], 60_000);
+}
+
+/** Whether a queued first message has been read: TAKEN, QUEUED (still waiting) or NOPANE. */
+async function firstMessageState(pod, id) {
+  return deliveryOf(await inAgent(pod, ['/bin/sh', '-c',
+    `if ! su node -c "tmux has-session -t mc-$1" >/dev/null 2>&1; then echo NOPANE; elif [ -f "${ AGENT_DIR }/.queue/$1" ]; then echo QUEUED; else echo TAKEN; fi`, 'taken', id], 20_000));
 }
 
 /**
- * The person's own workspace Installations, newest first: where the Rancher they last chose and
- * who they are (the owner label) are read from, in place of the dashboard's picker and session.
+ * The conversation a message goes to: found, or registered, with the message queued or typed.
+ *
+ * Found by id, by title, or - `find: 'any'` - as the workspace's newest; registered when none is
+ * found (or `find: 'none'`). A found one whose pane is running is typed into (`open: 'send'`), left
+ * alone (`'leave'`) or stepped round with a new one (`'new'`). A running one waiting on the person's
+ * answer is never typed into: the message would land as the answer.
  */
+async function wsConversation(workspace, message) {
+  const { pod } = await agentSessions('ids');
+  const listed = message.find === 'none' && !message.conversation ? [] : await conversationsIn(workspace);
+  let chosen = null;
+
+  if (message.conversation) {
+    chosen = listed.find((c) => c.id === message.conversation);
+    if (!chosen) {
+      throw failure(404, `${ workspace } has no conversation ${ message.conversation }.`);
+    }
+  } else if (message.find !== 'none') {
+    const own = listed.filter((c) => !isDiscussion(c.title));
+
+    chosen = (message.title && listed.find((c) => c.title === message.title)) || (message.find === 'any' ? own[own.length - 1] : null) || null;
+  }
+
+  if (chosen && await paneAlive(pod, chosen.id)) {
+    const title = chosen.title || chosen.id;
+
+    if (message.open === 'leave') {
+      return { ...chosen, reused: true, delivery: 'left' };
+    }
+    if (message.open === 'send') {
+      if (!message.prompt) {
+        return { ...chosen, reused: true, delivery: 'none' };
+      }
+      const state = (await conversationDoc(true).catch(() => null))?.items?.[chosen.id]?.state || '';
+
+      if (state === 'input') {
+        throw failure(409, `${ title } is waiting on your answer, so nothing was typed into it. Answer it first, then ask again.`);
+      }
+      if (message.context) {
+        await stageContext(pod, chosen.id, message.context);
+      }
+      const said = await typeIntoPane(pod, chosen.id, message.prompt);
+
+      if (said === 'SENT') {
+        return { ...chosen, reused: true, delivery: 'typed' };
+      }
+      if (said !== 'NOPANE') {
+        throw new Error(`The message could not be typed into ${ title }: ${ PANE_SEND_FAILURE[said] || said || 'the pane did not answer' }.`);
+      }
+      // It stopped as it was typed into: queued below, and started by the setup.
+    } else {
+      chosen = null;
+    }
+  }
+
+  if (chosen) {
+    if (message.context) {
+      await stageContext(pod, chosen.id, message.context);
+    }
+    if (message.prompt) {
+      await queueFirstMessage(pod, chosen.id, message.prompt);
+    }
+
+    return { ...chosen, reused: true, delivery: message.prompt ? 'queued' : 'none' };
+  }
+
+  const id = (await agentSessions('new', workspace, locationSlug(message.from))).out.trim().split('\n').pop() || '';
+
+  if (!CONVERSATION_ID.test(id)) {
+    throw new Error(`The agent pod answered "${ id.slice(0, 80) }" when asked for a conversation.`);
+  }
+  const title = message.title || '';
+
+  if (title) {
+    await agentSessions('rename', id, title);
+  }
+  if (message.context) {
+    await stageContext(pod, id, message.context);
+  }
+  if (message.prompt) {
+    await queueFirstMessage(pod, id, message.prompt);
+  }
+
+  return { id, title, reused: false, delivery: message.prompt ? 'queued' : 'none' };
+}
+
+// -- The workspace's own objects -------------------------------------------------------------
+
+/** The person's own workspace Installations, newest first: their last Rancher, and who they are. */
 function ownWorkspaces(instances) {
   return (instances || [])
     .filter((i) => i.metadata?.labels?.[LABEL_WORKSPACE] && i.spec?.app === LTE_APP)
     .sort((a, b) => String(b.metadata?.creationTimestamp || '').localeCompare(String(a.metadata?.creationTimestamp || '')));
 }
 
-/** Make the leased workspace: its Installation, its Bundle, and what the product adds beside them. */
-async function makeReviewWorkspace(name, repo, title, instances, say) {
-  const recent = ownWorkspaces(instances)[0];
-  const rancherUrl = String(recent?.spec?.values?.rancherUrl || '');
-  const owner = String(recent?.metadata?.labels?.['dev.rancher.io/owner'] || '');
-  const app = await k8s(`${ APPS }/${ LTE_APP }`).catch(() => null);
+/** The Installation: the workspace itself. Its Bundle is the next step's. */
+async function wsMakeInstallation(name, asked, owner, instances) {
+  const app = asked.app || LTE_APP;
+  const known = await apps();
 
-  if (!app) {
-    throw new NeedsDashboard(`There is no ${ LTE_APP } App to make the workspace from.`);
+  if (!known.some((a) => a.id === app)) {
+    throw failure(400, `There is no Apps Plus app called ${ app }. There is ${ known.map((a) => a.id).join(', ') || 'none' }.`);
   }
-  say('making the workspace');
+  const recent = ownWorkspaces(instances)[0];
+  const rancherUrl = asked.rancherUrl || String(recent?.spec?.values?.rancherUrl || '');
+  const who = owner || String(recent?.metadata?.labels?.['dev.rancher.io/owner'] || '');
+
   await create(INSTANCES, {
     apiVersion: 'appsplus.io/v1alpha1',
     kind:       'AppInstance',
     metadata:   {
       name,
       labels: {
-        [LABEL_WORKSPACE]: name, [LABEL_APP]: LTE_APP, [LABEL_CLUSTER]: 'local', ...(owner ? { 'dev.rancher.io/owner': owner } : {}),
+        [LABEL_WORKSPACE]: name,
+        [LABEL_APP]:       app,
+        [LABEL_CLUSTER]:   'local',
+        ...(who ? { 'dev.rancher.io/owner': who } : {}),
+        ...(asked.role ? { [LABEL_ROLE]: asked.role } : {}),
       },
+      // So a delete waits for the Bundle to go, and finishDeletes lets it go once it has.
       finalizers: [CLEANUP_FINALIZER],
     },
     spec: {
-      app:              LTE_APP,
+      app,
       namespace:        `dev-${ name }`,
       targets:          [{ clusterName: 'local' }],
-      values:           { ...(rancherUrl ? { rancherUrl } : {}), ...(repo && repo !== DEFAULT_REPO ? { repo } : {}), hostCluster: 'local' },
+      /*
+       * The repository is written only when it is not the default, the rule the page followed: an
+       * ordinary dashboard workspace's values stay what omission already said.
+       */
+      values:           {
+        ...(rancherUrl ? { rancherUrl } : {}), ...(asked.repo && asked.repo !== DEFAULT_REPO ? { repo: asked.repo } : {}), hostCluster: 'local',
+      },
       provisionCluster: { enabled: false },
     },
   });
-  const instance = await k8s(`${ INSTANCES }/${ name }`);
-  // The Bundle the dashboard's Apps Plus model writes on save: the App's templates rendered for
-  // this Installation, in the Fleet workspace of the cluster it targets, owned by the Installation.
-  const fleet = (await k8s(FLEET_CLUSTERS).catch(() => null))?.items?.find((c) => c.metadata?.name === 'local')?.metadata?.namespace || 'fleet-local';
 
-  // A dev-api whose role predates this cannot write a Bundle; a dashboard can, and its Apps Plus
-  // model renders an Installation that has none the next time it loads it. So that is handed over
-  // rather than failed - the workspace is half made and a dashboard finishes it.
+  return k8s(`${ INSTANCES }/${ name }`);
+}
+
+/** The Bundle the Apps Plus model writes on save: the App's templates, rendered for this Installation. */
+async function wsRenderBundle(name, instance) {
+  const fleet = (await k8s(FLEET_CLUSTERS).catch(() => null))?.items?.find((c) => c.metadata?.name === 'local')?.metadata?.namespace || 'fleet-local';
+  const bundle = `${ APPS_PLUS_PREFIX }${ name }`;
+  const held = await k8s(`/apis/fleet.cattle.io/v1alpha1/namespaces/${ fleet }/bundles/${ bundle }`).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
+
+  if (held) {
+    return;
+  }
+  const app = await k8s(`${ APPS }/${ instance.spec?.app }`).catch(() => null);
+
+  if (!app) {
+    throw finalFailure(`There is no Apps Plus App called ${ instance.spec?.app } to render ${ name } from.`);
+  }
   await create(`/apis/fleet.cattle.io/v1alpha1/namespaces/${ fleet }/bundles`, {
     apiVersion: 'fleet.cattle.io/v1alpha1',
     kind:       'Bundle',
     metadata:   {
-      name:            `${ APPS_PLUS_PREFIX }${ name }`,
+      name:            bundle,
       namespace:       fleet,
       labels:          { 'appsplus.io/instance': name },
       ownerReferences: [{
@@ -11895,25 +12268,35 @@ async function makeReviewWorkspace(name, repo, title, instances, say) {
       }],
     },
     spec: { resources: renderAppTemplates(app, instance), targets: [{ clusterName: 'local' }], defaultNamespace: `dev-${ name }` },
-  }).catch((e) => {
-    if (e.status === 403) {
-      throw new NeedsDashboard(`This service may not write the workspace's Fleet Bundle yet (${ e.message.slice(0, 120) }); a dashboard renders it.`);
-    }
-    throw e;
   });
-
-  return { rancherUrl, owner };
 }
 
-/** What the dashboard adds once Fleet has made the namespace: the terminal scripts, the credentials binding, the title. */
-async function finishReviewWorkspace(name, title, say) {
+/**
+ * What the product adds once Fleet has made the namespace: the pod's ServiceAccount and what it
+ * may do (its own namespace, and the shared claude login in dev-system), the terminal scripts, and
+ * the title. Written on every setup, not only the first: the terminal scripts are this release's,
+ * and a namespace a re-render recreated has lost all of it.
+ */
+async function wsFinishNamespace(name, title, say) {
   const namespace = `dev-${ name }`;
 
-  say('waiting for its namespace');
-  for (let i = 0; i < 90 && !(await k8s(`/api/v1/namespaces/${ namespace }`).catch(() => null)); i++) {
+  for (let i = 0; !(await k8s(`/api/v1/namespaces/${ namespace }`).catch(() => null)); i++) {
+    if (i >= 90) {
+      throw new Error(`Its namespace ${ namespace } has not appeared: Fleet has not applied the workspace's Bundle.`);
+    }
+    if (i === 0) {
+      say('waiting for Fleet to make its namespace');
+    }
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
   await create(`/api/v1/namespaces/${ namespace }/serviceaccounts`, { apiVersion: 'v1', kind: 'ServiceAccount', metadata: { namespace, name: WS_SA } });
+  await create(`/apis/rbac.authorization.k8s.io/v1/namespaces/${ namespace }/rolebindings`, {
+    apiVersion: 'rbac.authorization.k8s.io/v1',
+    kind:       'RoleBinding',
+    metadata:   { namespace, name: WS_SA },
+    roleRef:    { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: 'edit' },
+    subjects:   [{ kind: 'ServiceAccount', name: WS_SA, namespace }],
+  });
   await create(`/apis/rbac.authorization.k8s.io/v1/namespaces/${ NAMESPACE }/rolebindings`, {
     apiVersion: 'rbac.authorization.k8s.io/v1',
     kind:       'RoleBinding',
@@ -11921,14 +12304,19 @@ async function finishReviewWorkspace(name, title, say) {
     roleRef:    { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'claude-credentials' },
     subjects:   [{ kind: 'ServiceAccount', name: WS_SA, namespace }],
   });
-  // The agent pod's own copy of the terminal scripts, which is the one the agents extension keeps.
+  // The agent pod's own copy of the terminal scripts, which is the one this release keeps.
   const seed = (await k8s(`/api/v1/namespaces/${ AGENT_NAMESPACE }/configmaps/agent`).catch(() => null))?.data || {};
-  const data = Object.fromEntries(REVIEW_TERMINAL_FILES.filter((f) => seed[f]).map((f) => [f, seed[f]]));
+  const data = Object.fromEntries(WS_TERMINAL_FILES.filter((f) => seed[f]).map((f) => [f, seed[f]]));
 
   if (Object.keys(data).length) {
-    await create(`/api/v1/namespaces/${ namespace }/configmaps`, {
-      apiVersion: 'v1', kind: 'ConfigMap', metadata: { namespace, name: REVIEW_TERMINAL_MAP }, data,
-    });
+    const url = `/api/v1/namespaces/${ namespace }/configmaps/${ WS_TERMINAL_MAP }`;
+    const held = await k8s(url).catch(() => null);
+
+    if (!held) {
+      await create(`/api/v1/namespaces/${ namespace }/configmaps`, { apiVersion: 'v1', kind: 'ConfigMap', metadata: { namespace, name: WS_TERMINAL_MAP }, data });
+    } else if (WS_TERMINAL_FILES.some((f) => data[f] && held.data?.[f] !== data[f])) {
+      await k8s(url, { method: 'PATCH', body: JSON.stringify({ data }) });
+    }
   }
   const trimmed = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
 
@@ -11937,42 +12325,92 @@ async function finishReviewWorkspace(name, title, say) {
   }
 }
 
-/** The workspace's own pod, running, or null after waiting for it. */
-async function reviewWorkspacePod(name, waitMs, say) {
-  const namespace = `dev-${ name }`;
-  const until = Date.now() + waitMs;
+/** How long a new workspace's pod may sit up and not Ready, with a checkout, before it is gone on with. */
+const WS_INSTALL_GRACE_MS = 10 * 60_000;
 
-  say('waiting for its pod');
-  while (Date.now() < until) {
+/**
+ * The workspace's pod, woken if it was stopped (`wake`), and waited for.
+ *
+ * `ready` - for a workspace just made - waits until the App's probe says the checkout is cloned and
+ * installed (`.install-done`): a conversation that starts while the pod is still cloning opens on an
+ * empty tree. One whose install failed would never be Ready, so a pod that has been up that long
+ * with a checkout in it is gone on with after WS_INSTALL_GRACE_MS. Otherwise - a workspace that has
+ * been up before, whose tree is on the node - Running is enough.
+ */
+async function wsPodReady(name, say, waitMs = WS_POD_WAIT_MS, { wanted = () => true, wake = true, ready = false } = {}) {
+  const namespace = `dev-${ name }`;
+  const deploymentUrl = `/apis/apps/v1/namespaces/${ namespace }/deployments/${ namespace }`;
+  const deployment = await k8s(deploymentUrl).catch(() => null);
+
+  if (wake && deployment && Number(deployment.spec?.replicas) === 0) {
+    say('it was stopped; starting it');
+    await k8s(deploymentUrl, { method: 'PATCH', body: JSON.stringify({ spec: { replicas: 1 } }) });
+  }
+  const until = Date.now() + waitMs;
+  let upSince = 0;
+
+  for (;;) {
     const pods = await k8s(`/api/v1/namespaces/${ namespace }/pods?labelSelector=${ encodeURIComponent(`${ LABEL_WORKSPACE }=${ name }`) }`).catch(() => null);
     const pod = (pods?.items || []).find((p) => p.status?.phase === 'Running' && !p.metadata?.deletionTimestamp && (p.spec?.containers || []).some((c) => c.name === 'workspace'));
 
     if (pod) {
-      return { namespace, pod: pod.metadata.name };
+      const statuses = pod.status?.containerStatuses || [];
+      const target = { namespace, pod: pod.metadata.name, restarts: statuses.reduce((n, c) => n + (c.restartCount || 0), 0) };
+
+      if (!ready || statuses.find((c) => c.name === 'workspace')?.ready) {
+        return target;
+      }
+      if (!upSince) {
+        upSince = Date.now();
+        say('its pod is up; cloning and installing');
+      } else if (Date.now() - upSince > WS_INSTALL_GRACE_MS) {
+        const head = String(await inWorkspacePod(target, name, 'git -C $WS/dashboard rev-parse -q --verify HEAD >/dev/null 2>&1 && echo HEAD-OK').catch(() => ''));
+
+        if (head.includes('HEAD-OK')) {
+          say('its install has not finished; going on with the checkout');
+
+          return target;
+        }
+      }
+    }
+    if (Date.now() >= until) {
+      break;
+    }
+    if (!wanted()) {
+      throw finalFailure('Stopped: the workspace was deleted.');
     }
     await new Promise((resolve) => setTimeout(resolve, 5000));
   }
 
-  return null;
+  throw new Error(upSince
+    ? `Its pod is up but had not finished cloning and installing after ${ Math.round(waitMs / 60_000) } minutes.`
+    : `Its pod did not start within ${ Math.round(waitMs / 60_000) } minutes.`);
 }
 
 /** One preparation script in the workspace's pod, as root or as the pane's user. */
-function inReviewWorkspace(target, workspace, script, asNode = false) {
+function inWorkspacePod(target, workspace, script, asNode = false) {
   const file = `/tmp/.dev-${ Date.now().toString(36) }${ crypto.randomBytes(3).toString('hex') }.sh`;
   const tree = workspaceTree(workspace);
   const encoded = Buffer.from(asNode ? nodeScript(tree, script) : rootScript(tree, script), 'utf8').toString('base64');
 
-  return podExec(target.namespace, target.pod, 'workspace', asNode ? nodeCommand(encoded, file) : rootCommand(encoded, file), REVIEW_EXEC_MS);
+  return podExec(target.namespace, target.pod, 'workspace', asNode ? nodeCommand(encoded, file) : rootCommand(encoded, file), WS_EXEC_MS);
 }
 
-/** A Rancher token that works: the workspace's own, else one of the person's other workspaces'. */
-async function reviewRancherToken(target, workspace, host) {
-  const own = String(await inReviewWorkspace(target, workspace, rancherTokenScript(host))).trim();
+/**
+ * A Rancher token that works, and the Rancher it answers on: the workspace's own, else one a
+ * dashboard minted and handed over for it, else one of the person's other workspaces'. Each is tried
+ * on the pod's own Rancher, the workspace's `rancherUrl` and the Rancher the dashboard is on.
+ * `handed` says a dashboard's token was among them, so one that does not work is said, not waited on.
+ */
+async function wsRancherToken(target, workspace, host) {
+  const own = String(await inWorkspacePod(target, workspace, rancherTokenScript(host))).trim();
 
   if (own) {
-    return own;
+    return { token: own, host: '', handed: false };
   }
-  const found = [];
+  const held = wsSetup.tokens.get(workspace);
+  const handed = held && Date.now() - held.at < WS_TOKEN_KEEP_MS ? held : null;
+  const found = handed ? [{ token: handed.token, at: Infinity }] : [];
 
   for (const dir of workspaceDirs() || []) {
     try {
@@ -11986,18 +12424,26 @@ async function reviewRancherToken(target, workspace, host) {
   }
   const tokens = [...new Set(found.sort((a, b) => b.at - a.at).map((t) => t.token))].slice(0, 8);
 
-  if (!tokens.length || !host) {
-    return '';
+  if (!tokens.length) {
+    return { token: '', host: '', handed: !!handed };
   }
+  const said = String(await inWorkspacePod(target, workspace, firstWorkingTokenScript(tokens, [host, handed?.rancher || '']))).trim().split('\n').pop() || '';
+  const [token = '', answered = ''] = said.split(' ');
 
-  return String(await inReviewWorkspace(target, workspace, firstWorkingTokenScript(tokens, host))).trim().split('\n').pop() || '';
+  return { token: /^[A-Za-z0-9_-]+:[A-Za-z0-9]+$/.test(token) ? token : '', host: answered, handed: !!handed };
 }
 
-/** The five steps workspace-tools.ts runs, here. */
-async function prepareReviewWorkspace(target, workspace, number, host, say, { checkout = true, seed = true } = {}) {
-  const ctx = { issue: null, pr: number };
+/**
+ * Everything a skill needs in the workspace's pod - what workspace-tools.ts's ensureWorkspaceReady
+ * did from the page: directories and packages, the skills laid out for its issue or pull request,
+ * gh and jq, a Rancher token and the environment, and the checkout set up (a pull request's head
+ * fetched from the workspace's own repository). `checkout: false` leaves a developer's branch as it
+ * is; `seed: false` the skills it was laid out with.
+ */
+async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } = {}, say = () => {}, { checkout = true, seed = true, strict = true } = {}) {
+  const ctx = context || nameContext(workspace);
   const step = async(what, script, marker, asNode = false) => {
-    const out = String(await inReviewWorkspace(target, workspace, script, asNode));
+    const out = String(await inWorkspacePod(target, workspace, script, asNode));
 
     if (!out.includes(marker)) {
       throw new Error(`${ what } failed: ${ out.trim().slice(-200) || 'no answer from the pod' }`);
@@ -12005,352 +12451,669 @@ async function prepareReviewWorkspace(target, workspace, number, host, say, { ch
 
     return out;
   };
+  const instance = await k8s(`${ INSTANCES }/${ workspace }`).catch(() => null);
+  const host = rancherUrl || String(instance?.spec?.values?.rancherUrl || '');
 
-  say('preparing the workspace');
+  say('preparing the pod');
   await step('Preparing the pod', baseScript(), 'BASE-OK');
   const version = seedMark(await seedVersion(), ctx, workspace);
 
-  // A developer workspace keeps the skills it was laid out with for its issue: `seed` false.
-  if (seed && !seedCurrent(String(await inReviewWorkspace(target, workspace, seedCheckScript(), true)), version)) {
+  if (seed && !seedCurrent(String(await inWorkspacePod(target, workspace, seedCheckScript(), true)), version)) {
+    say('laying out the skills');
     await step('Laying out the skills', seedScript({
-      workspace, issue: '', pr: String(number), cluster: 'local', version, devApi: DEV_API_FOR_PODS,
+      workspace, issue: String(ctx.issue || ''), pr: String(ctx.pr || ''), cluster: 'local', version, devApi: DEV_API_FOR_PODS,
     }), 'SEED-OK', true);
   }
-  const missing = toolsMissing(String(await inReviewWorkspace(target, workspace, toolsCheckScript(), true)));
+  const missing = toolsMissing(String(await inWorkspacePod(target, workspace, toolsCheckScript(), true)));
 
   if (missing.length) {
+    say('installing gh and jq');
     await step('Installing gh and jq', toolsScript(missing), 'TOOLS-OK', true);
   }
-  const rancher = await reviewRancherToken(target, workspace, host);
+  const found = await wsRancherToken(target, workspace, host);
+  const rancher = found.token;
 
   if (!rancher) {
-    throw new NeedsDashboard('No Rancher token of yours works from here, and minting one takes a dashboard.');
+    const why = `does not answer on this workspace's Rancher (${ host || 'its App\'s default' }) or the dashboard's own`;
+
+    // Not asked for again for an hour: a dashboard would only mint another that does not work either.
+    if (found.handed) {
+      wsSetup.tokens.delete(workspace);
+      wsSetup.tokenFailed.set(workspace, Date.now());
+      throw new Error(`The Rancher token a dashboard handed over ${ why }.`);
+    }
+    if (Date.now() - (wsSetup.tokenFailed.get(workspace) || 0) < 60 * 60_000) {
+      throw new Error(`No Rancher token works here, and the one a dashboard handed over within the hour ${ why }.`);
+    }
+    throw new NeedsDashboard('No Rancher token of yours works from here, and minting one takes a dashboard: the next one you open gives it one.');
   }
+  wsSetup.tokenFailed.delete(workspace);
+  wsSetup.tokens.delete(workspace);
   const github = await githubToken('');
   const login = await githubViewer();
 
+  say('writing its environment');
   await step('Writing the environment', environmentScript({
-    workspace, rancher, github, login, browser: host, browserCdp: `${ await cdpBase() }`, githubCdp: GITHUB_BROWSER_CDP, devApi: DEV_API_FOR_PODS,
+    workspace,
+    rancher,
+    github,
+    login,
+    // The Rancher the token answered on, as the fallback the environment files it under.
+    browser:    found.host || host,
+    // A leased workspace drives the shared browser; an all-in-one one has its own beside it.
+    browserCdp: workspace.startsWith(LTE_PREFIX) ? `${ await cdpBase() }` : 'http://localhost:9222',
+    githubCdp:  GITHUB_BROWSER_CDP,
+    devApi:     DEV_API_FOR_PODS,
   }), 'ENV-OK');
-  // A developer workspace's checkout is its branch, with its work on it: `checkout` false.
   if (!checkout) {
     return;
   }
   const name = await secretFromStores('GIT_NAME').catch(() => '');
   const email = await secretFromStores('GIT_EMAIL').catch(() => '');
   // The pull request is fetched from the repository the Installation names: rancher/dashboard's
-  // pull/<n> is somebody else's work for any other one. With none named, or none readable, the
-  // script reads it off the clone, which the pod made from the same value.
-  const repo = String((await k8s(`${ INSTANCES }/${ workspace }`).catch(() => null))?.spec?.values?.repo || '').trim();
+  // pull/<n> is somebody else's work for any other one. With none named, the script reads it off
+  // the clone, which the pod made from the same value.
+  const repo = String(instance?.spec?.values?.repo || '').trim();
   const script = checkoutScript({
-    name, email, fork: login || 'codyrancher', github, pr: number, repo,
+    name, email, fork: login || 'codyrancher', github, pr: ctx.pr || 0, repo,
   });
-  let out = String(await inReviewWorkspace(target, workspace, script, true));
+
+  say('setting up the checkout');
+  let out = String(await inWorkspacePod(target, workspace, script, true));
+
+  // Not strict - a page opening the workspace - a clone or a pull request still landing is left for
+  // next time, and the workspace is not remembered as prepared, so next time does it.
+  if (!strict && (out.includes('CHECKOUT-PENDING') || out.includes('NO-CHECKOUT'))) {
+    return;
+  }
 
   /*
    * The pull request's head, landed. The script prints CHECKOUT-OK last whatever happened above
    * it, so a fetch that failed went by as a success: lte-pr-857 asked rancher/dashboard for
-   * rancher/security-ui-exts's #857, stayed on main, and the run said "Made" - a review started
-   * there would have read main. CHECKOUT-PENDING is also a clone still landing, so it is asked
-   * again for a minute before it is believed.
+   * rancher/security-ui-exts's #857, stayed on main, and the run said "Made". CHECKOUT-PENDING is
+   * also a clone still landing, so it is asked again for a minute before it is believed.
    */
-  for (let tries = 1; number && out.includes('CHECKOUT-PENDING') && tries < REVIEW_CHECKOUT_TRIES; tries++) {
-    say('waiting for the pull request to check out');
-    await new Promise((resolve) => setTimeout(resolve, REVIEW_CHECKOUT_RETRY_MS));
-    out = String(await inReviewWorkspace(target, workspace, script, true));
+  for (let tries = 1; (out.includes('CHECKOUT-PENDING') || out.includes('NO-CHECKOUT')) && tries < WS_CHECKOUT_TRIES; tries++) {
+    say(ctx.pr ? 'waiting for the pull request to check out' : 'waiting for the clone');
+    await new Promise((resolve) => setTimeout(resolve, WS_CHECKOUT_RETRY_MS));
+    out = String(await inWorkspacePod(target, workspace, script, true));
   }
 
   if (!out.includes('CHECKOUT-OK') && !out.includes('NO-CHECKOUT')) {
     throw new Error(`Setting up the checkout failed: ${ out.trim().slice(-200) }`);
   }
-  if (number && out.includes('CHECKOUT-PENDING')) {
+  if (out.includes('CHECKOUT-PENDING') || out.includes('NO-CHECKOUT')) {
     const why = out.split('\n').map((line) => line.trim()).filter((line) => line && !/^(CHECKOUT-|NO-CHECKOUT)/.test(line)).slice(-2).join(' ');
 
-    throw new Error(`Pull request #${ number }'s head did not check out, so the tree is not the change to review: ${ why.slice(-240) || 'git said nothing' }.`);
+    throw new Error(ctx.pr
+      ? `Pull request #${ ctx.pr }'s head did not check out, so the tree is not the change: ${ why.slice(-240) || 'git said nothing' }.`
+      : `The checkout is not there yet: ${ why.slice(-240) || 'the clone has not landed' }.`);
+  }
+  wsSetup.prepared.set(workspace, { key: `${ target.pod }:${ target.restarts }:${ version }`, at: Date.now() });
+}
+
+// -- The steps ---------------------------------------------------------------------------------
+
+const WS_STEPS = {
+  async bundle(record) {
+    const instance = await k8s(`${ INSTANCES }/${ record.name }`).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
+
+    if (!instance || instance.metadata?.deletionTimestamp) {
+      throw finalFailure(`${ record.name } has no Installation any more: it was deleted.`);
+    }
+    await wsRenderBundle(record.name, instance);
+  },
+
+  async namespace(record, say) {
+    await wsFinishNamespace(record.name, record.title, say);
+  },
+
+  async pod(record, say) {
+    await wsPodReady(record.name, say, WS_POD_WAIT_MS, { wanted: () => wsSetup.records.get(record.name) === record, ready: record.created });
+  },
+
+  async prepare(record, say) {
+    await wsPrepareOnce(await wsPodReady(record.name, say, 60_000), record.name, record, say, { fresh: record.created });
+  },
+
+  // Until there are none left: a request that comes in while one starts adds to the list.
+  async conversation(record, say) {
+    for (let c = setupToStart(record)[0]; c; c = setupToStart(record)[0]) {
+      say(`starting ${ c.title || c.id }`);
+      await wsStartPane(record.name, c.id, c.cli);
+      c.startedAt = new Date().toISOString();
+    }
+  },
+
+  /*
+   * The first message, seen taken: the queue file read and gone, with the pane running. A pane that
+   * is running and has not read it - started before the message was queued, by a page or by hand -
+   * never will, because claude reads the queue only when it starts; the message is typed into it
+   * instead, and the queue file removed so a later restart does not say it twice.
+   */
+  async delivered(record, say) {
+    const pending = setupToConfirm(record);
+
+    if (!pending.length) {
+      return;
+    }
+    const { pod } = await agentSessions('ids');
+    const until = Date.now() + DELIVERY_WAIT_MS;
+
+    for (const c of pending) {
+      const name = c.title || c.id;
+      let restarts = 0;
+
+      say(`waiting for ${ name } to take its first message`);
+      for (;;) {
+        const state = await firstMessageState(pod, c.id);
+
+        if (state === 'taken') {
+          c.takenAt = new Date().toISOString();
+          break;
+        }
+        if (state === 'nopane') {
+          // Its pane went before it read the queue: started again, it reads it as it starts.
+          if (++restarts > 3) {
+            throw new Error(`${ name }'s pane will not stay up, so its first message is still waiting.`);
+          }
+          await wsStartPane(record.name, c.id, c.cli);
+        } else if (Date.now() >= until) {
+          say(`${ name } started without reading its first message; typing it in`);
+          const said = await typeIntoPane(pod, c.id, c.prompt || '');
+
+          if (said !== 'SENT') {
+            throw new Error(`${ name } never took its first message, and typing it in failed: ${ PANE_SEND_FAILURE[said] || said || 'the pane did not answer' }.`);
+          }
+          await inAgent(pod, ['/bin/sh', '-c', `rm -f "${ AGENT_DIR }/.queue/$1"`, 'unqueue', c.id]).catch(() => '');
+          c.delivery = 'typed';
+          c.takenAt = new Date().toISOString();
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+      }
+      c.prompt = '';
+    }
+  },
+};
+
+/** Carry one setup from the step it is on, until it is done, waiting, or due again later. */
+async function wsSetupRun(name) {
+  const record = wsSetup.records.get(name);
+
+  while (record && setupDue(record) && wsSetup.records.get(name) === record) {
+    const step = record.step;
+    const say = (note) => {
+      if (wsSetup.records.get(name) === record && setupNoted(record, note)) {
+        wsSetupSave(record);
+      }
+    };
+
+    try {
+      await WS_STEPS[step](record, say);
+      if (wsSetup.records.get(name) !== record) {
+        return;
+      }
+      // A request that came in while the step ran may have taken the setup back to starting its
+      // conversations; the step it ran is then not the one it is on, and is not what moves it.
+      if (record.step === step) {
+        setupAdvance(record, step);
+      }
+      if (record.state === 'done') {
+        console.log(`[dev-api] workspace ${ name }: ${ record.note }`);
+      }
+    } catch (e) {
+      if (wsSetup.records.get(name) !== record) {
+        return;
+      }
+      setupFailed(record, e, Date.now(), { needs: e instanceof NeedsDashboard ? 'rancher-token' : '', final: !!e.final });
+      console.log(`[dev-api] workspace ${ name }: ${ step } failed (${ record.state }${ record.retryAt ? `, again at ${ new Date(record.retryAt).toISOString() }` : '' }): ${ record.error }`);
+    }
+    wsSetupSave(record);
+    workspaceMoved(name);
   }
 }
 
-/** A sessions.sh verb in the agent pod. */
-async function agentSessions(...args) {
+/** Start carrying a setup now, here, if this process is the one that carries them. */
+function wsSetupKick(name) {
+  if (!auto.holder) {
+    return;
+  }
+  if (wsSetup.running.has(name)) {
+    wsSetup.again.add(name);
+
+    return;
+  }
+  const run = wsSetupRun(name)
+    .catch((e) => console.error(`[dev-api] workspace ${ name }: setup run failed:`, e.message || e))
+    .finally(() => {
+      wsSetup.running.delete(name);
+      if (wsSetup.again.delete(name)) {
+        wsSetupKick(name);
+      }
+    });
+
+  wsSetup.running.set(name, run);
+}
+
+/** Every setup that is due, carried; finished ones forgotten once they have been kept long enough. */
+const wsSetupTick = singleFlight(async() => {
+  if (!auto.holder) {
+    return;
+  }
+  wsSetupLoad();
+  const now = Date.now();
+
+  for (const record of [...wsSetup.records.values()]) {
+    if (setupExpired(record, now)) {
+      wsSetupForget(record.name);
+      continue;
+    }
+    if (setupDue(record, now) && !wsSetup.running.has(record.name) && wsSetup.running.size < WS_SETUP_CONCURRENCY) {
+      wsSetupKick(record.name);
+    }
+  }
+});
+
+/**
+ * A setup, settled: done, failed, or waiting on something only a person can give. For the routes an
+ * automation's script calls, which say in one line how it went. Null after `timeoutMs`.
+ */
+async function wsSetupSettled(name, timeoutMs = WS_POD_WAIT_MS + 10 * 60_000) {
+  const until = Date.now() + timeoutMs;
+
+  for (;;) {
+    const record = wsSetup.records.get(name);
+
+    if (!record) {
+      return null;
+    }
+    if (record.state === 'done' || record.state === 'failed' || record.state === 'waiting') {
+      return record;
+    }
+    if (Date.now() >= until) {
+      return null;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+}
+
+// -- The routes' work -------------------------------------------------------------------------
+
+/**
+ * `POST /workspaces`: the workspace, made if it is not there, and the conversation with its first
+ * message, registered - then the setup that carries the rest. See setupRequest for the body.
+ */
+async function workspaceRequest(body, req) {
+  const asked = setupRequest(body);
+  const instances = (await installations('workspaces'))?.items || [];
+  const names = new Set([
+    ...instances.map((i) => i.metadata?.labels?.[LABEL_WORKSPACE]).filter(Boolean),
+    ...(workspaceDirs() || []),
+  ]);
+  const app = asked.app || LTE_APP;
+  const name = resolveName(asked.name, app, names, LTE_APP, LTE_PREFIX);
+
+  return wsLocked(name, async() => {
+    // What another replica wrote, during a roll, before this one decides anything from it.
+    wsSetupLoad();
+    let instance = await k8s(`${ INSTANCES }/${ name }`).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
+    let created = false;
+
+    if (instance?.metadata?.deletionTimestamp) {
+      throw failure(409, `${ name } is being deleted. Ask again once it has gone.`);
+    }
+    if (!instance) {
+      if (!asked.create) {
+        throw failure(404, `There is no workspace called ${ name }.`);
+      }
+      instance = await wsMakeInstallation(name, { ...asked, app }, await ownerOfCaller(req).catch(() => ''), instances);
+      created = true;
+    } else if (asked.role && instance.metadata?.labels?.[LABEL_ROLE] !== asked.role) {
+      await workspaceRole(name, asked.role).catch(() => {});
+    }
+
+    // The setup first: a workspace just made is carried through whatever happens to the message,
+    // so a conversation that cannot be registered (the agent pod restarting) does not leave an
+    // Installation with nothing rendering it.
+    const before = wsSetup.records.get(name);
+    // A setup still going takes the new conversation on; otherwise a fresh one, carrying anything
+    // an earlier one never got said.
+    const live = before && (before.state === 'working' || before.state === 'waiting');
+    const record = live ? before : newSetup(asked, { name, created });
+
+    if (!live && before) {
+      for (const c of setupToConfirm(before)) {
+        record.conversations.push(c);
+      }
+    }
+    if (live && asked.title && !record.title) {
+      record.title = asked.title;
+    }
+    wsSetupSave(record);
+    wsSetupKick(name);
+    workspaceMoved(name);
+
+    const conversation = asked.message ? await wsConversation(name, asked.message) : null;
+
+    if (conversation) {
+      addConversation(record, conversation, asked.message);
+      wsSetupSave(record);
+      wsSetupKick(name);
+    }
+    console.log(`[dev-api] workspace ${ name }: ${ created ? 'made' : 'asked for' }${ conversation ? `, ${ conversation.title || conversation.id } ${ conversation.delivery }` : '' }`);
+
+    return {
+      name,
+      namespace:    `dev-${ name }`,
+      created,
+      app:          instance?.spec?.app || app,
+      repo:         String(instance?.spec?.values?.repo || asked.repo || DEFAULT_REPO),
+      conversation: conversation ? {
+        id: conversation.id, title: conversation.title || '', reused: !!conversation.reused, delivery: conversation.delivery,
+      } : null,
+      setup: setupSummary(record),
+    };
+  });
+}
+
+/**
+ * Prepare a workspace's pod, one preparation per tree at a time - a setup, a page opening it and a +
+ * pressed in the same second would otherwise fetch, check out and install over each other - and
+ * not at all when it was fully prepared within the hour for the same pod, container restarts and
+ * skills (the page's ready stamp, held here). `fresh` and `force` always prepare.
+ */
+function wsPrepareOnce(target, name, opts, say, { fresh = false, force = false, strict = true } = {}) {
+  return wsLocked(`${ name }\u0000prepare`, async() => {
+    const key = `${ target.pod }:${ target.restarts }:${ seedMark(await seedVersion(), opts.context || nameContext(name), name) }`;
+    const held = wsSetup.prepared.get(name);
+
+    if (!fresh && !force && held?.key === key && Date.now() - held.at < 60 * 60_000) {
+      return { skipped: true };
+    }
+    await wsPrepare(target, name, opts, say, { strict });
+
+    return { skipped: false };
+  });
+}
+
+/**
+ * Prepare a workspace now, for a page opening it, or for a + about to start a pane in it. Its pod
+ * need only be up; a checkout still landing is left for the next time rather than failed, as the
+ * page always did.
+ */
+async function workspacePrepare(name, force = false) {
+  // Not woken: a page opening a stopped workspace starts it itself, or does not.
+  const target = await wsPodReady(name, () => {}, 0, { wake: false }).catch(() => null);
+
+  if (!target) {
+    throw failure(409, `${ name } has no pod that is up yet.`);
+  }
+  const { skipped } = await wsPrepareOnce(target, name, {}, () => {}, { force, strict: false });
+
+  return { name, prepared: true, skipped };
+}
+
+/** Which nav group a workspace is in, on its Installation. */
+async function workspaceRole(name, role) {
+  if (!/^[a-z][a-z0-9-]{0,30}$/.test(role)) {
+    throw failure(400, `"${ String(role).slice(0, 40) }" is not a role.`);
+  }
+  await k8s(`${ INSTANCES }/${ name }`, { method: 'PATCH', body: JSON.stringify({ metadata: { labels: { [LABEL_ROLE]: role } } }) })
+    .catch((e) => Promise.reject(e.status === 404 ? failure(404, `There is no workspace called ${ name }.`) : e));
+
+  return { name, role };
+}
+
+/** Start or stop a workspace: its pod. Starting writes the product's objects again, as setup does. */
+async function workspaceRunning(name, running) {
+  const namespace = `dev-${ name }`;
+  const url = `/apis/apps/v1/namespaces/${ namespace }/deployments/${ namespace }`;
+
+  if (!(await k8s(url).catch(() => null))) {
+    throw failure(404, `${ name } has no Deployment to ${ running ? 'start' : 'stop' }.`);
+  }
+  if (running) {
+    await wsFinishNamespace(name, '', () => {}).catch((e) => console.error(`[dev-api] workspace ${ name }: its objects could not be written on start:`, e.message || e));
+  }
+  await k8s(url, { method: 'PATCH', body: JSON.stringify({ spec: { replicas: running ? 1 : 0 } }) });
+  workspaceMoved(name);
+  kickStatusTick();
+
+  return { name, running };
+}
+
+/**
+ * Remove a workspace, all of it: its conversations (in the agent pod, which nothing else takes),
+ * its tools, its Installation (whose Bundle takes the namespace), its shares, the credentials
+ * binding in dev-system, a namespace left with no Installation to take it, and - `tree` - its tree
+ * on the node, its artifacts kept first under .artifacts. Each part on its own: one that is already
+ * gone, or will not go, does not keep the rest. 404 only when there is nothing of it at all.
+ */
+async function workspaceDelete(name, { tree = false } = {}) {
+  const namespace = `dev-${ name }`;
+  const instance = await k8s(`${ INSTANCES }/${ name }`).catch(() => null);
+  const hasTree = (workspaceDirs() || []).includes(name);
+  // Only a namespace that says it is this workspace's: `dev-system` and `dev-agents` are named the
+  // same way and are not anybody's workspace, so a DELETE of "system" must find nothing to remove.
+  const held = await k8s(`/api/v1/namespaces/${ namespace }`).catch(() => null);
+  const hasNamespace = held?.metadata?.labels?.[LABEL_WORKSPACE] === name;
+
+  if (instance && instance.metadata?.labels?.[LABEL_WORKSPACE] !== name) {
+    throw failure(400, `${ name } is an Installation, not a workspace; it is not removed here.`);
+  }
+
+  if (!instance && !hasTree && !hasNamespace) {
+    throw failure(404, `No workspace called ${ name }.`);
+  }
+  // A setup carrying it stops at its next step: the record it holds is no longer the one here.
+  wsSetupForget(name);
+  wsSetup.tokens.delete(name);
+  wsSetup.prepared.delete(name);
+  const gone = [];
+
+  await heldConversations().then(async(ids) => {
+    for (const id of (ids || []).filter((held) => conversationProject(held) === name)) {
+      if (await endHeldConversation(id).catch(() => false)) {
+        gone.push(id);
+      }
+    }
+  }).catch(() => null);
+  await Promise.all(TOOL_KINDS.map((kind) => stopTool(name, kind).catch(() => null)));
+  if (instance) {
+    if (!(instance.metadata?.finalizers || []).includes(CLEANUP_FINALIZER)) {
+      await k8s(`${ INSTANCES }/${ name }`, { method: 'PATCH', body: JSON.stringify({ metadata: { finalizers: [...(instance.metadata?.finalizers || []), CLEANUP_FINALIZER] } }) }).catch(() => null);
+    }
+    await k8s(`${ INSTANCES }/${ name }`, { method: 'DELETE' }).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
+  }
+  for (const share of [`preview-${ name }`.slice(0, 40), `storybook-${ name }`.slice(0, 40)]) {
+    const held = await k8s(`${ INSTANCES }/${ share }`).catch(() => null);
+
+    if (held && held.spec?.app === PREVIEW_APP) {
+      await k8s(`${ INSTANCES }/${ share }`, { method: 'DELETE' }).catch(() => null);
+    }
+  }
+  await k8s(`/apis/rbac.authorization.k8s.io/v1/namespaces/${ NAMESPACE }/rolebindings/creds-${ WS_SA }-${ namespace }`, { method: 'DELETE' }).catch(() => null);
+  if (!instance && hasNamespace) {
+    await k8s(`/api/v1/namespaces/${ namespace }`, { method: 'DELETE' }).catch(() => null);
+  }
+  let removed = false;
+
+  if (tree && hasTree) {
+    removed = await removeTree(name);
+  }
+  workspaceMoved(name);
+  kickStatusTick();
+  hubPublish((p) => p === '/workspaces' || p === '/registrar');
+
+  return {
+    name,
+    deleted:       true,
+    conversations: gone.length,
+    tree:          removed ? 'removed' : hasTree ? 'kept' : 'none',
+    note:          removed ? 'Everything removed; its artifacts are kept under .artifacts.' : hasTree ? 'Tools released. The tree and its artifacts stay on the disk until the workspace is deleted from the page.' : 'Removed.',
+  };
+}
+
+/**
+ * A workspace's tree, off the node: its artifacts hardlinked under .artifacts first (they are the
+ * evidence comments point at), then the rest. Run in the agent pod, which has the trees mounted and
+ * owns them; the name is checked, since this ends in `rm -rf`.
+ */
+async function removeTree(name) {
+  if (!WORKSPACE_NAME.test(name)) {
+    return false;
+  }
   const pod = await agentPod();
 
   if (!pod) {
-    throw new Error('The agent pod is not running, so there is nowhere to hold the conversation.');
+    return false;
+  }
+  const at = new Date().toISOString();
+  const { issue, pr } = numbersIn(name);
+  const out = await inAgent(pod, ['/bin/sh', '-c', [
+    'src="/workspaces/$1/artifacts"; dst="/workspaces/.artifacts/$1"',
+    'if [ -d "$src" ] && [ -n "$(ls -A "$src" 2>/dev/null)" ]; then',
+    '  mkdir -p "$dst" 2>/dev/null; cp -al "$src/." "$dst/" 2>/dev/null || cp -a "$src/." "$dst/" 2>/dev/null || true',
+    `  if [ -f "$dst/.set.json" ]; then sed -i 's/}[[:space:]]*$/,"capturedAt":"${ at }"}/' "$dst/.set.json" 2>/dev/null; else printf '%s' "{\\"workspace\\":\\"$1\\",\\"issue\\":${ issue },\\"pr\\":${ pr },\\"capturedAt\\":\\"${ at }\\"}" > "$dst/.set.json" 2>/dev/null; fi`,
+    'fi',
+    'rm -rf "/workspaces/$1" 2>/dev/null; [ -e "/workspaces/$1" ] && echo TREE-LEFT || echo TREE-GONE',
+  ].join('\n'), 'tree', name], 180_000).catch(() => '');
+
+  return out.includes('TREE-GONE');
+}
+
+// -- What the automations ask for ------------------------------------------------------------
+
+/** The workspace a pull request's review is in: `pr-<n>` if that exists, else the leased `lte-pr-<n>`. */
+function reviewWorkspaceFor(number) {
+  return `pr-${ number }`;
+}
+
+/** What a script prints for a setup that has settled, or is still going after the wait. */
+function settledNote(name, record, what) {
+  if (!record) {
+    return `${ what } in ${ name }; it is still being set up, and the workspace's page shows where it is.`;
+  }
+  if (record.state === 'done') {
+    return `${ what } in ${ name }.`;
+  }
+  if (record.state === 'waiting') {
+    return `${ what } in ${ name }, waiting to start: ${ record.error } It starts by itself once that is given.`;
   }
 
-  return { pod, out: String(await podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, ['/bin/sh', '/seed/sessions.sh', ...args], 30_000)) };
+  return `${ what } in ${ name }, but its setup stopped at ${ record.step }: ${ record.error } Retry it from the workspace's page.`;
 }
 
 /**
- * The review's conversation, registered: the workspace's `Review #<n>` if it has one that is not
- * running, else a new one, with the prompt queued. Not started - startReviewPane does that once the
- * workspace is prepared; until then the conversation is in the workspace, saying what it will do,
- * and an open dashboard's sweep (startPendingConversations) starts one that is left queued.
+ * One review - My Work's Review button, for a script: the workspace made if it is not there, and a
+ * `Review #<n>` conversation in it with the review prompt. An open review is left exactly as it is.
+ * `start` false is a pull request whose author is off the team: the workspace made and prepared, a
+ * quiet conversation in it, and nothing said to an agent.
  */
-async function registerReviewConversation(workspace, number, repo, say) {
-  const title = `Review #${ number }`;
-  const listed = (await agentSessions('list', workspace)).out.split('\n').map((line) => line.split('\t')).filter(([id]) => CONVERSATION_ID.test(id || ''));
-  const existing = listed.find(([, t]) => t === title)?.[0] || '';
-  const { pod } = await agentSessions('ids');
+async function reviewHere(number, repo, title = '', start = true) {
+  const pr = { repo, number, title: title || `Review #${ number }` };
+  const waiting = start && liveReviewOf(pr);
 
-  /*
-   * A review conversation that is open - its pane alive, whatever it is doing - is somebody's, and
-   * is left exactly as it is: nothing queued into it, nothing typed. 0.3.689 only stepped round one
-   * that was busy, and queued the prompt into a review a person was in the middle of answering. The
-   * pane is the test because a tmux session is what a person is attached to; the watcher's state
-   * can be missing, and an idle pane is still somebody's conversation.
-   */
-  if (existing) {
-    const alive = String(await podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, [
-      '/bin/sh', '-c', 'su node -c "tmux has-session -t mc-$1" >/dev/null 2>&1 && echo ALIVE || echo GONE', 'alive', existing,
-    ], 20_000));
-
-    if (!alive.includes('GONE')) {
-      return { id: existing, already: true };
-    }
+  if (waiting) {
+    return { pr: number, repo, waiting: true, run: waiting.id, note: `A review of ${ repo }#${ number } is already waiting to start: ${ waiting.note || waiting.state }.` };
   }
-  say('registering the conversation');
-  let id = existing;
+  const answer = await workspaceRequest({
+    name:    reviewWorkspaceFor(number),
+    repo,
+    title:   pr.title,
+    context: { pr: number },
+    message: start
+      ? { title: `Review #${ number }`, prompt: reviewPrompt(number, repo), from: `pr-${ number }-review`, open: 'leave' }
+      : { title: QUIET_CONVERSATION_TITLE, prompt: '', find: 'any' },
+  }, null);
+  const workspace = answer.name;
+  const conversation = answer.conversation;
 
-  if (!id) {
-    id = (await agentSessions('new', workspace, `pr-${ number }-review`)).out.trim().split('\n').pop() || '';
-    if (!CONVERSATION_ID.test(id)) {
-      throw new Error(`The agent pod answered "${ id.slice(0, 80) }" when asked for a conversation.`);
-    }
-    await agentSessions('rename', id, title);
+  if (start && conversation.delivery === 'left') {
+    return {
+      pr: number, repo, workspace, conversation: conversation.id, already: true, created: false, note: `Review #${ number } is already open in ${ workspace }; it was left as it is.`,
+    };
   }
-  const prompt = Buffer.from(reviewPrompt(number, repo), 'utf8').toString('base64');
-  const queued = String(await podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, ['/bin/sh', '-c',
-    'mkdir -p /workspace/.queue && echo "$2" | base64 -d > "/workspace/.queue/$1" && chown 1000:1000 /workspace/.queue "/workspace/.queue/$1" 2>/dev/null; echo QUEUED', 'queue', id, prompt], 30_000));
+  if (start) {
+    const previous = (await readReview(number, 'run.json').catch(() => null)) || {};
 
-  if (!queued.includes('QUEUED')) {
-    throw new Error('The review\'s prompt could not be queued in the agent pod.');
+    await writeReview(number, 'run.json', {
+      pr: number, project: workspace, state: 'starting', note: 'started by an automation; preparing the workspace', startedAt: previous.startedAt || new Date().toISOString(), updatedAt: new Date().toISOString(),
+    }).catch(() => {});
+    rememberReviewWorkspace(number, { project: workspace });
   }
+  const record = await wsSetupSettled(workspace, WS_AUTOMATION_WAIT_MS);
+  const what = start ? `Started Review #${ number }${ answer.created ? ', made for it,' : '' }` : `${ answer.created ? 'Made' : 'Prepared' } the workspace for ${ repo }#${ number } with a conversation to start one in; no review was started`;
 
-  return { id, already: false };
+  return {
+    pr:           number,
+    repo,
+    workspace,
+    conversation: conversation.id,
+    already:      false,
+    created:      answer.created,
+    started:      start,
+    waiting:      record?.state === 'waiting' || undefined,
+    setup:        setupSummary(record),
+    note:         settledNote(workspace, record, what),
+  };
 }
 
-/** What a conversation nothing has been said in is called: openConversation's name for the same thing. */
-const QUIET_CONVERSATION_TITLE = 'Conversation';
+const reviewFlights = new Map();
 
-/**
- * A conversation in a workspace an automation made but started no agent in (`start=0`: the pull
- * request's author is not on the team), with nothing queued and its pane not started.
- *
- * That path used to make and prepare the workspace and register nothing, so the page came up
- * with an empty strip under its + and a stage saying "Agent review" - lte-pr-857, which read as
- * stalled. Now the workspace has a conversation the moment it exists, shown as a tab the person
- * opens to start the agent (WorkspaceRail's resumeConversation), and nothing is said to it.
- *
- * Not titled `Review #<n>`: an open conversation of that name is one registerReviewConversation
- * leaves alone, so a later start=1 for the same pull request would send no review at all. Not
- * started either: claude writes no transcript until its first prompt, and rest-idle keeps a
- * conversation whose transcript it cannot read ("KEEP p-lte-pr-857-1: its transcript could not
- * be read"), so every pull request off the team would hold an idle claude in the agent pod for
- * good. A workspace that has any conversation already is left as it is.
- */
-async function registerQuietConversation(workspace, say) {
-  const listed = (await agentSessions('list', workspace)).out.split('\n').map((line) => line.split('\t')).filter(([id]) => CONVERSATION_ID.test(id || ''));
+/** A review run waiting in an automation's list, started: the workspace and its Review #<n> conversation. */
+async function startReviewHere(pr) {
+  const answer = await workspaceRequest({
+    name:    reviewWorkspaceFor(pr.number),
+    repo:    pr.repo,
+    title:   pr.title || `Review #${ pr.number }`,
+    context: { pr: pr.number },
+    message: { title: `Review #${ pr.number }`, prompt: reviewPrompt(pr.number, pr.repo), from: `pr-${ pr.number }-review`, open: 'leave' },
+  }, null);
 
-  if (listed.length) {
-    return { id: listed[listed.length - 1][0], already: true };
-  }
-  say('registering a conversation');
-  const id = (await agentSessions('new', workspace)).out.trim().split('\n').pop() || '';
-
-  if (!CONVERSATION_ID.test(id)) {
-    throw new Error(`The agent pod answered "${ id.slice(0, 80) }" when asked for a conversation.`);
-  }
-  await agentSessions('rename', id, QUIET_CONVERSATION_TITLE);
-
-  return { id, already: false };
+  return {
+    workspace: answer.name, conversation: answer.conversation.id, already: answer.conversation.delivery === 'left', created: answer.created,
+  };
 }
 
-/** A review workspace finished, up and prepared - its checkout, skills and tokens - with no agent started in it. */
-async function readyReviewWorkspace(where, number, title, host, say) {
-  if (!where.exists) {
-    await finishReviewWorkspace(where.name, title, say);
-  }
-  const target = await reviewWorkspacePod(where.name, REVIEW_POD_WAIT_MS, say);
+function reviewOnce(number, repo, title, start = true) {
+  const key = `${ repo }#${ number }`;
 
-  if (!target) {
-    throw new Error(`The workspace ${ where.name }'s pod did not start within ${ REVIEW_POD_WAIT_MS / 60_000 } minutes.`);
-  }
-  await prepareReviewWorkspace(target, where.name, number, host, say);
-}
-
-/** A registered conversation's pane, started detached in the workspace's checkout: claude reads the queued prompt. */
-async function startReviewPane(workspace, id) {
-  const { pod } = await agentSessions('ids');
-
-  await podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, ['/bin/sh', '/seed/shell.sh', id, `/workspaces/${ workspace }/dashboard`, '/workspace/.home', 'start', `/workspaces/${ workspace }/bin/dev-shell`], 60_000);
-}
-
-/**
- * Start one review: the workspace, the conversation, the preparation, the pane. `say` reports
- * progress onto the run. Throws NeedsDashboard for what only a dashboard can do.
- *
- * The conversation is registered, its prompt queued, as soon as the workspace exists - before the
- * minutes of waiting for its pod and preparing it, and before anything there can fail. It used to
- * come last, so a workspace an automation made sat empty all that while, inviting a New
- * conversation, and stayed empty for good when a step failed. Now the review is in it from the
- * start, the way the Review button's openWith does it, and an error thrown after that carries
- * `registered`: the review is waiting in the workspace, and an open dashboard's sweep
- * (startPendingConversations) prepares the workspace and starts it - nothing is handed over, which
- * would send the prompt a second time.
- */
-async function startReviewHere(pr, say, { start = true } = {}) {
-  const where = await reviewWorkspaceName(pr.number);
-  let host = '';
-
-  if (!where.exists) {
-    host = (await makeReviewWorkspace(where.name, pr.repo, pr.title, where.instances, say)).rancherUrl;
-  } else {
-    host = String((await k8s(`${ INSTANCES }/${ where.name }`).catch(() => null))?.spec?.values?.rancherUrl || '');
-  }
-  if (!start) {
-    // The workspace, made and prepared, with a conversation in it and nothing said to an agent:
-    // the person starts the review. Registered first, as a review is, so the page has it while
-    // the pod is still coming up and keeps it if preparing fails.
-    const conversation = await registerQuietConversation(where.name, say);
-
-    try {
-      await readyReviewWorkspace(where, pr.number, pr.title, host, say);
-    } catch (e) {
-      // Said with the failure, so the run's row names where the work can carry on from.
-      e.quiet = { workspace: where.name, conversation: conversation.id };
-      throw e;
-    }
-
-    return { workspace: where.name, conversation: conversation.id, already: false, created: !where.exists, started: false };
-  }
-  const conversation = await registerReviewConversation(where.name, pr.number, pr.repo, say);
-
-  if (conversation.already) {
-    // The review's own record is that conversation's, and stays as it says.
-    return { workspace: where.name, conversation: conversation.id, already: true, created: false };
-  }
-  const previous = (await readReview(pr.number, 'run.json').catch(() => null)) || {};
-
-  await writeReview(pr.number, 'run.json', {
-    pr: pr.number, project: where.name, state: 'starting', note: 'started by an automation; preparing the workspace', startedAt: previous.startedAt || new Date().toISOString(), updatedAt: new Date().toISOString(),
-  }).catch(() => {});
-  rememberReviewWorkspace(pr.number, { project: where.name });
-
-  try {
-    if (!where.exists) {
-      await finishReviewWorkspace(where.name, pr.title, say);
-    }
-    const target = await reviewWorkspacePod(where.name, REVIEW_POD_WAIT_MS, say);
-
-    if (!target) {
-      throw new Error(`The workspace ${ where.name }'s pod did not start within ${ REVIEW_POD_WAIT_MS / 60_000 } minutes.`);
-    }
-    await prepareReviewWorkspace(target, where.name, pr.number, host, say);
-    say('starting the conversation');
-    await startReviewPane(where.name, conversation.id);
-  } catch (e) {
-    e.registered = { workspace: where.name, conversation: conversation.id };
-    throw e;
+  if (!reviewFlights.has(key)) {
+    reviewFlights.set(key, reviewHere(number, repo, title, start).finally(() => reviewFlights.delete(key)));
   }
 
-  return { workspace: where.name, conversation: conversation.id, already: false, created: !where.exists };
+  return reviewFlights.get(key);
 }
 
 /*
- * "Review the new commits", from here: what the workspace's button does (WorkspaceRail's
- * `reviewAgain`), for an automation script to call when a pull request somebody reviewed has new
- * commits and asks for their review again.
+ * "Review the new commits", for an automation script: what the workspace's button does, when a pull
+ * request somebody reviewed has new commits and asks for their review again.
  *
- * The button sends the my-pr-review-new-commits prompt into the review's conversation. Here that
- * is done only to a conversation that is not open: one whose pane is gone is started again with
- * the prompt queued, so it reviews with everything it already knows. An open one is somebody's,
- * and is left exactly as it is (see registerReviewConversation), so the second pass gets a
- * conversation of its own beside it. A workspace that has gone since the first review is made
- * again, as a first review makes one.
- *
- * Once per head commit: the same commits asked for twice - a push and a re-request arriving in one
- * poll, an automation run again - start one pass, and the second call says where it went.
+ * The prompt goes to the review's conversation if its pane has stopped - started again, it reviews
+ * with everything it already knows - else to the latest second pass that has stopped; an open one
+ * is somebody's, so the pass gets a conversation of its own beside it. Once per head commit: the
+ * same commits asked for twice start one pass, and the second call says where it went.
  */
 const reviewAgainFlights = new Map();
 
-async function reviewAgainConversation(workspace, number, repo, say) {
+async function reviewAgainHere(number, repo, asked = '', start = true) {
+  const workspace = reviewWorkspaceFor(number);
   const title = `Review #${ number }`;
   const again = `${ title }: new commits`;
-  const listed = (await agentSessions('list', workspace)).out.split('\n').map((line) => line.split('\t')).filter(([id]) => CONVERSATION_ID.test(id || ''));
-  // The review itself first, then the latest second pass: whichever is not open is resumed.
-  const candidates = [
-    ...listed.filter(([, t]) => t === title),
-    ...listed.filter(([, t]) => t === again).reverse(),
-  ].map(([id]) => id);
-  const { pod } = await agentSessions('ids');
-  const ns = pod.metadata.namespace;
-  const podName = pod.metadata.name;
-  let id = '';
-
-  for (const candidate of candidates) {
-    const alive = String(await podExec(ns, podName, AGENT_CONTAINER, [
-      '/bin/sh', '-c', 'su node -c "tmux has-session -t mc-$1" >/dev/null 2>&1 && echo ALIVE || echo GONE', 'alive', candidate,
-    ], 20_000));
-
-    if (alive.includes('GONE')) {
-      id = candidate;
-      break;
-    }
-  }
-  const resumed = !!id;
-
-  if (!id) {
-    say('starting a conversation beside the open review');
-    id = (await agentSessions('new', workspace, `pr-${ number }-again`)).out.trim().split('\n').pop() || '';
-    if (!CONVERSATION_ID.test(id)) {
-      throw new Error(`The agent pod answered "${ id.slice(0, 80) }" when asked for a conversation.`);
-    }
-    await agentSessions('rename', id, again);
-  } else {
-    say('resuming the review conversation');
-  }
-  const prompt = Buffer.from(reviewAgainPrompt(number, repo), 'utf8').toString('base64');
-  const queued = String(await podExec(ns, podName, AGENT_CONTAINER, ['/bin/sh', '-c',
-    'mkdir -p /workspace/.queue && echo "$2" | base64 -d > "/workspace/.queue/$1" && chown 1000:1000 /workspace/.queue "/workspace/.queue/$1" 2>/dev/null; echo QUEUED', 'queue', id, prompt], 30_000));
-
-  if (!queued.includes('QUEUED')) {
-    throw new Error('The prompt could not be queued in the agent pod.');
-  }
-
-  // Registered, not started: startReviewPane does that once the workspace is prepared.
-  return { id, resumed };
-}
-
-async function reviewAgainHere(number, repo, asked = '', start = true) {
-  const notes = [];
-  const say = (what) => notes.push(what);
-  let head = asked;
 
   if (!start) {
-    // The workspace there and prepared at the new head, and no second pass started in it.
-    const where = await reviewWorkspaceName(number);
-    const host = where.exists
-      ? String((await k8s(`${ INSTANCES }/${ where.name }`).catch(() => null))?.spec?.values?.rancherUrl || '')
-      : (await makeReviewWorkspace(where.name, repo, `Review #${ number }`, where.instances, say)).rancherUrl;
-
-    // A conversation in it whatever happens next, as startReviewHere's start=0 does.
-    const conversation = await registerQuietConversation(where.name, say);
-
-    try {
-      await readyReviewWorkspace(where, number, `Review #${ number }`, host, say);
-    } catch (e) {
-      if (!(e instanceof NeedsDashboard)) {
-        throw failure(e.status || 500, `${ String(e.message || e).slice(0, 240) } ${ where.name } has its conversation to work in; no review was started.`);
-      }
-
-      return { pr: number, repo, waiting: true, workspace: where.name, conversation: conversation.id, steps: notes, note: `${ String(e.message || e).slice(0, 240) } No review was started.` };
-    }
+    const answer = await workspaceRequest({
+      name: workspace, repo, title, context: { pr: number }, message: { title: QUIET_CONVERSATION_TITLE, prompt: '', find: 'any' },
+    }, null);
+    const record = await wsSetupSettled(answer.name, WS_AUTOMATION_WAIT_MS);
 
     return {
-      pr: number, repo, workspace: where.name, conversation: conversation.id, created: !where.exists, started: false, steps: notes, note: `${ where.exists ? 'Prepared' : 'Made' } ${ where.name } for the new commits on ${ repo }#${ number }; no review was started in it${ conversation.already ? '' : ', and it has a conversation to start one in' }.`,
+      pr: number, repo, workspace: answer.name, conversation: answer.conversation.id, created: answer.created, started: false, waiting: record?.state === 'waiting' || undefined, note: settledNote(answer.name, record, `Prepared the workspace for the new commits on ${ repo }#${ number }; no review was started`),
     };
   }
+  let head = asked;
 
   if (!head) {
     head = String((await ghRest('GET', `/repos/${ repo }/pulls/${ number }`))?.head?.sha || '');
@@ -12362,151 +13125,126 @@ async function reviewAgainHere(number, repo, asked = '', start = true) {
       ...before, already: true, note: `The commits up to ${ head.slice(0, 7) } were already sent for review, to ${ before.title || before.conversation } in ${ before.workspace }.`
     };
   }
-  const where = await reviewWorkspaceName(number);
-  let host = '';
+  // Which conversation: the review, then the latest second pass, whichever has stopped.
+  const instances = (await installations('reviews'))?.items || [];
+  const name = resolveName(workspace, LTE_APP, new Set([...instances.map((i) => i.metadata?.labels?.[LABEL_WORKSPACE]).filter(Boolean), ...(workspaceDirs() || [])]), LTE_APP, LTE_PREFIX);
+  let target = '';
 
-  if (!where.exists) {
-    say(`making ${ where.name }`);
-    host = (await makeReviewWorkspace(where.name, repo, `Review #${ number }`, where.instances, say)).rancherUrl;
-  } else {
-    host = String((await k8s(`${ INSTANCES }/${ where.name }`).catch(() => null))?.spec?.values?.rancherUrl || '');
+  if (instances.some((i) => i.metadata?.name === name)) {
+    const listed = await conversationsIn(name).catch(() => []);
+    const { pod } = await agentSessions('ids');
+    const candidates = [...listed.filter((c) => c.title === title), ...listed.filter((c) => c.title === again).reverse()];
+
+    for (const c of candidates) {
+      if (!(await paneAlive(pod, c.id))) {
+        target = c.id;
+        break;
+      }
+    }
   }
-  // In the workspace, prompt queued, before the waiting - as startReviewHere does, and for the same reason.
-  const conversation = await reviewAgainConversation(where.name, number, repo, say);
+  const answer = await workspaceRequest({
+    name:    workspace,
+    repo,
+    title,
+    context: { pr: number },
+    message: target
+      ? { conversation: target, prompt: reviewAgainPrompt(number, repo) }
+      : { title: again, prompt: reviewAgainPrompt(number, repo), from: `pr-${ number }-again`, find: 'none' },
+  }, null);
   const record = {
     pr:           number,
     repo,
     head,
-    workspace:    where.name,
-    conversation: conversation.id,
-    title:        conversation.resumed ? `Review #${ number }` : `Review #${ number }: new commits`,
-    resumed:      conversation.resumed,
-    created:      !where.exists,
+    workspace:    answer.name,
+    conversation: answer.conversation.id,
+    title:        answer.conversation.title || (target ? title : again),
+    resumed:      !!target,
+    created:      answer.created,
     at:           new Date().toISOString(),
   };
 
   await writeReview(number, 'again.json', record).catch(() => {});
-
-  try {
-    if (!where.exists) {
-      await finishReviewWorkspace(where.name, `Review #${ number }`, say);
-    }
-    const target = await reviewWorkspacePod(where.name, REVIEW_POD_WAIT_MS, say);
-
-    if (!target) {
-      throw new Error(`The workspace ${ where.name }'s pod did not start within ${ REVIEW_POD_WAIT_MS / 60_000 } minutes.`);
-    }
-    await prepareReviewWorkspace(target, where.name, number, host, say);
-    await startReviewPane(where.name, conversation.id);
-  } catch (e) {
-    e.registered = { workspace: where.name, conversation: conversation.id, title: record.title };
-    throw e;
-  }
+  const settled = await wsSetupSettled(answer.name, WS_AUTOMATION_WAIT_MS);
 
   return {
     ...record,
     already: false,
-    steps:   notes,
-    note:    `${ conversation.resumed ? 'Resumed' : 'Started' } ${ record.title } in ${ where.name }${ record.created ? ', made for it' : '' }.`,
+    waiting: settled?.state === 'waiting' || undefined,
+    setup:   setupSummary(settled),
+    note:    settledNote(answer.name, settled, `${ target ? 'Resumed' : 'Started' } ${ record.title }${ record.created ? ', made for it,' : '' }`),
   };
 }
 
-/**
- * Reviews asked for over HTTP that only a dashboard can start, as runs of their own under a name no
- * automation can have (AUTOMATION_RE): the claim and report routes, and the agent-defs.ts tick that
- * uses them, work on any run of kind `review`, so a dashboard starts these the way it starts any.
- */
-const REVIEW_QUEUE = '-reviews';
-const reviewFlights = new Map();
-
-/**
- * One review, what My Work's Review button does, for a script to ask for: the workspace made if it
- * is not there, prepared, and the review's conversation started - or left alone if it is open.
- * What needs a dashboard is queued for the next one rather than failed.
- */
-async function reviewHere(number, repo, title = '', start = true) {
-  const pr = { repo, number, title: title || `Review #${ number }` };
-  const waiting = start && liveReviewOf(pr);
-
-  if (waiting) {
-    return { pr: number, repo, waiting: true, run: waiting.id, note: `A review of ${ repo }#${ number } is already waiting to start: ${ waiting.note || waiting.state }.` };
-  }
-  const notes = [];
-
-  try {
-    const started = await startReviewHere(pr, (what) => notes.push(what), { start });
-
-    return {
-      pr:      number,
-      repo,
-      ...started,
-      steps:   notes,
-      note:    !start
-        ? `${ started.created ? 'Made' : 'Prepared' } ${ started.workspace } for ${ repo }#${ number }; no review was started in it, and its conversation is there to start one in.`
-        : started.already
-          ? `Review #${ number } is already open in ${ started.workspace }; it was left as it is.`
-          : `Started Review #${ number } in ${ started.workspace }${ started.created ? ', made for it' : '' }.`,
-    };
-  } catch (e) {
-    const message = String(e?.message || e).slice(0, 240);
-
-    if (!start) {
-      // Nothing to hand over without a review to start: what a dashboard does, it does on its next visit.
-      if (e instanceof NeedsDashboard) {
-        return { pr: number, repo, waiting: true, ...(e.quiet || {}), steps: notes, note: `${ message } No review was started.` };
-      }
-      if (e?.quiet) {
-        throw failure(500, `${ message } ${ e.quiet.workspace } has its conversation to work in; no review was started.`);
-      }
-      throw e;
-    }
-
-    if (e?.registered) {
-      // In the workspace already, prompt queued: a dashboard's sweep prepares and starts it.
-      const later = `Review #${ number } is in ${ e.registered.workspace }, waiting to start: ${ message } It starts once the workspace is up and a dashboard is open.`;
-
-      if (e instanceof NeedsDashboard) {
-        return {
-          pr: number, repo, waiting: true, ...e.registered, steps: notes, note: later,
-        };
-      }
-      throw failure(500, later);
-    }
-    if (!(e instanceof NeedsDashboard)) {
-      throw e;
-    }
-    const run = {
-      id:           `r${ Date.now().toString(36) }${ crypto.randomBytes(3).toString('hex') }`,
-      automation:   REVIEW_QUEUE,
-      kind:         'review',
-      trigger:      'api',
-      event:        null,
-      context:      null,
-      state:        'requested',
-      needsDashboard: true,
-      startedAt:    new Date().toISOString(),
-      endedAt:      '',
-      exitCode:     null,
-      conversation: '',
-      result:       '',
-      note:         `${ message } Waiting for an open dashboard to start it.`,
-      pr,
-    };
-
-    autoSaveRuns(REVIEW_QUEUE, [...autoRuns(REVIEW_QUEUE), run]);
-
-    return { pr: number, repo, waiting: true, run: run.id, steps: notes, note: run.note };
-  }
-}
-
-function reviewOnce(number, repo, title, start = true) {
+function reviewAgainOnce(number, repo, head, start = true) {
   const key = `${ repo }#${ number }`;
 
-  if (!reviewFlights.has(key)) {
-    reviewFlights.set(key, reviewHere(number, repo, title, start).finally(() => reviewFlights.delete(key)));
+  if (!reviewAgainFlights.has(key)) {
+    reviewAgainFlights.set(key, reviewAgainHere(number, repo, head, start).finally(() => reviewAgainFlights.delete(key)));
   }
 
-  return reviewFlights.get(key);
+  return reviewAgainFlights.get(key);
+}
+
+/**
+ * "Address the feedback", the developer workspace's button, for a script: the my-pr-address-feedback
+ * prompt (the person's edit of it, if there is one) into the workspace's own conversation - the
+ * fix's, which has every round's context - typed in if its pane is up, queued and resumed if it
+ * stopped, or a new "Feedback on #N" when there is none. A conversation waiting on the person's
+ * answer is not typed into: the prompt would land as the answer.
+ */
+const feedbackFlights = new Map();
+
+async function addressFeedbackHere(workspace, repo, number) {
+  if (!WORKSPACE_NAME.test(workspace) || !fs.existsSync(path.join(WORKSPACES_ROOT, workspace))) {
+    throw failure(404, `There is no workspace called ${ workspace }.`);
+  }
+  const template = (await promptOverrides().catch(() => ({})))?.answerFeedback || ANSWER_FEEDBACK_TEMPLATE;
+  const text = expandTemplate(template, {
+    repo, pr: `#${ number }`, prNumber: String(number), subject: `${ repo } PR #${ number }`, workspace,
+  });
+  const chosen = pickConversation(await workspaceOwnConversations(workspace), { pr: number });
+  let answer;
+
+  try {
+    answer = await workspaceRequest({
+      name:    workspace,
+      create:  false,
+      message: chosen
+        ? { conversation: chosen.id, prompt: text }
+        : { title: `Feedback on #${ number }`, prompt: text, from: `pr-${ number }-feedback`, find: 'none' },
+    }, null);
+  } catch (e) {
+    if (e.status === 409 && chosen) {
+      return {
+        workspace, pr: number, repo, conversation: chosen.id, skipped: true, note: `${ chosen.title || chosen.id } in ${ workspace } is waiting on your answer, so the feedback was not typed into it; answer it, then press Address the feedback.`,
+      };
+    }
+    throw e;
+  }
+  const c = answer.conversation;
+  const name = c.title || c.id;
+  const base = { workspace, pr: number, repo, conversation: c.id };
+
+  if (c.delivery === 'typed') {
+    return { ...base, note: `Sent to ${ name } in ${ workspace }.` };
+  }
+  const record = await wsSetupSettled(workspace, WS_AUTOMATION_WAIT_MS);
+
+  return {
+    ...base,
+    started: !chosen,
+    resumed: !!chosen,
+    waiting: record?.state === 'waiting' || undefined,
+    note:    settledNote(workspace, record, chosen ? `${ name } had stopped; it started again with the feedback` : `Started ${ name }: the workspace had no conversation of its own`),
+  };
+}
+
+function addressFeedbackOnce(workspace, repo, number) {
+  if (!feedbackFlights.has(workspace)) {
+    feedbackFlights.set(workspace, addressFeedbackHere(workspace, repo, number).finally(() => feedbackFlights.delete(workspace)));
+  }
+
+  return feedbackFlights.get(workspace);
 }
 
 // ── The shared VPN ───────────────────────────────────────────────────────────────────────
@@ -12716,157 +13454,16 @@ async function vpnLogin(req, body = {}) {
   return state;
 }
 
-// ── Addressing review feedback ─────────────────────────────────────────────────────────
-
-/** What each end of pane-send.mjs's script means, said for the run's row. */
-const FEEDBACK_SEND_FAILURE = {
-  NOBUFFER: 'tmux refused the buffer the message is pasted from',
-  NOPANE:   'its pane went away while the message was being typed',
-  STUCK:    'the message is sitting in its prompt box unsent',
-  NOTTYPED: 'it never took the message; it may have been compacting',
-};
-const feedbackFlights = new Map();
-
-/** A workspace's own conversations, oldest first, the discussions under lines left out. */
-async function workspaceOwnConversations(workspace) {
-  const own = new RegExp(`^p-${ workspace }(_[a-z0-9-]+)?-\\d+$`);
-
-  return (await agentSessions('list', workspace)).out.split('\n')
-    .map((line) => line.split('\t'))
-    .filter(([id]) => CONVERSATION_ID.test(id || '') && own.test(id))
-    .map(([id, title]) => ({ id, title: String(title || '') }))
-    .filter((c) => !isDiscussion(c.title));
-}
-
-/** A prompt into a conversation that has stopped: queued, and its pane started, which resumes it and reads the queue. */
-async function queueAndStart(pod, workspace, id, text) {
-  const queued = String(await podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, ['/bin/sh', '-c',
-    'mkdir -p /workspace/.queue && echo "$2" | base64 -d > "/workspace/.queue/$1" && chown 1000:1000 /workspace/.queue "/workspace/.queue/$1" 2>/dev/null; echo QUEUED', 'queue', id, Buffer.from(text, 'utf8').toString('base64')], 30_000));
-
-  if (!queued.includes('QUEUED')) {
-    throw new Error(`The prompt could not be queued for ${ id } in the agent pod.`);
-  }
-  await podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, ['/bin/sh', '/seed/shell.sh', id, `/workspaces/${ workspace }/dashboard`, '/workspace/.home', 'start', `/workspaces/${ workspace }/bin/dev-shell`], 60_000);
-}
-
-/**
- * "Address the feedback", the developer workspace's button, for a script to ask for: the
- * my-pr-address-feedback prompt (the person's edit of it, if there is one) into the workspace's own
- * conversation - the fix's, which has every round's context - the way the button sends it:
- * typed into it if its pane is up, queued and resumed if it stopped, or a new "Feedback on #N" when
- * there is none. Except that nobody pressed anything, so a conversation waiting on the person's
- * answer is not typed into: the prompt would land as the answer.
- */
-async function addressFeedbackHere(workspace, repo, number) {
-  if (!/^[a-z0-9][a-z0-9-]{0,120}$/.test(workspace) || !fs.existsSync(path.join(WORKSPACES_ROOT, workspace))) {
-    throw failure(404, `There is no workspace called ${ workspace }.`);
-  }
-  const notes = [];
-  const say = (what) => notes.push(what);
-  const host = String((await k8s(`${ INSTANCES }/${ workspace }`).catch(() => null))?.spec?.values?.rancherUrl || '');
-  const target = await reviewWorkspacePod(workspace, REVIEW_POD_WAIT_MS, say);
-
-  if (!target) {
-    throw new Error(`The workspace ${ workspace }'s pod did not start within ${ REVIEW_POD_WAIT_MS / 60_000 } minutes.`);
-  }
-  // Fresh tokens and tools, as the button's ensureWorkspaceReady gives it; its branch and skills as they are.
-  try {
-    await prepareReviewWorkspace(target, workspace, number, host, say, { checkout: false, seed: false });
-  } catch (e) {
-    if (!(e instanceof NeedsDashboard)) {
-      throw e;
-    }
-    say(`kept its environment as it was: ${ e.message }`);
-  }
-  const template = (await promptOverrides().catch(() => ({})))?.answerFeedback || ANSWER_FEEDBACK_TEMPLATE;
-  const text = expandTemplate(template, {
-    repo, pr: `#${ number }`, prNumber: String(number), subject: `${ repo } PR #${ number }`, workspace,
-  });
-  const chosen = pickConversation(await workspaceOwnConversations(workspace), { pr: number });
-  const { pod } = await agentSessions('ids');
-  const base = { workspace, pr: number, repo, steps: notes };
-
-  if (!chosen) {
-    const id = (await agentSessions('new', workspace, `pr-${ number }-feedback`)).out.trim().split('\n').pop() || '';
-
-    if (!CONVERSATION_ID.test(id)) {
-      throw new Error(`The agent pod answered "${ id.slice(0, 80) }" when asked for a conversation.`);
-    }
-    await agentSessions('rename', id, `Feedback on #${ number }`);
-    await queueAndStart(pod, workspace, id, text);
-
-    return { ...base, conversation: id, started: true, note: `Started Feedback on #${ number } in ${ workspace }: it had no conversation of its own.` };
-  }
-  const title = chosen.title || chosen.id;
-  const alive = String(await podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, [
-    '/bin/sh', '-c', 'su node -c "tmux has-session -t mc-$1" >/dev/null 2>&1 && echo ALIVE || echo GONE', 'alive', chosen.id,
-  ], 20_000));
-
-  if (alive.includes('GONE')) {
-    await queueAndStart(pod, workspace, chosen.id, text);
-
-    return { ...base, conversation: chosen.id, resumed: true, note: `${ title } in ${ workspace } had stopped; it is starting again with the feedback.` };
-  }
-  const state = (await conversationDoc(true).catch(() => null))?.items?.[chosen.id]?.state || '';
-
-  if (state === 'input') {
-    return {
-      ...base, conversation: chosen.id, skipped: true, note: `${ title } in ${ workspace } is waiting on your answer, so the feedback was not typed into it; answer it, then press Address the feedback.`,
-    };
-  }
-  const file = `/tmp/.say-${ Date.now().toString(36) }`;
-  const probe = (text.split('\n').find((l) => l.trim()) || text).trim().slice(0, 48);
-  const sent = String(await podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, ['/bin/sh', '-c', [
-    'export PATH=/workspace/.home/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH',
-    `echo ${ Buffer.from(text, 'utf8').toString('base64') } | base64 -d > ${ file }`,
-    `echo ${ Buffer.from(probe, 'utf8').toString('base64') } | base64 -d > ${ file }.frag`,
-    `chmod 666 ${ file } ${ file }.frag 2>/dev/null || true`,
-    'as_user() { if [ "$(id -u)" = 0 ]; then setpriv --reuid=1000 --regid=1000 --init-groups env HOME=/workspace/.home "$@"; else env HOME=/workspace/.home "$@"; fi; }',
-    ...paneSendScript({
-      pane: `mc-${ chosen.id }`, file, frag: `${ file }.frag`, events: `/workspace/sessions/${ chosen.id }.events.jsonl`, as: 'as_user ',
-    }),
-  ].join('\n')], 120_000)).trim().split('\n').pop() || '';
-
-  if (sent === 'SENT') {
-    return { ...base, conversation: chosen.id, note: `Sent to ${ title } in ${ workspace }.` };
-  }
-  if (sent === 'NOPANE') {
-    await queueAndStart(pod, workspace, chosen.id, text);
-
-    return { ...base, conversation: chosen.id, resumed: true, note: `${ title } in ${ workspace } stopped as it was sent to; it is starting again with the feedback.` };
-  }
-  throw new Error(`The feedback could not be typed into ${ title }: ${ FEEDBACK_SEND_FAILURE[sent] || sent || 'the pane did not answer' }.`);
-}
-
-function addressFeedbackOnce(workspace, repo, number) {
-  if (!feedbackFlights.has(workspace)) {
-    feedbackFlights.set(workspace, addressFeedbackHere(workspace, repo, number).finally(() => feedbackFlights.delete(workspace)));
-  }
-
-  return feedbackFlights.get(workspace);
-}
-
-function reviewAgainOnce(number, repo, head, start = true) {
-  const key = `${ repo }#${ number }`;
-
-  if (!reviewAgainFlights.has(key)) {
-    reviewAgainFlights.set(key, reviewAgainHere(number, repo, head, start).finally(() => reviewAgainFlights.delete(key)));
-  }
-
-  return reviewAgainFlights.get(key);
-}
-
-/** Reviews waiting to start, started here one at a time; what needs a dashboard is left for one. */
+/** Review runs waiting in an automation's list, started here one at a time. */
 const startWaitingReviews = singleFlight(async() => {
   for (const name of autoRunNames()) {
-    for (const run of autoRuns(name).filter((r) => r.kind === 'review' && r.state === 'requested' && r.pr && !r.needsDashboard)) {
+    for (const run of autoRuns(name).filter((r) => r.kind === 'review' && r.state === 'requested' && r.pr)) {
       updateAutoRun(name, run.id, {
-        state: 'starting', claimedBy: AUTO_HOST, claimedAt: new Date().toISOString(), note: 'starting the review',
+        state: 'starting', claimedBy: AUTO_HOST, claimedAt: new Date().toISOString(), needsDashboard: false, note: 'starting the review',
       });
-      const say = (note) => updateAutoRun(name, run.id, { note });
 
       try {
-        const started = await startReviewHere(run.pr, say);
+        const started = await startReviewHere(run.pr);
 
         updateAutoRun(name, run.id, started.already ? {
           state: 'done', workspace: started.workspace, conversation: started.conversation, endedAt: new Date().toISOString(), note: `Review #${ run.pr.number } is already open in ${ started.workspace }; it was left as it is.`,
@@ -12874,27 +13471,13 @@ const startWaitingReviews = singleFlight(async() => {
           state:        'running',
           workspace:    started.workspace,
           conversation: started.conversation,
-          note:         `${ started.created ? 'made' : 'started in' } ${ started.workspace }`,
+          note:         `${ started.created ? 'made' : 'started in' } ${ started.workspace }; its page shows the setup`,
         });
       } catch (e) {
-        const message = String(e?.message || e).slice(0, 300);
-
-        if (e?.registered) {
-          // Waiting in the workspace with its prompt queued; watched as a conversation from here.
-          updateAutoRun(name, run.id, {
-            state: 'running', workspace: e.registered.workspace, conversation: e.registered.conversation, note: `${ message } It starts once the workspace is up and a dashboard is open.`,
-          });
-
-          return;
-        }
-        updateAutoRun(name, run.id, e instanceof NeedsDashboard ? {
-          state: 'requested', needsDashboard: true, claimedBy: '', note: `${ message } Waiting for an open dashboard to start it.`,
-        } : {
-          state: 'failed', note: message, endedAt: new Date().toISOString(),
-        });
+        updateAutoRun(name, run.id, { state: 'failed', note: String(e?.message || e).slice(0, 300), endedAt: new Date().toISOString() });
       }
 
-      return; // one per tick: each is a workspace and a pod
+      return; // one per tick
     }
   }
 });
@@ -13419,6 +14002,9 @@ server.listen(PORT, () => {
   // two above, once it holds the lease. See github-store.mjs.
   setTimeout(() => ghStoreTick().catch(() => {}), 10_000);
   setInterval(() => ghStoreTick().catch((e) => console.error('[dev-api] github store tick failed:', e.message || e)), GH_STORE_TICK_MS);
+  // Workspace setups: anything a restart interrupted is picked up where it was, then every few seconds.
+  setTimeout(() => wsSetupTick().catch(() => {}), 3_000);
+  setInterval(() => wsSetupTick().catch((e) => console.error('[dev-api] workspace setup tick failed:', e.message || e)), WS_SETUP_TICK_MS);
   // Strata's daily backup, checked by the same process that holds the lease. See strataBackupTick.
   setTimeout(() => strataBackupTick().catch(() => {}), 5 * 60_000);
   setInterval(() => strataBackupTick().catch((e) => console.error('[dev-api] strata backup tick failed:', e.message || e)), STRATA_BACKUP_TICK_MS);

@@ -25,7 +25,8 @@ import { isAgentic, promptKeyOf, promptTemplate, actionPrompt } from '../../focu
 import PromptEditor from '../PromptEditor.vue';
 import InlineChat from './InlineChat.vue';
 import ChatComposer from '../chat/ChatComposer.vue';
-import { startConversation, paneCommand } from '../../conversations';
+import { conversationHandle, paneCommand } from '../../conversations';
+import { requestWorkspace } from '../../workspace-service';
 import { startAgentSession } from '../../agent';
 import type { ConversationOrigin } from '../../agent';
 import AppButton from './AppButton.vue';
@@ -862,7 +863,14 @@ async function conversationFor(title: string, from: ConversationOrigin = ''): Pr
     return { id: await startAgentSession('panel', from) };
   }
 
-  return startConversation(workspace, title, '', '', from);
+  // Registered by dev-api, the one place a workspace's conversations are started.
+  const answer = await requestWorkspace({
+    name: workspace, create: false, message: {
+      title, prompt: '', from, find: 'none',
+    },
+  });
+
+  return conversationHandle(answer.name, answer.conversation?.id || '', title);
 }
 
 async function askOnCard(action: CardAction) {

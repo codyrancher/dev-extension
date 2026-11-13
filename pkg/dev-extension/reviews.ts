@@ -19,28 +19,23 @@
 // the local store is the in-cluster API's ConfigMaps rather than the harness's sqlite.
 
 import {
-  devFetch, clusterBase, githubToken, createWorkspace, listAllWorkspaces, workspacePod, workspaceFor, getWorkspace, setWorkspaceRunning, setWorkspaceRole
+  devFetch, clusterBase, githubToken, listAllWorkspaces
 } from './api';
 import {
-  listConversations, startConversation, endConversation, queuePrompt, startPaneDetached, queuedNotStarted, conversationStates, sendToPane, Attachment, ProjectConversation
+  listConversations, endConversation, queuePrompt, conversationHandle, Attachment, ProjectConversation
 } from './conversations';
 import type { ConversationOrigin } from './agent';
-import { stageSessionContext } from './agent';
-import {
-  ensureWorkspaceReady, ensureWorkspaceOnOpen, waitForWorkspacePod, conversationPane
-} from './workspace-tools';
-import type { WorkspaceContext } from './workspace-tools';
+import { conversationPane } from './workspace-tools';
+import { requestWorkspace, prepareWorkspaceNow } from './workspace-service';
+import type { WorkspaceAnswer, WorkspaceRequest } from './workspace-service';
 import { rerunFailed, setIssueStatus } from './github';
 import type { GithubBoardStatus } from './github';
 import { source } from './source-cache.mjs';
-import {
-  DEFAULT_APP, DEV_API_IN_CLUSTER, LTE_APP, isLte
-} from './config/constants';
+import { DEV_API_IN_CLUSTER, lteName } from './config/constants';
 import { defaultRancherValues, lastRancherValues } from './ranchers';
 import { reviewPrompt as sharedReviewPrompt } from './review-prompt.mjs';
 import { TRIAGE_ACTIONS, jiraWorkspaceName, roleForStep } from './jira-steps.mjs';
 import { diffAnchors, resolveAnchors, lostMessage } from './review-anchors.mjs';
-import { note } from './dev-log.mjs';
 import { refreshGithub, itemOfPath } from './github-store';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -799,217 +794,86 @@ export function fixPrompt(num: number, repo = DEFAULT_REPO): string {
 }
 
 /**
- * The workspace this work needs, made if it is not there.
- *
- * `repo` is written into the Installation, and that is the whole of what makes a workspace for
- * another repository work. Everything downstream reads it from there - the registrar, the page,
- * the rail, every GitHub call - and nothing can infer it, because `pr-1208` says a number and
- * not whose. A workspace created without it asks rancher/dashboard about somebody else's pull
- * request, is told 404, and has no stages, no rail and nothing to press. `lte-pr-1202` and
- * `lte-pr-1208` both arrived that way, and every caller below has known the repository all
- * along without passing it.
- *
- * Only when it is not the default, so an ordinary dashboard workspace's values stay exactly as
- * they were rather than gaining a key that says what omission already said.
+ * Whether a workspace of this name, or of its leased form, is there: a new one is asked which
+ * Rancher to run on, and one that exists is not.
+ */
+async function workspaceThere(name: string): Promise<boolean> {
+  const names = new Set((await listAllWorkspaces().catch(() => [])).map((workspace) => workspace.name));
+
+  return names.has(name) || names.has(lteName(name));
+}
+
+/**
+ * What a new workspace is made with: the Rancher the person picks (ranchers.ts), defaulting to the
+ * last choice, or - `ask` false, an automation - the last choice with no picker. Nothing for a
+ * workspace that is there. Cancelling the picker throws RancherPickCancelled, which aborts the start
+ * before anything is made.
+ */
+async function creationValues(store: Store | undefined, name: string, ask: boolean): Promise<{ rancherUrl?: string }> {
+  if (!store || await workspaceThere(name)) {
+    return {};
+  }
+
+  return ask ? defaultRancherValues(store) : lastRancherValues();
+}
+
+/**
+ * The workspace this work needs, made if it is not there - by dev-api, which is the one place
+ * workspaces are made (workspace-service.ts). `repo` is written into its Installation, and that is
+ * the whole of what makes a workspace for another repository work: everything downstream reads it
+ * from there, and nothing can infer it, because `pr-1208` says a number and not whose.
  */
 export async function ensureWorkspace(store: Store, name: string, title = '', repo = DEFAULT_REPO, ask = true): Promise<boolean> {
-  const existing = (await listAllWorkspaces().catch(() => [])).some((workspace) => workspace.name === name);
-
-  if (!existing) {
-    // Ask which Rancher to run on (ranchers.ts), defaulting to the last choice. Cancelling the
-    // picker throws RancherPickCancelled, which aborts the start before anything is created. The
-    // title - the issue or PR this was started from - rides along so the workspace list can show
-    // it beside the `pr-<n>` / `issue-<n>` name.
-    // Which kind of workspace the name says it is. `workspaceFor` decides that above: work that
-    // already has a workspace keeps whichever kind it is, and new work is leased.
-    // `ask` false is an automation: the Rancher last chosen, with no picker (lastRancherValues).
-    const values = { ...(ask ? await defaultRancherValues(store) : await lastRancherValues()), ...(repo && repo !== DEFAULT_REPO ? { repo } : {}) };
-
-    await createWorkspace(store, name, isLte(name) ? LTE_APP : DEFAULT_APP, undefined, values, title);
-  }
-
-  return !existing;
-}
-
-/**
- * A conversation in the workspace with a prompt queued, the workspace's pod made ready for it.
- *
- * The registration is immediate; the rest waits for the pod, which for a workspace made a
- * moment ago is minutes away (a clone and a yarn install), and runs in the background so the
- * button that asked for this comes back now. The pane, docked wherever it was asked for,
- * shows the pod arriving and then the prompt starting. `onNote` hears where it has got to.
- */
-/**
- * Put a prompt into a conversation that already exists.
- *
- * Reattaching used to mean handing the existing conversation back and sending nothing - so the
- * second press of Fix it, Review, or any of these reported that a conversation had started and
- * delivered no instruction to it at all. The conversation was right there, busy or idle, and
- * the prompt went nowhere.
- *
- * Which way it goes depends on whether the pane is running. A live pane is typed into, because
- * the queue file is only read when claude starts; a pane that has finished (or never started)
- * gets the queue and then a start, which is the same path a new conversation takes.
- */
-async function deliverTo(workspace: string, conversation: ProjectConversation, prompt: string): Promise<void> {
-  const alive = (await conversationStates().catch(() => [])).find((c) => c.id === conversation.id)?.alive;
-
-  if (alive) {
-    await sendToPane(conversation.id, prompt);
-
-    return;
-  }
-  await queuePrompt(conversation.attach, prompt);
-  await startPaneDetached(workspace, conversation.id).catch(() => {});
-}
-
-/**
- * Start the workspace, if an action has been pressed on one that is stopped.
- *
- * A workspace with nothing going on in it is spun down after a while (workspace-status.ts), and
- * one can be stopped by hand as well. Nothing then creates its pod, so the wait below was a wait
- * for something that was never coming: the conversation existed, the prompt sat in its queue,
- * and the pane never started - which reads exactly like a button that did nothing.
- *
- * Quiet on failure, like everything else on this path: the conversation is already made, and a
- * workspace that cannot be started says so through the pod that never arrives.
- */
-async function wakeWorkspace(workspace: string, onNote?: (note: string) => void): Promise<void> {
-  const known = await getWorkspace(workspace).catch(() => null);
-
-  if (!known || known.replicas > 0) {
-    return;
-  }
-
-  onNote?.('the workspace was stopped; starting it');
-  await setWorkspaceRunning(workspace, true, known.cluster || undefined).catch((e: Json) => {
-    onNote?.(`the workspace could not be started: ${ e?.message || e }`);
-  });
-}
-
-async function openWith(workspace: string, title: string, prompt: string, ctx?: WorkspaceContext, onNote?: (note: string) => void, store?: Store, from: ConversationOrigin = '', context = ''): Promise<ProjectConversation> {
-  // `from` is where this was started, and it goes into the conversation's id rather than only
-  // into its title: a title is renamed, by a person or by claude, and the id is what a
-  // transcript, a tmux session and a pane record are all filed under. See conversation-id.mjs.
-  const conversation = await startConversation(workspace, title, '', '', from);
-
-  // Context given quietly, before anything is queued: the pane starts below, and the hook hands
-  // the context over with the first prompt it sees, which must not beat this write. If it cannot
-  // be staged it is said instead, the way every discussion used to open - visible, but there.
-  if (context) {
-    const staged = await stageSessionContext(conversation.attach?.id || conversation.id, context).then(() => true, (e: Json) => {
-      note('dev', 'staging the discussion context failed', e);
-
-      return false;
-    });
-
-    if (!staged) {
-      prompt = [context, prompt].filter(Boolean).join('\n\n');
-    }
-  }
-
-  // Queue the opening prompt now, up front, not after the workspace is ready. It goes into the
-  // agent pod (queueSessionPrompt writes `<agent home>/.queue/<id>`), which is always up and has
-  // nothing to do with the workspace's own pod - so it is waiting from the moment the
-  // conversation exists. The pane reads it on its first start, and the workspace view holds that
-  // start back until the pod is fully up (WorkspaceConversations, fullyUp), so by the time claude
-  // runs the prompt the checkout it acts on is there. Queuing it in `prepare` instead - after the
-  // minutes a first `ensureWorkspaceReady` takes - is what let a pane start first and sit at an
-  // empty prompt. Queued through the agents extension because that is where every pane runs.
-  await (prompt ? queuePrompt(conversation.attach, prompt) : Promise.resolve()).catch((e: Json) => {
-    onNote?.(`the prompt could not be queued: ${ e?.message || e }`);
-    note('dev', 'queuing the opening prompt failed', e);
+  const answer = await requestWorkspace({
+    name, title, repo, ...(await creationValues(store, name, ask)),
   });
 
-  const prepare = async() => {
-    onNote?.('preparing the workspace (skills, gh, browser)');
-    await ensureWorkspaceReady(workspace, ctx);
-    // And started, here, rather than when somebody opens the conversation. The pane runs in
-    // the agent pod (shell.sh in `start` mode: the tmux session made detached, claude reading
-    // the queued prompt), so a fix or a review begun and left alone is finished by the time
-    // anyone comes back to it. Opening the conversation later attaches to the same pane. The
-    // workspace is prepared by now and its pod is up - the only two things the start waited
-    // for.
-    await startPaneDetached(workspace, conversation.id);
-    onNote?.('the conversation has started');
-    // Sharing by default happens when the workspace is opened (WorkspaceConversations), not
-    // here: a build beside an agent that has just started is two compiles on one node.
-    void store;
+  return answer.created;
+}
+
+/** A started conversation, as the page holds one: what dev-api answered, ready to show in a pane. */
+async function handleOf(answer: WorkspaceAnswer, cli = ''): Promise<ProjectConversation> {
+  const c = answer.conversation;
+
+  if (!c) {
+    throw new Error(`dev-api made ${ answer.name } but registered no conversation in it.`);
+  }
+
+  return conversationHandle(answer.name, c.id, c.title, cli);
+}
+
+/**
+ * Work started in a workspace: the workspace made if it is not there, and a conversation in it with
+ * its first message - found by title and typed into or queued, or registered new. dev-api answers
+ * once the conversation exists and carries the rest itself: the pod up and prepared, the pane
+ * started, the message seen taken. Nothing here waits for any of that, so a page closed the moment
+ * after the button was pressed loses nothing.
+ */
+async function startWork(store: Store | undefined, request: WorkspaceRequest & { ask?: boolean }): Promise<{ workspace: string; conversation: ProjectConversation; created: boolean; reused: boolean }> {
+  const { ask = true, ...asked } = request;
+  const answer = await requestWorkspace({
+    ...asked, ...(asked.create === false ? {} : await creationValues(store, asked.name, ask)),
+  });
+
+  return {
+    workspace: answer.name, conversation: await handleOf(answer, asked.message?.cli || ''), created: answer.created, reused: !!answer.conversation?.reused,
   };
-
-  // A pod that is up is prepared now, before this returns: a page that navigates away a
-  // moment after the click would otherwise take the preparation with it and leave a
-  // conversation with nothing queued. Only a pod that does not exist yet is waited for in the
-  // background, since that wait is minutes and the pane shows it arriving.
-  //
-  // Reported, never thrown. The conversation above exists by the time this runs, so a caller
-  // that turned this into a failure was telling the truth about the preparation and lying
-  // about everything else: the button went red, the page did not navigate, and the
-  // conversation it had just made was left sitting in the workspace unmentioned. Pressing the
-  // button again then made a second one. The background branch below has always swallowed the
-  // same failure - `ensureWorkspaceReady` installs tools with apt and clones a checkout, and
-  // either can fail on a workspace that is otherwise perfectly usable - so this is the two
-  // branches agreeing rather than a failure being hidden.
-  if (await workspacePod(workspace).catch(() => null)) {
-    try {
-      await prepare();
-    } catch (e: Json) {
-      onNote?.(`the workspace could not be prepared: ${ e?.message || e }`);
-      note('dev', 'preparing the workspace failed', e);
-    }
-
-    return conversation;
-  }
-
-  (async() => {
-    try {
-      await wakeWorkspace(workspace, onNote);
-      onNote?.('waiting for the workspace pod');
-      await waitForWorkspacePod(workspace);
-      await prepare();
-    } catch (e: Json) {
-      onNote?.(`could not start: ${ e?.message || e }`);
-      note('dev', 'preparing the workspace failed', e);
-    }
-  })();
-
-  return conversation;
 }
 
 /**
- * A conversation to talk in, for a workspace that has none.
- *
- * "Ask the agent" opened the conversation window and stopped there, which is right when there
- * is a conversation in it and an empty black rectangle when there is not - and a workspace made
- * for a pull request that already exists has a stage, a rail, and no agent that has ever run in
- * it. So the window it opens is given something to show: the same start every other action
- * makes, with nothing queued, so whoever pressed it can type.
+ * A conversation to talk in, for a workspace: the one with this title if there is one, else the
+ * newest it has, else a new one with nothing said to it - so "Ask the agent" opens on something
+ * rather than an empty black rectangle, and never mints a new empty conversation in a workspace
+ * that has one. Not the review's own by default: a general question does not belong mid-pass.
  */
 export async function openConversation(workspace: string, title = 'Conversation', onNote?: (note: string) => void, from: ConversationOrigin = ''): Promise<ProjectConversation> {
-  const existing = await listConversations(workspace).catch(() => [] as ProjectConversation[]);
+  void onNote;
 
-  /*
-   * The one with this title if there is one, and otherwise the conversation that is already here.
-   *
-   * This matched on the title alone for a while, creating a new conversation when none matched -
-   * and in a workspace whose conversations are called `Review #19153` or `Discuss comment #8`,
-   * nothing ever matches `Conversation`. So asking the agent minted an empty conversation and the
-   * pane switched to it: what you were reading flashed and was replaced by a blank one, which is
-   * how it was reported and exactly what it was.
-   *
-   * The title is still preferred, because a caller that names one means it. What changed back is
-   * the fallback: an existing conversation is reused rather than a new one made. Creating is the
-   * last resort it always was, for a workspace that genuinely has none.
-   *
-   * The hazard that prompted the title match is real but much smaller than this was: `existing[0]`
-   * is the oldest, which in a `pr-<n>` workspace is the review's own pane, so a general question
-   * can land in a review mid-pass. That is worth fixing where the conversation is chosen for a
-   * specific purpose - `startPrReview` and `startIssueFix` already match on title themselves - and
-   * is not worth a new conversation on every ask.
-   */
-  const found = existing.find((conversation) => conversation.title === title) || existing[0];
-
-  return found || openWith(workspace, title, '', undefined, onNote, undefined, from);
+  return (await startWork(undefined, {
+    name: workspace, create: false, message: {
+      title, prompt: '', find: 'any', from,
+    },
+  })).conversation;
 }
 
 export interface Started {
@@ -1025,49 +889,6 @@ export interface Started {
   boardError?: string;
 }
 
-const sweepAttempted = new Map<string, number>();
-let sweeping = false;
-
-/**
- * Start every conversation that was told what to do and never began, whose workspace is up.
- *
- * `openWith` starts the pane itself once the pod is up, but only while the page that pressed
- * the button is still open: a reload, a closed tab, a Rancher that restarted under the wait,
- * and the prompt sat in its queue until somebody opened the conversation. This runs on the
- * sidebar's poll instead, so any page of the product, open at any later time, finishes the
- * job: the workspace is prepared (cheap when it already is) and the pane started, detached.
- * Once per workspace every few minutes, so a preparation that fails is not retried on every
- * poll, and never two at once.
- */
-export async function startPendingConversations(workspaces: { name: string; state: string }[]): Promise<void> {
-  if (sweeping) {
-    return;
-  }
-  sweeping = true;
-  try {
-    const pending = await queuedNotStarted();
-    const running = new Set(workspaces.filter((w) => w.state === 'running').map((w) => w.name));
-    const now = Date.now();
-
-    for (const workspace of new Set(pending.map((p) => p.workspace))) {
-      if (!running.has(workspace) || now - (sweepAttempted.get(workspace) || 0) < 5 * 60_000) {
-        continue;
-      }
-      sweepAttempted.set(workspace, now);
-      try {
-        await ensureWorkspaceReady(workspace);
-        for (const { id } of pending.filter((p) => p.workspace === workspace)) {
-          await startPaneDetached(workspace, id);
-        }
-      } catch (e) {
-        note('dev', `starting the queued conversations of ${ workspace } failed`, e);
-      }
-    }
-  } finally {
-    sweeping = false;
-  }
-}
-
 /**
  * The workspace a PR action (review, CI triage) works in: named for the PR, always.
  *
@@ -1081,39 +902,32 @@ export function prWorkspaceName(pr: { number: number; issue?: { number: number }
 }
 
 /**
- * Review a PR: the harness's "Review" button. Reattaches to a review already running.
+ * Review a PR: the harness's "Review" button. A `Review #<n>` the workspace already has is sent the
+ * prompt again - typed in if it is running, resumed with it if it stopped.
  *
  * `ask` false is the same button pressed by an automation (agent-defs.ts, claimReviews): no Rancher
  * picker for a new workspace, since nobody is there to answer it.
  */
 export async function startPrReview(store: Store, pr: { number: number; title?: string; issue?: { number: number } | null }, repo = DEFAULT_REPO, inWorkspace = '', ask = true): Promise<Started> {
-  const workspace = inWorkspace || await workspaceFor(prWorkspaceName(pr));
-  const created = await ensureWorkspace(store, workspace, pr.title || '', repo, ask);
-  const title = `Review #${ pr.number }`;
-  const existing = (await listConversations(workspace).catch(() => [])).find((c) => c.title === title);
+  const started = await startWork(store, {
+    name:    inWorkspace || prWorkspaceName(pr),
+    title:   pr.title || '',
+    repo,
+    ask,
+    context: { pr: pr.number, issue: pr.issue?.number || null },
+    message: { title: `Review #${ pr.number }`, prompt: reviewPrompt(pr.number, repo), from: `pr-${ pr.number }-review` },
+  });
 
-  if (existing) {
-    await deliverTo(workspace, existing, reviewPrompt(pr.number, repo));
-
-    return { workspace, conversation: existing, created };
+  if (!started.reused) {
+    await setReviewRun(pr.number, 'starting', 'conversation opened; dev-api is setting up the workspace', started.workspace).catch(() => {});
   }
 
-  const conversation = await openWith(workspace, title, reviewPrompt(pr.number, repo), { pr: pr.number, issue: pr.issue?.number || null },
-    (note) => setReviewRun(pr.number, 'starting', note, workspace).catch(() => {}), store, `pr-${ pr.number }-review`);
-
-  await setReviewRun(pr.number, 'starting', 'conversation opened; waiting for the workspace', workspace).catch(() => {});
-
-  return { workspace, conversation, created };
+  return { workspace: started.workspace, conversation: started.conversation, created: started.created };
 }
 
 /**
- * Fix an issue: the harness's "Start fix". Reattaches to a fix already running.
- *
- * The reattach is what startPrReview and startDependabotReview have always done and this did
- * not, which made Start fix the one button here that answered a second press by starting a
- * second conversation about the same issue. The workspace was already shared - it is named for
- * the issue - so what came of pressing it twice was one workspace holding two "Fix #18264"
- * panes, both queued with the same prompt, racing each other over one checkout.
+ * Fix an issue: the harness's "Start fix". A `Fix #<n>` already there is sent the prompt again, so
+ * pressing it twice does not leave two panes racing each other over one checkout.
  */
 export async function startIssueFix(store: Store, issue: { number: number; title: string }, repo = DEFAULT_REPO): Promise<Started> {
   // The board says somebody has picked it up: Working, unless it is already past that (see
@@ -1124,38 +938,25 @@ export async function startIssueFix(store: Store, issue: { number: number; title
     (board) => ({ board, boardError: '' }),
     (e: Json) => ({ board: null, boardError: e?.message || String(e) }),
   );
-  const workspace = await workspaceFor(`issue-${ issue.number }`);
-  const created = await ensureWorkspace(store, workspace, issue.title || '', repo);
-  const title = `Fix #${ issue.number }`;
-  const existing = (await listConversations(workspace).catch(() => [])).find((c) => c.title === title);
-
-  if (existing) {
-    await deliverTo(workspace, existing, fixPrompt(issue.number, repo));
-
-    return {
-      workspace, conversation: existing, created, ...await boardSoon
-    };
-  }
-
-  const conversation = await openWith(workspace, title, fixPrompt(issue.number, repo), { issue: issue.number }, undefined, store, `issue-${ issue.number }-fix`);
+  const started = await startWork(store, {
+    name:    `issue-${ issue.number }`,
+    title:   issue.title || '',
+    repo,
+    context: { issue: issue.number },
+    message: { title: `Fix #${ issue.number }`, prompt: fixPrompt(issue.number, repo), from: `issue-${ issue.number }-fix` },
+  });
 
   return {
-    workspace, conversation, created, ...await boardSoon
+    workspace: started.workspace, conversation: started.conversation, created: started.created, ...await boardSoon
   };
 }
 
 /**
  * Run one step of Jira triage on a bug: the harness's "Review", "Reproduce", "Unstick", "Fix".
  *
- * A workspace named for the bug, and a conversation in it running that step's skill. The harness
- * split this in two - a step that only read Jira ran in its own CLI container, which held the
- * token and the API - and that half has nowhere to go here: the agent pod has neither
- * `$CLAUDE_HARNESS_API` nor a checkout, so a conversation started outside a workspace could not
- * reach the Jira routes at all. So every step runs in `…sure-<n>`, and what separates reproducing
- * and fixing from the other two is the tools they attach once they are in it.
- *
- * Reattaches like the rest: a second press on the same step sends the prompt to the conversation
- * that is already doing it rather than starting a second one over the same ticket.
+ * A workspace named for the bug, and a conversation in it running that step's skill; what
+ * separates reproducing and fixing from the other two is the tools they attach once they are in
+ * it. A second press on the same step sends the prompt to the conversation already doing it.
  */
 export async function startJiraTriage(store: Store, bug: { key: string; summary?: string; status?: string }, action: string, repo = DEFAULT_REPO): Promise<Started> {
   const step = TRIAGE_ACTIONS[action];
@@ -1164,35 +965,27 @@ export async function startJiraTriage(store: Store, bug: { key: string; summary?
     throw new Error(`"${ action }" is not a triage step.`);
   }
   const key = bug.key.toUpperCase();
-  const workspace = await workspaceFor(jiraWorkspaceName(key));
-  const created = await ensureWorkspace(store, workspace, bug.summary || key, repo);
+  // The role - which nav group it is in - is written on every run rather than at create: the same
+  // workspace is a review this morning and a reproduction this afternoon. See roleForStep.
+  const started = await startWork(store, {
+    name:    jiraWorkspaceName(key),
+    title:   bug.summary || key,
+    repo,
+    role:    roleForStep(action),
+    message: { title: `${ step.label } ${ key }`, prompt: jiraPrompt(key, action), from: `${ key.toLowerCase() }-${ action }` },
+  });
 
-  // Which group the nav puts it in, written on every run rather than at create: the same
-  // workspace is a review this morning and a reproduction this afternoon, and its name cannot
-  // say which. See roleForStep.
-  await setWorkspaceRole(workspace, roleForStep(action));
-
-  const title = `${ step.label } ${ key }`;
-  const existing = (await listConversations(workspace).catch(() => [])).find((c) => c.title === title);
-  const prompt = jiraPrompt(key, action);
-
-  if (existing) {
-    await deliverTo(workspace, existing, prompt);
-
-    return { workspace, conversation: existing, created };
+  if (!started.reused) {
+    // Started, so the queue's row can say so before the pane has drawn anything. The skill reports
+    // its own states over the same route from then on.
+    await api(`/my-work/jira/${ key }/run/${ action }`, {
+      method:  'POST',
+      headers: { 'content-type': 'application/json' },
+      body:    JSON.stringify({ state: 'starting', workspace: started.workspace, note: `${ step.label } started from My Work` }),
+    }).catch(() => {});
   }
 
-  const conversation = await openWith(workspace, title, prompt, undefined, undefined, store, `${ key.toLowerCase() }-${ action }`);
-
-  // Started, so the queue's row can say so before the pane has drawn anything. The skill reports
-  // its own states over the same route from then on.
-  await api(`/my-work/jira/${ key }/run/${ action }`, {
-    method:  'POST',
-    headers: { 'content-type': 'application/json' },
-    body:    JSON.stringify({ state: 'starting', workspace, note: `${ step.label } started from My Work` }),
-  }).catch(() => {});
-
-  return { workspace, conversation, created };
+  return { workspace: started.workspace, conversation: started.conversation, created: started.created };
 }
 
 /**
@@ -1215,62 +1008,58 @@ export function alertWorkspaceName(group: { packages: string[]; slug: string }):
 
 /** Fix a Dependabot advisory: the harness's "Start fix" on an alert group. */
 export async function startAlertFix(store: Store, group: Json, repo = DEFAULT_REPO): Promise<Started> {
-  const workspace = await workspaceFor(alertWorkspaceName(group));
-  const created = await ensureWorkspace(store, workspace, '', repo);
-  const title = `Fix ${ group.packages[0] || group.slug }`;
-  const existing = (await listConversations(workspace).catch(() => [])).find((c) => c.title === title);
-
   const alertList = (group.alerts || []).map((a: Json) => `#${ a.number } ${ a.packageName } in ${ a.manifest }`).join('; ');
   const alertPrompt = `/my-dependabot-fix ${ JSON.stringify(group.title) } — ${ (group.alerts || []).length } open alert(s): ${ alertList }. The advisories: $CLAUDE_HARNESS_API/my-work/dependabot.`;
+  const started = await startWork(store, {
+    name:    alertWorkspaceName(group),
+    repo,
+    message: { title: `Fix ${ group.packages[0] || group.slug }`, prompt: alertPrompt, from: `alert-${ group.slug || group.packages?.[0] || '' }-fix` },
+  });
 
-  if (existing) {
-    await deliverTo(workspace, existing, alertPrompt);
-
-    return { workspace, conversation: existing, created };
-  }
-
-  const conversation = await openWith(workspace, title, alertPrompt, undefined, undefined, undefined, `alert-${ group.slug || group.packages?.[0] || '' }-fix`);
-
-  return { workspace, conversation, created };
+  return { workspace: started.workspace, conversation: started.conversation, created: started.created };
 }
 
 /** Review a Dependabot PR: the harness's merge checklist, ending in MERGE or STOP. */
 export async function startDependabotReview(store: Store, pr: { number: number }, repo = DEFAULT_REPO): Promise<Started> {
-  const workspace = await workspaceFor(`pr-${ pr.number }`);
-  const created = await ensureWorkspace(store, workspace, '', repo);
-  const title = `Dependabot review #${ pr.number }`;
-  const existing = (await listConversations(workspace).catch(() => [])).find((c) => c.title === title);
   const reviewText = `/my-dependabot-review Review ${ repo } PR #${ pr.number } — a dependabot bump. Its full context: curl -s "$CLAUDE_HARNESS_API/my-work/dependabot/pr/${ pr.number }/review-context". Finish with MERGE or STOP alone on the last line.`;
-  const conversation = existing || await openWith(workspace, title, reviewText, { pr: pr.number }, undefined, undefined, `dependabot-pr-${ pr.number }-review`);
-
-  if (existing) {
-    await deliverTo(workspace, existing, reviewText);
-  }
+  const started = await startWork(store, {
+    name:    `pr-${ pr.number }`,
+    repo,
+    context: { pr: pr.number },
+    message: { title: `Dependabot review #${ pr.number }`, prompt: reviewText, from: `dependabot-pr-${ pr.number }-review` },
+  });
 
   await api(`/my-work/dependabot/reviews/${ pr.number }`, {
     method: 'PUT',
     body:   JSON.stringify({
-      workspace, conversation: conversation.id, state: existing ? 'running' : 'starting', verdict: null, reason: '', startedAt: new Date().toISOString(),
+      workspace: started.workspace, conversation: started.conversation.id, state: started.reused ? 'running' : 'starting', verdict: null, reason: '', startedAt: new Date().toISOString(),
     }),
   }).catch(() => {});
 
-  return { workspace, conversation, created };
+  return { workspace: started.workspace, conversation: started.conversation, created: started.created };
 }
 
-/** Triage red CI: the first step of the harness's smart rerun, as a conversation. */
+/** Triage red CI: the first step of the harness's smart rerun, as a conversation of its own each time. */
 export async function startCiTriage(store: Store, pr: { number: number; title?: string; issue?: { number: number } | null }, repo = DEFAULT_REPO, inWorkspace = ''): Promise<Started> {
-  const workspace = inWorkspace || await workspaceFor(prWorkspaceName(pr));
-  const created = await ensureWorkspace(store, workspace, pr.title || '', repo);
   const failures = await ciFailures(pr.number, repo).catch(() => ({ checks: [] }));
   const details = (failures.checks || []).slice(0, 6).map((c: Json) => `- ${ c.name }: ${ c.conclusion }${ c.title ? ` - ${ c.title }` : '' }${ c.summary ? `\n  ${ c.summary.slice(0, 300) }` : '' } (${ c.url })`).join('\n');
-  const conversation = await openWith(workspace, `CI #${ pr.number }`,
-    // Named in prose, not as `/my-ci-triage`: a pane's claude answers "Unknown command" to a
-    // `/<skill>` it has no registered command for, and the prompt never reaches the model. Same for
-    // the my-ci-fix reference below. See workspace-rail's skillTemplate.
-    `Use the my-ci-triage skill. ${ repo } PR #${ pr.number } is red. The failing checks:\n\n${ details || '(read them from $CLAUDE_HARNESS_API/my-work/pr/' + pr.number + '/ci)' }\n\nDecide whether this PR's own change caused them. If they are ours, fix them with the my-ci-fix skill, verify, commit and push; if not, re-run the failed jobs with gh. Finish with OURS or FLAKE alone on the last line.`,
-    undefined, undefined, undefined, `pr-${ pr.number }-ci-triage`);
+  const started = await startWork(store, {
+    name:    inWorkspace || prWorkspaceName(pr),
+    title:   pr.title || '',
+    repo,
+    context: { pr: pr.number, issue: pr.issue?.number || null },
+    message: {
+      title:  `CI #${ pr.number }`,
+      find:   'none',
+      from:   `pr-${ pr.number }-ci-triage`,
+      // Named in prose, not as `/my-ci-triage`: a pane's claude answers "Unknown command" to a
+      // `/<skill>` it has no registered command for, and the prompt never reaches the model. Same for
+      // the my-ci-fix reference below. See workspace-rail's skillTemplate.
+      prompt: `Use the my-ci-triage skill. ${ repo } PR #${ pr.number } is red. The failing checks:\n\n${ details || '(read them from $CLAUDE_HARNESS_API/my-work/pr/' + pr.number + '/ci)' }\n\nDecide whether this PR's own change caused them. If they are ours, fix them with the my-ci-fix skill, verify, commit and push; if not, re-run the failed jobs with gh. Finish with OURS or FLAKE alone on the last line.`,
+    },
+  });
 
-  return { workspace, conversation, created };
+  return { workspace: started.workspace, conversation: started.conversation, created: started.created };
 }
 
 /** The opening prompt of a discussion about one pending comment: the harness's, with this API in it. */
@@ -1425,7 +1214,11 @@ export async function startConclusionDiscussion(
  * waits for one, and the context goes with it.
  */
 export async function startDiscussion(workspace: string, title: string, context: string, from: ConversationOrigin = '', message = ''): Promise<ProjectConversation> {
-  return openWith(workspace, title, message.trim(), undefined, undefined, undefined, from, context);
+  return (await startWork(undefined, {
+    name: workspace, create: false, message: {
+      title, prompt: message.trim(), context, from, find: 'none',
+    },
+  })).conversation;
 }
 
 /**
@@ -1433,7 +1226,7 @@ export async function startDiscussion(workspace: string, title: string, context:
  * an action gets, unless the workspace's stamp says it has had it.
  */
 export async function prepareWorkspace(workspace: string): Promise<void> {
-  await ensureWorkspaceOnOpen(workspace);
+  await prepareWorkspaceNow(workspace);
 }
 
 /** Say something into a running conversation: queued the same way, read by the pane's runner. */

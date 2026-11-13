@@ -22,10 +22,6 @@ import { browserFallbackDue } from './dev-api/housekeeping.mjs';
 import { note } from './dev-log.mjs';
 import { source } from './source-cache.mjs';
 import {
-  createWorkspaceInstance, deleteWorkspaceInstance, appById
-} from './apps';
-import { endWorkspaceConversations } from './conversations';
-import {
   DEV_POD_NAMESPACE as POD_NAMESPACE, DEV_POD_SERVICE as POD_SERVICE,
   LABEL_WORKSPACE, LABEL_APP, LABEL_CLUSTER, LABEL_ROLE, workspaceRoot, workspaceWorkdir, workspaceHome,
   WORKSPACE_PORT_ANNOTATION, WORKSPACE_SCHEME_ANNOTATION, WORKSPACE_TITLE_ANNOTATION, DEFAULT_WORKSPACE_PORT, DEFAULT_WORKSPACE_SCHEME, PREVIEW_ANNOTATION,
@@ -1014,130 +1010,6 @@ export async function getWorkspace(name: string): Promise<DevWorkspace | null> {
 }
 
 /**
- * Why this name cannot be used right now, or '' when it can.
- *
- * The companion to workspaceNameError, which answers the same question about the shape of a
- * name without asking the cluster. Left to the apiserver, all three cases below come back as
- * one sentence about namespaces, and the most confusing of them (a workspace still being
- * collected, which will free the name shortly) is the one it explains least.
- */
-async function workspaceNameConflict(name: string): Promise<string> {
-  const namespace = workspaceNamespace(name);
-
-  // The collection rather than a GET of the one namespace, which would be the obvious way to
-  // ask. A namespace that is not there answers 404, and the browser prints every 404 to the
-  // console whether or not the caller expected it, so the obvious way leaves an error in the
-  // log of every successful create. Filtered to the one name, so keeping that quiet costs a
-  // request of a couple of hundred bytes rather than a list of every namespace in the
-  // cluster. As above the filter is the saving and the `find` is what decides.
-  const url = `${ BASE }/v1/namespaces?filter=metadata.name=${ namespace }`;
-  const namespaces = await devFetch(url);
-  const existing = (namespaces.data || []).find((ns: Json) => ns.metadata?.name === namespace);
-
-  if (!existing) {
-    return '';
-  }
-
-  if (existing.metadata?.labels?.[LABEL_WORKSPACE] !== name) {
-    return `The namespace ${ namespace } already exists and is not a workspace. Pick another name.`;
-  }
-
-  if (existing.metadata?.deletionTimestamp) {
-    return `A workspace called "${ name }" is still being deleted. Wait for it to finish, or pick another name.`;
-  }
-
-  return `A workspace called "${ name }" already exists.`;
-}
-
-/**
- * Create a workspace: the namespace, then the Deployment and the Service in it.
- *
- * In that order and awaited, because the other two cannot be created before the namespace
- * exists. Nothing is rolled back if a later step fails: the namespace is left, the list shows
- * the workspace as Creating, and deleting it is one click. Tearing down half a workspace on
- * the user's behalf would be a guess about which half they wanted.
- */
-/**
- * The cluster a new workspace should run on, from the Rancher it develops against.
- *
- * A workspace's `rancherUrl` is the Rancher it points at. When that is a downstream instance this
- * pod provisioned - up, with a cluster of its own - the dev server belongs there, beside it. When
- * it is this Rancher (the host) or unset, there is no downstream to move to, so it stays on the
- * active (local) cluster, which is the behaviour every workspace had before.
- *
- * `ranchers` is imported lazily: it reads clusters and instances that this file's own helpers back,
- * and a static import the other way round is a cycle. This runs once per create, so the cost is
- * nothing.
- */
-/**
- * The name Fleet knows a cluster by, given the id its API is addressed by.
- *
- * These are two different strings for every cluster but `local`, which is why nothing noticed:
- * the management id is `c-m-2thwgh4t` and the Fleet cluster is `otter`. Apps Plus places a
- * workspace's Bundle in the Fleet workspace of the cluster whose *name* the target matches, so a
- * management id matches nothing, falls back to fleet-local, and the workspace deploys nowhere -
- * silently, because a Bundle that targets no cluster is not an error.
- *
- * `createWorkspace` used to assume the two were the same whenever a cluster was named outright,
- * with a comment saying that was safe because it "is only ever local". The create-workspace page
- * has a cluster picker whose values are management ids, so it had not been true for some time.
- */
-async function fleetTargetFor(clusterId: string): Promise<string> {
-  if (!clusterId || clusterId === 'local') {
-    return clusterId || 'local';
-  }
-
-  const response = await devFetch('/v3/clusters').catch(() => null);
-  const match = (response?.data || []).find((cluster: Json) => cluster.id === clusterId);
-
-  // The id itself if the lookup fails: no worse than before, and the Bundle is visible either way.
-  return String(match?.name || clusterId);
-}
-
-async function resolveWorkspaceCluster(store: Store, values: Record<string, unknown>): Promise<{ cluster: string; target: string }> {
-  const rancherUrl = String(values.rancherUrl || '').replace(/\/$/, '');
-  /*
-   * The local cluster, named: not `activeCluster()`, which is where this browser session
-   * happens to be pointed.
-   *
-   * Those are the same string almost always, and the day they were not it cost two workspaces.
-   * `setCluster` moves the session's base whenever a workspace on a downstream is opened, and
-   * one path out of WorkspaceDetail leaves it moved (`refresh` sets it without recording
-   * `pointedAtCluster`, so the restore on unmount declines to act). Start a workspace from My
-   * Work after that and `activeCluster()` is a downstream's MANAGEMENT ID - which went into the
-   * Fleet target, where only a Fleet cluster NAME matches. A Bundle that matches no cluster is
-   * not an error in Fleet: `apps-plus-lte-pr-19638` and `-19711` sat at 0/0 in fleet-local with
-   * no namespace, no Deployment and no pod behind them, and the page said only "its pod is not
-   * answering yet".
-   *
-   * Which cluster a workspace lands on is a question about the Rancher it develops against -
-   * that is what the two branches below read - or about the picker on the create page, which
-   * passes a cluster outright. It is not a question about which page you were last looking at.
-   */
-  const local = { cluster: DEFAULT_CLUSTER, target: DEFAULT_CLUSTER };
-
-  if (!rancherUrl) {
-    return local;
-  }
-
-  const { listRanchers } = await import('./ranchers');
-  const ranchers = await listRanchers(store).catch(() => []);
-  const match = ranchers.find((rancher) => (rancher.url || '').replace(/\/$/, '') === rancherUrl);
-
-  // Two names for one cluster, and they are not interchangeable. `clusterId` is the management
-  // id its API is addressed by (clusterBase, hostCluster, the LABEL_CLUSTER the pages read).
-  // `name` is what its Fleet Cluster object is called - the instance's own name for a Rancher
-  // provisioned in the sidebar - and Fleet targets a Bundle by that. Apps Plus places the
-  // Bundle in the Fleet workspace of the cluster whose *name* the target matches; hand it the
-  // management id and it matches no cluster, falls back to fleet-local, and deploys nowhere.
-  if (match && match.kind === 'instance' && match.phase === 'ready' && match.clusterId) {
-    return { cluster: match.clusterId, target: match.name };
-  }
-
-  return local;
-}
-
-/**
  * The name a piece of work's workspace has, given what is already there.
  *
  * New work goes into a leased workspace, which is marked in the name - `lte-issue-18062` - so
@@ -1151,140 +1023,23 @@ export async function workspaceFor(base: string): Promise<string> {
   return names.has(base) ? base : lteName(base);
 }
 
-export async function createWorkspace(store: Store, name: string, appId: string, cluster?: string, values: Record<string, unknown> = {}, title = ''): Promise<void> {
-  // Where the dev server runs: the cluster of the Rancher this workspace develops against, so the
-  // heavy pod (a dashboard checkout, its node_modules, a browser) sits next to that Rancher rather
-  // than piling onto the local cluster - which is what caps how many workspaces can run at once.
-  // An explicit `cluster` still wins; otherwise it is read from the workspace's `rancherUrl`, and
-  // a workspace pointed at this Rancher or at nothing stays local, where there is no downstream to
-  // offload to. Everything else here already addresses a workspace by its own cluster, so setting
-  // this is the whole of the move.
-  // `cluster` is the management id the workspace's API is addressed by; `target` is the Fleet
-  // cluster name its Bundle is aimed at. The same for local, different for a downstream - see
-  // resolveWorkspaceCluster. An explicit `cluster` is a management id too (the create page's
-  // picker uses them), so its Fleet name is looked up rather than assumed; see fleetTargetFor.
-  const resolved = cluster
-    ? { cluster, target: await fleetTargetFor(cluster) }
-    : await resolveWorkspaceCluster(store, values);
-
-  /*
-   * Point the calls that follow at the cluster this workspace lands on, and put it back after.
-   *
-   * `setCluster` writes a module-level base that every call in this file reads, so without the
-   * restore below, creating one workspace on a downstream cluster left the whole browser session
-   * addressing that cluster - every later list, every later ensure, until the page was reloaded.
-   * Nothing failed loudly; things were simply read from, and created on, the wrong cluster.
-   */
-  const previousCluster = activeCluster();
-
-  setCluster(resolved.cluster);
-
-  try {
-    await createWorkspaceOn(store, name, appId, resolved, values, title);
-  } finally {
-    setCluster(previousCluster);
-  }
-}
-
-/** The making itself, with the cluster already pointed at the target. See createWorkspace. */
-async function createWorkspaceOn(
-  store: Store,
-  name: string,
-  appId: string,
-  resolved: { cluster: string; target: string },
-  values: Record<string, unknown>,
-  title: string,
-): Promise<void> {
-  const app = await appById(store, appId);
-
-  if (!app) {
-    throw new Error(`There is no Apps Plus app called "${ appId }". Templates are Apps Plus apps; make one there first.`);
-  }
-
-  const conflict = await workspaceNameConflict(name);
-
-  if (conflict) {
-    throw new Error(conflict);
-  }
-
-  /*
-   * Everything this extension needs on the cluster the workspace lands on.
-   *
-   * It was `ensureWorkspaceApi()` alone, which is one of three. The other two run once per
-   * dashboard load against `local` and never against anything else, so a downstream cluster got
-   * an API and no identities to run as and no browser to upload through - and the API itself
-   * failed to appear, because it writes into a namespace `ensureDevRbac` creates.
-   *
-   * In order: the identities and the namespace first, then the API that writes into it. Each is
-   * create-if-missing, so this is a few GETs on a cluster that has them already, which is every
-   * call after the first.
-   *
-   * **Not** the browser. There is one shared Chromium and it lives on `local`; a downstream
-   * workspace cannot resolve its Service, so the agent pod tunnels it into that pod's
-   * localhost:9223 instead - see GITHUB_BROWSER_CDP_DOWNSTREAM, and workspace-tools.ts, which
-   * hands a downstream workspace the tunnel and only a local one the in-cluster address. Creating
-   * a second browser per cluster was mine, added with the other two and verified by watching it
-   * come up on otter serving nobody: a Chromium image on a cluster with 7.9 GiB to its name.
-   */
-  await ensureDevRbac();
-  await ensureWorkspaceApi();
-
-  // The Installation is the workspace. Apps Plus renders the App's templates into a Fleet
-  // Bundle when it is saved, and Fleet makes the namespace, the Deployment and the Service on
-  // the cluster - so from here on this file only reads them back.
-  await createWorkspaceInstance(store, name, appId, resolved.cluster, values, resolved.target);
-
-  // What no App can render, because it is not the App's: the terminal scripts copied from this
-  // pod's own seed, and the RoleBinding that lets the workspace read the shared claude
-  // credentials. Both wait for Fleet to have made the namespace first. The title, when an action
-  // supplied one, rides along as a namespace annotation.
-  await afterWorkspaceCreated(name, title);
-}
-
 /**
- * The parts of a workspace that belong to this product rather than to its App.
+ * Make a workspace: by dev-api, which is the one place workspaces are made (workspace-service.ts).
+ * It answers once the Installation exists, and renders, wakes and prepares it on its own from there.
  *
- * Retried for as long as Fleet reasonably takes to apply a Bundle: the namespace is the App's
- * to make, and until it exists there is nowhere to put these. A workspace whose namespace
- * never comes is a Bundle that failed, which the list says in its own words.
+ * Every workspace runs on the local cluster now: the downstream placement this used to work out
+ * (a workspace beside the Rancher it develops against) had no workspace left using it.
  */
-async function afterWorkspaceCreated(name: string, title = ''): Promise<void> {
-  const namespace = workspaceNamespace(name);
-
-  for (let attempt = 0; attempt < 30; attempt++) {
-    const exists = await devFetch(`${ BASE }/v1/namespaces/${ namespace }`).catch(() => null);
-
-    if (exists) {
-      await ensureWorkspaceRbac(name);
-      await ensureWorkspaceTerminal(name);
-      await setWorkspaceTitle(name, title);
-
-      return;
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 2000));
+export async function createWorkspace(store: Store, name: string, appId: string, cluster?: string, values: Record<string, unknown> = {}, title = ''): Promise<void> {
+  void store;
+  if (cluster && cluster !== DEFAULT_CLUSTER) {
+    throw new Error('Workspaces are made on the local cluster; every one runs there now.');
   }
-}
+  const { requestWorkspace } = await import('./workspace-service');
 
-/**
- * Record the issue or PR title an action was started from, as an annotation on the workspace's
- * namespace, so the list can show it beside the name. Trimmed to a length that is a label rather
- * than a paragraph; empty titles are left off entirely, so a plain workspace is unchanged.
- */
-async function setWorkspaceTitle(name: string, title: string): Promise<void> {
-  const trimmed = (title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
-
-  if (!trimmed) {
-    return;
-  }
-
-  const namespace = workspaceNamespace(name);
-
-  await devFetch(`${ BASE }/v1/namespaces/${ namespace }`, {
-    method:  'PATCH',
-    headers: { 'Content-Type': 'application/merge-patch+json' },
-    body:    JSON.stringify({ metadata: { annotations: { [WORKSPACE_TITLE_ANNOTATION]: trimmed } } }),
-  }).catch(() => {});
+  await requestWorkspace({
+    name, app: appId, title, repo: typeof values.repo === 'string' ? values.repo : undefined, rancherUrl: typeof values.rancherUrl === 'string' ? values.rancherUrl : undefined,
+  });
 }
 
 /**
@@ -1361,16 +1116,10 @@ export async function ensureWorkspaceScripts(names: string[], cluster = ''): Pro
  * must not be what stops a conversation from opening.
  */
 export async function setWorkspaceRole(name: string, role: string): Promise<void> {
-  const url = `${ clusterBase(DEFAULT_CLUSTER) }/v1/${ APP_INSTANCE }s/${ name }`;
-
   try {
-    const instance = await devFetch(url);
+    const { setWorkspaceRoleVia } = await import('./workspace-service');
 
-    if (instance?.metadata?.labels?.[LABEL_ROLE] === role) {
-      return;
-    }
-    instance.metadata.labels = { ...(instance.metadata.labels || {}), [LABEL_ROLE]: role };
-    await devFetch(url, { method: 'PUT', body: JSON.stringify(instance) });
+    await setWorkspaceRoleVia(name, role);
   } catch (e) {
     // eslint-disable-next-line no-console
     console.warn(`[dev] could not set the role of ${ name } to ${ role }`, e);
@@ -1378,21 +1127,11 @@ export async function setWorkspaceRole(name: string, role: string): Promise<void
 }
 
 export async function setWorkspaceRunning(name: string, running: boolean, cluster?: string): Promise<void> {
-  const namespace = workspaceNamespace(name);
-  const base = cluster ? clusterBase(cluster) : BASE;
-  const url = `${ base }/v1/apps.deployments/${ namespace }/${ namespace }`;
+  // By dev-api, which writes the product's objects into the namespace again on a start, as a setup does.
+  void cluster;
+  const { setWorkspaceRunningVia } = await import('./workspace-service');
 
-  if (running) {
-    // Written on every start rather than only at create: a workspace made by the in-cluster API,
-    // or by hand in Apps Plus, has an App's objects and none of this product's.
-    await ensureWorkspaceRbac(name);
-    await ensureWorkspaceTerminal(name);
-  }
-
-  const deployment = await devFetch(url);
-
-  deployment.spec.replicas = running ? 1 : 0;
-  await devFetch(url, { method: 'PUT', body: JSON.stringify(deployment) });
+  await setWorkspaceRunningVia(name, running);
 }
 
 /**
@@ -1762,81 +1501,14 @@ export async function runHousekeepingFallback(workspaces: { name: string; cluste
  * deleted workspace leaves nothing behind that names it.
  */
 export async function deleteWorkspace(store: Store, name: string): Promise<void> {
-  const namespace = workspaceNamespace(name);
-  const binding = `creds-${ WORKSPACE_SERVICE_ACCOUNT }-${ namespace }`;
+  // By dev-api, all of it: the conversations (in the agent pod, which nothing else takes), the
+  // tools, the Installation and the Bundle and namespace it takes, the shares, the credentials
+  // binding, and the tree on the node with its artifacts kept first. A part that is already gone
+  // is not a failure, so a delete pressed twice, or run on a half-deleted workspace, finishes.
+  void store;
+  const { deleteWorkspaceVia } = await import('./workspace-service');
 
-  // The Installation takes its Bundle with it, and the Bundle takes the namespace and everything
-  // in it. What is left is this product's own: the credentials binding, which lives in
-  // dev-system rather than in the namespace, and the Installation record itself.
-  //
-  // Idempotent, on purpose. A delete is several requests in the browser, and it is pressed again,
-  // re-rendered, or run against a workspace that half-deleted before - so the Installation is
-  // often already gone by the time this runs. That is not a failure: erroring on it left the row
-  // in the list with a banner while the teardown it started was in fact proceeding, which read as
-  // "delete is broken". So a missing Installation is fine, and the rest of the teardown runs
-  // regardless - including the namespace, which is normally the Bundle's to take but is this
-  // extension's to finish when the Installation (and therefore the Bundle) is already gone.
-  // The conversations first, because they do not live in anything this is about to delete.
-  //
-  // A conversation is a tmux session and a transcript in the agent pod, named after the
-  // workspace. Deleting the workspace left every one of them running, so a workspace made for
-  // the same issue later inherited them - and inherited an agent mid-thought about a checkout
-  // that no longer existed, in a tree with no tunnel to reach it by. That is the "it doesn't
-  // fully come back up" this is: nothing asked the new workspace to set itself up, because the
-  // conversation it would have been set up for was already there.
-  await endWorkspaceConversations(name).catch(() => {});
-  // And the tools it has attached, which are namespaces of their own rather than anything the
-  // Bundle owns. dev-api's sweep takes them within the minute once the Installation is gone;
-  // this is so the expensive one - a dev server holding two gigabytes - stops now rather than
-  // compiling through the teardown. Imported here rather than at the top because tools.ts
-  // reaches back into this module for the API call it makes.
-  await import('./tools').then(({ releaseTools }) => releaseTools(name)).catch(() => {});
-  await deleteWorkspaceInstance(store, name, true);
-  // The workspace's shares are separate installations of the dashboard-preview App, one per
-  // kind, named after the workspace (see previews.ts `previewName`). Nothing else takes them
-  // when the workspace goes, so a workspace deleted with a share left a `preview-<ws>` behind
-  // for good. Remove both kinds here; the dev-api reconciler is the backstop for the ones a
-  // workspace deleted some other way (kubectl, a failed delete) still leaves.
-  for (const preview of [`preview-${ name }`.slice(0, 40), `storybook-${ name }`.slice(0, 40)]) {
-    await deleteWorkspaceInstance(store, preview, true).catch(() => {});
-  }
-  await devFetch(`${ BASE }/v1/rbac.authorization.k8s.io.rolebindings/${ DEV_SYSTEM_NAMESPACE }/${ binding }`, { method: 'DELETE' }).catch(() => null);
-  await removeWorkspaceNamespace(name).catch(() => {});
-  // And the tree on the node, which nothing else owns: the checkout, the artifacts and the
-  // node_modules are two to three gigabytes that would otherwise sit there for good. Last,
-  // because it is the one part a person could still want if the delete itself failed.
-  await removeWorkspaceTree(name).catch(() => {});
-}
-
-/**
- * The namespace a deleted workspace leaves behind, when its Installation was already gone so the
- * Bundle will never take it. This is what stops a half-deleted workspace showing in the list for
- * good: the list is built from namespaces carrying the workspace label (see listWorkspaces), so
- * a labelled namespace with no Installation is a row that never clears itself.
- *
- * A namespace this product made - named `dev-<name>` - is deleted. A workspace label stranded on
- * a shared namespace (a workspace once mapped onto `default`) has the label dropped instead; that
- * namespace is not ours to delete. In the ordinary delete the Bundle has already taken
- * `dev-<name>` by the time this runs, so this finds nothing and does nothing.
- */
-async function removeWorkspaceNamespace(name: string): Promise<void> {
-  const owned = workspaceNamespace(name);
-  const listed = await devFetch(`${ BASE }/v1/namespaces?${ WORKSPACE_FILTER }`).catch(() => null);
-  const matches = (listed?.data || []).filter((namespace: Json) => namespace.metadata?.labels?.[LABEL_WORKSPACE] === name);
-
-  for (const namespace of matches) {
-    const nsName = namespace.metadata?.name;
-
-    if (nsName === owned) {
-      await devFetch(`${ BASE }/v1/namespaces/${ nsName }`, { method: 'DELETE' }).catch(() => null);
-    } else {
-      await devFetch(`${ BASE }/v1/namespaces/${ nsName }`, {
-        method:  'PATCH',
-        headers: { 'Content-Type': 'application/merge-patch+json' },
-        body:    JSON.stringify({ metadata: { labels: { [LABEL_WORKSPACE]: null, [LABEL_APP]: null, [LABEL_CLUSTER]: null } } }),
-      }).catch(() => null);
-    }
-  }
+  await deleteWorkspaceVia(name, true);
 }
 
 /**

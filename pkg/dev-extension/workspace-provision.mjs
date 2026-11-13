@@ -174,14 +174,21 @@ export function rancherTokenScript(browser = '') {
 }
 
 /**
- * The first of some tokens that answers on `host`, printed, or nothing. For dev-api, which has no
- * Rancher session to mint one with: a new workspace is given one of the person's own that already
- * works, from another of their workspaces.
+ * The first of some tokens that answers on any of the Ranchers it could be for, printed, or nothing.
+ * For dev-api, which has no Rancher session to mint one with: a new workspace is given one of the
+ * person's own that already works, from another of their workspaces, or one a dashboard minted and
+ * handed over. Tried against the pod's own `$API` - the Rancher its App points it at, which is what
+ * the environment files a token under first - and then each of `hosts`. Prints the token and the
+ * Rancher it answered on, on one line.
  */
-export function firstWorkingTokenScript(tokens, host) {
+export function firstWorkingTokenScript(tokens, hosts) {
+  const candidates = [...new Set((Array.isArray(hosts) ? hosts : [hosts]).filter((h) => /^https?:\/\/[^'\s]+$/.test(h || '')).map((h) => h.replace(/\/+$/, '')))];
+
   return [
-    `H='${ host }'`,
-    ...tokens.map((t) => `T='${ t }'; [ "$(curl -sk --max-time 10 -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $T" "$H/v3/users?me=true")" = 200 ] && { echo "$T"; exit 0; }`),
+    `for H in "$API" ${ candidates.map((h) => `'${ h }'`).join(' ') }; do`,
+    '  [ -n "$H" ] || continue',
+    ...tokens.filter((t) => /^[A-Za-z0-9_-]+:[A-Za-z0-9]+$/.test(t)).map((t) => `  T='${ t }'; [ "$(curl -sk --max-time 10 -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $T" "$H/v3/users?me=true")" = 200 ] && { echo "$T $H"; exit 0; }`),
+    'done',
     'true',
   ].join('\n');
 }

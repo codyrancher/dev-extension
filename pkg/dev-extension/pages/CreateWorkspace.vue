@@ -55,7 +55,9 @@ export default {
       readPrefs().catch(() => ({ hiddenApps: [] })),
     ]);
 
-    this.clusters = clusters;
+    // The local cluster only: dev-api makes every workspace (workspace-service.ts), and it makes
+    // them where it runs. The picker still shows the room there is.
+    this.clusters = clusters.filter((entry) => entry.id === 'local');
     // The ones this person kept (Settings), plus whichever a link asked for by name.
     const asked = this.$route.query.app || this.$route.query.template;
 

@@ -25,7 +25,7 @@ import {
   RANCHER_REGISTRIES, rancherVersionsFor
 } from '../ranchers';
 import { tickAgents } from '../agent-defs';
-import { startPendingConversations } from '../reviews';
+import { watchSetups, handRancherToken } from '../workspace-service';
 import {
   workspaceStatuses, agentLabel, statusLine, stageName, attentionTone, attentionReason, autoStopIdle, workspaceTitle, knownStatus, unread, loadSeen
 } from '../workspace-status';
@@ -568,6 +568,17 @@ export default {
     this.stopUsage = watch('/system/usage', (seen) => {
       this.usage = seen || null;
     }, { every: 60000 });
+    /*
+     * Workspace setups. dev-api makes workspaces and starts their conversations itself; the one
+     * thing it cannot do is mint a Rancher token, which takes a signed-in session. A setup that
+     * needs one waits (`needs: 'rancher-token'`), and any page of the product mints it one and
+     * hands it over - which is all a page does for a workspace's setup now.
+     */
+    this.stopSetups = watchSetups((setups) => {
+      for (const setup of setups.filter((s) => s.state === 'waiting' && s.needs === 'rancher-token')) {
+        handRancherToken(setup.name).catch(() => {});
+      }
+    });
     this.refreshTimer = setInterval(() => this.refresh(), SWEEP_MS);
     // Where the column was scrolled to, back where it was.
     if (cache.scroll && this.$refs.scroll) {
@@ -579,6 +590,7 @@ export default {
     this.stopRegistrar?.();
     this.stopStats?.();
     this.stopUsage?.();
+    this.stopSetups?.();
     clearInterval(this.refreshTimer);
     cache.scroll = this.$refs.scroll?.scrollTop || 0;
   },
@@ -663,10 +675,6 @@ export default {
         // Spin down dev servers no agent is in and nobody is looking at, so an idle workspace
         // stops holding a couple of gigabytes; opening one starts it again. See autoStopIdle.
         autoStopIdle(workspaces).catch(() => {});
-
-        // A fix or a review started and left: its conversation begins once its workspace is
-        // up, whether or not anyone opens it. See startPendingConversations.
-        startPendingConversations(workspaces.filter((w) => (w.cluster || 'local') === 'local')).catch(() => {});
 
         // A skill saved - here or by an agent - reaches every workspace: when the seed's version
         // moves, each running workspace is prepared again. Asked once a minute.

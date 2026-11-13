@@ -167,12 +167,13 @@ test('a rebuild is published whether or not the page is on show', () => {
   assert.doesNotMatch(follow, /visibilityState|everyWhileShown/);
 });
 
-test('the conversations strip\'s + checks the workspace before it starts anything, like the rail\'s', () => {
-  for (const file of ['components/WorkspaceConversations.vue', 'components/WorkspaceRail.vue']) {
+test('the conversations strip\'s + has dev-api prepare the workspace before its pane starts, like the rail\'s', () => {
+  for (const [file, starts] of [['components/WorkspaceConversations.vue', 'this.current = conversation.id'], ['components/WorkspaceRail.vue', 'startPaneDetached(']]) {
     const text = source(file);
     const start = text.slice(text.indexOf('async newConversation('));
 
-    assert.ok(start.indexOf('await ensureWorkspaceReady(this.workspace.name)') > -1, file);
-    assert.ok(start.indexOf('await ensureWorkspaceReady(this.workspace.name)') < start.indexOf('startConversation('), file);
+    assert.ok(start.indexOf('requestWorkspace(') > -1, file);
+    assert.ok(start.indexOf('prepareWorkspaceNow(this.workspace.name)') > start.indexOf('requestWorkspace('), file);
+    assert.ok(start.indexOf('prepareWorkspaceNow(this.workspace.name)') < start.indexOf(starts), file);
   }
 });

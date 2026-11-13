@@ -50,9 +50,12 @@ import { isProjectConversationId } from '../conversation-id.mjs';
 // it looked like the button doing nothing. See conversation-pick.mjs.
 import { isDiscussion } from '../conversation-pick.mjs';
 import {
-  listConversations, startConversation, startPaneDetached, workspaceAgentStates, renameConversation, endConversation, forkConversation
+  listConversations, startPaneDetached, workspaceAgentStates, renameConversation, endConversation, forkConversation
 } from '../conversations';
-import { ensureWorkspaceReady, ensureWorkspaceOnOpen, putArtifact, saveArtifact, devServerState, stopDevServer } from '../workspace-tools';
+import { putArtifact, saveArtifact, devServerState, stopDevServer } from '../workspace-tools';
+import {
+  requestWorkspace, prepareWorkspaceNow, workspaceSetups, setupActive, watchSetup
+} from '../workspace-service';
 import { everyWhileShown } from '../read-pacing.mjs';
 import WorkspaceTools from './WorkspaceTools.vue';
 import { watchPopouts } from '../md-popout.mjs';
@@ -273,6 +276,9 @@ export default {
       stopGithub:     [],
       // The unwatch for the pushed workspace statuses; see mounted.
       stopStatusPush: null,
+      /** dev-api's setup of this workspace, pushed as it moves; null when there is none. */
+      setup:          null,
+      stopSetup:      null,
       /** The conversation, in its own window over the page. */
       popped:      false,
       /** The conversation being forked, by id, while its copy is being made. */
@@ -863,6 +869,17 @@ export default {
      * this used to run is gone, and a review posted elsewhere shows here within seconds.
      */
     this.stopStatusPush = watch('/workspaces/status', () => setTimeout(() => this.refreshStatus(false), 0), { every: STATUS_MS });
+    // dev-api's setup of this workspace: a conversation it is still starting is not started here,
+    // and one it has just started shows up in the strip.
+    this.stopSetup = watchSetup(this.workspace.name, (setup) => {
+      const started = (setup?.conversations || []).filter((c) => c.startedAt).length;
+      const before = (this.setup?.conversations || []).filter((c) => c.startedAt).length;
+
+      this.setup = setup;
+      if (started !== before) {
+        this.loadConversations().catch(() => {});
+      }
+    });
     this.$watch(() => [this.status?.pr || 0, this.repo], () => this.watchGithub(), { immediate: true });
     // The column carries the one read on this page that is still an exec on a beat, the branch, so
     // it rests while nobody can see it and catches up once on their return.
@@ -890,6 +907,7 @@ export default {
     this.stopPopouts?.();
     this.stopComments?.();
     this.stopStatusPush?.();
+    this.stopSetup?.();
     this.stopGithub.forEach((stop) => stop());
     this.timers.forEach((t) => clearInterval(t));
     this.stopEvidenceBeat?.();
@@ -1238,7 +1256,7 @@ export default {
       }
       this.tunnelChecked = true;
       try {
-        await ensureWorkspaceOnOpen(this.workspace.name);
+        await prepareWorkspaceNow(this.workspace.name);
       } catch (e) {
         console.debug(`[rail] workspace setup: ${ e?.message || e }`); // eslint-disable-line no-console
       }
@@ -2866,14 +2884,20 @@ export default {
       this.resuming = conversation.id;
       try {
         const workspace = conversation.workspace || this.workspace.name;
+        const setup = workspaceSetups.byName[workspace];
 
         /*
-         * Prepared first, as every other start is. A conversation can be waiting here with its
-         * opening prompt queued while dev-api is still preparing the workspace (an automation's
-         * review registers itself first); starting it bare would run that prompt against a
-         * checkout and skills that are not there yet. A prepared workspace answers from its stamp.
+         * A conversation dev-api is still setting the workspace up for is started by dev-api, the
+         * moment the workspace is prepared: starting it here would run its first message against a
+         * checkout and skills that are not there yet. Anything else is prepared (dev-api skips that
+         * when the workspace already is) and started now, because somebody pressed for it.
          */
-        await ensureWorkspaceReady(workspace);
+        if (setupActive(setup) && (setup.conversations || []).some((c) => c.id === conversation.id && c.delivery === 'queued' && !c.startedAt)) {
+          this.notice = `${ conversation.title || 'This conversation' } starts by itself once the workspace is ready: ${ setup.note }.`;
+
+          return;
+        }
+        await prepareWorkspaceNow(workspace);
         await startPaneDetached(workspace, conversation.id);
         this.liveShown = conversation.id;
         await this.refreshLive();
@@ -2931,10 +2955,10 @@ export default {
     },
 
     /**
-     * A new, empty conversation from the strip's + button, started and shown. Through
-     * ensureWorkspaceReady like every other way in, so its pane has a dev-shell to run in.
+     * A new, empty conversation from the strip's + button, started and shown: registered by dev-api,
+     * the workspace prepared (free when it already is), and the pane started for somebody to type in.
+     * `cli` is which program holds it, from the split button; empty is the default.
      */
-    /** `cli` is which program holds it, from the split button; empty is the default. */
     async newConversation(cli = '') {
       if (this.starting) {
         return;
@@ -2942,10 +2966,13 @@ export default {
       this.starting = true;
       this.error = '';
       try {
-        await ensureWorkspaceReady(this.workspace.name);
-        const started = await startConversation(this.workspace.name, '', '', typeof cli === 'string' ? cli : '');
+        const holder = typeof cli === 'string' ? cli : '';
+        const answer = await requestWorkspace({ name: this.workspace.name, create: false, message: { prompt: '', find: 'none', cli: holder } });
+        const started = answer.conversation;
 
-        await startPaneDetached(this.workspace.name, started.id);
+        // A pod still installing cannot be prepared yet; the pane starts regardless, as it did.
+        await prepareWorkspaceNow(this.workspace.name).catch((e) => console.debug(`[rail] prepare: ${ e?.message || e }`)); // eslint-disable-line no-console
+        await startPaneDetached(this.workspace.name, started.id, holder);
         await this.loadConversations();
         this.liveShown = started.id;
         this.currentConversation = started.id;

@@ -1,0 +1,735 @@
+// dev-api's one workspace service: the request, the setup it becomes, and the parts of server.mjs
+// that carry it - which conversation a message goes to, how the pod is prepared, what the
+// automations ask for, and how a first message is seen taken.
+//
+// Workspaces were made in three places (the page, an automation, `POST /workspaces`), and a
+// conversation's first message was the page's to deliver, so a page closed part-way left a
+// workspace with a conversation nothing was ever said to. These pin the one path that replaced them.
+//
+// server.mjs cannot be imported (it reads a service account token at load), so its functions are
+// taken out of its source and run against fakes - the code under test is the code that ships, as in
+// repo-of-caller.test.mjs.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+
+import {
+  SETUP_STEPS, STEP_NOTES, SETUP_RETRY_MS, MAX_ATTEMPTS, PROMPT_MAX, setupRequest, resolveName, nameContext, newSetup, addConversation,
+  setupToStart, setupToConfirm, setupAdvance, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, deliveryOf, setupNoted,
+} from '../dev-api/workspace-setup.mjs';
+import { isDiscussion } from '../conversation-pick.mjs';
+import { locationSlug } from '../conversation-id.mjs';
+
+const source = fs.readFileSync(new URL('../dev-api/server.mjs', import.meta.url), 'utf8');
+const read = (file) => fs.readFileSync(new URL(`../${ file }`, import.meta.url), 'utf8');
+
+function slice(name) {
+  const start = source.search(new RegExp(`^(async )?function ${ name }\\(`, 'm'));
+  const end = source.indexOf('\n}\n', start);
+
+  assert.ok(start >= 0 && end > start, `server.mjs has no ${ name }`);
+
+  return source.slice(start, end + 2);
+}
+
+function line(prefix) {
+  const at = source.indexOf(prefix);
+
+  assert.ok(at >= 0, `server.mjs has no ${ prefix }`);
+
+  return source.slice(at, source.indexOf('\n', at));
+}
+
+function built(stubs, code, name) {
+  const names = Object.keys(stubs);
+
+  // eslint-disable-next-line no-new-func
+  return new Function(...names, `${ code }\nreturn ${ name };`)(...names.map((n) => stubs[n]));
+}
+
+/* ── The request ────────────────────────────────────────────────────────────────────────────── */
+
+test('a request is checked and put in one shape', () => {
+  const r = setupRequest({
+    name: 'pr-123', repo: 'rancher/security-ui-exts', title: '  Fix   the\nthing ', message: { prompt: 'Review it', title: 'Review #123' },
+  });
+
+  assert.equal(r.name, 'pr-123');
+  assert.equal(r.title, 'Fix the thing');
+  assert.equal(r.create, true);
+  assert.deepEqual(r.message, {
+    prompt: 'Review it', title: 'Review #123', conversation: '', from: '', context: '', cli: '', find: 'title', open: 'send',
+  });
+  assert.equal(setupRequest({ name: 'x', create: false }).create, false);
+  assert.equal(setupRequest({ name: 'x' }).message, null, 'no message: a workspace with nothing started in it');
+});
+
+test('a request that is not one is a 400 saying what is wrong', () => {
+  const bad = [
+    [{}, /Name the workspace/],
+    [{ name: 'Has Caps' }, /not a workspace name/],
+    [{ name: 'a'.repeat(41) }, /not a workspace name/],
+    [{ name: 'x', repo: 'not a repo' }, /not a repository/],
+    [{ name: 'x', rancherUrl: 'ftp://x' }, /not a Rancher URL/],
+    [{ name: 'x', cluster: 'c-m-123' }, /local cluster/],
+    [{ name: 'x', message: { find: 'first' } }, /"find" is one of/],
+    [{ name: 'x', message: { open: 'yes' } }, /"open" is one of/],
+    [{ name: 'x', message: { cli: 'gpt' } }, /"cli"/],
+    [{ name: 'x', message: { conversation: 'p-x; rm -rf /' } }, /not a conversation id/],
+    [{ name: 'x', message: { prompt: 'x'.repeat(PROMPT_MAX + 1) } }, /longer than/],
+  ];
+
+  for (const [body, why] of bad) {
+    assert.throws(() => setupRequest(body), (e) => e.status === 400 && why.test(e.message), JSON.stringify(body).slice(0, 80));
+  }
+});
+
+test('work that has a workspace keeps it; new work is leased, and says so in its name', () => {
+  const names = new Set(['pr-1', 'lte-pr-2']);
+
+  assert.equal(resolveName('pr-1', 'lte-workspace', names), 'pr-1', 'an old plain workspace is the one');
+  assert.equal(resolveName('pr-2', 'lte-workspace', names), 'lte-pr-2');
+  assert.equal(resolveName('pr-3', 'lte-workspace', names), 'lte-pr-3', 'new work gets the prefix');
+  assert.equal(resolveName('lte-pr-4', 'lte-workspace', names), 'lte-pr-4', 'never twice');
+  assert.equal(resolveName('pr-5', 'rancher-dev', names), 'pr-5', 'another App: the name as asked');
+  assert.equal(resolveName('a'.repeat(38), 'lte-workspace', names), 'a'.repeat(38), 'no prefix past 40');
+});
+
+test('the skills are laid out for what the name says', () => {
+  assert.deepEqual(nameContext('lte-issue-18062'), { issue: 18062, pr: null });
+  assert.deepEqual(nameContext('pr-19840'), { issue: null, pr: 19840 });
+  assert.deepEqual(nameContext('lte-sure-12167'), { issue: null, pr: null });
+});
+
+/* ── The setup ──────────────────────────────────────────────────────────────────────────────── */
+
+const asked = (over = {}) => setupRequest({ name: 'lte-pr-9', repo: 'rancher/dashboard', ...over });
+const queued = (id, title = 'Review #9') => ({
+  id, title, reused: false, delivery: 'queued',
+});
+
+test('a setup walks its steps in order to done, and says what it did', () => {
+  const record = newSetup(asked(), { name: 'lte-pr-9', created: true, now: 1000 });
+
+  addConversation(record, queued('p-lte-pr-9-1'), { prompt: 'Review it' }, 1000);
+  assert.equal(record.step, SETUP_STEPS[0]);
+  assert.equal(record.note, STEP_NOTES[SETUP_STEPS[0]]);
+  for (const step of SETUP_STEPS) {
+    assert.equal(record.step, step);
+    setupAdvance(record, step, 2000);
+  }
+  assert.equal(record.state, 'done');
+  assert.match(record.note, /Review #9 took its first message/);
+  assert.ok(record.finishedAt);
+  assert.deepEqual(Object.keys(record.done), SETUP_STEPS);
+});
+
+test('only a conversation with a message waiting has its pane started, and its message watched', () => {
+  const record = newSetup(asked(), { name: 'lte-pr-9', created: false });
+
+  addConversation(record, queued('p-lte-pr-9-1'), { prompt: 'Review it' });
+  addConversation(record, {
+    id: 'p-lte-pr-9-2', title: 'Conversation', reused: false, delivery: 'none',
+  }, { prompt: '' });
+  addConversation(record, {
+    id: 'p-lte-pr-9-3', title: 'Fix', reused: true, delivery: 'typed',
+  }, { prompt: 'go' });
+
+  assert.deepEqual(setupToStart(record).map((c) => c.id), ['p-lte-pr-9-1'], 'a quiet one is left for a person: a claude with no prompt is an idle one nothing can close');
+  assert.deepEqual(setupToConfirm(record).map((c) => c.id), ['p-lte-pr-9-1']);
+  assert.equal(record.conversations[0].prompt, 'Review it', 'kept, so it can be typed in');
+  assert.equal(record.conversations[2].prompt, '', 'typed already: nothing to keep');
+});
+
+test('a second request joins a setup still going, and takes a finished one back to its conversations', () => {
+  const record = newSetup(asked(), { name: 'lte-pr-9', created: true });
+
+  addConversation(record, queued('p-lte-pr-9-1'), { prompt: 'one' });
+  setupAdvance(record, 'bundle');
+  addConversation(record, queued('p-lte-pr-9-2', 'CI #9'), { prompt: 'two' });
+  assert.equal(record.step, 'namespace', 'still early: nothing to go back for');
+  assert.deepEqual(record.conversations.map((c) => c.id), ['p-lte-pr-9-1', 'p-lte-pr-9-2']);
+
+  for (const step of SETUP_STEPS.slice(1)) {
+    setupAdvance(record, step);
+  }
+  assert.equal(record.state, 'done');
+  addConversation(record, queued('p-lte-pr-9-3', 'Again'), { prompt: 'three' });
+  assert.equal(record.state, 'working');
+  assert.equal(record.step, 'conversation', 'the workspace is up and prepared: only the starting is left');
+  assert.equal(record.finishedAt, null);
+});
+
+test('a failed step is tried again on the schedule, then stops for a person; a token is waited for', () => {
+  const record = newSetup(asked(), { name: 'lte-pr-9', created: true });
+
+  setupFailed(record, new Error('Fleet has not applied it'), 10_000);
+  assert.equal(record.state, 'working');
+  assert.equal(record.retryAt, 10_000 + SETUP_RETRY_MS[0]);
+  assert.equal(setupDue(record, 10_000), false);
+  assert.equal(setupDue(record, 10_000 + SETUP_RETRY_MS[0]), true);
+  for (let i = 1; i < MAX_ATTEMPTS; i++) {
+    setupFailed(record, 'again', 20_000);
+  }
+  assert.equal(record.state, 'failed');
+  assert.equal(record.retryAt, 0);
+  assert.equal(setupDue(record, Infinity), false, 'stopped: Retry is a person\'s');
+
+  setupResumed(record, 30_000);
+  assert.equal(record.state, 'working');
+  assert.equal(record.attempts, 0);
+  assert.equal(setupDue(record, 30_000), true);
+
+  setupFailed(record, 'No Rancher token works', 40_000, { needs: 'rancher-token' });
+  assert.equal(record.state, 'waiting');
+  assert.equal(record.needs, 'rancher-token');
+  assert.equal(record.attempts, 0, 'waiting on a dashboard is not a failure');
+  assert.equal(setupDue(record, 40_000 + SETUP_RETRY_MS[2]), true, 'and is looked at again');
+
+  setupFailed(record, 'deleted', 50_000, { final: true });
+  assert.equal(record.state, 'failed', 'nothing a retry could change');
+});
+
+test('a progress note moves the revision only when it changes', () => {
+  const record = newSetup(asked(), { name: 'lte-pr-9', created: true });
+  const rev = record.rev;
+
+  assert.equal(setupNoted(record, 'waiting for its pod'), true);
+  assert.equal(setupNoted(record, 'waiting for its pod'), false);
+  assert.equal(record.rev, rev + 1);
+});
+
+test('a finished setup is kept a day, a failed one a week', () => {
+  const day = 24 * 60 * 60_000;
+  const done = { state: 'done', finishedAt: new Date(0).toISOString() };
+  const failed = { state: 'failed', finishedAt: new Date(0).toISOString() };
+
+  assert.equal(setupExpired(done, day - 1), false);
+  assert.equal(setupExpired(done, day + 1), true);
+  assert.equal(setupExpired(failed, day + 1), false);
+  assert.equal(setupExpired(failed, 7 * day + 1), true);
+  assert.equal(setupExpired({ state: 'working', finishedAt: null }, Infinity), false);
+});
+
+test('a page is told everything but the prompts', () => {
+  const record = newSetup(asked(), { name: 'lte-pr-9', created: true });
+
+  addConversation(record, queued('p-lte-pr-9-1'), { prompt: 'a secret plan' });
+  const summary = setupSummary(record);
+
+  assert.equal(JSON.stringify(summary).includes('a secret plan'), false);
+  assert.deepEqual(summary.steps, SETUP_STEPS);
+  assert.equal(summary.conversations[0].id, 'p-lte-pr-9-1');
+  assert.equal(setupSummary(null), null);
+});
+
+test('what the agent pod says about a first message', () => {
+  assert.equal(deliveryOf('TAKEN\n'), 'taken');
+  assert.equal(deliveryOf('QUEUED'), 'waiting');
+  assert.equal(deliveryOf('NOPANE'), 'nopane');
+  assert.equal(deliveryOf(''), 'nopane');
+});
+
+/* ── Which conversation a message goes to ───────────────────────────────────────────────────── */
+
+/** wsConversation over a fake agent pod: `existing` is [id, title, alive?, state?]. */
+function conversationIn(existing = []) {
+  const list = existing.map(([id, title, alive = false, state = '']) => ({
+    id, title, alive, state,
+  }));
+  const done = [];
+  const stubs = {
+    agentSessions: async(verb, ...args) => {
+      done.push(`sessions ${ verb }${ args.length ? ` ${ args.join(' ') }` : '' }`);
+      if (verb === 'ids') {
+        return { pod: { metadata: { namespace: 'dev-agents', name: 'agent-0' } }, out: '@@END\n' };
+      }
+      if (verb === 'list') {
+        return { out: list.map((c) => `${ c.id }\t${ c.title }\t\n`).join('') };
+      }
+      if (verb === 'new') {
+        const id = `p-${ args[0] }${ args[1] ? `_${ args[1] }` : '' }-${ list.length + 1 }`;
+
+        list.push({ id, title: '', alive: false });
+
+        return { out: `${ id }\n` };
+      }
+      if (verb === 'rename') {
+        list.find((c) => c.id === args[0]).title = args[1];
+
+        return { out: 'ok\n' };
+      }
+      throw new Error(`unexpected ${ verb }`);
+    },
+    paneAlive:         async(pod, id) => !!list.find((c) => c.id === id)?.alive,
+    conversationDoc:   async() => ({ items: Object.fromEntries(list.map((c) => [c.id, { state: c.state }])) }),
+    stageContext:      async(pod, id) => done.push(`context ${ id }`),
+    queueFirstMessage: async(pod, id, text) => done.push(`queue ${ id } ${ text }`),
+    typeIntoPane:      async(pod, id, text) => {
+      done.push(`type ${ id } ${ text }`);
+
+      return list.find((c) => c.id === id)?.alive ? 'SENT' : 'NOPANE';
+    },
+    isDiscussion,
+    locationSlug,
+    PANE_SEND_FAILURE: {},
+  };
+  const code = [line('const CONVERSATION_ID ='), slice('failure'), slice('conversationsIn'), slice('wsConversation')].join('\n');
+  const wsConversation = built(stubs, code, 'wsConversation');
+
+  return { done, list, say: (workspace, m) => wsConversation(workspace, setupRequest({ name: workspace, message: m }).message) };
+}
+
+test('a new conversation is registered, named, given its context and its message queued, in that order', async() => {
+  const { done, say } = conversationIn();
+  const c = await say('lte-pr-9', {
+    title: 'Review #9', prompt: 'Review it', context: 'quietly', from: 'pr-9-review',
+  });
+
+  assert.deepEqual(c, {
+    id: 'p-lte-pr-9_pr-9-review-1', title: 'Review #9', reused: false, delivery: 'queued',
+  });
+  const order = ['sessions rename p-lte-pr-9_pr-9-review-1 Review #9', 'context p-lte-pr-9_pr-9-review-1', 'queue p-lte-pr-9_pr-9-review-1 Review it'].map((d) => done.indexOf(d));
+
+  assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), done.join(' | '));
+});
+
+test('the conversation of that title is found: typed into if running, resumed with it if it stopped', async() => {
+  const running = conversationIn([['p-ws-1', 'Fix #9', true]]);
+
+  assert.equal((await running.say('ws', { title: 'Fix #9', prompt: 'again' })).delivery, 'typed');
+  assert.ok(running.done.includes('type p-ws-1 again'));
+  assert.ok(!running.done.some((d) => d.startsWith('queue')));
+
+  const stopped = conversationIn([['p-ws-1', 'Fix #9', false]]);
+  const c = await stopped.say('ws', { title: 'Fix #9', prompt: 'again' });
+
+  assert.deepEqual(c, {
+    id: 'p-ws-1', title: 'Fix #9', reused: true, delivery: 'queued',
+  });
+  assert.ok(!stopped.done.some((d) => d.startsWith('sessions new')));
+});
+
+test('an open conversation can be left alone, or stepped round', async() => {
+  const left = conversationIn([['p-ws-1', 'Review #9', true]]);
+
+  assert.equal((await left.say('ws', { title: 'Review #9', prompt: 'review', open: 'leave' })).delivery, 'left');
+  assert.ok(!left.done.some((d) => /^(type|queue|context)/.test(d)), 'nothing queued, nothing typed');
+
+  const beside = conversationIn([['p-ws-1', 'Review #9', true]]);
+  const c = await beside.say('ws', { title: 'Review #9', prompt: 'review', open: 'new' });
+
+  assert.notEqual(c.id, 'p-ws-1');
+  assert.equal(c.delivery, 'queued');
+});
+
+test('a conversation waiting on its person\'s answer is never typed into', async() => {
+  const { done, say } = conversationIn([['p-ws-1', 'Fix #9', true, 'input']]);
+
+  await assert.rejects(say('ws', { title: 'Fix #9', prompt: 'more' }), (e) => e.status === 409 && /waiting on your answer/.test(e.message));
+  assert.ok(!done.some((d) => d.startsWith('type')));
+});
+
+test('one that stops as it is typed into is queued instead', async() => {
+  const flaky = conversationIn([['p-ws-1', 'Fix #9', true]]);
+  let looks = 0;
+
+  // Running when it is looked at; gone by the time it is typed into.
+  Object.defineProperty(flaky.list[0], 'alive', { get: () => looks++ === 0 });
+  const c = await flaky.say('ws', { title: 'Fix #9', prompt: 'go' });
+
+  assert.equal(c.delivery, 'queued');
+  assert.ok(flaky.done.includes('queue p-ws-1 go'));
+});
+
+test('"any" is the title, else the newest of the workspace\'s own, never a discussion; "none" is always new', async() => {
+  const any = conversationIn([['p-ws-1', 'Review #9'], ['p-ws-2', 'Fix #9'], ['p-ws_x-3', 'Discuss comment #4']]);
+
+  assert.equal((await any.say('ws', { title: 'Conversation', prompt: '', find: 'any' })).id, 'p-ws-2');
+
+  const none = conversationIn([['p-ws-1', 'CI #9']]);
+
+  assert.notEqual((await none.say('ws', { title: 'CI #9', prompt: 'triage', find: 'none' })).id, 'p-ws-1');
+  assert.ok(!none.done.includes('sessions list ws'), 'not even looked for');
+
+  const quiet = conversationIn([]);
+  const made = await quiet.say('ws', { title: 'Conversation', prompt: '', find: 'any' });
+
+  assert.equal(made.delivery, 'none');
+  assert.ok(!quiet.done.some((d) => d.startsWith('queue')), 'nothing said to it');
+});
+
+test('a conversation named by id is that one, or a 404', async() => {
+  const it = conversationIn([['p-ws-1', 'Fix #9'], ['p-ws-2', 'Feedback on #9']]);
+
+  assert.equal((await it.say('ws', { conversation: 'p-ws-2', prompt: 'address it' })).id, 'p-ws-2');
+  await assert.rejects(it.say('ws', { conversation: 'p-ws-7', prompt: 'x' }), (e) => e.status === 404);
+});
+
+/* ── Preparing the pod ──────────────────────────────────────────────────────────────────────── */
+
+/** wsPrepare with every pod step answering, and the checkout answering `checkouts` in turn. */
+function preparing(checkouts, { token = 'token-x:abc', context = null, handed = false } = {}) {
+  const asked = [];
+  const stubs = {
+    baseScript:           () => 'BASE',
+    seedMark:             () => 'v1',
+    seedVersion:          async() => 'v1',
+    seedCurrent:          () => false,
+    seedCheckScript:      () => 'SEEDCHECK',
+    seedScript:           (o) => `SEED ${ o.issue }/${ o.pr }`,
+    toolsCheckScript:     () => 'TOOLSCHECK',
+    toolsMissing:         () => [],
+    toolsScript:          () => 'TOOLS',
+    wsRancherToken:       async() => ({ token, host: '', handed }),
+    wsSetup:              { tokens: new Map(), prepared: new Map(), tokenFailed: new Map() },
+    githubToken:          async() => 'gh-token',
+    githubViewer:         async() => 'someone',
+    environmentScript:    (o) => `ENV ${ o.browserCdp }`,
+    cdpBase:              async() => 'http://cdp',
+    GITHUB_BROWSER_CDP:   'http://github-browser',
+    DEV_API_FOR_PODS:     'http://dev-api',
+    LTE_PREFIX:           'lte-',
+    NeedsDashboard:       class NeedsDashboard extends Error {},
+    nameContext,
+    secretFromStores:     async() => '',
+    k8s:                  async() => ({ spec: { values: { repo: 'rancher/security-ui-exts', rancherUrl: 'https://rancher.example' } } }),
+    INSTANCES:            '/apis/appsplus.io/v1alpha1/appinstances',
+    checkoutScript:       (o) => `CHECKOUT ${ o.repo } ${ o.pr }`,
+    WS_CHECKOUT_TRIES:    3,
+    WS_CHECKOUT_RETRY_MS: 0,
+    inWorkspacePod:       async(target, ws, script) => {
+      asked.push(script);
+      if (script.startsWith('CHECKOUT')) {
+        return checkouts[Math.min(asked.filter((s) => s.startsWith('CHECKOUT')).length, checkouts.length) - 1];
+      }
+      if (script.startsWith('SEED ')) {
+        return 'SEED-OK';
+      }
+      if (script.startsWith('ENV')) {
+        return 'ENV-OK';
+      }
+
+      return { BASE: 'BASE-OK' }[script] || '';
+    },
+  };
+  const prepare = built(stubs, slice('wsPrepare'), 'wsPrepare');
+
+  return {
+    prepare: (name = 'lte-pr-857') => prepare({ namespace: 'dev-x', pod: 'p', restarts: 0 }, name, { context }, () => {}), asked, stubs,
+  };
+}
+
+const FAILED_FETCH = 'fatal: couldn\'t find remote ref pull/857/head\nCHECKOUT-PENDING\nCHECKOUT-OK\n';
+
+test('a pull request whose head never checks out is an error, with git\'s reason, not a success', async() => {
+  const { prepare, asked } = preparing([FAILED_FETCH]);
+
+  await assert.rejects(prepare(), /Pull request #857's head did not check out, so the tree is not the change: fatal: couldn't find remote ref pull\/857\/head/);
+  assert.equal(asked.filter((s) => s.startsWith('CHECKOUT')).length, 3, 'asked again before believing it');
+  assert.ok(asked.includes('CHECKOUT rancher/security-ui-exts 857'), 'from the Installation\'s repository');
+});
+
+test('a checkout still landing is waited for, and a prepared pod remembered', async() => {
+  const { prepare, stubs } = preparing(['CHECKOUT-PENDING\nCHECKOUT-OK\n', 'CHECKOUT-OK\n']);
+
+  await prepare();
+  assert.equal(stubs.wsSetup.prepared.get('lte-pr-857')?.key, 'p:0:v1');
+});
+
+test('no clone after the pod says it is ready is an error the setup retries, not a success', async() => {
+  const { prepare, stubs } = preparing(['NO-CHECKOUT\n']);
+
+  await assert.rejects(prepare('lte-issue-12'), /The checkout is not there yet/);
+  assert.equal(stubs.wsSetup.prepared.size, 0, 'not remembered as prepared');
+});
+
+test('the skills are laid out for the workspace\'s issue or pull request, and a leased one drives the shared browser', async() => {
+  const issue = preparing(['CHECKOUT-OK\n']);
+
+  await issue.prepare('lte-issue-12');
+  assert.ok(issue.asked.includes('SEED 12/'), issue.asked.join(' | '));
+  assert.ok(issue.asked.includes('ENV http://cdp'));
+
+  const own = preparing(['CHECKOUT-OK\n']);
+
+  await own.prepare('issue-12');
+  assert.ok(own.asked.includes('ENV http://localhost:9222'), 'an all-in-one workspace has its own browser');
+});
+
+test('no Rancher token anywhere waits for a dashboard rather than failing', async() => {
+  const { prepare, stubs } = preparing(['CHECKOUT-OK\n'], { token: '' });
+
+  await assert.rejects(prepare(), (e) => e instanceof stubs.NeedsDashboard);
+});
+
+test('a dashboard\'s token that does not work is said, and not asked for again within the hour', async() => {
+  const it = preparing(['CHECKOUT-OK\n'], { token: '', handed: true });
+
+  await assert.rejects(it.prepare(), (e) => !(e instanceof it.stubs.NeedsDashboard) && /handed over does not answer/.test(e.message));
+  assert.ok(it.stubs.wsSetup.tokenFailed.has('lte-pr-857'));
+  const again = preparing(['CHECKOUT-OK\n'], { token: '' });
+
+  again.stubs.wsSetup.tokenFailed.set('lte-pr-857', Date.now());
+  // The same stubs object is what the function closed over, so mark it there.
+  await assert.rejects(again.prepare(), (e) => !(e instanceof again.stubs.NeedsDashboard), 'no second mint to ask for');
+});
+
+/* ── What the automations ask for ───────────────────────────────────────────────────────────── */
+
+function reviewing({ delivery = 'queued', created = true } = {}) {
+  const requests = [];
+  const writes = [];
+  const stubs = {
+    workspaceRequest:         async(body) => {
+      requests.push(body);
+
+      return {
+        name: 'lte-pr-9', created, conversation: { id: 'p-lte-pr-9-1', title: body.message.title, delivery },
+      };
+    },
+    wsSetupSettled:           async() => ({ state: 'done', step: 'delivered' }),
+    WS_AUTOMATION_WAIT_MS:    1,
+    readReview:               async() => null,
+    writeReview:              async(n, file, body) => writes.push([file, body.state]),
+    rememberReviewWorkspace:  () => {},
+    liveReviewOf:             () => null,
+    reviewPrompt:             (n, repo) => `review ${ repo }#${ n }`,
+    setupSummary,
+  };
+  const code = [line('const QUIET_CONVERSATION_TITLE ='), slice('reviewWorkspaceFor'), slice('settledNote'), slice('reviewHere')].join('\n');
+
+  return { reviewHere: built(stubs, code, 'reviewHere'), requests, writes };
+}
+
+test('a review is the review\'s own conversation with its prompt, and an open one is left alone', async() => {
+  const { reviewHere, requests, writes } = reviewing();
+  const answer = await reviewHere(9, 'rancher/dashboard', 'A title');
+
+  assert.deepEqual(requests[0], {
+    name:    'pr-9',
+    repo:    'rancher/dashboard',
+    title:   'A title',
+    context: { pr: 9 },
+    message: {
+      title: 'Review #9', prompt: 'review rancher/dashboard#9', from: 'pr-9-review', open: 'leave',
+    },
+  });
+  assert.deepEqual(writes, [['run.json', 'starting']]);
+  assert.match(answer.note, /^Started Review #9, made for it, in lte-pr-9\.$/);
+
+  const open = reviewing({ delivery: 'left', created: false });
+  const left = await open.reviewHere(9, 'rancher/dashboard');
+
+  assert.equal(left.already, true);
+  assert.deepEqual(open.writes, [], 'the open review\'s own record stays as it says');
+});
+
+test('start=0 makes and prepares the workspace with a quiet conversation in it, and says nothing to an agent', async() => {
+  const { reviewHere, requests, writes } = reviewing({ delivery: 'none' });
+  const answer = await reviewHere(857, 'rancher/security-ui-exts', '', false);
+
+  assert.deepEqual(requests[0].message, { title: 'Conversation', prompt: '', find: 'any' });
+  assert.deepEqual(writes, []);
+  assert.equal(answer.started, false);
+  assert.match(answer.note, /no review was started/);
+});
+
+/* ── Seeing the first message taken ─────────────────────────────────────────────────────────── */
+
+function delivering(states) {
+  const done = [];
+  const stubs = {
+    setupToConfirm,
+    agentSessions:     async() => ({ pod: { metadata: { namespace: 'dev-agents', name: 'agent-0' } } }),
+    DELIVERY_WAIT_MS:  0,
+    firstMessageState: async() => states.shift() || 'taken',
+    wsStartPane:       async(ws, id) => done.push(`start ${ id }`),
+    typeIntoPane:      async(pod, id, text) => {
+      done.push(`type ${ id } ${ text }`);
+
+      return 'SENT';
+    },
+    inAgent:           async(pod, argv) => done.push(`agent ${ argv[3] } ${ argv[4] }`),
+    PANE_SEND_FAILURE: {},
+    WS_POD_WAIT_MS:    0,
+    AGENT_DIR:         '/workspace',
+  };
+  const start = source.indexOf('const WS_STEPS = {');
+  const steps = built(stubs, source.slice(start, source.indexOf('\n};\n', start) + 3).replace(/^const WS_STEPS/, 'const WS_STEPS_'), 'WS_STEPS_');
+
+  return { delivered: steps.delivered, done };
+}
+
+test('a first message read off the queue is taken; one a pane started without reading is typed in, and unqueued', async() => {
+  const record = newSetup(asked(), { name: 'lte-pr-9', created: false });
+
+  addConversation(record, queued('p-lte-pr-9-1'), { prompt: 'Review it' });
+  const taken = delivering(['taken']);
+
+  await taken.delivered(record, () => {});
+  assert.ok(record.conversations[0].takenAt);
+  assert.equal(record.conversations[0].delivery, 'queued');
+  assert.equal(record.conversations[0].prompt, '', 'not kept once it has been said');
+  assert.deepEqual(taken.done, []);
+
+  const late = newSetup(asked(), { name: 'lte-pr-9', created: false });
+
+  addConversation(late, queued('p-lte-pr-9-1'), { prompt: 'Review it' });
+  const missed = delivering(['waiting']);
+
+  await missed.delivered(late, () => {});
+  assert.equal(late.conversations[0].delivery, 'typed');
+  assert.deepEqual(missed.done, ['type p-lte-pr-9-1 Review it', 'agent unqueue p-lte-pr-9-1']);
+});
+
+/* ── The wiring ─────────────────────────────────────────────────────────────────────────────── */
+
+test('the page makes, deletes, starts and stops workspaces only through dev-api', () => {
+  const api = read('api.ts');
+  const body = (name) => api.slice(api.indexOf(`export async function ${ name }(`), api.indexOf('\n}\n', api.indexOf(`export async function ${ name }(`)));
+
+  assert.match(body('createWorkspace'), /requestWorkspace\(/);
+  assert.doesNotMatch(body('createWorkspace'), /management\/create|createWorkspaceInstance/);
+  assert.match(body('deleteWorkspace'), /deleteWorkspaceVia\(name, true\)/);
+  assert.match(body('setWorkspaceRunning'), /setWorkspaceRunningVia\(/);
+  assert.match(body('setWorkspaceRole'), /setWorkspaceRoleVia\(/);
+  for (const gone of ['ensureWorkspaceReady', 'ensureWorkspaceOnOpen', 'startPendingConversations', 'queuedNotStarted']) {
+    for (const file of ['api.ts', 'reviews.ts', 'workspace-tools.ts', 'conversations.ts', 'components/WorkspaceRail.vue', 'components/WorkspaceConversations.vue', 'components/DevSidebar.vue']) {
+      assert.doesNotMatch(read(file), new RegExp(`\\b${ gone }\\(`), `${ gone } in ${ file }`);
+    }
+  }
+});
+
+test('every button that starts work starts it through dev-api, with its first message', () => {
+  const reviews = read('reviews.ts');
+
+  for (const name of ['startPrReview', 'startIssueFix', 'startJiraTriage', 'startAlertFix', 'startDependabotReview', 'startCiTriage']) {
+    const at = reviews.indexOf(`export async function ${ name }(`);
+    const fn = reviews.slice(at, reviews.indexOf('\n}\n', at));
+
+    assert.match(fn, /startWork\(store, \{/, name);
+    assert.match(fn, /prompt: /, `${ name } says something`);
+    assert.doesNotMatch(fn, /startConversation\(|queuePrompt\(|startPaneDetached\(/, name);
+  }
+  assert.match(reviews.slice(reviews.indexOf('async function startWork(')), /requestWorkspace\(/);
+});
+
+test('a stopped conversation sent something is resumed with it, not without it', () => {
+  const session = read('seed/claude-session.sh');
+
+  assert.match(session, /claude --dangerously-skip-permissions --resume "\$CONVERSATION" "\$\{OPEN\[@\]\}"/);
+  assert.match(session, /claude --dangerously-skip-permissions --continue "\$\{OPEN\[@\]\}"/);
+});
+
+test('the routes are there, and the setups are pushed and swept', () => {
+  for (const route of [
+    "['POST', /^\\/workspaces$/",
+    "['GET', /^\\/workspaces\\/setup$/",
+    "['POST', /^\\/workspaces\\/([a-z0-9][a-z0-9-]{0,40})\\/setup\\/retry$/",
+    "['POST', /^\\/workspaces\\/([a-z0-9][a-z0-9-]{0,40})\\/rancher-token$/",
+    "['DELETE', /^\\/workspaces\\/([a-z0-9][a-z0-9-]{0,40})$/",
+  ]) {
+    assert.ok(source.includes(route), route);
+  }
+  assert.match(source, /\[\/\^\\\/workspaces\\\/setup\$\/, 15_000\]/);
+  assert.match(source.slice(source.indexOf('server.listen(PORT')), /setInterval\(\(\) => wsSetupTick\(\)/);
+  assert.match(slice('wsSetupSave'), /wsSetupPublish\(record\.name\)/);
+  // A token is handed over only by a dashboard, never from inside a workspace.
+  const token = source.slice(source.indexOf("rancher-token$/, async"), source.indexOf("rancher-token$/, async") + 400);
+
+  assert.match(token, /callerOf\(req\)[\s\S]*\.workspace\)[\s\S]*403/);
+});
+
+test('the rail does not stretch an empty strip over its "No conversation" message', () => {
+  const rail = read('components/WorkspaceRail.vue');
+
+  assert.match(rail, /class="workspace-rail__live-tabs"\s*\n\s*:class="\{ 'workspace-rail__live-tabs--empty': !railConversations\.length \}"/);
+  assert.match(rail, /&__live-tabs--empty \{\s*flex: 0 0 auto;\s*\}/);
+});
+
+/* ── What the review of this found ──────────────────────────────────────────────────────────── */
+
+test('a DELETE removes only a workspace: dev-system and dev-agents are named the same way and are nobody\'s', async() => {
+  const calls = [];
+  const namespaces = {
+    'dev-system': { metadata: { name: 'dev-system', labels: {} } },
+    'dev-lte-pr-9': { metadata: { name: 'dev-lte-pr-9', labels: { 'dev.rancher.io/workspace': 'lte-pr-9' } } },
+  };
+  const stubs = {
+    INSTANCES:            '/apis/appsplus.io/v1alpha1/appinstances',
+    LABEL_WORKSPACE:      'dev.rancher.io/workspace',
+    k8s:                  async(path, init = {}) => {
+      calls.push(`${ init.method || 'GET' } ${ path }`);
+      const ns = /^\/api\/v1\/namespaces\/([^/]+)$/.exec(path)?.[1];
+
+      if (ns && namespaces[ns]) {
+        return namespaces[ns];
+      }
+      if (path.endsWith('/appinstances/rancher-master')) {
+        return { metadata: { name: 'rancher-master', labels: {} } };
+      }
+      throw Object.assign(new Error('not found'), { status: 404 });
+    },
+    workspaceDirs:        () => [],
+    failure:              (status, message) => Object.assign(new Error(message), { status }),
+    wsSetupForget:        () => {},
+    wsSetup:              { tokens: new Map(), prepared: new Map() },
+    heldConversations:    async() => [],
+    endHeldConversation:  async() => true,
+    conversationProject:  () => '',
+    TOOL_KINDS:           [],
+    stopTool:             async() => null,
+    CLEANUP_FINALIZER:    'appsplus.io/cleanup',
+    PREVIEW_APP:          'dashboard-preview',
+    NAMESPACE:            'dev-system',
+    WS_SA:                'dev-workspace',
+    removeTree:           async() => true,
+    workspaceMoved:       () => {},
+    kickStatusTick:       () => {},
+    hubPublish:           () => {},
+  };
+  const workspaceDelete = built(stubs, slice('workspaceDelete'), 'workspaceDelete');
+
+  await assert.rejects(workspaceDelete('system'), (e) => e.status === 404);
+  await assert.rejects(workspaceDelete('rancher-master'), (e) => e.status === 400, 'an Installation that is not a workspace');
+  assert.ok(!calls.some((c) => c.startsWith('DELETE /api/v1/namespaces/dev-system')), calls.join(' | '));
+
+  await workspaceDelete('lte-pr-9');
+  assert.ok(calls.includes('DELETE /api/v1/namespaces/dev-lte-pr-9'), 'a workspace\'s own, left with no Installation to take it');
+});
+
+test('a token is tried on the pod\'s own Rancher and every candidate, and nothing that is not a token or a URL reaches the shell', async() => {
+  const { firstWorkingTokenScript } = await import('../workspace-provision.mjs');
+  const script = firstWorkingTokenScript(['token-a:abc', "bad'; rm -rf /;'"], ['https://rancher.example/', '', "https://x'; id;'", 'https://dash.example']);
+
+  assert.match(script, /^for H in "\$API" 'https:\/\/rancher\.example' 'https:\/\/dash\.example'; do$/m);
+  assert.match(script, /T='token-a:abc'/);
+  assert.doesNotMatch(script, /rm -rf|id;/);
+  assert.match(script, /echo "\$T \$H"/, 'which Rancher it answered on, for the environment');
+});
+
+test('a resume that ran and ended is not said again in a fresh conversation', () => {
+  const session = read('seed/claude-session.sh');
+  const block = session.slice(session.indexOf('if [ -n "$CONVERSATION" ]; then'), session.indexOf('PROMPT=""', session.indexOf('if [ -n "$CONVERSATION" ]; then')));
+
+  assert.doesNotMatch(block, /"\$\{OPEN\[@\]\}" 2>\/dev\/null \|\|\s*\n\s*claude/, 'no unconditional fresh fallback after a resume');
+  assert.match(block, /\$\(\( \$\(date \+%s\) - tried \)\) -lt 10/);
+});
+
+test('ids read back off the shared disk are checked before they go near a shell, and a shell is never typed into', () => {
+  const load = slice('wsSetupLoad');
+
+  assert.match(load, /CONVERSATION_ID\.test\(/);
+  assert.match(slice('typeIntoPane'), /agentInPane\(pod, id\)[\s\S]*NOAGENT/);
+  assert.match(slice('wsStartPane'), /CONVERSATION_ID\.test\(id\)/);
+});
+
+test('one preparation of a tree at a time, and the stamp is checked inside the lock', () => {
+  const once = slice('wsPrepareOnce');
+
+  assert.match(once, /wsLocked\(`\$\{ name \}\\u0000prepare`/);
+  assert.ok(once.indexOf('wsSetup.prepared.get(name)') > once.indexOf('wsLocked('));
+  assert.match(source, /async prepare\(record, say\) \{\n\s*await wsPrepareOnce\(/);
+  assert.match(slice('workspacePrepare'), /wsPrepareOnce\(/);
+});

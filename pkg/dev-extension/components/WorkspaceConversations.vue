@@ -20,14 +20,16 @@ import {
   LABEL_WORKSPACE, WORKSPACE_CONTAINER, workspaceTerminalCommand
 } from '../api';
 import {
-  listConversations, startConversation, endConversation, renameConversation, startedConversations, conversationStates, snapshotFromAnswer, statesFromSnapshot, STUDIO_CLUSTER, KUBECTL
+  listConversations, conversationHandle, endConversation, renameConversation, startedConversations, conversationStates, snapshotFromAnswer, statesFromSnapshot, STUDIO_CLUSTER, KUBECTL
 } from '../conversations';
 import { watch } from '../events';
 import { CLI_CHOICES, cliMark } from '../agent-clis.mjs';
 import { readPrefs } from '../prefs';
 import { agentStateOf } from '../workspace-status';
 import { prepareWorkspace } from '../reviews';
-import { ensureWorkspaceReady } from '../workspace-tools';
+import {
+  requestWorkspace, prepareWorkspaceNow, watchSetup, retrySetup, setupActive, setupPrepared
+} from '../workspace-service';
 import { ensureDefaultShare } from '../previews';
 import { note } from '../dev-log.mjs';
 
@@ -81,6 +83,10 @@ export default {
       // the pod has been up while this page was open - once it has, every pane stays.
       started:       {},
       wasUp:         false,
+      /** dev-api's setup of this workspace, pushed as it moves; null when there is none. */
+      setup:         null,
+      stopSetup:     null,
+      retrying:      false,
     };
   },
 
@@ -119,6 +125,37 @@ export default {
 
     progress() {
       return this.workspace.detail || 'Starting';
+    },
+
+    /**
+     * What dev-api's setup of this workspace says, while it is not finished: what it is doing, what
+     * it is waiting on, or why it stopped. This is the one place a person sees why a conversation
+     * has not started, so it says the step and the error as dev-api has them.
+     */
+    setupBanner() {
+      const setup = this.setup;
+
+      if (!setup || setup.state === 'done') {
+        return null;
+      }
+      const which = (setup.conversations || []).map((c) => c.title || c.id).filter(Boolean).join(', ');
+
+      if (setup.state === 'failed') {
+        return { color: 'error', text: `Setting this workspace up stopped at "${ setup.step }": ${ setup.error }${ which ? ` ${ which } has not started.` : '' }`, retry: true };
+      }
+      if (setup.state === 'waiting') {
+        return {
+          color: 'warning',
+          text:  setup.needs === 'rancher-token' ? `Waiting for a Rancher token, which this page is handing over: ${ setup.error }` : `Waiting: ${ setup.error }`,
+          retry: true,
+        };
+      }
+
+      return {
+        color: 'info',
+        text:  `Setting up: ${ setup.note }${ setup.error ? ` (the last try failed: ${ setup.error }; trying again)` : '' }.${ which ? ` ${ which } starts by itself when it is ready.` : '' }`,
+        retry: false,
+      };
     },
 
     podLabels() {
@@ -212,10 +249,22 @@ export default {
      * used to keep unconditionally.
      */
     this.stopAgents = watch('/conversations', (answer) => this.showAgents(answer), { every: 15000 });
+    // dev-api's setup: a conversation it has just started gets its pane here, and the banner says
+    // where the setup is.
+    this.stopSetup = watchSetup(this.workspace.name, (setup) => {
+      const started = (setup?.conversations || []).filter((c) => c.startedAt).length;
+      const before = (this.setup?.conversations || []).filter((c) => c.startedAt).length;
+
+      this.setup = setup;
+      if (started !== before || (setup && !this.conversations.length)) {
+        this.load();
+      }
+    });
   },
 
   beforeUnmount() {
     this.stopAgents?.();
+    this.stopSetup?.();
   },
 
   methods: {
@@ -309,7 +358,27 @@ export default {
      * claude starts and wants the checkout there.
      */
     paneReady(conversation) {
+      // One dev-api is still setting up for waits for it: dev-api starts its pane once the workspace
+      // is prepared, so its first message never runs against a tree that is not ready.
+      const held = setupActive(this.setup) && !setupPrepared(this.setup) &&
+        (this.setup.conversations || []).some((c) => c.id === conversation.id && c.delivery === 'queued' && !c.startedAt);
+
+      if (held) {
+        return false;
+      }
+
       return this.fullyUp || this.wasUp || !!this.started[conversation.id];
+    },
+
+    async retrySetup() {
+      this.retrying = true;
+      try {
+        this.setup = await retrySetup(this.workspace.name) || this.setup;
+      } catch (e) {
+        this.error = e.message || String(e);
+      } finally {
+        this.retrying = false;
+      }
     },
 
     async load() {
@@ -356,7 +425,7 @@ export default {
             this.prepared = false;
             // A pod that is not up yet is the ordinary case on a new workspace, and the row
             // above already says it is starting; only a real failure is worth a banner.
-            if (!/no running pod yet/.test(String(e?.message || e))) {
+            if (!/no running pod yet|no pod that is up yet/.test(String(e?.message || e))) {
               this.error = `The workspace could not be prepared for the harness's skills: ${ e?.message || e }`;
               note('dev', 'preparing the workspace failed', e);
             }
@@ -373,11 +442,12 @@ export default {
       this.error = '';
 
       try {
-        // Like the rail's +. What the page did as it opened may have believed a stamp, and this is
-        // somebody about to work here, on whatever token and files the workspace has now.
-        await ensureWorkspaceReady(this.workspace.name);
+        // Like the rail's +: registered by dev-api, and the workspace prepared - free when it already
+        // is - for somebody about to work here. The pane below starts it.
+        const answer = await requestWorkspace({ name: this.workspace.name, create: false, message: { prompt: '', find: 'none', cli } });
 
-        const conversation = await startConversation(this.workspace.name, '', '', cli);
+        await prepareWorkspaceNow(this.workspace.name).catch(() => undefined);
+        const conversation = await conversationHandle(this.workspace.name, answer.conversation.id, '', cli);
 
         this.conversations = [...this.conversations, conversation];
         this.current = conversation.id;
@@ -516,6 +586,21 @@ export default {
         until the pod is back. The banner says so beside the pane. A conversation that has not
         run yet is the other case, below: its pane waits.
       -->
+      <Banner
+        v-if="!showingShell && setupBanner"
+        :color="setupBanner.color"
+      >
+        <p>{{ setupBanner.text }}</p>
+        <button
+          v-if="setupBanner.retry"
+          type="button"
+          class="btn btn-sm role-secondary"
+          :disabled="retrying"
+          @click="retrySetup"
+        >
+          {{ retrying ? 'Retrying…' : 'Retry now' }}
+        </button>
+      </Banner>
       <Banner
         v-if="!showingShell && currentKeepsRunning"
         :color="failing ? 'error' : 'warning'"

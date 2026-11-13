@@ -1,0 +1,486 @@
+/**
+ * Workspaces, asked for: the pure half of dev-api's one workspace service.
+ *
+ * Before this, a workspace was made in three places that had each drifted from the other two: the
+ * dashboard (an Installation saved through Rancher's store, the Bundle rendered by the Apps Plus
+ * model on save, the pod prepared by execs from the page), an automation (all of it here, in
+ * startReviewHere) and `POST /workspaces` (the Installation and nothing else). A conversation's
+ * first message was the page's to deliver, so a workspace whose page was closed, reloaded or
+ * navigated away from part-way came up with the conversation registered and nothing ever said to
+ * it - which is what the person kept finding.
+ *
+ * Now there is one path. `POST /workspaces` takes the workspace and, if there is one, the first
+ * message; it makes the Installation and registers the conversation with the message queued before
+ * it answers, and from then on a record of the request - a *setup* - is carried through by dev-api
+ * alone: the Bundle rendered, the namespace given what the product adds, the pod woken and waited
+ * for, the pod prepared, the conversation's pane started, and the message seen taken. Each step is
+ * safe to run again, so a setup interrupted by a restart, or one that failed and is retried, starts
+ * again from the step it was on. The record is on the shared disk and pushed to every page as it
+ * moves, so what happened to a request - where it got to and why it stopped - is never a guess.
+ *
+ * This file is the part that needs no cluster: the request and its checks, the record and how it
+ * moves, the retry schedule, and what the pod's answers mean. The runtime is in server.mjs.
+ */
+
+/** The steps of a setup, in order. A record is on the first one it has not finished. */
+export const SETUP_STEPS = ['bundle', 'namespace', 'pod', 'prepare', 'conversation', 'delivered'];
+
+/** What each step is doing, said the way a page shows it. */
+export const STEP_NOTES = {
+  bundle:       'rendering the workspace',
+  namespace:    'waiting for its namespace',
+  pod:          'waiting for its pod to clone and install',
+  prepare:      'preparing it: skills, gh, tokens, checkout',
+  conversation: 'starting the conversation',
+  delivered:    'waiting for the agent to take the first message',
+};
+
+/** How long after each failed attempt the next one is made. The last repeats. */
+export const SETUP_RETRY_MS = [15_000, 30_000, 60_000, 120_000, 300_000, 600_000];
+
+/** Attempts at one step before the setup stops and waits for a person to press Retry. */
+export const MAX_ATTEMPTS = 8;
+
+/** How long a finished setup is kept for a page to read, before it is forgotten. */
+export const KEEP_DONE_MS = 24 * 60 * 60_000;
+
+/** How long a failed one is kept: long enough for somebody to come back and see why. */
+export const KEEP_FAILED_MS = 7 * 24 * 60 * 60_000;
+
+/** How long the pane is given to take the queued message before it is typed in instead. */
+export const DELIVERY_WAIT_MS = 120_000;
+
+/** The longest first message accepted: a prompt, not a document. */
+export const PROMPT_MAX = 64 * 1024;
+
+/** The workspace names Kubernetes and the rest of the product accept. */
+export const WORKSPACE_NAME = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
+const SETUP_REPO = /^[\w.-]+\/[\w.-]+$/;
+
+/** How an existing conversation is chosen for the message. */
+const SETUP_FINDS = ['title', 'any', 'none'];
+/** What is done when the chosen conversation's pane is running. */
+const SETUP_OPENS = ['send', 'leave', 'new'];
+const SETUP_CLIS = ['', 'agy'];
+
+function setupBad(message) {
+  const error = new Error(message);
+
+  error.status = 400;
+
+  return error;
+}
+
+function setupText(value, max) {
+  return String(value ?? '').replace(/\r\n/g, '\n').slice(0, max);
+}
+
+function setupNumber(value) {
+  const n = Number(value);
+
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+/**
+ * A request to `POST /workspaces`, checked and put in one shape, or a 400 saying what is wrong.
+ *
+ *   name        the workspace (required). A leased App's prefix is added when it is not there and
+ *               no workspace has the plain name - see resolveName.
+ *   repo        owner/name the checkout is of; the App's own default when absent.
+ *   title       what the workspace is about, shown beside its name.
+ *   app         the Apps Plus App; the leased one when absent.
+ *   rancherUrl  the Rancher its tools point at; the person's last choice when absent.
+ *   role        which nav group it belongs to (`dev.rancher.io/role`).
+ *   context     { issue, pr } the skills are laid out for; read off the name when absent.
+ *   create      false to refuse rather than make a workspace that is not there.
+ *   message     the first message, below, or nothing for a workspace with no conversation started.
+ *
+ * The message:
+ *   prompt        what is said. '' registers a conversation and says nothing to it.
+ *   title         the conversation's name, and how an existing one is found (`find: 'title'`).
+ *   conversation  an existing conversation to say it to, by id; overrides `find`.
+ *   from          where it was started (conversation-id.mjs's origin), which goes into a new id.
+ *   context       context the agent is given and the chat does not show (the hook's).
+ *   cli           '' for claude, 'agy' for Antigravity.
+ *   find          'title' (default): the conversation of this title, else a new one. 'any': that,
+ *                 else the newest the workspace has, else a new one. 'none': always a new one.
+ *   open          when the found conversation's pane is running: 'send' (default) types the message
+ *                 into it, 'leave' leaves it alone and says nothing, 'new' starts one beside it.
+ */
+export function setupRequest(body) {
+  const b = body && typeof body === 'object' ? body : {};
+  const name = String(b.name || '').trim();
+
+  if (!name) {
+    throw setupBad('Name the workspace: {"name": "lte-issue-123", ...}.');
+  }
+  if (name.length > 40 || !WORKSPACE_NAME.test(name)) {
+    throw setupBad(`"${ name.slice(0, 60) }" is not a workspace name: lowercase letters, digits and dashes, 40 at most, starting and ending with a letter or digit.`);
+  }
+  const repo = String(b.repo || '').trim();
+
+  if (repo && !SETUP_REPO.test(repo)) {
+    throw setupBad(`"${ repo.slice(0, 80) }" is not a repository. Name one as owner/name.`);
+  }
+  const rancherUrl = String(b.rancherUrl || '').trim().replace(/\/+$/, '');
+
+  if (rancherUrl && !/^https?:\/\/[^\s'"]+$/.test(rancherUrl)) {
+    throw setupBad(`"${ rancherUrl.slice(0, 80) }" is not a Rancher URL.`);
+  }
+  const app = String(b.app || b.template || '').trim();
+
+  if (app && !WORKSPACE_NAME.test(app)) {
+    throw setupBad(`"${ app.slice(0, 60) }" is not an App name.`);
+  }
+  const role = String(b.role || '').trim();
+
+  if (role && !/^[a-z][a-z0-9-]{0,30}$/.test(role)) {
+    throw setupBad(`"${ role.slice(0, 40) }" is not a role.`);
+  }
+  if (b.cluster && b.cluster !== 'local') {
+    throw setupBad('Workspaces are made on the local cluster; every one runs there now.');
+  }
+  const context = b.context && typeof b.context === 'object'
+    ? { issue: setupNumber(b.context.issue), pr: setupNumber(b.context.pr) }
+    : null;
+
+  return {
+    name,
+    repo,
+    title:   setupText(b.title, 120).replace(/\s+/g, ' ').trim(),
+    app,
+    rancherUrl,
+    role,
+    context,
+    create:  b.create !== false,
+    message: b.message == null ? null : messageRequest(b.message),
+  };
+}
+
+/** The `message` part of a request. See setupRequest. */
+export function messageRequest(m) {
+  if (typeof m !== 'object') {
+    throw setupBad('"message" is an object: {"prompt": "...", "title": "..."}.');
+  }
+  const prompt = setupText(m.prompt, PROMPT_MAX + 1);
+
+  if (prompt.length > PROMPT_MAX) {
+    throw setupBad(`The message is longer than ${ PROMPT_MAX } characters.`);
+  }
+  const find = m.find == null ? 'title' : String(m.find);
+  const open = m.open == null ? 'send' : String(m.open);
+  const cli = m.cli == null ? '' : String(m.cli);
+
+  if (!SETUP_FINDS.includes(find)) {
+    throw setupBad(`"find" is one of ${ SETUP_FINDS.join(', ') }.`);
+  }
+  if (!SETUP_OPENS.includes(open)) {
+    throw setupBad(`"open" is one of ${ SETUP_OPENS.join(', ') }.`);
+  }
+  if (!SETUP_CLIS.includes(cli)) {
+    throw setupBad('"cli" is "" (claude) or "agy".');
+  }
+  const conversation = String(m.conversation || '').trim();
+
+  if (conversation && !/^[a-z0-9_-]{1,120}$/.test(conversation)) {
+    throw setupBad(`"${ conversation.slice(0, 60) }" is not a conversation id.`);
+  }
+
+  return {
+    prompt,
+    title:   setupText(m.title, 120).replace(/\s+/g, ' ').trim(),
+    conversation,
+    from:    m.from && (typeof m.from === 'string' || typeof m.from === 'object') ? m.from : '',
+    context: setupText(m.context, PROMPT_MAX),
+    cli,
+    find,
+    open,
+  };
+}
+
+/**
+ * The name a request ends up with, given the workspaces there are.
+ *
+ * Work that has a workspace keeps it, whichever kind it is: a request for `pr-123` when `pr-123`
+ * exists is that one. Otherwise a leased App's workspace wears its prefix (`lte-pr-123`), as the
+ * page's `workspaceFor` and `makeWorkspace` both did, so every list says which kind it is.
+ */
+export function resolveName(asked, app, names, leasedApp = 'lte-workspace', prefix = 'lte-') {
+  if (names.has(asked) || asked.startsWith(prefix) || app !== leasedApp) {
+    return asked;
+  }
+  const leased = `${ prefix }${ asked }`;
+
+  return leased.length <= 40 ? leased : asked;
+}
+
+/** What the skills are laid out for, read off a name: `…issue-<n>` and `…pr-<n>`. */
+export function nameContext(name) {
+  return {
+    issue: Number(/(?:^|-)issue-(\d+)/.exec(name)?.[1]) || null,
+    pr:    Number(/(?:^|-)pr-(\d+)/.exec(name)?.[1]) || null,
+  };
+}
+
+/**
+ * A new setup: the request and the workspace it resolved to. Its conversations are added with
+ * addConversation as they are registered.
+ */
+export function newSetup(request, { name, created, now = Date.now() }) {
+  const at = new Date(now).toISOString();
+
+  return {
+    name,
+    repo:          request.repo,
+    app:           request.app,
+    title:         request.title,
+    role:          request.role,
+    rancherUrl:    request.rancherUrl,
+    context:       request.context || nameContext(name),
+    created:       !!created,
+    conversations: [],
+    step:          SETUP_STEPS[0],
+    state:         'working',
+    note:          STEP_NOTES[SETUP_STEPS[0]],
+    error:         '',
+    needs:         '',
+    attempts:      0,
+    retryAt:       0,
+    done:          {},
+    requestedAt:   at,
+    updatedAt:     at,
+    finishedAt:    null,
+    rev:           1,
+  };
+}
+
+/**
+ * A conversation the setup is to start and see its first message taken by.
+ *
+ * `delivery` is how the message stands: 'queued' (in the queue file, for the pane's first start),
+ * 'typed' (already typed into a running pane), 'left' (an open conversation left alone) or 'none'
+ * (nothing to say). The prompt is kept so the message can be typed in if the pane never reads its
+ * queue; it never leaves dev-api except to the pane.
+ *
+ * Added to a setup that is still going, it joins it: a second button pressed while the first
+ * workspace is still coming up is not lost. Added to one already past starting its conversations,
+ * it takes the setup back to that step - the workspace is up and prepared, so that is all that is
+ * left to do.
+ */
+export function addConversation(record, conversation, message = {}, now = Date.now()) {
+  const entry = {
+    id:        conversation.id,
+    title:     conversation.title || '',
+    reused:    !!conversation.reused,
+    delivery:  conversation.delivery || 'none',
+    prompt:    conversation.delivery === 'queued' ? String(message.prompt || '') : '',
+    cli:       message.cli || '',
+    startedAt: null,
+    takenAt:   conversation.delivery === 'queued' ? null : new Date(now).toISOString(),
+  };
+  const list = (record.conversations || []).filter((c) => c.id !== entry.id);
+
+  record.conversations = [...list, entry];
+  if (!setupStepBefore(record.step, 'conversation') || record.state === 'done') {
+    record.step = 'conversation';
+    record.note = STEP_NOTES.conversation;
+  }
+  if (record.state === 'done' || record.state === 'failed') {
+    record.state = 'working';
+    record.finishedAt = null;
+    record.attempts = 0;
+    record.retryAt = 0;
+    record.error = '';
+  }
+
+  return setupTouch(record, now);
+}
+
+/**
+ * The conversations whose panes the setup has yet to start: the ones with a message waiting. One with
+ * nothing to say is left for a person to open - a claude started with no prompt writes no transcript,
+ * and the agent pod's idle sweep cannot close what it cannot read.
+ */
+export function setupToStart(record) {
+  return (record.conversations || []).filter((c) => c.delivery === 'queued' && !c.startedAt);
+}
+
+/** The conversations whose first message the setup has yet to see taken. */
+export function setupToConfirm(record) {
+  return (record.conversations || []).filter((c) => c.delivery === 'queued' && !c.takenAt);
+}
+
+/** The step after this one, or '' after the last. */
+export function setupStepAfter(step) {
+  const at = SETUP_STEPS.indexOf(step);
+
+  return at >= 0 && at < SETUP_STEPS.length - 1 ? SETUP_STEPS[at + 1] : '';
+}
+
+/** Whether `step` comes before `other`. An unknown step comes first. */
+export function setupStepBefore(step, other) {
+  return SETUP_STEPS.indexOf(step) < SETUP_STEPS.indexOf(other);
+}
+
+function setupTouch(record, now) {
+  record.updatedAt = new Date(now).toISOString();
+  record.rev = (record.rev || 0) + 1;
+
+  return record;
+}
+
+/** A step finished: the record moves on to the next, or is done after the last. */
+export function setupAdvance(record, step, now = Date.now()) {
+  record.done = { ...(record.done || {}), [step]: new Date(now).toISOString() };
+  record.attempts = 0;
+  record.retryAt = 0;
+  record.error = '';
+  record.needs = '';
+  const next = setupStepAfter(step);
+
+  if (next) {
+    record.step = next;
+    record.state = 'working';
+    record.note = STEP_NOTES[next];
+  } else {
+    record.state = 'done';
+    record.note = setupFinishedNote(record);
+    record.finishedAt = new Date(now).toISOString();
+  }
+
+  return setupTouch(record, now);
+}
+
+/** Said of a finished setup. */
+export function setupFinishedNote(record) {
+  const list = record.conversations || [];
+
+  if (!list.length) {
+    return 'ready';
+  }
+  const said = list.map((c) => {
+    const name = c.title || c.id;
+
+    return {
+      queued: `${ name } took its first message`,
+      typed:  `the message was typed into ${ name }`,
+      left:   `${ name } was already running and was left as it is`,
+    }[c.delivery] || `${ name } is there to talk in`;
+  });
+
+  return `ready; ${ said.join('; ') }`;
+}
+
+/** A progress note within a step, without moving it. */
+export function setupNoted(record, note, now = Date.now()) {
+  if (record.note === note) {
+    return false;
+  }
+  record.note = note;
+  setupTouch(record, now);
+
+  return true;
+}
+
+/**
+ * A step failed. It is tried again on the schedule, until MAX_ATTEMPTS, and then the setup stops
+ * and waits for somebody to retry it. `needs` names what would unblock it - 'rancher-token' is
+ * waited for without counting against the attempts, since what it waits on is a dashboard opening.
+ * `final` stops it at once: there is nothing a retry could change.
+ */
+export function setupFailed(record, error, now = Date.now(), { needs = '', final = false } = {}) {
+  record.error = String(error?.message || error || 'it failed').replace(/\s+/g, ' ').trim().slice(0, 400);
+  record.needs = needs;
+  if (needs) {
+    record.state = 'waiting';
+    record.retryAt = now + SETUP_RETRY_MS[2];
+  } else {
+    record.attempts = (record.attempts || 0) + 1;
+    if (final || record.attempts >= MAX_ATTEMPTS) {
+      record.state = 'failed';
+      record.retryAt = 0;
+      record.finishedAt = new Date(now).toISOString();
+    } else {
+      record.state = 'working';
+      record.retryAt = now + SETUP_RETRY_MS[Math.min(record.attempts - 1, SETUP_RETRY_MS.length - 1)];
+    }
+  }
+
+  return setupTouch(record, now);
+}
+
+/** Back to work on the step it stopped at, now: a person pressed Retry, or a token arrived. */
+export function setupResumed(record, now = Date.now()) {
+  record.state = 'working';
+  record.attempts = 0;
+  record.retryAt = 0;
+  record.needs = '';
+  record.finishedAt = null;
+  record.note = STEP_NOTES[record.step] || record.note;
+
+  return setupTouch(record, now);
+}
+
+/** Whether the runner should take this record now. */
+export function setupDue(record, now = Date.now()) {
+  return (record.state === 'working' || record.state === 'waiting') && (record.retryAt || 0) <= now;
+}
+
+/** Whether a record has been finished long enough to be forgotten. */
+export function setupExpired(record, now = Date.now()) {
+  const at = Date.parse(record.finishedAt || '');
+
+  if (!Number.isFinite(at)) {
+    return false;
+  }
+
+  return now - at > (record.state === 'failed' ? KEEP_FAILED_MS : KEEP_DONE_MS);
+}
+
+/** What a page is told about a setup: everything but the prompts, which only the panes need. */
+export function setupSummary(record) {
+  if (!record) {
+    return null;
+  }
+
+  return {
+    name:         record.name,
+    repo:         record.repo || '',
+    title:        record.title || '',
+    created:      !!record.created,
+    conversations: (record.conversations || []).map(({ prompt, ...c }) => c),
+    step:         record.step,
+    steps:        SETUP_STEPS,
+    state:        record.state,
+    note:         record.note || '',
+    error:        record.error || '',
+    needs:        record.needs || '',
+    attempts:     record.attempts || 0,
+    retryAt:      record.retryAt ? new Date(record.retryAt).toISOString() : null,
+    done:         record.done || {},
+    requestedAt:  record.requestedAt,
+    updatedAt:    record.updatedAt,
+    finishedAt:   record.finishedAt || null,
+    rev:          record.rev || 0,
+  };
+}
+
+/**
+ * The agent pod's answer about one conversation's first message (deliveryScript in server.mjs):
+ *   'taken'   the queue file is gone and the pane is running - claude read it.
+ *   'waiting' the queue file is still there and the pane is running - claude has not started yet,
+ *             or started without reading it.
+ *   'nopane'  there is no pane.
+ */
+export function deliveryOf(out) {
+  const said = String(out || '').trim().split('\n').pop() || '';
+
+  if (said === 'TAKEN') {
+    return 'taken';
+  }
+  if (said === 'QUEUED') {
+    return 'waiting';
+  }
+
+  return 'nopane';
+}

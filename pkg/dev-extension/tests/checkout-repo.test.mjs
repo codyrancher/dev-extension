@@ -269,7 +269,7 @@ test('dev-api lists a tree with no Installation as the repository it is a checko
 });
 
 test('dev-api\'s own preparation passes the Installation\'s repository to the checkout', () => {
-  const prepare = slice('async function prepareReviewWorkspace(');
+  const prepare = slice('async function wsPrepare(');
 
   assert.match(prepare, /spec\?\.values\?\.repo/);
   assert.match(prepare, /checkoutScript\(\{[^}]*\brepo,/);

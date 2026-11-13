@@ -24,11 +24,9 @@ import {
 import type { SkillButton } from './workspace-rail';
 import { pickConversation, isDiscussion } from './conversation-pick.mjs';
 import { isProjectConversationId } from './conversation-id.mjs';
-import {
-  listConversations, startConversation, queuePrompt, startPaneDetached, workspaceAgentStates, sendToPane,
-} from './conversations';
+import { listConversations, conversationHandle } from './conversations';
 import type { ProjectConversation } from './conversations';
-import { ensureWorkspaceReady } from './workspace-tools';
+import { requestWorkspace } from './workspace-service';
 
 /** One button: what it says, and the action it runs - a rail method, by name. */
 export interface StageButton {
@@ -328,35 +326,33 @@ export function stagePrompt(item: { run: string; skill?: SkillButton }, s: Works
  *
  * Which conversation, in the order a person would expect: the one on show (`focused`), the one
  * the action is about (`current`, then the one named for the PR), then the newest of the
- * workspace's own - never a discussion. A running pane is typed into, because a queued prompt is
- * only read when claude starts; a stopped one has it queued and is started to read it. `reuse`
- * false - an action that names a conversation of its own - starts a new one with the prompt.
+ * workspace's own - never a discussion. dev-api says it (workspace-service.ts): a running pane is
+ * typed into, a stopped one is resumed with it, and the workspace is woken and prepared on the way.
+ * `reuse` false - an action that names a conversation of its own - starts a new one with the prompt.
  */
 export async function sayInWorkspace(workspace: string, title: string, text: string, {
   reuse = !title, from = title, focused = '', current = '', pr = 0,
 }: { reuse?: boolean; from?: string; focused?: string; current?: string; pr?: number } = {}): Promise<{ conversation: ProjectConversation; running: boolean; started: boolean }> {
-  await ensureWorkspaceReady(workspace);
-  const own = (await listConversations(workspace).catch(() => [] as ProjectConversation[]))
+  const own = reuse ? (await listConversations(workspace).catch(() => [] as ProjectConversation[]))
     .filter((c) => isProjectConversationId(workspace, c.id))
-    .filter((c) => !isDiscussion(c.title));
-  const newest = pickConversation(own, { focused, current, pr }) as ProjectConversation | null;
+    .filter((c) => !isDiscussion(c.title)) : [];
+  const newest = reuse ? pickConversation(own, { focused, current, pr }) as ProjectConversation | null : null;
+  const answer = await requestWorkspace({
+    name:    workspace,
+    create:  false,
+    message: newest ? { conversation: newest.id, prompt: text } : {
+      title, prompt: text, from, find: 'none',
+    },
+  });
+  const c = answer.conversation;
 
-  if (newest && reuse) {
-    const states = await workspaceAgentStates(workspace).catch(() => ({} as Record<string, string>));
-    const running = ['working', 'input', 'idle'].includes(states[newest.id]);
-
-    if (running) {
-      await sendToPane(newest.id, text);
-    } else {
-      await queuePrompt(newest.attach, text);
-      await startPaneDetached(workspace, newest.id).catch(() => {});
-    }
-
-    return { conversation: newest, running, started: false };
+  if (!c) {
+    throw new Error(`dev-api registered no conversation in ${ workspace }.`);
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const started = await startConversation(workspace, title, text, '', from as any);
-
-  return { conversation: started, running: false, started: true };
+  return {
+    conversation: newest || await conversationHandle(answer.name, c.id, c.title),
+    running:      c.delivery === 'typed',
+    started:      !newest,
+  };
 }

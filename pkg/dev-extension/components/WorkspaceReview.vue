@@ -22,10 +22,11 @@ import type { DiffRow } from './pr/diff';
 import CodeView from './code/CodeView.vue';
 import { fromDiffRows } from './code/rows';
 import type { CodeRow } from './code/rows';
-import { listConversations, startConversation, queuePrompt, paneCommand } from '../conversations';
+import { listConversations, paneCommand } from '../conversations';
 import type { ConversationOrigin } from '../agent';
 import type { ProjectConversation } from '../conversations';
-import { readInWorkspace, ensureWorkspaceReady } from '../workspace-tools';
+import { readInWorkspace } from '../workspace-tools';
+import { requestWorkspace } from '../workspace-service';
 import { everyWhileShown } from '../read-pacing.mjs';
 import { workspaceRepo } from '../workspace-status';
 import { workspaceWorkdir } from '../config/constants';
@@ -289,13 +290,19 @@ async function sendText(text: string, from: ConversationOrigin = ''): Promise<bo
   error.value = '';
   try {
     if (target.value === 'new') {
-      await ensureWorkspaceReady(props.workspace.name);
+      // A conversation of its own, said to by dev-api: the workspace prepared and the pane started
+      // there, whether or not this page is still open when it gets that far.
+      const answer = await requestWorkspace({
+        name:    props.workspace.name,
+        create:  false,
+        message: {
+          title: 'Review feedback', prompt: text, from, find: 'none',
+        },
+      });
 
-      const conversation = await startConversation(props.workspace.name, 'Review feedback', text, '', from);
-
-      session.value = conversation.id;
+      session.value = answer.conversation?.id || '';
       // Keep sending to the conversation just made, so a second comment joins the first.
-      target.value = conversation.id;
+      target.value = session.value;
       await loadConversations();
     } else {
       const conversation = conversations.value.find((c) => c.id === target.value);
@@ -303,7 +310,8 @@ async function sendText(text: string, from: ConversationOrigin = ''): Promise<bo
       if (!conversation) {
         throw new Error('That conversation is gone. Pick another, or a new one.');
       }
-      await queuePrompt(conversation.attach, text);
+      // Typed in if it is running, resumed with it if it stopped.
+      await requestWorkspace({ name: props.workspace.name, create: false, message: { conversation: conversation.id, prompt: text } });
       session.value = conversation.id;
     }
     showPane.value = true;

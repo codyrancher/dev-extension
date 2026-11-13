@@ -144,11 +144,15 @@ while true; do
     CONVERSATION=$(cat "$ID_FILE")
   fi
 
-  # The queued opening prompt, given only to a fresh start and only once: it is what a new
-  # conversation is for, so it has to run in the conversation this pane records and resumes, not
-  # in one beside it. An empty array expands to no argument, so a start with nothing queued is
-  # unchanged. A resume never wants it. Cleared below, so a restart carries on rather than asks
-  # again.
+  # The queued message, given once: to a fresh start as what the conversation is for, and to a
+  # resume as the next thing said in it. An empty array expands to no argument, so a start with
+  # nothing queued is unchanged. Cleared below, so a restart carries on rather than asks again.
+  #
+  # A resume used to be given nothing. That was right for a pane's own restarts, which have nothing
+  # queued, and silently wrong for the one case that queues into a conversation that has run before:
+  # a stopped conversation sent something - Review pressed again, address the feedback, review the
+  # new commits. The file was read and deleted above, claude resumed without it, and the message
+  # was gone with nothing to say so.
   OPEN=()
   [ -n "$PROMPT" ] && OPEN=("$PROMPT")
 
@@ -157,19 +161,28 @@ while true; do
   TRUST_DIRS="$PWD" node /seed/claude-defaults.mjs >/dev/null 2>&1 || true
   answer_trust &
 
+  # A resume that could not start - the conversation is gone, or this directory has none yet - is
+  # over in moments, and falls through to a fresh one with the message. One that ran and then ended
+  # (stopped to take on a new login, or crashed) does not: the message was said in it, and saying it
+  # again in a conversation of its own is what a fresh fallback used to do. The loop resumes it.
   if [ -n "$CONVERSATION" ]; then
-    # This pane's own, by name. Falls through to a fresh one when it has been removed, which is
-    # what resuming something no longer there should do.
-    claude --dangerously-skip-permissions --resume "$CONVERSATION" 2>/dev/null ||
+    # This pane's own, by name.
+    tried=$(date +%s)
+    rc=0
+    claude --dangerously-skip-permissions --resume "$CONVERSATION" "${OPEN[@]}" 2>/dev/null || rc=$?
+    if [ "$rc" != 0 ] && [ $(( $(date +%s) - tried )) -lt 10 ]; then
       claude --dangerously-skip-permissions "${OPEN[@]}"
+    fi
   elif [ -n "$ID_FILE" ]; then
     # First start in a shared directory: open a new conversation rather than adopt one.
     claude --dangerously-skip-permissions "${OPEN[@]}"
   else
-    # --continue fails when the directory has no conversation yet, which is the
-    # only reason for the fallback.
-    claude --dangerously-skip-permissions --continue 2>/dev/null ||
+    tried=$(date +%s)
+    rc=0
+    claude --dangerously-skip-permissions --continue "${OPEN[@]}" 2>/dev/null || rc=$?
+    if [ "$rc" != 0 ] && [ $(( $(date +%s) - tried )) -lt 10 ]; then
       claude --dangerously-skip-permissions "${OPEN[@]}"
+    fi
   fi
 
   PROMPT=""

@@ -33,7 +33,7 @@ import type { SessionMode, ConversationOrigin, AgentActivity } from './agent';
 import { conversationProject, conversationLabel, isConversationId, conversationBase } from './conversation-id.mjs';
 import { paneSendScript, paneReadyScript } from './pane-send.mjs';
 // The two timer-driven reads, as scripts the pod's state service runs from the same module.
-import { queuedScript, reportScript } from './agent-reads.mjs';
+import { reportScript } from './agent-reads.mjs';
 import { podStateText, PodStateUnavailable } from './pod-state';
 import { forkScript, forkTitle, FORK_UUID_RE } from './pane-fork.mjs';
 
@@ -94,6 +94,18 @@ function attachment(workspace: string, id: string, pod: string, mode: SessionMod
   // runs the argv below. Pages read these to say which pod a conversation's commands land in.
   return {
     namespace: workspaceNamespace(workspace), pod, container: WORKSPACE_CONTAINER, command: paneCommand(workspace, id, mode), workspace, id,
+  };
+}
+
+/**
+ * A conversation dev-api registered (workspace-service.ts), as a page holds one: what a pane needs to
+ * show it. The pod is the workspace's, which a pane only names; '' while it is not up.
+ */
+export async function conversationHandle(workspace: string, id: string, title = '', cli = ''): Promise<ProjectConversation> {
+  const pod = (await workspacePod(workspace).catch(() => null)) || '';
+
+  return {
+    id, title: title || conversationLabel(id), attach: attachment(workspace, id, pod, cli === 'agy' ? 'agy' : 'claude'), cli,
   };
 }
 
@@ -631,30 +643,6 @@ export async function transcriptPathOf(workspace: string, id: string): Promise<s
 }
 
 /**
- * The conversations that have a prompt queued and no pane yet - registered, told what to do,
- * and never started.
- *
- * The queue file is written when the prompt is queued and read and removed by the pane's loop
- * the moment claude first starts (claude-session.sh), so a queue file with no tmux session
- * behind it is exactly a conversation nobody has opened. Answered from the agent pod, where
- * both live. The tmux server is the pane user's, so the question is asked as that user.
- */
-export async function queuedNotStarted(): Promise<{ id: string; workspace: string }[]> {
-  const api = await requireAgents();
-  const pod = await api.agent.pod().catch(() => null);
-
-  if (!pod) {
-    return [];
-  }
-  const listing = await readAgent(pod, '/queued', () => queuedScript()).catch(() => '');
-
-  return listing.split('\n')
-    .map((line) => line.trim())
-    .map((id) => ({ id, workspace: conversationProject(id) }))
-    .filter((queued) => !!queued.workspace);
-}
-
-/**
  * Start a conversation, optionally with a name and the prompt it opens with.
  *
  * Registered with the agents extension, which is what hands out the id; the prompt is queued in
@@ -718,25 +706,6 @@ export async function renameConversation(workspace: string, id: string, title: s
  */
 export async function endConversation(workspace: string, id: string): Promise<void> {
   await (await requireAgents()).agent.end(id);
-}
-
-/**
- * End every conversation a workspace has, for a workspace that is being deleted.
- *
- * They are the one part of a workspace that is not in its namespace: a tmux session and a
- * transcript in the agent pod, named after the workspace. Left running, they are inherited by
- * the next workspace of that name - an agent mid-thought about a checkout that no longer
- * exists. Best effort, one at a time: the delete must not fail because a session was already
- * gone.
- */
-export async function endWorkspaceConversations(workspace: string): Promise<number> {
-  const conversations = await listConversations(workspace).catch(() => []);
-
-  for (const conversation of conversations) {
-    await endConversation(workspace, conversation.id).catch(() => null);
-  }
-
-  return conversations.length;
 }
 
 /** What each thing the fork script can end with means, said the way a tab shows it. */

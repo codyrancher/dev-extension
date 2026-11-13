@@ -26,7 +26,8 @@ import { fromDiffLines, highlighted } from '../code/rows';
 import InlineChat from './InlineChat.vue';
 import Markdown from './Markdown.vue';
 import { isNarrow, onNarrowChange } from '../../design/narrow';
-import { listConversations, startConversation, paneCommand } from '../../conversations';
+import { listConversations, conversationHandle, paneCommand } from '../../conversations';
+import { requestWorkspace } from '../../workspace-service';
 import { startAgentSession, queueSessionPrompt, stageSessionContext } from '../../agent';
 import type { ConversationOrigin } from '../../agent';
 import { linesPrompt, discussPrompt, quietContext } from '../../reviews';
@@ -526,8 +527,16 @@ async function conversationFor(title: string, from: ConversationOrigin = ''): Pr
    * The ones worth going back to are not lost: they are the workspace's conversations, and the
    * file tree lists the ones started on each file so they can be opened and read. See
    * `talksOn`.
+   *
+   * Registered by dev-api, the one place a workspace's conversations are started.
    */
-  return startConversation(props.workspace, title, '', '', from);
+  const answer = await requestWorkspace({
+    name: props.workspace, create: false, message: {
+      title, prompt: '', from, find: 'none',
+    },
+  });
+
+  return conversationHandle(answer.name, answer.conversation?.id || '', title);
 }
 
 /**
@@ -555,7 +564,6 @@ async function openThread(thread: CodeThread, code: string): Promise<void> {
     // is what makes the pane findable later - a question about shell/dialog/AddAuthProviderDialog.vue
     // line 193 is held in `p-<ws>_shell-dialog-add-auth-provider-dialog-vue-l193-<n>`, not in
     // one of nine identical names. See conversation-id.mjs.
-    const conversation = await conversationFor(title, { path: thread.path, line: thread.from });
     // The lines and the routes, quietly; the person's question, as theirs. If the context cannot
     // be staged it is said, ahead of the question, the way these always opened.
     const context = props.pr
@@ -563,6 +571,21 @@ async function openThread(thread: CodeThread, code: string): Promise<void> {
         path: thread.path, line: thread.to, startLine: thread.from === thread.to ? null : thread.from, side: 'RIGHT', code,
       }, '', undefined, true)
       : quietContext(`The user is asking about ${ thread.path } ${ thread.label }:\n\n\`\`\`\n${ code }\n\`\`\`\n\nAnswer what they say.`);
+
+    if (props.workspace) {
+      // The question as the conversation's first message, said by dev-api: the pane started and
+      // the question seen taken whether or not this page is still open by then.
+      const answer = await requestWorkspace({
+        name: props.workspace, create: false, message: {
+          title, prompt: thread.text, context, from: { path: thread.path, line: thread.from }, find: 'none',
+        },
+      });
+
+      patch(thread.id, { session: answer.conversation?.id || '' });
+
+      return;
+    }
+    const conversation = await conversationFor(title, { path: thread.path, line: thread.from });
     const staged = await stageSessionContext(conversation.id, context).then(() => true, () => false);
 
     // By id, not through `attach`: the no-workspace branch of `conversationFor` returns
