@@ -241,3 +241,13 @@ test('"For review" ends with the linked pull requests and issues, as buttons tha
   assert.ok(row.indexOf('v-for="link in linkedItems"') > row.indexOf('openCameBack(section)'), 'after the sections');
   assert.match(row, /target="_blank"/);
 });
+
+test('the nav draws a workspace\'s stage from the same table as its page, the moment it changes', () => {
+  const statuses = source('workspace-status.ts');
+  const sidebar = source('components/DevSidebar.vue');
+
+  assert.match(statuses.slice(statuses.indexOf('function persist()'), statuses.indexOf('function persist()') + 300), /statusesChanged\(\);/, 'every write to the table is said');
+  assert.match(statuses, /agents = next;\n\s*agentsAt = Date\.now\(\);\n[\s\S]{0,120}statusesChanged\(\);/, 'and every agent state');
+  assert.match(sidebar, /onStatusesChanged\(\(\) => \{\n\s*this\.statuses = \{ \.\.\.this\.statuses, \.\.\.seedStatuses\(this\.workspaces\) \};/);
+  assert.match(sidebar, /this\.stopStatuses\?\.\(\);/);
+});

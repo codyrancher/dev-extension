@@ -27,7 +27,7 @@ import {
 import { tickAgents } from '../agent-defs';
 import { watchSetups, handRancherToken } from '../workspace-service';
 import {
-  workspaceStatuses, agentLabel, statusLine, stageName, attentionTone, attentionReason, autoStopIdle, workspaceTitle, knownStatus, unread, loadSeen
+  workspaceStatuses, agentLabel, statusLine, stageName, attentionTone, attentionReason, autoStopIdle, workspaceTitle, knownStatus, unread, loadSeen, onStatusesChanged
 } from '../workspace-status';
 import { seedVersion, refreshSkillsEverywhere } from '../skills';
 import { ensureCertControllers } from '../certs';
@@ -557,6 +557,15 @@ export default {
      * case is a quiet page making no requests at all.
      */
     this.stopRegistrar = watch('/registrar', () => this.refresh(), { every: REFRESH_MS });
+    /*
+     * The rows' stages, redrawn the moment the table they come from changes - the same table the
+     * workspace's own page draws from (workspace-status.ts). Copied only on the sidebar's refresh,
+     * they trailed the page by up to a minute: a stage the page had moved on still said the old
+     * one here. No read: the table is already this tab's.
+     */
+    this.stopStatuses = onStatusesChanged(() => {
+      this.statuses = { ...this.statuses, ...seedStatuses(this.workspaces) };
+    });
     // On the hub like everything else here, so it costs one read in dev-api shared by every
     // tab rather than a timer per tab. Ten seconds is the floor dev-api reads it at; it is
     // pushed only when one of the numbers has actually moved.
@@ -588,6 +597,7 @@ export default {
 
   beforeUnmount() {
     this.stopRegistrar?.();
+    this.stopStatuses?.();
     this.stopStats?.();
     this.stopUsage?.();
     this.stopSetups?.();

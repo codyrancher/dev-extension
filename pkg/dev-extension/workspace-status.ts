@@ -328,6 +328,43 @@ function persist(): void {
   try {
     sessionStorage.setItem(STORE_KEY, JSON.stringify(Object.fromEntries(statuses)));
   } catch { /* a browser without storage opens on nothing, as before */ }
+  statusesChanged();
+}
+
+/*
+ * Whoever draws these, told the moment they change.
+ *
+ * The workspace's own page and the sidebar read this one table, but the page redrew whenever it
+ * changed - a push from dev-api, its own read after an action - while the sidebar copied it on its
+ * own clock, a minute apart. So a stage the page had already moved on sat stale in the nav, and
+ * the two looked like different sources when they were one source read at different times. Now
+ * every change is said, and both draw it at once.
+ */
+const statusListeners = new Set<() => void>();
+let statusNotify: ReturnType<typeof setTimeout> | null = null;
+
+/** Hear every change to the statuses this tab holds. Returns the way to stop. */
+export function onStatusesChanged(listener: () => void): () => void {
+  statusListeners.add(listener);
+
+  return () => {
+    statusListeners.delete(listener);
+  };
+}
+
+/** Said once for a burst of changes: a push carries every workspace's at once. */
+function statusesChanged(): void {
+  if (statusNotify) {
+    return;
+  }
+  statusNotify = setTimeout(() => {
+    statusNotify = null;
+    for (const listener of [...statusListeners]) {
+      try {
+        listener();
+      } catch { /* one drawer that throws does not stop the rest hearing */ }
+    }
+  }, 0);
 }
 let agentsAt = 0;
 let agentsInFlight: Promise<void> | null = null;
@@ -489,6 +526,8 @@ async function refreshAgents(): Promise<void> {
         }
         agents = next;
         agentsAt = Date.now();
+        // An agent's state is half of what a row says, so a change to it is a change too.
+        statusesChanged();
       } catch { /* the next poll asks again */ } finally {
         agentsInFlight = null;
       }
