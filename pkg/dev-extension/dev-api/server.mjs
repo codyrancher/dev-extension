@@ -9060,7 +9060,14 @@ async function reconcileRegistrar(instances) {
     }
   }
 
+  // A workspace being removed is gone from the list the moment it is asked for, whatever of it is
+  // still on its way out - see wsTeardown.
+  const removing = wsDeletingNames();
+
   for (const name of [...new Set([...dirs, ...instBy.keys()])]) {
+    if (removing.has(name)) {
+      continue;
+    }
     const inst = instBy.get(name) || null;
     const labels = inst?.metadata?.labels || {};
     const cluster = labels[LABEL_CLUSTER] || 'local';
@@ -13047,7 +13054,7 @@ async function workspaceRequest(body, req, { wait = 0 } = {}) {
     let instance = await k8s(`${ INSTANCES }/${ name }`).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
     let created = false;
 
-    if (instance?.metadata?.deletionTimestamp) {
+    if (instance?.metadata?.deletionTimestamp || wsDeletingNames().has(name)) {
       throw failure(409, `${ name } is being deleted. Ask again once it has gone.`);
     }
     if (!instance) {
@@ -13208,12 +13215,168 @@ async function workspaceRunning(name, running) {
   return { name, running };
 }
 
+/*
+ * Workspaces being removed, so that a removed workspace stays removed.
+ *
+ * Deleting one used to take the tree straight after asking for the Installation to go, while the
+ * workspace's pod was still running on it - and the pod, on its way out, wrote into its hostPath
+ * again. A stub tree came back, the registrar listed the tree as a workspace (a tree IS a workspace
+ * to it), and the row the delete had just taken off the nav came back; a second delete, with the
+ * pod gone by then, was what finally removed it.
+ *
+ * Now a delete that takes the tree is written down here first. The registrar leaves the name out
+ * from that moment, the tree is removed only once nothing is left that could write to it - the
+ * Installation, the namespace and every pod of the workspace gone - and once more a minute later if
+ * anything made it again. The record is on the shared disk, so a teardown a restart interrupted is
+ * finished by the next process. A new workspace of the same name is refused until it is done.
+ */
+const WS_DELETING_FILE = path.join(WORKSPACES_ROOT, '.workspace-deleting.json');
+/** How long a removed workspace's pod is waited for before its tree is taken anyway. */
+const WS_DELETE_WAIT_MS = 10 * 60_000;
+/** How long after its tree went a removed workspace is still kept out of the list and watched. */
+const WS_DELETE_GRACE_MS = 90_000;
+const WS_DELETE_TICK_MS = 15_000;
+const wsTeardowns = new Map();
+
+function wsDeletingRead() {
+  try {
+    const held = JSON.parse(fs.readFileSync(WS_DELETING_FILE, 'utf8'));
+
+    return held && typeof held === 'object' && !Array.isArray(held) ? held : {};
+  } catch {
+    return {};
+  }
+}
+
+function wsDeletingWrite(all) {
+  try {
+    const tmp = `${ WS_DELETING_FILE }.${ process.pid }.tmp`;
+
+    fs.writeFileSync(tmp, JSON.stringify(all));
+    fs.renameSync(tmp, WS_DELETING_FILE);
+  } catch (e) {
+    console.error('[dev-api] workspace removal could not be written down:', e.message || e);
+  }
+}
+
+/** The workspaces being removed now: what the registrar leaves out, and what a create is refused for. */
+function wsDeletingNames() {
+  return new Set(Object.keys(wsDeletingRead()).filter((name) => WORKSPACE_NAME.test(name)));
+}
+
+function wsDeletingMark(name, fields) {
+  const all = wsDeletingRead();
+
+  all[name] = { ...(all[name] || {}), ...fields, updatedAt: new Date().toISOString() };
+  wsDeletingWrite(all);
+}
+
+function wsDeletingDrop(name) {
+  const all = wsDeletingRead();
+
+  delete all[name];
+  wsDeletingWrite(all);
+}
+
+/** The list redrawn now, rather than on the registrar's next tick. */
+function wsListMoved(name) {
+  workspaceMoved(name);
+  kickStatusTick();
+  reconcileWorkspaces().catch(() => {}).finally(() => hubPublish((p) => p === '/workspaces' || p === '/registrar'));
+}
+
+/**
+ * Take a removed workspace's tree once nothing can write to it: the Installation gone (its Bundle
+ * takes the namespace), a namespace it left behind deleted here, and no pod of it left anywhere.
+ */
+async function wsTeardown(name) {
+  const namespace = `dev-${ name }`;
+  const until = Date.now() + WS_DELETE_WAIT_MS;
+
+  for (;;) {
+    const [inst, ns, pods] = await Promise.all([
+      k8s(`${ INSTANCES }/${ name }`).catch((e) => (e.status === 404 ? null : undefined)),
+      k8s(`/api/v1/namespaces/${ namespace }`).catch((e) => (e.status === 404 ? null : undefined)),
+      k8s(`/api/v1/pods?labelSelector=${ encodeURIComponent(`${ LABEL_WORKSPACE }=${ name }`) }`).catch(() => null),
+    ]);
+    // Only a namespace that says it is this workspace's is anything to wait for, or to delete.
+    const ours = ns && ns.metadata?.labels?.[LABEL_WORKSPACE] === name;
+    const running = pods ? (pods.items || []).length : 1;
+
+    if (inst === null && ours && !ns.metadata?.deletionTimestamp) {
+      await k8s(`/api/v1/namespaces/${ namespace }`, { method: 'DELETE' }).catch(() => null);
+    }
+    if (inst === null && (ns === null || (ns && !ours)) && running === 0) {
+      break;
+    }
+    if (Date.now() > until) {
+      wsDeletingMark(name, { error: `its pod had not gone after ${ WS_DELETE_WAIT_MS / 60_000 } minutes; the tree was taken anyway` });
+      break;
+    }
+    wsDeletingMark(name, { step: 'waiting for its pod to stop' });
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+  }
+  wsDeletingMark(name, { step: 'removing its tree' });
+  for (let i = 0; i < 3 && fs.existsSync(path.join(WORKSPACES_ROOT, name)); i++) {
+    await removeTree(name);
+  }
+  wsDeletingMark(name, { step: 'done', doneAt: Date.now() });
+  console.log(`[dev-api] workspace ${ name }: removed`);
+}
+
+function wsTeardownKick(name) {
+  if (wsTeardowns.has(name)) {
+    return;
+  }
+  wsTeardowns.set(name, wsTeardown(name)
+    .catch((e) => {
+      console.error(`[dev-api] workspace ${ name }: removing it failed:`, e.message || e);
+      wsDeletingMark(name, { error: String(e?.message || e).slice(0, 300), retryAt: Date.now() + 60_000 });
+    })
+    .finally(() => wsTeardowns.delete(name)));
+}
+
+/**
+ * Removals carried on and finished: one a restart interrupted is started again, and one done long
+ * enough ago is let go - its tree taken once more first if something made it again.
+ */
+const wsDeleteTick = singleFlight(async() => {
+  if (!auto.holder) {
+    return;
+  }
+  const now = Date.now();
+
+  for (const [name, entry] of Object.entries(wsDeletingRead())) {
+    if (!WORKSPACE_NAME.test(name) || wsTeardowns.has(name)) {
+      continue;
+    }
+    if (entry.step !== 'done') {
+      if ((entry.retryAt || 0) <= now) {
+        wsTeardownKick(name);
+      }
+      continue;
+    }
+    if (now - (entry.doneAt || 0) < WS_DELETE_GRACE_MS) {
+      continue;
+    }
+    if (fs.existsSync(path.join(WORKSPACES_ROOT, name))) {
+      console.log(`[dev-api] workspace ${ name }: its tree came back after it was removed; removing it again`);
+      await removeTree(name);
+    }
+    wsDeletingDrop(name);
+    wsListMoved(name);
+  }
+});
+
 /**
  * Remove a workspace, all of it: its conversations (in the agent pod, which nothing else takes),
  * its tools, its Installation (whose Bundle takes the namespace), its shares, the credentials
  * binding in dev-system, a namespace left with no Installation to take it, and - `tree` - its tree
  * on the node, its artifacts kept first under .artifacts. Each part on its own: one that is already
  * gone, or will not go, does not keep the rest. 404 only when there is nothing of it at all.
+ *
+ * With `tree` it is gone from the list as this answers, and stays gone: the tree is taken once the
+ * workspace's pod has stopped (wsTeardown), not while it can still write to it.
  */
 async function workspaceDelete(name, { tree = false } = {}) {
   const namespace = `dev-${ name }`;
@@ -13230,6 +13393,11 @@ async function workspaceDelete(name, { tree = false } = {}) {
 
   if (!instance && !hasTree && !hasNamespace) {
     throw failure(404, `No workspace called ${ name }.`);
+  }
+  // Off the list first, so nothing that happens on the way out can put it back.
+  if (tree) {
+    wsDeletingMark(name, { at: new Date().toISOString(), step: 'started', tree: true });
+    wsListMoved(name);
   }
   // A setup carrying it stops at its next step: the record it holds is no longer the one here.
   wsSetupForget(name);
@@ -13262,21 +13430,20 @@ async function workspaceDelete(name, { tree = false } = {}) {
   if (!instance && hasNamespace) {
     await k8s(`/api/v1/namespaces/${ namespace }`, { method: 'DELETE' }).catch(() => null);
   }
-  let removed = false;
-
-  if (tree && hasTree) {
-    removed = await removeTree(name);
+  if (tree) {
+    wsTeardownKick(name);
   }
-  workspaceMoved(name);
-  kickStatusTick();
-  hubPublish((p) => p === '/workspaces' || p === '/registrar');
+  wsListMoved(name);
 
   return {
     name,
     deleted:       true,
+    removing:      tree || undefined,
     conversations: gone.length,
-    tree:          removed ? 'removed' : hasTree ? 'kept' : 'none',
-    note:          removed ? 'Everything removed; its artifacts are kept under .artifacts.' : hasTree ? 'Tools released. The tree and its artifacts stay on the disk until the workspace is deleted from the page.' : 'Removed.',
+    tree:          tree ? (hasTree ? 'removing' : 'none') : hasTree ? 'kept' : 'none',
+    note:          tree
+      ? 'Removed from the list. Its tree goes once its pod has stopped; its artifacts are kept under .artifacts.'
+      : hasTree ? 'Tools released. The tree and its artifacts stay on the disk until the workspace is deleted from the page.' : 'Removed.',
   };
 }
 
@@ -14192,6 +14359,8 @@ server.listen(PORT, () => {
   setInterval(() => ghStoreTick().catch((e) => console.error('[dev-api] github store tick failed:', e.message || e)), GH_STORE_TICK_MS);
   // Workspace setups: anything a restart interrupted is picked up where it was, then every few seconds.
   setTimeout(() => wsSetupTick().catch(() => {}), 3_000);
+  // Removals a restart interrupted are finished, and finished ones let go.
+  setInterval(() => wsDeleteTick().catch((e) => console.error('[dev-api] workspace removal tick failed:', e.message || e)), WS_DELETE_TICK_MS);
   setInterval(() => wsSetupTick().catch((e) => console.error('[dev-api] workspace setup tick failed:', e.message || e)), WS_SETUP_TICK_MS);
   // Strata's daily backup, checked by the same process that holds the lease. See strataBackupTick.
   setTimeout(() => strataBackupTick().catch(() => {}), 5 * 60_000);

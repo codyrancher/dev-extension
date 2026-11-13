@@ -741,10 +741,9 @@ test('a DELETE removes only a workspace: dev-system and dev-agents are named the
     PREVIEW_APP:          'dashboard-preview',
     NAMESPACE:            'dev-system',
     WS_SA:                'dev-workspace',
-    removeTree:           async() => true,
-    workspaceMoved:       () => {},
-    kickStatusTick:       () => {},
-    hubPublish:           () => {},
+    wsDeletingMark:       (name, fields) => calls.push(`MARK ${ name } ${ fields.step }`),
+    wsListMoved:          () => {},
+    wsTeardownKick:       (name) => calls.push(`TEARDOWN ${ name }`),
   };
   const workspaceDelete = built(stubs, slice('workspaceDelete'), 'workspaceDelete');
 
@@ -752,8 +751,84 @@ test('a DELETE removes only a workspace: dev-system and dev-agents are named the
   await assert.rejects(workspaceDelete('rancher-master'), (e) => e.status === 400, 'an Installation that is not a workspace');
   assert.ok(!calls.some((c) => c.startsWith('DELETE /api/v1/namespaces/dev-system')), calls.join(' | '));
 
-  await workspaceDelete('lte-pr-9');
+  await workspaceDelete('lte-pr-9', { tree: true });
   assert.ok(calls.includes('DELETE /api/v1/namespaces/dev-lte-pr-9'), 'a workspace\'s own, left with no Installation to take it');
+  assert.ok(calls.indexOf('MARK lte-pr-9 started') < calls.findIndex((c) => c.startsWith('DELETE')), 'off the list before anything of it goes');
+  assert.equal(calls[calls.length - 1], 'TEARDOWN lte-pr-9', 'and the tree is the teardown\'s, after the pod - not taken here');
+});
+
+/** wsTeardown over a fake cluster that goes away in `rounds` reads, and a disk. */
+async function tearingDown({ rounds = 2, nsLabel = 'lte-pr-9', comesBack = false } = {}) {
+  const done = [];
+  let reads = 0;
+  let treeThere = true;
+  const stubs = {
+    INSTANCES:         '/apis/appsplus.io/v1alpha1/appinstances',
+    LABEL_WORKSPACE:   'dev.rancher.io/workspace',
+    WS_DELETE_WAIT_MS: 60_000,
+    WORKSPACES_ROOT:   '/w',
+    path:              { join: (...p) => p.join('/') },
+    fs:                { existsSync: () => treeThere },
+    k8s:               async(p, init = {}) => {
+      if (init.method === 'DELETE') {
+        done.push(`DELETE ${ p }`);
+
+        return {};
+      }
+      if (p.startsWith('/api/v1/pods')) {
+        reads++;
+
+        return { items: reads <= rounds ? [{ metadata: { name: 'pod' } }] : [] };
+      }
+      if (p.startsWith('/api/v1/namespaces/')) {
+        if (reads > rounds) {
+          throw Object.assign(new Error('gone'), { status: 404 });
+        }
+
+        return { metadata: { labels: { 'dev.rancher.io/workspace': nsLabel } } };
+      }
+      throw Object.assign(new Error('gone'), { status: 404 });
+    },
+    wsDeletingMark:    (name, fields) => done.push(`MARK ${ fields.step || fields.error }`),
+    removeTree:        async() => {
+      done.push(`TREE (pods left ${ Math.max(0, rounds - reads + 1) })`);
+      treeThere = comesBack && !done.includes('TREE (pods left 0)') ? true : false;
+
+      return true;
+    },
+    setTimeout:        (fn) => fn(),
+  };
+  const teardown = built(stubs, slice('wsTeardown').replace('await new Promise((resolve) => setTimeout(resolve, 5000));', 'await null;'), 'wsTeardown');
+
+  await teardown('lte-pr-9');
+
+  return done;
+}
+
+test('a removed workspace\'s tree is taken only once its pod has stopped, so nothing can make it again', async() => {
+  const done = await tearingDown({ rounds: 2 });
+  const tree = done.findIndex((d) => d.startsWith('TREE'));
+
+  assert.ok(tree > done.indexOf('MARK waiting for its pod to stop'), done.join(' | '));
+  assert.ok(done[tree].includes('pods left 0'), 'not while a pod is still up');
+  assert.equal(done[done.length - 1], 'MARK done');
+});
+
+test('a namespace that is not the workspace\'s is never waited for or deleted', async() => {
+  const done = await tearingDown({ rounds: 0, nsLabel: 'something-else' });
+
+  assert.ok(!done.some((d) => d.startsWith('DELETE /api/v1/namespaces/')), done.join(' | '));
+});
+
+test('the registrar leaves out a workspace being removed, and a new one of that name waits for it to go', () => {
+  const registrar = slice('reconcileRegistrar');
+
+  assert.match(registrar, /const removing = wsDeletingNames\(\);[\s\S]*if \(removing\.has\(name\)\) \{\n\s*continue;/);
+  assert.match(source, /instance\?\.metadata\?\.deletionTimestamp \|\| wsDeletingNames\(\)\.has\(name\)/);
+  // Let go only after a grace, its tree taken once more if something made it again.
+  const tick = source.slice(source.indexOf('const wsDeleteTick = singleFlight('), source.indexOf('\n});\n', source.indexOf('const wsDeleteTick = singleFlight(')));
+
+  assert.match(tick, /WS_DELETE_GRACE_MS[\s\S]*existsSync[\s\S]*removeTree\(name\)[\s\S]*wsDeletingDrop\(name\)/);
 });
 
 test('a token is tried on the pod\'s own Rancher and every candidate, and nothing that is not a token or a URL reaches the shell', async() => {
