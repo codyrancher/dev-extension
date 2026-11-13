@@ -27,7 +27,7 @@ import {
 import { tickAgents } from '../agent-defs';
 import { watchSetups, handRancherToken } from '../workspace-service';
 import {
-  workspaceStatuses, agentLabel, statusLine, stageName, attentionTone, attentionReason, autoStopIdle, workspaceTitle, knownStatus, unread, loadSeen, onStatusesChanged
+  workspaceStatuses, agentLabel, statusLine, stageName, attentionTone, attentionReason, autoStopIdle, workspaceTitle, knownStatus, unread, loadSeen
 } from '../workspace-status';
 import { seedVersion, refreshSkillsEverywhere } from '../skills';
 import { ensureCertControllers } from '../certs';
@@ -194,29 +194,6 @@ function hydrateCache() {
 const cache = hydrateCache();
 
 /**
- * The stages those remembered workspaces were last at, read straight out of the status store.
- *
- * `workspaceStatuses` is the live read and it awaits one GET for the agents before it answers,
- * so on a cold load the rows arrived a round trip before their stage did - the nav drew, then
- * every second line filled in underneath. The store it reads from is already on disk (see
- * workspace-status.ts), so there is no reason to wait for the network to say what it said last
- * time. This is that, synchronously, and the live read corrects it a moment later.
- */
-function seedStatuses(workspaces) {
-  const seeded = {};
-
-  for (const workspace of workspaces) {
-    const status = knownStatus(workspace?.name || '');
-
-    if (status) {
-      seeded[workspace.name] = status;
-    }
-  }
-
-  return seeded;
-}
-
-/**
  * The column as it now is, kept for the next cold load.
  *
  * `scroll` is left out on purpose: where this browser had scrolled to is worth keeping for a
@@ -308,7 +285,6 @@ export default {
       apps:         cache.apps,
       error:        '',
       /** What each workspace needs and what its agent is doing, by name. See workspace-status.ts. */
-      statuses:     seedStatuses(cache.workspaces),
       /** What is typed in the nav's search box; '' is every workspace. */
       search:       '',
       refreshTimer: null,
@@ -387,6 +363,24 @@ export default {
   },
 
   computed: {
+    /**
+     * Each workspace's status as the store holds it now (workspace-status.ts) - the same store the
+     * workspace's own page reads, so the two never disagree and a change shows in both at once.
+     */
+    statuses() {
+      const out = {};
+
+      for (const workspace of this.workspaces) {
+        const status = knownStatus(workspace?.name || '');
+
+        if (status) {
+          out[workspace.name] = status;
+        }
+      }
+
+      return out;
+    },
+
     /** The nav rows this person on this screen gets: see `globals` for the two that vary. */
     shownGlobals() {
       const admin = isAdminUser(this.$store.getters);
@@ -557,15 +551,6 @@ export default {
      * case is a quiet page making no requests at all.
      */
     this.stopRegistrar = watch('/registrar', () => this.refresh(), { every: REFRESH_MS });
-    /*
-     * The rows' stages, redrawn the moment the table they come from changes - the same table the
-     * workspace's own page draws from (workspace-status.ts). Copied only on the sidebar's refresh,
-     * they trailed the page by up to a minute: a stage the page had moved on still said the old
-     * one here. No read: the table is already this tab's.
-     */
-    this.stopStatuses = onStatusesChanged(() => {
-      this.statuses = { ...this.statuses, ...seedStatuses(this.workspaces) };
-    });
     // On the hub like everything else here, so it costs one read in dev-api shared by every
     // tab rather than a timer per tab. Ten seconds is the floor dev-api reads it at; it is
     // pushed only when one of the numbers has actually moved.
@@ -597,7 +582,6 @@ export default {
 
   beforeUnmount() {
     this.stopRegistrar?.();
-    this.stopStatuses?.();
     this.stopStats?.();
     this.stopUsage?.();
     this.stopSetups?.();
@@ -638,9 +622,9 @@ export default {
 
         this.workspaces = workspaces;
         // Cheap on every poll: it returns what was last read and refreshes behind the row.
-        workspaceStatuses(workspaces).then((statuses) => {
-          this.statuses = statuses;
-        }).catch(() => {});
+        // The reads behind the rows - the agents, and any status that is due - which write into the
+        // store the rows are drawn from (`statuses` below). Nothing is copied back.
+        workspaceStatuses(workspaces).catch(() => {});
         this.clusters = clusters;
         this.ranchers = ranchers;
         // Every cluster that serves a share on a public name keeps a certificate controller, so

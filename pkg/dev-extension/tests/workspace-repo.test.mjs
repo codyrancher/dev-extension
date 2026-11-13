@@ -131,7 +131,7 @@ test('the rail notes its workspace\'s repository before it reads anything', () =
   const noted = load.indexOf('noteRepo(this.workspace.name, this.workspace.repo);');
 
   assert.ok(noted > -1, 'load() notes the repo');
-  for (const read of ['knownStatus(', 'this.refreshEvidence()', 'await this.refreshStatus()']) {
+  for (const read of ['provisionalStatus(', 'this.refreshEvidence()', 'await this.refreshStatus()']) {
     assert.ok(noted < load.indexOf(read), `before ${ read }`);
   }
   assert.match(rail, /'workspace\.repo'\(repo\) \{\s+noteRepo\(this\.workspace\.name, repo\);/);

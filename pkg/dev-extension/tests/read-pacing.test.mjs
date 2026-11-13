@@ -142,7 +142,7 @@ test('the wiring: the branch read is shared and the beats that exec rest when hi
   assert.match(rail, /everyWhileShown\(\(\) => this\.refreshEvidence\(\), EVIDENCE_MS\)/);
   assert.match(rail, /stopEvidenceBeat\?\.\(\)/);
   // An agent that has just stopped may have just committed, and the column should see it.
-  assert.match(rail, /next\.agent !== 'working'\) \{\s+forgetBranch\(this\.workspace\.name\)/);
+  assert.match(rail, /now !== 'working'\) \{\s+forgetBranch\(this\.workspace\.name\)/);
 
   assert.match(source('components/WorkspaceShare.vue'), /everyWhileShown\(\(\) => this\.refresh\(\), REFRESH_MS\)/);
   assert.match(source('components/WorkspaceReview.vue'), /everyWhileShown\(\(\) => refresh\(\), REFRESH_MS\)/);
@@ -242,12 +242,23 @@ test('"For review" ends with the linked pull requests and issues, as buttons tha
   assert.match(row, /target="_blank"/);
 });
 
-test('the nav draws a workspace\'s stage from the same table as its page, the moment it changes', () => {
+test('the nav and the workspace page read one live status store, and neither keeps a copy', () => {
   const statuses = source('workspace-status.ts');
   const sidebar = source('components/DevSidebar.vue');
+  const rail = source('components/WorkspaceRail.vue');
 
-  assert.match(statuses.slice(statuses.indexOf('function persist()'), statuses.indexOf('function persist()') + 300), /statusesChanged\(\);/, 'every write to the table is said');
-  assert.match(statuses, /agents = next;\n\s*agentsAt = Date\.now\(\);\n[\s\S]{0,120}statusesChanged\(\);/, 'and every agent state');
-  assert.match(sidebar, /onStatusesChanged\(\(\) => \{\n\s*this\.statuses = \{ \.\.\.this\.statuses, \.\.\.seedStatuses\(this\.workspaces\) \};/);
-  assert.match(sidebar, /this\.stopStatuses\?\.\(\);/);
+  assert.match(statuses, /export const workspaceStatusStore = reactive\(\{/, 'one reactive store');
+  assert.doesNotMatch(statuses, /statusesChanged|onStatusesChanged/, 'nothing to listen to: the store is the news');
+  assert.match(statuses, /workspaceStatusStore\.agents = next;/, 'agent states land in it too');
+
+  // The sidebar's rows: computed from the store, never assigned.
+  assert.match(sidebar, /statuses\(\) \{[\s\S]{0,200}knownStatus\(workspace\?\.name \|\| ''\)/);
+  assert.doesNotMatch(sidebar, /this\.statuses = |seedStatuses|onStatusesChanged/);
+
+  // The page: the same, with what the name alone says until the store has it.
+  assert.match(rail, /status\(\) \{\n\s*return knownStatus\(this\.workspace\.name\) \|\| this\.provisional;/);
+  assert.doesNotMatch(rail, /this\.status = /, 'no copy on the page either');
+  // What a moved stage or a stopped agent used to do after the page's own read, it does on any write.
+  assert.match(rail, /'status\.stage'\(now, before\) \{/);
+  assert.match(rail, /'status\.agent'\(now, before\) \{\n\s*if \(before === 'working' && now !== 'working'\)/);
 });

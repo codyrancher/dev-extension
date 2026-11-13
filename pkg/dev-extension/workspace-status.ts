@@ -6,6 +6,7 @@
 // from GitHub - the PR a review is about, the PR an issue's fix opened - which is several
 // calls per workspace, so each workspace is read every five minutes, one at a time, in the
 // background; the sidebar shows whatever was last read and never waits on it.
+import { reactive } from 'vue';
 import { prDetail, DEFAULT_REPO, devApi } from './reviews';
 import { jiraDetail, JIRA_BASE } from './jira';
 import { jiraStageOf } from './jira-steps.mjs';
@@ -312,8 +313,19 @@ export function workspaceTitle(workspace: { name: string; title?: string }, reso
 const GITHUB_EVERY_MS = 5 * 60_000;
 const AGENTS_EVERY_MS = 15_000;
 const STORE_KEY = 'dev-extension.workspace-status';
-const statuses = new Map<string, WorkspaceStatus>(hydrate());
-let agents: Record<string, AgentState> = {};
+/**
+ * Every workspace's status and every agent's state: the one copy this tab holds, reactive, read
+ * directly by whatever draws them - the sidebar's rows and the workspace's own page alike.
+ *
+ * It was a Map the page redrew from after its own reads, and the sidebar copied on its own clock,
+ * a minute apart - so a stage the page had moved on to still said the old one in the nav. Now
+ * there is nothing to copy: dev-api's pushes, a page's read after an action and the agents' poll
+ * all write here, and everything reading it redraws when it does. `knownStatus` is the reader.
+ */
+export const workspaceStatusStore = reactive({
+  byName: Object.fromEntries(hydrate()) as Record<string, WorkspaceStatus>,
+  agents: {} as Record<string, AgentState>,
+});
 
 /** What was last read, kept across a reload so a page opens on it rather than on nothing. */
 function hydrate(): [string, WorkspaceStatus][] {
@@ -324,47 +336,14 @@ function hydrate(): [string, WorkspaceStatus][] {
   }
 }
 
+function setStatus(name: string, status: WorkspaceStatus): void {
+  workspaceStatusStore.byName[name] = status;
+}
+
 function persist(): void {
   try {
-    sessionStorage.setItem(STORE_KEY, JSON.stringify(Object.fromEntries(statuses)));
+    sessionStorage.setItem(STORE_KEY, JSON.stringify(workspaceStatusStore.byName));
   } catch { /* a browser without storage opens on nothing, as before */ }
-  statusesChanged();
-}
-
-/*
- * Whoever draws these, told the moment they change.
- *
- * The workspace's own page and the sidebar read this one table, but the page redrew whenever it
- * changed - a push from dev-api, its own read after an action - while the sidebar copied it on its
- * own clock, a minute apart. So a stage the page had already moved on sat stale in the nav, and
- * the two looked like different sources when they were one source read at different times. Now
- * every change is said, and both draw it at once.
- */
-const statusListeners = new Set<() => void>();
-let statusNotify: ReturnType<typeof setTimeout> | null = null;
-
-/** Hear every change to the statuses this tab holds. Returns the way to stop. */
-export function onStatusesChanged(listener: () => void): () => void {
-  statusListeners.add(listener);
-
-  return () => {
-    statusListeners.delete(listener);
-  };
-}
-
-/** Said once for a burst of changes: a push carries every workspace's at once. */
-function statusesChanged(): void {
-  if (statusNotify) {
-    return;
-  }
-  statusNotify = setTimeout(() => {
-    statusNotify = null;
-    for (const listener of [...statusListeners]) {
-      try {
-        listener();
-      } catch { /* one drawer that throws does not stop the rest hearing */ }
-    }
-  }, 0);
 }
 let agentsAt = 0;
 let agentsInFlight: Promise<void> | null = null;
@@ -524,10 +503,8 @@ async function refreshAgents(): Promise<void> {
             }
           }
         }
-        agents = next;
+        workspaceStatusStore.agents = next;
         agentsAt = Date.now();
-        // An agent's state is half of what a row says, so a change to it is a change too.
-        statusesChanged();
       } catch { /* the next poll asks again */ } finally {
         agentsInFlight = null;
       }
@@ -569,7 +546,7 @@ function fromServer(s: Json): Partial<WorkspaceStatus> {
 function takeServer(answer: Json): void {
   for (const [name, s] of Object.entries(answer?.statuses || {}) as [string, Json][]) {
     if (s && s.kind !== 'other') {
-      statuses.set(name, { ...(statuses.get(name) || empty()), ...fromServer(s) });
+      setStatus(name, { ...(workspaceStatusStore.byName[name] || empty()), ...fromServer(s) });
     }
   }
   persist();
@@ -621,7 +598,7 @@ async function readWork(name: string): Promise<Partial<WorkspaceStatus>> {
       return fresh;
     }
   }
-  const agent = agents[name] || 'none';
+  const agent = workspaceStatusStore.agents[name] || 'none';
   const links: WorkspaceStatus['links'] = [];
   // The workspace's own, not this product's, known before anything is read. See workspace-repos.mjs.
   const repo = await repoFor(name);
@@ -729,7 +706,7 @@ let codedInFlight: Promise<void> | null = null;
  * before the route answers 404, which is the same as not knowing.
  */
 async function refreshCoded(names: string[]): Promise<void> {
-  const fixes = names.filter((name) => isFix(name) && !statuses.get(name)?.links.some((l) => l.label.startsWith('PR')));
+  const fixes = names.filter((name) => isFix(name) && !workspaceStatusStore.byName[name]?.links.some((l) => l.label.startsWith('PR')));
 
   if (!fixes.length || Date.now() - codedAt < CODED_EVERY_MS) {
     return codedInFlight || undefined;
@@ -783,14 +760,14 @@ export function provisionalStatus(name: string): WorkspaceStatus {
 
 /** The agent state last read for a workspace. For a ranking that outlives the read it was built on. */
 export function agentOf(name: string): AgentState {
-  return agents[name] || 'none';
+  return workspaceStatusStore.agents[name] || 'none';
 }
 
 /** What was last read for a workspace, if anything - the page draws this first and reads behind it. */
 export function knownStatus(name: string): WorkspaceStatus | null {
-  const known = statuses.get(name);
+  const known = workspaceStatusStore.byName[name];
 
-  return known ? { ...known, agent: agents[name] || known.agent } : null;
+  return known ? { ...known, agent: workspaceStatusStore.agents[name] || known.agent } : null;
 }
 
 /**
@@ -801,9 +778,9 @@ export function knownStatus(name: string): WorkspaceStatus | null {
  */
 export async function readStatusNow(name: string, github = true): Promise<WorkspaceStatus> {
   agentsAt = 0;
-  const before = statuses.get(name) || empty();
+  const before = workspaceStatusStore.byName[name] || empty();
   const [work] = await Promise.all([github ? readWork(name) : Promise.resolve({}), refreshAgents()]);
-  const agent = agents[name] || 'none';
+  const agent = workspaceStatusStore.agents[name] || 'none';
   // A fix with no PR yet moves between Assess and Code on what the checkout says and what the
   // agent is doing, which the tick knows without GitHub - still through the store, so the move only
   // ever goes forward and never undoes a stored stage.
@@ -816,7 +793,7 @@ export async function readStatusNow(name: string, github = true): Promise<Worksp
   }
   const next = { ...before, ...work, ...rewrite, readAt: github ? Date.now() : before.readAt, agent };
 
-  statuses.set(name, next);
+  setStatus(name, next);
   persist();
 
   return next;
@@ -851,7 +828,7 @@ async function readStale(names: string[]): Promise<void> {
     return;
   }
   const due = names
-    .map((name) => ({ name, at: statuses.get(name)?.readAt || 0 }))
+    .map((name) => ({ name, at: workspaceStatusStore.byName[name]?.readAt || 0 }))
     .filter((w) => Date.now() - w.at > GITHUB_EVERY_MS)
     .sort((a, b) => a.at - b.at);
 
@@ -863,14 +840,14 @@ async function readStale(names: string[]): Promise<void> {
     // Together rather than in turn: they are independent reads of different pull requests, and
     // the slowest of three is a great deal less than the sum of three.
     await Promise.all(due.slice(0, READ_AT_ONCE).map(async({ name }) => {
-      const before = statuses.get(name) || empty();
+      const before = workspaceStatusStore.byName[name] || empty();
 
       try {
-        statuses.set(name, { ...before, ...(await readWork(name)), readAt: Date.now() });
+        setStatus(name, { ...before, ...(await readWork(name)), readAt: Date.now() });
       } catch (e) {
         // Read again next time round, not on every poll: the failure is usually GitHub's rate
         // limit or a token, and either is the same in five seconds.
-        statuses.set(name, { ...before, readAt: Date.now() });
+        setStatus(name, { ...before, readAt: Date.now() });
         note('dev', `the status of ${ name } could not be read`, e);
       }
     }));
@@ -918,8 +895,8 @@ export async function workspaceStatuses(workspaces: { name: string; cluster?: st
   const out: Record<string, WorkspaceStatus> = {};
 
   await Promise.all(names.map(async(name) => {
-    const known = statuses.get(name) || empty();
-    const agent = agents[name] || 'none';
+    const known = workspaceStatusStore.byName[name] || empty();
+    const agent = workspaceStatusStore.agents[name] || 'none';
     // The work's wording depends on the agent too, and the agent moves more often than
     // GitHub is read: a fix workspace whose agent has just gone idle says so now. Through the store,
     // so this soft move only carries Assess to Code and never undoes a stored stage.
@@ -930,8 +907,13 @@ export async function workspaceStatuses(workspaces: { name: string; cluster?: st
 
       rewrite = display(await reconcileStage(name, toDerived('fix', w, 0, await repoFor(name))), w);
     }
+    // Into the store, not only into the answer: what the rows draw is the store.
+    if (Object.keys(rewrite).length) {
+      setStatus(name, { ...known, ...rewrite });
+    }
     out[name] = { ...known, ...rewrite, agent };
   }));
+  persist();
 
   return out;
 }
@@ -1025,7 +1007,7 @@ export async function autoStopIdle(workspaces: IdleWorkspace[]): Promise<void> {
       continue;
     }
 
-    const state = agents[w.name] || 'none';
+    const state = workspaceStatusStore.agents[w.name] || 'none';
 
     // Busy or waiting on an answer. `none` on a running workspace is a dev server whose agent
     // pane is gone - left up with no conversation - which is exactly what should spin down.

@@ -183,7 +183,8 @@ export default {
       /** The conversation being renamed in the phone card, and the text so far. */
       phoneRenaming:  '',
       phoneRenameDraft: '',
-      status:      null,
+      /** What the name alone says - kind, steps, links - until the store has this workspace. */
+      provisional: null,
       evidence:    [],
       /** The stage being looked at: the current one unless a past step was clicked. */
       viewing:     '',
@@ -343,6 +344,15 @@ export default {
   },
 
   computed: {
+    /**
+     * This workspace's status, from the one store the sidebar's rows read too (workspace-status.ts):
+     * whatever writes it - dev-api's push, this page's read after an action, the agents' poll -
+     * this redraws, and the nav with it. What the name says stands in until the first read.
+     */
+    status() {
+      return knownStatus(this.workspace.name) || this.provisional;
+    },
+
     /** The conversation the sheet is showing, looked up fresh so a refresh cannot strand it. */
     phoneChatConversation() {
       return this.railConversations.find((c) => c.id === this.phoneChat) || null;
@@ -805,6 +815,26 @@ export default {
   },
 
   watch: {
+    /** A stage that moved on is what the page is for; follow it unless a past one is open. */
+    'status.stage'(now, before) {
+      if (before && now !== before && !this.lookingBack) {
+        this.viewing = '';
+        this.refreshEvidence();
+      }
+    },
+
+    /**
+     * An agent that has just stopped working may have opened a PR or sent a review this second;
+     * rather than wait for the clock, ask now. The short wait lets GitHub reflect what it did.
+     */
+    'status.agent'(now, before) {
+      if (before === 'working' && now !== 'working') {
+        forgetBranch(this.workspace.name);
+        clearTimeout(this.agentSettleTimer);
+        this.agentSettleTimer = setTimeout(() => this.refreshStatus(true), 2500);
+      }
+    },
+
     /*
      * The scroll lock belongs to the state, not to the button that changed it.
      *
@@ -1054,7 +1084,7 @@ export default {
       // What the sidebar last read is drawn now, or what the name alone says - the kind, the
       // steps, the links - and the fresh read lands behind it. The page is never blank for
       // GitHub's sake.
-      this.status = knownStatus(this.workspace.name) || provisionalStatus(this.workspace.name);
+      this.provisional = provisionalStatus(this.workspace.name);
       this.loading = false;
       // Before the first read, so a discussion that was open is open again as the column
       // draws rather than a beat later; the PR number is already known from the cached status.
@@ -1329,37 +1359,24 @@ export default {
 
       this.statusBusy = true;
       try {
-        const before = this.status?.stage;
-        const beforeAgent = this.status?.agent;
         const t0 = Date.now();
-        const next = await readStatusNow(this.workspace.name, github);
+
+        // Into the store, which `status` is read from: nothing is copied back here, and a stage
+        // that moved - by this read, a push or the sidebar's poll - is followed by the watchers
+        // on `status.stage` and `status.agent`.
+        await readStatusNow(this.workspace.name, github);
 
         if (seq !== this.statusSeq) {
           return;
         }
-        this.status = next;
         this.manual = isManual(this.workspace.name);
-        // An agent that has just stopped working may have opened a PR or sent a review this second;
-        // rather than wait out the two-minute GitHub poll for the stage to catch up, ask now. The
-        // short wait lets GitHub reflect what the agent did, and this only fires on the agent-state
-        // tick (github=false), so it does not chase its own tail.
-        if (!github && beforeAgent === 'working' && next.agent !== 'working') {
-          forgetBranch(this.workspace.name);
-          clearTimeout(this.agentSettleTimer);
-          this.agentSettleTimer = setTimeout(() => this.refreshStatus(true), 2500);
-        }
-        console.debug(`[rail] status ${ this.status.stage } in ${ Date.now() - t0 } ms (github=${ github })`); // eslint-disable-line no-console
+        console.debug(`[rail] status ${ this.status?.stage } in ${ Date.now() - t0 } ms (github=${ github })`); // eslint-disable-line no-console
         // A read that worked clears what an earlier one said: a dev-api restart is a minute.
         if (github) {
           this.error = '';
           this.statusRetry = 0;
         }
         this.loadConversations();
-        // A stage that moved on is what the page is for; follow it unless a past one is open.
-        if (before !== this.status.stage && !this.lookingBack) {
-          this.viewing = '';
-          this.refreshEvidence();
-        }
       } catch (e) {
         console.debug(`[rail] status read failed (github=${ github }): ${ e?.message || e }`); // eslint-disable-line no-console
         this.noteError(e);
