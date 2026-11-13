@@ -12049,17 +12049,20 @@ const PANE_SEND_FAILURE = {
 };
 
 /**
- * Whether the agent is what the pane is running - not the shell it drops to when claude is not
- * installed yet, is interrupted, or keeps failing. A message typed into that shell would be run.
+ * Whether the agent is running in the pane - not the shell it drops to when claude is not installed
+ * yet, is interrupted, or keeps failing, and not the loop between two of its runs. A message typed
+ * into any of those would be run by bash. tmux's own `pane_current_command` cannot tell: it says
+ * `bash` for every pane, since the pane's process is claude-session.sh and claude is its child. So
+ * the question is whether that process has a claude (or agy) child.
  */
 async function agentInPane(pod, id) {
   if (!CONVERSATION_ID.test(id)) {
     return false;
   }
-  const out = await inAgent(pod, ['/bin/sh', '-c', 'su node -c "tmux display-message -p -t mc-$1 \'#{pane_current_command}\'" 2>/dev/null', 'which', id], 20_000);
-  const command = out.trim().split('\n').pop() || '';
+  const out = await inAgent(pod, ['/bin/sh', '-c',
+    'P=$(su node -c "tmux display-message -p -t mc-$1 \'#{pane_pid}\'" 2>/dev/null); [ -n "$P" ] && ps -o comm= --ppid "$P" 2>/dev/null; echo @@END', 'which', id], 20_000);
 
-  return !!command && !['bash', 'sh', 'dash', 'zsh', 'login'].includes(command);
+  return out.split('\n').map((l) => l.trim()).some((comm) => /^(claude|agy)\b/.test(comm));
 }
 
 /** Type a message into a running pane, the way a person would. The script's last word: SENT, NOPANE, … */
