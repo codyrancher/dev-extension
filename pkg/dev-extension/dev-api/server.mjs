@@ -8415,10 +8415,17 @@ async function reconcileRegistrar(instances) {
   await writeDoc(REGISTRAR, 'workspaces.json', { at: new Date().toISOString(), workspaces }, { 'dev.rancher.io/kind': 'registrar' });
 }
 
-// The server-side half of releaseWhenEmpty (appinstance.js): a workspace Installation with the
-// cleanup finalizer stays Terminating until its Bundle is deleted and the finalizer cleared. Only
-// workspace Installations that provision no cluster (all of them) - a cluster-provisioning instance
-// is left to the browser, whose teardown also removes the downstream cluster.
+// The server-side half of releaseWhenEmpty (appinstance.js): an Installation with the cleanup
+// finalizer stays Terminating until its Bundles are deleted and the finalizer cleared.
+//
+// Every Installation, not only workspaces: shares, previews and rancher-master are deleted the same
+// way, and this is the only thing that finishes them now. apps-plus-api did it until 2026-11-12, but
+// it ran in Extension Studio's namespace on Studio's service account, and Studio is gone. A Bundle
+// belongs to the Installation its `appsplus.io/instance` label names (`appsplus.io/install` on older
+// ones), or failing both, the one its `apps-plus-<name>` says.
+//
+// Except a cluster-provisioning instance: that is left to the browser, whose teardown also removes
+// the downstream cluster - releasing it here would leave that cluster behind.
 async function finishDeletes(instances, bundles) {
   // A failed Bundle read arrives as null. Treating that as "no bundles" would clear a workspace's
   // cleanup finalizer while its Bundle (and the running release) still exist - the one thing the
@@ -8429,18 +8436,18 @@ async function finishDeletes(instances, bundles) {
 
   for (const b of bundles?.items || []) {
     const n = b.metadata?.name || '';
+    const labels = b.metadata?.labels || {};
+    const owner = labels['appsplus.io/instance'] || labels['appsplus.io/install'] || (n.startsWith(APPS_PLUS_PREFIX) ? n.slice(APPS_PLUS_PREFIX.length) : '');
 
-    if (n.startsWith(APPS_PLUS_PREFIX)) {
-      const ws = n.slice(APPS_PLUS_PREFIX.length);
-
-      if (!bundlesBy.has(ws)) bundlesBy.set(ws, []);
-      bundlesBy.get(ws).push(b);
+    if (owner) {
+      if (!bundlesBy.has(owner)) bundlesBy.set(owner, []);
+      bundlesBy.get(owner).push(b);
     }
   }
 
   for (const inst of instances.items || []) {
     const meta = inst.metadata || {};
-    const name = meta.labels?.[LABEL_WORKSPACE];
+    const name = meta.name;
 
     if (!name || !meta.deletionTimestamp) continue;
     if (!(meta.finalizers || []).includes(CLEANUP_FINALIZER)) continue;

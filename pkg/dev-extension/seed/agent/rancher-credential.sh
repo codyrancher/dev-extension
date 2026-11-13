@@ -115,8 +115,7 @@ write_private "$HOME_DIR/.rancher/env" <<EOF
 # Sourced by a pane: . ~/.rancher/env
 RANCHER_URL=$RANCHER_URL
 RANCHER_TOKEN=$TOKEN
-EXTENSION_STUDIO_API=http://extension-studio-api:8006
-export RANCHER_URL RANCHER_TOKEN EXTENSION_STUDIO_API
+export RANCHER_URL RANCHER_TOKEN
 EOF
 
 if [ "$(id -u)" = 0 ]; then

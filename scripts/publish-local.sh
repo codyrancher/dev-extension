@@ -78,7 +78,8 @@ grep -q "^    version: $V$" "$SITE/index.yaml" || { echo "index.yaml does not li
 echo "index lists $listed version(s): $(ls "$SITE/assets/$PKG" | sed -n "s/^$PKG-\(.*\)\.tgz$/\1/p" | sort -V | tr '\n' ' ')"
 
 # One commit, force-pushed.
-git -C "$SITE" init -q -b charts
+git -C "$SITE" init -q
+git -C "$SITE" checkout -q -b charts
 git -C "$SITE" add -A
 git -C "$SITE" -c user.name="$(git -C "$ROOT" config user.name)" -c user.email="$(git -C "$ROOT" config user.email)" \
   commit -q -m "$PKG $V (keeps $KEEP versions)"
