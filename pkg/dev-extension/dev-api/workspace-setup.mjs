@@ -3,8 +3,8 @@
  *
  * Before this, a workspace was made in three places that had each drifted from the other two: the
  * dashboard (an Installation saved through Rancher's store, the Bundle rendered by the Apps Plus
- * model on save, the pod prepared by execs from the page), an automation (all of it here, in
- * startReviewHere) and `POST /workspaces` (the Installation and nothing else). A conversation's
+ * model on save, the pod prepared by execs from the page), an automation (all of it in dev-api, in
+ * a function of its own) and `POST /workspaces` (the Installation and nothing else). A conversation's
  * first message was the page's to deliver, so a workspace whose page was closed, reloaded or
  * navigated away from part-way came up with the conversation registered and nothing ever said to
  * it - which is what the person kept finding.

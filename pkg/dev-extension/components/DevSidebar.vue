@@ -27,7 +27,6 @@ import {
   listRanchers, setDefaultRancher, createRancherInstance, deleteRancherInstance, nextRancherName, rancherAddress, ensureRancherHosts, RANCHER_STEPS,
   RANCHER_REGISTRIES, rancherVersionsFor
 } from '../ranchers';
-import { tickAgents } from '../agent-defs';
 import { watchSetups, handRancherToken } from '../workspace-service';
 import {
   workspaceStatuses, agentLabel, statusLine, stageName, attentionTone, attentionReason, autoStopIdle, workspaceTitle, knownStatus, unread, loadSeen, attentionRank
@@ -635,9 +634,6 @@ export default {
         // written when a workspace is created there, so without this a downstream cluster runs
         // whatever server it was first given. See refreshWorkspaceApis.
         refreshWorkspaceApis(workspaces.map((w) => w.cluster || 'local')).catch(() => {});
-
-        // The agents' clock: what is due starts, what is over is recorded. See agent-defs.ts.
-        tickAgents(this.$store).catch(() => {});
 
         // Spin down dev servers no agent is in and nobody is looking at, so an idle workspace
         // stops holding a couple of gigabytes; opening one starts it again. See autoStopIdle.

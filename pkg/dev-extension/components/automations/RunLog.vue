@@ -175,7 +175,7 @@ async function stopIt() {
             >
               {{ run.workspace }}
             </router-link>
-            <span v-else>{{ run.state === 'requested' ? (run.needsDashboard ? 'waiting for an open dashboard to make it' : 'waiting to start') : '…' }}</span>
+            <span v-else>{{ run.state === 'requested' ? 'waiting to start' : '…' }}</span>
           </dd>
         </div>
       </Facts>

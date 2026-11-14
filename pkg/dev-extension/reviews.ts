@@ -897,16 +897,12 @@ export function prWorkspaceName(pr: { number: number; issue?: { number: number }
 /**
  * Review a PR: the harness's "Review" button. A `Review #<n>` the workspace already has is sent the
  * prompt again - typed in if it is running, resumed with it if it stopped.
- *
- * `ask` false is the same button pressed by an automation (agent-defs.ts, claimReviews): no Rancher
- * picker for a new workspace, since nobody is there to answer it.
  */
-export async function startPrReview(store: Store, pr: { number: number; title?: string; issue?: { number: number } | null }, repo = DEFAULT_REPO, inWorkspace = '', ask = true): Promise<Started> {
+export async function startPrReview(store: Store, pr: { number: number; title?: string; issue?: { number: number } | null }, repo = DEFAULT_REPO, inWorkspace = ''): Promise<Started> {
   const started = await startWork(store, {
     name:    inWorkspace || prWorkspaceName(pr),
     title:   pr.title || '',
     repo,
-    ask,
     context: { pr: pr.number, issue: pr.issue?.number || null },
     message: { title: `Review #${ pr.number }`, prompt: reviewPrompt(pr.number, repo), from: `pr-${ pr.number }-review` },
   });

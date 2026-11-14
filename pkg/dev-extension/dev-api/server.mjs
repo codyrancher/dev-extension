@@ -3263,14 +3263,6 @@ const OPENAPI = {
         responses:   { 200: { description: '{ status, refreshed }' } },
       },
     },
-    '/automations/claims': {
-      get: {
-        operationId: 'automationClaims',
-        summary:     'Review runs waiting for a dashboard to start them, oldest first.',
-        description: 'A review is what My Work\'s Review button does, and that needs the person\'s Rancher session to make and prepare the workspace, so an open dashboard claims each one and starts it.',
-        responses:   { 200: { description: '{ runs }' } },
-      },
-    },
     '/workspaces/{workspace}/address-feedback': {
       post: {
         operationId: 'addressFeedback',
@@ -3385,26 +3377,6 @@ const OPENAPI = {
         operationId: 'strataSearch',
         summary:     'Notes with every word of q in the title, text or a label name; labels filters with + (and), , (or), -Name (not), *none (unlabelled).',
         responses:   { 200: { description: '[note]' } },
-      },
-    },
-    '/automations/runs/{runId}/claim': {
-      parameters: [{
-        name: 'runId', in: 'path', required: true, schema: { type: 'string' },
-      }],
-      post: {
-        operationId: 'claimAutomationRun',
-        summary:     'Take a waiting review to start. One caller gets it; the rest are told 409.',
-        responses:   { 200: { description: '{ run }' }, 409: { description: 'Not waiting, or already taken.' } },
-      },
-    },
-    '/automations/runs/{runId}/report': {
-      parameters: [{
-        name: 'runId', in: 'path', required: true, schema: { type: 'string' },
-      }],
-      post: {
-        operationId: 'reportAutomationRun',
-        summary:     'Say how starting a claimed review went: `{ state: running|failed, workspace, conversation, note }`.',
-        responses:   { 200: { description: '{ run }' } },
       },
     },
     '/automations/{name}/runs': {
@@ -7808,10 +7780,6 @@ const routes = [
   ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,120})\/status\/refresh$/, async(m) => refreshWorkspaceStatus(m[1])],
   ['GET', /^\/automations\/runs\/(r[0-9a-z]{10,24})$/, async(m) => automationRunAnswer(m[1])],
   ['POST', /^\/automations\/runs\/(r[0-9a-z]{10,24})\/stop$/, async(m) => stopAutoRun(m[1])],
-  // Reviews wait for a dashboard: it asks for them, takes one, and says how starting it went.
-  ['GET', /^\/automations\/claims$/, async() => ({ runs: claimableReviews() })],
-  ['POST', /^\/automations\/runs\/(r[0-9a-z]{10,24})\/claim$/, async(m, url, body) => ({ run: claimAutoRun(m[1], body?.by) })],
-  ['POST', /^\/automations\/runs\/(r[0-9a-z]{10,24})\/report$/, async(m, url, body) => ({ run: reportAutoRun(m[1], body || {}) })],
   ['GET', /^\/automations\/([a-z0-9-]+)\/runs$/, async(m) => {
     const runs = autoRuns(m[1]);
 
@@ -10103,13 +10071,6 @@ const RUN_ID_RE = /^r[0-9a-z]{10,24}$/;
 const AUTOMATION_RE = /^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$/;
 const AUTO_HOST = process.env.HOSTNAME || `dev-api-${ process.pid }`;
 const LIVE_RUN_STATES = new Set(['requested', 'starting', 'running', 'waiting']);
-/** A review nobody has picked up in this long is given up on: no dashboard was open to start it. */
-const REVIEW_CLAIM_WAIT_MS = 24 * 3600_000;
-/**
- * A claim that has not reported back in this long is taken to have died with its tab - or with
- * the dev-api that was starting it, whose start can take a pod's whole wait and a preparation.
- */
-const REVIEW_CLAIM_STALE_MS = 30 * 60_000;
 
 const auto = {
   holder:    false,
@@ -10537,52 +10498,6 @@ async function startAutoRun(def, run, event = null, context = null) {
   }
 }
 
-/** Reviews waiting for a dashboard, oldest first: what a dashboard's tick asks for. */
-function claimableReviews() {
-  const out = [];
-
-  for (const name of autoRunNames()) {
-    out.push(...autoRuns(name).filter((r) => r.kind === 'review' && r.state === 'requested' && r.pr && r.needsDashboard));
-  }
-
-  return out.sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt)));
-}
-
-/**
- * One dashboard takes a review to start. Read and written with nothing awaited between, so of two
- * tabs asking at once one gets it and the other is told no.
- */
-function claimAutoRun(id, by) {
-  const run = findAutoRun(id);
-
-  if (!run || run.kind !== 'review' || run.state !== 'requested') {
-    throw failure(409, 'That review is not waiting to be started.');
-  }
-
-  return updateAutoRun(run.automation, id, {
-    state: 'starting', claimedBy: String(by || '').slice(0, 80), claimedAt: new Date().toISOString(), note: 'a dashboard is starting the review',
-  });
-}
-
-/** What the dashboard that claimed a review says about it: started, with its workspace, or failed. */
-function reportAutoRun(id, body = {}) {
-  const run = findAutoRun(id);
-
-  if (!run || run.kind !== 'review') {
-    throw failure(404, `There is no review run ${ id }.`);
-  }
-  const state = ['running', 'failed'].includes(body.state) ? body.state : run.state;
-  const changes = {
-    state,
-    note:         typeof body.note === 'string' ? body.note.slice(0, 300) : run.note,
-    workspace:    typeof body.workspace === 'string' && /^[a-z0-9][a-z0-9-]{0,120}$/.test(body.workspace) ? body.workspace : run.workspace || '',
-    conversation: typeof body.conversation === 'string' && CONVERSATION_ID.test(body.conversation) ? body.conversation : run.conversation,
-    ...(state === 'failed' ? { endedAt: new Date().toISOString() } : {}),
-  };
-
-  return updateAutoRun(run.automation, id, changes);
-}
-
 /** The last line a script printed, as the one-line result its row shows. */
 function lastLine(file) {
   try {
@@ -10628,19 +10543,6 @@ async function settleAutoRuns() {
         continue;
       }
 
-      if (run.kind === 'review' && run.state === 'requested') {
-        if (age > REVIEW_CLAIM_WAIT_MS) {
-          updateAutoRun(name, run.id, { state: 'failed', note: 'no dashboard was open to start it within a day', endedAt: new Date().toISOString() });
-        }
-        continue;
-      }
-      if (run.kind === 'review' && !run.conversation) {
-        // Claimed and not heard from: the tab that took it went away. Back in the queue.
-        if (Date.now() - (Date.parse(run.claimedAt || '') || 0) > REVIEW_CLAIM_STALE_MS) {
-          updateAutoRun(name, run.id, { state: 'requested', claimedBy: '', note: 'whatever was starting it went away; trying again' });
-        }
-        continue;
-      }
       if (!run.conversation) {
         if (age > 5 * 60_000) {
           updateAutoRun(name, run.id, { state: 'failed', note: run.note || 'never started', endedAt: new Date().toISOString() });
@@ -11089,8 +10991,6 @@ const automationTick = singleFlight(async() => {
   await step('the GitHub poll', () => pollGithubEvents());
   await step('the schedules', async() => cronAutoTick(await automationDefs().catch(() => [])));
   await step('the resource watches', async() => resourceTick(await automationDefs().catch(() => [])));
-  // Not awaited: a start can wait minutes for a pod, and the poll and the schedules must not.
-  startWaitingReviews().catch((e) => console.error('[dev-api] automations: starting a review failed:', e.message || e));
   await step('settling runs', () => settleAutoRuns());
 });
 
@@ -13681,15 +13581,6 @@ async function reviewHere(number, repo, title = '', start = true) {
 
 const reviewFlights = new Map();
 
-/** A review run waiting in an automation's list, started: the workspace and its Review #<n> conversation. */
-async function startReviewHere(pr) {
-  const answer = await workspaceRequest(reviewRequest(pr.number, pr.repo, pr.title, true), null);
-
-  return {
-    workspace: answer.name, conversation: answer.conversation.id, already: answer.conversation.delivery === 'left', created: answer.created,
-  };
-}
-
 function reviewOnce(number, repo, title, start = true) {
   const key = `${ repo }#${ number }`;
 
@@ -13982,34 +13873,6 @@ async function vpnLogin(req, body = {}) {
 
   return state;
 }
-
-/** Review runs waiting in an automation's list, started here one at a time. */
-const startWaitingReviews = singleFlight(async() => {
-  for (const name of autoRunNames()) {
-    for (const run of autoRuns(name).filter((r) => r.kind === 'review' && r.state === 'requested' && r.pr)) {
-      updateAutoRun(name, run.id, {
-        state: 'starting', claimedBy: AUTO_HOST, claimedAt: new Date().toISOString(), needsDashboard: false, note: 'starting the review',
-      });
-
-      try {
-        const started = await startReviewHere(run.pr);
-
-        updateAutoRun(name, run.id, started.already ? {
-          state: 'done', workspace: started.workspace, conversation: started.conversation, endedAt: new Date().toISOString(), note: `Review #${ run.pr.number } is already open in ${ started.workspace }; it was left as it is.`,
-        } : {
-          state:        'running',
-          workspace:    started.workspace,
-          conversation: started.conversation,
-          note:         `${ started.created ? 'made' : 'started in' } ${ started.workspace }; its page shows the setup`,
-        });
-      } catch (e) {
-        updateAutoRun(name, run.id, { state: 'failed', note: String(e?.message || e).slice(0, 300), endedAt: new Date().toISOString() });
-      }
-
-      return; // one per tick
-    }
-  }
-});
 
 const server = http.createServer(async(req, res) => {
   const url = new URL(req.url, 'http://dev-api');

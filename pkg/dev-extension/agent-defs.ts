@@ -13,13 +13,11 @@
 // and Resource triggers sections of dev-api/server.mjs).
 
 import { devFetch, clusterBase, DEV_SYSTEM_NAMESPACE } from './api';
-import { devApi, startPrReview } from './reviews';
+import { devApi } from './reviews';
 import { withoutReviewAction } from './automation-scripts.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Store = any;
 
 export type TriggerType = 'manual' | 'cron' | 'api' | 'resource' | 'event';
 
@@ -291,58 +289,3 @@ export const CRON_PRESETS = [
   { label: 'Weekdays at 09:00', cron: '0 9 * * 1-5' },
   { label: 'Every Monday at 09:00', cron: '0 9 * * 1' },
 ];
-
-let ticking = false;
-let lastTick = 0;
-
-/** Which tab this is, for a claim: so dev-api can say who is starting a review. */
-const TAB = `tab-${ Math.random().toString(36).slice(2, 8) }`;
-
-/**
- * Start the reviews dev-api could not: it starts every review itself now (the Starting a review
- * section of dev-api/server.mjs), and hands one back only when a new workspace needs a Rancher
- * token and none of the person's works - minting one takes this session. The first dashboard to
- * claim it starts it, as My Work's Review button would. One at a time per tick.
- */
-async function claimReviews(store: Store): Promise<void> {
-  const waiting = await devApi('/automations/claims').catch(() => null);
-  const run = (waiting?.runs || [])[0];
-
-  if (!run?.pr) {
-    return;
-  }
-  const claimed = await devApi(`/automations/runs/${ run.id }/claim`, { method: 'POST', body: JSON.stringify({ by: TAB }) }).catch(() => null);
-
-  if (!claimed?.run) {
-    return; // another tab got it
-  }
-  const report = (body: Record<string, string>) => devApi(`/automations/runs/${ run.id }/report`, { method: 'POST', body: JSON.stringify(body) }).catch(() => null);
-
-  try {
-    const started = await startPrReview(store, { number: run.pr.number, title: run.pr.title }, run.pr.repo, '', false);
-
-    await report({
-      state: 'running', workspace: started.workspace, conversation: started.conversation.id, note: started.created ? `made ${ started.workspace } and started the review` : `started the review in ${ started.workspace }`,
-    });
-  } catch (e: Json) {
-    await report({ state: 'failed', note: e?.message || String(e) });
-  }
-}
-
-/**
- * The browser's part of the clock, which is now only the reviews waiting for a dashboard to start
- * them. Everything else - events, schedules, resource changes, API calls, seeing a run finish - is
- * dev-api's. Called from the sidebar's poll; one GET when there is nothing to do.
- */
-export async function tickAgents(store: Store): Promise<void> {
-  if (ticking || Date.now() - lastTick < 20_000) {
-    return;
-  }
-  ticking = true;
-  lastTick = Date.now();
-  try {
-    await claimReviews(store).catch(() => {});
-  } finally {
-    ticking = false;
-  }
-}
