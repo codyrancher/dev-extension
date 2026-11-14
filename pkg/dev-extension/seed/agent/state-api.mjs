@@ -586,6 +586,368 @@ function chatArgs(url) {
   };
 }
 
+/* ── Every conversation and what it is doing ─────────────────────────────────────────────────
+ *
+ * `/conversations` is the one place each conversation's state is computed: the facts the same
+ * `sessions.sh states-all` run reports (shared with `/states`, one cached run however many ask),
+ * put through agent-activity.mjs, the rules dev-api and the browser run too. Before this there
+ * were two pipelines over those facts and three or four copies of the rules, which drifted.
+ *
+ * Who each conversation is - its directory, its birth, its title and its CLI - is read here rather
+ * than by a script, because a script would fork several times per conversation per read and these
+ * are a stat and two small files each. Read as root, so nothing is followed: a pane can write into
+ * its own session directory, and a link there must not become a way to read a file it cannot.
+ */
+
+/** The agent pod's own volume: the conversations' directories, their pane records and the panes' home. */
+const AGENT_ROOT = process.env.STATE_API_AGENT_ROOT || '/workspace';
+const SESSIONS_DIR = `${ AGENT_ROOT }/sessions`;
+const PANES_DIR = `${ AGENT_ROOT }/.panes`;
+/** Where claude keeps every transcript, and the only place a title is read out of one. */
+const PROJECTS_DIR = `${ AGENT_ROOT }/.home/.claude/projects`;
+/** Where this container's first process says when the container started. */
+const PROC = process.env.STATE_API_PROC || '/proc';
+/**
+ * How much of a transcript is searched for its title the first time it is seen: back from the end
+ * this far, then the head, where a conversation that was named once is named. After that, only what
+ * it grew by.
+ */
+const TITLE_SCAN_MAX = 4 * 1024 * 1024;
+const TITLE_HEAD = 1024 * 1024;
+const TITLE_CHUNK = 256 * 1024;
+/** Longer than any title line, so one cut by a chunk's edge is whole in the next. */
+const TITLE_OVERLAP = 8 * 1024;
+/** Transcripts searched at once, behind the listing: two of the four threads the file system calls share. */
+const TITLE_SCANS = 2;
+/** How long a listing waits for titles; a search still going lands in the next one. */
+const TITLE_WAIT_MS = 1_500;
+/** Conversations read at once, so a listing does not hold every thread the file system calls share. */
+const IDENTITY_READS = 8;
+const SMALL_FILE_MAX = 4096;
+
+/** The same lazy, remembered import as chatReader: a seed without it costs this route and no other. */
+let conversationsLib;
+async function conversationReads() {
+  if (conversationsLib === undefined) {
+    try {
+      conversationsLib = await import('./agent-conversations.mjs');
+    } catch (e) {
+      say(`agent-conversations.mjs could not be loaded, so /conversations is not served: ${ e?.message || e }`);
+      conversationsLib = null;
+    }
+  }
+
+  return conversationsLib;
+}
+
+/**
+ * When this container started, in ms, or 0 when it cannot be told.
+ *
+ * What the rules need to tell "this pane is gone" from "there is no tmux server yet", and the
+ * same moment dev-api reads off the container's status: PID 1's start, in clock ticks after boot.
+ * Read once, since this process cannot outlive its container.
+ */
+let containerStarted;
+function containerStartedMs() {
+  if (containerStarted === undefined) {
+    try {
+      const stat = fs.readFileSync(`${ PROC }/1/stat`, 'utf8');
+      // After the command name, which may hold spaces and parentheses: field 3 onwards.
+      const ticks = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]);
+      const btime = Number(/^btime (\d+)$/m.exec(fs.readFileSync(`${ PROC }/stat`, 'utf8'))?.[1]);
+
+      containerStarted = Number.isFinite(ticks) && btime > 0 ? Math.round((btime + (ticks / 100)) * 1000) : 0;
+    } catch {
+      containerStarted = 0;
+    }
+  }
+
+  return containerStarted;
+}
+
+/** A small plain file's text, or '' for anything else: a link, a second name for a file, a FIFO, too big. */
+async function readSmall(file) {
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+  let handle;
+
+  try {
+    handle = await fs.promises.open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    const stat = await handle.stat();
+
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > SMALL_FILE_MAX) {
+      return '';
+    }
+
+    return await handle.readFile('utf8');
+  } catch {
+    return '';
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
+/**
+ * When a conversation's directory was made, which is what tells a reused id from the one before it.
+ *
+ * The birth time where the file system keeps one. Where it does not, the earliest time this process
+ * saw on that directory, kept for as long as it is the same directory (inode): its ctime moves when
+ * a title is written into it, so read afresh it would make a rename look like a new conversation.
+ */
+const bornSeen = new Map();
+
+function bornOf(id, stat) {
+  if (stat.birthtimeMs > 0) {
+    return new Date(Math.round(stat.birthtimeMs)).toISOString();
+  }
+
+  const seen = bornSeen.get(id);
+
+  if (seen?.ino === stat.ino) {
+    return seen.born;
+  }
+  const born = new Date(Math.round(Math.min(stat.ctimeMs, stat.mtimeMs))).toISOString();
+
+  bornSeen.set(id, { ino: stat.ino, born });
+
+  return born;
+}
+
+async function readRange(handle, start, end) {
+  const room = Buffer.alloc(Math.max(0, end - start));
+  const { bytesRead } = await handle.read(room, 0, room.length, start);
+
+  return room.toString('utf8', 0, bytesRead);
+}
+
+/**
+ * The title claude last gave the conversation on this transcript, read once and then only as it grows.
+ *
+ * sessions.sh greps the whole transcript on every `list`, which is megabytes per conversation per
+ * read. This searches backwards from the end the first time (the last title wins, so the first one
+ * found is it), and afterwards reads only what was appended. The searches run behind the listing,
+ * a couple at a time: the first listing after a start would otherwise read every transcript in
+ * the pod before answering. A transcript is named by the hook's state file, which its pane writes,
+ * so it has to resolve to a plain file inside claude's projects.
+ */
+const titleScans = new Map();
+const titleQueue = { running: 0, waiting: [] };
+let projectsReal = '';
+
+function titleSlot() {
+  if (titleQueue.running < TITLE_SCANS) {
+    titleQueue.running++;
+
+    return Promise.resolve();
+  }
+
+  return new Promise((resolve) => titleQueue.waiting.push(resolve));
+}
+
+function titleSlotDone() {
+  const next = titleQueue.waiting.shift();
+
+  if (next) {
+    next();
+  } else {
+    titleQueue.running--;
+  }
+}
+
+async function scanTitle(lib, file, held) {
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+  let handle;
+
+  await titleSlot();
+  try {
+    projectsReal = projectsReal || await fs.promises.realpath(PROJECTS_DIR);
+    if (!(await fs.promises.realpath(file)).startsWith(`${ projectsReal }/`)) {
+      return;
+    }
+    handle = await fs.promises.open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    const stat = await handle.stat();
+
+    if (!stat.isFile()) {
+      return;
+    }
+    if (held.ino !== stat.ino || stat.size < held.size) {
+      Object.assign(held, { ino: stat.ino, size: 0, title: '' });
+    }
+    if (stat.size === held.size) {
+      return;
+    }
+
+    let title = '';
+
+    if (held.size) {
+      title = lib.aiTitleIn(await readRange(handle, Math.max(0, held.size - TITLE_OVERLAP, stat.size - TITLE_SCAN_MAX), stat.size));
+    } else {
+      for (let end = stat.size; end > 0 && !title && stat.size - end < TITLE_SCAN_MAX; end -= TITLE_CHUNK) {
+        title = lib.aiTitleIn(await readRange(handle, Math.max(0, end - TITLE_CHUNK), Math.min(stat.size, end + TITLE_OVERLAP)));
+      }
+      if (!title && stat.size > TITLE_SCAN_MAX) {
+        title = lib.aiTitleIn(await readRange(handle, 0, TITLE_HEAD));
+      }
+    }
+    Object.assign(held, { size: stat.size, title: title || held.title });
+  } catch { /* gone, or not readable: the title it had stands */ } finally {
+    await handle?.close().catch(() => {});
+    titleSlotDone();
+  }
+}
+
+/** The title as far as it is known by `deadline`; a search still going carries on for the next listing. */
+async function aiTitleOf(lib, file, deadline) {
+  if (!TRANSCRIPT.test(file) || file.includes('..') || !file.startsWith(`${ PROJECTS_DIR }/`)) {
+    return '';
+  }
+
+  let held = titleScans.get(file);
+
+  if (!held) {
+    held = {
+      ino: 0, size: 0, title: '', scanning: null,
+    };
+    titleScans.set(file, held);
+  }
+  if (!held.scanning) {
+    held.scanning = scanTitle(lib, file, held).finally(() => {
+      held.scanning = null;
+    });
+  }
+  await within(held.scanning, Math.max(0, deadline - Date.now()));
+
+  return held.title;
+}
+
+/** Who every conversation is. Throws when the sessions directory cannot be read: no list is not an empty one. */
+async function readIdentities(lib, facts) {
+  const ids = lib.conversationIds((await fs.promises.readdir(SESSIONS_DIR, { withFileTypes: true }))
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name));
+  const dirs = [];
+  const deadline = Date.now() + TITLE_WAIT_MS;
+
+  for (let i = 0; i < ids.length; i += IDENTITY_READS) {
+    const read = await Promise.all(ids.slice(i, i + IDENTITY_READS).map(async(id) => {
+      const stat = await fs.promises.lstat(`${ SESSIONS_DIR }/${ id }`).catch(() => null);
+
+      if (!stat?.isDirectory()) {
+        return null;
+      }
+      const transcript = facts.get(id)?.transcript || '';
+      const [manual, pane, ai] = await Promise.all([
+        readSmall(`${ SESSIONS_DIR }/${ id }/.title`),
+        readSmall(`${ PANES_DIR }/${ id }`),
+        transcript ? aiTitleOf(lib, transcript, deadline) : '',
+      ]);
+
+      return {
+        id, born: bornOf(id, stat), title: lib.titleOf(id, manual, ai), cli: lib.cliOf(pane),
+      };
+    }));
+
+    dirs.push(...read.filter(Boolean));
+  }
+
+  // What is remembered goes with what is listed, so neither grows with conversations long ended.
+  const transcripts = new Set([...facts.values()].map((f) => f.transcript));
+
+  for (const file of titleScans.keys()) {
+    if (!transcripts.has(file)) {
+      titleScans.delete(file);
+    }
+  }
+  const listed = new Set(dirs.map((d) => d.id));
+
+  for (const id of bornSeen.keys()) {
+    if (!listed.has(id)) {
+      bornSeen.delete(id);
+    }
+  }
+
+  return dirs;
+}
+
+/**
+ * What has been folded so far: each conversation's last believable state and its rev (`held`), the
+ * listing's own rev, and the facts the answer was made from. Folded once per run of the script,
+ * however many readers and streams ask.
+ */
+const conversationFold = {
+  held: new Map(), rev: 0, factsAt: 0, list: null, error: '', folding: null,
+};
+
+async function foldListing(lib, text, at) {
+  try {
+    const { complete, facts } = lib.parseStates(text);
+
+    if (!complete) {
+      throw new Error('The listing did not run to the end.');
+    }
+
+    const dirs = await readIdentities(lib, facts);
+    const { conversations, orphans, changed } = lib.foldConversations(conversationFold.held, {
+      dirs, facts, podStartedMs: containerStartedMs(), at, now: Date.now(),
+    });
+
+    if (changed || !conversationFold.rev) {
+      conversationFold.rev = lib.nextRev(conversationFold.rev, Date.now());
+    }
+    conversationFold.list = { conversations, orphans };
+    conversationFold.error = '';
+  } catch (e) {
+    const message = String(e?.message || e);
+
+    if (message !== conversationFold.error) {
+      say(`conversations: ${ message }`);
+    }
+    conversationFold.error = message;
+  } finally {
+    // Failed or not, these facts have been tried: the next run of the script is the next try.
+    conversationFold.factsAt = at;
+  }
+}
+
+/**
+ * Every conversation, folded from the newest facts there are.
+ *
+ * `wait` is a request's patience (see `settled`); a stream's tick takes what is cached and lets
+ * the refresh land for the next one. An answer that is not `ok` still carries the last list, for a
+ * reader that wants to show something, and must not be taken for the truth: dev-api never records
+ * a guess.
+ */
+async function conversationsNow(wait, workspace = '') {
+  const lib = await conversationReads();
+  const argv = ['/bin/sh', `${ SEED }/sessions.sh`, 'states-all'];
+  const facts = !lib ? null : wait ? await settled('states-all', argv) : await cached('states-all', argv).catch(() => entry('states-all'));
+  const listing = facts ? body(facts) : refused('This pod cannot serve conversation reads.');
+
+  for (let tries = 0; lib && listing.ok && tries < 2 && facts.at !== conversationFold.factsAt; tries++) {
+    if (!conversationFold.folding) {
+      conversationFold.folding = foldListing(lib, facts.text, facts.at).finally(() => {
+        conversationFold.folding = null;
+      });
+    }
+    await conversationFold.folding;
+  }
+
+  const list = conversationFold.list && lib ? lib.inWorkspace(conversationFold.list, workspace) : { conversations: [], orphans: [] };
+  const error = listing.ok ? conversationFold.error : (listing.error || 'There is no listing yet.');
+
+  return {
+    version:      VERSION,
+    ok:           listing.ok && !conversationFold.error && !!conversationFold.list,
+    at:           facts?.at ? new Date(facts.at).toISOString() : '',
+    age:          listing.age,
+    stale:        listing.stale,
+    error,
+    rev:          conversationFold.rev,
+    podStartedAt: containerStartedMs() ? new Date(containerStartedMs()).toISOString() : '',
+    service:      { pid: process.pid, startedAt: new Date(startedAt).toISOString() },
+    ...list,
+  };
+}
+
 /**
  * The text of one workspace's ready stamp, or '' when there is not a plain file to read.
  *
@@ -762,6 +1124,20 @@ const ROUTES = [
     }
 
     return body(await settled(`states:${ project }`, ['/bin/sh', `${ SEED }/sessions.sh`, 'states', project]));
+  }],
+  /*
+   * Every conversation with who it is and what it is doing: `{ version, ok, at, rev, conversations:
+   * [{ id, workspace, title, cli, born, state, rev, ...the facts the state came from }], orphans }`.
+   * A new path rather than a new shape for `/states`, whose text three parsers read.
+   */
+  ['/conversations', async(url) => {
+    const workspace = url.searchParams.get('workspace') || '';
+
+    if (workspace && !SAFE_NAME.test(workspace)) {
+      return { ...refused('That is not a workspace name.'), conversations: [], orphans: [] };
+    }
+
+    return conversationsNow(true, workspace);
   }],
   /*
    * One workspace's conversations: `sessions.sh list <project>`.
@@ -1095,6 +1471,92 @@ async function stream(req, res, url) {
   await tick().catch(() => {});
 }
 
+/**
+ * `/conversations` as it changes: the whole list once (`full: true`), then only the conversations
+ * whose rev moved (`changed`) and the ids that went (`gone`), each frame with the listing's `rev`.
+ *
+ * Its own path rather than a watch name on `/stream`, whose frames carry a script's text: these
+ * carry folded records, and what counts as news is a rev, not the text. The tick reads what is
+ * cached, so a stream costs no more runs of the script than `/states` already does.
+ */
+async function conversationStream(req, res, url) {
+  const workspace = url.searchParams.get('workspace') || '';
+
+  res.writeHead(200, {
+    'content-type':      'text/event-stream',
+    'cache-control':     'no-store',
+    connection:          'keep-alive',
+    'x-accel-buffering': 'no',
+    'x-state-api':       String(VERSION),
+  });
+  res.write(': open\n\n');
+
+  const sent = new Map();
+  let primed = false;
+  let failing = null;
+  let closed = false;
+  let beat = Date.now();
+  const write = (frame) => {
+    res.write(`data: ${ JSON.stringify(frame) }\n\n`);
+    answered = Date.now();
+    beat = Date.now();
+  };
+
+  const tick = async() => {
+    if (closed) {
+      return;
+    }
+    const answer = await conversationsNow(false, workspace);
+
+    if (closed) {
+      return;
+    }
+    if (!answer.ok) {
+      // Said once per spell, and nothing it held is taken back: not ok is doubt, not news.
+      if (answer.error !== failing) {
+        failing = answer.error;
+        write({
+          version: VERSION, ok: false, error: answer.error, rev: answer.rev, age: answer.age,
+        });
+      }
+    } else {
+      failing = null;
+
+      const now = new Set(answer.conversations.map((c) => c.id));
+      const changed = answer.conversations.filter((c) => sent.get(c.id) !== c.rev);
+      const gone = [...sent.keys()].filter((id) => !now.has(id));
+
+      if (!primed || changed.length || gone.length) {
+        write(primed ? {
+          version: VERSION, ok: true, at: answer.at, rev: answer.rev, changed, gone, orphans: answer.orphans,
+        } : { ...answer, full: true });
+        primed = true;
+        gone.forEach((id) => sent.delete(id));
+        changed.forEach((c) => sent.set(c.id, c.rev));
+      }
+    }
+    if (!closed && Date.now() - beat > STREAM_BEAT_MS) {
+      beat = Date.now();
+      res.write(': beat\n\n');
+    }
+  };
+
+  const timer = setInterval(() => {
+    tick().catch((e) => say(`conversation stream tick: ${ e?.message || e }`));
+  }, STREAM_TICK_MS);
+  const stop = () => {
+    closed = true;
+    clearInterval(timer);
+  };
+
+  req.on('close', stop);
+  req.on('error', stop);
+  res.on('close', stop);
+  res.on('error', stop);
+
+  await tick().catch(() => {});
+}
+
 /* ── The watchdog ───────────────────────────────────────────────────────────────────────────
  *
  * The failure this cannot catch from inside is itself: a process that is up, holding the port,
@@ -1216,6 +1678,19 @@ const server = http.createServer(async(req, res) => {
       served[path] = (served[path] || 0) + 1;
       res.setTimeout?.(0);
       await stream(req, res, url);
+
+      return;
+    }
+    if (path === '/conversations/stream') {
+      if (!SAFE_NAME.test(url.searchParams.get('workspace') || 'all')) {
+        send(200, { ...refused('That is not a workspace name.'), conversations: [], orphans: [] });
+
+        return;
+      }
+      asked++;
+      served[path] = (served[path] || 0) + 1;
+      res.setTimeout?.(0);
+      await conversationStream(req, res, url);
 
       return;
     }

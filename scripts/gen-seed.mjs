@@ -22,8 +22,12 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SEED = path.join(here, '..', 'pkg', 'dev-extension', 'seed');
 const PKG = path.join(here, '..', 'pkg', 'dev-extension');
-/** Modules the browser and the pod both run, copied into /seed by this script. */
-const SHARED = ['chat-read.mjs', 'agent-reads.mjs'];
+/**
+ * Modules the browser and the pod both run, copied into /seed by this script. The last three are
+ * agents-api's `/conversations` (agent-conversations.mjs) and the two it imports: the one copy of
+ * the agent-state rules and the conversation id's grammar, each with no imports of its own.
+ */
+const SHARED = ['chat-read.mjs', 'agent-reads.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs'];
 const OUT = path.join(here, '..', 'pkg', 'dev-extension', 'seed.generated.ts');
 
 // shell.sh un-flattens skill directories with the separator this product's pods use. The token
