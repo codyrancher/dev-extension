@@ -56,8 +56,8 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 1 | Correctness hotfixes | done | 0.3.755 |
 | 2 | Quiet hidden tabs | done | 0.3.756 |
 | 3 | Registrar written on change; frames carry the rows | done | 0.3.757 |
-| 4 | Delete dead and per-tab paths; memo pod names; trim the sweep; dev-terminal repair moved from step 11 | doing | |
-| 5 | `/vpn`, `/tools` and secrets pushed, with adaptive floors | todo | |
+| 4 | Delete dead and per-tab paths; memo pod names; trim the sweep; dev-terminal repair moved from step 11 | done | 0.3.758 |
+| 5 | `/vpn`, `/tools` and secrets pushed, with adaptive floors | doing | |
 | 6 | Versioned status document and one `versionedStore` | todo | |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | todo | |
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | todo | |
@@ -102,6 +102,7 @@ Same method as the baseline (one visible workspace tab, last 6-7 whole minutes).
 | 0 (baseline, 0.3.754) | 498 | 309 | |
 | 2 (0.3.756), hidden tab | 11 | - | only incoming pushed frames; 0 requests while hidden; on show it caught up at once |
 | 3 (0.3.757) | 196 | 274 | Steve configmaps 201 → 40, pods 95 → 74; a new workspace's row showed 4.5 s after create, gone at once on delete; "As of" shown when /registrar fails |
+| 4 (0.3.758) | 74 | 280 | Steve pods 74 → 1.8, configmaps 40 → 3; left on the page: state-api via pods/proxy 40 (step A). Rollout adopted the seed once; a deleted dev-terminal was written back in 9 s |
 
 The estimates were off in both directions, so this table, not §3.3, is the baseline each later step is
 measured against. Reproduce with `scratchpad/mob/calls.mjs <workspace> <minutes>` (headless Chrome on
