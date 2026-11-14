@@ -15,6 +15,7 @@
  * Steve on `/k8s/clusters/<cluster>/v1`, with the CSRF header the API wants on writes. There
  * is no controller and no credential anywhere in here.
  */
+import { reactive } from 'vue';
 import { WORKSPACE_API_SERVER } from './workspace-api';
 import { AGENT_SEED } from './agent-seed.generated';
 import { numbersIn } from './artifact-subjects.mjs';
@@ -785,14 +786,6 @@ export async function listWorkspaces(cluster?: string): Promise<DevWorkspace[]> 
  * access to one cluster out of several.
  */
 /**
- * The last good list read from each cluster, so a workspace does not blink out of the sidebar when
- * one read of its cluster fails. A downstream cluster is reached across the Rancher proxy with a
- * token that can flap, and every such blip used to empty that cluster's workspaces from the list
- * (listWorkspaces throws, the catch below swallowed it to nothing) until the next good read.
- */
-const workspacesByCluster = new Map<string, DevWorkspace[]>();
-
-/**
  * Which workspaces have a live Installation, and the cluster each belongs to, read from the LOCAL
  * management API. An Installation is a management object: it lives on `local` and is read without
  * ever going through a downstream cluster's proxy, so this read does not flap the way a downstream
@@ -837,122 +830,118 @@ export async function installationRepos(): Promise<Map<string, string> | null> {
   return instances ? new Map([...instances].map(([name, { repo }]) => [name, repo])) : null;
 }
 
-/** dev-api's registrar: the projection it keeps of every workspace (see its reconcileWorkspaces). */
+/** dev-api's registrar ConfigMap: the same list dev-api serves, written when it changes. */
 const REGISTRAR_CONFIGMAP = 'dev-workspaces';
-/** How stale the projection may be before the browser stops trusting it and reads clusters live. */
+/** A list taken this recently is answered from memory rather than asked for again. */
+const REGISTRAR_REUSE_MS = 30_000;
+/** dev-api looks every 15 s: a list nobody has looked at in this long is said to be "as of" then. */
 const REGISTRAR_STALE_MS = 90_000;
 
+/** The workspace list as dev-api keeps it: see /registrar. */
+export interface RegistrarList {
+  rev: number;
+  changedAt: string;
+  checkedAt: string;
+  workspaces: DevWorkspace[];
+}
+
 /**
- * The workspaces from dev-api's registrar ConfigMap, or null to fall back to reading the clusters.
+ * The list as this tab last took it - from a /registrar frame or answer - and when.
  *
- * One local read replaces fanning three Steve reads out to every cluster. Null when the ConfigMap is
- * absent (mid-rollout, reconciler not up yet) or its projection is stale (reconciler down), so the
- * nav degrades to the live per-cluster path rather than to nothing.
+ * One copy for the page. Every page re-read the `dev-workspaces` ConfigMap through Steve whenever it
+ * wanted the list, and the sidebar ran its whole sweep on every /registrar frame to do so, though
+ * the frame was the list. Now a frame is taken here (`takeRegistrar`), and `listAllWorkspaces`
+ * answers from it.
  */
-async function registrarWorkspaces(): Promise<DevWorkspace[] | null> {
+export const registrarState = reactive({
+  list:    null as RegistrarList | null,
+  takenAt: 0,
+  /** The last ask of dev-api went unanswered. */
+  failed:  false,
+});
+
+/** A /registrar frame or answer, taken if it is one. Its rows, or null when it is not a list. */
+export function takeRegistrar(doc: Json): DevWorkspace[] | null {
+  if (!doc || !Array.isArray(doc.workspaces)) {
+    return null;
+  }
+  registrarState.list = {
+    rev: Number(doc.rev) || 0, changedAt: String(doc.changedAt || ''), checkedAt: String(doc.checkedAt || ''), workspaces: doc.workspaces,
+  };
+  registrarState.takenAt = Date.now();
+  registrarState.failed = false;
+
+  return doc.workspaces;
+}
+
+/**
+ * When the list was last known to be right, if that is not now: dev-api did not answer, or has
+ * not looked at it in a while. '' when it is current. What the sidebar says instead of drawing a
+ * list of its own.
+ */
+export function registrarAsOf(): string {
+  const list = registrarState.list;
+
+  if (!list) {
+    return '';
+  }
+  const checked = Date.parse(list.checkedAt || list.changedAt || '');
+
+  if (registrarState.failed || (Number.isFinite(checked) && Date.now() - checked > REGISTRAR_STALE_MS)) {
+    return list.checkedAt || list.changedAt || '';
+  }
+
+  return '';
+}
+
+/** The ConfigMap as last written: the list when dev-api does not answer. */
+async function storedRegistrar(): Promise<RegistrarList | null> {
   const cm = await devFetch(`${ clusterBase(DEFAULT_CLUSTER) }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }/${ REGISTRAR_CONFIGMAP }`).catch(() => null);
   const doc = cm?.data?.['workspaces.json'];
 
-  if (!doc) {
-    return null;
-  }
-
   try {
-    const parsed = JSON.parse(doc) as { at?: string; workspaces?: DevWorkspace[] };
-    const at = Date.parse(parsed.at || '');
+    const parsed = doc ? JSON.parse(doc) : null;
 
-    if (!Array.isArray(parsed.workspaces) || !Number.isFinite(at) || Date.now() - at > REGISTRAR_STALE_MS) {
-      return null;
-    }
-
-    return parsed.workspaces;
+    return parsed && Array.isArray(parsed.workspaces) ? {
+      rev: 0, changedAt: parsed.changedAt || parsed.at || '', checkedAt: parsed.at || '', workspaces: parsed.workspaces,
+    } : null;
   } catch {
     return null;
   }
 }
 
 /**
- * Every workspace this person has, for the sidebar.
+ * Every workspace this person has, for the sidebar and every page that lists them.
  *
- * Reads dev-api's registrar projection first (one local ConfigMap) and only falls back to reading
- * every cluster live when it is missing or stale - so a healthy reconciler means the nav no longer
- * depends on a downstream cluster answering, and a dead one degrades to the old behaviour.
+ * dev-api's list: the one this tab last took, if recent, else one GET of /registrar (served from
+ * dev-api's memory). When dev-api does not answer, the list as it last stood - and `registrarAsOf`
+ * says since when - never a second derivation: reading every cluster live did not know about a
+ * delete in progress and brought deleted workspaces back.
  */
 export async function listAllWorkspaces(): Promise<DevWorkspace[]> {
-  const projected = await registrarWorkspaces();
+  const held = registrarState.list;
 
-  if (projected) {
-    return projected;
+  if (held && Date.now() - registrarState.takenAt < REGISTRAR_REUSE_MS) {
+    return held.workspaces;
+  }
+  const rows = takeRegistrar(await devFetch(`${ clusterBase(DEFAULT_CLUSTER) }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }${ PROXIED_API }/registrar`).catch(() => null));
+
+  if (rows) {
+    return rows;
+  }
+  registrarState.failed = true;
+  if (held) {
+    return held.workspaces;
+  }
+  const stored = await storedRegistrar();
+
+  if (stored) {
+    registrarState.list = stored;
+
+    return stored.workspaces;
   }
 
-  return listAllWorkspacesLive();
-}
-
-async function listAllWorkspacesLive(): Promise<DevWorkspace[]> {
-  // Two sets from one /v3/clusters read: the clusters worth READING now (active - a non-active one
-  // would only fail through the proxy), and every cluster that EXISTS at all (any state), which is
-  // what the prune below is allowed to key off. A downstream cluster flaps in and out of `active`
-  // routinely - its cluster-agent reconnects, Rancher marks it updating/unavailable for a beat -
-  // and it stays present in /v3/clusters throughout. Pruning on `active` (what 0.3.209 did) deleted
-  // such a cluster's workspaces on every one of those beats; that is why a downstream workspace kept
-  // popping in and out of the sidebar. Prune only a cluster that is genuinely GONE from the list.
-  const response = await devFetch('/v3/clusters').catch(() => null);
-  const known = response?.data as Json[] | undefined; // undefined => the read failed, prune nothing
-  const active = (known || []).filter((c) => c.state === 'active').map((c) => c.id as string);
-  const all = (known || []).map((c) => c.id as string);
-
-  // A blip reading /v3/clusters must not drop every downstream workspace either: fall back to the
-  // clusters seen before, plus the active one.
-  const clusters = active.length ? active : [...new Set([activeCluster(), ...workspacesByCluster.keys()])];
-
-  // The reliable answer to "does this workspace still exist" - a local read that never touches a
-  // downstream proxy. null if it failed, in which case we do not use it to second-guess anything.
-  const instances = await liveInstanceClusters();
-
-  await Promise.all(clusters.map(async(id) => {
-    try {
-      const fresh = await listWorkspaces(id);
-
-      // A cluster's live read can come back short of the truth two ways that are not a throw: it can
-      // 200 with an empty (or partial) collection while a reconnecting cluster-agent's Steve cache is
-      // cold. So do not simply replace the cache with `fresh`: keep any workspace that WAS on this
-      // cluster and still has a live Installation but is missing from this read. Gated on the
-      // Installation, so a workspace that was genuinely deleted (its read drops it AND its Installation
-      // is gone) still leaves. If the Installation list itself failed, fall back to a plain replace.
-      if (instances) {
-        const present = new Set(fresh.map((workspace) => workspace.name));
-        const retained = (workspacesByCluster.get(id) || [])
-          .filter((workspace) => !present.has(workspace.name) && instances.get(workspace.name)?.cluster === id);
-
-        workspacesByCluster.set(id, [...fresh, ...retained]);
-      } else {
-        workspacesByCluster.set(id, fresh);
-      }
-    } catch {
-      // Keep the last good list for this cluster: a workspace is dropped only when a read succeeds
-      // and no longer has it, never because one read timed out or the token flapped.
-    }
-  }));
-
-  // Forget a cluster only when the cluster list read cleanly AND no longer names it at all - a
-  // Rancher that was removed - so its workspaces do not linger. A cluster that is merely not active
-  // (flapping, updating) is still in `all`, so it is kept. A failed OR empty list read (local is
-  // always present in a real one) prunes nothing.
-  if (all.length) {
-    for (const id of [...workspacesByCluster.keys()]) {
-      if (!all.includes(id)) {
-        workspacesByCluster.delete(id);
-      }
-    }
-  }
-
-  return [...workspacesByCluster.values()].flat()
-    .map((workspace) => ({
-      ...workspace,
-      role: instances?.get(workspace.name)?.role || workspace.role || '',
-      repo: instances?.get(workspace.name)?.repo || workspace.repo,
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  return [];
 }
 
 /**

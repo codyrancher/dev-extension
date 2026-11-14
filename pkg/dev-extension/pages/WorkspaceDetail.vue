@@ -20,7 +20,7 @@ import WorkspaceRail from '../components/WorkspaceRail.vue';
 import { workspaceInstance } from '../apps';
 import { devServerState } from '../workspace-tools';
 import {
-  getWorkspace, listAllWorkspaces, setWorkspaceRunning, workspacePod, workspaceLogTail, setCluster, activeCluster, workspaceFromInstance, missingCluster
+  getWorkspace, takeRegistrar, setWorkspaceRunning, workspacePod, workspaceLogTail, setCluster, activeCluster, workspaceFromInstance, missingCluster
 } from '../api';
 import { rememberWorkspace } from '../recent';
 import { LABEL_CLUSTER, LABEL_ROLE } from '../config/constants';
@@ -44,6 +44,8 @@ export default {
     return {
       /** The namespace is gone but the Installation stands: a re-render in progress, not a deletion. */
       restarting: false,
+      /** This workspace's row in the list as last seen, so a frame that did not touch it is ignored. */
+      listedAs:   '',
       /** The cluster the rest of the product was on before this page pointed BASE at its own. */
       cameFromCluster: undefined,
       /** What this page last pointed BASE at, so the restore can tell whether it still owns it. */
@@ -171,9 +173,17 @@ export default {
      * third, and it is the one that outlives its own call.
      */
     this.cameFromCluster = activeCluster();
-    // The workspace projection arrives on dev-api's event socket; with none, the watch
-    // falls back to fetching it on the same five seconds this used to run on.
-    this.stopRegistrar = watch('/registrar', () => this.refresh(), { every: REFRESH_MS });
+    // The workspace list arrives on dev-api's event socket. This page re-reads its workspace only
+    // when its own row in it changed: every frame used to, for whichever workspace had moved.
+    this.stopRegistrar = watch('/registrar', (doc) => {
+      takeRegistrar(doc);
+      const row = JSON.stringify((doc?.workspaces || []).find((w) => w.name === this.name) || null);
+
+      if (row !== this.listedAs) {
+        this.listedAs = row;
+        this.refresh();
+      }
+    }, { every: REFRESH_MS });
   },
 
   beforeUnmount() {
@@ -360,13 +370,6 @@ export default {
           .then(() => this.refresh())
           .then(() => this.pollWhileStarting())
           .catch(() => {});
-      }
-
-      // The sidebar is the workspace list, and this page is where someone watching one would
-      // notice a change, so its poll keeps that list fresh too.
-      // Not on the quick looks while it starts: those are about this workspace only.
-      if (!quick) {
-        listAllWorkspaces().catch(() => {});
       }
 
       // Only ask for the pod when there could be one: a stopped workspace has none.

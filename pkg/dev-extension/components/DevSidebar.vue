@@ -11,7 +11,7 @@
 // and the strip of everything that is not a workspace along the foot.
 import { everyWhileShown } from '../read-pacing.mjs';
 import {
-  listAllWorkspaces, deleteWorkspace, listClusters, readableBytes, refreshWorkspaceScripts, refreshWorkspaceApis,
+  listAllWorkspaces, takeRegistrar, registrarAsOf, deleteWorkspace, listClusters, readableBytes, refreshWorkspaceScripts, refreshWorkspaceApis,
   runHousekeepingFallback
 } from '../api';
 import {
@@ -234,6 +234,8 @@ export default {
       /** What is typed in the nav's search box; '' is every workspace. */
       search:       '',
       refreshTimer: null,
+      /** When the workspace list was last known right, when that is not now; see registrarAsOf. */
+      listAsOf:     '',
       // The event socket's unwatch for the workspace registrar.
       stopRegistrar: null,
       stopStats:     null,
@@ -496,7 +498,10 @@ export default {
      * when the answer is different - so the worst case is what this did before, and the usual
      * case is a quiet page making no requests at all.
      */
-    this.stopRegistrar = watch('/registrar', () => this.refresh(), { every: REFRESH_MS });
+    // The frame is the list: taken as it is, with only what depends on the rows redrawn. It used to
+    // run the whole sweep below - Ranchers, clusters, Apps, prefs, the reconcilers - on every frame,
+    // to read the same list back through Steve.
+    this.stopRegistrar = watch('/registrar', (doc) => this.takeList(doc), { every: REFRESH_MS });
     // On the hub like everything else here, so it costs one read in dev-api shared by every
     // tab rather than a timer per tab. Ten seconds is the floor dev-api reads it at; it is
     // pushed only when one of the numbers has actually moved.
@@ -549,6 +554,26 @@ export default {
       return `${ (n / 1e3).toFixed(0) } KB`;
     },
 
+    /** A /registrar frame: the rows, and what is drawn from them. */
+    takeList(doc) {
+      const rows = takeRegistrar(doc);
+
+      if (!rows) {
+        return;
+      }
+      this.workspaces = rows;
+      this.listAsOf = registrarAsOf();
+      cache.workspaces = rows;
+      rememberCache();
+      workspaceStatuses(rows).catch(() => {});
+    },
+
+    asOfTime(at) {
+      const t = new Date(at);
+
+      return Number.isFinite(t.getTime()) ? t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'a while ago';
+    },
+
     async refresh() {
       try {
         const [workspaces, clusters, apps, prefs, ranchers] = await Promise.all([
@@ -568,6 +593,7 @@ export default {
         }
 
         this.workspaces = workspaces;
+        this.listAsOf = registrarAsOf();
         // Cheap on every poll: it returns what was last read and refreshes behind the row.
         // The reads behind the rows - the agents, and any status that is due - which write into the
         // store the rows are drawn from (`statuses` below). Nothing is copied back.
@@ -1135,6 +1161,14 @@ export default {
         ref="scroll"
         class="dev-sidebar__scroll"
       >
+        <!-- The list is not current: dev-api did not answer, or has not looked in a while. -->
+        <div
+          v-if="listAsOf"
+          class="dev-sidebar__find-none"
+          data-testid="dev-sidebar-as-of"
+        >
+          As of {{ asOfTime(listAsOf) }}: dev-api is not answering, so this list may be behind.
+        </div>
         <div
           v-if="noMatches"
           class="dev-sidebar__find-none"

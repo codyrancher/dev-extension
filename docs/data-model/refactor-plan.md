@@ -54,8 +54,8 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 |---|---|---|---|
 | 0 | Count calls: dev-api `GET /system/calls`, browser `window.__devCalls` | done | 0.3.754 |
 | 1 | Correctness hotfixes | done | 0.3.755 |
-| 2 | Quiet hidden tabs | doing | |
-| 3 | Registrar written on change; frames carry the rows | todo | |
+| 2 | Quiet hidden tabs | done | 0.3.756 |
+| 3 | Registrar written on change; frames carry the rows | doing | |
 | 4 | Delete dead and per-tab paths; memo pod names; trim the sweep | todo | |
 | 5 | `/vpn`, `/tools` and secrets pushed, with adaptive floors | todo | |
 | 6 | Versioned status document and one `versionedStore` | todo | |

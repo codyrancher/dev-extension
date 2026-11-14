@@ -2447,11 +2447,13 @@ const OPENAPI = {
         operationId: 'readRegistrar',
         summary:     'The workspace projection this service keeps, as the sidebar draws it.',
         description: [
-          'The same document the nav has always read out of the `dev-workspaces` ConfigMap -',
-          'every workspace with its role, its state and what it is for - served as a path so it',
-          'can be watched on the event socket rather than polled for.',
+          'Every workspace with its role, its state and what it is for, as `{rev, changedAt,',
+          'checkedAt, workspaces}`: `rev` moves when the list changes, `changedAt` is when it last',
+          'did, `checkedAt` when it was last looked at (every 15 s while this process is well). Served',
+          'from memory and pushed on the event socket when the list changes; the `dev-workspaces`',
+          'ConfigMap holds the same list, written only when it changes.',
         ].join(' '),
-        responses: { 200: { description: 'The projection, and when it was written.' } },
+        responses: { 200: { description: 'The list, with when it changed and when it was checked.' } },
       },
     },
     '/workspaces': {
@@ -7835,7 +7837,7 @@ const routes = [
    * on the event socket instead of fetched on a timer. Same document, same shape, no projection
    * of its own to drift.
    */
-  ['GET', /^\/registrar$/, async() => (await readDoc(REGISTRAR, 'workspaces.json')) || { at: '', workspaces: [] }],
+  ['GET', /^\/registrar$/, async() => registrarAnswer()],
   // What a page reads before it considers doing this work itself. See housekeeping.mjs.
   ['GET', /^\/housekeeping$/, async() => ({
     housekeeping: !noInstallations.has(HOUSEKEEPER) && sweepsAreWorking(lastHousekeeping) && await canWriteWorkspaces(),
@@ -9105,6 +9107,61 @@ function byWorkspace(list) {
   return map;
 }
 
+/**
+ * The workspace list as last built: `{rev, changedAt, checkedAt, workspaces}`, served on /registrar
+ * from here and pushed when `workspaces` changes.
+ *
+ * It was rewritten into the ConfigMap with a fresh `at` on every 15 s tick whether anything had
+ * changed or not, and that `at` made every write news: the hub pushed /registrar four times a
+ * minute, and every open tab answered each push with its whole sidebar sweep. Now the ConfigMap is
+ * written only when the list changes, `checkedAt` (which news.mjs ignores) says how recently it was
+ * looked at, and the frame carries the rows so a page has nothing to read back.
+ */
+let registrarDoc = null;
+
+/** The list as /registrar answers it: from memory, else the ConfigMap as last written. */
+async function registrarAnswer() {
+  if (registrarDoc) {
+    const { rev, changedAt, checkedAt, workspaces } = registrarDoc;
+
+    return { rev, changedAt, checkedAt, workspaces };
+  }
+  const doc = await readDoc(REGISTRAR, 'workspaces.json').catch(() => null);
+
+  return doc ? { rev: 0, changedAt: doc.changedAt || doc.at || '', checkedAt: doc.at || '', workspaces: doc.workspaces || [] } : { rev: 0, changedAt: '', checkedAt: '', workspaces: [] };
+}
+
+/** Keep the list built this tick: written and pushed only if it differs from the last one. */
+async function keepRegistrar(workspaces) {
+  const now = new Date().toISOString();
+  const text = JSON.stringify(workspaces);
+
+  if (!registrarDoc) {
+    // The first tick after a start: the ConfigMap may already say exactly this, and rewriting it
+    // would push a change that is not one.
+    const stored = await readDoc(REGISTRAR, 'workspaces.json').catch(() => null);
+
+    if (stored && JSON.stringify(stored.workspaces || []) === text) {
+      registrarDoc = {
+        rev: 1, changedAt: stored.changedAt || stored.at || now, checkedAt: now, workspaces, text,
+      };
+
+      return;
+    }
+  }
+  if (registrarDoc && registrarDoc.text === text) {
+    registrarDoc.checkedAt = now;
+
+    return;
+  }
+  registrarDoc = {
+    rev: (registrarDoc?.rev || 0) + 1, changedAt: now, checkedAt: now, workspaces, text,
+  };
+  // `at` too, for a page of an older version still reading the ConfigMap for its staleness.
+  await writeDoc(REGISTRAR, 'workspaces.json', { at: now, changedAt: now, workspaces }, { 'dev.rancher.io/kind': 'registrar' });
+  hubPublish((p) => p === '/registrar');
+}
+
 async function reconcileRegistrar(instances) {
   // Local objects only; a downstream workspace's Deployment/pod live on its own cluster and are
   // reported into DOWNSTREAM_STATE by the agent pod instead (it alone can reach them).
@@ -9218,7 +9275,7 @@ async function reconcileRegistrar(instances) {
   }
   workspaces.sort((a, b) => a.name.localeCompare(b.name));
 
-  await writeDoc(REGISTRAR, 'workspaces.json', { at: new Date().toISOString(), workspaces }, { 'dev.rancher.io/kind': 'registrar' });
+  await keepRegistrar(workspaces);
 }
 
 // The server-side half of releaseWhenEmpty (appinstance.js): an Installation with the cleanup
@@ -9563,7 +9620,8 @@ function workspaceMediaPath(ws, rel) {
  * or staler than it was - the win here is the asking, not the interval.
  */
 const WATCHABLE = [
-  [/^\/registrar$/, 5_000],
+  // Pushed when the list changes (keepRegistrar); the read is only a floor.
+  [/^\/registrar$/, 60_000],
   // Slow on purpose: memory and a disk move, but not in a way anybody watches second by second,
   // and `df` is a syscall per mount. Ten seconds is well under the rate either number changes
   // meaningfully, and the hub only pushes when it actually has.
@@ -14395,7 +14453,9 @@ const sweepOnce = singleFlight(async() => {
     run:           runForHousekeeping,
     now:           Date.now,
     listInstances: () => installations(HOUSEKEEPER),
-    readRegistrar: () => readDoc(REGISTRAR, 'workspaces.json'),
+    // From memory, with `at` as when it was last checked: housekeeping trusts a recent one, and the
+    // ConfigMap is now written only when the list changes.
+    readRegistrar: async() => (registrarDoc ? { at: registrarDoc.checkedAt, workspaces: registrarDoc.workspaces } : readDoc(REGISTRAR, 'workspaces.json')),
     readNamespace: (name) => k8s(`/api/v1/namespaces/dev-${ name }`),
     readInstance:  (name) => k8s(`${ INSTANCES }/${ name }`),
     projectOf:     conversationProject,

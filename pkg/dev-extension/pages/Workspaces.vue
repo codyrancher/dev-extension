@@ -13,7 +13,7 @@ import DevTable from '../components/ui/DevTable.vue';
 import DevDialog from '../components/DevDialog.vue';
 import Page from '../design/Page.vue';
 import ask from '../components/ask';
-import { deleteWorkspace, listAllWorkspaces, setWorkspaceRunning } from '../api';
+import { deleteWorkspace, listAllWorkspaces, takeRegistrar, setWorkspaceRunning } from '../api';
 import { watch } from '../events';
 import { lastWorkspace } from '../recent';
 import { openCreateWorkspace } from '../create-workspace';
@@ -110,7 +110,14 @@ export default {
   },
 
   mounted() {
-    this.stopRegistrar = watch('/registrar', () => this.refresh(), { every: REFRESH_MS });
+    // The frame is the list: taken as it is rather than read back.
+    this.stopRegistrar = watch('/registrar', (doc) => {
+      const rows = takeRegistrar(doc);
+
+      if (rows) {
+        this.rows = rows;
+      }
+    }, { every: REFRESH_MS });
   },
 
   beforeUnmount() {
