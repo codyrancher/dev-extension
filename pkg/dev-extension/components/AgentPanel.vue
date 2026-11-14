@@ -846,7 +846,7 @@ export default {
   position: fixed;
   // Above Rancher's header and its side nav, which sit in the low hundreds, and below the
   // dashboard's own modals, which is where a dialog somebody opened deliberately belongs.
-  z-index: 900;
+  z-index: var(--dev-z-panel);
   display: flex;
   flex-direction: column;
   background: var(--terminal-bg, var(--body-bg));

@@ -41,7 +41,6 @@ import FocusDock from '../components/focus/FocusDock.vue';
 import type { DockRow, DockSection } from '../components/focus/dock';
 import CardGallery from '../components/focus/CardGallery.vue';
 import FocusChatBar from '../components/focus/FocusChatBar.vue';
-import { holdOverlay, releaseOverlay } from '../components/focus/overlay';
 import { runtimeFacts } from '../components/focus/card-runtime';
 import { followCards, loadedCards, cardsWatch, cardsSettled } from '../focus-cards';
 import {
@@ -2536,21 +2535,15 @@ async function resetCards() {
   say('Back to the cards that shipped.');
 }
 
-/* ── The sheet holds the deck's keys while it is open ─────────────────────────────────────── */
+/* ── The settings dialog, which holds the deck's keys while it is open (it is a DevModal) ─── */
 
 function openSettings(which: typeof section.value = 'queue') {
   section.value = which;
-  if (!settings.value) {
-    settings.value = true;
-    holdOverlay();
-  }
+  settings.value = true;
 }
 
 function closeSettings() {
-  if (settings.value) {
-    settings.value = false;
-    releaseOverlay();
-  }
+  settings.value = false;
 }
 
 /* ── The conversation along the bottom ────────────────────────────────────────────────────── */
@@ -2588,8 +2581,6 @@ async function onChatOpen(open: boolean) {
     await wakeChat();
   }
 }
-
-onBeforeUnmount(closeSettings);
 </script>
 
 <template>
@@ -2805,7 +2796,7 @@ onBeforeUnmount(closeSettings);
     />
 
     <FocusModal
-      :open="settings"
+      v-if="settings"
       title="Focus"
       :sections="sections"
       :current="section"
@@ -3304,7 +3295,8 @@ onBeforeUnmount(closeSettings);
    * drawn behind the bar, and a press that worked or failed looked the same: like nothing.
    */
   bottom: calc(var(--bar-bottom, var(--s5)) + var(--bar-shut-h, 50px) + var(--s3));
-  z-index: 55;
+  /* The toast band: an error said while a dialog is up is said over it, not behind its veil. */
+  z-index: var(--dev-z-toast);
   max-width: min(720px, calc(100vw - 2 * var(--s4)));
   margin: 0;
   padding: var(--s2) var(--s4);

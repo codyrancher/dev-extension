@@ -12,16 +12,7 @@
 // floating in a 94vw margin with its own rounded corners, on a screen with no room to spare.
 // Now there is one, and on a phone it is the screen.
 import { RcButton } from '@components/RcButton';
-import { holdOverlay, releaseOverlay } from './focus/overlay';
-
-/**
- * The dialogs that are open, oldest first.
- *
- * Escape and Tab belong to the one on top. Every dialog listens on the window, so without this
- * a confirmation opened over the artifact viewer closed both on one keypress - the question and
- * the thing it was asking about.
- */
-const stack = [];
+import { depthOf, openLayer, pressBegan } from './layers';
 
 export default {
   name: 'DevModal',
@@ -110,7 +101,7 @@ export default {
      * order they open in is the order they are stacked whatever the document says.
      */
     layer() {
-      return this.depth ? { zIndex: 1200 + this.depth } : null;
+      return this.depth ? { zIndex: `calc(var(--dev-z-modal) + ${ this.depth })` } : null;
     },
 
     flush() {
@@ -125,49 +116,52 @@ export default {
      * A dialog that does not hold focus is a dialog only for people who can see it. Three
      * things are what `aria-modal` promises on this element's behalf: focus moves in, Tab
      * cycles within, and focus goes back where it came from.
+     *
+     * Both keys come through the pile of open layers (layers.ts), which hands them to whatever is
+     * on top: a menu open over this takes Escape first, and a dialog opened over this one takes
+     * both. Being on the pile is also what tells the Focus deck to leave its arrow keys alone.
      */
-    stack.push(this);
-    // Its place in the pile, for the z-index: see `layer`.
-    this.depth = stack.length - 1;
-    // The Focus deck turns on the window's arrow keys and wheel; while a dialog is up they are
-    // the dialog's.
-    holdOverlay();
-    this.returnTo = document.activeElement;
-    this.onKey = (e) => {
-      if (stack[stack.length - 1] !== this) {
-        return;
-      }
-      /*
-       * Neither key, when a terminal or an editor has the caret. Escape is what interrupts
-       * Claude in a conversation open in one of these, and what leaves a completion list in an
-       * editor; closing the dialog round it took the conversation away instead. Tab is
-       * completion there, and Shift+Tab is Claude's mode switch: a trap that moved focus on
-       * either took the key from the program it was typed into. The close button is still there.
-       */
-      if (e.target?.closest?.('.xterm, .CodeMirror, .cm-editor')) {
-        return;
-      }
-      if (e.key === 'Escape') {
+    this.layer = {
+      onKey: (e) => {
         /*
-         * Not while a menu is open over this. A split button's or a tab's menu is on the body
-         * and closes on Escape from the document, after this capture listener - so the press
-         * that was meant to put the menu away closed the dialog round it instead.
+         * Neither key, when a terminal or an editor has the caret. Escape is what interrupts
+         * Claude in a conversation open in one of these, and what leaves a completion list in
+         * an editor; closing the dialog round it took the conversation away instead. Tab is
+         * completion there, and Shift+Tab is Claude's mode switch: a trap that moved focus on
+         * either took the key from the program it was typed into. The close button is still there.
          */
-        if (document.querySelector('.split-btn__menu, .tab-menu__list, .s-menu__panel')) {
-          return;
+        if (e.target?.closest?.('.xterm, .CodeMirror, .cm-editor')) {
+          return false;
         }
-        // Capture phase, and stopped: the deck and the page under this have Escape bindings of
-        // their own, and the keypress was this dialog's.
-        e.stopPropagation();
-        this.$emit('close', 'escape');
+        if (e.key === 'Escape') {
+          /*
+           * Not while a menu is open over this. A split button's or a tab's menu is on the body
+           * and closes on Escape from the document, after this capture listener - so the press
+           * that was meant to put the menu away closed the dialog round it instead.
+           */
+          if (document.querySelector('.split-btn__menu, .tab-menu__list, .s-menu__panel')) {
+            return false;
+          }
+          // Stopped: the deck and the page under this have Escape bindings of their own, and
+          // the keypress was this dialog's.
+          e.stopPropagation();
+          this.$emit('close', 'escape');
 
-        return;
-      }
-      if (e.key === 'Tab') {
-        this.keepTab(e);
-      }
+          return true;
+        }
+        if (e.key === 'Tab') {
+          this.keepTab(e);
+
+          return true;
+        }
+
+        return false;
+      },
     };
-    window.addEventListener('keydown', this.onKey, true);
+    this.closeLayer = openLayer(this.layer);
+    // Its place in the pile, for the z-index: see `layer`.
+    this.depth = depthOf(this.layer);
+    this.returnTo = document.activeElement;
     // After paint, because the panel and everything in it has to exist to be focused. The
     // panel itself takes focus when it holds nothing focusable, which is why it has tabindex.
     this.$nextTick(() => {
@@ -178,13 +172,7 @@ export default {
   },
 
   beforeUnmount() {
-    const at = stack.indexOf(this);
-
-    if (at >= 0) {
-      stack.splice(at, 1);
-    }
-    releaseOverlay();
-    window.removeEventListener('keydown', this.onKey, true);
+    this.closeLayer?.();
     /*
      * Back where it came from, if that is still somewhere.
      *
@@ -238,10 +226,11 @@ export default {
      * Where the press that ends in a click began. A drag that selects text in the panel and lets
      * go over the veil makes a click whose target is the veil - the nearest element the press and
      * the release share - so `.self` alone closed the dialog on the person mid-selection. Only a
-     * press that began on the veil itself may close it.
+     * press that began on the veil itself may close it - and only with this dialog on top, since
+     * a press outside a menu open over the dialog is the menu's, and puts away only the menu.
      */
     onVeilPress(e) {
-      this.pressedOnVeil = e.target === e.currentTarget;
+      this.pressedOnVeil = e.target === e.currentTarget && pressBegan(this.layer);
     },
 
     onVeil() {
@@ -353,11 +342,9 @@ export default {
 
   position:        fixed;
   inset:           0;
-  // Above Rancher's header, its side nav and the docked agent panel (900); below the menus a
-  // dialog's own controls open (the shell's selects and tooltips 1300, SplitButton and TabMenu
-  // 1400, SMenu 2000, the reviewer picker 3100), and above everything else of ours. A dialog
-  // opened over another is one higher (`layer`), which is room for a hundred of them.
-  z-index:         1200;
+  // The modal band (design/tokens.css): over the docked agent panel, under the menus a dialog's
+  // own controls open. A dialog opened over another is one higher (`layer`).
+  z-index:         var(--dev-z-modal);
   display:         flex;
   align-items:     center;
   justify-content: center;
@@ -597,10 +584,20 @@ export default {
  *
  * The shell appends a select's options and a tooltip to the body at its own z-indexes, 55 and
  * 57 - built for its own modals at 53 - so inside one of these they opened behind the panel: a
- * select that showed nothing when clicked, in the import dialog that is three of them.
+ * select that showed nothing when clicked, in the import dialog that is three of them. In the
+ * popover band, so a tooltip on a menu's row is over the menu too.
  */
 body > .vs__dropdown-menu,
 .v-popper__popper {
-  z-index: 1300 !important;
+  z-index: calc(var(--dev-z-popover) + 50) !important;
+}
+
+/*
+ * And the shell's growls, over all of it. At its own 1000 a "Copied" or a failed save said while
+ * a dialog was up landed under the veil, which is the one place it could not be read. Where on
+ * the screen they go at phone width is design/mobile.css's.
+ */
+.dev-root .growl-container {
+  z-index: var(--dev-z-toast);
 }
 </style>

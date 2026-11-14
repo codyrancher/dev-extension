@@ -27,7 +27,6 @@ export interface ModalSection {
 }
 
 const props = defineProps<{
-  open: boolean;
   title: string;
   sections: ModalSection[];
   current: string;
@@ -41,7 +40,6 @@ const here = () => props.sections.find((section) => section.id === props.current
 
 <template>
   <DevModal
-    v-if="open"
     focus
     size="wide"
     :title="title"

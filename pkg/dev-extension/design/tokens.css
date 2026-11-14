@@ -123,6 +123,24 @@
   --dev-side-col: 300px;
 
   /*
+   * What sits over what, in four bands. There were eleven numbers between 1000 and 3100, each
+   * chosen to beat whichever one was in the way that day, and the growls and the toasts lost to
+   * every dialog because nobody had picked a number for them at all.
+   *
+   *   panel    the docked agent panel: over Rancher's header and nav, under anything opened on
+   *            purpose.
+   *   modal    every dialog (DevModal). One opened over another adds its depth in the pile -
+   *            see components/layers.ts.
+   *   popover  menus, pickers and hover cards: over the dialog whose control opened them.
+   *   toast    what the page says back - growls, Undo, the deck's notices - over all of it,
+   *            because a message under a veil is a message nobody reads.
+   */
+  --dev-z-panel:   900;
+  --dev-z-modal:   1200;
+  --dev-z-popover: 1400;
+  --dev-z-toast:   2500;
+
+  /*
    * The one accent this product draws with: icons, meters, links, the review panel's
    * highlights, its primary buttons. Rancher's own `--link` rather than its `--primary`, which
    * this Rancher paints a saturated royal blue that shouted from every corner of the sidebar.

@@ -22,7 +22,7 @@ import {
 import type { FocusTask, CardAction } from '../../focus';
 import FocusCard from './FocusCard.vue';
 import AppIcon from './AppIcon.vue';
-import { overlayOpen } from './overlay';
+import { overlayOpen } from '../layers';
 import { isNarrow, onNarrowChange } from '../../design/narrow';
 import {
   NOT_A_SWIPE, nearestDelta, ownedByStrip, swipeEvent,

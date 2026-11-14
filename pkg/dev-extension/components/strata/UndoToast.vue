@@ -79,7 +79,7 @@ function dismiss() {
   position:      fixed;
   left:          50%;
   bottom:        calc(24px + env(safe-area-inset-bottom, 0px));
-  z-index:       1200;
+  z-index:       var(--dev-z-toast);
   display:       flex;
   align-items:   center;
   gap:           var(--dev-space-4);
