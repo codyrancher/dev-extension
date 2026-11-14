@@ -6452,6 +6452,8 @@ let agentSeen = { pod: '', since: 0 };
 let watch = { at: 0, ms: 0, ok: true, detail: '', first: true };
 /** One tick at a time, whichever kind. See `once`. */
 let ticking = null;
+/** The one listing owed after the one in flight, when something asked during it. See `once`. */
+let tickingAgain = null;
 let noAgentPod = false;
 /** A short memo, so a dozen browser tabs polling do not each cost an apiserver read. */
 let memo = { at: 0, doc: null };
@@ -6595,6 +6597,14 @@ async function writeConversations(doc, changed) {
   }
 
   await writeDoc(CONVERSATIONS_DOC, CONVERSATIONS_KEY, doc, CONVERSATION_LABELS);
+  /*
+   * A conversation that started or stopped moves its workspace's stage and dot: the status tick
+   * runs now rather than up to 15 s later, and whoever watches the list hears it now rather than
+   * on the topic's next 5 s read. Neither did, so an edge the listing caught still reached the
+   * page late.
+   */
+  kickStatusTick();
+  hubPublish((p) => p === '/conversations');
 }
 
 /**
@@ -7088,11 +7098,29 @@ function tailLines(file, bytes = TAIL_BYTES) {
  * overlap between two processes cannot be prevented, which is what the idempotent fold is for.
  */
 function once(work) {
-  if (!ticking) {
-    ticking = work().finally(() => {
-      ticking = null;
-    });
+  /*
+   * Asked while a listing is running: one more after it, and the answer is that one.
+   *
+   * Handing back the listing in flight lost edges. A Stop hook rings the doorbell the moment
+   * claude stops; if a listing had already read the state files before the hook wrote them, the
+   * doorbell was answered with that stale read and the stop waited for the next 30 s tick. The
+   * hub's own `watch.again` does the same thing for the same reason. However many ask during one
+   * listing, they share the one after it.
+   */
+  if (ticking) {
+    if (!tickingAgain) {
+      tickingAgain = ticking.catch(() => {}).then(() => {
+        tickingAgain = null;
+
+        return once(work);
+      });
+    }
+
+    return tickingAgain;
   }
+  ticking = work().finally(() => {
+    ticking = null;
+  });
 
   return ticking;
 }

@@ -25,7 +25,7 @@ import {
   listConversations, endConversation, queuePrompt, conversationHandle, Attachment, ProjectConversation
 } from './conversations';
 import type { ConversationOrigin } from './agent';
-import { conversationPane } from './workspace-tools';
+import { sessionPane } from './agent';
 import { requestWorkspace, prepareWorkspaceNow } from './workspace-service';
 import type { WorkspaceAnswer, WorkspaceRequest } from './workspace-service';
 import { rerunFailed, setIssueStatus } from './github';
@@ -1320,7 +1320,8 @@ export async function closeDependabotReview(num: number): Promise<void> {
 
 /** Read one bot review's pane and record what it says. */
 export async function refreshDependabotReview(review: BotReview, attach: Attachment): Promise<BotReview> {
-  const pane = await conversationPane(attach.workspace, attach.id, 80).catch(() => ({ text: '', running: false }));
+  // The agent pod's pane: conversations run there, not in the workspace (DD §0.5).
+  const pane = await sessionPane(attach.id, 80).catch(() => ({ text: '', running: false }));
   const { verdict, reason } = verdictFromPane(pane.text);
   const busy = BUSY_RE.test(pane.text);
   const state: BotReview['state'] = verdict ? 'done' : (pane.running ? (busy ? 'running' : 'ended') : review.state);

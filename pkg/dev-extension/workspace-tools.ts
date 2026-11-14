@@ -149,26 +149,6 @@ export async function readInWorkspace(workspace: string, script: string): Promis
   return asNode(await workspaceTarget(workspace), script);
 }
 
-// ── Talking to a conversation ───────────────────────────────────────────────────────────────
-
-/**
- * What a conversation's pane is showing, stripped to printable ASCII.
- *
- * Read straight off tmux in the workspace pod, as the pane's own user (a tmux server is per
- * user). `running` is false when the conversation has no pane yet: nothing has attached to it
- * since the pod started, so whatever is queued for it has not run.
- */
-export async function conversationPane(workspace: string, id: string, lines = 60): Promise<{ text: string; running: boolean }> {
-  const target = await workspaceTarget(workspace);
-  const out = await asNode(target, [
-    `if tmux has-session -t mc-${ id } 2>/dev/null; then`,
-    `tmux capture-pane -p -S -${ lines } -t mc-${ id } | tr -cd '\\11\\12\\15\\40-\\176' | sed -e 's/[[:space:]]*$//' | grep -v '^$' | tail -n ${ lines };`,
-    'else echo BARN-NO-SESSION; fi',
-  ].join(' '));
-
-  return { running: !out.includes('BARN-NO-SESSION'), text: out.replace('BARN-NO-SESSION', '').trim() };
-}
-
 // ── Sharing: the checkout, built, for nginx to serve ────────────────────────────────────────
 
 export type ShareKind = 'dashboard' | 'storybook';

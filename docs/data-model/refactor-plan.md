@@ -52,8 +52,8 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 
 | # | Step | Status | Version |
 |---|---|---|---|
-| 0 | Count calls: dev-api `GET /system/calls`, browser `window.__devCalls` | todo | |
-| 1 | Correctness hotfixes | todo | |
+| 0 | Count calls: dev-api `GET /system/calls`, browser `window.__devCalls` | done | 0.3.754 |
+| 1 | Correctness hotfixes | doing | |
 | 2 | Quiet hidden tabs | todo | |
 | 3 | Registrar written on change; frames carry the rows | todo | |
 | 4 | Delete dead and per-tab paths; memo pod names; trim the sweep | todo | |
@@ -73,6 +73,29 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 
 Each step's change, value, risk and verification are in `proposed-model.md` §6 (steps A, B and C are
 defined by the partition above; their verification is written into this file when they start).
+
+## Baseline (step 0, measured)
+
+0.3.754, 2026-11-14, one headless tab held on a workspace page (lte-pr-19838) for 8 minutes, the last 7
+whole minutes reported. The dev-api figures include every other client of dev-api at the time (the owner's
+own tabs); the page figures are that one tab.
+
+| | Measured / min | Estimate in `proposed-model.md` §3.3 |
+|---|---|---|
+| Page, total | 498 | ~320-348 |
+| Page: Steve `GET configmaps` | 201 | (per-workspace `dev-terminal` checks, api.ts:1074, about 35 × the sweep rate) |
+| Page: Steve `GET pods` | 95 | |
+| Page: state-api through `pods/proxy` | 40 | |
+| Page: Steve `GET nodes`, `apps.deployments`; Norman `clusters`; `nodes/proxy` | 25, 24, 20, 15 | |
+| Page: dev-api requests; pushed frames | 7; 11 | |
+| dev-api to the apiserver | 121 | ~105-153 |
+| dev-api to GitHub (REST + GraphQL + 304) | 14 | ~60-65 |
+| dev-api execs | 3 | ~12 (fewer agents were working than scenario S assumes) |
+| dev-api hub reads (internal) | 153 | |
+
+The estimates were off in both directions, so this table, not §3.3, is the baseline each later step is
+measured against. Reproduce with `scratchpad/mob/calls.mjs <workspace> <minutes>` (headless Chrome on
+127.0.0.1:9333) or by reading `window.__devCalls.report(n)` and `GET /system/calls?minutes=n`.
 
 ## Verification rules
 

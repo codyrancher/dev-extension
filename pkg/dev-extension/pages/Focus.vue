@@ -1933,7 +1933,7 @@ async function takeIssue(task: FocusTask, issue: PoolIssue) {
   busy.value = true;
   try {
     await assignToMe(issue.repo || DEFAULT_REPO, issue.number, me.value);
-    const started = await startIssueFix(store, { number: issue.number, title: issue.title });
+    const started = await startIssueFix(store, { number: issue.number, title: issue.title }, issue.repo || DEFAULT_REPO);
 
     say(`#${ issue.number } is yours; the fix is starting in ${ started.workspace }.${ started.boardError ? ` Its board status could not be set to Working: ${ started.boardError }` : '' }`);
     await load();
@@ -2000,14 +2000,14 @@ async function openTheBuild(task: FocusTask, kind: 'dashboard' | 'storybook') {
 
 /** Pick up a review: the workspace, the checkout and the agent, as the Create page would. */
 async function pickUpTheReview(task: FocusTask): Promise<string> {
-  const { pr } = subjectOf(task);
+  const { pr, repo } = subjectOf(task);
 
   if (!pr) {
     say('Nothing here to review.');
 
     return '';
   }
-  const started = await startPrReview(store, { number: pr, title: task.title });
+  const started = await startPrReview(store, { number: pr, title: task.title }, repo);
 
   say(`Review started in ${ started.workspace }.`);
 
@@ -2017,14 +2017,14 @@ async function pickUpTheReview(task: FocusTask): Promise<string> {
 
 /** The same for an issue: a fix workspace, on a branch, with the issue in front of it. */
 async function pickUpTheIssue(task: FocusTask): Promise<string> {
-  const { issue } = subjectOf(task);
+  const { issue, repo } = subjectOf(task);
 
   if (!issue) {
     say('Nothing here to fix.');
 
     return '';
   }
-  const started = await startIssueFix(store, { number: issue, title: task.title });
+  const started = await startIssueFix(store, { number: issue, title: task.title }, repo);
 
   say(`Fix started in ${ started.workspace }.${ started.boardError ? ` Its board status could not be set to Working: ${ started.boardError }` : '' }`);
 

@@ -23,13 +23,15 @@ import {
 } from './reviews';
 import type { LocalComment, LocalAttachment } from './reviews';
 import { issueBody } from './github';
+import { repoOf } from './workspace-status';
 import type { ConversationSnapshot } from './conversations';
 import { parsePatch, hunkAround } from './focus-review';
 import type { DiffLine, ReviewNote } from './focus-review';
 import { devFetch, workspaceMediaListUrl, workspaceMediaFileUrl } from './api';
 import { listConversations } from './conversations';
 import { latestAgentReport } from './conversations';
-import { conversationPane, readInWorkspace } from './workspace-tools';
+import { readInWorkspace } from './workspace-tools';
+import { sessionPane } from './agent';
 import { readPane } from './chat';
 import { APP_INSTANCE } from './config/constants';
 import { previewState } from './previews';
@@ -559,7 +561,7 @@ function statOf(detail: Json): CardStat | null {
  * `withLog` is the second artifact: what one of them printed. See `CardArtifacts.report` for why
  * it is one and why it is opt-in.
  */
-async function ciOf(pr: number, detail: Json, withLog = false): Promise<{ ci: CardCi | null; checks: CardCheck[]; report: CheckReport | null }> {
+async function ciOf(pr: number, repo: string, detail: Json, withLog = false): Promise<{ ci: CardCi | null; checks: CardCheck[]; report: CheckReport | null }> {
   const meta = detail?.meta?.ci;
 
   if (!meta || !meta.total) {
@@ -575,7 +577,7 @@ async function ciOf(pr: number, detail: Json, withLog = false): Promise<{ ci: Ca
   let report: CheckReport | null = null;
 
   if (ci.failing) {
-    const failures = await ciFailures(pr).catch(() => null);
+    const failures = await ciFailures(pr, repo).catch(() => null);
     const raw: Json[] = (failures?.checks || []).slice(0, 6);
 
     for (const check of raw) {
@@ -610,7 +612,7 @@ async function ciOf(pr: number, detail: Json, withLog = false): Promise<{ ci: Ca
       const pick = raw.find((c) => c.kind === 'check' && c.jobId) || raw.find((c) => c.kind === 'check');
 
       if (pick?.id) {
-        report = await ciFailureDetail(pr, Number(pick.id)).then(checkReportFrom).catch(() => null);
+        report = await ciFailureDetail(pr, Number(pick.id), repo).then(checkReportFrom).catch(() => null);
       }
     }
   }
@@ -1071,7 +1073,7 @@ async function agentTurnOf(workspace: string): Promise<AgentTurn | null> {
 
   // Newest first: the one that stopped is the one last written to.
   for (const session of [...sessions].reverse().slice(0, 3)) {
-    const pane = await conversationPane(workspace, session.id, 40).catch(() => null);
+    const pane = await sessionPane(session.id, 40).catch(() => null);
 
     if (!pane?.text) {
       continue;
@@ -1369,6 +1371,13 @@ function bumpFrom(pr: number, botPrs: Json[]): BumpFacts | null {
 
 /** What a task is about, as the things that can be looked up. */
 export interface Subject {
+  /**
+   * The repository the pull request or issue is in, `owner/name`. Off the card's GitHub link, else
+   * the workspace's repository, else the default - see `subjectOf`. Every read and action below takes
+   * it: a number without it is a number in rancher/dashboard, which is how a harvester card came to
+   * show another pull request's red checks and to act on whatever had that number in the dashboard.
+   */
+  repo: string;
   /** The pull request, when there is one. */
   pr: number;
   /** The issue, when the work is an issue rather than a pull request. */
@@ -1404,10 +1413,10 @@ export function cardContext(task: {
     lines.push(`Title: ${ task.title }`);
   }
   if (subject.pr) {
-    lines.push(`Pull request: ${ DEFAULT_REPO }#${ subject.pr }`);
+    lines.push(`Pull request: ${ subject.repo }#${ subject.pr }`);
   }
   if (subject.issue) {
-    lines.push(`Issue: ${ DEFAULT_REPO }#${ subject.issue }`);
+    lines.push(`Issue: ${ subject.repo }#${ subject.issue }`);
   }
   if (subject.workspace) {
     lines.push(`Workspace: ${ subject.workspace }`);
@@ -1425,11 +1434,13 @@ export function cardContext(task: {
   return `About the card I am looking at:\n${ lines.map((line) => `- ${ line }`).join('\n') }\n\n`;
 }
 
-export function subjectOf(task: { what: string; workspace: string; rule: string }): Subject {
+export function subjectOf(task: { what: string; workspace: string; rule: string; url?: string }): Subject {
   const n = numberIn(task.what);
   const isIssue = /issue/i.test(task.what);
+  const linked = /github\.com\/([^/\s]+\/[^/\s#?]+)\/(?:pull|issues)\//.exec(task.url || '')?.[1];
 
   return {
+    repo:      linked || (task.workspace ? repoOf(task.workspace) : DEFAULT_REPO),
     pr:        isIssue ? 0 : n,
     issue:     isIssue ? n : 0,
     workspace: task.workspace || '',
@@ -1606,12 +1617,12 @@ export async function readArtifacts(
    * already been told. Where that is the *only* detail a card wants - a `bump` card, say - there is
    * now nothing to read at all, which is why this is settled before `needsPr`.
    */
-  const entry: Json = subject.pr ? [...(work?.mine || []), ...(work?.reviewing || [])].find((e: Json) => e.number === subject.pr) : null;
+  const entry: Json = subject.pr ? [...(work?.mine || []), ...(work?.reviewing || [])].find((e: Json) => e.number === subject.pr && (!e.repo || e.repo === subject.repo)) : null;
   const statFromQueue = (entry?.stat || null) as CardStat | null;
 
   const DETAIL_KINDS: Artifact[] = ['stat', 'checks', 'logs', 'files', 'comments', 'body', 'reviewers', 'commits', 'pr', 'issue'];
   const needsPr = subject.pr && DETAIL_KINDS.some((kind) => want.has(kind) && !(kind === 'stat' && statFromQueue));
-  const detailSoon: Promise<Json | null> = needsPr ? prDetail(subject.pr).catch(() => null) : Promise.resolve(null);
+  const detailSoon: Promise<Json | null> = needsPr ? prDetail(subject.pr, subject.repo).catch(() => null) : Promise.resolve(null);
 
   await Promise.all([
     (async() => {
@@ -1641,7 +1652,7 @@ export async function readArtifacts(
        * and the counts it is placed among, and the one call behind all three is the same.
        */
       if ((want.has('checks') || want.has('logs')) && detail && subject.pr) {
-        const found = await ciOf(subject.pr, detail, want.has('logs')).catch(() => ({ ci: null, checks: [], report: null }));
+        const found = await ciOf(subject.pr, subject.repo, detail, want.has('logs')).catch(() => ({ ci: null, checks: [], report: null }));
 
         out.ci = found.ci;
         out.checks = found.checks;
@@ -1822,7 +1833,7 @@ export async function readArtifacts(
         return;
       }
 
-      const issue = await issueBody(DEFAULT_REPO, number).catch(() => null);
+      const issue = await issueBody(subject.repo, number).catch(() => null);
 
       if (!issue) {
         return;
@@ -1833,7 +1844,7 @@ export async function readArtifacts(
         number,
         title:    issue.title,
         url:      issue.url,
-        repo:     DEFAULT_REPO,
+        repo:     subject.repo,
         labels:   issue.labels,
         comments: issue.comments,
         // Days, the way the card above works it out: `issueBody` gives the date, not the span.
@@ -1867,7 +1878,7 @@ export async function readArtifacts(
         return;
       }
       if (subject.issue) {
-        const issue = await issueBody(DEFAULT_REPO, subject.issue).catch(() => null);
+        const issue = await issueBody(subject.repo, subject.issue).catch(() => null);
 
         out.body = capBody(issue?.body);
         if (issue) {
@@ -1881,7 +1892,7 @@ export async function readArtifacts(
             number:   subject.issue,
             title:    issue.title,
             url:      issue.url,
-            repo:     DEFAULT_REPO,
+            repo:     subject.repo,
             labels:   issue.labels,
             comments: issue.comments,
             age:      Math.max(0, Math.round((Date.now() - Date.parse(issue.createdAt || '')) / 86_400_000)) || 0,
