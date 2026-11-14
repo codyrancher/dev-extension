@@ -62,7 +62,7 @@ import { locationSlug, conversationProject } from '../conversation-id.mjs';
 import { POD_SETTLE_MS } from '../agent-activity.mjs';
 import { agentsApiSupervisor, AGENTS_API_URL } from './agents-api.mjs';
 import {
-  AGENTS_LISTING_FLOOR_MS, agentsListingEmpty, agentsListingRow, agentsListingState, agentsListingApply, agentsListingDue, agentsListingRetry,
+  AGENTS_LISTING_FLOOR_MS, agentsListingEmpty, agentsListingRow, agentsListingState, agentsListingApply, agentsListingDue, agentsListingRetry, agentsListingUnseen,
 } from './agents-listing.mjs';
 import {
   SETUP_STEPS, WORKSPACE_NAME, DELIVERY_WAIT_MS, MESSAGE_TEMPLATES, setupRequest, resolveName, nameContext, newSetup, addConversation, setupToStart, setupToConfirm,
@@ -6858,7 +6858,13 @@ async function absorb(records, pod, podStartedMs, started) {
     }
 
     const gap = watch.first && before && before.hookAt && before.hookAt !== row.at ? hookGap(row.id, before.hookAt, row.at) : null;
-    const base = gap ? { ...before, stops: before.stops + gap.stops, asks: before.asks + gap.asks } : before;
+    // And the firing that ends the gap, where the state shows no edge for the fold to count it by.
+    const unseen = agentsListingUnseen(before, row, state);
+    const base = gap || unseen.stops || unseen.asks ? {
+      ...before,
+      stops: before.stops + (gap?.stops || 0) + unseen.stops,
+      asks:  before.asks + (gap?.asks || 0) + unseen.asks,
+    } : before;
     const next = foldOne(base, row, state, now);
 
     if (SETTLED.has(state) && (!before || before.state !== state)) {
@@ -6941,8 +6947,9 @@ async function absorb(records, pod, podStartedMs, started) {
  * KiB - and this pod has that volume mounted already, so reading it costs nothing.
  *
  * Only the two firings that are worth a count: a Stop (the turn ended) and a Notification that is
- * not an idle prompt (it is waiting). Strictly between the two timestamps, so the firing that
- * produced the state being folded in is counted by the fold and not twice.
+ * not an idle prompt (it is waiting). Strictly between the two timestamps: the firing that
+ * produced the state being folded in is counted by the fold's edge, or by `agentsListingUnseen`
+ * where there is no edge (idle before and idle after), and not twice.
  *
  * Once per conversation, on the first tick of a process, and only where the hook has moved since.
  * Zero when the file cannot be read, which includes the case where this pod is on a different node

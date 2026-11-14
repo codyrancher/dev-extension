@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { POD_SETTLE_MS } from '../agent-activity.mjs';
 import {
   AGENTS_LISTING_FLOOR_MS, AGENTS_LISTING_RETRY_MS, AGENTS_LISTING_RETRY_MAX_MS,
-  agentsListingEmpty, agentsListingRow, agentsListingState, agentsListingApply, agentsListingDue, agentsListingRetry,
+  agentsListingEmpty, agentsListingRow, agentsListingState, agentsListingApply, agentsListingDue, agentsListingRetry, agentsListingUnseen,
 } from '../dev-api/agents-listing.mjs';
 import { agentsApiSupervisor, agentsApiFrames, AGENTS_API_VERSION } from '../dev-api/agents-api.mjs';
 
@@ -153,6 +153,7 @@ function listing({ api, pod = { metadata: { name: 'agent-abc' } }, items = {}, c
     agentsListingRow,
     agentsListingState,
     agentsListingApply,
+    agentsListingUnseen,
     POD_SETTLE_MS,
     Date:                class extends Date {
       constructor(...args) {
@@ -771,4 +772,55 @@ test('/system/agents-api says what the stream and the listing hold, and the Open
 
   assert.match(spec, /stream, listing \}/);
   assert.match(spec, /`orphans`/);
+});
+
+// ── A turn shorter than agents-api's tick ───────────────────────────────────────────────────
+
+test('the firing that moved the hook is counted only where the state shows no edge for it', () => {
+  const was = (state, hookAt = '2026-11-14T11:59:57.000Z') => ({ state, hookAt, stops: 2, asks: 1 });
+  const stop = { at: '2026-11-14T12:00:02.000Z', event: 'Stop', notification: '' };
+  const ask = { at: '2026-11-14T12:00:02.000Z', event: 'Notification', notification: 'permission_prompt' };
+
+  assert.deepEqual(agentsListingUnseen(was('idle'), stop, 'idle'), { stops: 1, asks: 0 }, 'idle to idle: the whole turn fell between two reads');
+  assert.deepEqual(agentsListingUnseen(was('finished'), stop, 'idle'), { stops: 1, asks: 0 });
+  assert.deepEqual(agentsListingUnseen(was('working'), stop, 'idle'), { stops: 0, asks: 0 }, 'the edge counts this one');
+  assert.deepEqual(agentsListingUnseen(was('idle'), stop, 'working'), { stops: 0, asks: 0 }, 'a subagent still writing: the edge to come counts it');
+  assert.deepEqual(agentsListingUnseen(was('idle', stop.at), stop, 'idle'), { stops: 0, asks: 0 }, 'the same stamp read again');
+  assert.deepEqual(agentsListingUnseen(was('idle', ''), stop, 'idle'), { stops: 0, asks: 0 }, 'no stamp before: adopted, not announced');
+  assert.deepEqual(agentsListingUnseen(was('gone'), stop, 'idle'), { stops: 0, asks: 0 });
+  assert.deepEqual(agentsListingUnseen(null, stop, 'idle'), { stops: 0, asks: 0 });
+  assert.deepEqual(agentsListingUnseen(was('idle'), { ...stop, event: 'Notification', notification: 'idle_prompt' }, 'idle'), { stops: 0, asks: 0 }, 'an idle prompt is not a turn');
+  assert.deepEqual(agentsListingUnseen(was('idle'), { ...stop, event: 'SessionStart' }, 'idle'), { stops: 0, asks: 0 });
+  assert.deepEqual(agentsListingUnseen(was('input'), ask, 'input'), { stops: 0, asks: 1 }, 'answered and asked again between two reads');
+  assert.deepEqual(agentsListingUnseen(was('working'), ask, 'input'), { stops: 0, asks: 0 }, 'the edge counts this one');
+});
+
+test('a whole turn between two reads moves stops once, and reading it again moves nothing', async() => {
+  let list = [record('agent-1', 'idle', { event: 'Stop', at: '2026-11-14T11:59:50.000Z' })];
+  let rev = NOW;
+  const l = listing({ api: async() => answer(list, { rev }) });
+
+  await l.listingTick();
+  assert.equal(l.doc().items['agent-1'].stops, 0, 'adopted');
+  // Prompted and stopped again inside two seconds: the listing never saw it working.
+  list = [record('agent-1', 'idle', { event: 'Stop', at: '2026-11-14T12:00:01.900Z' })];
+  rev += 10;
+  l.clock.t += 2_000;
+  await l.listingTick();
+  assert.deepEqual([l.doc().items['agent-1'].state, l.doc().items['agent-1'].stops], ['idle', 1]);
+  assert.equal(l.writes.length, 2, 'written, so whoever compares stops hears it');
+  rev += 10;
+  l.clock.t += 2_000;
+  await l.listingTick();
+  assert.equal(l.doc().items['agent-1'].stops, 1, 'the same stamp is not a second turn');
+  // A Stop while a subagent is still writing, then the edge to idle: one turn, one count.
+  list = [record('agent-1', 'working', { event: 'Stop', at: '2026-11-14T12:00:08.000Z' })];
+  rev += 10;
+  l.clock.t += 4_000;
+  await l.listingTick();
+  list = [record('agent-1', 'idle', { event: 'Stop', at: '2026-11-14T12:00:08.000Z' })];
+  rev += 10;
+  l.clock.t += 4_000;
+  await l.listingTick();
+  assert.equal(l.doc().items['agent-1'].stops, 2);
 });

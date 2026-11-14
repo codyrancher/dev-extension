@@ -64,6 +64,36 @@ export function agentsListingRow(record) {
   };
 }
 
+/**
+ * The firing that moved the hook's stamp, where the fold will not count it: `{ stops, asks }`, each 0 or 1.
+ *
+ * The fold (server.mjs, `foldOne`) counts a stop on the edge into `idle` or `finished` and an ask
+ * on the edge into `input`. A turn shorter than agents-api's tick (two seconds) has no edge: the
+ * listing before it said `idle` and the one after it says `idle`, and only the hook's stamp moved.
+ * Its Stop was lost, and `stops` is the one thing a client compares to learn that the agent it
+ * handed work to has finished. A one-word reply is such a turn. The row says which firing moved the stamp (`event`, `notification`), so it is counted here, and
+ * only where there was no edge, so never twice. A Stop that lands while the state is still
+ * `working` (a subagent writing) is left to the edge it is about to make.
+ *
+ * @param {object|null} before The document's row as it was.
+ * @param {{ at: string, event: string, notification: string }} row The listing's row now.
+ * @param {string} state The state now.
+ */
+export function agentsListingUnseen(before, row, state) {
+  const none = { stops: 0, asks: 0 };
+
+  if (!before || before.state === 'gone' || !before.hookAt || !row?.at || before.hookAt === row.at) {
+    return none;
+  }
+  const ended = (s) => s === 'idle' || s === 'finished';
+  const asked = row.event === 'Notification' && !!row.notification && row.notification !== 'idle_prompt';
+
+  return {
+    stops: row.event === 'Stop' && ended(before.state) && ended(state) ? 1 : 0,
+    asks:  asked && before.state === 'input' && state === 'input' ? 1 : 0,
+  };
+}
+
 /** A record's state, or '' for doubt and for anything this dev-api does not know, which changes nothing. */
 export function agentsListingState(record) {
   const state = String(record?.state || '');
