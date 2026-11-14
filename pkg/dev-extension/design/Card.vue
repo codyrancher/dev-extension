@@ -129,13 +129,15 @@ button.dev-card {
 
   // Not while the pointer is on a control inside it - a label chip on a note, a link - which
   // is what that press will reach instead.
-  &:hover:not(:disabled):not(:has(:is(a, button, [role="button"]):hover)),
-  &:focus-visible {
+  &:hover:not(:disabled):not(:has(:is(a, button, [role="button"]):hover)) {
     border-color: var(--dev-accent);
-    outline:      none;
   }
 
-  &:focus-visible { box-shadow: 0 0 0 1px var(--dev-accent); }
+  &:focus-visible {
+    border-color: var(--dev-accent);
+    box-shadow:   0 0 0 1px var(--dev-accent);
+    outline:      none;
+  }
 
   &:disabled,
   &[aria-disabled="true"] {
