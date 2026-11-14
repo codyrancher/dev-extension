@@ -870,6 +870,13 @@ test('a write\'s own refusal comes back with its status and words, and the servi
 
 // ── dev-api: the lifecycle through agents-api, and no exec for it ───────────────────────────
 
+/** The lifecycle helpers as they ship, with the transitional exec each falls back to. */
+const HELPERS = ['agentsApi', 'agentsApiWrite', 'agentsOrExec', 'agentPodExec', 'inAgent', 'newConversation', 'newConversationByExec', 'conversationsIn',
+  'listByExec', 'paneOf', 'paneAlive', 'paneByExec', 'paneExecScript', 'paneFromLines', 'agentInPane', 'stageContext', 'stageByExec', 'stageExecScript',
+  'queueFirstMessage', 'queueByExec', 'queueExecScript', 'unqueueMessage', 'unqueueByExec', 'unqueueExecScript', 'markOrigin', 'originByExec',
+  'originExecScript', 'firstMessageState', 'heldConversations', 'heldByExec', 'endHeldConversation', 'endByExec'];
+const helperCode = (...more) => [line('const CONVERSATION_ID ='), line('const agentsExecSpell ='), line('const AGENTS_QUEUE_SEPARATOR ='), ...[...HELPERS, ...more].map(slice)].join('\n');
+
 /** wsConversation and the helpers it calls, as they ship, over the real agents-api above. */
 function lifecycleRig() {
   const execs = [];
@@ -902,13 +909,10 @@ function lifecycleRig() {
     locationSlug,
     PANE_SEND_FAILURE: {},
     AGENT_CONTAINER:   'agent',
+    AGENT_DIR:         '/workspace',
     console:           { error: () => {}, log: () => {} },
   };
-  const code = [
-    line('const CONVERSATION_ID ='),
-    ...['agentsApi', 'agentsApiWrite', 'newConversation', 'conversationsIn', 'inAgent', 'paneOf', 'paneAlive', 'agentInPane', 'stageContext',
-      'queueFirstMessage', 'unqueueMessage', 'firstMessageState', 'heldConversations', 'endHeldConversation', 'wsConversation'].map(slice),
-  ].join('\n');
+  const code = helperCode('wsConversation');
 
   return {
     ...built(stubs, code, ['wsConversation', 'firstMessageState', 'heldConversations', 'endHeldConversation', 'agentInPane', 'unqueueMessage']),
@@ -960,11 +964,20 @@ test('dev-api makes, names, queues and ends a conversation through agents-api, a
   assert.deepEqual(rig.execs, ['state-api.sh start'], 'the one start that learned the token, and no exec for a conversation');
 });
 
-test('nothing in dev-api execs a conversation\'s lifecycle any more; typing and starting a pane are A5\'s', () => {
+test('dev-api execs a conversation\'s lifecycle only where agents-api lacks the route; typing and starting a pane are A5\'s', () => {
   for (const name of ['wsConversation', 'newConversation', 'conversationsIn', 'paneOf', 'paneAlive', 'agentInPane', 'stageContext', 'queueFirstMessage',
-    'unqueueMessage', 'firstMessageState', 'heldConversations', 'endHeldConversation']) {
-    assert.doesNotMatch(slice(name), /podExec|inAgent\(|'\/seed\/sessions\.sh'|\.queue\/|su node/, name);
+    'unqueueMessage', 'markOrigin', 'firstMessageState', 'heldConversations', 'endHeldConversation']) {
+    assert.doesNotMatch(slice(name), /podExec|inAgent\(|agentPodExec\(|'\/seed\/sessions\.sh'|\.queue\/|su node/, name);
   }
+  // Each exec is a `…ByExec`, reached only through agentsOrExec, which uses it only for a missing route.
+  for (const name of ['newConversation', 'conversationsIn', 'paneOf', 'stageContext', 'queueFirstMessage', 'unqueueMessage', 'markOrigin', 'heldConversations', 'endHeldConversation']) {
+    assert.match(slice(name), /agentsOrExec\('\/[a-z/-]+', \(\) => agentsApi(Write)?\([\s\S]*?\(\) => [a-zA-Z]+ByExec\(/, name);
+  }
+  assert.match(slice('agentsOrExec'), /if \(!e\?\.missing\) \{\s+throw e;\s+\}/);
+  const block = server.slice(server.indexOf('── TRANSITIONAL (step A4a)'), server.indexOf('── end of TRANSITIONAL'));
+
+  assert.match(block, /once step A4b has shipped and been\n \* verified/);
+  assert.equal([...server.replace(block, '').matchAll(/[a-zA-Z]+ByExec\(/g)].length, 9, 'called from the nine helpers above and nowhere else');
   assert.doesNotMatch(server, /function agentSessions\(|function agentFile\(/);
   assert.doesNotMatch(server, /askAgentSessions\('(ids|end|new|rename|list)'/);
   assert.deepEqual([...server.matchAll(/askAgentSessions\('([a-z-]+)'/g)].map((m) => m[1]).sort(), ['reap-clients', 'sweep-images']);
@@ -973,7 +986,7 @@ test('nothing in dev-api execs a conversation\'s lifecycle any more; typing and 
   const agent = run.slice(run.indexOf('const prompt = fillTemplate('), run.indexOf("updateAutoRun(def.name, run.id, { state: 'running', note: '' });", run.indexOf('const prompt = fillTemplate(')));
 
   assert.match(agent, /newConversation\(\{ location: `auto-\$\{ def\.name \}`, title:/);
-  assert.match(agent, /await queueFirstMessage\(id, prompt\);\n\s+await agentsApiWrite\('\/conversations\/origin', \{ id, by: 'api' \}\);/);
+  assert.match(agent, /await queueFirstMessage\(id, prompt\);\n\s+await markOrigin\(id, 'api'\);/);
   assert.equal([...agent.matchAll(/podExec\(/g)].length, 1);
   assert.match(agent, /'\/seed\/shell\.sh', id, '\/workspace\/conversations'/);
   // What still execs in the agent pod: starting and typing into a pane, housekeeping, the service's own start.
@@ -1212,6 +1225,192 @@ test('the gap a restart leaves is read from the conversation\'s generation on, n
   // The route reads the generation of the conversation that holds the id now.
   assert.match(server, /hookEvents\(m\[1\], Number\(url\.searchParams\.get\('limit'\) \|\| 50\), held\?\.stamped \? held\.born : ''\)/);
   assert.match(slice('absorb'), /hookGap\(row\.id, before\.hookAt, row\.at, record\.stamped \? row\.born : ''\)/);
+});
+
+// ── TRANSITIONAL: exec where agents-api does not serve the route yet ─────────────────────────
+
+/**
+ * The lifecycle helpers over an agents-api answered by `route(method, path)`, and an agent pod
+ * that is the real sessions.sh (and the fallbacks' own scripts) over a pod in a temporary directory.
+ * `route` returns `{ status, body }`, or a string: the error code of a request that got no answer.
+ */
+function fallbackRig(t, route) {
+  const pod = podRig(t);
+  const execs = [];
+  const logs = [];
+  const asked = [];
+  const supervised = [];
+  const client = agentsApiSupervisor({
+    url:   'http://agents',
+    fetch: async(url, init) => {
+      const p = url.replace('http://agents', '');
+
+      asked.push(`${ init.method || 'GET' } ${ p }`);
+      const got = route(init.method || 'GET', p.split('?')[0]);
+
+      if (typeof got === 'string') {
+        throw Object.assign(new TypeError('fetch failed'), { cause: { code: got } });
+      }
+
+      return new Response(JSON.stringify({ version: AGENTS_API_VERSION, ...got.body }), { status: got.status, headers: { 'x-state-api': String(AGENTS_API_VERSION) } });
+    },
+    exec: async(verb) => {
+      supervised.push(verb);
+
+      return { out: `state-api ${ verb }\ntoken ${ 'f'.repeat(32) }\n` };
+    },
+  });
+  const run = (argv) => {
+    const [cmd, ...rest] = argv[1] === '/seed/sessions.sh' ? ['/bin/sh', path.join(pod.dir, 'sessions.sh'), ...argv.slice(2)] : argv;
+
+    return spawnSync(cmd, rest, { encoding: 'utf8', input: '', env: { ...process.env, PATH: `${ path.join(pod.dir, 'bin') }:${ process.env.PATH }`, PANES_UP: pod.up } }).stdout;
+  };
+  const stubs = {
+    agentsApiClient: client,
+    podExec:         async(ns, name, container, argv) => {
+      execs.push(argv[1] === '/seed/sessions.sh' ? `sessions.sh ${ argv[2] }` : `sh ${ argv[3] }`);
+
+      return run(argv);
+    },
+    runningAgentPod: async() => ({ metadata: { namespace: 'dev-agents', name: 'agent-0' } }),
+    AGENT_CONTAINER: 'agent',
+    AGENT_DIR:       pod.at(),
+    console:         { log: (l) => logs.push(l), error: (l) => logs.push(l) },
+  };
+  const names = ['newConversation', 'conversationsIn', 'paneOf', 'stageContext', 'queueFirstMessage', 'unqueueMessage', 'markOrigin', 'heldConversations', 'endHeldConversation'];
+
+  return {
+    ...built(stubs, helperCode(), names), pod, execs, logs, asked, supervised,
+  };
+}
+
+/** agents-api from before A4: every POST is a 405, every route it did not have a 404. */
+const beforeA4 = (method, p) => (method === 'POST' ? { status: 405, body: { error: 'Only GET.' } } : { status: 404, body: { error: 'No such path.' } });
+
+test('where agents-api certainly lacks the route, each lifecycle call is made by exec, and said once a route', async(t) => {
+  const rig = fallbackRig(t, beforeA4);
+  const made = await rig.newConversation({ workspace: 'ws', location: 'review', title: 'Review #9' });
+
+  assert.deepEqual(made, { id: 'p-ws_review-1', title: 'Review #9' });
+  assert.ok(rig.pod.has('sessions/p-ws_review-1/.born'), 'by the seed\'s own `new`, whichever it is');
+  assert.deepEqual(await rig.conversationsIn('ws'), [{ id: 'p-ws_review-1', title: 'Review #9' }]);
+  await rig.stageContext(made.id, 'Lines 1-2');
+  assert.equal(rig.pod.text(`sessions/${ made.id }.context.md`), 'Lines 1-2');
+  await rig.markOrigin(made.id, 'api');
+  assert.equal(rig.pod.text(`sessions/${ made.id }.by`), 'api');
+
+  assert.equal(await rig.queueFirstMessage(made.id, 'Review it.'), 'Review it.');
+  assert.equal(await rig.queueFirstMessage(made.id, 'And the tests.'), `Review it.${ SEPARATOR }And the tests.`, 'appended, not written whole');
+  assert.equal(rig.pod.text(`.queue/${ made.id }`), `Review it.${ SEPARATOR }And the tests.`);
+  assert.deepEqual(await rig.paneOf(made.id), { alive: false, agent: false, queued: true });
+  await rig.unqueueMessage(made.id, 'Review it.');
+  assert.equal(rig.pod.text(`.queue/${ made.id }`), 'And the tests.', 'only what was typed');
+  assert.ok((await rig.heldConversations()).includes(made.id));
+  assert.equal(await rig.endHeldConversation(made.id), true);
+  assert.ok(!rig.pod.has(`sessions/${ made.id }`));
+
+  // Each route asked agents-api first, every time; the service was replaced once, and the backoff
+  // held the rest to what the old one answered.
+  assert.ok(rig.asked.includes('POST /conversations/new') && rig.asked.includes('GET /conversations/pane?id=p-ws_review-1'));
+  assert.deepEqual(rig.supervised, ['restart']);
+  assert.deepEqual(rig.asked.slice(0, 2), ['POST /conversations/new', 'POST /conversations/new'], 'asked again after the restart, then by exec');
+  assert.deepEqual(rig.logs.filter((l) => /does not serve/.test(l)).sort(), [
+    '/conversations/context', '/conversations/end', '/conversations/held', '/conversations/new', '/conversations/origin', '/conversations/pane',
+    '/conversations/queue', '/conversations/unqueue', '/project-sessions/now',
+  ].map((r) => `[dev-api] agents-api does not serve ${ r } yet; using exec until it does`), 'once a route, though the queue was asked twice');
+  assert.equal(rig.execs.filter((e) => e === 'sessions.sh new').length, 1);
+});
+
+test('a refusal, a timeout or an outage is never done again by exec', async(t) => {
+  const refusing = fallbackRig(t, (method, p) => {
+    if (p === '/conversations/queue') {
+      return { status: 409, body: { ok: false, error: 'there is no conversation called p-ws-9' } };
+    }
+    if (p === '/conversations/context') {
+      return { status: 500, body: { ok: false, error: 'sessions.sh stage exited 3' } };
+    }
+    if (p === '/conversations/new') {
+      return 'UND_ERR_SOCKET';
+    }
+    if (p === '/conversations/pane') {
+      return { status: 200, body: { ok: false, error: 'exit 1' } };
+    }
+    if (p === '/conversations/end') {
+      return 'TimeoutError';
+    }
+
+    return 'ECONNREFUSED';
+  });
+
+  await assert.rejects(refusing.queueFirstMessage('p-ws-9', 'x'), (e) => e.status === 409 && /no conversation called p-ws-9/.test(e.message));
+  await assert.rejects(refusing.stageContext('p-ws-9', 'x'), (e) => e.status === 500);
+  await assert.rejects(refusing.newConversation({ workspace: 'ws' }), (e) => e.status === 503 && /it may have done it/.test(e.message));
+  await assert.rejects(refusing.paneOf('p-ws-9'), /could not be told: exit 1/);
+  assert.equal(await refusing.endHeldConversation('p-ws-9').catch((e) => e.status), 503, 'a timed-out end may have ended it');
+  await assert.rejects(refusing.conversationsIn('ws'), (e) => e.status === 503, 'agents-api down is not a route it lacks');
+  assert.deepEqual(refusing.execs, [], 'and none of them by exec');
+  assert.equal(refusing.asked.filter((a) => a === 'POST /conversations/new').length, 1, 'nor asked twice');
+  assert.equal(refusing.pod.has('sessions/p-ws-1'), false);
+  assert.deepEqual(refusing.logs.filter((l) => /does not serve/.test(l)), []);
+});
+
+test('the fallback stops when agents-api serves the route, and is said again if it goes', async(t) => {
+  let serves = false;
+  const rig = fallbackRig(t, (method, p) => (serves && p === '/conversations/held' ? { status: 200, body: { ok: true, ids: ['p-ws-1'] } } : beforeA4(method, p)));
+
+  await rig.heldConversations();
+  await rig.heldConversations();
+  serves = true;
+  assert.deepEqual(await rig.heldConversations(), ['p-ws-1']);
+  serves = false;
+  await rig.heldConversations();
+  assert.deepEqual(rig.logs, [
+    '[dev-api] agents-api does not serve /conversations/held yet; using exec until it does',
+    '[dev-api] agents-api serves /conversations/held now; no more exec for it',
+    '[dev-api] agents-api does not serve /conversations/held yet; using exec until it does',
+  ]);
+  assert.equal(rig.execs.length, 3);
+});
+
+/** One of the fallbacks' own scripts, run as the exec would run it, with `root` as the agent pod's /workspace. */
+function execScript(name, ...args) {
+  return spawnSync('/bin/sh', ['-c', built({}, slice(name), [name])[name](), name, ...args], { encoding: 'utf8' });
+}
+
+test('the queue fallback appends under the pane\'s lock, exactly as sessions.sh queue does', async(t) => {
+  const pod = podRig(t);
+  const b64 = (text) => Buffer.from(text, 'utf8').toString('base64');
+  const sep = SEPARATOR.trim();
+
+  pod.mkdir('sessions/p-ws-1');
+  pod.mkdir('sessions/p-ws-2');
+  assert.equal(execScript('queueExecScript', pod.at(), 'p-ws-1', b64('Fix it.'), sep).stdout, '@@QUEUED\nFix it.');
+  assert.equal(execScript('queueExecScript', pod.at(), 'p-ws-1', b64('With a test.\n'), sep).stdout, `@@QUEUED\nFix it.${ SEPARATOR }With a test.\n`);
+  // The seed's own verb, for the same two messages: the same file.
+  pod.run('queue', 'p-ws-2', { input: 'Fix it.' });
+  pod.run('queue', 'p-ws-2', { input: 'With a test.\n' });
+  assert.equal(pod.text('.queue/p-ws-1'), pod.text('.queue/p-ws-2'));
+  assert.equal(sep, /^QUEUE_SEPARATOR='(.*)'$/m.exec(sessionsSource)[1], 'one separator, spelled twice');
+  assert.equal(takeQueue('seed/claude-session.sh', pod.at('.queue/p-ws-1')).stdout, `Fix it.${ SEPARATOR }With a test.`, 'and the pane reads both');
+
+  // It waits for the lock the pane holds while it reads, rather than writing under it.
+  const holder = spawn('flock', [pod.at('.queue'), 'sleep', '0.7'], { stdio: 'ignore' });
+
+  await sleep(150);
+  const began = Date.now();
+
+  assert.equal(execScript('queueExecScript', pod.at(), 'p-ws-1', b64('Again.'), sep).stdout, '@@QUEUED\nAgain.');
+  assert.ok(Date.now() - began >= 400, `${ Date.now() - began } ms: it waited`);
+  await new Promise((resolve) => holder.on('exit', resolve));
+  assert.equal(execScript('queueExecScript', pod.at(), 'p-ws-1', '', sep).stdout.trim(), 'EMPTY');
+
+  // And unqueue takes out only what was typed, as the verb does.
+  execScript('queueExecScript', pod.at(), 'p-ws-1', b64('Later.'), sep);
+  assert.equal(execScript('unqueueExecScript', pod.at(), 'p-ws-1', b64('Again.'), sep).stdout.trim(), 'UNQUEUED');
+  assert.equal(pod.text('.queue/p-ws-1'), 'Later.');
+  execScript('unqueueExecScript', pod.at(), 'p-ws-1', b64('Later.'), sep);
+  assert.ok(!pod.has('.queue/p-ws-1'));
+  assert.deepEqual(fs.readdirSync(pod.at('.queue')).filter((f) => f.startsWith('.')), [], 'nothing of its own left behind');
 });
 
 // ── What must not move ──────────────────────────────────────────────────────────────────────
