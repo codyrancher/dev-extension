@@ -20,7 +20,7 @@ export const AGENT_BASE = '/k8s/clusters/local';
 `);
 fs.writeFileSync(path.join(dir, 'pod-state.ts'), fs.readFileSync(path.join(PKG, 'pod-state.ts'), 'utf8').replace(/from '\.\/pod'/, "from './pod-stub.mjs'"));
 
-const { podStateText, podFeedState, resetPodState, PodStateUnavailable } = await import(pathToFileURL(path.join(dir, 'pod-state.ts')).href);
+const { podStateText, podFeedState, resetPodState, PodStateUnavailable, forgetPushedLists } = await import(pathToFileURL(path.join(dir, 'pod-state.ts')).href);
 
 process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -267,4 +267,19 @@ test('the client starts and replaces nothing, and knows no pod', () => {
   assert.doesNotMatch(client, /podExec|state-api\.sh|forgetPod|x-state-token/);
   assert.match(client, /^import \{ AGENT_BASE \} from '\.\/pod';$/m);
   assert.match(client, /^export async function podStateText\(path: string\): Promise<string> \{$/m);
+});
+
+test('a page that changed a conversation lets go of the lists the feed holds, and of nothing else', () => {
+  // With no feed it is a no-op.
+  forgetPushedLists();
+  const client = fs.readFileSync(path.join(PKG, 'pod-state.ts'), 'utf8');
+  const at = client.indexOf('export function forgetPushedLists');
+  const body = client.slice(at, client.indexOf('\n}\n', at));
+
+  assert.match(body, /if \(name === 'sessions' \|\| name\.startsWith\('sessions:'\)\) \{\s+feed\.pushed\.delete\(name\);/);
+  const conversations = fs.readFileSync(path.join(PKG, 'conversations.ts'), 'utf8');
+  const api = conversations.slice(conversations.indexOf('export async function conversationApi'), conversations.indexOf('export function conversationPath'));
+
+  assert.match(api, /if \(\(init\.method \|\| 'GET'\) !== 'GET'\) \{\s+forgetPushedLists\(\);/, 'after a write that answered');
+  assert.ok(api.indexOf('forgetPushedLists()') > api.indexOf('await devFetch('), 'after it answered, not before');
 });

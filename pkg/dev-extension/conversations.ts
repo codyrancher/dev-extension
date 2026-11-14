@@ -34,7 +34,7 @@ import {
   conversationProject, conversationLabel, isConversationId, locationSlug,
 } from './conversation-id.mjs';
 import { paneSendScript, paneReadyScript } from './pane-send.mjs';
-import { podStateText } from './pod-state';
+import { podStateText, forgetPushedLists } from './pod-state';
 import { forkTitle } from './pane-fork.mjs';
 import { watch as watchPath, pushed } from './events';
 
@@ -227,7 +227,14 @@ const CONVERSATION_CALL_MS = 120_000;
  */
 export async function conversationApi(path: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<Json> {
   try {
-    return await devFetch(`${ DEV_API }${ path }`, { timeoutMs: CONVERSATION_CALL_MS, ...init });
+    const answer = await devFetch(`${ DEV_API }${ path }`, { timeoutMs: CONVERSATION_CALL_MS, ...init });
+
+    // A change answered: the lists the feed holds are from before it. See forgetPushedLists.
+    if ((init.method || 'GET') !== 'GET') {
+      forgetPushedLists();
+    }
+
+    return answer;
   } catch (e) {
     const said = (e as Error)?.message || String(e);
 

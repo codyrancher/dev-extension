@@ -876,6 +876,7 @@ async function pageRig() {
     'const rig = (globalThis as any).stepA4bRig;',
     "const DEV_API = '/dev-api';",
     'const devFetch = async(url: string, init: any = {}) => rig.fetch(url, init);',
+    'const forgetPushedLists = () => { rig.forgot = (rig.forgot || 0) + 1; };',
     'const conversationHandle = async(workspace: string, id: string, title = "", cli = "") => ({ workspace, id, title, cli });',
     lineOf(conversationsSource, 'const CONVERSATION_CALL_MS'),
     ...['export async function conversationApi(', 'export function conversationPath(', 'export async function createConversation(',
@@ -908,6 +909,7 @@ test('the page makes, renames and ends a conversation in one dev-api call each',
     ['PATCH', '/dev-api/conversations/p-ws_review-2', { title: 'Scratch' }],
     ['DELETE', '/dev-api/conversations/p-ws_review-2', undefined],
   ]);
+  assert.equal(rig.forgot, 4, 'each change that answered let go of the lists the feed held');
 
   // What dev-api answers is checked: an id that is not the drawer's is not taken as one.
   rig.answers.push({ id: 'p-ws-1' });

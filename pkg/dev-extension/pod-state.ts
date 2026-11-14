@@ -494,6 +494,29 @@ function fromFeed(path: string): string | null {
   return String(held.answer.text ?? '');
 }
 
+/**
+ * Let go of the conversation lists the feed holds, because this page has just changed one.
+ *
+ * A create, rename, end or fork through dev-api answers after dev-api has had agents-api read the
+ * workspace's list again, so a request made now gets the list with the change in it - but a read
+ * answered from the feed gets the one pushed before the change, until the stream's next frame. The
+ * rail re-lists when a conversation's pane comes or goes, which often lands just after a write, and
+ * that re-list put a renamed tab's old title back for ten seconds (measured on 0.3.771). The next
+ * read of each goes by request, and the stream fills them in again as it would anyway.
+ */
+export function forgetPushedLists(): void {
+  const feed = it.feed;
+
+  if (!feed) {
+    return;
+  }
+  for (const name of [...feed.pushed.keys()]) {
+    if (name === 'sessions' || name.startsWith('sessions:')) {
+      feed.pushed.delete(name);
+    }
+  }
+}
+
 /** Tests, and a page that wants to start again from nothing. */
 export function resetPodState(): void {
   const feed = it.feed;
