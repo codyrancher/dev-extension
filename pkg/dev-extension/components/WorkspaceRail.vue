@@ -88,6 +88,7 @@ import { DEV_PRODUCT, BLANK_CLUSTER, WORKSPACES_ROUTE } from '../config/constant
 // `this.narrow`: on a phone the conversations are a card of buttons and the chat is a sheet,
 // which is not something a media query can express.
 import { NarrowMixin } from '../design/narrow';
+import Section from '../design/Section.vue';
 
 const STATUS_MS = 15000;
 const EVIDENCE_MS = 60000;
@@ -151,7 +152,7 @@ export default {
   name: 'WorkspaceRail',
 
   components: {
-    Banner, RcButton, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, PrButton, CommentDiscussion, CommentAttachments, Reviewers, ArtifactViewer, WorkspaceArtifacts, WorkspaceTools, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts,
+    Banner, RcButton, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, PrButton, CommentDiscussion, CommentAttachments, Reviewers, ArtifactViewer, WorkspaceArtifacts, WorkspaceTools, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, Section,
   },
 
   // Every question this rail asks goes through DevDialog (components/ask.ts). The browser's
@@ -3933,11 +3934,15 @@ export default {
             are on the tools strip above, at every stage, with the rest of what this workspace
             runs.
           -->
-          <div
+          <Section
             v-if="actionRow.length"
-            class="workspace-rail__group workspace-rail__group--decide"
+            boxed
+            inline
+            variant="label"
+            tone="raised"
+            title="Actions"
+            class="workspace-rail__group"
           >
-            <span class="workspace-rail__group-label">Actions</span>
             <div class="workspace-rail__group-buttons">
               <template
                 v-for="a in actionRow"
@@ -3984,7 +3989,7 @@ export default {
                 </RcButton>
               </template>
             </div>
-          </div>
+          </Section>
         </div>
       </div>
 
@@ -4001,7 +4006,6 @@ export default {
       -->
       <WorkspaceTools
         v-if="!workspace.preview"
-        inline
         :workspace="workspace.name"
         :idle-stage="idleStage"
         :server="!leased"
@@ -4019,8 +4023,14 @@ export default {
         conversation is where you stay. So the evidence is a row of three buttons that take one
         line, and the conversation underneath takes everything left (see `--live`).
       -->
-      <section class="workspace-rail__came-back">
-        <h3 class="workspace-rail__came-back-label">{{ lookingAhead ? `Ahead: ${ shownLabel }` : lookingBack ? `From ${ shownLabel }` : current || !steps.length ? 'For review' : 'Reading…' }}</h3>
+      <Section
+        boxed
+        inline
+        variant="label"
+        tone="raised"
+        :title="lookingAhead ? `Ahead: ${ shownLabel }` : lookingBack ? `From ${ shownLabel }` : current || !steps.length ? 'For review' : 'Reading…'"
+        class="workspace-rail__came-back"
+      >
         <div
           v-if="!evidence.length && !linkedItems.length"
           class="workspace-rail__came-back-empty"
@@ -4085,7 +4095,7 @@ export default {
           v-else-if="reading"
           class="icon icon-spinner icon-spin workspace-rail__reading workspace-rail__came-back-now"
         />
-      </section>
+      </Section>
 
       <!--
         The running agent, under the button that started it.
@@ -4125,11 +4135,15 @@ export default {
           the chat the whole screen, which is what a chat wants anyway and what makes the page
           behind it scroll like a page.
         -->
-        <div
+        <Section
           v-if="narrow"
-          class="workspace-rail__group workspace-rail__phone-chats"
+          boxed
+          inline
+          variant="label"
+          tone="raised"
+          title="Conversations"
+          class="workspace-rail__group"
         >
-          <span class="workspace-rail__group-label">Conversations</span>
           <div class="workspace-rail__group-buttons">
             <!--
               Renaming happens in the row, because there is nowhere else for it to go: a phone
@@ -4193,7 +4207,7 @@ export default {
               New conversation
             </SplitButton>
           </div>
-        </div>
+        </Section>
 
         <ConversationTabbed
           v-else
@@ -4499,13 +4513,13 @@ export default {
                 straight after the reviewers with nothing between, so a row of numbered boxes
                 was the first thing that said a conversation had started.
               -->
-              <div
+              <Section
                 v-if="shownSection.id === 'pull-request'"
+                level="4"
+                title="Conversation"
+                :count="threadSummary(item)"
                 class="workspace-rail__comments-head"
-              >
-                <h4 class="workspace-rail__section-title">Conversation</h4>
-                <span class="workspace-rail__comments-count">{{ threadSummary(item) }}</span>
-              </div>
+              />
               <div
                 v-if="(item.paged && item.items.length > 1) || findingsToPost(shownSection, item)"
                 class="workspace-rail__pager"
@@ -5157,24 +5171,30 @@ export default {
             color="warning"
             :label="`${ findingCount } finding${ findingCount === 1 ? '' : 's' } here ${ findingCount === 1 ? 'has' : 'have' } not been submitted. Approving drops ${ findingCount === 1 ? 'it' : 'them' }; to send ${ findingCount === 1 ? 'it' : 'them' } instead, close this and use Ship it with comments.`"
           />
-          <section class="workspace-rail__section">
-            <h4 class="workspace-rail__section-title">Your message</h4>
+          <Section
+            level="4"
+            title="Your message"
+            gap="3"
+          >
             <textarea
               v-model="approving.message"
               class="workspace-rail__prompt-edit"
               placeholder="What convinced you. Markdown, and anything you attach below lands here."
             />
             <p class="workspace-rail__detail">Goes on the PR as the approval's body. Leave it empty to approve without a word.</p>
-          </section>
+          </Section>
 
-          <section class="workspace-rail__section">
-            <h4 class="workspace-rail__section-title">
-              Attach
+          <Section
+            level="4"
+            title="Attach"
+            gap="3"
+          >
+            <template #badges>
               <span
                 v-if="approving.attached.length"
                 class="workspace-rail__tag"
               >{{ approving.attached.length }} attached</span>
-            </h4>
+            </template>
             <p class="workspace-rail__detail">The workspace's own recordings and screenshots - what the agent made while reviewing - or a file from this machine. Each one is uploaded to GitHub and embedded in the message.</p>
             <div class="workspace-rail__group-buttons">
               <RcButton
@@ -5221,7 +5241,7 @@ export default {
               v-else
               class="workspace-rail__empty"
             >This workspace has no recordings yet.</p>
-          </section>
+          </Section>
 
         </div>
         <!--
@@ -5685,19 +5705,6 @@ export default {
     gap:            16px;
   }
 
-  // One row each: what to ask the agent for, what to check, and what to decide. Fenced the way
-  // the tools row is, so the four read as the same kind of thing. The same border on all of them:
-  // an accent on one made it look selected rather than different.
-  &__group {
-    display:       flex;
-    align-items:   center;
-    gap:           20px;
-    padding:       8px 14px;
-    border:        1px solid var(--border);
-    border-radius: var(--r-sm);
-    background:    var(--box-bg);
-  }
-
   // The mark of a button that talks to the agent, with the gap a glyph needs before a label.
   &__group-ai { margin-right: 6px; }
 
@@ -5712,16 +5719,6 @@ export default {
     height:          36px;
     min-width:       150px;
     white-space:     nowrap;
-  }
-
-  &__group-label {
-    font-size:      11px;
-    font-weight:    700;
-    letter-spacing: .06em;
-    text-transform: uppercase;
-    color:          var(--pr-muted);
-    // The same width as the tools row's label, so what follows starts on one line down the page.
-    flex:           0 0 96px;
   }
 
   &__group-buttons {
@@ -6375,40 +6372,14 @@ export default {
 
 
   /*
-   * For review: one row, on the same grid as the strips above it.
-   *
-   * They all stack here - Actions, Verify the work where there is a build to look at, Tools,
-   * For review - and they are the same shape: a label, then the things. So they are the same
-   * measurements, to the pixel, and read as one table rather than as boxes that happen to be
-   * near each other. The numbers are the action groups' own (`&__group`): 8px/14px of padding,
-   * a 20px gap, and a 96px label, which is also what WorkspaceTools' inline row uses. Change
-   * one, change all of them.
-   *
-   * "What came back" was the heading; the label column is 96px and that wrapped in it. It is
-   * what the row is FOR, said in two words.
+   * For review: one of the page's strips - Actions, Tools, For review, and Conversations on a
+   * phone - which are all an inline Section (design/Section.vue), so they share the caption
+   * column and the inset to the pixel and read as one table rather than as boxes near each
+   * other. "What came back" was the heading; the caption column is 96px and that wrapped in it.
+   * It is what the row is FOR, said in two words.
    */
   &__came-back {
-    display:       flex;
-    align-items:   center;
-    flex-wrap:     wrap;
-    gap:           20px;
-    flex:          0 0 auto;
-    padding:       8px 14px;
-    border:        1px solid var(--border);
-    border-radius: var(--r-sm);
-    background:    var(--box-bg);
-    min-width:     0;
-  }
-
-  // The label column, the same 96px the other three use.
-  &__came-back-label {
-    margin:         0;
-    flex:           0 0 96px;
-    font-size:      11px;
-    font-weight:    700;
-    letter-spacing: .06em;
-    text-transform: uppercase;
-    color:          var(--pr-muted);
+    flex: 0 0 auto;
   }
 
   // The things, in the second column: one group, so the 20px gap after the label is the column
@@ -6573,12 +6544,6 @@ export default {
     justify-content: space-between;
     gap:             12px;
     min-height:      0;
-  }
-
-  &__section-title {
-    margin:      0;
-    font-size:   13px;
-    font-weight: 700;
   }
 
   &__fold {
@@ -6897,17 +6862,9 @@ export default {
 
 /* The Conversation heading over the threads, ruled off the same way as the reviewers. */
 .workspace-rail__comments-head {
-  display:     flex;
-  align-items: baseline;
-  gap:         var(--dev-space-3);
   margin-top:  var(--dev-space-3);
   padding-top: var(--dev-space-4);
   border-top:  1px solid var(--border);
-}
-
-.workspace-rail__comments-count {
-  color:     var(--muted);
-  font-size: 12px;
 }
 
 /* The one sentence left in the block: why a draft is not being reviewed yet. */

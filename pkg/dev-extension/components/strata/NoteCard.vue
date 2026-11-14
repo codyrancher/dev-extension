@@ -10,6 +10,7 @@ import type { Directive } from 'vue';
 import { common, createLowlight } from 'lowlight';
 import { toHtml } from 'hast-util-to-html';
 import LabelChip from './LabelChip.vue';
+import Card from '../../design/Card.vue';
 import { useLabelsStore } from '../../strata/stores';
 import { IMAGE_PATH, imageSrc } from '../../strata/api';
 import type { Note } from '../../strata/api';
@@ -72,7 +73,11 @@ const labels = computed(() => props.note.label_ids.map((id) => labelsStore.getLa
 </script>
 
 <template>
-  <article
+  <Card
+    as="article"
+    interactive
+    tone="raised"
+    gap="3"
     class="strata-card"
     role="link"
     tabindex="0"
@@ -112,28 +117,12 @@ const labels = computed(() => props.note.label_ids.map((id) => labelsStore.getLa
         @click="emit('label-click', label!.id)"
       />
     </div>
-  </article>
+  </Card>
 </template>
 
 <style lang="scss" scoped>
+// The box, its hover and its focus ring are Card's; this is what is in it.
 .strata-card {
-  display:        flex;
-  flex-direction: column;
-  gap:            var(--dev-space-3);
-  min-width:      0;
-  padding:        var(--dev-space-4) var(--dev-space-5);
-  border:         1px solid var(--border);
-  border-radius:  var(--r-sm);
-  background:     var(--box-bg);
-  cursor:         pointer;
-  transition:     border-color 0.15s ease, box-shadow 0.15s ease;
-
-  &:hover:not(:has(.strata-chip:hover)), &:focus-visible {
-    border-color: var(--dev-accent);
-    box-shadow:   0 0 0 1px var(--dev-accent);
-    outline:      none;
-  }
-
   &__head {
     display:     flex;
     align-items: baseline;

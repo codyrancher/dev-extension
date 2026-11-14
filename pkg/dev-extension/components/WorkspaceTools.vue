@@ -16,6 +16,9 @@ import {
 import { DEFAULT_LEASE_MINUTES } from '../config/constants';
 import DevModal from './DevModal';
 import Facts from './ui/Facts.vue';
+import Section from '../design/Section.vue';
+import Card from '../design/Card.vue';
+import Stack from '../design/Stack.vue';
 import {
   previewState, shareWorkspace, rebuildPreview, removePreview, retargetPreview, preferredShareHost, agentShares,
 } from '../previews';
@@ -26,7 +29,9 @@ import { watch } from '../events';
 export default {
   name: 'WorkspaceTools',
 
-  components: { DevModal, Facts },
+  components: {
+    DevModal, Facts, Section, Card, Stack
+  },
 
   props: {
     /** The workspace's name. */
@@ -42,12 +47,6 @@ export default {
      * node. Never against a person who has just attached one: see `kept` below.
      */
     idleStage: {
-      type:    Boolean,
-      default: false,
-    },
-
-    /** Laid out as one row across the page rather than as a box of rows. */
-    inline: {
       type:    Boolean,
       default: false,
     },
@@ -544,11 +543,15 @@ export default {
 </script>
 
 <template>
-  <div
+  <!-- One of the workspace page's strips: the caption, then a chip per thing. See WorkspaceRail. -->
+  <Section
+    boxed
+    inline
+    variant="label"
+    tone="raised"
+    title="Tools"
     class="workspace-tools"
-    :class="{ 'workspace-tools--inline': inline }"
   >
-    <span class="workspace-tools__label">Tools</span>
     <!--
       One chip per thing: what it is, and whether it is up. Everything that can be DONE to one
       is behind the chip, in its own view - see `open`.
@@ -599,25 +602,25 @@ export default {
           No Rancher is ready to point at. This Rancher is always an option once the page has
           read it; an instance appears here when it is up.
         </p>
-        <ul
+        <Stack
           v-else
-          class="workspace-tools__choices"
+          gap="3"
         >
-          <li
+          <Card
             v-for="r in ranchers"
             :key="r.id"
+            as="button"
+            type="button"
+            interactive
+            tone="raised"
+            gap="1"
+            :disabled="!!shareBusy"
+            @click="chose(r.url)"
           >
-            <button
-              type="button"
-              class="workspace-tools__choice"
-              :disabled="!!shareBusy"
-              @click="chose(r.url)"
-            >
-              <span class="workspace-tools__choice-name">{{ r.name }}</span>
-              <span class="workspace-tools__choice-url">{{ r.url }}</span>
-            </button>
-          </li>
-        </ul>
+            <span class="workspace-tools__choice-name">{{ r.name }}</span>
+            <span class="workspace-tools__choice-url">{{ r.url }}</span>
+          </Card>
+        </Stack>
         <div class="workspace-tools__actions">
           <button
             type="button"
@@ -640,24 +643,22 @@ export default {
         class="workspace-tools__panel"
       >
         <p class="workspace-tools__what">{{ opened.what }}</p>
-        <ul class="workspace-tools__sites">
-          <li
+        <Stack gap="4">
+          <Section
             v-for="site in shareRows"
             :key="site.kind"
-            class="workspace-tools__site"
+            boxed
+            level="4"
+            :icon="site.icon"
+            :title="site.label"
             :data-testid="`static-site-${ site.kind }`"
           >
-            <div class="workspace-tools__site-head">
-              <i
-                class="icon"
-                :class="site.icon"
-              />
-              <span class="workspace-tools__site-name">{{ site.label }}</span>
+            <template #actions>
               <span
                 class="workspace-tools__site-state"
                 :class="`workspace-tools__site-state--${ site.status }`"
               >{{ site.statusText }}</span>
-            </div>
+            </template>
             <Facts
               v-if="site.up"
             >
@@ -731,18 +732,19 @@ export default {
                 {{ shareBusy === site.kind ? 'Building…' : 'Build and share' }}
               </button>
             </div>
-          </li>
-          <li
+          </Section>
+          <Section
             v-for="a in agentMade"
             :key="a.name"
-            class="workspace-tools__site"
+            boxed
+            level="4"
+            icon="icon-globe"
+            :title="a.suffix || a.name"
             data-testid="static-site-agent"
           >
-            <div class="workspace-tools__site-head">
-              <i class="icon icon-globe" />
-              <span class="workspace-tools__site-name">{{ a.suffix || a.name }}</span>
-              <span class="workspace-tools__site-state workspace-tools__site-state--agent">made by the agent</span>
-            </div>
+            <template #actions>
+              <span class="workspace-tools__site-state">made by the agent</span>
+            </template>
             <Facts>
               <dt>Address</dt>
               <dd>
@@ -770,8 +772,8 @@ export default {
                 class="btn role-primary btn-sm"
               >Open</a>
             </div>
-          </li>
-        </ul>
+          </Section>
+        </Stack>
       </div>
 
       <!-- The workspace's own dev server: the one thing that can be done to it. -->
@@ -864,57 +866,22 @@ export default {
         </div>
       </div>
     </DevModal>
-
-</div>
+  </Section>
 </template>
 
 <style lang="scss" scoped>
 /*
- * The Rancher chooser, styled at the TOP LEVEL rather than inside `.workspace-tools`.
+ * Everything in the dialogs is styled at the TOP LEVEL rather than inside `.workspace-tools`.
  *
  * DevModal teleports its content to <body>, so the dialog is not a descendant of this
  * component's root element: a selector nested under `.workspace-tools` compiles to
- * `.workspace-tools .workspace-tools__choice` and matches nothing once the node has moved.
+ * `.workspace-tools .workspace-tools__choice-name` and matches nothing once the node has moved.
  * Scoping still works - Vue puts the scope attribute on the teleported nodes too - it is only
  * the ancestor that is gone.
  *
  * This was unstyled on first ship, and what that looks like is the name and the address run
  * together into "This Rancherhttps://rancher.ourhome.dev" with a list bullet beside it.
  */
-.workspace-tools__choices {
-  list-style:     none;
-  margin:         0;
-  padding:        0;
-  display:        flex;
-  flex-direction: column;
-  gap:            8px;
-}
-
-.workspace-tools__choice {
-  display:        flex;
-  flex-direction: column;
-  align-items:    flex-start;
-  gap:            2px;
-  width:          100%;
-  text-align:     left;
-  padding:        10px 12px;
-  border:         1px solid var(--border);
-  border-radius:  var(--r-sm);
-  background:     var(--box-bg);
-  color:          var(--body-text);
-  cursor:         pointer;
-
-  &:hover:not(:disabled) {
-    background:   var(--accent-btn-hover);
-    border-color: var(--primary);
-  }
-
-  &:disabled {
-    opacity: 0.6;
-    cursor:  default;
-  }
-}
-
 .workspace-tools__choice-name {
   font-weight: 600;
   font-size:   14px;
@@ -934,27 +901,13 @@ export default {
 }
 
 .workspace-tools {
-  display:        flex;
-  flex-direction: column;
-  gap:            8px;
-  padding:        10px 12px;
-  border:         1px solid var(--border);
-  border-radius:  var(--r-sm);
-  background:     var(--box-bg);
-
-  &__label {
-    font-size:      11px;
-    font-weight:    700;
-    letter-spacing: .06em;
-    text-transform: uppercase;
-    color:          var(--input-label);
-  }
-
+  // The things, beside the caption: they wrap rather than scroll, so a narrow window gets two
+  // lines and not a clipped fourth tool.
   &__rows {
-    display:        flex;
-    flex-direction: column;
-    gap:            2px;
-    width:          100%;
+    display:   flex;
+    flex-wrap: wrap;
+    gap:       4px 8px;
+    min-width: 0;
   }
 
   /*
@@ -1001,36 +954,11 @@ export default {
     text-align: center;
   }
 
-  &__name { min-width: 76px; }
-
   &__state {
-    flex:          1;
     overflow:      hidden;
     text-overflow: ellipsis;
     white-space:   nowrap;
     opacity:       .8;
-  }
-
-  // One row across the page: the label, then each tool with its state and its links beside it.
-  // It wraps rather than scrolls, so a narrow window gets two lines and not a clipped fourth tool.
-  &--inline {
-    flex-direction: row;
-    align-items:    center;
-    gap:            20px;
-    padding:        8px 14px;
-
-    .workspace-tools__rows {
-      flex-direction: row;
-      flex-wrap:      wrap;
-      gap:            4px 8px;
-    }
-
-    // The same width as the rail's group labels, so the rows line up down the page.
-    .workspace-tools__label { flex: 0 0 96px; }
-
-    .workspace-tools__name { min-width: 0; }
-
-    .workspace-tools__state { flex: 0 1 auto; }
   }
 }
 
@@ -1058,40 +986,8 @@ export default {
   gap:       8px;
 }
 
-/* The static sites, one bordered row each - the list the share entry opens. Top level, as above. */
-.workspace-tools__sites {
-  list-style:     none;
-  margin:         0;
-  padding:        0;
-  display:        flex;
-  flex-direction: column;
-  gap:            12px;
-}
-
-.workspace-tools__site {
-  display:        flex;
-  flex-direction: column;
-  gap:            10px;
-  padding:        12px 14px;
-  border:         1px solid var(--border);
-  border-radius:  var(--r-sm);
-  background:     var(--box-bg);
-}
-
-.workspace-tools__site-head {
-  display:     flex;
-  align-items: center;
-  gap:         8px;
-  font-size:   14px;
-}
-
-.workspace-tools__site-name {
-  font-weight: 600;
-  color:       var(--body-text);
-}
-
+/* A static site's state, at the end of its title row. Top level, as above. */
 .workspace-tools__site-state {
-  margin-left:   auto;
   padding:       1px 8px;
   border-radius: 10px;
   font-size:     11px;

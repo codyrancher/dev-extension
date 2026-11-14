@@ -10,6 +10,7 @@
 import { Banner } from '@components/Banner';
 import AsyncButton from '@shell/components/AsyncButton';
 import Facts from './ui/Facts.vue';
+import Section from '../design/Section.vue';
 import {
   previewState, removePreview, shareWorkspace, previewBase, retargetPreview, rebuildPreview, pickShareHost, LOCAL_HOST
 } from '../previews';
@@ -29,7 +30,9 @@ const KINDS = [
 export default {
   name: 'WorkspaceShare',
 
-  components: { Banner, AsyncButton, Facts },
+  components: {
+    Banner, AsyncButton, Facts, Section
+  },
 
   props: {
     workspace: { type: Object, required: true },
@@ -417,20 +420,20 @@ export default {
     />
 
     <div class="workspace-share__grid">
-      <section
+      <Section
         v-for="k in KINDS"
         :key="k.kind"
-        class="workspace-share__card"
+        boxed
+        :title="k.title"
         :data-testid="`share-${ k.kind }`"
       >
-        <header class="workspace-share__head">
-          <h3>{{ k.title }}</h3>
+        <template #actions>
           <span
             v-if="stateOf(k.kind) && stateOf(k.kind).exists"
             class="workspace-share__state"
             :class="`workspace-share__state--${ tone(stateOf(k.kind).state) }`"
           >{{ stateOf(k.kind).state }}</span>
-        </header>
+        </template>
 
         <Facts class="workspace-share__facts">
           <dt>Branch</dt>
@@ -650,7 +653,7 @@ export default {
             @click="(done) => deploy(k.kind, done)"
           />
         </div>
-      </section>
+      </Section>
     </div>
   </div>
 </template>
@@ -658,20 +661,16 @@ export default {
 <style lang="scss" scoped>
 .workspace-share__build {
   font-size: 12px;
-  margin:    0 0 var(--dev-space-2);
 
   &--failed { color: var(--status-error); }
   &--ok { color: var(--status-done); }
 }
 
-// Through the card, to outrank the list's own margin and columns.
-.workspace-share__card > .workspace-share__facts { margin: var(--dev-space-3) 0; }
-
 .workspace-share__log {
   max-height: 160px;
   overflow:   auto;
   font-size:  11px;
-  margin:     0 0 var(--dev-space-2);
+  margin:     0;
   padding:    var(--dev-space-2);
   background: var(--body-bg);
   border:     1px solid var(--border);
@@ -687,22 +686,6 @@ export default {
       grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
       gap:                   var(--dev-space-5);
       align-items:           start;
-    }
-
-    &__card {
-      border:        1px solid var(--border);
-      border-radius: var(--r-sm);
-      padding:       var(--dev-space-4);
-    }
-
-    &__head {
-      display:         flex;
-      align-items:     center;
-      justify-content: space-between;
-      gap:             var(--dev-space-3);
-      margin-bottom:   var(--dev-space-3);
-
-      h3 { margin: 0; }
     }
 
     &__state {
@@ -787,6 +770,7 @@ export default {
     &__select { max-width: 100%; }
   }
 
-  .workspace-share__card > .workspace-share__facts { grid-template-columns: 1fr; gap: var(--dev-space-1); }
+  // Under the page's root, to outrank the list's own columns.
+  .workspace-share .workspace-share__facts { grid-template-columns: 1fr; gap: var(--dev-space-1); }
 }
 </style>

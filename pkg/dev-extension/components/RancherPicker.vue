@@ -9,6 +9,8 @@
 // A DevModal at its `auto` size: as tall as the list of Ranchers, and the whole screen on a phone.
 import { RcButton } from '@components/RcButton';
 import DevModal from './DevModal.vue';
+import Card from '../design/Card.vue';
+import Stack from '../design/Stack.vue';
 import {
   listRanchers, registerRancherPicker, RANCHER_STEPS
 } from '../ranchers';
@@ -16,7 +18,9 @@ import {
 export default {
   name: 'RancherPicker',
 
-  components: { DevModal, RcButton },
+  components: {
+    DevModal, RcButton, Card, Stack
+  },
 
   data() {
     return {
@@ -123,40 +127,37 @@ export default {
       class="rancher-picker__loading"
     >Loading Ranchers…</div>
 
-    <ul class="rancher-picker__list">
-      <li
+    <Stack gap="3">
+      <Card
         v-for="row in rows"
         :key="row.value + row.name"
+        as="button"
+        type="button"
+        row
+        interactive
+        tone="raised"
+        :selected="row.ready && row.value === selected"
+        :disabled="!row.ready"
+        @click="choose(row)"
       >
-        <button
-          type="button"
-          class="rancher-picker__row"
-          :class="{
-            'rancher-picker__row--on':       row.ready && row.value === selected,
-            'rancher-picker__row--disabled': !row.ready,
-          }"
-          :disabled="!row.ready"
-          @click="choose(row)"
-        >
-          <span class="rancher-picker__radio">
-            <i
-              v-if="row.ready && row.value === selected"
-              class="icon icon-checkmark"
-            />
+        <span class="rancher-picker__radio">
+          <i
+            v-if="row.ready && row.value === selected"
+            class="icon icon-checkmark"
+          />
+        </span>
+        <span class="rancher-picker__body">
+          <span class="rancher-picker__name">
+            {{ row.name }}
+            <span
+              v-if="row.kind === 'host'"
+              class="rancher-picker__tag"
+            >this Rancher</span>
           </span>
-          <span class="rancher-picker__body">
-            <span class="rancher-picker__name">
-              {{ row.name }}
-              <span
-                v-if="row.kind === 'host'"
-                class="rancher-picker__tag"
-              >this Rancher</span>
-            </span>
-            <span class="rancher-picker__where">{{ row.ready ? row.host : row.detail }}</span>
-          </span>
-        </button>
-      </li>
-    </ul>
+          <span class="rancher-picker__where">{{ row.ready ? row.host : row.detail }}</span>
+        </span>
+      </Card>
+    </Stack>
 
     <template #footer>
       <RcButton
@@ -184,42 +185,7 @@ export default {
     font-style: italic;
   }
 
-  &__list {
-    display:        flex;
-    flex-direction: column;
-    gap:            8px;
-    margin:         0;
-    padding:        0;
-    list-style:     none;
-  }
-
-  &__row {
-    display:       flex;
-    align-items:   center;
-    gap:           10px;
-    width:         100%;
-    padding:       10px 12px;
-    border:        1px solid var(--border);
-    border-radius: var(--r-sm);
-    background:    var(--box-bg);
-    color:         var(--body-text);
-    font:          inherit;
-    text-align:    left;
-    cursor:        pointer;
-
-    &:hover:not(&--disabled) { border-color: var(--link); }
-
-    &--on {
-      border-color: var(--primary);
-      background:   var(--accent-btn);
-    }
-
-    &--disabled {
-      opacity: .55;
-      cursor:  default;
-    }
-  }
-
+  // An option card each (design/Card): the mark, then the Rancher's name and where it is.
   &__radio {
     display:         inline-flex;
     align-items:     center;
@@ -229,11 +195,9 @@ export default {
     flex:            0 0 18px;
     border:          1px solid var(--border);
     border-radius:   50%;
-    color:           var(--primary);
+    color:           var(--dev-accent);
     font-size:       11px;
   }
-
-  &__row--on &__radio { border-color: var(--primary); }
 
   &__body {
     display:        flex;

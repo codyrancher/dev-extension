@@ -11,6 +11,7 @@
 import { Banner } from '@components/Banner';
 import { RcButton } from '@components/RcButton';
 import Facts from '../ui/Facts.vue';
+import Section from '../../design/Section.vue';
 import { watch } from '../../events';
 import {
   EVENTS_PATH, pollNow, setMutes, near, stamp
@@ -27,7 +28,9 @@ const SET_WORDS = [
 export default {
   name: 'SourcesTab',
 
-  components: { Banner, RcButton, Facts },
+  components: {
+    Banner, RcButton, Facts, Section
+  },
 
   data() {
     return {
@@ -153,22 +156,24 @@ export default {
       @close="error = ''"
     />
 
-    <section
-      class="source"
+    <Section
+      boxed
       :class="{ 'source--bad': github.ok === false }"
       data-testid="source-github"
     >
-      <header class="source__head">
-        <span class="source__dot" />
-        <h3>GitHub</h3>
+      <template #title>
+        <span class="source__dot" />GitHub
+      </template>
+      <template #badges>
         <span
           v-if="github.login"
           class="source__who"
         >@{{ github.login }}</span>
+      </template>
+      <template #actions>
         <RcButton
           variant="tertiary"
           size="small"
-          class="source__action"
           :left-icon="reading ? 'spinner' : 'refresh'"
           :disabled="reading"
           data-testid="automation-poll"
@@ -176,7 +181,7 @@ export default {
         >
           {{ reading ? 'Reading' : 'Read now' }}
         </RcButton>
-      </header>
+      </template>
       <p class="source__what">
         The open issues and pull requests you are part of, read every three minutes: GitHub has no push channel for them short of a webhook on every repository. A cheap search says what moved, and only that is read in full - which is also what tells the workspaces their pull request moved.
       </p>
@@ -214,18 +219,19 @@ export default {
           <dd>{{ github.rate.remaining }} left, resets {{ near(github.rate.resetAt, now) }}</dd>
         </div>
       </Facts>
-    </section>
+    </Section>
 
-    <section
-      class="source"
+    <Section
+      boxed
       :class="{ 'source--live': stages.live, 'source--bad': !stages.live && stages.error }"
       data-testid="source-stages"
     >
-      <header class="source__head">
-        <span class="source__dot" />
-        <h3>Workspace stages</h3>
+      <template #title>
+        <span class="source__dot" />Workspace stages
+      </template>
+      <template #badges>
         <span class="source__who">{{ stages.live ? 'live' : 'read every minute' }}</span>
-      </header>
+      </template>
       <p class="source__what">
         The in-cluster API works out every workspace's stage itself - from the pull request, which it reads again when GitHub says it moved, and the agent's state - and stores it. The store is watched, so a stage moving is an event the moment it is stored, whether or not a dashboard is open.
       </p>
@@ -243,18 +249,19 @@ export default {
           <dd>{{ stages.error }}</dd>
         </div>
       </Facts>
-    </section>
+    </Section>
 
-    <section
-      class="source"
+    <Section
+      boxed
       :class="{ 'source--live': kubernetes.watches.length && kubernetes.watches.every((w) => w.live), 'source--bad': (kubernetes.unresolved || []).length }"
       data-testid="source-kubernetes"
     >
-      <header class="source__head">
-        <span class="source__dot" />
-        <h3>Kubernetes</h3>
+      <template #title>
+        <span class="source__dot" />Kubernetes
+      </template>
+      <template #badges>
         <span class="source__who">{{ kubernetes.watches.length ? `${ kubernetes.watches.length } watched` : 'nothing watched' }}</span>
-      </header>
+      </template>
       <p class="source__what">
         The resources an automation's "When a resource changes" trigger names, listed and then watched live by the in-cluster API. A change that fires an automation is an event in the log.
       </p>
@@ -279,15 +286,13 @@ export default {
           <span class="text-muted">for {{ u.automation }}</span>
         </li>
       </ul>
-    </section>
+    </Section>
 
-    <section
-      class="source source--plain"
+    <Section
+      boxed
+      title="Muted workspaces"
       data-testid="source-mutes"
     >
-      <header class="source__head">
-        <h3>Muted workspaces</h3>
-      </header>
       <p class="source__what">
         A muted workspace's events are still recorded, but they are hidden on the Events tab unless you ask for them, and they start no automation.
       </p>
@@ -330,7 +335,7 @@ export default {
           </option>
         </select>
       </div>
-    </section>
+    </Section>
   </div>
 </template>
 
@@ -338,40 +343,27 @@ export default {
 .sources {
   display:        flex;
   flex-direction: column;
-  gap:            var(--dev-space-3);
+  gap:            var(--dev-space-4);
 }
 
-/* The Tools page's panel: a bordered block with its name on the first line and its facts below. */
+/* One boxed Section per source: its name, whether it is live, and what it read. */
 .source {
-  display:        flex;
-  flex-direction: column;
-  gap:            var(--dev-space-3);
-  padding:        var(--dev-space-4);
-  border:         1px solid var(--border);
-  border-radius:  var(--r-sm, 4px);
-
-  &__head {
-    display:     flex;
-    align-items: center;
-    gap:         var(--dev-space-2);
-    flex-wrap:   wrap;
-
-    h3 { margin: 0; font-size: 15px; font-weight: 600; }
-  }
-
+  // Inside the title, before the name: green, with a ring while it is watched live, red when
+  // the last read failed.
   &__dot {
-    flex:          0 0 auto;
-    width:         8px;
-    height:        8px;
-    border-radius: 50%;
-    background:    var(--success);
+    display:        inline-block;
+    width:          8px;
+    height:         8px;
+    margin-right:   var(--dev-space-3);
+    border-radius:  50%;
+    background:     var(--success);
+    vertical-align: middle;
   }
 
   &--live &__dot { box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 25%, transparent); }
   &--bad &__dot { background: var(--error); }
 
   &__who { color: var(--muted); font-size: 13px; }
-  &__action { margin-left: auto; }
 
   &__what { margin: 0; color: var(--muted); font-size: 13px; max-width: 900px; }
 
