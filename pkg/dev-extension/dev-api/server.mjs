@@ -23,6 +23,7 @@ import { spawn } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { encodeFrame, closeFrame, decodeFrames, joinFrames, handshakeResponse, OP_TEXT, OP_PING, OP_PONG, OP_CLOSE } from './ws-frame.mjs';
 import { newsOf } from './news.mjs';
+import { HUB_LINGER_MS, hubReadIn } from './hub-pace.mjs';
 import {
   itemKey, parseItemKey, itemFileName, newItem, takeDetail, isWanted, pullPaths, checkPaths, PART_FROM, assemblePull, latestRuns, ciFromRest,
   reviewCommentFrom, writeAllowed, writeEffect, withWrites, applyToIssue, opsFor, CONFIRM_MS,
@@ -9616,6 +9617,9 @@ function workspaceMediaPath(ws, rel) {
  * until the page closes, and that is not something to hand out to a path nobody has thought
  * about. The cadence beside each is the one the browser used to use, so nothing gets fresher
  * or staler than it was - the win here is the asking, not the interval.
+ *
+ * A cadence may instead be a function of the path's last answer (hub-pace.mjs): a path its routes
+ * publish is read often only while it is moving by itself, and otherwise on a slow floor.
  */
 const WATCHABLE = [
   // Pushed when the list changes (keepRegistrar); the read is only a floor.
@@ -9714,12 +9718,16 @@ async function pump(watch) {
     return;
   }
   watch.reading = true;
+  watch.stale = false;
+  // This read is the next one: the timer it may have come early for is set again when it is done.
+  clearTimeout(watch.timer);
   outboundCalls.count(`hub:read ${ shapeOf(watch.path) }`);
   try {
     const value = await runGet(watch.path, watch.req);
     const text = JSON.stringify(value ?? null);
     const news = newsOf(value);
 
+    watch.value = value;
     if (news !== watch.news) {
       watch.news = news;
       watch.text = text;
@@ -9743,13 +9751,38 @@ async function pump(watch) {
     }
   } finally {
     watch.reading = false;
+    watch.readAt = Date.now();
     // Told to read again while it was reading: what it just sent may predate the change.
     if (watch.again) {
       watch.again = false;
-      if (watches.get(watch.key) === watch) {
+      if (watches.get(watch.key) === watch && watch.subs.size) {
         setImmediate(() => pump(watch));
+      } else {
+        watch.stale = true;
       }
+    } else {
+      scheduleWatch(watch);
     }
+  }
+}
+
+/** How long a loop waits before its next read: its cadence, or what that makes of its last answer. */
+function watchDelay(watch) {
+  const every = typeof watch.every === 'function' ? watch.every(watch.value) : watch.every;
+
+  return Math.max(Number(every) || 0, WATCH_FLOOR_MS);
+}
+
+/**
+ * Set a loop's next read, `delay` from now. A timeout rather than an interval, because the delay
+ * can change with every answer and every read (a publish too) starts the floor again. One timer per
+ * loop, and none while no page is watching.
+ */
+function scheduleWatch(watch, delay = watchDelay(watch)) {
+  clearTimeout(watch.timer);
+  watch.timer = null;
+  if (watches.get(watch.key) === watch && watch.subs.size) {
+    watch.timer = setTimeout(() => pump(watch), delay);
   }
 }
 
@@ -9764,7 +9797,10 @@ function hubPublish(test) {
       continue;
     }
     outboundCalls.count(`hub:publish ${ shapeOf(watch.path) }`);
-    if (watch.reading) {
+    if (!watch.subs.size) {
+      // Lingering, with nobody to tell: the read waits for a page to come back (join).
+      watch.stale = true;
+    } else if (watch.reading) {
       watch.again = true;
     } else {
       pump(watch);
@@ -9787,22 +9823,44 @@ function join(client, path) {
 
   if (!watch) {
     watch = {
-      path, key, every: Math.max(every, WATCH_FLOOR_MS), subs: new Set(), rev: 0, text: '', news: '', error: '', reading: false, req: client.req,
+      path, key, every, subs: new Set(), rev: 0, text: '', news: '', error: '', reading: false, req: client.req, value: undefined, readAt: 0, stale: false, timer: null, linger: null,
     };
     watches.set(key, watch);
-    watch.timer = setInterval(() => pump(watch), watch.every);
+    watch.subs.add(client);
+    client.topics.add(key);
     pump(watch);
-  } else if (watch.text) {
+
+    return;
+  }
+
+  const returning = !watch.subs.size;
+
+  if (watch.text) {
     // Whatever the loop last read, now, so a page that has just subscribed is not blank until
     // the next tick. It is the same frame the loop would have sent.
     client.send(`{"t":${ JSON.stringify(watch.path) },"r":${ watch.rev },"d":${ watch.text }}`);
   }
-
   watch.subs.add(client);
   client.topics.add(key);
+
+  if (returning) {
+    // Back to a lingering loop: it reads when its floor falls due, or at once if a change was
+    // published while nobody was watching. A read still on its way schedules itself.
+    clearTimeout(watch.linger);
+    watch.linger = null;
+    watch.req = client.req;
+    if (watch.reading) {
+      watch.again = watch.again || watch.stale;
+    } else {
+      scheduleWatch(watch, hubReadIn({ readAt: watch.readAt, every: watchDelay(watch), stale: watch.stale }, Date.now()));
+    }
+  }
 }
 
-/** Stop watching, and stop the loop entirely once the last page watching it has gone. */
+/**
+ * Stop watching. A loop whose last page has gone stops reading but is kept for HUB_LINGER_MS, so
+ * the page that comes straight back after a navigation finds its answer still there; then it goes.
+ */
 function leave(client, key) {
   const watch = watches.get(key);
 
@@ -9813,8 +9871,15 @@ function leave(client, key) {
   client.topics.delete(key);
 
   if (!watch.subs.size) {
-    clearInterval(watch.timer);
-    watches.delete(key);
+    clearTimeout(watch.timer);
+    watch.timer = null;
+    clearTimeout(watch.linger);
+    watch.linger = setTimeout(() => {
+      if (!watch.subs.size && watches.get(key) === watch) {
+        clearTimeout(watch.timer);
+        watches.delete(key);
+      }
+    }, HUB_LINGER_MS);
   }
 }
 
