@@ -185,8 +185,11 @@ agents-api is started and supervised by dev-api (the lease holder) instead of by
 - **A tab's list lagged one write behind (fixed in 0.3.769-0.3.770).** The page re-reads its workspace's
   conversations the moment a write answers, and agents-api served that list from a cache up to 2.5 s old,
   and the rail re-lists only when a conversation appears or goes. dev-api's create, rename, end and fork
-  now read `/project-sessions/now` (which refreshes that cache) before they answer, and a renamed tab
-  takes its label from the rename that answered.
+  now read `/project-sessions/now` (which refreshes that cache) before they answer, a renamed tab
+  takes its label from the rename that answered, and (0.3.772) a write that answered drops the
+  stream's held lists, since a re-list landing just after the write was served the pushed copy from
+  before it and put the old title back for ten seconds. Two runs on 0.3.772: label 251 and 252 ms after
+  Enter.
 - **The A4a exec fallback is removed (0.3.771).** It covered the window between a new dev-api and
   agents-api serving the new routes; the window closed on this cluster with one supervised restart. A
   route agents-api does not serve is now the 503 that says so, after one restart, and nothing is exec'd.
