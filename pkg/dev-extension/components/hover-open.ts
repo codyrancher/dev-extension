@@ -8,8 +8,8 @@
  * One pair for every hover card. The rows' cards waited 350ms and 250ms and the Focus view's
  * corner card 280ms and 240ms, from two copies of the same two timers that had drifted.
  */
-export const SHOW_MS = 300;
-export const HIDE_MS = 250;
+const SHOW_MS = 300;
+const HIDE_MS = 250;
 
 export interface HoverOpen {
   /** The pointer arrived: show after the delay, unless it leaves first. */

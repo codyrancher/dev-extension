@@ -1,0 +1,195 @@
+/**
+ * One way of being open over the page.
+ *
+ * Dialogs are DevModal, everything that floats beside a control is DevPopover, both are on the one
+ * pile in components/layers.ts, and a picture zooms in ZoomStage. These tests hold that line: the
+ * pile's own behaviour, and the source of the components that used to do each of these by hand.
+ *
+ * `node --test pkg/dev-extension/tests/*.test.mjs`.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.join(here, '..');
+const source = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+
+/** Every .vue file in the package, relative to it. */
+function vueFiles(dir = root, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (['node_modules', 'dist', 'dist-pkg', 'tests'].includes(entry.name)) {
+      continue;
+    }
+    const full = path.join(dir, entry.name);
+
+    if (entry.isDirectory()) {
+      vueFiles(full, out);
+    } else if (entry.name.endsWith('.vue')) {
+      out.push(path.relative(root, full));
+    }
+  }
+
+  return out;
+}
+
+/* ── The pile ──────────────────────────────────────────────────────────────────────────────── */
+
+// The pile listens on the window; a bare EventTarget is enough of one for it.
+globalThis.window = globalThis.window || new EventTarget();
+
+const { openLayer, depthOf, pressBegan, overlayOpen } = await import('../components/layers.ts');
+
+const key = (name) => Object.assign(new Event('keydown', { cancelable: true }), { key: name });
+const press = (target) => {
+  const event = new Event('pointerdown');
+
+  Object.defineProperty(event, 'target', { value: target });
+
+  return event;
+};
+/** A stand-in for a DOM node: only what the pile asks of one. */
+const node = (name) => ({ name, closest: () => null });
+
+test('Escape goes to the layer on top, and only to it: a menu over a dialog closes alone', () => {
+  const closed = [];
+  const dialog = { onKey: (e) => (e.key === 'Escape' ? (closed.push('dialog'), true) : false) };
+  const menu = { onKey: (e) => (e.key === 'Escape' ? (closed.push('menu'), true) : false) };
+  const shutDialog = openLayer(dialog);
+  const shutMenu = openLayer(menu);
+
+  assert.equal(depthOf(dialog), 0);
+  assert.equal(depthOf(menu), 1);
+
+  window.dispatchEvent(key('Escape'));
+  assert.deepEqual(closed, ['menu'], 'the reviewer picker in the pull request dialog: only the picker');
+
+  shutMenu();
+  window.dispatchEvent(key('Escape'));
+  assert.deepEqual(closed, ['menu', 'dialog']);
+  shutDialog();
+});
+
+test('a key the top layer does not claim falls to the one under it', () => {
+  const heard = [];
+  const dialog = { onKey: (e) => (e.key === 'Tab' ? (heard.push('dialog'), true) : false) };
+  const menu = { onKey: (e) => (e.key === 'Escape' ? (heard.push('menu'), true) : false) };
+  const shut = [openLayer(dialog), openLayer(menu)];
+
+  window.dispatchEvent(key('Tab'));
+  assert.deepEqual(heard, ['dialog'], 'the dialog under an open menu still keeps Tab inside itself');
+  shut.forEach((close) => close());
+});
+
+test('a press outside goes to the top layer alone, and the dialog under it knows it was not its press', () => {
+  const outside = [];
+  const panel = node('panel');
+  const veil = node('veil');
+  const dialog = {};
+  const menu = { contains: (n) => n === panel, onOutside: () => outside.push('menu') };
+  const shutDialog = openLayer(dialog);
+  const shutMenu = openLayer(menu);
+
+  window.dispatchEvent(press(panel));
+  assert.deepEqual(outside, [], 'a press in the menu is the menu\'s');
+
+  window.dispatchEvent(press(veil));
+  assert.deepEqual(outside, ['menu']);
+  assert.equal(pressBegan(dialog), false, 'so the veil under the menu does not close the dialog too');
+
+  shutMenu();
+  window.dispatchEvent(press(veil));
+  assert.equal(pressBegan(dialog), true);
+  shutDialog();
+});
+
+test('the deck is held while a dialog or a menu is open, and not by a hover card', () => {
+  assert.equal(overlayOpen.value, false);
+  const shutCard = openLayer({ holds: false });
+
+  assert.equal(overlayOpen.value, false);
+  const shutMenu = openLayer({});
+
+  assert.equal(overlayOpen.value, true);
+  shutMenu();
+  shutCard();
+  assert.equal(overlayOpen.value, false);
+});
+
+/* ── The components ────────────────────────────────────────────────────────────────────────── */
+
+test('only DevModal and DevPopover teleport, place and listen for outside presses', () => {
+  // A toast is not anchored to anything and closes itself; a card in flight is an animation.
+  const allowed = new Set([
+    'components/DevModal.vue', 'components/DevPopover.vue', 'components/strata/UndoToast.vue', 'components/focus/CardFlight.vue',
+  ]);
+  const teleporting = vueFiles().filter((file) => /<Teleport\b/.test(source(file)));
+
+  assert.deepEqual(teleporting.filter((file) => !allowed.has(file)), []);
+
+  for (const file of vueFiles()) {
+    const text = source(file);
+
+    if (file !== 'components/DevPopover.vue') {
+      assert.doesNotMatch(text, /menu-place\.mjs|placeMenu\(/, `${ file } places a popover of its own`);
+    }
+    assert.doesNotMatch(text, /addEventListener\('(mousedown|pointerdown|click)',[^)]*true\)/, `${ file } listens for presses outside itself`);
+  }
+});
+
+test('DevModal stands aside for nothing by name: the pile decides who has Escape', () => {
+  const modal = source('components/DevModal.vue');
+
+  assert.doesNotMatch(modal, /document\.querySelector\(/);
+  assert.doesNotMatch(modal, /split-btn__menu|tab-menu__list|s-menu__panel/);
+  assert.match(modal, /openLayer\(/);
+});
+
+test('the menus are SMenu on DevPopover; the pop-out is a DevModal', () => {
+  assert.match(source('components/ui/SMenu.vue'), /<DevPopover\b/);
+  assert.match(source('components/SplitButton.vue'), /<SMenu\b/);
+  assert.match(source('components/tabbed/ConversationTab.vue'), /<SMenu\b/);
+  for (const file of ['components/pr/Reviewers.vue', 'components/focus/CardChecks.vue', 'components/focus/CardEvidence.vue',
+    'components/focus/FocusCard.vue', 'components/focus/FocusDock.vue', 'components/HoverCard.vue',
+    'components/strata/LineLabelPopover.vue', 'pages/DevShell.vue']) {
+    assert.match(source(file), /<DevPopover\b/, file);
+  }
+
+  const popout = source('md-popout.mjs');
+
+  assert.match(popout, /import DevModal from/);
+  assert.doesNotMatch(popout, /addEventListener\('keydown'/);
+});
+
+test('one zoom: the viewers use ZoomStage and none zooms on its own', () => {
+  for (const file of ['components/focus/MediaViewer.vue', 'components/pr/ArtifactViewer.vue', 'components/PodFileViewer.vue']) {
+    const text = source(file);
+
+    assert.match(text, /<ZoomStage\b/, file);
+    assert.doesNotMatch(text, /@wheel=|onWheel/, file);
+  }
+  // Strata's image and a chat's picture open in the one viewer, keeping Strata's test id.
+  assert.match(source('components/strata/NoteEditor.vue'), /<MediaViewer[\s\S]{0,80}testid="strata-image-viewer"/);
+  assert.match(source('components/ChatPane.vue'), /<MediaViewer\b/);
+});
+
+test('what this replaced is gone', () => {
+  for (const gone of ['components/strata/ImageViewer.vue', 'components/tabbed/TabMenu.vue', 'components/focus/popover.ts',
+    'components/focus/overlay.ts', 'components/ConfirmDeleteWorkspace.vue']) {
+    assert.equal(fs.existsSync(path.join(root, gone)), false, gone);
+  }
+  for (const file of vueFiles()) {
+    assert.doesNotMatch(source(file), /ImageViewer|TabMenu|ConfirmDeleteWorkspace/, file);
+  }
+});
+
+test('no z-index of four digits outside the token scale', () => {
+  for (const file of [...vueFiles(), 'design/focus.css', 'design/mobile.css', 'md-popout.mjs']) {
+    const text = source(file).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+
+    assert.doesNotMatch(text, /z-index:\s*\d{4}/, file);
+  }
+  assert.match(source('design/tokens.css'), /--dev-z-modal:\s+1200;[\s\S]*--dev-z-popover:\s+1400;[\s\S]*--dev-z-toast:\s+2500;/);
+});

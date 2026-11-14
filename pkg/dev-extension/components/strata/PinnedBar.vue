@@ -307,7 +307,7 @@ function isGhost(item: PinnedItem): boolean {
 
   :deep(.strata-pinned--floating) {
     position:       fixed;
-    z-index:        1000;
+    z-index:        var(--dev-z-popover);
     transform:      translate(-50%, -50%) rotate(4deg) scale(1.05);
     pointer-events: none;
     box-shadow:     0 6px 20px rgba(0, 0, 0, 0.35);

@@ -106,11 +106,6 @@ export function openLayer(layer: Layer): () => void {
   };
 }
 
-/** Whether this is the one on top. */
-export function isTop(layer: Layer): boolean {
-  return stack[stack.length - 1] === layer;
-}
-
 /** How many layers are under this one: what a dialog adds to its z-index. */
 export function depthOf(layer: Layer): number {
   return Math.max(0, stack.indexOf(layer));
