@@ -1196,3 +1196,12 @@ test('a create, rename, end or fork freshens its workspace list before it answer
     assert.ok(fresh < route.lastIndexOf('return '), `${ name } freshens it before it answers`);
   }
 });
+
+test('a renamed tab takes its new label from the rename that answered, not from a re-read', () => {
+  const rail = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'components', 'WorkspaceRail.vue'), 'utf8');
+  const at = rail.indexOf('async renameLive(conversation, title) {');
+  const body = rail.slice(at, rail.indexOf('\n    },', at));
+
+  assert.match(body, /const renamed = await renameConversation\([^)]*\)\.then\(\(\) => true\)\.catch\(\(\) => false\);/);
+  assert.match(body, /if \(renamed\) \{\s+this\.conversations = this\.conversations\.map\(\(c\) => \(c\.id === conversation\.id \? \{ \.\.\.c, title \} : c\)\);/);
+});

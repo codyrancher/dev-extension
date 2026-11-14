@@ -3096,9 +3096,19 @@ export default {
       }
     },
 
-    /** Rename a live conversation from its tab header, then re-read so the tab's label follows. */
+    /**
+     * Rename a live conversation from its tab header; the tab's label follows the rename that
+     * answered rather than waiting for a re-read. `refreshLive` re-reads the list the labels come
+     * from only when a conversation appears or goes, and a read of it can be served from the pod's
+     * feed as it was before the rename: measured on 0.3.769, a renamed tab kept its old label until
+     * something else re-listed the workspace.
+     */
     async renameLive(conversation, title) {
-      await renameConversation(conversation.workspace || this.workspace.name, conversation.id, title).catch(() => {});
+      const renamed = await renameConversation(conversation.workspace || this.workspace.name, conversation.id, title).then(() => true).catch(() => false);
+
+      if (renamed) {
+        this.conversations = this.conversations.map((c) => (c.id === conversation.id ? { ...c, title } : c));
+      }
       await this.refreshLive();
     },
 
