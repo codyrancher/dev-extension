@@ -8,6 +8,7 @@ import {
 import { undeclaredWarnings } from '../render';
 import DevTable from '../components/ui/DevTable.vue';
 import ValuesTable from '../components/ValuesTable.vue';
+import Section from '../design/Section.vue';
 
 /**
  * What one instance actually deployed, and what Fleet says about it.
@@ -20,7 +21,7 @@ export default {
   name: 'DetailAppInstance',
 
   components: {
-    ResourceTabs, Tab, Banner, DevTable, ValuesTable
+    ResourceTabs, Tab, Banner, DevTable, ValuesTable, Section
   },
 
   props: {
@@ -193,12 +194,13 @@ export default {
       :label="value.stateDescription"
     />
 
-    <div
+    <Section
       v-if="value.provisionsCluster"
-      class="cluster-panel mb-20"
+      boxed
+      :title="t('appsPlus.instance.ownedCluster')"
+      class="mb-20"
     >
-      <div class="cluster-panel__head">
-        <h3>{{ t('appsPlus.instance.ownedCluster') }}</h3>
+      <template #badges>
         <router-link
           v-if="cluster?.detailLocation"
           :to="cluster.detailLocation"
@@ -209,7 +211,7 @@ export default {
           v-else
           class="text-muted"
         >{{ value.clusterName }}</span>
-      </div>
+      </template>
 
       <Banner
         v-if="!value.clusterReady"
@@ -223,7 +225,7 @@ export default {
         </p>
         <pre class="rendered__body">{{ nodeCommand }}</pre>
       </template>
-    </div>
+    </Section>
 
     <ResourceTabs
       :value="value"
@@ -373,26 +375,6 @@ export default {
 
 .deployed__state--not {
   color: var(--warning);
-}
-
-.cluster-panel {
-  border: 1px solid var(--border);
-  border-radius: var(--border-radius);
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-
-  &__head {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-
-    h3 {
-      margin: 0;
-      font-size: 14px;
-    }
-  }
 }
 
 .rendered {

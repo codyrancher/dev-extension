@@ -184,6 +184,13 @@ export default {
       }
     },
 
+    // A press in the actions is that control's, not the head's.
+    onClick(event) {
+      if (this.pressable && !this.$refs.actions?.contains(event.target)) {
+        this.press();
+      }
+    },
+
     // Only a key on the head itself: Enter on a button in the actions is that button's.
     onKey(event) {
       if (this.pressable && event.target === event.currentTarget) {
@@ -215,7 +222,7 @@ export default {
       :tabindex="pressable ? 0 : undefined"
       :aria-expanded="collapsible ? String(shown) : undefined"
       :data-testid="headTestid || undefined"
-      @click="pressable && press()"
+      @click="onClick"
       @keydown.enter="onKey"
       @keydown.space="onKey"
     >
@@ -252,8 +259,8 @@ export default {
       <!-- Its own controls, which are not the head's press. -->
       <div
         v-if="$slots.actions"
+        ref="actions"
         class="dev-section__actions"
-        @click.stop
       >
         <slot name="actions" />
       </div>

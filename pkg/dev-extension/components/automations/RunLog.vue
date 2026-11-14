@@ -13,6 +13,7 @@ import { runPath, stopRun, duration, stamp } from '../../automations';
 import type { RunAnswer } from '../../automations';
 import InlineChat from '../focus/InlineChat.vue';
 import Facts from '../ui/Facts.vue';
+import Section from '../../design/Section.vue';
 import { exitNote } from '../../dev-api/automation-rules.mjs';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE
@@ -179,18 +180,28 @@ async function stopIt() {
         </div>
       </Facts>
 
-      <div
+      <Section
         v-if="run.result"
+        variant="label"
+        level="4"
+        title="Result"
+        gap="1"
         class="run-log__result"
       >
-        <span class="run-log__label">Result</span>
         <p>{{ run.result }}</p>
-      </div>
+      </Section>
 
-      <template v-if="run.kind === 'script'">
-        <div class="run-log__bar">
-          <span class="run-log__label">Output</span>
-          <span class="text-muted">{{ answer.size ? `${ Math.round(answer.size / 1024 * 10) / 10 } KB` : 'nothing yet' }}{{ answer.truncated ? ' · the last 256 KB' : '' }}</span>
+      <Section
+        v-if="run.kind === 'script'"
+        variant="label"
+        level="4"
+        title="Output"
+        gap="3"
+      >
+        <template #badges>
+          <span class="text-muted run-log__size">{{ answer.size ? `${ Math.round(answer.size / 1024 * 10) / 10 } KB` : 'nothing yet' }}{{ answer.truncated ? ' · the last 256 KB' : '' }}</span>
+        </template>
+        <template #actions>
           <button
             v-if="live"
             type="button"
@@ -201,7 +212,7 @@ async function stopIt() {
           >
             {{ stopping ? 'Stopping' : 'Stop' }}
           </button>
-        </div>
+        </template>
         <pre
           ref="pre"
           class="run-log__output"
@@ -218,7 +229,7 @@ async function stopIt() {
           v-if="show.script"
           class="run-log__code"
         >{{ answer.script }}</pre>
-      </template>
+      </Section>
 
       <p
         v-else-if="run.kind === 'review'"
@@ -324,13 +335,11 @@ async function stopIt() {
     background:    color-mix(in srgb, var(--dev-accent) 6%, transparent);
     border-radius: var(--r-sm);
 
-    p { margin: 4px 0 0; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    p { margin: 0; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
   }
 
-  &__label { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
-
-  &__bar { display: flex; align-items: center; gap: var(--dev-space-3); font-size: 12px; }
-  &__stop { margin-left: auto; line-height: 1.4; }
+  &__size { font-size: 12px; }
+  &__stop { line-height: 1.4; }
 
   &__output {
     flex:          0 0 auto;

@@ -8,6 +8,7 @@ import Tabbed from '@shell/components/Tabbed';
 import Tab from '@shell/components/Tabbed/Tab';
 import { Banner } from '@components/Banner';
 import { Checkbox } from '@components/Form/Checkbox';
+import Section from '../design/Section.vue';
 import {
   APP, APP_INSTANCE, FLEET_CLUSTER, APP_QUERY, DEFAULT_TARGET_NAMESPACE
 } from '../config/types';
@@ -40,6 +41,7 @@ export default {
     Tab,
     Banner,
     Checkbox,
+    Section,
   },
 
   mixins: [CreateEditView],
@@ -394,14 +396,13 @@ export default {
       fields under it even are - without something to sit inside, it reads as a stray option
       between unrelated inputs rather than as the switch for the section it governs.
     -->
-    <div class="section">
-      <h3 class="section__title">
-        {{ t('appsPlus.instance.destination') }}
-      </h3>
-
+    <Section
+      :title="t('appsPlus.instance.destination')"
+      gap="5"
+      class="destination"
+    >
       <Checkbox
         v-model:value="provisions"
-        class="mb-20"
         :mode="mode"
         :label="t('appsPlus.instance.provision')"
         :tooltip="t('appsPlus.instance.provisionHint')"
@@ -452,7 +453,7 @@ export default {
           />
         </div>
       </div>
-    </div>
+    </Section>
 
     <Banner
       v-if="missing.length"
@@ -628,15 +629,12 @@ export default {
   margin-top: 20px;
 }
 
-.section {
-  margin-top:     8px;
-  padding-top:    20px;
-  border-top:     1px solid var(--border);
-
-  &__title {
-    margin-bottom: 12px;
-    font-size:     14px;
-  }
+// Ruled off from the name above it, because the checkbox in it changes what the two fields
+// under it even are.
+.destination {
+  margin-top:  8px;
+  padding-top: 20px;
+  border-top:  1px solid var(--border);
 }
 
 .values {

@@ -17,6 +17,7 @@ import AsyncButton from '@shell/components/AsyncButton';
 import Banner from '@components/Banner/Banner.vue';
 import Stack from '../design/Stack.vue';
 import Row from '../design/Row.vue';
+import Section from '../design/Section.vue';
 import Facts from './ui/Facts.vue';
 import {
   jiraOptions, jiraProposal, jiraApply, dismissJiraRecommendation, amendJiraRecommendation, jiraEmbed, JIRA_BASE
@@ -48,7 +49,7 @@ export default {
   name: 'JiraTriage',
 
   components: {
-    RcButton, AsyncButton, Banner, Stack, Row, Facts, CommentDiscussion, PrButton, CommentAttachments, ArtifactThumb,
+    RcButton, AsyncButton, Banner, Stack, Row, Section, Facts, CommentDiscussion, PrButton, CommentAttachments, ArtifactThumb,
   },
 
   props: {
@@ -869,11 +870,13 @@ export default {
         The runbook's moves. Each fills the form in rather than sending anything, so what goes to
         the customer is read before it goes.
       -->
-      <Stack
+      <Section
         v-if="presets.length && !focused"
+        variant="label"
+        level="4"
+        title="What this bug needs"
         gap="3"
       >
-        <span class="jira-triage__head">What this bug needs</span>
         <Row
           gap="3"
           class="jira-triage__presets"
@@ -891,11 +894,15 @@ export default {
           v-if="preset && preset !== 'recommendation'"
           class="jira-triage__about"
         >{{ (presets.find((p) => p.id === preset) || {}).about }}</p>
-      </Stack>
+      </Section>
 
       <!-- And the form itself, which is what any of them is. -->
-      <Stack gap="4">
-        <span class="jira-triage__head">{{ focused ? focused.label : 'The change' }}</span>
+      <Section
+        variant="label"
+        level="4"
+        :title="focused ? focused.label : 'The change'"
+        gap="4"
+      >
         <!--
           Opened on one move, the dialog is about that move: what it does by itself is said here
           rather than left as a row of selects whose answers are already decided, and only the
@@ -1050,21 +1057,20 @@ export default {
           the rest of the workspace's recordings are a press away. Nothing is uploaded until
           Apply: see `stage`, which is also where the ordering is explained.
         -->
-        <Stack
+        <Section
           v-if="workspace && shows('comment')"
+          variant="label"
+          level="4"
+          title="Attach to the ticket"
           gap="3"
           class="jira-triage__attach"
         >
-          <Row
-            gap="3"
-            align="center"
-          >
-            <span class="jira-triage__head">Attach to the ticket</span>
+          <template #badges>
             <span
               v-if="staged.length"
               class="text-muted jira-triage__note"
             >{{ staged.length }} going on with Apply</span>
-          </Row>
+          </template>
 
           <CommentAttachments
             v-if="staged.length"
@@ -1137,8 +1143,8 @@ export default {
               >{{ f.path }}</span>
             </li>
           </ul>
-        </Stack>
-      </Stack>
+        </Section>
+      </Section>
 
       <Banner
         v-if="done"
@@ -1218,8 +1224,6 @@ export default {
     line-height:   1.5;
     resize:        vertical;
   }
-
-  &__head { color: var(--muted); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; }
 
   &__presets { flex-wrap: wrap; }
 

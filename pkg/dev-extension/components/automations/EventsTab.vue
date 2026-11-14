@@ -18,6 +18,7 @@ import { RcButton } from '@components/RcButton';
 import DevModal from '../DevModal.vue';
 import DevTable from '../ui/DevTable.vue';
 import Facts from '../ui/Facts.vue';
+import Section from '../../design/Section.vue';
 import RunLog from './RunLog.vue';
 import { watch } from '../../events';
 import { NarrowMixin } from '../../design/narrow';
@@ -70,7 +71,7 @@ export default {
   name: 'EventsTab',
 
   components: {
-    DevTable, Facts, Banner, Checkbox, RcButton, DevModal, RunLog
+    DevTable, Facts, Banner, Checkbox, RcButton, DevModal, RunLog, Section
   },
 
   mixins: [NarrowMixin],
@@ -417,71 +418,76 @@ export default {
           >Unmute {{ open.summary.workspace }}</a>
         </div>
 
-        <h4>Automations</h4>
-        <p
-          v-if="!open.summary.matches || !open.summary.matches.length"
-          class="text-muted event__none"
+        <Section
+          level="4"
+          title="Automations"
+          gap="3"
         >
-          No automation listens to {{ open.summary.name }}.
-        </p>
-        <ul
-          v-else
-          class="event__evals"
-        >
-          <li
-            v-for="m in open.summary.matches"
-            :key="m.automation"
-            class="event__eval"
+          <p
+            v-if="!open.summary.matches || !open.summary.matches.length"
+            class="text-muted event__none"
           >
-            <span
-              class="events__outcome"
-              :class="`events__outcome--${ m.outcome }`"
-            >{{ OUTCOME_WORDS[m.outcome] || m.outcome }}</span>
-            <strong>{{ m.automation }}</strong>
-            <a
-              v-if="m.runId"
-              href="#"
-              @click.prevent="open = null; runId = m.runId"
-            >See the run</a>
-            <span
-              v-else
-              class="event__why"
+            No automation listens to {{ open.summary.name }}.
+          </p>
+          <ul
+            v-else
+            class="event__evals"
+          >
+            <li
+              v-for="m in open.summary.matches"
+              :key="m.automation"
+              class="event__eval"
             >
-              <code v-if="m.condition">{{ m.condition }}</code>
-              {{ whyText(m) }}
-            </span>
-          </li>
-        </ul>
+              <span
+                class="events__outcome"
+                :class="`events__outcome--${ m.outcome }`"
+              >{{ OUTCOME_WORDS[m.outcome] || m.outcome }}</span>
+              <strong>{{ m.automation }}</strong>
+              <a
+                v-if="m.runId"
+                href="#"
+                @click.prevent="open = null; runId = m.runId"
+              >See the run</a>
+              <span
+                v-else
+                class="event__why"
+              >
+                <code v-if="m.condition">{{ m.condition }}</code>
+                {{ whyText(m) }}
+              </span>
+            </li>
+          </ul>
 
-        <div
-          v-if="runnable.length"
-          class="event__try"
-        >
-          <select
-            v-model="runOn"
-            class="events__select"
-            aria-label="Automation to run on this event"
+          <div
+            v-if="runnable.length"
+            class="event__try"
           >
-            <option value="">
-              Run an automation on this&hellip;
-            </option>
-            <option
-              v-for="d in runnable"
-              :key="d.name"
-              :value="d.name"
+            <select
+              v-model="runOn"
+              class="events__select"
+              aria-label="Automation to run on this event"
             >
-              {{ d.name }}
-            </option>
-          </select>
-          <RcButton
-            variant="secondary"
-            size="small"
-            :disabled="!runOn || starting"
-            @click="runOnOpen"
-          >
-            {{ starting ? 'Starting' : 'Run it' }}
-          </RcButton>
-        </div>
+              <option value="">
+                Run an automation on this&hellip;
+              </option>
+              <option
+                v-for="d in runnable"
+                :key="d.name"
+                :value="d.name"
+              >
+                {{ d.name }}
+              </option>
+            </select>
+            <RcButton
+              variant="secondary"
+              size="small"
+              :disabled="!runOn || starting"
+              @click="runOnOpen"
+            >
+              {{ starting ? 'Starting' : 'Run it' }}
+            </RcButton>
+          </div>
+        </Section>
 
         <p
           v-if="open.error"
@@ -490,8 +496,16 @@ export default {
           {{ open.error }}
         </p>
 
-        <h4>Payload <span class="text-muted event__hint">what a constraint reads as <code>payload</code> or <code>p</code></span></h4>
-        <pre class="event__payload">{{ open.event ? JSON.stringify(open.event.payload, null, 2) : 'Reading…' }}</pre>
+        <Section
+          level="4"
+          title="Payload"
+          gap="3"
+        >
+          <template #badges>
+            <span class="text-muted event__hint">what a constraint reads as <code>payload</code> or <code>p</code></span>
+          </template>
+          <pre class="event__payload">{{ open.event ? JSON.stringify(open.event.payload, null, 2) : 'Reading…' }}</pre>
+        </Section>
       </div>
     </DevModal>
 
@@ -602,8 +616,6 @@ export default {
   padding:        var(--dev-space-4);
   overflow:       auto;
 
-  h4 { margin: var(--dev-space-2) 0 0; font-size: 13px; }
-
   &__about { margin: 0; font-size: 14px; display: flex; flex-wrap: wrap; gap: 0 var(--dev-space-2); }
 
   &__links { display: flex; flex-wrap: wrap; gap: var(--dev-space-2) var(--dev-space-5); }
@@ -620,7 +632,7 @@ export default {
 
   &__error { margin: 0; color: var(--error); }
 
-  &__hint { font-weight: 400; font-size: 12px; code { border: 0; padding: 0 2px; } }
+  &__hint { font-size: 12px; code { border: 0; padding: 0 2px; } }
 
   &__payload {
     margin:        0;

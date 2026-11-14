@@ -17,6 +17,7 @@ import RunLog from './RunLog.vue';
 import EventOutcomes from './EventOutcomes.vue';
 import DevTable from '../ui/DevTable.vue';
 import SMenu from '../ui/SMenu.vue';
+import Section from '../../design/Section.vue';
 import '../../design/studio';
 import { NarrowMixin } from '../../design/narrow';
 import { narrowed } from '../../issue-table';
@@ -82,7 +83,7 @@ export default {
   name: 'AutomationsTab',
 
   components: {
-    DevTable, Banner, RcButton, DevDialog, DevModal, EventOutcomes, RunLog, SMenu
+    DevTable, Banner, RcButton, DevDialog, DevModal, EventOutcomes, RunLog, SMenu, Section
   },
 
   mixins: [NarrowMixin],
@@ -497,54 +498,66 @@ export default {
           From inside the cluster: <code>POST {{ apiUrl(open.def) }}</code>
         </p>
 
-        <h4>Runs <span class="text-muted">{{ open.runs ? open.runs.length : '…' }}</span></h4>
-        <DevTable
-          :headers="runHeaders"
-          :rows="runRows"
-          :loading="!open.runs"
-          empty="Never run."
+        <Section
+          level="4"
+          title="Runs"
+          :count="open.runs ? open.runs.length : '…'"
+          gap="3"
         >
-          <template #cell:state="{ row }">
-            <span
-              class="autos__run"
-              :class="`autos__run--${ row.run.state }`"
-            >
-              <span class="autos__dot" />
-              {{ row.state }}
-            </span>
-          </template>
-          <template #cell:when="{ row }">
-            <span class="autos__run-when">{{ row.when }}</span>
-          </template>
-          <template #cell:trigger="{ row }">
-            <span
-              class="autos__run-trigger"
-              :title="row.run.event ? row.run.event.title : (row.run.context ? JSON.stringify(row.run.context) : '')"
-            >{{ row.trigger }}</span>
-          </template>
-          <template #cell:outcome="{ row }">
-            <span
-              :class="{ 'autos__run-failed': row.run.state === 'failed' }"
-              :title="row.outcome || row.run.note || ''"
-            >{{ row.outcome }}</span>
-          </template>
-          <template #cell:took="{ row }">
-            <span class="autos__run-when">{{ row.took }}</span>
-          </template>
-          <template #cell:log="{ row }">
-            <a
-              href="#"
-              data-testid="automation-run-row"
-              @click.prevent="runId = row.run.id"
-            >log</a>
-          </template>
-        </DevTable>
+          <DevTable
+            :headers="runHeaders"
+            :rows="runRows"
+            :loading="!open.runs"
+            empty="Never run."
+          >
+            <template #cell:state="{ row }">
+              <span
+                class="autos__run"
+                :class="`autos__run--${ row.run.state }`"
+              >
+                <span class="autos__dot" />
+                {{ row.state }}
+              </span>
+            </template>
+            <template #cell:when="{ row }">
+              <span class="autos__run-when">{{ row.when }}</span>
+            </template>
+            <template #cell:trigger="{ row }">
+              <span
+                class="autos__run-trigger"
+                :title="row.run.event ? row.run.event.title : (row.run.context ? JSON.stringify(row.run.context) : '')"
+              >{{ row.trigger }}</span>
+            </template>
+            <template #cell:outcome="{ row }">
+              <span
+                :class="{ 'autos__run-failed': row.run.state === 'failed' }"
+                :title="row.outcome || row.run.note || ''"
+              >{{ row.outcome }}</span>
+            </template>
+            <template #cell:took="{ row }">
+              <span class="autos__run-when">{{ row.took }}</span>
+            </template>
+            <template #cell:log="{ row }">
+              <a
+                href="#"
+                data-testid="automation-run-row"
+                @click.prevent="runId = row.run.id"
+              >log</a>
+            </template>
+          </DevTable>
+        </Section>
 
-        <h4>Did not run on <span class="text-muted">{{ open.attempts.length }}</span></h4>
-        <EventOutcomes
-          :rows="attemptRows"
-          empty="Every event it listens to has run it."
-        />
+        <Section
+          level="4"
+          title="Did not run on"
+          :count="open.attempts.length"
+          gap="3"
+        >
+          <EventOutcomes
+            :rows="attemptRows"
+            empty="Every event it listens to has run it."
+          />
+        </Section>
 
         <div class="autos__detail-actions">
           <RcButton
@@ -688,8 +701,6 @@ export default {
     gap:            var(--dev-space-3);
     padding:        var(--dev-space-4);
     overflow:       auto;
-
-    h4 { margin: var(--dev-space-2) 0 0; font-size: 13px; span { font-weight: 400; margin-left: var(--dev-space-2); } }
   }
 
   &__desc, &__api { margin: 0; }

@@ -5,6 +5,8 @@ import { Banner } from '@components/Banner';
 import { RcButton } from '@components/RcButton';
 import YamlEditor from '@shell/components/YamlEditor';
 import FieldPicker from './FieldPicker';
+import Section from '../design/Section.vue';
+import Card from '../design/Card.vue';
 import {
   APP, APP_INSTANCE, APP_QUERY, BLANK_CLUSTER, CREATE_ROUTE, DETAIL_ROUTE, PRODUCT_NAME
 } from '../config/types';
@@ -28,7 +30,7 @@ export default {
   name: 'BuilderPanel',
 
   components: {
-    LabeledSelect, LabeledInput, Banner, RcButton, YamlEditor, FieldPicker
+    LabeledSelect, LabeledInput, Banner, RcButton, YamlEditor, FieldPicker, Section, Card
   },
 
   data() {
@@ -489,21 +491,24 @@ export default {
         {{ t('appsPlus.builder.empty') }}
       </p>
 
-      <div
+      <Section
         v-for="group in groups"
         :key="group.kind"
+        variant="label"
+        level="4"
+        :title="group.kind"
+        :count="group.templates.length"
+        gap="2"
         class="group"
       >
-        <div class="group__kind">
-          {{ group.kind }}
-          <span class="group__count">{{ group.templates.length }}</span>
-        </div>
-
-        <div
+        <Card
           v-for="template in group.templates"
           :key="template.name"
+          pad="1"
+          gap="1"
+          :tone="expanded === template.name ? 'raised' : 'plain'"
           class="card"
-          :class="{ 'card--open': expanded === template.name, 'card--flash': flashing === template.name }"
+          :class="{ 'card--flash': flashing === template.name }"
           :data-template="template.name"
         >
           <div class="card__row">
@@ -584,8 +589,8 @@ export default {
               @update:value="v => updateContent(template.name, v)"
             />
           </template>
-        </div>
-      </div>
+        </Card>
+      </Section>
     </div>
 
     <footer class="builder__foot">
@@ -705,32 +710,12 @@ export default {
 
 .group {
   margin-bottom: 16px;
-
-  &__kind {
-    display:        flex;
-    align-items:    center;
-    gap:            6px;
-    font-size:      11px;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color:          var(--muted);
-    margin-bottom:  6px;
-  }
-
-  &__count {
-    background:    var(--nav-bg);
-    border-radius: var(--r-sm);
-    padding:       0 6px;
-  }
 }
 
+// A template, as a Card: its row, anything it references that nothing here provides, and its
+// fields or YAML while it is open.
 .card {
-  border:        1px solid var(--border);
-  border-radius: var(--dev-r-ctl);
-  margin-bottom: 6px;
-  position:      relative;
-
-  &--open { background: var(--nav-bg); }
+  position: relative;
 
   // The answer to a re-add: the card the resource already has, pulsed instead of duplicated.
   &--flash {
