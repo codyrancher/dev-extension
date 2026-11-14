@@ -58,7 +58,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 3 | Registrar written on change; frames carry the rows | done | 0.3.757 |
 | 4 | Delete dead and per-tab paths; memo pod names; trim the sweep; dev-terminal repair moved from step 11 | done | 0.3.758 |
 | 5 | `/vpn`, `/tools` and secrets pushed, with adaptive floors | done | 0.3.759 |
-| 6 | Versioned status document and one `versionedStore` | doing | |
+| 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | todo | |
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | todo | |
 | C | ui-aggregator-api as an aggregated API that knows the caller | todo | |
@@ -104,10 +104,31 @@ Same method as the baseline (one visible workspace tab, last 6-7 whole minutes).
 | 3 (0.3.757) | 196 | 274 | Steve configmaps 201 → 40, pods 95 → 74; a new workspace's row showed 4.5 s after create, gone at once on delete; "As of" shown when /registrar fails |
 | 4 (0.3.758) | 74 | 280 | Steve pods 74 → 1.8, configmaps 40 → 3; left on the page: state-api via pods/proxy 40 (step A). Rollout adopted the seed once; a deleted dev-terminal was written back in 9 s |
 | 5 (0.3.759) | 75 | 203 | dev-api: /vpn reads 12 → 1, VPN HTTP 12 → 1, secret LISTs 8 → 1, /tools reads 6 → 1, namespace GETs 24 → 4, rancher-master 6 → 1; a tool start reached a /tools subscriber 20 ms after the start answered |
+| 6 (0.3.760) | - | - | statuses carry rev, gen (Installation uid) and error; a workspace deleted and made again under its name got a new gen and an empty row; with dev-api unreachable the rail says "dev-api is not answering" rather than deriving stages |
 
 The estimates were off in both directions, so this table, not §3.3, is the baseline each later step is
 measured against. Reproduce with `scratchpad/mob/calls.mjs <workspace> <minutes>` (headless Chrome on
 127.0.0.1:9333) or by reading `window.__devCalls.report(n)` and `GET /system/calls?minutes=n`.
+
+## Step A: agents-api
+
+agents-api is the agent pod's state service (`seed/agent/state-api.mjs`, port 8111) grown up: the one
+reader and writer of everything in the agent pod. Everything else reaches the pod through it over HTTP.
+Today the browser starts it with an exec and reads it through the apiserver's pods proxy (about 40
+calls a minute on a workspace page); dev-api never uses it and runs `sessions.sh` itself over exec; agent
+state is computed by three or four copies of one algorithm.
+
+Constraint: the agent pod's template is hashed from `boot.sh`, `terminal-tools.sh` and `tmux.conf`, and a
+change to them rolls the pod, which ends every running conversation. No sub-step changes those files;
+agents-api is started and supervised by dev-api (the lease holder) instead of by a browser.
+
+| # | Sub-step | Verification |
+|---|---|---|
+| A1 | dev-api supervises agents-api (starts it with one exec when it does not answer, reads its token the same way) and reaches it over the pod network through a `dev-agents/agents-api` Service the install step creates. agents-api computes each conversation's state with the one shared algorithm (`chat-state.mjs`) and serves it with the conversation's identity (`id`, `workspace`, `title`, `cli`, `born`, `rev`) and a change stream. | `GET /system/calls` shows `http:agents-api…` and no new execs while it is up; killing the process (scratch pod not needed: `state-api.sh stop` is not used, just check supervision restarts it after a failed read in a unit test); agents-api's `/conversations` matches `sessions.sh states-all`. |
+| A2 | dev-api's conversation listing and the doorbell read agents-api instead of exec; dev-api's own copy of the state rules goes. | `exec:agents sessions.sh states-all` → 0; a Stop on a scratch conversation reaches `/workspaces/status` within about 2 s. |
+| A3 | The browser takes agent state from dev-api's pushes (the status `agent` field and `/conversations`), and an open chat reads through dev-api (a pass-through to agents-api). The browser's copies of the state rules and its pods-proxy feed go. | Page `k8s:get pods/proxy` 40 → about 0; the sidebar dot, the rail and Focus agree; a chat opens and pages. |
+| A4 | Conversation lifecycle (new, rename, queue, end, archive) as agents-api routes called through dev-api; one writer allocates ids; the conversation's `born` stamp makes a reused id a new generation. | Create, rename and end a scratch conversation from the page: one dev-api call each, no browser exec; a reused id does not inherit the old one's state. |
+| A5 | Terminals and typing: a WebSocket pass-through from the page through dev-api to agents-api. | Typing latency within about 50 ms of today's (measured); terminal resize and scrollback work. |
 
 ## Verification rules
 
