@@ -59,7 +59,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 4 | Delete dead and per-tab paths; memo pod names; trim the sweep; dev-terminal repair moved from step 11 | done | 0.3.758 |
 | 5 | `/vpn`, `/tools` and secrets pushed, with adaptive floors | done | 0.3.759 |
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
-| A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | todo | |
+| A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | doing (A1, A2 done) | 0.3.761-0.3.763 |
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | todo | |
 | C | ui-aggregator-api as an aggregated API that knows the caller | todo | |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
@@ -106,6 +106,7 @@ Same method as the baseline (one visible workspace tab, last 6-7 whole minutes).
 | 5 (0.3.759) | 75 | 203 | dev-api: /vpn reads 12 → 1, VPN HTTP 12 → 1, secret LISTs 8 → 1, /tools reads 6 → 1, namespace GETs 24 → 4, rancher-master 6 → 1; a tool start reached a /tools subscriber 20 ms after the start answered |
 | 6 (0.3.760) | - | - | statuses carry rev, gen (Installation uid) and error; a workspace deleted and made again under its name got a new gen and an empty row; with dev-api unreachable the rail says "dev-api is not answering" rather than deriving stages |
 | A1 (0.3.761) | - | - | the agents-api Service exists and the agent pod did not roll; dev-api reaches it over HTTP (ok, version 3, startedBy dev-api: one restart because the old service lacked /conversations); 49 conversations, 0 state disagreements with dev-api's listing; the listing also holds 99 orphans (state files of ended conversations) that A2 drops |
+| A2 (0.3.762, 0.3.763) | - | - | no `exec:agents sessions.sh states-all` (was the listing's exec); agents-api 1.3 HTTP calls/min plus its stream. A Stop reached the `/conversations` document 2.1 s later (hook 19:58:35.189, written 19:58:37.326; the doorbell's read waits for a fresh `states-all` run). A 5.8 s turn the listing never saw `working` still moved `stops` 1 → 2: 0.3.763's fix (below). Left in the agent pod: `sessions.sh list` 0.7/min, `su` 0.7, `mkdir`, `shell.sh`, `node -c`, `export` (A4's lifecycle writes) |
 
 The estimates were off in both directions, so this table, not §3.3, is the baseline each later step is
 measured against. Reproduce with `scratchpad/mob/calls.mjs <workspace> <minutes>` (headless Chrome on
@@ -130,6 +131,25 @@ agents-api is started and supervised by dev-api (the lease holder) instead of by
 | A3 | The browser takes agent state from dev-api's pushes (the status `agent` field and `/conversations`), and an open chat reads through dev-api (a pass-through to agents-api). The browser's copies of the state rules and its pods-proxy feed go. | Page `k8s:get pods/proxy` 40 → about 0; the sidebar dot, the rail and Focus agree; a chat opens and pages. |
 | A4 | Conversation lifecycle (new, rename, queue, end, archive) as agents-api routes called through dev-api; one writer allocates ids; the conversation's `born` stamp makes a reused id a new generation. | Create, rename and end a scratch conversation from the page: one dev-api call each, no browser exec; a reused id does not inherit the old one's state. |
 | A5 | Terminals and typing: a WebSocket pass-through from the page through dev-api to agents-api. | Typing latency within about 50 ms of today's (measured); terminal resize and scrollback work. |
+
+### Found while verifying A2
+
+- **A turn shorter than agents-api's tick lost its stop (fixed in 0.3.763).** agents-api re-reads every two
+  seconds and a `states-all` run takes most of that, so a short turn went `idle` → `idle` between two
+  listings: the fold saw no edge and `stops`, the counter every client compares, never moved. The listing
+  row names the hook firing that moved the stamp, so `agentsListingUnseen` counts it where there was no
+  edge, and only there. The same hole was in the restart gap (`hookGap` counted strictly inside the gap and
+  left the closing Stop to an edge that was not there).
+- **dev-api hears a turn start only from the tick (A3).** The hook rings the doorbell on Stop,
+  Notification and SessionEnd, not on UserPromptSubmit, so a 5.8 s turn was never `working` in the
+  document. Nothing reads that yet (the browser still computes its own dots), and A3 makes the browser
+  depend on it, so A3 adds the doorbell on UserPromptSubmit.
+- **A reused conversation id inherits the old conversation's state (A4).** A workspace deleted and made
+  again under its name gets the same conversation id, and its state file and event log were still there:
+  the new conversation started out `finished`, with the old hook stamp. This is what A4's `born` stamp is for.
+- **A second message queued before a conversation starts replaces the first (A4).** `queueFirstMessage`
+  writes `.queue/<id>` whole, so a message sent while the setup's first message is still waiting (an
+  automation, say) erases it; only the last one is typed. A4's queue route appends.
 
 ## Verification rules
 

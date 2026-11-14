@@ -190,14 +190,18 @@ export function execCallKey(namespace, command) {
   const where = namespace === 'dev-agents' ? 'agents' : /^dev-.+-(dev-server|storybook|rancher|firefox|browser)$/.test(namespace || '') ? 'tool' : /^dev-/.test(namespace || '') ? 'workspace' : (namespace || 'unknown');
   const argv = Array.isArray(command) ? command.map(String) : [String(command || '')];
   const script = argv.length > 2 && /(^|\/)(ba)?sh$/.test(argv[0]) && argv[1] === '-c' ? argv[2] : argv.join(' ');
-  const named = /([\w.-]+\.(?:sh|mjs|js|py))\s+([\w-]+)?/.exec(script);
+  const named = /([\w.-]+\.(?:sh|mjs|js|py))(?:\s+([\w-]+))?/.exec(script);
   // Past a leading `cd somewhere &&`, `exec`, VAR=value and redirections: what is run, not where.
   const words = script.trim()
     .replace(/^(\s*(cd\s+\S+|exec|[A-Z_][A-Z0-9_]*=\S*|\d*>\S+)\s*(&&|;|\|\|)?\s*)+/, '')
     .split(/\s+/)
     .map((w) => w.replace(/^.*\//, ''));
   const program = words[0] || '?';
-  const what = named ? `${ named[1] }${ named[2] ? ` ${ named[2] }` : '' }` : ['git', 'tmux', 'node', 'kubectl', 'tools', 'dev-server'].includes(program) && words[1] ? `${ program } ${ words[1] }` : program;
+  // One key per kind of call, not per run: a script written under a fresh name each time
+  // (`.dev-mwgtw2wg0a7114.sh`) and a conversation id as the argument would each make a row a run.
+  const file = named ? named[1].replace(/^\.dev-[a-z0-9]+\.sh$/, '.dev-*.sh') : '';
+  const arg = named?.[2] && /^(agent(_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(_[a-z0-9-]+)?-\d+)$/.test(named[2]) ? '<conversation>' : named?.[2];
+  const what = named ? `${ file }${ arg ? ` ${ arg }` : '' }` : ['git', 'tmux', 'node', 'kubectl', 'tools', 'dev-server'].includes(program) && words[1] ? `${ program } ${ words[1] }` : program;
 
   return `exec:${ where } ${ what }`;
 }

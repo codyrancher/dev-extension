@@ -78,6 +78,10 @@ test('paths, Kubernetes calls, page requests and execs each get one stable key',
   assert.equal(execCallKey('dev-lte-pr-9', ['sh', '-c', 'cd $WS && git log -1']), 'exec:workspace git log');
   assert.equal(execCallKey('dev-lte-pr-9', ['sh', '-c', 'cd $WS/dashboard 2>/dev/null || cd $WS; $WS/bin/dev-server stop']), 'exec:workspace dev-server stop');
   assert.equal(execCallKey('dev-agents', ['tmux', 'list-panes', '-a']), 'exec:agents tmux list-panes');
+  assert.equal(execCallKey('dev-lte-x', ['sh', '-c', 'sh /workspace/.dev-mwgtw2wg0a7114.sh']), 'exec:workspace .dev-*.sh', 'a script written under a fresh name each run is one key');
+  assert.equal(execCallKey('dev-agents', ['sh', '-c', '/seed/shell.sh p-lte-stop-check_stop-check-1']), 'exec:agents shell.sh <conversation>');
+  assert.equal(execCallKey('dev-agents', ['sh', '-c', '/seed/shell.sh agent-12']), 'exec:agents shell.sh <conversation>');
+  assert.equal(execCallKey('dev-agents', ['sh', '-c', '/seed/sessions.sh list']), 'exec:agents sessions.sh list', 'a verb stays');
   assert.equal(execCallKey('dev-lte-pr-9-storybook', ['cat', '/x']), 'exec:tool cat');
 });
 
