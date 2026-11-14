@@ -1,23 +1,33 @@
 <script>
-// A dropdown menu, for the overflow controls the design draws as an icon and a list.
+// The one menu: a control, and a short list of things to do opened from it.
 //
 // Not Rancher's RcDropdown, for the reason PublishSplit documents: its props come through a
 // TypeScript type that `@vue/compiler-sfc` has to resolve against a tsconfig beside the file,
 // which for a component inside node_modules is the shell's own, so the alias is unknown and
-// the build stops. This is the same shape assembled from primitives.
+// the build stops.
 //
-// Closes on Escape, on a click outside, and on choosing something. Positions itself against
-// the trigger rather than inside it, so a menu on a row does not get clipped by the row.
+// There were three of these - this, a tab's caret menu and the split button's - the same list
+// drawn three ways and placed by two different sums. The placing, the closing (Escape, a press
+// elsewhere, choosing something) and the z-index are DevPopover's; what is here is the rows. A
+// host that wants its own control rather than the icon button draws it in the `toggle` slot
+// and calls `toggle`, which is what the split button's caret and a tab's caret are.
+import CliMark from '../CliMark.vue';
+import DevPopover from '../DevPopover.vue';
 import SIcon from './SIcon.vue';
 
 export default {
   name: 'SMenu',
 
-  components: { SIcon },
+  components: {
+    CliMark, DevPopover, SIcon
+  },
 
   props: {
     /**
-     * `{ id, label, icon?, danger?, disabled?, divider? }` per line.
+     * `{ id, label, icon?, mark?, note?, what?, danger?, disabled?, divider? }` per line. `icon`
+     * is an SIcon name or a font class (`icon-edit`); `mark` is a CLI's mark instead of an icon;
+     * `what` is the row's tooltip. A row with no id and no `divider` is dropped, so a list that
+     * failed to build draws as a shorter list rather than throwing.
      *
      * An item may also be a row of choices instead of a line of text:
      * `{ id, label?, choices: [{ id, icon, label }], value }` renders them as icon buttons
@@ -31,7 +41,13 @@ export default {
       default: () => [],
     },
 
-    /** The trigger's icon when the default slot is not used. */
+    /** The row in force, drawn heavier: the split button's current default. */
+    value: {
+      type:    String,
+      default: '',
+    },
+
+    /** The trigger's icon when neither slot is used. */
     icon: {
       type:    String,
       default: 'more',
@@ -54,7 +70,7 @@ export default {
       default: '',
     },
 
-    /** left | right - which edge of the trigger the panel lines up with. */
+    /** left | right - which edge of the trigger the list lines up with. */
     align: {
       type:    String,
       default: 'right',
@@ -66,75 +82,37 @@ export default {
     },
   },
 
-  emits: ['select', 'open', 'close'],
+  emits: ['select'],
 
   data() {
-    return {
-      open: false, top: 0, left: 0,
-    };
+    return { open: false };
   },
 
-  beforeUnmount() {
-    this.unbind();
+  computed: {
+    rows() {
+      return Array.isArray(this.items) ? this.items.filter((item) => item?.id || item?.divider) : [];
+    },
+
+    /** Whether any row has a glyph, so the ones without keep its room and the labels line up. */
+    glyphs() {
+      return this.rows.some((item) => item.icon || item.mark);
+    },
   },
 
   methods: {
-    toggle() {
-      return this.open ? this.close() : this.show();
-    },
-
+    /** Open it. A host calls this too: a tab's right-click opens the same list as its caret. */
     show() {
-      const r = this.$refs.trigger?.getBoundingClientRect();
-
-      if (!r) {
-        return;
+      if (this.rows.length) {
+        this.open = true;
       }
-
-      // Fixed to the viewport, measured off the trigger: a menu inside a scrolling panel or a
-      // table row would otherwise be clipped by whichever ancestor has overflow set.
-      this.top = r.bottom + 4;
-      this.left = this.align === 'right' ? r.right : r.left;
-      this.open = true;
-      this.$emit('open');
-      this.$nextTick(() => {
-        // Flip up if the panel would fall off the bottom of the window.
-        const p = this.$refs.panel;
-
-        if (p && this.top + p.offsetHeight > window.innerHeight - 8) {
-          this.top = Math.max(8, r.top - p.offsetHeight - 4);
-        }
-      });
-      document.addEventListener('keydown', this.onKey, true);
-      document.addEventListener('mousedown', this.onOutside, true);
     },
 
     close() {
-      if (!this.open) {
-        return;
-      }
-
       this.open = false;
-      this.unbind();
-      this.$emit('close');
     },
 
-    unbind() {
-      document.removeEventListener('keydown', this.onKey, true);
-      document.removeEventListener('mousedown', this.onOutside, true);
-    },
-
-    onKey(e) {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        this.close();
-        this.$refs.trigger?.focus();
-      }
-    },
-
-    onOutside(e) {
-      if (!this.$refs.panel?.contains(e.target) && !this.$refs.trigger?.contains(e.target)) {
-        this.close();
-      }
+    toggle() {
+      return this.open ? this.close() : this.show();
     },
 
     choose(item) {
@@ -166,34 +144,49 @@ export default {
 </script>
 
 <template>
-  <div class="s-menu">
-    <button
-      ref="trigger"
-      type="button"
-      class="s-menu__trigger"
-      :class="{ 's-menu__trigger--open': open }"
-      :aria-label="ariaLabel"
-      :aria-expanded="open"
-      aria-haspopup="menu"
-      @click.stop="toggle"
+  <span class="s-menu">
+    <slot
+      name="toggle"
+      :open="open"
+      :toggle="toggle"
     >
-      <slot name="trigger">
-        <SIcon :name="icon" :size="iconSize" />
-        <span v-if="label" class="s-menu__label">{{ label }}</span>
-      </slot>
-    </button>
-
-    <Teleport to="body">
-      <div
-        v-if="open"
-        ref="panel"
-        class="s-menu__panel"
-        :class="`s-menu__panel--${ align }`"
-        role="menu"
-        :style="{ top: `${ top }px`, left: `${ left }px` }"
+      <button
+        type="button"
+        class="s-menu__trigger"
+        :class="{ 's-menu__trigger--open': open }"
+        :aria-label="ariaLabel"
+        :aria-expanded="open ? 'true' : 'false'"
+        aria-haspopup="menu"
+        @click.stop="toggle"
       >
-        <template v-for="(item, i) in items" :key="item.id || `d${ i }`">
-          <div v-if="item.divider" class="s-menu__divider" />
+        <slot name="trigger">
+          <SIcon
+            :name="icon"
+            :size="iconSize"
+          />
+          <span
+            v-if="label"
+            class="s-menu__label"
+          >{{ label }}</span>
+        </slot>
+      </button>
+    </slot>
+
+    <DevPopover
+      :open="open"
+      :anchor="$el"
+      :align="align === 'left' ? 'start' : 'end'"
+      @close="close"
+    >
+      <div class="s-menu__list">
+        <template
+          v-for="(item, i) in rows"
+          :key="item.id || `d${ i }`"
+        >
+          <div
+            v-if="item.divider"
+            class="s-menu__divider"
+          />
           <div
             v-else-if="item.choices"
             class="s-menu__choices"
@@ -229,18 +222,41 @@ export default {
             type="button"
             role="menuitem"
             class="s-menu__item"
-            :class="{ 's-menu__item--danger': item.danger, 's-menu__item--disabled': item.disabled }"
+            :class="{
+              's-menu__item--danger': item.danger,
+              's-menu__item--disabled': item.disabled,
+              's-menu__item--on': value && item.id === value,
+            }"
+            :title="item.what || null"
             :disabled="item.disabled"
-            @click="choose(item)"
+            @click.stop="choose(item)"
           >
-            <SIcon v-if="item.icon" :name="item.icon" :size="13" />
+            <CliMark
+              v-if="item.mark"
+              class="s-menu__glyph"
+              :mark="item.mark"
+              :size="13"
+            />
+            <SIcon
+              v-else-if="item.icon"
+              class="s-menu__glyph"
+              :name="item.icon"
+              :size="13"
+            />
+            <span
+              v-else-if="glyphs"
+              class="s-menu__glyph"
+            />
             <span class="s-menu__item-label">{{ item.label }}</span>
-            <span v-if="item.note" class="s-menu__item-note">{{ item.note }}</span>
+            <span
+              v-if="item.note"
+              class="s-menu__item-note"
+            >{{ item.note }}</span>
           </button>
         </template>
       </div>
-    </Teleport>
-  </div>
+    </DevPopover>
+  </span>
 </template>
 
 <style lang="scss" scoped>
@@ -269,37 +285,36 @@ export default {
   &__label { font: var(--studio-caption-12); }
 }
 
-// Teleported to body, so it is outside the component's scope and needs its own block.
-.s-menu__panel {
-  position:      fixed;
-  z-index:       2000;
-  min-width:     200px;
-  padding:       var(--studio-space-4) 0;
-  background:    var(--studio-surface);
-  border:        1px solid var(--studio-border);
-  border-radius: var(--studio-radius);
-  box-shadow:    var(--studio-shadow-popover);
-
-  &--right { transform: translateX(-100%); }
+/*
+ * One row: a glyph, a name, and nothing else. Sized by the longest row rather than by a width of
+ * its own - a menu of two names was 220px wide and three lines tall per choice once, which is a
+ * panel where a list was wanted. A sentence about a row is its `title`.
+ */
+.s-menu__list {
+  min-width: 160px;
+  padding:   var(--dev-space-1) 0;
 }
 
 .s-menu__item {
   display:     flex;
   align-items: center;
-  gap:         var(--studio-space-8);
+  gap:         var(--dev-space-3);
   width:       100%;
-  padding:     7px var(--studio-space-12);
   min-height:  0;
-  background:  none;
-  border:      none;
+  padding:     var(--dev-space-2) var(--dev-space-4);
+  border:      0;
+  background:  transparent;
+  color:       var(--body-text);
+  font-size:   13px;
+  line-height: 18px;
   text-align:  left;
-  font:        var(--studio-body-13);
-  color:       var(--studio-text);
+  white-space: nowrap;
   cursor:      pointer;
 
-  &:hover:not(&--disabled) { background: var(--studio-surface-subtle); }
+  &:hover:not(&--disabled) { background: var(--accent-btn); }
 
-  &--danger { color: var(--studio-error); }
+  &--danger { color: var(--error); }
+  &--on { font-weight: 700; }
 
   &--disabled {
     opacity: 0.45;
@@ -307,36 +322,43 @@ export default {
   }
 }
 
-/* One slot for every item's icon: some are font glyphs and some are drawings, each its own width,
-   and without this each label started wherever its icon happened to end. */
-.s-menu__item > .s-icon {
+/*
+ * One slot for every row's glyph: some are font glyphs and some are drawings, each its own width,
+ * and without this each label started wherever its icon happened to end. Dimmer than the name,
+ * so a row reads as a word with a mark beside it, and brightened with the row on hover.
+ */
+.s-menu__glyph {
   flex:            0 0 14px;
   width:           14px;
   // The shell puts 6px after an icon in a button, which reached the font glyphs and not the
-  // drawings: Run now, Edit and Delete sat 6px right of Disable.
+  // drawings.
   margin:          0;
   justify-content: center;
+  color:           var(--muted);
 }
+
+.s-menu__item:hover .s-menu__glyph { color: var(--body-text); }
+.s-menu__item--danger .s-menu__glyph { color: var(--error); }
 
 .s-menu__item-label { flex: 1 1 auto; }
 
 .s-menu__item-note {
-  font:  var(--studio-caption-12);
-  color: var(--studio-text-tertiary);
+  font-size: 12px;
+  color:     var(--muted);
 }
 
 // A row of icons rather than a line of words, for a small mutually exclusive pick. Same padding
 // as an item so it lines up with the words below it.
 .s-menu__choices {
-  display:        flex;
-  align-items:    center;
-  gap:            var(--studio-space-8);
-  padding:        7px var(--studio-space-12);
+  display:     flex;
+  align-items: center;
+  gap:         var(--dev-space-3);
+  padding:     var(--dev-space-2) var(--dev-space-4);
 
   &-label {
-    flex:  1 1 auto;
-    font:  var(--studio-body-13);
-    color: var(--studio-text);
+    flex:      1 1 auto;
+    font-size: 13px;
+    color:     var(--body-text);
   }
 
   &-row {
@@ -355,22 +377,22 @@ export default {
   min-height:      0;
   background:      none;
   border:          none;
-  border-radius:   var(--studio-radius);
-  color:           var(--studio-text-secondary);
+  border-radius:   var(--dev-r-ctl);
+  color:           var(--muted);
   cursor:          pointer;
 
-  &:hover { background: var(--studio-surface-subtle); }
+  &:hover { background: var(--accent-btn); }
 
   &--on {
-    background: var(--studio-surface-subtle);
-    color:      var(--studio-text);
-    box-shadow: inset 0 0 0 1px var(--studio-border);
+    background: var(--accent-btn);
+    color:      var(--body-text);
+    box-shadow: inset 0 0 0 1px var(--border);
   }
 }
 
 .s-menu__divider {
   height:     1px;
-  margin:     var(--studio-space-4) 0;
-  background: var(--studio-border-subtle);
+  margin:     var(--dev-space-1) 0;
+  background: var(--border);
 }
 </style>

@@ -26,15 +26,15 @@
  *
  * So: the numbers are text, coloured, with `·` between them, on one line that ellipsises and
  * never scrolls. A border is kept for the two or three things that are actually pressable, and
- * anything past that collapses into one `+n` chip that opens a `.u-popover` - the pattern
+ * anything past that collapses into one `+n` chip that opens a popover - the pattern
  * CardChecks already uses. `StatPill` is gone; it was the only box on the row that did not know
  * it was on a row.
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, ref } from 'vue';
 import AppIcon from './AppIcon.vue';
 import MediaViewer from './MediaViewer.vue';
 import MediaStrip from './MediaStrip.vue';
-import { under } from './popover';
+import DevPopover from '../DevPopover.vue';
 import type { CardArtifacts } from '../../focus-artifacts';
 
 const props = defineProps<{
@@ -109,18 +109,7 @@ const pictured = computed(() => {
 
 /** The overflow, when there are more things to go and look at than fit on a 26px line. */
 const moreOpen = ref(false);
-const root = ref<HTMLElement | null>(null);
-
-function away(event: MouseEvent) {
-  const inMenu = (event.target as HTMLElement)?.closest?.('.ev__menu');
-
-  if (moreOpen.value && root.value && !root.value.contains(event.target as Node) && !inMenu) {
-    moreOpen.value = false;
-  }
-}
-
-onMounted(() => window.addEventListener('click', away, true));
-onBeforeUnmount(() => window.removeEventListener('click', away, true));
+const more = ref<HTMLElement | null>(null);
 
 /**
  * Who has already said yes.
@@ -247,22 +236,10 @@ function pressed(go: Go) {
 }
 
 const has = computed(() => Boolean(facts.value.length || goes.value.length || props.artifacts.media.length));
-
-/** Measured from the chip that opens it; see `under` for why it cannot just be absolute. */
-const moreAt = ref<Record<string, string>>({});
-
-function openMore() {
-  moreOpen.value = !moreOpen.value;
-  if (moreOpen.value) {
-    moreAt.value = under(more.value, 280);
-  }
-}
-
-const more = ref<HTMLElement | null>(null);
 </script>
 
 <template>
-  <div v-if="has" ref="root" class="ev" :class="{ 'ev--shots': pictured }">
+  <div v-if="has" class="ev" :class="{ 'ev--shots': pictured }">
     <!-- The numbers, as one line of text that loses its tail rather than scrolling. -->
     <p v-if="facts.length" class="ev__line">
       <template v-for="(fact, n) in facts" :key="`${ fact.n }-${ fact.of }`">
@@ -300,35 +277,40 @@ const more = ref<HTMLElement | null>(null);
         class="u-pill ev__go"
         :title="over.map((go) => go.label).join(', ')"
         :aria-expanded="moreOpen ? 'true' : 'false'"
-        @click="openMore"
+        @click="moreOpen = !moreOpen"
       >
         +{{ over.length }}
         <AppIcon :name="moreOpen ? 'chevron-up' : 'chevron-down'" :size="11" />
       </button>
 
-      <!-- Teleported for the reason CardChecks' list is: four boxes between here and the page
-           clip, and the deck transforms the card. See `under`. -->
-      <Teleport to="body">
-        <div class="dev-focus">
-          <div v-if="moreOpen" class="u-popover ev__menu" :style="moreAt">
-            <component
-              :is="go.url ? 'a' : 'button'"
-              v-for="go in over"
-              :key="go.key"
-              class="ev__row"
-              :type="go.url ? undefined : 'button'"
-              :href="go.url || undefined"
-              :target="go.url ? '_blank' : undefined"
-              :rel="go.url ? 'noopener' : undefined"
-              :title="go.title"
-              @click="go.url ? (moreOpen = false) : pressed(go)"
-            >
-              <AppIcon :name="go.icon" :size="12" />
-              {{ go.label }}
-            </component>
-          </div>
+      <!-- A DevPopover for the reason CardChecks' list is: four boxes between here and the page
+           clip, and the deck transforms the card. -->
+      <DevPopover
+        focus
+        align="start"
+        :open="moreOpen"
+        :anchor="more"
+        @close="moreOpen = false"
+      >
+        <div class="ev__menu">
+          <component
+            :is="go.url ? 'a' : 'button'"
+            v-for="go in over"
+            :key="go.key"
+            class="ev__row"
+            role="menuitem"
+            :type="go.url ? undefined : 'button'"
+            :href="go.url || undefined"
+            :target="go.url ? '_blank' : undefined"
+            :rel="go.url ? 'noopener' : undefined"
+            :title="go.title"
+            @click="go.url ? (moreOpen = false) : pressed(go)"
+          >
+            <AppIcon :name="go.icon" :size="12" />
+            {{ go.label }}
+          </component>
         </div>
-      </Teleport>
+      </DevPopover>
     </template>
 
     <MediaViewer
@@ -433,7 +415,7 @@ const more = ref<HTMLElement | null>(null);
 
 @keyframes live-pulse { 50% { opacity: 0.35; } }
 
-/* The overflow, which is what keeps this a line. `.u-popover` is the surface; `under` places it. */
+/* The overflow, which is what keeps this a line. DevPopover is the surface and places it. */
 .ev__menu {
   display: flex;
   flex-direction: column;

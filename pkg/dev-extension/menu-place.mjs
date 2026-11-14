@@ -30,37 +30,65 @@ export const GAP = 4;
  * `view` is `{ width, height }`. `above` is part of the answer so a caller can draw the menu
  * differently when it has flipped - a shadow that lifts the other way, say - rather than
  * working it out again from the numbers.
+ *
+ * `align` is which edges line up: `end` (the default) puts the menu's right edge on the
+ * control's, `start` its left edge on the control's left - a popover under a badge at the start
+ * of a line of facts reads from where the badge is. `side` is the side tried first: `below`,
+ * `above` - a card's footer menu, which opening down would put over the next card - or `right`,
+ * beside the control rather than under it, which is where a row's hover card goes.
  */
-export function placeMenu(anchor, menu, view, { edge = EDGE, gap = GAP } = {}) {
+export function placeMenu(anchor, menu, view, {
+  edge = EDGE, gap = GAP, align = 'end', side = 'below',
+} = {}) {
   const width = Math.max(0, Number(menu?.width) || 0);
   const height = Math.max(0, Number(menu?.height) || 0);
   const viewW = Math.max(0, Number(view?.width) || 0);
   const viewH = Math.max(0, Number(view?.height) || 0);
+  const a = {
+    top:    Number(anchor?.top) || 0,
+    bottom: Number(anchor?.bottom) || 0,
+    left:   Number(anchor?.left) || 0,
+    right:  Number(anchor?.right) || 0,
+  };
 
-  // Right-aligned with the control, which is where a caret's menu belongs: the button is at the
-  // menu's corner, so the eye does not travel. Clamped into the window afterwards, and the
-  // clamp wins - a menu aligned perfectly and half off the screen is not aligned.
-  const wanted = (Number(anchor?.right) || 0) - width;
+  if (side === 'right') {
+    return beside(a, width, height, viewW, viewH, edge, gap);
+  }
+
+  // Lined up with the control - right edges for a caret's menu, so the button is at the menu's
+  // corner and the eye does not travel. Clamped into the window afterwards, and the clamp wins:
+  // a menu aligned perfectly and half off the screen is not aligned.
+  const wanted = align === 'start' ? a.left : a.right - width;
   const rightmost = viewW - width - edge;
   // A menu wider than the window has no placement that satisfies both edges; the left edge is
   // the one to keep, because that is where its text starts.
   const left = rightmost < edge ? edge : Math.min(Math.max(wanted, edge), rightmost);
 
-  const below = (Number(anchor?.bottom) || 0) + gap;
-  const above = (Number(anchor?.top) || 0) - gap - height;
+  const below = a.bottom + gap;
+  const above = a.top - gap - height;
   const roomBelow = viewH - edge - below;
-  const roomAbove = (Number(anchor?.top) || 0) - gap - edge;
+  const roomAbove = a.top - gap - edge;
+  const down = {
+    top: below, left, maxHeight: 0, above: false,
+  };
+  const up = {
+    top: Math.max(above, edge), left, maxHeight: 0, above: true,
+  };
 
-  if (height <= roomBelow) {
-    return {
-      top: below, left, maxHeight: 0, above: false,
-    };
-  }
-
-  if (height <= roomAbove) {
-    return {
-      top: Math.max(above, edge), left, maxHeight: 0, above: true,
-    };
+  if (side === 'above') {
+    if (height <= roomAbove) {
+      return up;
+    }
+    if (height <= roomBelow) {
+      return down;
+    }
+  } else {
+    if (height <= roomBelow) {
+      return down;
+    }
+    if (height <= roomAbove) {
+      return up;
+    }
   }
 
   // Neither side fits. Take the roomier one and cap the menu to it: `maxHeight` is non-zero
@@ -74,5 +102,30 @@ export function placeMenu(anchor, menu, view, { edge = EDGE, gap = GAP } = {}) {
 
   return {
     top: edge, left, maxHeight: Math.max(0, roomAbove), above: true,
+  };
+}
+
+/**
+ * Beside the control: to its right if that fits, to its left if that does, else against the
+ * right edge. Top-aligned with the control, and pushed up as far as it has to be to end above
+ * the window's bottom - capped, like the rest, when it is taller than the window.
+ */
+function beside(a, width, height, viewW, viewH, edge, gap) {
+  const right = a.right + gap;
+  const left = a.left - gap - width;
+  let x;
+
+  if (right + width <= viewW - edge) {
+    x = right;
+  } else if (left >= edge) {
+    x = left;
+  } else {
+    x = Math.max(edge, viewW - width - edge);
+  }
+  const room = viewH - 2 * edge;
+  const top = Math.max(edge, Math.min(a.top, viewH - edge - height));
+
+  return {
+    top, left: x, maxHeight: height > room ? Math.max(0, room) : 0, above: false,
   };
 }

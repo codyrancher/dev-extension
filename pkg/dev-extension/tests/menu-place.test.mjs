@@ -95,3 +95,47 @@ test('nothing measured yet is not a crash', () => {
     top: GAP, left: EDGE, maxHeight: 0, above: false,
   });
 });
+
+test('align start: the left edges together, still clamped into the window', () => {
+  const at = placeMenu(caret(500, 100), menu(160, 60), view, { align: 'start' });
+
+  assert.equal(at.left, 500);
+  assert.equal(at.top, 100 + 24 + GAP);
+  // Near the right edge the clamp still wins.
+  assert.equal(placeMenu(caret(1150, 100), menu(160, 60), view, { align: 'start' }).left, view.width - 160 - EDGE);
+});
+
+test('side above: above when it fits, below when only below does', () => {
+  const up = placeMenu(caret(500, 400), menu(160, 60), view, { side: 'above' });
+
+  assert.equal(up.above, true);
+  assert.equal(up.top, 400 - GAP - 60);
+
+  const down = placeMenu(caret(500, 30), menu(160, 60), view, { side: 'above' });
+
+  assert.equal(down.above, false);
+  assert.equal(down.top, 30 + 24 + GAP);
+});
+
+test('side right: beside the control, flipped left at the right edge', () => {
+  const at = placeMenu(caret(500, 100), menu(300, 200), view, { side: 'right' });
+
+  assert.deepEqual(at, {
+    top: 100, left: 522 + GAP, maxHeight: 0, above: false,
+  });
+
+  const flipped = placeMenu(caret(1000, 100), menu(300, 200), view, { side: 'right' });
+
+  assert.equal(flipped.left, 1000 - GAP - 300);
+});
+
+test('side right: pushed up off the bottom, and capped when taller than the window', () => {
+  const low = placeMenu(caret(500, 700), menu(300, 200), view, { side: 'right' });
+
+  assert.equal(low.top, view.height - EDGE - 200);
+
+  const tall = placeMenu(caret(500, 100), menu(300, 900), view, { side: 'right' });
+
+  assert.equal(tall.top, EDGE);
+  assert.equal(tall.maxHeight, view.height - 2 * EDGE);
+});

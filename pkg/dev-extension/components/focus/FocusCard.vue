@@ -18,7 +18,7 @@
  * says less, which is honest for work that has nothing to show yet.
  */
 import {
-  computed, nextTick, ref, watch, onMounted, onUnmounted,
+  computed, nextTick, ref, watch, onUnmounted,
 } from 'vue';
 import type { FocusTask, CardAction } from '../../focus';
 import { isAgentic, promptKeyOf, promptTemplate, actionPrompt } from '../../focus';
@@ -34,6 +34,7 @@ import KindChip from './KindChip.vue';
 import AppIcon from './AppIcon.vue';
 import Markdown from './Markdown.vue';
 import TextModal from './TextModal.vue';
+import DevPopover from '../DevPopover.vue';
 import CardEvidence from './CardEvidence.vue';
 import CardChecks from './CardChecks.vue';
 import SectionHead from './SectionHead.vue';
@@ -505,34 +506,20 @@ const laterOpen = ref(false);
 const groupOpen = ref('');
 
 /**
- * A menu that is open closes when the press lands anywhere else.
- *
- * All three of this card's menus opened and then stayed open until the control that opened them
- * was pressed again: the snooze menu sat over the next card's title while you read it. Heard on
- * the way down rather than on the way up, so a press on something that stops the event still
- * closes them, and a press inside a menu's own box is left to the menu.
+ * What each menu hangs from. They are DevPopovers - out of the card, which clips them and which
+ * the deck transforms - and a press anywhere else or Escape closes them: all three opened and then
+ * stayed open until the control that opened them was pressed again, the snooze menu over the next
+ * card's title while you read it.
  */
 const laterBox = ref<HTMLElement | null>(null);
 const navBox = ref<HTMLElement | null>(null);
-const footBox = ref<HTMLElement | null>(null);
+const groupBoxes: Record<string, HTMLElement | null> = {};
 
-function away(event: MouseEvent) {
-  const at = event.target as HTMLElement | null;
-
-  if (laterOpen.value && !laterBox.value?.contains(at)) {
-    laterOpen.value = false;
-  }
-  if (navOpen.value && !navBox.value?.contains(at)) {
-    navOpen.value = false;
-  }
-  if (groupOpen.value && !(footBox.value?.contains(at) && at?.closest?.('.card__group'))) {
-    groupOpen.value = '';
-    confirming.value = '';
-  }
+/** A group's menu closing takes any half-made confirmation in it along. */
+function closeGroup() {
+  groupOpen.value = '';
+  confirming.value = '';
 }
-
-onMounted(() => window.addEventListener('click', away, true));
-onUnmounted(() => window.removeEventListener('click', away, true));
 
 /*
  * What the snooze menu offers, beside the card's own default.
@@ -1283,36 +1270,43 @@ const waitedOnLine = computed(() => (!overdue.value && props.task.waitingHours &
             <AppIcon name="chevron-down" :size="10" />
           </button>
 
-          <div v-if="laterOpen" class="u-popover card__snooze-menu">
-            <button
-              v-for="option in LATER_OPTIONS"
-              :key="option.hours"
-              type="button"
-              class="card__menu-row"
-              @click="laterOpen = false; press({ ...later, hours: option.hours })"
-            >
-              <AppIcon name="snooze" :size="12" />
-              {{ option.label }}
-            </button>
+          <DevPopover
+            focus
+            :open="laterOpen"
+            :anchor="laterBox"
+            @close="laterOpen = false"
+          >
+            <div class="card__menu">
+              <button
+                v-for="option in LATER_OPTIONS"
+                :key="option.hours"
+                type="button"
+                class="card__menu-row"
+                @click="laterOpen = false; press({ ...later, hours: option.hours })"
+              >
+                <AppIcon name="snooze" :size="12" />
+                {{ option.label }}
+              </button>
 
-            <!--
-              Not a longer snooze: the other end of the same decision.
+              <!--
+                Not a longer snooze: the other end of the same decision.
 
-              Every row above puts the card back on the deck later. This one says there is no
-              later - `done` is what the deck already uses for a card that has been dealt with,
-              and it takes it out of the queue rather than scheduling its return. Ruled off for
-              that reason: the eye should not land on it while reaching for an hour.
-            -->
-            <button
-              type="button"
-              class="card__menu-row card__menu-row--apart"
-              title="Take it out of the deck"
-              @click="laterOpen = false; press({ label: 'Skip', verb: 'done' })"
-            >
-              <AppIcon name="cross" :size="12" />
-              Skip it
-            </button>
-          </div>
+                Every row above puts the card back on the deck later. This one says there is no
+                later - `done` is what the deck already uses for a card that has been dealt with,
+                and it takes it out of the queue rather than scheduling its return. Ruled off for
+                that reason: the eye should not land on it while reaching for an hour.
+              -->
+              <button
+                type="button"
+                class="card__menu-row card__menu-row--apart"
+                title="Take it out of the deck"
+                @click="laterOpen = false; press({ label: 'Skip', verb: 'done' })"
+              >
+                <AppIcon name="cross" :size="12" />
+                Skip it
+              </button>
+            </div>
+          </DevPopover>
         </div>
 
         <button
@@ -1683,7 +1677,12 @@ const waitedOnLine = computed(() => (!overdue.value && props.task.waitingHours &
           `groups`. The control says the decision and the menu holds the answers; one that asks
           before it goes says so in the row, and the menu waits for the second press.
         -->
-        <div v-for="group in groups" :key="group.label" class="card__overflow card__group">
+        <div
+          v-for="group in groups"
+          :key="group.label"
+          :ref="(el) => { groupBoxes[group.label] = el as HTMLElement | null; }"
+          class="card__overflow card__group"
+        >
           <AppButton
             variant="ghost"
             size="md"
@@ -1693,22 +1692,32 @@ const waitedOnLine = computed(() => (!overdue.value && props.task.waitingHours &
             @click="groupOpen = groupOpen === group.label ? '' : group.label"
           >{{ group.label }}</AppButton>
 
-          <div v-if="groupOpen === group.label" class="u-popover card__menu">
-            <button
-              v-for="action in group.actions"
-              :key="action.label"
-              type="button"
-              class="card__menu-row"
-              :class="{ 'card__sure': confirming === action.label }"
-              @click="pressGrouped(action)"
-              @mousedown="onAux(action, $event)"
-              @auxclick="onAux(action, $event)"
-            >
-              <!-- Only where an agent is what answers: see `groups`. -->
-              <AppIcon v-if="group.agentic" name="sparkle" :size="12" />
-              {{ labelOf(action) }}
-            </button>
-          </div>
+          <DevPopover
+            focus
+            align="start"
+            side="above"
+            :open="groupOpen === group.label"
+            :anchor="groupBoxes[group.label]"
+            @close="closeGroup"
+          >
+            <div class="card__menu">
+              <button
+                v-for="action in group.actions"
+                :key="action.label"
+                type="button"
+                role="menuitem"
+                class="card__menu-row"
+                :class="{ 'card__sure': confirming === action.label }"
+                @click="pressGrouped(action)"
+                @mousedown="onAux(action, $event)"
+                @auxclick="onAux(action, $event)"
+              >
+                <!-- Only where an agent is what answers: see `groups`. -->
+                <AppIcon v-if="group.agentic" name="sparkle" :size="12" />
+                {{ labelOf(action) }}
+              </button>
+            </div>
+          </DevPopover>
         </div>
 
         <!--
@@ -1747,18 +1756,28 @@ const waitedOnLine = computed(() => (!overdue.value && props.task.waitingHours &
             @click="navOpen = !navOpen"
           >Elsewhere</AppButton>
 
-          <div v-if="navOpen" class="u-popover card__menu">
-            <button
-              v-for="action in navs"
-              :key="action.label"
-              type="button"
-              class="card__menu-row"
-              @click="navOpen = false; press(action)"
-            >
-              <AppIcon name="expand" :size="12" />
-              {{ action.label }}
-            </button>
-          </div>
+          <DevPopover
+            focus
+            align="start"
+            side="above"
+            :open="navOpen"
+            :anchor="navBox"
+            @close="navOpen = false"
+          >
+            <div class="card__menu">
+              <button
+                v-for="action in navs"
+                :key="action.label"
+                type="button"
+                role="menuitem"
+                class="card__menu-row"
+                @click="navOpen = false; press(action)"
+              >
+                <AppIcon name="expand" :size="12" />
+                {{ action.label }}
+              </button>
+            </div>
+          </DevPopover>
         </div>
 
         <!--
@@ -2156,23 +2175,11 @@ const waitedOnLine = computed(() => (!overdue.value && props.task.waitingHours &
 
 .card__snooze-more:hover { color: var(--text); border-color: var(--border-strong); }
 
-/*
- * Hung from the right, because the control is in the right-hand corner: opening left would
- * put the menu off the card. `.u-popover` is the surface; this only places it.
- */
 /* The row that is not a snooze, kept off the reflex path. */
 .card__menu-row--apart {
   margin-top: 3px;
   padding-top: 7px;
   border-top: 1px solid var(--border);
-}
-
-.card__snooze-menu {
-  position: absolute;
-  top: calc(100% + var(--s1, 4px));
-  right: 0;
-  z-index: 5;
-  min-width: 150px;
 }
 
 .card__head-line {
@@ -2747,12 +2754,10 @@ a.card__ident:hover { background: var(--surface-raised); color: var(--text); tex
  * where the buttons end; the separation is a gap, and a gap is the same on every card.
  */
 
-/* The overflow, which is what keeps the row one row. `.u-popover` is the surface; this places it. */
-.card__overflow { position: relative; flex: 0 0 auto; }
+/* The overflow, which is what keeps the row one row. The menus are DevPopovers, over the card. */
+.card__overflow { flex: 0 0 auto; }
 
 .card__menu {
-  bottom: calc(100% + var(--s2));
-  left: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;

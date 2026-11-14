@@ -13,12 +13,12 @@
 import { agentLabel } from '../../workspace-status';
 import { cliMark } from '../../agent-clis.mjs';
 import CliMark from '../CliMark.vue';
-import TabMenu from './TabMenu.vue';
+import SMenu from '../ui/SMenu.vue';
 
 export default {
   name: 'ConversationTab',
 
-  components: { CliMark, TabMenu },
+  components: { CliMark, SMenu },
 
   emits: ['rename', 'popout', 'close', 'fork'],
 
@@ -146,9 +146,14 @@ export default {
       this.renaming = false;
     },
 
-    /** Right-click: the same list the caret opens, at the caret rather than at the pointer. */
+    /**
+     * Right-click: the same list the caret opens, at the caret rather than at the pointer. Not
+     * while something chosen from it is still running - see `busy`.
+     */
     openMenu() {
-      this.$refs.menu?.show?.();
+      if (!this.busy) {
+        this.$refs.menu?.show?.();
+      }
     },
 
     /** One row chosen. The ids are the events, so a new row is a row and nothing else. */
@@ -227,15 +232,35 @@ export default {
       >{{ title }}</span>
 
       <!-- The tab's menu, on hover or focus, in reserved trailing space so the tab holds its width. -->
-      <TabMenu
+      <!--
+        The caret is a spinner and opens nothing while something chosen from it is still running:
+        the two slow actions take a second or two in the pod, and a fork pressed twice is two
+        copies of one history and a tab nobody meant.
+      -->
+      <SMenu
         v-if="menu.length"
         ref="menu"
         class="conversation-tab__control conversation-tab__control--menu"
         :items="menu"
-        :busy="busy"
-        :aria-label="`Actions for ${ title }`"
         @select="onMenu"
-      />
+      >
+        <template #toggle="{ open, toggle }">
+          <button
+            type="button"
+            class="conversation-tab__caret"
+            :class="{ 'conversation-tab__caret--open': open }"
+            :aria-label="`Actions for ${ title }`"
+            :aria-expanded="open ? 'true' : 'false'"
+            :disabled="busy"
+            aria-haspopup="menu"
+            @click.stop.prevent="toggle"
+            @mousedown.stop
+            @dblclick.stop
+          >
+            <i :class="busy ? 'icon icon-spinner icon-spin' : 'icon icon-chevron-down'" />
+          </button>
+        </template>
+      </SMenu>
     </template>
   </span>
 </template>
@@ -344,7 +369,29 @@ export default {
 
     // ...and while its list is open the caret stays put, or choosing a row would mean chasing a
     // control that vanished when the pointer left the tab.
-    &__control--menu:has(.tab-menu__caret--open) { display: flex; }
+    &__control--menu:has(.conversation-tab__caret--open) { display: flex; }
+
+    // The same 20px glyph as the rename and close controls beside it, so they read as one set.
+    &__caret {
+      display:         inline-flex;
+      align-items:     center;
+      justify-content: center;
+      width:           20px;
+      height:          20px;
+      min-height:      0;
+      padding:         0;
+      border:          none;
+      border-radius:   var(--dev-r-xs);
+      background:      none;
+      color:           var(--body-text);
+      cursor:          pointer;
+      opacity:         0.6;
+
+      .icon { font-size: 10px; }
+
+      &:hover,
+      &--open { opacity: 1; background: var(--default-hover-bg, var(--body-bg)); }
+    }
   }
 
   @keyframes conversation-tab-dot-pulse {

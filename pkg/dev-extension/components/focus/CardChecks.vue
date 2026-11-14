@@ -16,10 +16,10 @@
  * `PR #19220` it is a statement about sat in the header, a card's width away. `joined` draws it as
  * the second half of that identifier - see `.card__pr` in FocusCard, which owns the one border.
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, ref } from 'vue';
 import AppIcon from './AppIcon.vue';
 import CheckList from './CheckList.vue';
-import { under } from './popover';
+import DevPopover from '../DevPopover.vue';
 import type { CardCheck, CardCi } from '../../focus-artifacts';
 
 const props = defineProps<{
@@ -47,36 +47,16 @@ const props = defineProps<{
   joined?: boolean;
 }>();
 
+/** Clicked rather than hovered, so reading the list does not depend on keeping the pointer still. */
 const open = ref(false);
-const root = ref<HTMLElement | null>(null);
 const badge = ref<HTMLElement | null>(null);
-const spot = ref<Record<string, string>>({});
 
 /** The ones with names, which is what the popover is for. See `ci` for how many there are. */
 const named = computed(() => props.checks.filter((check) => check.state === 'failed'));
-
-function toggle() {
-  open.value = !open.value;
-  if (open.value) {
-    spot.value = under(badge.value, 420);
-  }
-}
-
-/** Clicked rather than hovered, so reading the list does not depend on keeping the pointer still. */
-function away(event: MouseEvent) {
-  const inList = (event.target as HTMLElement)?.closest?.('.ck__list');
-
-  if (open.value && root.value && !root.value.contains(event.target as Node) && !inList) {
-    open.value = false;
-  }
-}
-
-onMounted(() => window.addEventListener('click', away, true));
-onBeforeUnmount(() => window.removeEventListener('click', away, true));
 </script>
 
 <template>
-  <div ref="root" class="ck" :class="{ 'ck--joined': joined }">
+  <div class="ck" :class="{ 'ck--joined': joined }">
     <button
       v-if="ci.failing"
       ref="badge"
@@ -85,7 +65,7 @@ onBeforeUnmount(() => window.removeEventListener('click', away, true));
       :class="{ 'ck__badge--on': open }"
       :title="open ? 'Hide which ones' : 'See which ones are failing'"
       :aria-expanded="open ? 'true' : 'false'"
-      @click="toggle"
+      @click="open = !open"
     >
       <AppIcon name="cross" :size="11" />
       {{ claimed === 'checks' ? 'which ones' : `${ ci.failing } failing` }}
@@ -93,23 +73,23 @@ onBeforeUnmount(() => window.removeEventListener('click', away, true));
     </button>
 
     <!--
-      Teleported, because every box between this badge and the page clips it.
-
-      `.ev`, `.card__facts`, `.card__body` and `.card` are all `overflow: hidden`, each for its own
-      good reason, and the deck transforms the card besides - so an absolute popover is cut off at
-      the fact line and a fixed one is fixed to the transform. It goes to the body carrying
-      `.dev-focus`, which is where this view's tokens are declared, and `under` gives it somewhere
-      to be. Same shape as MediaViewer and TextModal, for the same reason.
+      A DevPopover, because every box between this badge and the page clips it: `.ev`,
+      `.card__facts`, `.card__body` and `.card` are all `overflow: hidden`, each for its own good
+      reason, and the deck transforms the card besides.
     -->
-    <Teleport to="body">
-      <div class="dev-focus">
-        <Transition name="ck">
-          <div v-if="open && named.length" class="u-popover ck__list" :style="spot">
-            <CheckList :checks="named" :failing="ci.failing" />
-          </div>
-        </Transition>
+    <DevPopover
+      focus
+      align="start"
+      role="dialog"
+      aria-label="Failing checks"
+      :open="open && named.length > 0"
+      :anchor="badge"
+      @close="open = false"
+    >
+      <div class="ck__list">
+        <CheckList :checks="named" :failing="ci.failing" />
       </div>
-    </Teleport>
+    </DevPopover>
   </div>
 </template>
 
@@ -146,9 +126,4 @@ onBeforeUnmount(() => window.removeEventListener('click', away, true));
 }
 
 .ck__list { max-height: 60vh; overflow: hidden auto; }
-
-.ck-enter-active { transition: opacity var(--fast) var(--ease-out), transform var(--fast) var(--ease-out); }
-.ck-leave-active { transition: opacity var(--fast) linear; }
-.ck-enter-from,
-.ck-leave-to { opacity: 0; transform: translateY(-4px); }
 </style>

@@ -13,12 +13,15 @@
 // through `changed` rather than re-reading the pull request itself: the page that owns the detail
 // decides when to read GitHub again.
 import { requestReviewers, removeReviewers, reviewerPool } from '../../github';
+import DevPopover from '../DevPopover.vue';
 
 /** GitHub's own ceiling on one pull request, and what its panel says. */
 const MAX = 15;
 
 export default {
   name: 'Reviewers',
+
+  components: { DevPopover },
 
   props: {
     repo: {
@@ -69,8 +72,6 @@ export default {
       busy:   '',
       /** Which row the keyboard is on, as an index into `choices`. */
       active: 0,
-      top:    0,
-      left:   0,
       width:  0,
     };
   },
@@ -151,21 +152,15 @@ export default {
     },
   },
 
-  beforeUnmount() {
-    this.unbind();
-  },
-
   methods: {
     togglePanel() {
       return this.open ? this.close() : this.show();
     },
 
     /**
-     * Open the picker under the gear.
-     *
-     * Fixed to the viewport and measured off the trigger, the way SMenu does it: this column
-     * scrolls and the panel would otherwise be clipped by it. Its width follows the block rather
-     * than the gear, so the logins have room.
+     * Open the picker under the gear, right edges together as GitHub's is - not at the block's
+     * left edge, which in a wide modal was most of the screen away from what was pressed. Its
+     * width follows the block rather than the gear, so the logins have room.
      */
     show() {
       const anchor = this.$refs.block?.getBoundingClientRect();
@@ -173,48 +168,24 @@ export default {
       if (!anchor) {
         return;
       }
-      this.top = anchor.bottom + 4;
       this.width = Math.max(260, Math.min(360, anchor.width));
-      // Under the gear, right edges together, as GitHub's does - not at the block's left edge,
-      // which in a wide modal was most of the screen away from what was pressed.
-      this.left = Math.max(8, anchor.right - this.width);
       this.filter = '';
       this.active = 0;
       this.open = true;
       this.loadPool();
-      this.$nextTick(() => {
-        const panel = this.$refs.panel;
-
-        if (panel && this.top + panel.offsetHeight > window.innerHeight - 8) {
-          this.top = Math.max(8, anchor.top - panel.offsetHeight - 4);
-        }
-        this.$refs.search?.focus?.();
-      });
-      document.addEventListener('keydown', this.onKey, true);
-      document.addEventListener('mousedown', this.onOutside, true);
+      this.$nextTick(() => this.$refs.search?.focus?.());
     },
 
-    close() {
-      if (!this.open) {
-        return;
-      }
+    /** Shut; from Escape, back to the gear, which is where the keyboard was before it opened. */
+    close(why) {
       this.open = false;
-      this.unbind();
-    },
-
-    unbind() {
-      document.removeEventListener('keydown', this.onKey, true);
-      document.removeEventListener('mousedown', this.onOutside, true);
-    },
-
-    onKey(e) {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        this.close();
+      if (why === 'escape') {
         this.$refs.trigger?.focus?.();
-
-        return;
       }
+    },
+
+    /** The keyboard walks the rows from the filter box; Escape is DevPopover's. */
+    onKey(e) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
         const last = this.choices.length - 1;
@@ -223,19 +194,13 @@ export default {
           return;
         }
         this.active = Math.min(last, Math.max(0, this.active + (e.key === 'ArrowDown' ? 1 : -1)));
-        this.$nextTick(() => this.$refs.panel?.querySelector('.reviewers__choice--active')?.scrollIntoView({ block: 'nearest' }));
+        this.$nextTick(() => this.$refs.choices?.querySelector('.reviewers__choice--active')?.scrollIntoView({ block: 'nearest' }));
 
         return;
       }
       if (e.key === 'Enter' && this.choices[this.active]) {
         e.preventDefault();
         this.toggle(this.choices[this.active].who);
-      }
-    },
-
-    onOutside(e) {
-      if (!this.$refs.panel?.contains(e.target) && !this.$refs.block?.contains(e.target)) {
-        this.close();
       }
     },
 
@@ -368,14 +333,17 @@ export default {
       No reviews
     </p>
 
-    <Teleport to="body">
+    <DevPopover
+      :open="open"
+      :anchor="$refs.block"
+      role="listbox"
+      aria-label="Request reviewers"
+      @close="close"
+    >
       <div
-        v-if="open"
-        ref="panel"
         class="reviewers__panel"
-        :style="{ top: `${ top }px`, left: `${ left }px`, width: `${ width }px` }"
-        role="listbox"
-        aria-label="Request reviewers"
+        :style="{ width: `${ width }px` }"
+        @keydown="onKey"
       >
         <div class="reviewers__panel-head">Request up to {{ max }} reviewers</div>
         <input
@@ -385,7 +353,6 @@ export default {
           type="text"
           placeholder="Type or choose a user"
           aria-label="Filter users"
-          @keydown.enter.prevent
         >
         <div
           v-if="loading && !pool.length"
@@ -393,7 +360,10 @@ export default {
         >
           <i class="icon icon-spinner icon-spin" /> Reading the collaborators…
         </div>
-        <ul class="reviewers__choices">
+        <ul
+          ref="choices"
+          class="reviewers__choices"
+        >
           <li
             v-for="(choice, i) in choices"
             :key="choice.who"
@@ -436,7 +406,7 @@ export default {
           </li>
         </ul>
       </div>
-    </Teleport>
+    </DevPopover>
   </div>
 </template>
 
@@ -561,14 +531,10 @@ export default {
   // ── The picker ────────────────────────────────────────────────────────────────────────────
 
   /*
-   * Teleported to `<body>`, so two things the column gave it do not come along.
-   *
-   * Above a modal: the rail opens its Pull request section in a DevModal (z-index 1200, and a
-   * DevDialog is 3000), and at 100 the picker opened behind it - the gear looked dead. Over both.
-   *
-   * The `--pr-*` palette: it is declared on `.pr-review`/`.pr-tokens` (panel.scss), and out at
-   * `<body>` there is no such ancestor, so every colour here resolved to nothing. The ones this
-   * panel uses are declared on it, with panel.scss's values.
+   * In a DevPopover, which is on the body - so the `--pr-*` palette does not come along: it is
+   * declared on `.pr-review`/`.pr-tokens` (panel.scss), and out at `<body>` there is no such
+   * ancestor, so every colour here resolved to nothing. The ones this panel uses are declared
+   * on it, with panel.scss's values.
    */
   &__panel {
     --pr-bg:       var(--body-bg);
@@ -579,16 +545,12 @@ export default {
     --pr-muted:    var(--muted);
     --pr-success:  var(--status-done);
 
-    position:       fixed;
-    z-index:        3100;
     color:          var(--pr-text);
     display:        flex;
     flex-direction: column;
     max-height:     min(60vh, 420px);
-    border:         1px solid var(--pr-border);
-    border-radius:  var(--r-sm);
-    background:     var(--pr-bg);
-    box-shadow:     0 8px 24px rgba(0, 0, 0, .3);
+    max-width:      100%;
+    border-radius:  inherit;
     overflow:       hidden;
   }
 

@@ -1,0 +1,331 @@
+<script>
+// Everything that floats beside the control that opened it: menus, the reviewer picker, a card's
+// popovers, the hover cards on a row.
+//
+// There were ten of these and seven ways of placing them. Each one measured its button, guessed
+// a corner, listened on the document for a click elsewhere and for Escape - some while closed as
+// well as open, some at the capture phase and some not, some not at all - and picked a z-index
+// to beat whatever had been in the way: 40, 100, 1000, 1100, 1400, 2000, 3100. So a menu in a
+// dialog took Escape from the dialog or lost it to the dialog depending on which one it was.
+//
+// This is all of that once:
+//
+//   - teleported to the body, because every one of them is opened from inside something that
+//     clips - a scrolling tab row, a card that is `overflow: hidden` four boxes deep and
+//     transformed by the deck besides, a column in a dialog - and no z-index reaches out of a
+//     clipping ancestor;
+//   - placed by menu-place.mjs from what the control and the panel actually measure, after the
+//     panel has rendered (it is hidden for that one frame rather than drawn somewhere and
+//     moved), and placed again on any scroll or resize while it is open, because the panel is
+//     fixed to the window and the control is not;
+//   - on the pile of open layers (layers.ts) while it is open, which is what gives it Escape
+//     before the dialog under it and closes it on a press anywhere else - and nothing is
+//     listened for while it is shut.
+//
+// The panel is the surface - the edge, the background, the shadow - and the slot is what is in
+// it. A caller styles its own content rather than this element: a slot's elements carry the
+// caller's scope, and this element carries this file's.
+import { placeMenu } from '../menu-place.mjs';
+import { depthOf, openLayer } from './layers';
+
+export default {
+  name: 'DevPopover',
+
+  inheritAttrs: false,
+
+  props: {
+    open: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /**
+     * What it hangs from: an element, or a point `{ x, y }` - where a right-click landed.
+     *
+     * A press on an element anchor is not a press outside, so the control that opened the panel
+     * can close it with the same press rather than the press closing it and the click opening it
+     * again.
+     */
+    anchor: {
+      type:    null,
+      default: null,
+    },
+
+    /** `end`: right edges together, a caret's menu. `start`: left edges together. */
+    align: {
+      type:    String,
+      default: 'end',
+    },
+
+    /** The side tried first: `below`, `above`, or `right` for beside the anchor. */
+    side: {
+      type:    String,
+      default: 'below',
+    },
+
+    /**
+     * In the Focus view's look rather than the dashboard's. Its tokens are declared on
+     * `.dev-focus`, and this is on the body, outside that element - so the class travels with
+     * the panel, as it does with DevModal's `focus`.
+     */
+    focus: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Along the bottom of the screen rather than beside the anchor: the shape a phone wants. */
+    sheet: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** False for a hover card. See `holds` in layers.ts. */
+    holds: {
+      type:    Boolean,
+      default: true,
+    },
+
+    role: {
+      type:    String,
+      default: 'menu',
+    },
+  },
+
+  /** `close`, with why: 'escape' or 'outside'. Opening and closing are the caller's state. */
+  emits: ['close'],
+
+  data() {
+    return {
+      at: {
+        top: 0, left: 0, maxHeight: 0, above: false,
+      },
+      /** False for the one frame between rendering the panel and measuring it. */
+      placed: false,
+      depth:  0,
+    };
+  },
+
+  computed: {
+    placement() {
+      const z = `calc(var(--dev-z-popover) + ${ this.depth })`;
+
+      if (this.sheet) {
+        return { zIndex: z };
+      }
+
+      return {
+        top:        `${ this.at.top }px`,
+        left:       `${ this.at.left }px`,
+        maxHeight:  this.at.maxHeight ? `${ this.at.maxHeight }px` : null,
+        visibility: this.placed ? null : 'hidden',
+        zIndex:     z,
+      };
+    },
+  },
+
+  watch: {
+    open(now) {
+      return now ? this.show() : this.hide();
+    },
+
+    // A hover card moving from one row to the next is the same panel with a new anchor.
+    anchor() {
+      if (this.open) {
+        this.$nextTick(this.place);
+      }
+    },
+  },
+
+  mounted() {
+    if (this.open) {
+      this.show();
+    }
+  },
+
+  beforeUnmount() {
+    this.hide();
+  },
+
+  methods: {
+    show() {
+      if (this.closeLayer) {
+        return;
+      }
+      this.placed = false;
+      this.layer = {
+        holds:     this.holds,
+        contains:  (node) => !!(this.$refs.panel?.contains(node) || this.anchorEl()?.contains(node)),
+        onOutside: () => this.$emit('close', 'outside'),
+        onKey:     (event) => {
+          if (event.key !== 'Escape') {
+            return false;
+          }
+          event.stopPropagation();
+          // Focus goes back to the control only when it was in here: a hover card closed from
+          // the keyboard should not move the caret of somebody typing elsewhere.
+          const inside = this.$refs.panel?.contains(document.activeElement);
+
+          this.$emit('close', 'escape');
+          if (inside) {
+            this.anchorEl()?.focus?.({ preventScroll: true });
+          }
+
+          return true;
+        },
+      };
+      this.closeLayer = openLayer(this.layer);
+      this.depth = depthOf(this.layer);
+      // Captured, because what moves the anchor is usually an inner scroller - a tab row, a
+      // column - and its scroll does not bubble to the window.
+      window.addEventListener('scroll', this.place, true);
+      window.addEventListener('resize', this.place);
+      this.$nextTick(this.place);
+    },
+
+    hide() {
+      if (!this.closeLayer) {
+        return;
+      }
+      this.closeLayer();
+      this.closeLayer = null;
+      window.removeEventListener('scroll', this.place, true);
+      window.removeEventListener('resize', this.place);
+    },
+
+    anchorEl() {
+      return this.anchor instanceof Element ? this.anchor : null;
+    },
+
+    anchorRect() {
+      const el = this.anchorEl();
+
+      if (el) {
+        return el.getBoundingClientRect();
+      }
+      const { x, y } = this.anchor || {};
+
+      return Number.isFinite(x) && Number.isFinite(y) ? {
+        top: y, bottom: y, left: x, right: x, width: 0, height: 0,
+      } : null;
+    },
+
+    /**
+     * Put it where it fits, from what both rectangles measure.
+     *
+     * The panel's height is its content's rather than its box's: once a short window has capped
+     * it, the box is the cap, and placing by that would decide it fits and uncap it on the next
+     * scroll - a panel that grew and shrank as the page moved.
+     */
+    place() {
+      if (!this.open || this.sheet) {
+        this.placed = true;
+
+        return;
+      }
+      const anchor = this.anchorRect();
+      const panel = this.$refs.panel;
+
+      if (!anchor || !panel) {
+        // Shown where it last was rather than open and invisible, which reads as a dead control.
+        this.placed = true;
+
+        return;
+      }
+      const box = panel.getBoundingClientRect();
+      const height = Math.max(box.height, panel.scrollHeight + panel.offsetHeight - panel.clientHeight);
+
+      this.at = placeMenu(anchor, { width: box.width, height }, { width: window.innerWidth, height: window.innerHeight }, {
+        align: this.align, side: this.side,
+      });
+      this.placed = true;
+    },
+  },
+};
+</script>
+
+<template>
+  <Teleport to="body">
+    <!-- The Focus view's popovers ease in; the dashboard's menus are simply there. -->
+    <Transition
+      name="dev-popover"
+      :css="focus"
+    >
+      <div
+        v-if="open"
+        ref="panel"
+        v-bind="$attrs"
+        class="dev-popover"
+        :class="{
+          'dev-focus': focus,
+          'dev-popover--focus': focus,
+          'dev-popover--above': at.above,
+          'dev-popover--capped': !!at.maxHeight && !sheet,
+          'dev-popover--sheet': sheet,
+        }"
+        :role="role"
+        :style="placement"
+      >
+        <slot />
+      </div>
+    </Transition>
+  </Teleport>
+</template>
+
+<style lang="scss" scoped>
+/*
+ * The dashboard's look: the page's background, its border, a shadow that lifts it off the page.
+ * Sized by its content and never wider than the window.
+ *
+ * It scrolls inside itself only when `place` has had to cap it - `overscroll-behavior` keeps that
+ * scroll out of the page under it. Otherwise it clips nothing, because what is in it may open
+ * something of its own past its edge: the line-label picker's suggestions hang below it.
+ */
+.dev-popover {
+  position:            fixed;
+  width:               max-content;
+  max-width:           calc(100vw - 16px);
+  margin:              0;
+  background:          var(--body-bg);
+  color:               var(--body-text);
+  border:              1px solid var(--border);
+  border-radius:       var(--dev-r-ctl);
+  box-shadow:          0 8px 24px rgba(0, 0, 0, .3);
+
+  // Flipped above its control: the shadow falls the other way, or it hangs from nothing.
+  &--above { box-shadow: 0 -8px 24px rgba(0, 0, 0, .3); }
+
+  &--capped,
+  &--sheet {
+    overflow-y:          auto;
+    overscroll-behavior: contain;
+  }
+
+  // The Focus view's: its surface, its stronger edge, its larger radius and its own padding.
+  &--focus {
+    min-width:     220px;
+    max-width:     min(420px, 80vw);
+    padding:       var(--s3);
+    background:    var(--surface);
+    color:         var(--text);
+    border-color:  var(--border-strong);
+    border-radius: var(--r-lg);
+    box-shadow:    var(--shadow-3);
+    font-family:   var(--font);
+  }
+
+  &--sheet {
+    inset:         auto 0 0 0;
+    width:         auto;
+    max-width:     none;
+    max-height:    80vh;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-width:  1px 0 0;
+    border-radius: var(--r-sm) var(--r-sm) 0 0;
+  }
+}
+
+.dev-popover-enter-active { transition: opacity var(--fast) var(--ease-out), transform var(--fast) var(--ease-out); }
+.dev-popover-leave-active { transition: opacity var(--fast) linear; }
+.dev-popover-enter-from,
+.dev-popover-leave-to { opacity: 0; transform: translateY(-4px); }
+</style>

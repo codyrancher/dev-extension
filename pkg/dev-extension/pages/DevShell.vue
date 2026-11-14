@@ -24,6 +24,7 @@ import ClaudeLogo from '../components/ClaudeLogo.vue';
 import FocusMark from '../components/FocusMark.vue';
 import VpnLogin from '../components/VpnLogin.vue';
 import CreateWorkspaceModal from '../components/CreateWorkspaceModal.vue';
+import DevPopover from '../components/DevPopover.vue';
 import { createWorkspaceAsk, closeCreateWorkspace } from '../create-workspace';
 import { watch as watchApi } from '../events';
 import { VPN_PATH } from '../vpn';
@@ -36,7 +37,7 @@ export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, GlobalConversations, ClaudeLogo, FocusMark, VpnLogin, CreateWorkspaceModal
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, GlobalConversations, ClaudeLogo, FocusMark, VpnLogin, CreateWorkspaceModal, DevPopover
   },
 
   data() {
@@ -131,7 +132,6 @@ export default {
       this.vpn = value || null;
     }, { every: 5000 });
     document.addEventListener('keydown', this.onKey);
-    document.addEventListener('click', this.onDocClick, true);
     // One probe, so a page whose websockets cannot connect says so once instead of leaving
     // every terminal dead and the console full of the same line. See sockets.ts.
     if (await socketsWork() === 'blocked') {
@@ -143,7 +143,6 @@ export default {
   beforeUnmount() {
     this.stopVpn?.();
     document.removeEventListener('keydown', this.onKey);
-    document.removeEventListener('click', this.onDocClick, true);
   },
 
   methods: {
@@ -157,24 +156,10 @@ export default {
       this.conversations = true;
     },
 
+    /** Escape shuts the phone's drawer. The wordmark menu is a DevPopover, which shuts itself. */
     onKey(event) {
       if (event.key === 'Escape') {
         this.drawer = false;
-        this.menu = false;
-      }
-    },
-
-    /**
-     * A click outside the wordmark menu closes it.
-     *
-     * Captured on the document rather than an overlay, because an overlay over the whole page
-     * would eat the first click on whatever the person actually wanted next - opening a menu
-     * should not cost a click elsewhere. `contains` lets the toggle button handle its own
-     * click first, so this never fights the button that opens it.
-     */
-    onDocClick(event) {
-      if (this.menu && !this.$refs.brandWrap?.contains(event.target)) {
-        this.menu = false;
       }
     },
 
@@ -233,39 +218,43 @@ export default {
               :class="menu ? 'icon icon-chevron-up' : 'icon icon-chevron-down'"
             />
           </button>
-          <div
-            v-if="menu"
-            class="dev-top__menu"
+          <DevPopover
+            align="start"
             data-testid="dev-menu"
+            :open="menu"
+            :anchor="$refs.brandWrap"
+            @close="menu = false"
           >
-            <router-link
-              :to="homeTo"
-              class="dev-top__item"
-              @click="menu = false"
-            >
-              <ClaudeLogo class="dev-top__item-logo" /> Dev
-            </router-link>
-            <router-link
-              :to="focusTo"
-              class="dev-top__item"
-              data-testid="dev-menu-focus"
-              @click="menu = false"
-            >
-              <FocusMark class="dev-top__item-mark" /> Focus
-            </router-link>
-            <span
-              v-if="principal && principal.loginName"
-              class="dev-top__who"
-            >{{ principal.loginName }}</span>
-            <button
-              type="button"
-              class="dev-top__item"
-              data-testid="dev-back-to-rancher"
-              @click="toRancher"
-            >
-              <i class="icon icon-chevron-left" /> Back to Rancher
-            </button>
-          </div>
+            <div class="dev-top__menu">
+              <router-link
+                :to="homeTo"
+                class="dev-top__item"
+                @click="menu = false"
+              >
+                <ClaudeLogo class="dev-top__item-logo" /> Dev
+              </router-link>
+              <router-link
+                :to="focusTo"
+                class="dev-top__item"
+                data-testid="dev-menu-focus"
+                @click="menu = false"
+              >
+                <FocusMark class="dev-top__item-mark" /> Focus
+              </router-link>
+              <span
+                v-if="principal && principal.loginName"
+                class="dev-top__who"
+              >{{ principal.loginName }}</span>
+              <button
+                type="button"
+                class="dev-top__item"
+                data-testid="dev-back-to-rancher"
+                @click="toRancher"
+              >
+                <i class="icon icon-chevron-left" /> Back to Rancher
+              </button>
+            </div>
+          </DevPopover>
         </div>
         <span
           v-if="where"
@@ -449,17 +438,10 @@ export default {
 
   &__spacer { flex: 1 1 auto; }
 
+  // The list; the surface and the placing are DevPopover's.
   &__menu {
-    position:      absolute;
-    top:           calc(100% + 4px);
-    left:          0;
-    z-index:       100;
-    min-width:     200px;
-    padding:       var(--dev-space-2) 0;
-    background:    var(--body-bg);
-    border:        1px solid var(--border);
-    border-radius: var(--r-md);
-    box-shadow:    0 8px 24px rgba(0, 0, 0, 0.3);
+    min-width: 200px;
+    padding:   var(--dev-space-2) 0;
   }
 
   &__who {

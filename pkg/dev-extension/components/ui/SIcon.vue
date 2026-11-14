@@ -88,7 +88,11 @@ export default {
   name: 'SIcon',
 
   props: {
-    /** A name from the design's icon set. Anything unknown renders nothing. */
+    /**
+     * A name from the design's icon set, or one of the font's own classes (`icon-edit`) - the
+     * vocabulary the shell's menus and the CLI choices were written in. Anything else renders
+     * nothing.
+     */
     name: {
       type:     String,
       required: true,
@@ -103,7 +107,7 @@ export default {
 
   computed: {
     fontClass() {
-      return FONT[this.name] || null;
+      return FONT[this.name] || (/^icon-[a-z0-9-]+$/.test(this.name) ? this.name : null);
     },
 
     svgPath() {
