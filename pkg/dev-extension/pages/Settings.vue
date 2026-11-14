@@ -1134,18 +1134,18 @@ export default {
     }
 
     /*
-     * The CLI choices, which are a list of the same shape with one column fewer.
+     * The CLI choices, which are a list of the same shape with one cell fewer.
      *
      * It was given `dev-settings__apps`, a class this stylesheet has never defined - so the
      * rows had no grid to be cells of, and `display: contents` on each label dissolved it into
      * nothing at all: the radio, the name and the sentence after it ran together as inline text
-     * with the second radio stranded at the right edge. Three columns because these rows have
-     * three cells; in a `display: contents` grid a row with the wrong number of cells does not
+     * with the second radio stranded at the right edge. Two columns because these rows have
+     * two cells; in a `display: contents` grid a row with the wrong number of cells does not
      * wrap, it pushes the next row along by the difference.
      */
     &__choices {
       display:               grid;
-      grid-template-columns: max-content max-content minmax(0, 1fr);
+      grid-template-columns: max-content minmax(0, 1fr);
       align-items:           baseline;
       gap:                   var(--dev-space-3) var(--dev-space-4);
       margin-top:            0;
