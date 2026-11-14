@@ -9,9 +9,10 @@
 import Loading from '@shell/components/Loading';
 import { Banner } from '@components/Banner';
 import { RcButton } from '@components/RcButton';
-import ConfirmDeleteWorkspace from '../components/ConfirmDeleteWorkspace.vue';
 import DevTable from '../components/ui/DevTable.vue';
-import { listAllWorkspaces, setWorkspaceRunning } from '../api';
+import DevDialog from '../components/DevDialog.vue';
+import ask from '../components/ask';
+import { deleteWorkspace, listAllWorkspaces, setWorkspaceRunning } from '../api';
 import { watch } from '../events';
 import { lastWorkspace } from '../recent';
 import { openCreateWorkspace } from '../create-workspace';
@@ -30,8 +31,10 @@ export default {
   name: 'DevWorkspaces',
 
   components: {
-    DevTable, Loading, Banner, RcButton, ConfirmDeleteWorkspace
+    DevTable, Loading, Banner, RcButton, DevDialog
   },
+
+  mixins: [ask],
 
   async fetch() {
     this.rows = await listAllWorkspaces();
@@ -65,8 +68,6 @@ export default {
     return {
       rows:         [],
       error:        '',
-      // The workspace a delete has been asked for, and is waiting on a confirmation for.
-      deleting:     null,
       // Names with a start or stop in flight, so their buttons cannot be pressed twice
       // before the list has caught up with the first press.
       busy:         [],
@@ -162,21 +163,28 @@ export default {
       return this.run(workspace, () => setWorkspaceRunning(workspace.name, false));
     },
 
-    // Deleting a workspace deletes its namespace, which is not something to do on a stray
-    // click, so it is asked about by name first.
-    confirmDelete(workspace) {
+    /*
+     * Deleting a workspace deletes its namespace, which is not something to do on a stray click,
+     * so it is asked about by name first - and the delete runs with the question still up, its
+     * button spinning, so the few seconds it takes are seen to be taken.
+     */
+    async confirmDelete(workspace) {
       this.error = '';
-      this.deleting = workspace;
-    },
+      try {
+        const gone = await this.askQuestion({
+          title:        `Delete ${ workspace.name }?`,
+          message:      `This removes the Apps Plus installation ${ workspace.name }, and with it the namespace ${ workspace.namespace } and everything in it. It cannot be undone.`,
+          confirmLabel: 'Delete',
+          danger:       true,
+          work:         () => deleteWorkspace(this.$store, workspace.name),
+        });
 
-    onDeleted() {
-      this.deleting = null;
-      this.refresh();
-    },
-
-    onDeleteError(message) {
-      this.deleting = null;
-      this.error = message;
+        if (gone) {
+          this.refresh();
+        }
+      } catch (e) {
+        this.error = e?.message || String(e);
+      }
     },
   },
 };
@@ -274,12 +282,11 @@ export default {
       </template>
     </DevTable>
 
-    <ConfirmDeleteWorkspace
-      v-if="deleting"
-      :workspace="deleting"
-      @close="deleting = null"
-      @deleted="onDeleted"
-      @error="onDeleteError"
+    <DevDialog
+      v-if="asking"
+      v-bind="asking.question"
+      @confirm="asking.answer(true, $event)"
+      @cancel="asking.answer(false)"
     />
   </div>
 </template>

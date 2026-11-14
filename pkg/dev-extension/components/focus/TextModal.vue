@@ -10,6 +10,9 @@
  * So the card carries a control that says what it is and how much there is, and this opens it at
  * a readable width over the top. The same shape as the whole-file view, for the same reason: it
  * is a thing you dip into and come back from.
+ *
+ * A DevModal in the Focus look with prose in it, and nothing more: the name and its props are kept
+ * because card modules held in ConfigMaps ask for `TextModal` by name (see card-api.ts).
  */
 import DevModal from '../DevModal.vue';
 import Markdown from './Markdown.vue';
@@ -38,14 +41,9 @@ const emit = defineEmits<{ (e: 'close'): void }>();
     focus
     size="medium"
     :title="title"
+    :subtitle="at"
     @close="emit('close')"
   >
-    <template
-      v-if="at"
-      #head
-    >
-      <span class="said__at">{{ at }}</span>
-    </template>
     <!--
       Prose by default, through the one component that draws prose, and whatever the caller
       gives instead: the prompt editor puts a form here.
@@ -62,8 +60,6 @@ const emit = defineEmits<{ (e: 'close'): void }>();
 </template>
 
 <style scoped>
-.said__at { color: var(--text-faint); font-size: var(--t-xs); font-weight: 400; white-space: nowrap; }
-
 /*
  * Prose is read at a fixed height, so a dialog does not change size with what is in it; a form
  * has an end, and takes its height from that.

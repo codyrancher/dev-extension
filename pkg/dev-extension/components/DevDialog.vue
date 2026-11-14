@@ -4,13 +4,15 @@
 // The browser's prompt() and confirm() ask the same things in the browser's chrome, which
 // looks like nothing else on the page and cannot be styled. This is a DevModal - the one
 // dialog - with the question in it: Escape, the veil, focus and the phone's full screen are
-// that component's. What is here is the question, the box, and Enter.
+// that component's. What is here is the question, the box, and Enter. The buttons are Rancher's
+// own, as every other dialog's are.
+import { RcButton } from '@components/RcButton';
 import DevModal from './DevModal.vue';
 
 export default {
   name: 'DevDialog',
 
-  components: { DevModal },
+  components: { DevModal, RcButton },
 
   props: {
     title:        { type: String, required: true },
@@ -34,6 +36,12 @@ export default {
     cancelLabel:  { type: String, default: 'Cancel' },
     /** A destructive confirmation: the confirm button is red. */
     danger:       { type: Boolean, default: false },
+    /**
+     * The answer is being acted on: the confirm button spins and neither button can be pressed
+     * again. Set by ask.ts for a question asked with `work`, so a delete that takes a few seconds
+     * is seen to be happening in the dialog that asked for it.
+     */
+    busy:         { type: Boolean, default: false },
   },
 
   emits: ['confirm', 'cancel'],
@@ -48,6 +56,9 @@ export default {
 
   methods: {
     confirm() {
+      if (this.busy) {
+        return;
+      }
       if (this.input && !this.optional && !this.text.trim()) {
         this.$refs.box?.focus();
 
@@ -80,22 +91,29 @@ export default {
       @keydown.enter.prevent="confirm"
     >
     <template #footer>
-      <button
+      <RcButton
         ref="ok"
+        variant="primary"
         type="button"
-        class="dev-dialog__btn dev-dialog__btn--primary"
-        :class="{ 'dev-dialog__btn--danger': danger }"
+        class="dev-dialog__ok"
+        :class="{ 'dev-dialog__ok--danger': danger }"
+        :disabled="busy"
         @click="confirm"
       >
+        <i
+          v-if="busy"
+          class="icon icon-spinner icon-spin"
+        />
         {{ confirmLabel }}
-      </button>
-      <button
+      </RcButton>
+      <RcButton
+        variant="secondary"
         type="button"
-        class="dev-dialog__btn"
+        :disabled="busy"
         @click="$emit('cancel')"
       >
         {{ cancelLabel }}
-      </button>
+      </RcButton>
     </template>
   </DevModal>
 </template>
@@ -117,29 +135,18 @@ export default {
 
     &:focus { outline: none; border-color: var(--dev-accent); }
   }
-
-  &__btn {
-    min-height:    0;
-    height:        32px;
-    padding:       0 14px;
-    font-size:     13px;
-    border-radius: var(--r-sm);
-    border:        1px solid var(--border);
-    background:    transparent;
-    color:         var(--body-text);
-    cursor:        pointer;
-
-    &:hover { border-color: var(--dev-accent); color: var(--dev-accent); }
-
-    &--primary {
-      background:   var(--dev-accent);
-      border-color: var(--dev-accent);
-      color:        var(--dev-on-accent, var(--body-bg));
-
-      &:hover { color: var(--dev-on-accent, var(--body-bg)); filter: brightness(1.08); }
-    }
-
-    &--danger { background: var(--error); border-color: var(--error); color: #fff; &:hover { color: #fff; } }
-  }
 }
+
+/*
+ * Red, for a confirmation that destroys something. RcButton has no such variant, so its primary is
+ * recoloured: from its own class down, which outranks the variant's scoped rules.
+ */
+.dev-dialog__ok--danger.rc-button,
+.dev-dialog__ok--danger.rc-button:hover {
+  background:   var(--error);
+  border-color: var(--error);
+  color:        var(--error-text, #fff);
+}
+
+.dev-dialog__ok--danger.rc-button:hover { filter: brightness(1.08); }
 </style>

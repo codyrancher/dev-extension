@@ -477,11 +477,9 @@ export default {
       v-if="open"
       size="wide"
       :title="open.def.name"
+      :subtitle="`${ KIND_WORDS[open.kind] } · ${ open.triggers.join(' · ') }`"
       @close="open = null"
     >
-      <template #head>
-        <span class="text-muted autos__modal-note">{{ KIND_WORDS[open.kind] }} &middot; {{ open.triggers.join(' · ') }}</span>
-      </template>
       <div
         class="autos__detail"
         data-testid="agent-history-modal"
@@ -683,8 +681,6 @@ export default {
       &:hover, &.s-menu__trigger--open { border-color: var(--primary); color: var(--primary); }
     }
   }
-
-  &__modal-note { font-size: 12px; font-weight: 400; }
 
   &__detail {
     display:        flex;

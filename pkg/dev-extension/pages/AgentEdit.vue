@@ -881,11 +881,9 @@ r.status.conditions.some(c => c.type === 'Ready' && c.status !== 'True')"
       v-if="doc"
       size="wide"
       :title="`/${ doc.name }`"
+      subtitle="the skill, as the agents carry it"
       @close="doc = null"
     >
-      <template #head>
-        <span class="text-muted agent-edit__modal-note">the skill, as the agents carry it</span>
-      </template>
       <pre class="agent-edit__modal-body">{{ doc.text }}</pre>
     </DevModal>
   </DevPage>
@@ -1009,8 +1007,6 @@ r.status.conditions.some(c => c.type === 'Ready' && c.status !== 'True')"
 
   &__always { display: flex; align-items: center; gap: var(--dev-space-2); margin: 0 0 var(--dev-space-3); font-size: 13px; .icon { color: var(--success); } }
   &__trigger { display: flex; flex-direction: column; gap: var(--dev-space-2); padding: var(--dev-space-2) 0 var(--dev-space-3); border-top: 1px solid var(--border); }
-
-  &__modal-note { font-size: 12px; font-weight: 400; }
 
   &__kinds { display: flex; gap: var(--dev-space-3); flex-wrap: wrap; }
 

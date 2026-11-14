@@ -26,6 +26,15 @@ export default {
     },
 
     /**
+     * A word after the title about where the thing is from or what it is: a ref, a branch, a
+     * pull request's number, a kind. Quieter than the title, and the first to give way.
+     */
+    subtitle: {
+      type:    String,
+      default: '',
+    },
+
+    /**
      * How big the panel is, which is a question about what is in it.
      *
      *   auto   - as tall as its content, up to 86vh, and 560px wide. Forms, confirmations,
@@ -277,9 +286,13 @@ export default {
             </slot>
           </div>
           <div
-            v-if="$slots.head"
+            v-if="subtitle || $slots.head"
             class="dev-modal__extra"
           >
+            <span
+              v-if="subtitle"
+              class="dev-modal__subtitle"
+            >{{ subtitle }}</span>
             <slot name="head" />
           </div>
           <RcButton
@@ -448,6 +461,17 @@ export default {
     gap:         8px;
     flex:        0 1 auto;
     min-width:   0;
+  }
+
+  &__subtitle {
+    flex:          0 1 auto;
+    min-width:     0;
+    overflow:      hidden;
+    color:         var(--dm-muted);
+    font-size:     12px;
+    font-weight:   400;
+    text-overflow: ellipsis;
+    white-space:   nowrap;
   }
 
   /*

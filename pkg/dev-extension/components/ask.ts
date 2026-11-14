@@ -42,6 +42,16 @@ export interface AskQuestion {
   optional?: boolean;
   placeholder?: string;
   value?: string;
+  /**
+   * What a yes does, run with the dialog still up and its button spinning until it settles: a
+   * delete that takes a few seconds is seen to be happening where it was asked for, rather than
+   * the dialog vanishing on a click and the page saying nothing until it is done. The question
+   * then resolves when the work has; if the work throws, the dialog closes and the question
+   * rejects with what it threw.
+   */
+  work?: (text: string) => Promise<unknown>;
+  /** Set by this file while `work` runs; DevDialog draws it. */
+  busy?: boolean;
 }
 
 /** A question on screen: what DevDialog is given, and the way back to whoever asked it. */
@@ -56,25 +66,40 @@ export interface Asking {
 }
 
 function put(q: AskQuestion, show: (asking: Asking | null) => void): Promise<string | null> {
-  return new Promise((resolve) => {
+  // The work is this file's to run, not a prop for the dialog.
+  const { work, ...question } = q;
+
+  return new Promise((resolve, reject) => {
     let answered = false;
 
-    show({
-      question: q,
-      answer(ok: boolean, text = '') {
-        // Escape and the backdrop both reach here, and so does unmounting: answering twice
-        // would resolve a promise that has already moved on.
-        if (answered) {
-          return;
-        }
-        answered = true;
-        show(null);
-        // `null` is "no", and a string - empty or not - is "yes". That distinction is the whole
-        // reason this does not resolve the text alone: an empty box and a cancelled dialog are
-        // different answers, and a caller that cannot tell them apart posts on a cancel.
-        resolve(ok ? text : null);
-      },
-    });
+    const answer = (ok: boolean, text = '') => {
+      // Escape and the backdrop both reach here, and so does unmounting - and so does all of
+      // that while the work runs: answering twice would resolve a promise that has already
+      // moved on.
+      if (answered) {
+        return;
+      }
+      answered = true;
+      if (ok && work) {
+        show({ question: { ...question, busy: true }, answer });
+        work(text).then(() => {
+          show(null);
+          resolve(text);
+        }, (e) => {
+          show(null);
+          reject(e);
+        });
+
+        return;
+      }
+      show(null);
+      // `null` is "no", and a string - empty or not - is "yes". That distinction is the whole
+      // reason this does not resolve the text alone: an empty box and a cancelled dialog are
+      // different answers, and a caller that cannot tell them apart posts on a cancel.
+      resolve(ok ? text : null);
+    };
+
+    show({ question, answer });
   });
 }
 

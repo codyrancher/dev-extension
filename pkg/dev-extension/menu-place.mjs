@@ -1,5 +1,5 @@
 /**
- * Where a menu teleported to the body goes, given what it is attached to.
+ * Where a popover teleported to the body goes, given what it is attached to.
  *
  * A menu drawn next to its button is clipped by the first ancestor with an overflow - the
  * drawer's tab row scrolls horizontally, and an overflow on one axis clips the other - so these
@@ -15,8 +15,7 @@
  * which is the one outcome that is always reachable.
  *
  * Pure arithmetic over four rectangles, so `node --test` checks every case - see
- * tests/menu-place.test.mjs. The DOM parts (measuring, re-placing on scroll) stay in the
- * component.
+ * tests/menu-place.test.mjs. The DOM parts (measuring, re-placing on scroll) are DevPopover's.
  */
 
 /** How far a menu stays from the window's edges, and from the control it belongs to. */

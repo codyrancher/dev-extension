@@ -105,17 +105,17 @@ watch(() => [props.path, props.mark?.[0]], read);
     focus
     size="large"
     :title="path"
+    :subtitle="at"
     @close="emit('close')"
   >
     <template #title>
       <code class="file__path">{{ path }}</code>
     </template>
     <template
-      v-if="at || mark"
+      v-if="mark"
       #head
     >
-      <span v-if="at" class="file__at">{{ at }}</span>
-      <span v-if="mark" class="file__mark">
+      <span class="file__mark">
         {{ mark[0] === mark[1] ? `line ${ mark[0] }` : `lines ${ mark[0] }–${ mark[1] }` }}
       </span>
     </template>
@@ -144,9 +144,7 @@ watch(() => [props.path, props.mark?.[0]], read);
   white-space: nowrap;
 }
 
-.file__at,
-.file__mark { flex: 0 0 auto; color: var(--text-faint); font-size: var(--t-xs); font-weight: 400; white-space: nowrap; }
-.file__mark { color: var(--accent); }
+.file__mark { flex: 0 0 auto; color: var(--accent); font-size: var(--t-xs); font-weight: 400; white-space: nowrap; }
 
 .file__body {
   flex: 1 1 auto;
