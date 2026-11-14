@@ -75,6 +75,12 @@ export default {
       type:    Boolean,
       default: true,
     },
+
+    /** A test id for the dialog, and `<id>-close` for its close button. */
+    testid: {
+      type:    String,
+      default: '',
+    },
   },
 
   /**
@@ -243,6 +249,7 @@ export default {
       class="dev-modal"
       :class="{ 'dev-focus': focus, 'dev-modal--focus': focus, [`dev-modal--${ size }`]: true }"
       :style="layer"
+      :data-testid="testid || null"
       @pointerdown="onVeilPress"
       @click.self="onVeil"
     >
@@ -281,6 +288,7 @@ export default {
             class="dev-modal__close"
             aria-label="Close"
             title="Close (Esc)"
+            :data-testid="testid ? `${ testid }-close` : null"
             @click="$emit('close', 'button')"
           >
             <svg

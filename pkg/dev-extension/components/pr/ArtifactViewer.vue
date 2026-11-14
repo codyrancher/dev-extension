@@ -14,6 +14,7 @@ import CodeMirror from '@shell/components/CodeMirror';
 import DevDialog from '../DevDialog.vue';
 import DevModal from '../DevModal.vue';
 import VideoPlayer from '../VideoPlayer.vue';
+import ZoomStage from '../ZoomStage.vue';
 import ask from '../ask';
 import { artifactKind, artifactLanguage, editorMode, isTextKind, looksBinary, sizeDisplay } from '../../artifact-kind';
 import { highlight } from '../../highlight';
@@ -39,7 +40,7 @@ export default {
   name: 'ArtifactViewer',
 
   components: {
-    CodeMirror, DevDialog, DevModal, VideoPlayer
+    CodeMirror, DevDialog, DevModal, VideoPlayer, ZoomStage
   },
 
   mixins: [ask],
@@ -66,12 +67,8 @@ export default {
       objectUrl: '',
       text:      '',
       size:      0,
+      /** How far in the image is, as ZoomStage reports it. */
       scale:     1,
-      panX:      0,
-      panY:      0,
-      dragging:  false,
-      dragX:     0,
-      dragY:     0,
       /** The first bytes said it is not text, whatever its name suggested. */
       binary:    false,
       /** What it was served as, for a name that does not say: an image on GitHub is often called `image`. */
@@ -162,9 +159,6 @@ export default {
     },
     sizeDisplay() {
       return sizeDisplay(this.size);
-    },
-    stageStyle() {
-      return { transform: `translate(${ this.panX }px, ${ this.panY }px) scale(${ this.scale })` };
     },
   },
 
@@ -310,43 +304,8 @@ export default {
       });
     },
 
-    // The image zooms about the pointer and pans by dragging: a screenshot of a whole dashboard
-    // is opened to read one corner of it.
-    onWheel(event) {
-      if (!this.isImage) {
-        return;
-      }
-      event.preventDefault();
-      const next = Math.min(8, Math.max(0.5, this.scale * (event.deltaY < 0 ? 1.15 : 1 / 1.15)));
-
-      this.scale = next;
-    },
-
-    onDown(event) {
-      if (!this.isImage || this.scale <= 1) {
-        return;
-      }
-      this.dragging = true;
-      this.dragX = event.clientX - this.panX;
-      this.dragY = event.clientY - this.panY;
-    },
-
-    onMove(event) {
-      if (!this.dragging) {
-        return;
-      }
-      this.panX = event.clientX - this.dragX;
-      this.panY = event.clientY - this.dragY;
-    },
-
-    onUp() {
-      this.dragging = false;
-    },
-
     resetZoom() {
-      this.scale = 1;
-      this.panX = 0;
-      this.panY = 0;
+      this.$refs.zoom?.reset();
     },
 
   },
@@ -474,15 +433,8 @@ export default {
     <div
       class="artifact-viewer__body artifact-code"
       :class="{
-        'artifact-viewer__body--image': isImage,
-        'artifact-viewer__body--drag': dragging,
         'artifact-viewer__body--text': !loading && !error && !isMedia,
       }"
-      @wheel="onWheel"
-      @mousedown="onDown"
-      @mousemove="onMove"
-      @mouseup="onUp"
-      @mouseleave="onUp"
     >
       <div
         v-if="loading"
@@ -496,14 +448,18 @@ export default {
       >
         {{ error }}
       </div>
-      <img
+      <!-- A screenshot of a whole dashboard is opened to read one corner of it. See ZoomStage. -->
+      <ZoomStage
         v-else-if="isImage"
-        :src="objectUrl"
-        :alt="name"
-        class="artifact-viewer__image"
-        :style="stageStyle"
-        draggable="false"
+        ref="zoom"
+        @zoom="scale = $event"
       >
+        <img
+          :src="objectUrl"
+          :alt="name"
+          draggable="false"
+        >
+      </ZoomStage>
       <!-- The one player, as everywhere a recording plays. See VideoPlayer. -->
       <VideoPlayer
         v-else-if="isVideo"
@@ -625,17 +581,6 @@ export default {
     align-items:     center;
     justify-content: center;
     background:      #111;
-
-    &--image { overflow: hidden; cursor: zoom-in; }
-    &--drag { cursor: grabbing; }
-  }
-
-  &__image {
-    max-width:        100%;
-    max-height:       100%;
-    transform-origin: center center;
-    transition:       transform 0.05s linear;
-    user-select:      none;
   }
 
   &__video { max-width: 100%; max-height: 100%; }

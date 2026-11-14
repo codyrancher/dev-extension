@@ -7,8 +7,7 @@
  * video you can scrub. Everything the card holds is in here, so moving between the three shots
  * an agent attached does not mean closing one and finding the next.
  *
- * Zoom follows the pointer rather than the centre, because the thing you want to look at is
- * under the cursor, and dragging is only enabled once there is somewhere to drag to.
+ * An image zooms and pans the way every picture in the product does: see ZoomStage.
  *
  * **Two views, and the grid is the way in.** This opened on the first artifact with `‹ ›` under
  * it, which is a serial reader for a set: an agent attaches four or five things to one pull
@@ -27,9 +26,15 @@ import { artifactLanguage } from '../../artifact-kind';
 import IconButton from './IconButton.vue';
 import DevModal from '../DevModal.vue';
 import VideoPlayer from '../VideoPlayer.vue';
+import ZoomStage from '../ZoomStage.vue';
 import { firstFrame, still } from './media';
 
-const props = defineProps<{ items: CardMedia[]; start?: number }>();
+const props = defineProps<{
+  items: CardMedia[];
+  start?: number;
+  /** A test id for the dialog, and `<id>-close` for its close button. */
+  testid?: string;
+}>();
 const emit = defineEmits<{ (e: 'close'): void }>();
 
 /**
@@ -62,15 +67,9 @@ const cameFromGrid = ref(false);
 const at = ref(props.start ?? 0);
 const item = computed(() => props.items[at.value]);
 
+/** How far in the image is, for the header to say. ZoomStage owns it; this is what it reported. */
 const scale = ref(1);
-const x = ref(0);
-const y = ref(0);
-const stage = ref<HTMLElement>();
-const dragging = ref(false);
-let from = { x: 0, y: 0, ox: 0, oy: 0 };
-
-const MIN = 1;
-const MAX = 6;
+const zoom = ref<InstanceType<typeof ZoomStage>>();
 
 /** What a tile says it is. The card calls the set "recordings"; a tile has to be exact. */
 const KIND = { image: 'Image', video: 'Recording', text: 'Text' } as const;
@@ -88,27 +87,20 @@ const kindIcon = (kind: CardMedia['kind']) => (kind === 'video' ? 'play' : kind 
 /** The opened file, marked up in its own language. Empty while it is still being read. */
 const bodyHtml = computed(() => (body.value ? highlight(body.value, artifactLanguage(item.value?.label || '')) : ''));
 
-function reset() {
-  scale.value = 1;
-  x.value = 0;
-  y.value = 0;
-}
+const reset = () => zoom.value?.reset();
 
 function go(step: 1 | -1) {
   at.value = (at.value + step + props.items.length) % props.items.length;
 }
 
-/** A tile, opened. `reset` explicitly because `at` may already be where it is going. */
+/** A tile, opened. The stage is keyed by the one in view, so it opens fitted. */
 function openOne(n: number) {
   at.value = n;
   cameFromGrid.value = true;
   grid.value = false;
-  reset();
 }
 
 const showAll = () => { grid.value = true; };
-
-watch(at, reset);
 
 /* ── Reading one ──────────────────────────────────────────────────────────────────────────── */
 
@@ -160,50 +152,6 @@ function when(iso: string) {
   return hours < 1 ? 'just now' : hours < 48 ? `${ hours }h` : `${ Math.round(hours / 24) }d`;
 }
 
-/** Zoom about a point, so what is under the cursor stays under the cursor. */
-function zoomAt(factor: number, clientX?: number, clientY?: number) {
-  const next = Math.min(MAX, Math.max(MIN, scale.value * factor));
-  const box = stage.value?.getBoundingClientRect();
-
-  if (box && clientX !== undefined && clientY !== undefined) {
-    const px = clientX - box.left - box.width / 2;
-    const py = clientY - box.top - box.height / 2;
-    const ratio = next / scale.value;
-
-    x.value = px - (px - x.value) * ratio;
-    y.value = py - (py - y.value) * ratio;
-  }
-  scale.value = next;
-  if (next === MIN) {
-    x.value = 0;
-    y.value = 0;
-  }
-}
-
-function onWheel(event: WheelEvent) {
-  event.preventDefault();
-  zoomAt(event.deltaY < 0 ? 1.18 : 1 / 1.18, event.clientX, event.clientY);
-}
-
-function onDown(event: PointerEvent) {
-  if (scale.value === MIN) {
-    return;
-  }
-  dragging.value = true;
-  from = { x: event.clientX, y: event.clientY, ox: x.value, oy: y.value };
-  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-}
-
-function onMove(event: PointerEvent) {
-  if (!dragging.value) {
-    return;
-  }
-  x.value = from.ox + (event.clientX - from.x);
-  y.value = from.oy + (event.clientY - from.y);
-}
-
-const onUp = () => { dragging.value = false; };
-
 /** DevModal's close, with why: Escape steps back to the grid it came from, anything else leaves. */
 function onClose(why?: string) {
   if (why === 'escape' && cameFromGrid.value && !grid.value) {
@@ -251,6 +199,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     focus
     size="full"
     :title="grid ? 'Artifacts' : item.label"
+    :testid="testid"
     @close="onClose"
   >
     <template #title>
@@ -278,9 +227,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
       v-if="!grid && item.kind === 'image'"
       #head
     >
-      <IconButton name="minus" label="Zoom out" :size="32" @click="zoomAt(1 / 1.4)" />
+      <IconButton name="minus" label="Zoom out" :size="32" @click="zoom?.zoomBy(1 / 1.4)" />
       <span class="viewer__scale">{{ Math.round(scale * 100) }}%</span>
-      <IconButton name="plus" label="Zoom in" :size="32" @click="zoomAt(1.4)" />
+      <IconButton name="plus" label="Zoom in" :size="32" @click="zoom?.zoomBy(1.4)" />
       <IconButton name="expand" label="Fit to the window" :size="32" @click="reset" />
     </template>
 
@@ -349,40 +298,31 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
         </button>
       </div>
 
-      <!--
-        Only an image takes the wheel.
-
-        This was `@wheel.prevent`, and a Vue event modifier is not conditional: the handler ran
-        for an image and the `preventDefault` ran for everything, so on a text file the wheel was
-        cancelled by a listener that then did nothing with it - four hundred lines of script in a
-        box that would not scroll. `onWheel` calls `preventDefault` itself, which is where it
-        belongs: zooming is the case that means to swallow the event.
-      -->
-      <div
-        v-else
-        ref="stage"
-        class="viewer__stage"
-        :class="{ 'viewer__stage--grab': scale > 1, 'viewer__stage--held': dragging }"
-        @click.self="emit('close')"
-        @wheel="item.kind === 'image' ? onWheel($event) : undefined"
+      <!-- An image is a ZoomStage, keyed by which one so each opens fitted. -->
+      <ZoomStage
+        v-else-if="item.kind === 'image'"
+        ref="zoom"
+        :key="at"
+        class="viewer__zoom"
+        @zoom="scale = $event"
+        @tap="emit('close')"
       >
         <img
-          v-if="item.kind === 'image'"
           :src="item.src"
           :alt="item.label"
           class="viewer__img"
-          :style="{ transform: `translate(${ x }px, ${ y }px) scale(${ scale })`, transition: dragging ? 'none' : undefined }"
           draggable="false"
-          @pointerdown="onDown"
-          @pointermove="onMove"
-          @pointerup="onUp"
-          @pointercancel="onUp"
-          @dblclick="scale > 1 ? reset() : zoomAt(2.4, $event.clientX, $event.clientY)"
         >
+      </ZoomStage>
 
+      <div
+        v-else
+        class="viewer__stage"
+        @click.self="emit('close')"
+      >
         <!-- The file itself, read rather than looked at. -->
         <div
-          v-else-if="item.kind === 'text'"
+          v-if="item.kind === 'text'"
           class="viewer__text"
           @click.stop
         >
@@ -502,18 +442,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   border-radius: var(--r-lg);
 }
 
-.viewer__stage--grab { cursor: grab; }
-.viewer__stage--held { cursor: grabbing; }
+.viewer__zoom { border-radius: var(--r-lg); }
 
 .viewer__img {
-  max-width: 100%;
-  max-height: 100%;
   border-radius: var(--r-md);
   box-shadow: var(--shadow-3);
-  transform-origin: 50% 50%;
-  transition: transform var(--base) var(--ease-out);
-  user-select: none;
-  -webkit-user-drag: none;
 }
 
 .viewer__video {

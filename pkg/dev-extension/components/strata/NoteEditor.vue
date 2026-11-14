@@ -25,7 +25,7 @@ import Image from '@tiptap/extension-image';
 import Link from '@tiptap/extension-link';
 import Underline from '@tiptap/extension-underline';
 import Placeholder from '@tiptap/extension-placeholder';
-import ImageViewer from './ImageViewer.vue';
+import MediaViewer from '../focus/MediaViewer.vue';
 import LabelSearchInput from './LabelSearchInput.vue';
 import PageHeader from './PageHeader.vue';
 import EditorToolbar from './EditorToolbar.vue';
@@ -640,9 +640,10 @@ function uncheckAllItems() {
       @close="showImageMenu = false"
       @pick="pickImageFile"
     />
-    <ImageViewer
+    <MediaViewer
       v-if="viewingImage"
-      :src="viewingImage"
+      testid="strata-image-viewer"
+      :items="[{ kind: 'image', src: viewingImage, label: 'Image', caption: '', at: '' }]"
       @close="viewingImage = null"
     />
   </div>

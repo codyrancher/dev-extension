@@ -32,12 +32,15 @@ import { toolGroup } from '../chat-state.mjs';
 import PodFileViewer from './PodFileViewer.vue';
 import DevDialog from './DevDialog.vue';
 import DevModal from './DevModal.vue';
+import MediaViewer from './focus/MediaViewer.vue';
 import ask from './ask';
 
 export default {
   name: 'ChatPane',
 
-  components: { PodFileViewer, DevDialog, DevModal },
+  components: {
+    PodFileViewer, DevDialog, DevModal, MediaViewer
+  },
 
   mixins: [ask],
 
@@ -1061,22 +1064,12 @@ export default {
     >
       <pre class="mc-chat__panel-text">{{ panel.text }}</pre>
     </DevModal>
-    <DevModal
+    <!-- A picture from the conversation, zoomable, the way every picture in the product opens. -->
+    <MediaViewer
       v-if="viewerData"
-      size="full"
-      title="Image"
+      :items="[{ kind: 'image', src: viewerData, label: 'Image', caption: '', at: '' }]"
       @close="viewerData = ''"
-    >
-      <div
-        class="mc-chat__lightbox"
-        @click="viewerData = ''"
-      >
-        <img
-          :src="viewerData"
-          alt="image"
-        >
-      </div>
-    </DevModal>
+    />
 
     <!-- What the pane is asking, when it is asking something a text box cannot answer. -->
     <div
@@ -1908,18 +1901,6 @@ export default {
     font-size:   12px;
     line-height: 1.45;
     white-space: pre;
-  }
-
-  &__lightbox {
-    flex:            1 1 auto;
-    min-height:      0;
-    display:         flex;
-    align-items:     center;
-    justify-content: center;
-    padding:         0 16px 16px;
-    cursor:          zoom-out;
-
-    img { max-width: 100%; max-height: 100%; object-fit: contain; }
   }
 
   &__dialog-header {

@@ -4,6 +4,7 @@ import { renderMarkdown } from '../chat';
 import { highlight, languageFor, looksLikeDiff } from '../highlight';
 import { readLook, writeLook } from '../look';
 import DevModal from './DevModal.vue';
+import ZoomStage from './ZoomStage.vue';
 import VideoPlayer from './VideoPlayer.vue';
 
 // What a browser can show inline. Anything else is named and sized rather than guessed at.
@@ -27,7 +28,7 @@ const MIME = {
 export default {
   name: 'PodFileViewer',
 
-  components: { DevModal, VideoPlayer },
+  components: { DevModal, VideoPlayer, ZoomStage },
 
   props: {
     pod:  { type: String, required: true },
@@ -47,9 +48,9 @@ export default {
       loading: true, error: '',
       /** Rendered (markdown as a page, code and diffs highlighted) or raw: the shared look's choice. */
       mode: readLook().files,
-      // Zoom is a scale about a point, not a two-state toggle: the whole reason to open a
-      // screenshot from a terminal is to read the small print in one corner of it.
-      scale: 1, panX: 0, panY: 0, dragging: false, dragX: 0, dragY: 0,
+      // How far in an image is, as ZoomStage reports it: the whole reason to open a screenshot
+      // from a terminal is to read the small print in one corner of it.
+      scale: 1,
     };
   },
 
@@ -133,10 +134,6 @@ export default {
       this.dataUrl = '';
 
       try {
-        this.scale = 1;
-        this.panX = 0;
-        this.panY = 0;
-
         const stat = await statPodPath(this.target, this.current);
 
         this.kind = stat.kind;
@@ -162,55 +159,6 @@ export default {
       } finally {
         this.loading = false;
       }
-    },
-
-    /** Wheel zooms about the pointer, so the thing under the cursor stays under it. */
-    onWheel(event) {
-      event.preventDefault();
-
-      const rect = event.currentTarget.getBoundingClientRect();
-      const px = event.clientX - rect.left - (rect.width / 2) - this.panX;
-      const py = event.clientY - rect.top - (rect.height / 2) - this.panY;
-      const factor = event.deltaY < 0 ? 1.15 : 1 / 1.15;
-      const next = Math.min(12, Math.max(0.2, this.scale * factor));
-      const ratio = next / this.scale;
-
-      // Keep the point under the cursor fixed: shift the pan by how far that point moved.
-      this.panX -= px * (ratio - 1);
-      this.panY -= py * (ratio - 1);
-      this.scale = next;
-    },
-
-    onDragStart(event) {
-      if (event.button !== 0) {
-        return;
-      }
-
-      event.preventDefault();
-      this.dragging = true;
-      this.dragX = event.clientX;
-      this.dragY = event.clientY;
-    },
-
-    onDragMove(event) {
-      if (!this.dragging) {
-        return;
-      }
-
-      this.panX += event.clientX - this.dragX;
-      this.panY += event.clientY - this.dragY;
-      this.dragX = event.clientX;
-      this.dragY = event.clientY;
-    },
-
-    onDragEnd() {
-      this.dragging = false;
-    },
-
-    resetView() {
-      this.scale = 1;
-      this.panX = 0;
-      this.panY = 0;
     },
 
     open(entry) {
@@ -255,7 +203,7 @@ export default {
       <span
         v-if="isImage"
         class="text-muted pfv__hint"
-      >scroll to zoom &middot; drag to pan &middot; double-click to reset</span>
+      >scroll to zoom &middot; drag to pan &middot; double-click to zoom or fit</span>
       <span
         v-if="isImage"
         class="text-muted pfv__zoom"
@@ -311,24 +259,18 @@ export default {
         </li>
       </ul>
 
-      <div
+      <!-- Keyed by the file, so each one opens fitted. See ZoomStage. -->
+      <ZoomStage
         v-else-if="isImage"
+        :key="current"
         class="pfv__stage"
-        :class="{ 'pfv__stage--dragging': dragging }"
-        @wheel="onWheel"
-        @mousedown="onDragStart"
-        @mousemove="onDragMove"
-        @mouseup="onDragEnd"
-        @mouseleave="onDragEnd"
-        @dblclick="resetView"
+        @zoom="scale = $event"
       >
         <img
           :src="dataUrl"
-          class="pfv__img"
-          :style="{ transform: `translate(${ panX }px, ${ panY }px) scale(${ scale })` }"
           draggable="false"
         >
-      </div>
+      </ZoomStage>
       <!-- The one player, as everywhere a recording plays. See VideoPlayer. -->
       <VideoPlayer
         v-else-if="isVideo"
@@ -433,31 +375,8 @@ export default {
   font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
 }
 
-// The stage clips; the image inside it is what moves and scales, so panning never grows the
-// modal or scrolls the page behind it.
-.pfv__stage {
-  position: relative;
-  overflow: hidden;
-  height: 72vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: grab;
-  user-select: none;
-}
-
-.pfv__stage--dragging {
-  cursor: grabbing;
-}
-
-.pfv__img {
-  max-width: 100%;
-  max-height: 100%;
-  transform-origin: center center;
-  will-change: transform;
-  // No transition: a wheel zoom that animates lags behind the pointer it is meant to track.
-  pointer-events: none;
-}
+// The picture's room in the panel.
+.pfv__stage { height: 72vh; }
 
 .pfv__hint {
   font-size: 11px;
