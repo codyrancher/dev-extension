@@ -1,20 +1,25 @@
 <script setup lang="ts">
-/** The top of a note or a label: what it is called, then pin and delete. */
+/**
+ * The top of a note or a label: what it is called, then pin and delete.
+ *
+ * A title bar rather than a page header: the name in it is an input, and the page around it is
+ * the note. design/PageHeader.vue is the page's.
+ */
 defineProps<{ pinned: boolean; deleteTitle?: string }>();
 const emit = defineEmits<{ (e: 'toggle-pin'): void; (e: 'delete'): void }>();
 </script>
 
 <template>
-  <div class="strata-head">
+  <div class="strata-title-bar">
     <slot name="leading" />
-    <div class="strata-head__main">
+    <div class="strata-title-bar__main">
       <slot />
     </div>
-    <div class="strata-head__actions">
+    <div class="strata-title-bar__actions">
       <button
         type="button"
-        class="strata-head__btn"
-        :class="{ 'strata-head__btn--on': pinned }"
+        class="strata-title-bar__btn"
+        :class="{ 'strata-title-bar__btn--on': pinned }"
         :title="pinned ? 'Unpin' : 'Pin'"
         :aria-label="pinned ? 'Unpin' : 'Pin'"
         :aria-pressed="pinned"
@@ -37,7 +42,7 @@ const emit = defineEmits<{ (e: 'toggle-pin'): void; (e: 'delete'): void }>();
       </button>
       <button
         type="button"
-        class="strata-head__btn strata-head__btn--danger"
+        class="strata-title-bar__btn strata-title-bar__btn--danger"
         :title="deleteTitle || 'Delete'"
         :aria-label="deleteTitle || 'Delete'"
         data-testid="strata-delete"
@@ -50,7 +55,7 @@ const emit = defineEmits<{ (e: 'toggle-pin'): void; (e: 'delete'): void }>();
 </template>
 
 <style lang="scss" scoped>
-.strata-head {
+.strata-title-bar {
   display:     flex;
   align-items: center;
   gap:         var(--dev-space-4);

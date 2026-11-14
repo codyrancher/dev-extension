@@ -1,7 +1,7 @@
 <script>
 // Automations: what happened, and what runs when it does.
 //
-// The frame every page here has (DevPage) and the tabs My Work and a workspace have (Rancher's
+// The frame every page here has (Page) and the tabs My Work and a workspace have (Rancher's
 // Tabbed, which keeps the tab in the address - `#automations`, `#events`, `#sources`). Events is the log dev-api
 // keeps - workspace stages moving, and what happens on the GitHub issues and pull requests you are
 // part of - with what each did to every automation that listens to it. Automations is the
@@ -9,7 +9,7 @@
 import Tabbed from '@shell/components/Tabbed';
 import Tab from '@shell/components/Tabbed/Tab';
 import { RcButton } from '@components/RcButton';
-import DevPage from '../components/DevPage.vue';
+import Page from '../design/Page.vue';
 import EventsTab from '../components/automations/EventsTab.vue';
 import AutomationsTab from '../components/automations/AutomationsTab.vue';
 import SourcesTab from '../components/automations/SourcesTab.vue';
@@ -23,7 +23,7 @@ export default {
   name: 'Automations',
 
   components: {
-    Tabbed, Tab, RcButton, DevPage, EventsTab, AutomationsTab, SourcesTab
+    Tabbed, Tab, RcButton, Page, EventsTab, AutomationsTab, SourcesTab
   },
 
   data() {
@@ -51,7 +51,7 @@ export default {
 </script>
 
 <template>
-  <DevPage
+  <Page
     title="Automations"
     lede="What happened on your work, and what runs when it does."
     class="dev-automations"
@@ -95,7 +95,7 @@ export default {
         <SourcesTab />
       </Tab>
     </Tabbed>
-  </DevPage>
+  </Page>
 </template>
 
 <style lang="scss" scoped>

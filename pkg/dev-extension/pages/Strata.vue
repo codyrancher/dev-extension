@@ -9,7 +9,7 @@
 import { computed, onMounted } from 'vue';
 import { useHostRouter } from '../strata/router';
 import { RcButton } from '@components/RcButton';
-import DevPage from '../components/DevPage.vue';
+import Page from '../design/Page.vue';
 import PinnedBar from '../components/strata/PinnedBar.vue';
 import SearchBar from '../components/strata/SearchBar.vue';
 import NoteCard from '../components/strata/NoteCard.vue';
@@ -57,7 +57,7 @@ function handleLabelClick(labelId: string) {
 </script>
 
 <template>
-  <DevPage
+  <Page
     :title="STRATA_STORE ? `Strata (${ STRATA_STORE } store)` : 'Strata'"
     lede="Notes, the labels on them, and the lines you label inside them."
     class="strata-page"
@@ -135,7 +135,7 @@ function handleLabelClick(labelId: string) {
       <StrataBackup v-if="!STRATA_STORE" />
     </div>
     <UndoToast />
-  </DevPage>
+  </Page>
 </template>
 
 <style lang="scss" scoped>

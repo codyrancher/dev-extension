@@ -27,7 +27,7 @@ import Underline from '@tiptap/extension-underline';
 import Placeholder from '@tiptap/extension-placeholder';
 import MediaViewer from '../focus/MediaViewer.vue';
 import LabelSearchInput from './LabelSearchInput.vue';
-import PageHeader from './PageHeader.vue';
+import TitleBar from './TitleBar.vue';
 import EditorToolbar from './EditorToolbar.vue';
 import QuickToolsBar from './QuickToolsBar.vue';
 import LineLabelPopover from './LineLabelPopover.vue';
@@ -573,7 +573,7 @@ function uncheckAllItems() {
     ref="rootEl"
     class="strata-editor"
   >
-    <PageHeader
+    <TitleBar
       :pinned="notePinned"
       delete-title="Delete note"
       @toggle-pin="emit('toggle-pin')"
@@ -588,7 +588,7 @@ function uncheckAllItems() {
         data-testid="strata-title"
         @input="emit('update:title', ($event.target as HTMLInputElement).value)"
       >
-    </PageHeader>
+    </TitleBar>
     <div
       class="strata-editor__labels"
       @touchstart.stop

@@ -28,12 +28,37 @@ sits between.
 | --- | --- |
 | `Stack` | things in a column, one gap apart |
 | `Row` | things in a line, one gap apart, with an alignment |
+| `Card` | a box: the border, corner, inset and surface; `interactive` and `selected` for an option card |
+| `Section` | a heading and what it heads: a title or a small caption, boxed, folding, a link, or a strip |
+| `PageHeader` | a page's h1, the line about it beside the title, and its actions at the far end |
+| `Page` | the frame a page sits in: the inset, its own scrolling, and the PageHeader |
 
-They exist because `display: flex` is not the hard part. Writing it in thirty components means
-choosing the gap thirty times, and the gap is the thing that was never the same twice. Here it
-is a step on the scale, so the only gaps that exist are the ones on it.
+Stack and Row exist because `display: flex` is not the hard part. Writing it in thirty
+components means choosing the gap thirty times, and the gap is the thing that was never the same
+twice. Here it is a step on the scale, so the only gaps that exist are the ones on it.
 
-Two of them also carry a fix for a bug this codebase hit twice. `Stack` sets `min-height: 0` and
+The other four exist for the same reason one level up. There were seven boxes with a title row,
+about twenty headings at anything from 10px to 18px, and four pages drawing their own header
+three different ways; each was a reasonable choice where it was made, and together they were a
+product whose parts almost agreed. So a heading is a `Section`, a box is a `Card`, and a page is
+a `Page`, and the choices left are the props:
+
+```vue
+<Section boxed collapsible v-model:open="showTeam" title="Team" icon="icon-user" :meta="teamMeta">
+  ...the fields, drawn only while it is open
+</Section>
+
+<Section variant="label" level="4" title="Colour">
+  <ColorPicker ... />
+</Section>
+
+<Card as="button" row interactive :selected="picked === row.id" @click="pick(row)">...</Card>
+```
+
+A Section's head is a div and never a `<header>`: Rancher styles every bare HEADER as a 48px
+grid, which is how two of the old boxes were 48px tall at the top for no reason anybody chose.
+
+Stack and Row also carry a fix for a bug this codebase hit twice. `Stack` sets `min-height: 0` and
 `Row` sets `min-width: 0`, because a flex child's default is to shrink to its content: without
 them a fixed-height row gets squeezed and a long name makes its container wider than the page.
 Both took a measurement to find, and neither is obvious from reading the markup.
@@ -48,4 +73,6 @@ Both took a measurement to find, and neither is obvious from reading the markup.
 ```
 
 A raw `padding: 10px` is not a crime, but it should be `var(--dev-space-4)`, and if it is a gap
-between two elements it should probably be a `Stack` or a `Row`.
+between two elements it should probably be a `Stack` or a `Row`. In the same way, an `h3` with
+a class of its own, or a `div` with `border: 1px solid var(--border)`, is a `Section` or a `Card`
+waiting to happen.

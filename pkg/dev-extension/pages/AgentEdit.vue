@@ -10,7 +10,10 @@ import { Checkbox } from '@components/Form/Checkbox';
 import { RcButton } from '@components/RcButton';
 import DevModal from '../components/DevModal.vue';
 import ScriptEditor from '../components/ScriptEditor.vue';
-import DevPage from '../components/DevPage.vue';
+import Page from '../design/Page.vue';
+import Section from '../design/Section.vue';
+import Card from '../design/Card.vue';
+import Stack from '../design/Stack.vue';
 import EventOutcomes from '../components/automations/EventOutcomes.vue';
 import {
   getAgent, saveAgent, validName, cronValid, CRON_PRESETS, triggersOf, compileFilter, filterError, PROMPT_KEYS
@@ -104,7 +107,7 @@ export default {
   name: 'AgentEdit',
 
   components: {
-    Banner, AsyncButton, LabeledSelect, LabeledInput, Checkbox, RcButton, DevModal, DevPage, ScriptEditor, EventOutcomes
+    Banner, AsyncButton, LabeledSelect, LabeledInput, Checkbox, RcButton, DevModal, Page, Section, Card, Stack, ScriptEditor, EventOutcomes
   },
 
   data() {
@@ -488,394 +491,411 @@ export default {
 </script>
 
 <template>
-  <DevPage
+  <Page
     :title="editing ? `Edit ${ def.name }` : 'New automation'"
     lede="Something that runs by itself: what it does, and what sets it off."
     class="agent-edit"
   >
-
     <Banner
       v-if="error"
       color="error"
       :label="error"
     />
 
-    <section class="agent-edit__section">
-      <h3>What it is</h3>
-      <LabeledSelect
-        v-if="!editing"
-        :value="startedFrom"
-        label="Start from"
-        :options="templateOptions"
-        option-label="label"
-        option-key="value"
-        :reduce="(entry) => entry.value"
-        :clearable="false"
-        data-testid="automation-start-from"
-        @update:value="startFrom"
-      />
-      <LabeledInput
-        v-model:value="def.name"
-        label="Name"
-        placeholder="morning-pr-review"
-        :disabled="editing"
-        required
-      />
-      <LabeledInput
-        v-model:value="def.description"
-        label="Description"
-        placeholder="Reviews every PR that asks for me, first thing."
-      />
-    </section>
-
-    <section class="agent-edit__section">
-      <h3>What it does</h3>
-      <div
-        class="agent-edit__kinds"
-        role="radiogroup"
-        aria-label="What it does"
+    <Stack gap="4">
+      <Section
+        boxed
+        title="What it is"
       >
-        <label
-          class="agent-edit__kind"
-          :class="{ 'agent-edit__kind--on': def.action === 'agent' }"
-        >
-          <input
-            v-model="def.action"
-            type="radio"
-            value="agent"
-            data-testid="automation-kind-agent"
-          >
-          <span><strong>An agent</strong> - a conversation in the agents drawer, opened with a prompt or a skill</span>
-        </label>
-        <label
-          class="agent-edit__kind"
-          :class="{ 'agent-edit__kind--on': def.action === 'script' }"
-        >
-          <input
-            v-model="def.action"
-            type="radio"
-            value="script"
-            data-testid="automation-kind-script"
-          >
-          <span><strong>A script</strong> - run in the agent pod, with gh, git, kubectl and claude to hand</span>
-        </label>
-      </div>
-
-      <template v-if="def.action === 'script'">
-        <label class="agent-edit__label">Script - bash, unless it starts with <code>#!</code>. The event is on stdin as JSON; its output is the run's log.</label>
-        <ScriptEditor
-          v-model:value="def.script"
-          data-testid="automation-script"
+        <LabeledSelect
+          v-if="!editing"
+          :value="startedFrom"
+          label="Start from"
+          :options="templateOptions"
+          option-label="label"
+          option-key="value"
+          :reduce="(entry) => entry.value"
+          :clearable="false"
+          data-testid="automation-start-from"
+          @update:value="startFrom"
         />
-        <p
-          v-if="!def.script.trim()"
-          class="text-muted agent-edit__hint"
-        >
-          For example:
-        </p>
-        <pre
-          v-if="!def.script.trim()"
-          class="agent-edit__example"
-        >{{ SCRIPT_EXAMPLE }}</pre>
-        <div class="agent-edit__row agent-edit__timeout">
-          <LabeledInput
-            v-model:value="def.timeoutSec"
-            type="number"
-            label="Time limit (seconds)"
-            :min="5"
-            :max="SCRIPT_TIMEOUT_MAX_S"
-          />
-          <p class="text-muted agent-edit__hint">
-            Set for it: <code>EVENT_FILE</code>, <code>EVENT_ID</code>, <code>EVENT_SOURCE</code>, <code>EVENT_NAME</code>, <code>EVENT_SUBJECT</code>, <code>EVENT_TITLE</code>, <code>EVENT_URL</code>, <code>EVENT_ACTOR</code>, <code>EVENT_WORKSPACE</code>, <code>TRIGGER</code>, <code>RUN_ID</code>, <code>RUN_DIR</code> and <code>DEV_API</code>. It runs as the pane user, from <code>/workspace/conversations</code>.
-          </p>
-        </div>
-      </template>
-      <template v-else-if="def.action === 'agent'">
-        <div class="agent-edit__prompt-head">
-          <label class="agent-edit__label">Prompt - what the conversation opens with; start with <code>/</code> for a skill</label>
-          <span
-            v-if="command"
-            class="agent-edit__command"
-            :class="{ 'agent-edit__command--known': known, 'agent-edit__command--unknown': !known && !typing }"
-          >
-            <a
-              v-if="known"
-              href="#"
-              :title="`Read the ${ command } skill`"
-              data-testid="agent-skill-link"
-              @click.prevent="showSkill(command)"
-            >/{{ command }}</a>
-            <template v-else-if="!typing">/{{ command }} is not a skill the agents have</template>
-          </span>
-        </div>
-        <div class="agent-edit__prompt-wrap">
-          <textarea
-            ref="prompt"
-            v-model="def.prompt"
-            class="agent-edit__prompt"
-            :class="{ 'agent-edit__prompt--skill': known }"
-            rows="6"
-            placeholder="/my-pr-full-review Review rancher/dashboard PR #<n> - harness portal context, file through $CLAUDE_HARNESS_API/my-work/pr/<n>."
-            data-testid="agent-prompt"
-            @keydown="onKey"
-          />
-          <ul
-            v-if="suggestions.length"
-            class="agent-edit__suggest"
-            data-testid="agent-suggest"
-          >
-            <li
-              v-for="(name, i) in suggestions"
-              :key="name"
-              :class="{ 'agent-edit__suggest--on': i === cursor }"
-              @mousedown.prevent="complete(name)"
-            >
-              /{{ name }}
-            </li>
-          </ul>
-        </div>
-        <p class="text-muted agent-edit__hint">
-          On an event, the prompt can name it: <code>{{ placeholder('event.subject') }}</code>, <code>{{ placeholder('event.title') }}</code>, <code>{{ placeholder('event.url') }}</code>, <code>{{ placeholder('payload.comment.body') }}</code> - any path into the event - and <code>{{ placeholder('event.file') }}</code> is a file holding all of it.
-        </p>
-      </template>
-    </section>
-
-    <section class="agent-edit__section">
-      <h3>What sets it off</h3>
-      <p class="agent-edit__always">
-        <i class="icon icon-checkmark" /> By hand, always: Run now on the Automations tab, or Run an automation on this on any event in the log
-      </p>
-      <div class="agent-edit__trigger">
-        <Checkbox
-          v-model:value="on.event"
-          label="On an event - a workspace's stage moving, or something happening on an issue or PR you are part of"
-          data-testid="automation-on-event"
+        <LabeledInput
+          v-model:value="def.name"
+          label="Name"
+          placeholder="morning-pr-review"
+          :disabled="editing"
+          required
         />
-        <template v-if="on.event">
-          <div class="agent-edit__row">
-            <LabeledSelect
-              v-model:value="evt.source"
-              :options="[{ value: 'github', label: 'GitHub' }, { value: 'workspace', label: 'Workspaces' }, { value: '', label: 'Either' }]"
-              label="From"
-              class="agent-edit__source"
-            />
-            <LabeledInput
-              v-model:value="evt.names"
-              label="Events - comma-separated, * for any part; empty for all"
-              placeholder="pr.commented, pr.reviewed, *.closed"
-              data-testid="automation-event-names"
-            />
-          </div>
-          <div class="agent-edit__names">
-            <button
-              v-for="n in knownNames"
-              :key="n"
-              type="button"
-              class="agent-edit__name"
-              :class="{ 'agent-edit__name--on': eventNames.includes(n), 'agent-edit__name--covered': covered(n) }"
-              :title="covered(n) ? 'Already covered by a wildcard' : ''"
-              @click="toggleName(n)"
+        <LabeledInput
+          v-model:value="def.description"
+          label="Description"
+          placeholder="Reviews every PR that asks for me, first thing."
+        />
+      </Section>
+
+      <Section
+        boxed
+        title="What it does"
+      >
+        <div
+          class="agent-edit__kinds"
+          role="radiogroup"
+          aria-label="What it does"
+        >
+          <Card
+            as="label"
+            row
+            interactive
+            :selected="def.action === 'agent'"
+            pad="3"
+            gap="2"
+            class="agent-edit__kind"
+          >
+            <input
+              v-model="def.action"
+              type="radio"
+              value="agent"
+              data-testid="automation-kind-agent"
             >
-              {{ n }}
-            </button>
-          </div>
-          <div class="agent-edit__row">
-            <LabeledInput
-              v-model:value="evt.repos"
-              label="Repositories - only these; empty for all"
-              placeholder="rancher/dashboard, rancher/ui-*"
-              data-testid="automation-event-repos"
-            />
-            <LabeledInput
-              v-model:value="evt.authors"
-              label="Authors - only work by these people; empty for anyone"
-              placeholder="nwmac, @codyrancher"
-              data-testid="automation-event-authors"
-            />
-          </div>
-          <label class="agent-edit__label">Constraints - one JavaScript expression per line, and every one must hold. They read <code>event</code> (<code>e</code>), its <code>payload</code> (<code>p</code>) and <code>me</code>, your GitHub login.</label>
-          <textarea
-            v-model="evt.condition"
-            class="agent-edit__filter"
-            :class="{ 'agent-edit__filter--bad': eventProblem }"
-            rows="4"
-            spellcheck="false"
-            placeholder="!p.self
-p.comment.author !== 'dependabot[bot]'
-e.workspace !== ''
-p.labels.includes('QA/manual-test')"
-            data-testid="automation-constraints"
+            <span><strong>An agent</strong> - a conversation in the agents drawer, opened with a prompt or a skill</span>
+          </Card>
+          <Card
+            as="label"
+            row
+            interactive
+            :selected="def.action === 'script'"
+            pad="3"
+            gap="2"
+            class="agent-edit__kind"
+          >
+            <input
+              v-model="def.action"
+              type="radio"
+              value="script"
+              data-testid="automation-kind-script"
+            >
+            <span><strong>A script</strong> - run in the agent pod, with gh, git, kubectl and claude to hand</span>
+          </Card>
+        </div>
+
+        <template v-if="def.action === 'script'">
+          <label class="agent-edit__label">Script - bash, unless it starts with <code>#!</code>. The event is on stdin as JSON; its output is the run's log.</label>
+          <ScriptEditor
+            v-model:value="def.script"
+            data-testid="automation-script"
           />
           <p
-            v-if="eventProblem"
-            class="agent-edit__bad"
+            v-if="!def.script.trim()"
+            class="text-muted agent-edit__hint"
           >
-            {{ eventProblem }}
+            For example:
           </p>
-          <div class="agent-edit__row agent-edit__try">
-            <AsyncButton
-              mode="apply"
-              action-label="Try it on recent events"
-              waiting-label="Trying"
-              success-label="Tried"
-              size="sm"
-              data-testid="automation-try"
-              @click="async (done) => { await tryEvents(); done(!(triedEvents && triedEvents.error)); }"
+          <pre
+            v-if="!def.script.trim()"
+            class="agent-edit__example"
+          >{{ SCRIPT_EXAMPLE }}</pre>
+          <div class="agent-edit__row agent-edit__timeout">
+            <LabeledInput
+              v-model:value="def.timeoutSec"
+              type="number"
+              label="Time limit (seconds)"
+              :min="5"
+              :max="SCRIPT_TIMEOUT_MAX_S"
             />
-            <span
-              v-if="triedEvents && triedEvents.error"
-              class="agent-edit__bad"
-            >{{ triedEvents.error }}</span>
-            <span
-              v-else-if="triedEvents"
-              class="text-muted agent-edit__hint"
-              data-testid="automation-try-result"
-            >Of the last {{ triedEvents.total }} events, {{ triedEvents.reached }} {{ triedEvents.reached === 1 ? 'is' : 'are' }} ones it listens to, and {{ triedEvents.ran }} would have run it.</span>
+            <p class="text-muted agent-edit__hint">
+              Set for it: <code>EVENT_FILE</code>, <code>EVENT_ID</code>, <code>EVENT_SOURCE</code>, <code>EVENT_NAME</code>, <code>EVENT_SUBJECT</code>, <code>EVENT_TITLE</code>, <code>EVENT_URL</code>, <code>EVENT_ACTOR</code>, <code>EVENT_WORKSPACE</code>, <code>TRIGGER</code>, <code>RUN_ID</code>, <code>RUN_DIR</code> and <code>DEV_API</code>. It runs as the pane user, from <code>/workspace/conversations</code>.
+            </p>
           </div>
-          <EventOutcomes
-            v-if="triedEvents && triedEvents.rows && triedEvents.rows.length"
-            :rows="triedEvents.rows"
-          />
-          <p class="text-muted agent-edit__hint">
-            Every event it listens to is put to it as it is recorded, and the Events tab shows what happened: that it ran, or which constraint stopped it. At most three runs start from one batch of events. A muted workspace's events start nothing.
-          </p>
         </template>
-      </div>
-      <div class="agent-edit__trigger">
-        <Checkbox
-          v-model:value="on.cron"
-          label="On a schedule"
-        />
-        <template v-if="on.cron">
-          <LabeledInput
-            v-model:value="cron"
-            :label="`Schedule (cron, five fields, in ${ tz })`"
-            placeholder="0 9 * * 1-5"
-          />
-          <div class="agent-edit__presets">
-            <button
-              v-for="p in CRON_PRESETS"
-              :key="p.cron"
-              type="button"
-              class="agent-edit__preset"
-              @click="preset(p.cron)"
+        <template v-else-if="def.action === 'agent'">
+          <div class="agent-edit__prompt-head">
+            <label class="agent-edit__label">Prompt - what the conversation opens with; start with <code>/</code> for a skill</label>
+            <span
+              v-if="command"
+              class="agent-edit__command"
+              :class="{ 'agent-edit__command--known': known, 'agent-edit__command--unknown': !known && !typing }"
             >
-              {{ p.label }}
-            </button>
+              <a
+                v-if="known"
+                href="#"
+                :title="`Read the ${ command } skill`"
+                data-testid="agent-skill-link"
+                @click.prevent="showSkill(command)"
+              >/{{ command }}</a>
+              <template v-else-if="!typing">/{{ command }} is not a skill the agents have</template>
+            </span>
+          </div>
+          <div class="agent-edit__prompt-wrap">
+            <textarea
+              ref="prompt"
+              v-model="def.prompt"
+              class="agent-edit__prompt"
+              :class="{ 'agent-edit__prompt--skill': known }"
+              rows="6"
+              placeholder="/my-pr-full-review Review rancher/dashboard PR #<n> - harness portal context, file through $CLAUDE_HARNESS_API/my-work/pr/<n>."
+              data-testid="agent-prompt"
+              @keydown="onKey"
+            />
+            <ul
+              v-if="suggestions.length"
+              class="agent-edit__suggest"
+              data-testid="agent-suggest"
+            >
+              <li
+                v-for="(name, i) in suggestions"
+                :key="name"
+                :class="{ 'agent-edit__suggest--on': i === cursor }"
+                @mousedown.prevent="complete(name)"
+              >
+                /{{ name }}
+              </li>
+            </ul>
           </div>
           <p class="text-muted agent-edit__hint">
-            Kept by the in-cluster API, in the zone this browser is in, so it runs whether or not a dashboard is open.
+            On an event, the prompt can name it: <code>{{ placeholder('event.subject') }}</code>, <code>{{ placeholder('event.title') }}</code>, <code>{{ placeholder('event.url') }}</code>, <code>{{ placeholder('payload.comment.body') }}</code> - any path into the event - and <code>{{ placeholder('event.file') }}</code> is a file holding all of it.
           </p>
         </template>
-      </div>
-      <div class="agent-edit__trigger">
-        <Checkbox
-          v-model:value="on.api"
-          label="On an API call"
-        />
-        <template v-if="on.api">
-          <pre class="agent-edit__code">curl -s -X POST {{ apiUrl }} -H 'Content-Type: application/json' -d '{"note":"why"}'</pre>
-          <p class="text-muted agent-edit__hint">
-            Anything in the cluster can call it. The run starts at once.
-          </p>
-        </template>
-      </div>
-      <div class="agent-edit__trigger">
-        <Checkbox
-          v-model:value="on.resource"
-          label="When a resource changes"
-        />
-        <template v-if="on.resource">
-          <div class="agent-edit__row">
-            <LabeledInput
-              v-model:value="resource.type"
-              label="Resource type"
-              placeholder="management.cattle.io.cluster"
-              data-testid="agent-resource-type"
-            />
-            <LabeledInput
-              v-model:value="resource.namespace"
-              label="Namespace (optional)"
-            />
-            <LabeledSelect
-              v-model:value="resource.event"
-              :options="EVENTS"
-              label="On"
-            />
-          </div>
-          <label class="agent-edit__label">Which of them - a JavaScript expression over <code>resource</code> (or <code>r</code>) and <code>event</code>. Empty means all of them.</label>
-          <textarea
-            v-model="resource.filter"
-            class="agent-edit__filter"
-            :class="{ 'agent-edit__filter--bad': filterProblem }"
-            rows="2"
-            spellcheck="false"
-            placeholder="r.spec.displayName === 'prod'
-r.status.conditions.some(c => c.type === 'Ready' && c.status !== 'True')"
-            data-testid="agent-filter"
-          />
-          <p
-            v-if="filterProblem"
-            class="agent-edit__bad"
-            data-testid="agent-filter-error"
-          >
-            {{ filterProblem }}
-          </p>
-          <div class="agent-edit__row agent-edit__try">
-            <AsyncButton
-              mode="apply"
-              action-label="Test it"
-              waiting-label="Listing"
-              success-label="Listed"
-              size="sm"
-              :disabled="!resource.type.trim()"
-              data-testid="agent-filter-test"
-              @click="testFilter"
-            />
-            <span
-              v-if="tried && tried.error"
-              class="agent-edit__bad"
-            >{{ tried.error }}</span>
-            <span
-              v-else-if="tried"
-              class="text-muted agent-edit__hint"
-              data-testid="agent-filter-result"
-            >{{ tried.hits }} of {{ tried.total }} match now<template v-if="tried.names.length">: <code>{{ tried.names.join(', ') }}</code></template></span>
-          </div>
+      </Section>
+
+      <Section
+        boxed
+        title="What sets it off"
+      >
+        <p class="agent-edit__always">
+          <i class="icon icon-checkmark" /> By hand, always: Run now on the Automations tab, or Run an automation on this on any event in the log
+        </p>
+        <div class="agent-edit__trigger">
           <Checkbox
-            v-model:value="resource.edge"
-            label="Only when it starts matching, rather than on every change while it matches"
+            v-model:value="on.event"
+            label="On an event - a workspace's stage moving, or something happening on an issue or PR you are part of"
+            data-testid="automation-on-event"
           />
-          <p class="text-muted agent-edit__hint">
-            Watched by the in-cluster API, live, whether or not a dashboard is open; the filter reads the resource as Kubernetes returns it. Nothing fires the first time a type is looked at: that pass records what is already there, and after a restart what changed in between still fires. Each change that fires is in the Events log. The prompt can carry <code
-              v-for="k in PROMPT_KEYS"
-              :key="k"
-              class="agent-edit__key"
-            >{{ placeholder(k) }}</code>, filled with what changed. At most three runs start in any twenty seconds.
-          </p>
-        </template>
-      </div>
-      <Checkbox
-        v-model:value="def.enabled"
-        label="Enabled - a disabled automation keeps its definition and history and starts nothing"
-      />
-    </section>
+          <template v-if="on.event">
+            <div class="agent-edit__row">
+              <LabeledSelect
+                v-model:value="evt.source"
+                :options="[{ value: 'github', label: 'GitHub' }, { value: 'workspace', label: 'Workspaces' }, { value: '', label: 'Either' }]"
+                label="From"
+                class="agent-edit__source"
+              />
+              <LabeledInput
+                v-model:value="evt.names"
+                label="Events - comma-separated, * for any part; empty for all"
+                placeholder="pr.commented, pr.reviewed, *.closed"
+                data-testid="automation-event-names"
+              />
+            </div>
+            <div class="agent-edit__names">
+              <button
+                v-for="n in knownNames"
+                :key="n"
+                type="button"
+                class="agent-edit__name"
+                :class="{ 'agent-edit__name--on': eventNames.includes(n), 'agent-edit__name--covered': covered(n) }"
+                :title="covered(n) ? 'Already covered by a wildcard' : ''"
+                @click="toggleName(n)"
+              >
+                {{ n }}
+              </button>
+            </div>
+            <div class="agent-edit__row">
+              <LabeledInput
+                v-model:value="evt.repos"
+                label="Repositories - only these; empty for all"
+                placeholder="rancher/dashboard, rancher/ui-*"
+                data-testid="automation-event-repos"
+              />
+              <LabeledInput
+                v-model:value="evt.authors"
+                label="Authors - only work by these people; empty for anyone"
+                placeholder="nwmac, @codyrancher"
+                data-testid="automation-event-authors"
+              />
+            </div>
+            <label class="agent-edit__label">Constraints - one JavaScript expression per line, and every one must hold. They read <code>event</code> (<code>e</code>), its <code>payload</code> (<code>p</code>) and <code>me</code>, your GitHub login.</label>
+            <textarea
+              v-model="evt.condition"
+              class="agent-edit__filter"
+              :class="{ 'agent-edit__filter--bad': eventProblem }"
+              rows="4"
+              spellcheck="false"
+              placeholder="!p.self
+  p.comment.author !== 'dependabot[bot]'
+  e.workspace !== ''
+  p.labels.includes('QA/manual-test')"
+              data-testid="automation-constraints"
+            />
+            <p
+              v-if="eventProblem"
+              class="agent-edit__bad"
+            >
+              {{ eventProblem }}
+            </p>
+            <div class="agent-edit__row agent-edit__try">
+              <AsyncButton
+                mode="apply"
+                action-label="Try it on recent events"
+                waiting-label="Trying"
+                success-label="Tried"
+                size="sm"
+                data-testid="automation-try"
+                @click="async (done) => { await tryEvents(); done(!(triedEvents && triedEvents.error)); }"
+              />
+              <span
+                v-if="triedEvents && triedEvents.error"
+                class="agent-edit__bad"
+              >{{ triedEvents.error }}</span>
+              <span
+                v-else-if="triedEvents"
+                class="text-muted agent-edit__hint"
+                data-testid="automation-try-result"
+              >Of the last {{ triedEvents.total }} events, {{ triedEvents.reached }} {{ triedEvents.reached === 1 ? 'is' : 'are' }} ones it listens to, and {{ triedEvents.ran }} would have run it.</span>
+            </div>
+            <EventOutcomes
+              v-if="triedEvents && triedEvents.rows && triedEvents.rows.length"
+              :rows="triedEvents.rows"
+            />
+            <p class="text-muted agent-edit__hint">
+              Every event it listens to is put to it as it is recorded, and the Events tab shows what happened: that it ran, or which constraint stopped it. At most three runs start from one batch of events. A muted workspace's events start nothing.
+            </p>
+          </template>
+        </div>
+        <div class="agent-edit__trigger">
+          <Checkbox
+            v-model:value="on.cron"
+            label="On a schedule"
+          />
+          <template v-if="on.cron">
+            <LabeledInput
+              v-model:value="cron"
+              :label="`Schedule (cron, five fields, in ${ tz })`"
+              placeholder="0 9 * * 1-5"
+            />
+            <div class="agent-edit__presets">
+              <button
+                v-for="p in CRON_PRESETS"
+                :key="p.cron"
+                type="button"
+                class="agent-edit__preset"
+                @click="preset(p.cron)"
+              >
+                {{ p.label }}
+              </button>
+            </div>
+            <p class="text-muted agent-edit__hint">
+              Kept by the in-cluster API, in the zone this browser is in, so it runs whether or not a dashboard is open.
+            </p>
+          </template>
+        </div>
+        <div class="agent-edit__trigger">
+          <Checkbox
+            v-model:value="on.api"
+            label="On an API call"
+          />
+          <template v-if="on.api">
+            <pre class="agent-edit__code">curl -s -X POST {{ apiUrl }} -H 'Content-Type: application/json' -d '{"note":"why"}'</pre>
+            <p class="text-muted agent-edit__hint">
+              Anything in the cluster can call it. The run starts at once.
+            </p>
+          </template>
+        </div>
+        <div class="agent-edit__trigger">
+          <Checkbox
+            v-model:value="on.resource"
+            label="When a resource changes"
+          />
+          <template v-if="on.resource">
+            <div class="agent-edit__row">
+              <LabeledInput
+                v-model:value="resource.type"
+                label="Resource type"
+                placeholder="management.cattle.io.cluster"
+                data-testid="agent-resource-type"
+              />
+              <LabeledInput
+                v-model:value="resource.namespace"
+                label="Namespace (optional)"
+              />
+              <LabeledSelect
+                v-model:value="resource.event"
+                :options="EVENTS"
+                label="On"
+              />
+            </div>
+            <label class="agent-edit__label">Which of them - a JavaScript expression over <code>resource</code> (or <code>r</code>) and <code>event</code>. Empty means all of them.</label>
+            <textarea
+              v-model="resource.filter"
+              class="agent-edit__filter"
+              :class="{ 'agent-edit__filter--bad': filterProblem }"
+              rows="2"
+              spellcheck="false"
+              placeholder="r.spec.displayName === 'prod'
+  r.status.conditions.some(c => c.type === 'Ready' && c.status !== 'True')"
+              data-testid="agent-filter"
+            />
+            <p
+              v-if="filterProblem"
+              class="agent-edit__bad"
+              data-testid="agent-filter-error"
+            >
+              {{ filterProblem }}
+            </p>
+            <div class="agent-edit__row agent-edit__try">
+              <AsyncButton
+                mode="apply"
+                action-label="Test it"
+                waiting-label="Listing"
+                success-label="Listed"
+                size="sm"
+                :disabled="!resource.type.trim()"
+                data-testid="agent-filter-test"
+                @click="testFilter"
+              />
+              <span
+                v-if="tried && tried.error"
+                class="agent-edit__bad"
+              >{{ tried.error }}</span>
+              <span
+                v-else-if="tried"
+                class="text-muted agent-edit__hint"
+                data-testid="agent-filter-result"
+              >{{ tried.hits }} of {{ tried.total }} match now<template v-if="tried.names.length">: <code>{{ tried.names.join(', ') }}</code></template></span>
+            </div>
+            <Checkbox
+              v-model:value="resource.edge"
+              label="Only when it starts matching, rather than on every change while it matches"
+            />
+            <p class="text-muted agent-edit__hint">
+              Watched by the in-cluster API, live, whether or not a dashboard is open; the filter reads the resource as Kubernetes returns it. Nothing fires the first time a type is looked at: that pass records what is already there, and after a restart what changed in between still fires. Each change that fires is in the Events log. The prompt can carry <code
+                v-for="k in PROMPT_KEYS"
+                :key="k"
+                class="agent-edit__key"
+              >{{ placeholder(k) }}</code>, filled with what changed. At most three runs start in any twenty seconds.
+            </p>
+          </template>
+        </div>
+        <Checkbox
+          v-model:value="def.enabled"
+          label="Enabled - a disabled automation keeps its definition and history and starts nothing"
+        />
+      </Section>
 
-    <div class="agent-edit__actions">
-      <RcButton
-        variant="tertiary"
-        @click="$router.push(backTo)"
-      >
-        Cancel
-      </RcButton>
-      <AsyncButton
-        mode="edit"
-        :action-label="editing ? 'Save' : 'Create'"
-        waiting-label="Saving"
-        success-label="Saved"
-        @click="save"
-      />
-    </div>
+      <div class="agent-edit__actions">
+        <RcButton
+          variant="tertiary"
+          @click="$router.push(backTo)"
+        >
+          Cancel
+        </RcButton>
+        <AsyncButton
+          mode="edit"
+          :action-label="editing ? 'Save' : 'Create'"
+          waiting-label="Saving"
+          success-label="Saved"
+          @click="save"
+        />
+      </div>
+    </Stack>
 
     <DevModal
       v-if="doc"
@@ -886,25 +906,12 @@ r.status.conditions.some(c => c.type === 'Ready' && c.status !== 'True')"
     >
       <pre class="agent-edit__modal-body">{{ doc.text }}</pre>
     </DevModal>
-  </DevPage>
+  </Page>
 </template>
 
 <style lang="scss" scoped>
 .agent-edit {
   max-width: 900px;
-
-  h3 { margin: 0 0 var(--dev-space-3); font-size: 14px; }
-
-
-  &__section {
-    display:        flex;
-    flex-direction: column;
-    gap:            var(--dev-space-3);
-    padding:        var(--dev-space-4);
-    margin-bottom:  var(--dev-space-4);
-    border:         1px solid var(--border);
-    border-radius:  var(--r-sm);
-  }
 
   &__row { display: flex; gap: var(--dev-space-3); align-items: flex-end; flex-wrap: wrap; > * { flex: 1 1 220px; } }
   &__hint { font-size: 12px; margin: 0; flex: 1 1 100%; }
@@ -1005,26 +1012,19 @@ r.status.conditions.some(c => c.type === 'Ready' && c.status !== 'True')"
   &__key { margin-right: 4px; }
   &__try { align-items: center; > * { flex: 0 0 auto; } }
 
-  &__always { display: flex; align-items: center; gap: var(--dev-space-2); margin: 0 0 var(--dev-space-3); font-size: 13px; .icon { color: var(--success); } }
+  &__always { display: flex; align-items: center; gap: var(--dev-space-2); margin: 0; font-size: 13px; .icon { color: var(--success); } }
   &__trigger { display: flex; flex-direction: column; gap: var(--dev-space-2); padding: var(--dev-space-2) 0 var(--dev-space-3); border-top: 1px solid var(--border); }
 
   &__kinds { display: flex; gap: var(--dev-space-3); flex-wrap: wrap; }
 
+  // An option card each (design/Card): the radio, and what choosing it means.
   &__kind {
-    flex:          1 1 260px;
-    display:       flex;
-    align-items:   flex-start;
-    gap:           var(--dev-space-2);
-    margin:        0;
-    padding:       var(--dev-space-3);
-    border:        1px solid var(--border);
-    border-radius: var(--r-sm);
-    font-size:     12px;
-    cursor:        pointer;
+    flex:      1 1 260px;
+    margin:    0;
+    font-size: 12px;
 
     input { margin-top: 2px; }
     strong { font-size: 13px; }
-    &--on { border-color: var(--dev-accent); background: color-mix(in srgb, var(--dev-accent) 6%, transparent); }
   }
 
   &__example {

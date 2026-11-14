@@ -12,7 +12,8 @@ import { useLabelsStore, loadStrata, strataProblem } from '../../strata/stores';
 import LabelSearchInput from './LabelSearchInput.vue';
 import ColorPicker from './ColorPicker.vue';
 import ColorDot from './ColorDot.vue';
-import PageHeader from './PageHeader.vue';
+import TitleBar from './TitleBar.vue';
+import Section from '../../design/Section.vue';
 import LabelContentsTree from './LabelContentsTree.vue';
 import DevDialog from '../DevDialog.vue';
 import { DEV_PRODUCT, BLANK_CLUSTER, STRATA_ROUTE } from '../../config/constants';
@@ -109,7 +110,7 @@ async function deleteLabel() {
     data-testid="strata-label"
     :style="{ '--label': label.color }"
   >
-    <PageHeader
+    <TitleBar
       :pinned="!!label.pinned"
       delete-title="Delete label"
       @toggle-pin="labelsStore.togglePin(labelId)"
@@ -131,7 +132,7 @@ async function deleteLabel() {
         @blur="saveName"
         @keydown.enter="($event.target as HTMLInputElement).blur()"
       >
-    </PageHeader>
+    </TitleBar>
 
     <p
       v-if="strataProblem"
@@ -141,27 +142,36 @@ async function deleteLabel() {
       {{ strataProblem }}
     </p>
 
-    <section class="strata-label__section">
-      <h4>Colour</h4>
+    <Section
+      variant="label"
+      level="4"
+      title="Colour"
+    >
       <ColorPicker
         :model-value="label.color"
         @update:model-value="setColor"
       />
-    </section>
+    </Section>
 
-    <section class="strata-label__section">
-      <h4>Label this label</h4>
+    <Section
+      variant="label"
+      level="4"
+      title="Label this label"
+    >
       <LabelSearchInput
         :selected-ids="parentLabelIds"
         placeholder="Add parent label..."
         @toggle="toggleParentLabel"
       />
-    </section>
+    </Section>
 
-    <section class="strata-label__section">
-      <h4>Contents</h4>
+    <Section
+      variant="label"
+      level="4"
+      title="Contents"
+    >
       <LabelContentsTree :label-id="labelId" />
-    </section>
+    </Section>
 
     <DevDialog
       v-if="confirmDelete"
@@ -208,15 +218,6 @@ async function deleteLabel() {
     background:    var(--error-banner-bg);
     color:         var(--error);
     font-size:     13px;
-  }
-
-  &__section h4 {
-    margin:         0 0 var(--dev-space-4);
-    color:          var(--muted);
-    font-size:      11px;
-    font-weight:    600;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
   }
 }
 </style>
