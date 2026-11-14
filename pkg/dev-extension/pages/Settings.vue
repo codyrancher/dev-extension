@@ -24,7 +24,6 @@ import Loading from '@shell/components/Loading';
 import AsyncButton from '@shell/components/AsyncButton';
 import { Banner } from '@components/Banner';
 import { LabeledInput } from '@components/Form/LabeledInput';
-import BrandImage from '@shell/components/BrandImage';
 import {
   setSecretKeys, saveSecrets, secretValue, migrateGithubToken,
   listCloudCredentials, setCloudCredentialPropagate, installProblems
@@ -38,12 +37,14 @@ import GithubLoginInput from '../components/GithubLoginInput.vue';
 import { DEV_PRODUCT, BLANK_CLUSTER, SKILLS_ROUTE } from '../config/constants';
 import DevModal from '../components/DevModal';
 import FileExplorer from '../components/FileExplorer';
+import Page from '../design/Page.vue';
+import Section from '../design/Section.vue';
 
 export default {
   name: 'DevSettings',
 
   components: {
-    Loading, AsyncButton, Banner, LabeledInput, BrandImage, DevModal, FileExplorer, ArrayList, GithubLoginInput
+    Loading, AsyncButton, Banner, LabeledInput, DevModal, FileExplorer, ArrayList, GithubLoginInput, Page, Section
   },
 
   async fetch() {
@@ -62,13 +63,6 @@ export default {
        * anybody navigates here, so by the time this is read it has finished trying.
        */
       installTrouble: installProblems(),
-      /*
-       * What this page load has done and what went wrong doing it.
-       *
-       * Here because this is the page somebody opens when something is not working, and the
-       * alternative was devtools: nine places used to console.warn and nothing kept the line.
-       * Shut by default - it is an answer to a question, not part of the page.
-       */
       /** Which CLI new conversations are held with. '' reads as claude. */
       cli:          '',
       /** The cards that fold, shut until opened: what is in them is changed rarely. */
@@ -93,11 +87,6 @@ export default {
       // provisioned instances. `credsSaved` is the on-disk state, to know what a Save changed.
       credentials:  [],
       credsSaved:   [],
-      // The sections whose fields are showing. A card opens on its summary line, because what a
-      // person comes here to know first is whether a template is configured at all.
-      open:         {},
-      // Written here rather than in the template: a moustache cannot contain the braces it is
-      // made of, and escaping them in the markup is less readable than one string.
       // Key to the string typed into its field. A key that is not in here was not touched, and
       // is not written on Save. An empty field is never in here: clearing is what Clear is for.
       edits:    {},
@@ -121,18 +110,27 @@ export default {
       return { name: SKILLS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
     },
 
-    /**
-     * The sections. One, now that templates are Apps Plus apps and carry their own values.
-     *
-     * A template with no declared secrets still gets a section, saying so, for the same reason
-     * the sidebar shows a template with no workspaces: the set of templates is the map of what
-     * this product can do, and a gap in it reads as something being broken.
-     */
     /** The CLI new conversations run with, as the shut Agent CLI card names it. */
     cliLabel() {
       return CLI_CHOICES.find((c) => c.id === (this.cli || 'claude'))?.label || this.cli;
     },
 
+    /** Who the team is, as the shut Team card says it. */
+    teamMeta() {
+      if (this.teamUnread) {
+        return 'The in-cluster API could not be asked for the team.';
+      }
+      if (!this.teamSaved.length) {
+        return 'None set: everyone';
+      }
+
+      return `${ this.teamSaved.length } ${ this.teamSaved.length === 1 ? 'person' : 'people' }`;
+    },
+
+    /**
+     * The sections. One, now that templates are Apps Plus apps and carry their own values: the
+     * global secrets, with a heading per group.
+     */
     sections() {
       const secrets = GLOBAL_SECRETS.map((secret) => this.field(secret, secret.key));
 
@@ -140,7 +138,6 @@ export default {
         {
           id:     'tokens',
           title:  'Tokens',
-          help:   'In one Secret of your own in dev-system.',
           secrets,
           // A heading per group, in the order secrets.ts declares them, and only for the groups
           // that have a field: a heading over nothing reads as something having failed to load.
@@ -165,18 +162,9 @@ export default {
       });
     },
 
-    /** A log line's time, as the clock reads it: the log keeps epoch ms. */
-    logTime(at) {
-      return new Date(at).toLocaleTimeString();
-    },
-
     /** How many of a section's keys have a value, which is the card's summary line. */
     configured(section) {
       return section.secrets.filter((secret) => secret.set).length;
-    },
-
-    toggle(section) {
-      this.open = { ...this.open, [section.id]: !this.open[section.id] };
     },
 
     /** The rows, the way dev-api keeps them: no blanks, no @, no repeats whatever the case, in order. */
@@ -361,8 +349,6 @@ export default {
       this.edits = edits;
     },
 
-    /** An explicit clear, which is the only thing that writes an empty value. */
-
     /** Whether anything in one card was typed into, which is what its Save asks. */
     changedIn(section) {
       return section.secrets.some((secret) => secret.storeKey in this.edits);
@@ -404,139 +390,90 @@ export default {
 
 <template>
   <Loading v-if="$fetchState.pending" />
-  <div
+  <Page
     v-else
-    class="dev-settings"
+    title="Settings"
   >
-    <div class="dev-settings__intro">
-      <h1>Settings</h1>
-    </div>
-
-    <!--
-      What the install could not create.
-
-      Everything this extension needs is made on every dashboard load, quietly, because it runs
-      for every user including ones who may create none of it - so a failure cannot be a toast.
-      Quiet is right; invisible is not: a cluster can be missing its API with nothing anywhere
-      saying so, and the symptom is a workspace that waits forever on a service that was never
-      created. This is where somebody looking for the reason would look.
-    -->
-    <Banner
-      v-if="installTrouble.length"
-      color="warning"
-      class="dev-settings__install"
-    >
+    <div class="dev-settings">
       <!--
-        One child, because `.banner__content` is a flex ROW: a paragraph and a list handed to it
-        side by side are laid out as two columns, which is why the reason for each failure was
-        drawn to the right of the sentence introducing it instead of under it.
+        What the install could not create.
+
+        Everything this extension needs is made on every dashboard load, quietly, because it runs
+        for every user including ones who may create none of it - so a failure cannot be a toast.
+        Quiet is right; invisible is not: a cluster can be missing its API with nothing anywhere
+        saying so, and the symptom is a workspace that waits forever on a service that was never
+        created. This is where somebody looking for the reason would look.
       -->
-      <div class="dev-settings__install-body">
-        <p>
-          Some of what this extension installs could not be created on this cluster. Workspaces
-          and the queue need these; the most likely reason is that your account cannot create
-          them.
-        </p>
-        <ul>
-          <li v-for="problem in installTrouble" :key="problem.what">
-            <code>{{ problem.what }}</code> &mdash; {{ problem.why }}
-          </li>
-        </ul>
-      </div>
-    </Banner>
-
-    <Banner
-      v-if="error"
-      color="error"
-      :label="error"
-    />
-    <Banner
-      v-else-if="saved"
-      color="success"
-      label="Saved."
-    />
-
-    <!--
-      A card per template, the shape the harness's own settings page has: the template's mark and
-      name, one line about what it is, and a summary of how many of its keys are set that opens
-      the fields when you press it. A page of forty fields is one nobody reads; a page of three
-      cards saying "5 keys configured" is one that answers the usual question without being
-      opened at all.
-    -->
-    <section
-      v-for="section in sections"
-      :key="section.id"
-      class="dev-settings__card"
-    >
-      <!-- The head is the accordion: anywhere on it opens the card, which is why there is no button
-           inside the card to find. -->
-      <div
-        class="dev-settings__card-head dev-settings__card-head--toggle"
-        role="button"
-        tabindex="0"
-        :aria-expanded="!!open[section.id]"
-        @click="toggle(section)"
-        @keydown.enter.prevent="toggle(section)"
-        @keydown.space.prevent="toggle(section)"
+      <Banner
+        v-if="installTrouble.length"
+        color="warning"
+        class="dev-settings__install"
       >
-        <BrandImage
-          v-if="section.logo"
-          class="dev-settings__card-icon"
-          :file-name="section.logo"
-        />
-        <i
-          v-else
-          class="dev-settings__card-icon icon"
-          :class="section.icon || 'icon-gear'"
-        />
-        <div class="dev-settings__card-title">
-          <h3>{{ section.title }}</h3>
-          <p>{{ configured(section) }} of {{ section.secrets.length }} keys configured</p>
-          <p
-            v-if="section.meta"
-            class="dev-settings__card-meta"
-          >
-            {{ section.meta }} &middot; {{ section.secrets.length }} keys
+        <!--
+          One child, because `.banner__content` is a flex ROW: a paragraph and a list handed to it
+          side by side are laid out as two columns, which is why the reason for each failure was
+          drawn to the right of the sentence introducing it instead of under it.
+        -->
+        <div class="dev-settings__install-body">
+          <p>
+            Some of what this extension installs could not be created on this cluster. Workspaces
+            and the queue need these; the most likely reason is that your account cannot create
+            them.
           </p>
+          <ul>
+            <li
+              v-for="problem in installTrouble"
+              :key="problem.what"
+            >
+              <code>{{ problem.what }}</code> &mdash; {{ problem.why }}
+            </li>
+          </ul>
         </div>
-        <i
-          class="icon dev-settings__card-chev"
-          :class="open[section.id] ? 'icon-chevron-up' : 'icon-chevron-down'"
-        />
-      </div>
+      </Banner>
 
-      <template v-if="open[section.id]">
-        <p
-          v-if="!section.secrets.length"
-          class="dev-settings__none"
-        >
-          This template declares no secrets.
-        </p>
+      <Banner
+        v-if="error"
+        color="error"
+        :label="error"
+      />
+      <Banner
+        v-else-if="saved"
+        color="success"
+        label="Saved."
+      />
 
+      <!--
+        A card per section, the shape the harness's own settings page has: a mark, a name, and a
+        summary of how many of its keys are set that opens the fields when you press it. A page of
+        forty fields is one nobody reads; a card saying "5 of 7 keys configured" answers the usual
+        question without being opened at all.
+      -->
+      <Section
+        v-for="section in sections"
+        :key="section.id"
+        boxed
+        collapsible
+        :title="section.title"
+        icon="icon-gear"
+        :meta="`${ configured(section) } of ${ section.secrets.length } keys configured`"
+      >
         <!--
           A heading per group, because these are not all the same kind of thing: the tokens that
           reach a service as you, and the ones that get a share a certificate. One Save writes
           them all, so they are headings in this card rather than cards of their own.
         -->
-        <section
+        <Section
           v-for="group in section.groups"
           :key="group.id"
+          variant="label"
+          level="4"
+          :title="group.title"
+          :meta="group.help"
           class="dev-settings__group"
         >
-          <h4 class="dev-settings__group-title">
-            {{ group.title }}
-          </h4>
-          <p
-            v-if="group.help"
-            class="dev-settings__group-help"
-          >
-            {{ group.help }}
-          </p>
-
           <div
             v-for="secret in group.secrets"
             :key="secret.storeKey"
-            class="dev-settings__field"
             :class="{ 'dev-settings__field--set': secret.set && !shown[secret.storeKey] }"
           >
             <!--
@@ -592,7 +529,7 @@ export default {
               >Generated</span>
             </div>
           </div>
-        </section>
+        </Section>
 
         <div class="dev-settings__actions">
           <AsyncButton
@@ -602,166 +539,102 @@ export default {
             @click="(done) => save(section, done)"
           />
         </div>
-      </template>
-    </section>
+      </Section>
 
-    <!--
-      Which of the managing Rancher's cloud credentials a newly provisioned Rancher instance gets
-      a copy of, so it can create clusters on the same clouds. The credentials are Rancher's own
-      (Cluster Management > Cloud Credentials); this only chooses which propagate, and copies the
-      chosen ones into each instance at provision time. Changing this does not touch instances
-      that already exist.
-    -->
-    <section class="dev-settings__card">
-      <div
-        class="dev-settings__card-head dev-settings__card-head--toggle"
-        role="button"
-        tabindex="0"
-        :aria-expanded="showCreds"
-        data-testid="settings-creds-toggle"
-        @click="showCreds = !showCreds"
-        @keydown.enter.prevent="showCreds = !showCreds"
-        @keydown.space.prevent="showCreds = !showCreds"
+      <!--
+        Which of the managing Rancher's cloud credentials a newly provisioned Rancher instance gets
+        a copy of, so it can create clusters on the same clouds. The credentials are Rancher's own
+        (Cluster Management > Cloud Credentials); this only chooses which propagate, and copies the
+        chosen ones into each instance at provision time. Changing this does not touch instances
+        that already exist.
+      -->
+      <Section
+        v-model:open="showCreds"
+        boxed
+        collapsible
+        title="Cloud credentials"
+        icon="icon-globe"
+        :meta="`${ credentials.filter((c) => c.propagate).length } of ${ credentials.length } propagated`"
+        head-testid="settings-creds-toggle"
       >
-        <i class="dev-settings__card-icon icon icon-globe" />
-        <div class="dev-settings__card-title">
-          <h3>Cloud credentials</h3>
-          <p class="dev-settings__card-meta">
-            {{ credentials.filter((c) => c.propagate).length }} of {{ credentials.length }} propagated
-          </p>
-        </div>
-        <i
-          class="icon dev-settings__card-chev"
-          :class="showCreds ? 'icon-chevron-up' : 'icon-chevron-down'"
-        />
-      </div>
-      <template v-if="showCreds">
         <p
           v-if="!credentials.length"
           class="dev-settings__help"
         >
           No cloud credentials yet: add them in Cluster Management &rsaquo; Cloud Credentials.
         </p>
-        <div
-          v-if="credentials.length"
-          class="dev-settings__list"
-        >
+        <template v-else>
+          <div class="dev-settings__list">
+            <label
+              v-for="cred in credentials"
+              :key="cred.id"
+              class="dev-settings__app"
+            >
+              <input
+                type="checkbox"
+                :checked="cred.propagate"
+                @change="(event) => setCredPropagate(cred.id, event.target.checked)"
+              >
+              <span class="dev-settings__app-name">{{ cred.name }}</span>
+              <span class="dev-settings__app-desc">{{ cred.driver }}</span>
+            </label>
+          </div>
+          <div class="dev-settings__actions">
+            <AsyncButton
+              mode="apply"
+              action-label="Save credentials"
+              :disabled="!credsChanged()"
+              @click="saveCreds"
+            />
+          </div>
+        </template>
+      </Section>
+
+      <!--
+        Which CLI a conversation is held with. A preference rather than a per-conversation choice:
+        a pane is its CLI for as long as it lives, so this decides what the next one opens with.
+      -->
+      <Section
+        v-model:open="showCli"
+        boxed
+        collapsible
+        title="Agent CLI"
+        icon="icon-terminal"
+        :meta="cliLabel"
+        head-testid="settings-cli-toggle"
+      >
+        <div class="dev-settings__choices">
           <label
-            v-for="cred in credentials"
-            :key="cred.id"
+            v-for="choice in CLI_CHOICES"
+            :key="choice.id"
             class="dev-settings__app"
           >
             <input
-              type="checkbox"
-              :checked="cred.propagate"
-              @change="(event) => setCredPropagate(cred.id, event.target.checked)"
+              type="radio"
+              name="dev-cli"
+              :checked="(cli || 'claude') === choice.id"
+              @change="setCli(choice.id)"
             >
-            <span class="dev-settings__app-name">{{ cred.name }}</span>
-            <span class="dev-settings__app-desc">{{ cred.driver }}</span>
+            <span class="dev-settings__app-name">{{ choice.label }}</span>
           </label>
         </div>
-        <div
-          v-if="credentials.length"
-          class="dev-settings__actions"
-        >
-          <AsyncButton
-            mode="apply"
-            action-label="Save credentials"
-            :disabled="!credsChanged()"
-            @click="saveCreds"
-          />
-        </div>
-      </template>
-    </section>
+      </Section>
 
-    <!--
-      Which CLI a conversation is held with. A preference rather than a per-conversation choice:
-      a pane is its CLI for as long as it lives, so this decides what the next one opens with.
-    -->
-    <section class="dev-settings__card">
-      <div
-        class="dev-settings__card-head dev-settings__card-head--toggle"
-        role="button"
-        tabindex="0"
-        :aria-expanded="showCli"
-        data-testid="settings-cli-toggle"
-        @click="showCli = !showCli"
-        @keydown.enter.prevent="showCli = !showCli"
-        @keydown.space.prevent="showCli = !showCli"
+      <!--
+        Whose work an automation starts an agent for. dev-api keeps it (PUT /automations/team) and
+        hands it to every script run as $TEAM; the review and feedback scripts read it.
+      -->
+      <Section
+        id="team"
+        v-model:open="showTeam"
+        boxed
+        collapsible
+        title="Team"
+        icon="icon-user"
+        :meta="teamMeta"
+        data-testid="settings-team"
+        head-testid="settings-team-toggle"
       >
-        <i class="dev-settings__card-icon icon icon-terminal" />
-        <div class="dev-settings__card-title">
-          <h3>Agent CLI</h3>
-          <p class="dev-settings__card-meta">
-            {{ cliLabel }}
-          </p>
-        </div>
-        <i
-          class="icon dev-settings__card-chev"
-          :class="showCli ? 'icon-chevron-up' : 'icon-chevron-down'"
-        />
-      </div>
-
-      <div
-        v-if="showCli"
-        class="dev-settings__choices"
-      >
-        <label
-          v-for="choice in CLI_CHOICES"
-          :key="choice.id"
-          class="dev-settings__app"
-        >
-          <input
-            type="radio"
-            name="dev-cli"
-            :checked="(cli || 'claude') === choice.id"
-            @change="setCli(choice.id)"
-          >
-          <span class="dev-settings__app-name">{{ choice.label }}</span>
-        </label>
-      </div>
-    </section>
-
-    <!--
-      Whose work an automation starts an agent for. dev-api keeps it (PUT /automations/team) and
-      hands it to every script run as $TEAM; the review and feedback scripts read it.
-    -->
-    <section
-      id="team"
-      class="dev-settings__card"
-      data-testid="settings-team"
-    >
-      <div
-        class="dev-settings__card-head dev-settings__card-head--toggle"
-        role="button"
-        tabindex="0"
-        :aria-expanded="showTeam"
-        data-testid="settings-team-toggle"
-        @click="showTeam = !showTeam"
-        @keydown.enter.prevent="showTeam = !showTeam"
-        @keydown.space.prevent="showTeam = !showTeam"
-      >
-        <i class="dev-settings__card-icon icon icon-user" />
-        <div class="dev-settings__card-title">
-          <h3>Team</h3>
-          <p class="dev-settings__card-meta">
-            <template v-if="teamUnread">
-              The in-cluster API could not be asked for the team.
-            </template>
-            <template v-else-if="teamSaved.length">
-              {{ teamSaved.length }} {{ teamSaved.length === 1 ? 'person' : 'people' }}
-            </template>
-            <template v-else>
-              None set: everyone
-            </template>
-          </p>
-        </div>
-        <i
-          class="icon dev-settings__card-chev"
-          :class="showTeam ? 'icon-chevron-up' : 'icon-chevron-down'"
-        />
-      </div>
-      <template v-if="showTeam">
         <!-- One person a row; each row suggests the dashboard's collaborators, then all of GitHub. -->
         <ArrayList
           v-model:value="teamRows"
@@ -786,56 +659,38 @@ export default {
             @click="saveTeam"
           />
         </div>
-      </template>
-    </section>
+      </Section>
 
-    <!-- Skills lives here rather than as a rail shortcut of its own: it is something you set up,
-         like the secrets, not somewhere you go often. -->
-    <section
-      class="dev-settings__card dev-settings__card--link"
-      role="link"
-      tabindex="0"
-      data-testid="settings-skills"
-      @click="$router.push(skillsTo)"
-      @keydown.enter.prevent="$router.push(skillsTo)"
-    >
-      <div class="dev-settings__card-head dev-settings__card-head--go">
-        <i class="dev-settings__card-icon icon icon-file" />
-        <div class="dev-settings__card-title">
-          <h3>Skills</h3>
-        </div>
-        <i class="icon icon-chevron-right dev-settings__card-chev" />
-      </div>
-    </section>
+      <!-- Skills lives here rather than as a rail shortcut of its own: it is something you set up,
+           like the secrets, not somewhere you go often. -->
+      <Section
+        boxed
+        title="Skills"
+        icon="icon-file"
+        :to="skillsTo"
+        data-testid="settings-skills"
+      />
 
-    <!--
-      The disk itself.
+      <!--
+        The disk itself.
 
-      Everything else on this page is a setting; this is a window onto what those settings
-      produced. It is here because the questions it answers are this page's questions - where
-      did the space go, is that tool one install or seven, did the artifacts survive the
-      workspace - and because there was nowhere in the product to simply look.
+        Everything else on this page is a setting; this is a window onto what those settings
+        produced. It is here because the questions it answers are this page's questions - where
+        did the space go, is that tool one install or seven, did the artifacts survive the
+        workspace - and because there was nowhere in the product to simply look.
 
-      A dialog, not a card: a directory listing wants the width of the window, and this is
-      something you open, read and shut rather than something the page should always be showing.
-    -->
-    <section
-      class="dev-settings__card dev-settings__card--link"
-      role="button"
-      tabindex="0"
-      data-testid="settings-files"
-      @click="showFiles = true"
-      @keydown.enter.prevent="showFiles = true"
-      @keydown.space.prevent="showFiles = true"
-    >
-      <div class="dev-settings__card-head dev-settings__card-head--go">
-        <i class="dev-settings__card-icon icon icon-folder" />
-        <div class="dev-settings__card-title">
-          <h3>Filesystem</h3>
-        </div>
-        <i class="icon icon-chevron-right dev-settings__card-chev" />
-      </div>
-    </section>
+        A dialog, not a card: a directory listing wants the width of the window, and this is
+        something you open, read and shut rather than something the page should always be showing.
+      -->
+      <Section
+        boxed
+        go
+        title="Filesystem"
+        icon="icon-folder"
+        data-testid="settings-files"
+        @go="showFiles = true"
+      />
+    </div>
 
     <DevModal
       v-if="showFiles"
@@ -845,7 +700,7 @@ export default {
     >
       <FileExplorer @close="showFiles = false" />
     </DevModal>
-  </div>
+  </Page>
 </template>
 
 <style lang="scss" scoped>
@@ -859,35 +714,13 @@ export default {
     grid-template-columns: minmax(0, 1fr);
     align-content:         start;
     gap:                   var(--dev-space-5);
-    padding:               var(--dev-inset);
-    overflow-y:            auto;
 
     > * {
-      grid-column: 1 / -1;
-      min-width:   0;
+      min-width: 0;
     }
   }
 
   .dev-settings {
-    // Declared `block` on purpose: as a bare <header> this was laid out as a row by something
-    // further up, which put the page's one line of prose beside the title instead of under it,
-    // starting a long way right of the cards it describes.
-    &__intro {
-      display: block;
-
-      h1 {
-        margin-bottom: 0;
-      }
-    }
-
-    // The page's own line under the title. Inside a card the prose is `__card-help`, which has
-    // its own spacing; this one only ever sits under the h1.
-    &__intro-sub {
-      max-width: $measure;
-      margin:    var(--dev-space-2) 0 0 0;
-      color:     var(--muted);
-    }
-
     // The failures the install reports. A block, against `.banner__content`'s flex row.
     &__install-body {
       max-width: $measure;
@@ -896,142 +729,12 @@ export default {
       ul { margin: var(--dev-space-3) 0 0 0; padding-left: var(--dev-space-5); }
     }
 
-    // ── A card ────────────────────────────────────────────────────────────────────────────────
-    //
-    // The harness's shape: a mark, a name, a line about it, and a summary that opens it. A page
-    // of forty fields is one nobody reads; a page of three cards saying "5 keys configured"
-    // answers the usual question without being opened at all.
-    //
-    // A flex column with one gap, rather than a margin on each thing that can appear inside it.
-    // Those margins disagreed: the summary row set 10px above itself and a bare button set
-    // none, so "Browse the filesystem" sat against the sentence describing it while the
-    // identical control two cards up had room. One gap means every card has the same rhythm
-    // whatever it happens to contain, and a new row added later inherits it.
-    &__card {
-      display:        flex;
-      flex-direction: column;
-      gap:            var(--dev-space-4);
-      padding:        var(--dev-space-5);
-      border:         1px solid var(--border);
-      border-radius:  var(--r-sm);
-    }
-
-    // A control the card puts last - Save, or a button that opens something - goes at the bottom,
-    // at its own width rather than the card's.
-    &__card > .btn,
-    &__card > .dev-settings__actions {
-      align-self: flex-start;
-      margin-top: auto;
-    }
-
-    &__card-head {
-      display:     grid;
-      // The glyph's column is the glyph's width, so every card's title starts at the same x.
-      grid-template-columns: 28px 1fr;
-      gap:         var(--dev-space-4);
-      align-items: start;
-    }
-
-    &__card-icon {
-      // Sized and centred in its column, and given the title's line box so the two share a
-      // baseline rather than the glyph floating above a heading that is shorter than it.
-      width:       28px;
-      height:      28px;
-      color:       var(--dev-accent);
-      font-size:   24px;
-      line-height: 28px;
-      text-align:  center;
-    }
-
-    &__card-title {
-      min-width: 0;
-
-      h3 {
-        margin:      0;
-        line-height: 28px;
-      }
-
-      p {
-        // The card may be as wide as the window; a sentence may not.
-        max-width: $measure;
-        margin:    var(--dev-space-1) 0 0 0;
-        color:     var(--muted);
-      }
-    }
-
-    &__card-meta {
-      font-family: monospace;
-      font-size:   12px;
-      color:       var(--muted);
-    }
-
-    // A card that opens: its whole head is the control, so it says so on hover and focus. The
-    // negative margin gives the hover a little room past the text without moving anything.
-    // A card that is a way somewhere (Skills, Filesystem): the whole of it answers the pointer.
-    &__card--link {
-      cursor: pointer;
-
-      &:hover { background: var(--nav-hover, var(--accent-btn)); }
-
-      &:focus-visible {
-        outline:        2px solid var(--outline);
-        outline-offset: -2px;
-      }
-    }
-
-    &__card-head--go { grid-template-columns: 28px 1fr auto; }
-
-    &__card-head--toggle {
-      grid-template-columns: 28px 1fr auto;
-      margin:        calc(-1 * var(--dev-space-3));
-      padding:       var(--dev-space-3);
-      border-radius: var(--r-sm);
-      cursor:        pointer;
-
-      &:hover { background: var(--nav-hover, var(--accent-btn)); }
-
-      &:focus-visible {
-        outline:        2px solid var(--outline);
-        outline-offset: -2px;
-      }
-    }
-
-    &__card-chev {
-      align-self: center;
-      color:      var(--muted);
-      font-size:  16px;
-    }
-
     // ── A group of fields inside a card ───────────────────────────────────────────────────────
-    // A group lays its own fields out the same way the card lays out its rows: one gap, so a
-    // field, a help line and a heading all sit the same distance apart wherever they appear.
-    &__group {
-      display:        flex;
-      flex-direction: column;
-      gap:            var(--dev-space-4);
-
-      // The rule sits above the heading rather than below it, so a group is visibly a division
-      // of the card and not a label floating over the first field.
-      & + & {
-        padding-top: var(--dev-space-5);
-        border-top:  1px solid var(--border);
-      }
-    }
-
-    &__group-title {
-      margin:         0;
-      font-size:      12px;
-      font-weight:    600;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      color:          var(--muted);
-    }
-
-    &__group-help {
-      max-width: $measure;
-      margin:    calc(-1 * var(--dev-space-3)) 0 0 0;
-      color:     var(--muted);
-      font-size: 12px;
+    // The rule sits above the heading rather than below it, so a group is visibly a division of
+    // the card and not a label floating over the first field.
+    &__group + &__group {
+      padding-top: var(--dev-space-5);
+      border-top:  1px solid var(--border);
     }
 
     // A set key's placeholder is a row of dots standing in for its value, so it is drawn in
@@ -1039,11 +742,6 @@ export default {
     &__field--set :deep(input::placeholder) {
       color:   var(--body-text);
       opacity: 1;
-    }
-
-    // ── One field ─────────────────────────────────────────────────────────────────────────────
-    &__field {
-      margin-top: 0;
     }
 
     // The key and its state on one line under the field, so the field itself is just a field
@@ -1080,11 +778,6 @@ export default {
 
     &__pending {
       color: var(--status-input);
-    }
-
-    &__none {
-      margin: 0;
-      color:  var(--muted);
     }
 
     // The eye in a field's suffix. Rancher's suffix slot is a flex cell of the input's own
@@ -1178,15 +871,14 @@ export default {
         width:                 100%;
       }
 
-      &__app-desc,
-      &__app .dev-settings__card-meta {
+      &__app-desc {
         grid-column: 2;
       }
     }
 
+    // Save, at its own width at the foot of the card rather than the card's.
     &__actions {
-      display:    flex;
-      margin-top: 0;
+      display: flex;
     }
   }
 </style>

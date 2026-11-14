@@ -11,6 +11,7 @@ import { Banner } from '@components/Banner';
 import { RcButton } from '@components/RcButton';
 import DevTable from '../components/ui/DevTable.vue';
 import DevDialog from '../components/DevDialog.vue';
+import Page from '../design/Page.vue';
 import ask from '../components/ask';
 import { deleteWorkspace, listAllWorkspaces, setWorkspaceRunning } from '../api';
 import { watch } from '../events';
@@ -31,7 +32,7 @@ export default {
   name: 'DevWorkspaces',
 
   components: {
-    DevTable, Loading, Banner, RcButton, DevDialog
+    DevTable, Loading, Banner, RcButton, DevDialog, Page
   },
 
   mixins: [ask],
@@ -192,26 +193,20 @@ export default {
 
 <template>
   <Loading v-if="$fetchState.pending" />
-  <div
+  <Page
     v-else
+    title="Workspaces"
+    lede="Every workspace is an installation of an Apps Plus app: a namespace with what the app renders into it. Starting and stopping scales its Deployment; deleting removes the installation, and the namespace with it."
     class="dev-workspaces"
   >
-    <header>
-      <div>
-        <h1>Workspaces</h1>
-        <p class="subheader">
-          Every workspace is an installation of an Apps Plus app: a namespace with what the app
-          renders into it. Starting and stopping scales its Deployment; deleting removes the
-          installation, and the namespace with it.
-        </p>
-      </div>
+    <template #actions>
       <RcButton
         variant="primary"
         @click="openCreate"
       >
         Create
       </RcButton>
-    </header>
+    </template>
 
     <Banner
       v-if="$fetchState.error"
@@ -288,37 +283,11 @@ export default {
       @confirm="asking.answer(true, $event)"
       @cancel="asking.answer(false)"
     />
-  </div>
+  </Page>
 </template>
 
 <style lang="scss" scoped>
   .dev-workspaces {
-    // This page had no inset of its own, so its table began at the edge of the window while
-    // every heading in the product began a step in. The column is the product's, not the page's.
-    padding: var(--dev-inset);
-
-    header {
-      display:        flex;
-      align-items:    flex-start;
-      gap:            var(--dev-space-5);
-      margin-bottom:  var(--dev-space-5);
-
-      h1 {
-        margin-bottom: 0;
-      }
-
-      .subheader {
-        max-width: 80ch;
-        margin:    var(--dev-space-2) 0 0 0;
-        color:     var(--muted);
-      }
-
-      // Push the create button to the far edge, where every other Rancher list page has it.
-      > :last-child {
-        margin-left: auto;
-      }
-    }
-
     &__actions {
       display:         flex;
       gap:             var(--dev-space-3);

@@ -66,19 +66,12 @@
    * and stops. The pages that genuinely own their height - the conversation - set it
    * explicitly and are not in this list.
    */
-  .dev-root .dev-my-work,
-  .dev-root .dev-settings,
-  .dev-root .dev-create {
+  .dev-root .dev-page {
     overflow-y: visible;
     height:     auto;
   }
 
   .dev-root .dev-page,
-  .dev-root .dev-my-work,
-  .dev-root .dev-settings,
-  .dev-root .dev-create,
-  .dev-root .agent-cards,
-  .dev-root .agent-edit,
   .dev-root .workspace-share,
   .dev-root .workspace-preview {
     padding: var(--dev-inset) var(--dev-inset) var(--dev-space-6);
@@ -647,39 +640,15 @@
 }
 
 /*
- * ── The label gutter, on a screen that has no gutter to spare ───────────────────────────────
+ * ── The workspace page's strips, on a screen that has no gutter to spare ─────────────────────
  *
- * Actions, Tools and For review share one measurement on purpose - 8/14 padding, a 20px gap, a
- * 96px label - so the workspace page reads as one table rather than three boxes near each
- * other. WorkspaceRail says it in its own comment: change one, change all of them.
- *
- * On a phone that shared row is the problem. 14 + 96 + 20 is 130px of a 390px screen gone
- * before the content starts, and the content is buttons with a 150px minimum - so the page's
- * primary action, "Ask the agent", floated into the right half with 155px of empty gutter
- * beside it. Measured by a designer looking at the screenshot, not by me looking at the CSS.
- *
- * So the shared row gets one shared change: at phone width the label stops being a column and
- * becomes a caption over its content, and the content takes the width back. For review already
- * did something close to this, which is why it was the one card on that page that read
- * correctly - the others now do what it does.
+ * Actions, Tools and For review are inline Sections (design/Section.vue): a 96px caption column
+ * and the things beside it. On a phone that column was 130px of a 390px screen gone before the
+ * content started, and the content is buttons with a 150px minimum - so the page's primary
+ * action floated into the right half beside an empty gutter. Section puts the caption over the
+ * things at this width; what is left here is the things themselves taking the width back.
  */
 @media (max-width: 760px) {
-  .dev-root .workspace-rail__group,
-  .dev-root .workspace-rail__came-back,
-  .dev-root .workspace-tools,
-  .dev-root .workspace-tools--inline {
-    flex-direction: column !important;
-    align-items:    stretch !important;
-    gap:            8px !important;
-  }
-
-  .dev-root .workspace-rail__group-label,
-  .dev-root .workspace-rail__came-back-label,
-  .dev-root .workspace-tools__label {
-    flex:  none !important;
-    width: auto !important;
-  }
-
   /*
    * The tools chips, left-aligned on one shared edge.
    *
@@ -994,9 +963,6 @@
     max-height:  2.7em;
     line-height: 1.3;
   }
-
-  /* Room to breathe inside a card: prose was running to within a few pixels of the border. */
-  .dev-root .dev-tools__tool { padding: 14px !important; }
 
   /*
    * The app links under a tool. These are inline links in a sentence, where WCAG does not ask

@@ -22,6 +22,7 @@ import NavHead from '../components/NavHead.vue';
 import HoverCard from '../components/HoverCard.vue';
 import hoverCard from '../components/hover-card';
 import DevDialog from '../components/DevDialog.vue';
+import PageHeader from '../design/PageHeader.vue';
 import ask from '../components/ask';
 import {
   listSkills, readSkill, saveSkill, resetSkill, refreshSkillsEverywhere
@@ -34,7 +35,7 @@ export default {
   name: 'DevSkills',
 
   components: {
-    Loading, Banner, RcButton, NavRow, NavHead, HoverCard, DevDialog
+    Loading, Banner, RcButton, NavRow, NavHead, HoverCard, DevDialog, PageHeader
   },
 
   mixins: [hoverCard, ask],
@@ -322,20 +323,15 @@ export default {
         v-if="skill"
         class="dev-skills__editor"
       >
-        <div class="dev-skills__head">
-          <div class="dev-skills__head-text">
-            <h1 class="dev-skills__title">
-              {{ skill.name }}
-            </h1>
-            <p class="dev-skills__sub">
-              {{ file && file.overridden ? 'Edited here - every workspace has this version.' : 'As shipped.' }}
-              <span
-                v-if="dirty"
-                class="dev-skills__dirty"
-              >Unsaved changes</span>
-            </p>
-          </div>
-          <div class="dev-skills__actions">
+        <PageHeader :title="skill.name">
+          <template #lede>
+            {{ file && file.overridden ? 'Edited here - every workspace has this version.' : 'As shipped.' }}
+            <span
+              v-if="dirty"
+              class="dev-skills__dirty"
+            >Unsaved changes</span>
+          </template>
+          <template #actions>
             <RcButton
               v-if="file && file.overridden"
               variant="tertiary"
@@ -366,8 +362,8 @@ export default {
               />
               Save and commit
             </RcButton>
-          </div>
-        </div>
+          </template>
+        </PageHeader>
 
         <!--
           The skill's directory. One file always - its prose - and for the skills that carry a
@@ -553,46 +549,14 @@ export default {
     color:           var(--muted);
   }
 
-  &__head {
-    display:         flex;
-    align-items:     flex-start;
-    justify-content: space-between;
-    gap:             var(--dev-space-4);
-  }
-
-  &__head-text { min-width: 0; }
-
-  &__title {
-    margin:        0;
-    font-size:     20px;
-    line-height:   1.2;
-    overflow:      hidden;
-    white-space:   nowrap;
-    text-overflow: ellipsis;
-  }
-
-  &__sub {
-    display:     flex;
-    align-items: center;
-    gap:         var(--dev-space-2);
-    margin:      var(--dev-space-1) 0 0 0;
-    color:       var(--muted);
-    font-size:   12px;
-  }
-
   &__dirty {
+    margin-left:   var(--dev-space-2);
     padding:       0 6px;
     border-radius: var(--r-sm);
     background:    rgba(255, 228, 122, .18);
     color:         var(--warning);
     font-size:     10px;
     font-weight:   700;
-  }
-
-  &__actions {
-    display: flex;
-    gap:     var(--dev-space-2);
-    flex:    0 0 auto;
   }
 
   // The skill's files, as a strip of tabs over the box they open into.

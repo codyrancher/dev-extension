@@ -51,6 +51,8 @@ import {
 } from '../config/constants';
 import { NarrowMixin } from '../design/narrow';
 import DevDialog from '../components/DevDialog.vue';
+import Page from '../design/Page.vue';
+import Section from '../design/Section.vue';
 import ask from '../components/ask';
 
 /**
@@ -255,7 +257,7 @@ export default {
   },
 
   components: {
-    DevTable, Tabbed, Tab, Banner, RcButton, AsyncButton, StageSteps, DevDialog,
+    DevTable, Tabbed, Tab, Banner, RcButton, AsyncButton, StageSteps, DevDialog, Page, Section,
   },
 
   async fetch() {
@@ -1429,13 +1431,15 @@ export default {
 </script>
 
 <template>
-  <div class="dev-my-work">
-    <header>
-      <h1>My Work</h1>
-      <p class="subheader">
-        <span v-if="work">@{{ work.login }}<span v-if="repos"> &middot; {{ repos }}</span></span>
-        <span v-else>What you wrote and what is waiting on you, from GitHub.</span>
-      </p>
+  <Page
+    title="My Work"
+    class="dev-my-work"
+  >
+    <template #lede>
+      <span v-if="work">@{{ work.login }}<span v-if="repos"> &middot; {{ repos }}</span></span>
+      <span v-else>What you wrote and what is waiting on you, from GitHub.</span>
+    </template>
+    <template #actions>
       <RcButton
         variant="tertiary"
         size="small"
@@ -1445,7 +1449,7 @@ export default {
       >
         {{ busy ? 'Refreshing' : 'Refresh' }}
       </RcButton>
-    </header>
+    </template>
 
     <!--
       A token that is missing and a token that is refused are different problems with the same
@@ -1502,8 +1506,11 @@ export default {
           <i class="icon icon-spinner icon-spin" />
           <span>Reading the pull requests waiting on you&hellip;</span>
         </div>
-        <template v-if="sections.reviewing">
-          <h3>PRs with me as a reviewer <span class="dev-my-work__count">{{ reviewing.length }}</span></h3>
+        <Section
+          v-if="sections.reviewing"
+          title="PRs with me as a reviewer"
+          :count="reviewing.length"
+        >
           <DevTable
             :headers="reviewHeaders"
             :rows="reviewing"
@@ -1601,7 +1608,7 @@ export default {
             </template>
           </DevTable>
 
-        </template>
+        </Section>
       </Tab>
 
       <Tab
@@ -1616,8 +1623,11 @@ export default {
           <i class="icon icon-spinner icon-spin" />
           <span>Reading the pull requests you wrote&hellip;</span>
         </div>
-        <template v-if="sections.mine">
-          <h3>My PRs <span class="dev-my-work__count">{{ mine.length }}</span></h3>
+        <Section
+          v-if="sections.mine"
+          title="My PRs"
+          :count="mine.length"
+        >
           <DevTable
             :headers="mineHeaders"
             :rows="mine"
@@ -1731,7 +1741,7 @@ export default {
               <span :class="row.commentedAt ? '' : 'text-muted'">{{ ago(row.commentedAt) }}</span>
             </template>
           </DevTable>
-        </template>
+        </Section>
       </Tab>
 
       <Tab
@@ -1746,8 +1756,11 @@ export default {
           <i class="icon icon-spinner icon-spin" />
           <span>Reading the issues assigned to you&hellip;</span>
         </div>
-        <template v-if="sections.issues">
-          <h3>Issues assigned to me <span class="dev-my-work__count">{{ work.issues.length }}</span></h3>
+        <Section
+          v-if="sections.issues"
+          title="Issues assigned to me"
+          :count="work.issues.length"
+        >
           <!--
             A blank Status column is almost always a missing scope rather than an untriaged board,
             and a tooltip on a dash is not where anyone looks for that. Said once, above the table.
@@ -1878,7 +1891,7 @@ export default {
               />
             </template>
           </DevTable>
-        </template>
+        </Section>
       </Tab>
 
       <!--
@@ -2137,19 +2150,21 @@ export default {
             >Open the team dashboard</a>
           </p>
 
-          <template
+          <Section
             v-for="cat in jira.categories"
             :key="cat.id"
+            :count="cat.total"
           >
-            <h3>
+            <template #title>
               <a
                 :href="cat.url"
                 target="_blank"
                 rel="noopener noreferrer"
               >{{ cat.label }}</a>
-              <span class="dev-my-work__count">{{ cat.total }}</span>
+            </template>
+            <template #badges>
               <span class="dev-my-work__jira-hint">{{ cat.hint }}</span>
-            </h3>
+            </template>
 
             <Banner
               v-if="cat.error"
@@ -2210,7 +2225,7 @@ export default {
                 >&mdash;</span>
               </template>
             </DevTable>
-          </template>
+          </Section>
         </template>
       </Tab>
 
@@ -2226,8 +2241,11 @@ export default {
           <i class="icon icon-spinner icon-spin" />
           <span>Reading advisories and Dependabot pull requests from GitHub&hellip;</span>
         </div>
-          <h3>
-            Dependabot alerts <span class="dev-my-work__count">{{ alerts.length }}</span>
+        <Section
+          title="Dependabot alerts"
+          :count="alerts.length"
+        >
+          <template #badges>
             <a
               v-if="repo"
               class="dev-my-work__link"
@@ -2235,7 +2253,7 @@ export default {
               target="_blank"
               rel="noopener noreferrer"
             >on GitHub</a>
-          </h3>
+          </template>
           <!--
             One row per advisory rather than per alert: GitHub raises one alert per package per
             manifest, so a transitive dependency in three lockfiles is three alerts about one thing to
@@ -2305,10 +2323,12 @@ export default {
               />
             </template>
           </DevTable>
+        </Section>
 
-          <h3>
-            Dependabot PRs <span class="dev-my-work__count">{{ botPrs.length }}</span>
-          </h3>
+        <Section
+          title="Dependabot PRs"
+          :count="botPrs.length"
+        >
           <!--
             The bot's open bumps as a merge queue, as the harness had them. Review runs the merge
             checklist in a conversation and reads its verdict off the pane; a MERGE verdict is what
@@ -2434,6 +2454,7 @@ export default {
               </div>
             </template>
           </DevTable>
+        </Section>
       </Tab>
 
       <!--
@@ -2446,55 +2467,59 @@ export default {
         label="Priority"
         :weight="0"
       >
-        <h3>
-          What needs you <span class="dev-my-work__count">{{ queue.length }}</span>
-          <span class="dev-my-work__experimental">experimental</span>
-        </h3>
-        <p class="dev-my-work__note">
-          Everything waiting on you, most pressing first, read from the same places the other
-          tabs read: a workspace's stage, your pull requests, the reviews you owe, the
-          advisories and the bumps. Work that is running, waiting on somebody else, or finished
-          is not here - that is what makes it a queue rather than a list.
-        </p>
-        <div
-          v-if="loadingQueue && !queueLoaded"
-          class="dev-my-work__loading"
+        <Section
+          title="What needs you"
+          :count="queue.length"
         >
-          <i class="icon icon-spinner icon-spin" />
-          <span>Working out what is waiting on you&hellip;</span>
-        </div>
-        <DevTable
-          v-else
-          :headers="queueHeaders"
-          :rows="queue"
-          :rows-per-page="25"
-          default-sort-by="rank"
-          empty="Nothing is waiting on you."
-        >
-          <template #cell:rank="{ row }">
-            <span class="text-muted">{{ row.rank }}</span>
+          <template #badges>
+            <span class="dev-my-work__experimental">experimental</span>
           </template>
-          <template #cell:what="{ row }">
-            <a
-              v-if="row.url"
-              :href="row.url"
-              target="_blank"
-              rel="noopener noreferrer"
-            >{{ row.what }}</a>
-            <span v-else>{{ row.what }}</span>
-            <router-link
-              v-if="row.workspace"
-              :to="workspaceRouteFor(row.workspace)"
-              class="dev-my-work__ids"
-            >{{ row.workspace }}</router-link>
-          </template>
-          <template #cell:needs="{ row }">
-            <span class="dev-my-work__needs">{{ row.needs }}</span>
-          </template>
-          <template #cell:why="{ row }">
-            <span class="text-muted">{{ row.why }}</span>
-          </template>
-        </DevTable>
+          <p class="dev-my-work__note">
+            Everything waiting on you, most pressing first, read from the same places the other
+            tabs read: a workspace's stage, your pull requests, the reviews you owe, the
+            advisories and the bumps. Work that is running, waiting on somebody else, or finished
+            is not here - that is what makes it a queue rather than a list.
+          </p>
+          <div
+            v-if="loadingQueue && !queueLoaded"
+            class="dev-my-work__loading"
+          >
+            <i class="icon icon-spinner icon-spin" />
+            <span>Working out what is waiting on you&hellip;</span>
+          </div>
+          <DevTable
+            v-else
+            :headers="queueHeaders"
+            :rows="queue"
+            :rows-per-page="25"
+            default-sort-by="rank"
+            empty="Nothing is waiting on you."
+          >
+            <template #cell:rank="{ row }">
+              <span class="text-muted">{{ row.rank }}</span>
+            </template>
+            <template #cell:what="{ row }">
+              <a
+                v-if="row.url"
+                :href="row.url"
+                target="_blank"
+                rel="noopener noreferrer"
+              >{{ row.what }}</a>
+              <span v-else>{{ row.what }}</span>
+              <router-link
+                v-if="row.workspace"
+                :to="workspaceRouteFor(row.workspace)"
+                class="dev-my-work__ids"
+              >{{ row.workspace }}</router-link>
+            </template>
+            <template #cell:needs="{ row }">
+              <span class="dev-my-work__needs">{{ row.needs }}</span>
+            </template>
+            <template #cell:why="{ row }">
+              <span class="text-muted">{{ row.why }}</span>
+            </template>
+          </DevTable>
+        </Section>
       </Tab>
     </Tabbed>
     <DevDialog
@@ -2503,14 +2528,13 @@ export default {
       @confirm="asking.answer(true, $event)"
       @cancel="asking.answer(false)"
     />
-  </div>
+  </Page>
 </template>
 
 <style lang="scss" scoped>
   // Said quietly, next to the heading: the numbers are a guess and the page should say so
   // where the guess is, not in a banner somebody dismisses once.
   .dev-my-work__experimental {
-    margin-left:    var(--dev-space-2);
     padding:        1px 6px;
     border:         1px solid var(--border);
     border-radius:  var(--r-sm);
@@ -2519,7 +2543,6 @@ export default {
     letter-spacing: .04em;
     text-transform: uppercase;
     color:          var(--muted);
-    vertical-align: middle;
   }
 
   .dev-my-work__note {
@@ -2598,37 +2621,9 @@ export default {
   .dev-my-work__ok { color: var(--status-done); }
 
   .dev-my-work {
-    overflow-y: auto;
-    padding:    var(--dev-inset);
-
-    header {
-      display:       flex;
-      align-items:   center;
-      gap:           var(--dev-space-4);
-      margin-bottom: var(--dev-space-5);
-
-      h1 {
-        margin-bottom: 0;
-      }
-
-      .subheader {
-        flex:      1 1 auto;
-        margin:    0;
-        color:     var(--muted);
-      }
-    }
-
-    h3 {
-      margin: var(--dev-space-5) 0 var(--dev-space-3) 0;
-    }
-
-    // The row count beside a heading, which is the harness's, and quiet because it is a count
-    // rather than part of the heading.
-    &__count {
-      margin-left: var(--dev-space-3);
-      color:       var(--muted);
-      font-size:   12px;
-      font-weight: 400;
+    // A section per table, a step below the tabs and a block apart.
+    .dev-section {
+      margin-top: var(--dev-space-5);
     }
 
     // The owner is the same for nearly every row, so it is there to be read when it differs
@@ -2693,9 +2688,7 @@ export default {
     }
 
     &__link {
-      margin-left: var(--dev-space-3);
-      font-size:   12px;
-      font-weight: 400;
+      font-size: 12px;
     }
 
     &__error {
@@ -2719,15 +2712,6 @@ export default {
    box; the page never does. See design/mobile.css for the shared half of this. ── */
 @media (max-width: 760px) {
   .dev-my-work {
-    h3 { margin-top: var(--dev-space-5); }
-
-    header {
-      flex-direction: column;
-      align-items:    flex-start;
-      gap:            var(--dev-space-2);
-      margin-bottom:  var(--dev-space-4);
-    }
-
     :deep(.sortable-table-header) { flex-wrap: wrap; }
 
     :deep(.sortable-table-wrapper) { overflow-x: auto; }
@@ -2760,10 +2744,8 @@ export default {
 }
 
 .dev-my-work__jira-hint {
-  margin-left: 8px;
   color: var(--muted);
   font-size: 12px;
-  font-weight: normal;
 }
 
 .dev-my-work__jira-empty { font-size: 12px; }
