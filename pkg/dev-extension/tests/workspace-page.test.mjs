@@ -63,14 +63,24 @@ test('Create Workspace is a dialog over the page, opened from anywhere, not a pa
   assert.doesNotMatch(modal, /\$route\.query|\$fetchState/, 'what it starts from comes in as props');
 });
 
-test('the top of each scrolling nav section stays pinned: the find box and Workspaces heading, and Ranchers', () => {
+test('each nav section\'s heading sits above its scrolling rows, not inside them, with a thin scrollbar', () => {
   const sidebar = source('components/DevSidebar.vue');
   const block = (name) => sidebar.slice(sidebar.indexOf(`    &__${ name } {`), sidebar.indexOf('\n    }\n', sidebar.indexOf(`    &__${ name } {`)));
+  const workspaces = sidebar.slice(sidebar.indexOf('<div class="dev-sidebar__workspaces">'), sidebar.indexOf('<DevList'));
 
-  assert.match(block('find'), /position:\s+sticky;\n\s*top:\s+0;/);
-  assert.match(block('scroll'), /:deep\(\.dev-list > \.dev-nav-head\) \{\n\s*position:\s+sticky;\n\s*top:\s+var\(--dev-row\);/, 'under the find row');
-  assert.match(block('ranchers-head'), /position:\s+sticky;\n\s*top:\s+0;/);
+  // The find box and the heading come before the scroller opens.
+  assert.ok(workspaces.indexOf('class="dev-sidebar__find"') < workspaces.indexOf('label="Workspaces"'));
+  assert.ok(workspaces.indexOf('label="Workspaces"') < workspaces.indexOf('class="dev-sidebar__scroll"'));
+  assert.match(sidebar, /<DevList\n\s*class="dev-sidebar__app"\n\s*headless/, 'the list draws no heading of its own');
+  assert.match(source('components/DevList.vue'), /<NavHead\n\s*v-if="!headless"/);
+  const ranchers = sidebar.slice(sidebar.indexOf('class="dev-sidebar__ranchers"'), sidebar.indexOf('<NavRow'));
+
+  assert.ok(ranchers.indexOf('dev-sidebar__ranchers-head') < ranchers.indexOf('class="dev-sidebar__ranchers-list"'));
+  for (const name of ['scroll', 'ranchers-list']) {
+    assert.match(block(name), /overflow-y: auto;/, name);
+    assert.match(block(name), /@include thin-scroll;/, name);
+  }
   for (const name of ['find', 'ranchers-head']) {
-    assert.match(block(name), /background:\s+var\(--nav-bg, var\(--body-bg\)\);/, `${ name } is opaque over the rows`);
+    assert.doesNotMatch(block(name), /position:\s+sticky/, `${ name } is outside the scroller, not pinned inside it`);
   }
 });

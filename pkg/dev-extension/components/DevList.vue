@@ -49,6 +49,15 @@ export default {
 
   props: {
     /**
+     * No heading row: the host draws it, outside whatever scrolls - the sidebar keeps its
+     * Workspaces heading and its + above the scrolling rows.
+     */
+    headless: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /**
      * The heading. Uppercased by the stylesheet, so pass it in its ordinary case.
      *
      * Empty is allowed and means the column is named by whatever is above it: the heading row
@@ -315,6 +324,7 @@ export default {
 <template>
   <section class="dev-list">
     <NavHead
+      v-if="!headless"
       :label="label"
       :icon="icon"
       :logo="logo"

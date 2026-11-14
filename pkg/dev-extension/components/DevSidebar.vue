@@ -1083,10 +1083,11 @@ export default {
     <!-- Mounted once here so a workspace started anywhere can ask which Rancher to run on. Teleports
          to body, so its place in this tree does not matter. See ranchers.ts / RancherPicker. -->
     <RancherPicker />
-    <div
-      ref="scroll"
-      class="dev-sidebar__scroll"
-    >
+    <!--
+      The workspaces: the find box and the heading (with its +) stay put above the rows, which
+      scroll on their own - so the scrollbar runs beside the rows and not beside the heading.
+    -->
+    <div class="dev-sidebar__workspaces">
       <!--
         Find one, by what the rows say or by the number you came from GitHub with.
 
@@ -1122,30 +1123,37 @@ export default {
           class="icon icon-search dev-sidebar__find-icon"
         />
       </div>
+      <NavHead
+        label="Workspaces"
+        icon="icon-folder"
+        create-label="New workspace"
+        @create="openCreateWorkspace()"
+      />
       <div
-        v-if="noMatches"
-        class="dev-sidebar__find-none"
+        ref="scroll"
+        class="dev-sidebar__scroll"
       >
-        No workspace matches “{{ search.trim() }}”.
-      </div>
+        <div
+          v-if="noMatches"
+          class="dev-sidebar__find-none"
+        >
+          No workspace matches “{{ search.trim() }}”.
+        </div>
 
       <!--
         One list, with a heading for each part you play - Developer, Reviewer, Other - so the
         work you own and the work you are judging are not in one heap. The + makes a workspace,
         and which kind it is is chosen there rather than by which heading you pressed.
       -->
-      <DevList
-        class="dev-sidebar__app"
-        label="Workspaces"
-        icon="icon-folder"
-        :groups="roleGroups"
-        :current="currentWorkspace"
-        create-label="New workspace"
-        @create="openCreateWorkspace()"
-        deletable
-        @delete="remove"
-      />
-
+        <DevList
+          class="dev-sidebar__app"
+          headless
+          :groups="roleGroups"
+          :current="currentWorkspace"
+          deletable
+          @delete="remove"
+        />
+      </div>
     </div>
   <!--
     The clusters, once, with what is actually free on each right now: the question when making
@@ -1167,73 +1175,75 @@ export default {
         create-label="A new Rancher: one EC2 node, GitHub login, an sslip address"
         @create="newRancher"
       />
-      <NavRow
-        v-for="rancher in rancherRows"
-        :key="rancher.id"
-        tall
-        class="dev-sidebar__rancher-row"
-        @mouseenter="showRancher(rancher, $event)"
-        @mouseleave="hideCard"
-      >
-        <!--
-          The room on the cluster this Rancher runs on: one dot for the worse of memory and
-          disk. No title attribute - the card says it, and a native tooltip over a card is two
-          answers to one question.
-        -->
-        <template #glyph>
-          <i
-            v-if="rancher.room"
-            class="dev-sidebar__dot"
-            :class="`dev-sidebar__dot--${ rancher.room.health }`"
-            data-testid="dev-rancher-room"
-          />
-        </template>
-        <template #name>
-          {{ rancher.name }}
-        </template>
-        <template #detail>
-          <span
-            v-if="rancher.kind === 'host' || rancher.phase === 'ready'"
-            class="dev-sidebar__rancher-url"
-          >{{ rancher.where }}</span>
-          <template v-else>
-            <span
-              class="dev-sidebar__rancher-progress"
-              :class="{ 'dev-sidebar__rancher-progress--error': rancher.phase === 'error' }"
-              data-testid="dev-rancher-progress"
-            >
-              <i
-                v-if="rancher.phase !== 'error'"
-                class="icon icon-spinner icon-spin"
-              />
-              <i
-                v-else
-                class="icon icon-warning"
-              />
-              <span class="dev-sidebar__rancher-detail">{{ rancher.detail }}</span>
-              <span
-                v-if="rancher.elapsed"
-                class="dev-sidebar__rancher-elapsed"
-              >{{ rancher.elapsed }}</span>
-            </span>
-            <span
-              v-if="rancher.phase !== 'removing'"
-              class="dev-sidebar__steps"
-            >
-              <i
-                v-for="n in 4"
-                :key="n"
-                class="dev-sidebar__step"
-                :class="{
-                  'dev-sidebar__step--done': n - 1 < rancher.step,
-                  'dev-sidebar__step--now': n - 1 === rancher.step && rancher.phase !== 'error',
-                  'dev-sidebar__step--error': n - 1 === rancher.step && rancher.phase === 'error',
-                }"
-              />
-            </span>
+      <div class="dev-sidebar__ranchers-list">
+        <NavRow
+          v-for="rancher in rancherRows"
+          :key="rancher.id"
+          tall
+          class="dev-sidebar__rancher-row"
+          @mouseenter="showRancher(rancher, $event)"
+          @mouseleave="hideCard"
+        >
+          <!--
+            The room on the cluster this Rancher runs on: one dot for the worse of memory and
+            disk. No title attribute - the card says it, and a native tooltip over a card is two
+            answers to one question.
+          -->
+          <template #glyph>
+            <i
+              v-if="rancher.room"
+              class="dev-sidebar__dot"
+              :class="`dev-sidebar__dot--${ rancher.room.health }`"
+              data-testid="dev-rancher-room"
+            />
           </template>
-        </template>
-      </NavRow>
+          <template #name>
+            {{ rancher.name }}
+          </template>
+          <template #detail>
+            <span
+              v-if="rancher.kind === 'host' || rancher.phase === 'ready'"
+              class="dev-sidebar__rancher-url"
+            >{{ rancher.where }}</span>
+            <template v-else>
+              <span
+                class="dev-sidebar__rancher-progress"
+                :class="{ 'dev-sidebar__rancher-progress--error': rancher.phase === 'error' }"
+                data-testid="dev-rancher-progress"
+              >
+                <i
+                  v-if="rancher.phase !== 'error'"
+                  class="icon icon-spinner icon-spin"
+                />
+                <i
+                  v-else
+                  class="icon icon-warning"
+                />
+                <span class="dev-sidebar__rancher-detail">{{ rancher.detail }}</span>
+                <span
+                  v-if="rancher.elapsed"
+                  class="dev-sidebar__rancher-elapsed"
+                >{{ rancher.elapsed }}</span>
+              </span>
+              <span
+                v-if="rancher.phase !== 'removing'"
+                class="dev-sidebar__steps"
+              >
+                <i
+                  v-for="n in 4"
+                  :key="n"
+                  class="dev-sidebar__step"
+                  :class="{
+                    'dev-sidebar__step--done': n - 1 < rancher.step,
+                    'dev-sidebar__step--now': n - 1 === rancher.step && rancher.phase !== 'error',
+                    'dev-sidebar__step--error': n - 1 === rancher.step && rancher.phase === 'error',
+                  }"
+                />
+              </span>
+            </template>
+          </template>
+        </NavRow>
+      </div>
     </div>
     <!--
       The card for whichever Rancher the pointer is on: the same card the workspace rows use
@@ -1558,6 +1568,13 @@ export default {
 </template>
 
 <style lang="scss" scoped>
+  // The narrow scrollbar the Focus view uses (design/focus.css): a column 250px wide has no room
+  // for a full-width bar beside every row.
+  @mixin thin-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
 /*
  * The resource bars at the foot of the column.
  *
@@ -1648,25 +1665,22 @@ export default {
     border-right:   1px solid var(--nav-border, var(--border));
     background:     var(--nav-bg, var(--body-bg));
 
+    // The find box and the heading on top, fixed; the rows under them scroll. See the template.
+    &__workspaces {
+      flex:           1 1 auto;
+      display:        flex;
+      flex-direction: column;
+      min-height:     0;
+    }
+
     &__scroll {
       flex:       1 1 auto;
+      min-height: 0;
       overflow-y: auto;
       // Nothing here is meant to be scrolled sideways: a name too long for the column is
       // truncated, and a popover is sized to fit it.
       overflow-x: hidden;
-
-      /*
-       * The top of each scrolling section stays put: here the find box and the Workspaces
-       * heading under it (with its +), so a long list never scrolls the search or the way to
-       * make one out of reach. Opaque, since the rows pass underneath. The heading's offset is
-       * the find row's height, which is the column's row height.
-       */
-      :deep(.dev-list > .dev-nav-head) {
-        position:   sticky;
-        top:        var(--dev-row);
-        z-index:    3;
-        background: var(--nav-bg, var(--body-bg));
-      }
+      @include thin-scroll;
     }
 
     /*
@@ -1701,16 +1715,9 @@ export default {
       height:        var(--dev-row);
       padding:       0;
       border-bottom: 1px solid var(--border);
-      // Pinned at the top of the scrolling list; see `&__scroll`.
-      position:      sticky;
-      top:           0;
-      z-index:       4;
-      background:    var(--nav-bg, var(--body-bg));
 
       &:focus-within {
-        // The row's hover shade over the opaque ground, not instead of it: a translucent shade
-        // alone would show the rows scrolling underneath.
-        box-shadow: inset 0 0 0 100vmax var(--dev-row-hover, var(--default-hover-bg, transparent));
+        background: var(--dev-row-hover, var(--default-hover-bg, transparent));
 
         .dev-sidebar__find-icon { color: var(--dev-accent, var(--link)); }
       }
@@ -1790,11 +1797,6 @@ export default {
     // sitting under the list, which is something only this file knows.
     &__ranchers-head {
       border-top: 1px solid var(--nav-border, var(--border));
-      // Pinned at the top of its own scrolling section, as the Workspaces heading is in its.
-      position:   sticky;
-      top:        0;
-      z-index:    3;
-      background: var(--nav-bg, var(--body-bg));
     }
 
     // The clusters under it, indented by one rail so the nesting is visible without a line.
@@ -1814,12 +1816,22 @@ export default {
      * it is cut off, and there is no way to reach it.
      */
     &__ranchers {
-      flex:        0 1 auto;
-      min-height:  0;
-      overflow-y:  auto;
-      border-top:  1px solid var(--border);
-      padding-top: var(--dev-space-2);
-      background:  var(--nav-bg, var(--body-bg));
+      flex:           0 1 auto;
+      display:        flex;
+      flex-direction: column;
+      min-height:     0;
+      border-top:     1px solid var(--border);
+      padding-top:    var(--dev-space-2);
+      background:     var(--nav-bg, var(--body-bg));
+    }
+
+    // The rows under the Ranchers heading, which is fixed above them as the Workspaces one is.
+    &__ranchers-list {
+      flex:       0 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      @include thin-scroll;
     }
 
     // The row's box, its insets and its two lines are NavRow's (see NavRow.vue and the
@@ -2076,8 +2088,10 @@ export default {
      */
     overflow-y: auto;
 
+    &__workspaces,
     &__scroll,
-    &__ranchers {
+    &__ranchers,
+    &__ranchers-list {
       flex:       0 0 auto;
       overflow-y: visible;
     }
