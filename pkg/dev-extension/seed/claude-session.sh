@@ -31,12 +31,27 @@ fi
 # for, and a restart of claude within the same pane should carry on rather than
 # ask the same thing again. Deleted before claude runs, not after, so a claude
 # that crashes on the prompt does not ask it again on every restart.
+#
+# Read and removed under the queue directory's lock, the one `sessions.sh queue`
+# appends under: a message queued as this pane starts is either in what is read
+# here or in a file of its own afterwards, and never in one removed unread. More
+# than one message arrives as one prompt, joined by the line `queue` puts between
+# them. Without flock, or with the lock held past ten seconds, it is read as it
+# always was.
 QUEUE=${1:-}
 PROMPT=""
 
+take_queue() {
+  if command -v flock >/dev/null 2>&1 &&
+    flock -w 10 "$(dirname "$1")" sh -c 'cat "$1" 2>/dev/null; rm -f "$1"; exit 0' sh "$1"; then
+    return 0
+  fi
+  cat "$1" 2>/dev/null
+  rm -f "$1"
+}
+
 if [ -n "$QUEUE" ] && [ -f "$QUEUE" ]; then
-  PROMPT=$(cat "$QUEUE")
-  rm -f "$QUEUE"
+  PROMPT=$(take_queue "$QUEUE")
 fi
 
 # claude's "Is this a project you trust?", answered for the folder this pane was started in.

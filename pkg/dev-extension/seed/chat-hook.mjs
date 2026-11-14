@@ -155,6 +155,12 @@ try {
  * decide a conversation's state are tmux liveness and the transcript's mtime, and a hook can see
  * neither. So this says "look", never "here is what happened", and there is nothing to trust.
  *
+ * It does say where to look: the conversation it fired for, `?id=`. dev-api then asks agents-api
+ * for that one conversation's facts, a run of a few milliseconds, rather than for a read of every
+ * state file in the pod, which takes about two seconds and had to wait out the one already going
+ * (2.7 s from UserPromptSubmit and 4.9 s from Stop to the document, measured). A dev-api older than
+ * the parameter ignores it and reads the whole list, as before.
+ *
  * Addressed by service DNS rather than by an environment variable, because `CLAUDE_HARNESS_API` is
  * set for a workspace's tool commands and is empty in this pod - and adding it to the agent
  * Deployment would reach no cluster that already has one, since that body is only ever created,
@@ -179,7 +185,7 @@ if (NOTIFY.has(event.event)) {
   const api = process.env.CLAUDE_HARNESS_API || 'http://dev-api.dev-system.svc.cluster.local:8080';
 
   try {
-    await fetch(`${ api }/conversations/ring`, { method: 'POST', signal: AbortSignal.timeout(1000) });
+    await fetch(`${ api }/conversations/ring?id=${ encodeURIComponent(SESSION) }`, { method: 'POST', signal: AbortSignal.timeout(1000) });
   } catch { /* the sweep will find it */ }
 }
 

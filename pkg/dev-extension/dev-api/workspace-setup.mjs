@@ -306,7 +306,8 @@ export function addConversation(record, conversation, message = {}, now = Date.n
     title:     conversation.title || '',
     reused:    !!conversation.reused,
     delivery:  conversation.delivery || 'none',
-    prompt:    conversation.delivery === 'queued' ? String(message.prompt || '') : '',
+    // All that is waiting for its pane, which is more than this message when one was queued before it.
+    prompt:    conversation.delivery === 'queued' ? String(conversation.queued || message.prompt || '') : '',
     cli:       message.cli || '',
     startedAt: null,
     takenAt:   conversation.delivery === 'queued' ? null : new Date(now).toISOString(),

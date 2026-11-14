@@ -52,6 +52,9 @@ export function agentsListingRow(record) {
     id,
     kind:         workspace ? 'workspace' : 'drawer',
     workspace,
+    // Which conversation under this id: the generation `sessions.sh new` stamped, or the directory's
+    // birth for one made before there were stamps. See agentsListingReborn.
+    born:         String(record.born || ''),
     event:        String(record.event || ''),
     notification: String(record.notification || ''),
     message:      String(record.message || '').slice(0, 500),
@@ -92,6 +95,24 @@ export function agentsListingUnseen(before, row, state) {
     stops: row.event === 'Stop' && ended(before.state) && ended(state) ? 1 : 0,
     asks:  asked && before.state === 'input' && state === 'input' ? 1 : 0,
   };
+}
+
+/**
+ * Whether a record is a new conversation under an id the document already holds one for: the id
+ * was ended and handed out again, so it starts afresh - its counters at nothing, adopted rather
+ * than announced, as a conversation seen for the first time is.
+ *
+ * Only when the record's `born` is a generation `sessions.sh new` stamped (`stamped`), and the
+ * document's row has a `born` to differ from. A conversation made before the stamps has its
+ * directory's birth there, which a file system without birth times can only guess and a restarted
+ * agents-api may guess differently; and a row written before rows carried `born` has nothing to
+ * compare. Neither is reset: it keeps working as it did.
+ *
+ * @param {object|null} before The document's row as it was.
+ * @param {object} record agents-api's record now.
+ */
+export function agentsListingReborn(before, record) {
+  return !!before && before.state !== 'gone' && record?.stamped === true && typeof before.born === 'string' && !!before.born && before.born !== String(record.born || '');
 }
 
 /** A record's state, or '' for doubt and for anything this dev-api does not know, which changes nothing. */
@@ -140,6 +161,12 @@ export function agentsListingApply(held, frame) {
     }
     const had = before.conversations.get(record.id);
 
+    // A conversation's own rev only goes up, so one a doorbell read brought in (agentsListingOne)
+    // is not taken back by a list agents-api made before it, arriving after.
+    if (had && Number(record.rev) < Number(had.rev)) {
+      conversations.set(record.id, had);
+      continue;
+    }
     moved = moved || !had || had.rev !== record.rev || had.state !== record.state;
     conversations.set(record.id, record);
   }
@@ -158,6 +185,37 @@ export function agentsListingApply(held, frame) {
     },
     moved,
   };
+}
+
+/**
+ * The list after a doorbell read of one conversation (agents-api's `/conversations/one`), and
+ * whether it moved.
+ *
+ * The record is taken when it is newer than the one held, by its own rev, and the list's rev is
+ * left alone: the stream may yet bring a frame from before this read with other conversations'
+ * changes in it, and a list rev moved past that frame's would have it ignored. Nothing is taken
+ * before there is a list to take it into, and a conversation the read did not find is left for a
+ * listing to say it went.
+ *
+ * @returns {{ held: object, moved: boolean }}
+ */
+export function agentsListingOne(held, answer) {
+  const before = held || agentsListingEmpty();
+  const record = answer?.conversation;
+
+  if (!answer || answer.ok === false || !before.rev || !record || !isConversationId(String(record.id || ''))) {
+    return { held: before, moved: false };
+  }
+  const had = before.conversations.get(record.id);
+
+  if (had && !(Number(record.rev) > Number(had.rev))) {
+    return { held: before, moved: false };
+  }
+  const conversations = new Map(before.conversations);
+
+  conversations.set(record.id, record);
+
+  return { held: { ...before, conversations }, moved: !had || had.state !== record.state || had.rev !== record.rev };
 }
 
 /**

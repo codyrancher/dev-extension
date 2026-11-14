@@ -232,38 +232,48 @@ test('what the agent pod says about a first message', () => {
 
 /* ── Which conversation a message goes to ───────────────────────────────────────────────────── */
 
-/** wsConversation over a fake agent pod: `existing` is [id, title, alive?, state?]. */
+/**
+ * wsConversation over a fake agents-api: `existing` is [id, title, alive?, state?]. What it is asked
+ * is said in sessions.sh's words, since each route runs that verb.
+ */
 function conversationIn(existing = []) {
   const list = existing.map(([id, title, alive = false, state = '']) => ({
     id, title, alive, state,
   }));
   const done = [];
   const stubs = {
-    // The pod is looked up, not asked for with an exec whose answer nothing read.
+    // Looked up only to type into, which is still an exec.
     runningAgentPod: async() => ({ metadata: { namespace: 'dev-agents', name: 'agent-0' } }),
-    agentSessions:   async(verb, ...args) => {
-      done.push(`sessions ${ verb }${ args.length ? ` ${ args.join(' ') }` : '' }`);
-      if (verb === 'list') {
-        return { out: list.map((c) => `${ c.id }\t${ c.title }\t\n`).join('') };
-      }
-      if (verb === 'new') {
-        const id = `p-${ args[0] }${ args[1] ? `_${ args[1] }` : '' }-${ list.length + 1 }`;
+    agentsApi:       async(p) => {
+      const project = /^\/project-sessions\/now\?project=([a-z0-9-]+)$/.exec(p)?.[1];
 
-        list.push({ id, title: '', alive: false });
-
-        return { out: `${ id }\n` };
+      if (!project) {
+        throw new Error(`unexpected ${ p }`);
       }
-      if (verb === 'rename') {
-        list.find((c) => c.id === args[0]).title = args[1];
+      done.push(`sessions list ${ project }`);
 
-        return { out: 'ok\n' };
-      }
-      throw new Error(`unexpected ${ verb }`);
+      return { ok: true, text: list.map((c) => `${ c.id }\t${ c.title }\t\n`).join('') };
     },
-    paneAlive:         async(pod, id) => !!list.find((c) => c.id === id)?.alive,
+    newConversation: async({ workspace, location, title }) => {
+      const id = `p-${ workspace }${ location ? `_${ location }` : '' }-${ list.length + 1 }`;
+
+      done.push(`sessions new ${ workspace } ${ location }`);
+      list.push({ id, title: '', alive: false });
+      if (title) {
+        done.push(`sessions rename ${ id } ${ title }`);
+        list.at(-1).title = title;
+      }
+
+      return { id, title };
+    },
+    paneAlive:         async(id) => !!list.find((c) => c.id === id)?.alive,
     conversationDoc:   async() => ({ items: Object.fromEntries(list.map((c) => [c.id, { state: c.state }])) }),
-    stageContext:      async(pod, id) => done.push(`context ${ id }`),
-    queueFirstMessage: async(pod, id, text) => done.push(`queue ${ id } ${ text }`),
+    stageContext:      async(id) => done.push(`context ${ id }`),
+    queueFirstMessage: async(id, text) => {
+      done.push(`queue ${ id } ${ text }`);
+
+      return text;
+    },
     typeIntoPane:      async(pod, id, text) => {
       done.push(`type ${ id } ${ text }`);
 
@@ -287,7 +297,7 @@ test('a new conversation is registered, named, given its context and its message
   });
 
   assert.deepEqual(c, {
-    id: 'p-lte-pr-9_pr-9-review-1', title: 'Review #9', reused: false, delivery: 'queued',
+    id: 'p-lte-pr-9_pr-9-review-1', title: 'Review #9', reused: false, delivery: 'queued', queued: 'Review it',
   });
   const order = ['sessions rename p-lte-pr-9_pr-9-review-1 Review #9', 'context p-lte-pr-9_pr-9-review-1', 'queue p-lte-pr-9_pr-9-review-1 Review it'].map((d) => done.indexOf(d));
 
@@ -305,7 +315,7 @@ test('the conversation of that title is found: typed into if running, resumed wi
   const c = await stopped.say('ws', { title: 'Fix #9', prompt: 'again' });
 
   assert.deepEqual(c, {
-    id: 'p-ws-1', title: 'Fix #9', reused: true, delivery: 'queued',
+    id: 'p-ws-1', title: 'Fix #9', reused: true, delivery: 'queued', queued: 'again',
   });
   assert.ok(!stopped.done.some((d) => d.startsWith('sessions new')));
 });
@@ -673,7 +683,7 @@ function delivering(states) {
 
       return 'SENT';
     },
-    inAgent:           async(pod, argv) => done.push(`agent ${ argv[3] } ${ argv[4] }`),
+    unqueueMessage:    async(id) => done.push(`agent unqueue ${ id }`),
     PANE_SEND_FAILURE: {},
     WS_POD_WAIT_MS:    0,
     AGENT_DIR:         '/workspace',
@@ -919,7 +929,7 @@ test('ids read back off the shared disk are checked before they go near a shell,
   const load = slice('wsSetupLoad');
 
   assert.match(load, /CONVERSATION_ID\.test\(/);
-  assert.match(slice('typeIntoPane'), /agentInPane\(pod, id\)[\s\S]*NOAGENT/);
+  assert.match(slice('typeIntoPane'), /agentInPane\(id\)[\s\S]*NOAGENT/);
   assert.match(slice('wsStartPane'), /CONVERSATION_ID\.test\(id\)/);
 });
 

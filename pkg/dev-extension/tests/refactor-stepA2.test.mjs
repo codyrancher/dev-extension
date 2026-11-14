@@ -17,6 +17,7 @@ import { POD_SETTLE_MS } from '../agent-activity.mjs';
 import {
   AGENTS_LISTING_FLOOR_MS, AGENTS_LISTING_RETRY_MS, AGENTS_LISTING_RETRY_MAX_MS,
   agentsListingEmpty, agentsListingRow, agentsListingState, agentsListingApply, agentsListingDue, agentsListingRetry, agentsListingUnseen,
+  agentsListingOne, agentsListingReborn,
 } from '../dev-api/agents-listing.mjs';
 import { agentsApiSupervisor, agentsApiFrames, AGENTS_API_VERSION } from '../dev-api/agents-api.mjs';
 
@@ -77,14 +78,15 @@ const answer = (conversations, extra = {}) => ({
 // ── The record mapping ──────────────────────────────────────────────────────────────────────
 
 /** The row the exec listing made (rowOf over a `states-all` line): the document's shape. */
-const ROW_KEYS = ['id', 'kind', 'workspace', 'event', 'notification', 'message', 'reason', 'at', 'transcript', 'alive', 'resting', 'wroteAgo'];
+const ROW_KEYS = ['id', 'kind', 'workspace', 'born', 'event', 'notification', 'message', 'reason', 'at', 'transcript', 'alive', 'resting', 'wroteAgo'];
 
 test('an agents-api record becomes the row the exec listing made, and nothing more', () => {
   const row = agentsListingRow(record('p-lte-pr-9_review-2', 'working', {
     message: 'm'.repeat(900), reason: 'r'.repeat(200), notification: 'permission_prompt',
   }));
 
-  assert.deepEqual(Object.keys(row), ROW_KEYS, 'title, cli, born, rev and state stay out of the document');
+  // `born` since step A4, so a reused id can be told from the conversation that held it before.
+  assert.deepEqual(Object.keys(row), ROW_KEYS, 'title, cli, rev and state stay out of the document');
   assert.equal(row.kind, 'workspace');
   assert.equal(row.workspace, 'lte-pr-9');
   assert.equal(row.message.length, 500);
@@ -154,6 +156,8 @@ function listing({ api, pod = { metadata: { name: 'agent-abc' } }, items = {}, c
     agentsListingState,
     agentsListingApply,
     agentsListingUnseen,
+    agentsListingOne,
+    agentsListingReborn,
     POD_SETTLE_MS,
     Date:                class extends Date {
       constructor(...args) {
@@ -170,7 +174,7 @@ function listing({ api, pod = { metadata: { name: 'agent-abc' } }, items = {}, c
     line('let agentsHeld ='), line('let listingReadAt ='), line('const listingWants ='), line('let agentPodSeen ='),
     line('let watch ='), line('let ticking ='), line('let tickingAgain ='), line('let noAgentPod ='),
     line('const STALE_MS ='), line('const GONE_TTL_MS ='), line('const ITEM_CAP ='), line('const SETTLED ='),
-    slice('listingTick'), slice('listingWork'), slice('listingFailed'), slice('agentPodNamed'), slice('agentsFrame'),
+    slice('listingTick'), slice('agentsOne'), slice('listingWork'), slice('listingFailed'), slice('agentPodNamed'), slice('agentsFrame'),
     slice('foldOne'), slice('absorb'), slice('once'), slice('note'), slice('freshness'),
     'return { listingTick, agentsFrame, freshness, now: () => ({ agentsHeld, listingReadAt, watch, agentPodSeen }), noPod: () => { noAgentPod = true; } };',
   ].join('\n');
@@ -405,7 +409,8 @@ test('a stream frame folds in what moved, without a read; one no newer than what
 
 test('the list held moves forward only: a whole list replaces it, a frame adds to it, an older one is ignored', () => {
   let held = agentsListingEmpty();
-  const full = agentsListingApply(held, answer([record('agent-1', 'working'), record('agent-2', 'idle')], { rev: 100, orphans: ['agent-9'] }));
+  // A record's rev is never above its list's: the two come off one clock in agents-api.
+  const full = agentsListingApply(held, answer([record('agent-1', 'working', { rev: 100 }), record('agent-2', 'idle', { rev: 100 })], { rev: 100, orphans: ['agent-9'] }));
 
   assert.equal(full.moved, true);
   held = full.held;

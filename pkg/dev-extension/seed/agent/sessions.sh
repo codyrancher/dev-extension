@@ -74,9 +74,18 @@ ID=$2
 # same thing for the browser; the two have to agree.
 #
 # `list` and `new` take the project as their second argument, and `new` takes the location as
-# its third. `end` and `rename` take an id, which already says which it is.
+# its third. `end`, `rename` and the other verbs about one conversation take its id, which already
+# says which it is.
 PROJECT=''
 LOCATION=''
+
+# Where a message waits for a pane to start, one file per conversation, beside the sessions so it
+# is on the same storage. shell.sh hands `<id>` to the pane, and claude-session.sh (or
+# agy-session.sh) reads and removes it under this directory's lock; see `queue`.
+QUEUE_DIR="$(dirname "$SESSIONS")/.queue"
+
+# The line `queue` puts between two messages waiting for one pane, which reads them as one prompt.
+QUEUE_SEPARATOR='--- Another message, sent before this conversation started: ---'
 
 case "$VERB" in
   list|new|states) PROJECT=$2; ID='' ;;
@@ -282,7 +291,7 @@ case "$VERB" in
     done
     ;;
 
-  states|states-all)
+  states|states-all|state)
     # What each conversation's pane is doing, for the status dot on its tab.
     #
     # Computed in the pod because the two facts that decide it are reachable from nowhere else.
@@ -307,8 +316,15 @@ case "$VERB" in
     # by their shape. One body, because the expensive half - the stat of each transcript and its
     # subagents - is identical and must stay identical: three browser parsers read `states`, and
     # its output has to go on being byte for byte what it was.
+    #
+    # `state <id>` is one conversation's line, for agents-api's doorbell read: the hook knows which
+    # conversation it fired for, and a run over every state file in the pod takes about two seconds
+    # where one takes a few milliseconds. The id was checked above, so it is no glob.
     if [ "$VERB" = states-all ]; then
       GLOB="$SESSIONS"/*.state.json
+    elif [ "$VERB" = state ]; then
+      [ -n "$ID" ] || { echo "state needs a session id" >&2; exit 2; }
+      GLOB="$SESSIONS/$ID.state.json"
     else
       GLOB="$SESSIONS/$BASE"*.state.json
     fi
@@ -330,6 +346,8 @@ case "$VERB" in
           p-*-*)             case "${id##*-}" in ''|*[!0-9]*) continue ;; esac ;;
           *) continue ;;
         esac
+      elif [ "$VERB" = state ]; then
+        [ "$id" = "$ID" ] || continue
       else
         under_base "$id" || continue
       fi
@@ -383,14 +401,15 @@ case "$VERB" in
       printf '%s\t%s\t%s\t%s\n' "$id" "$alive" "$wrote" "$(head -c 800 "$state" | tr -d '\n\t')"
     done
 
-    # The sentinel, and only on `states-all`.
+    # The sentinel, and only on `states-all` and `state`.
     #
     # Its one caller reads the exec subresource's channel 1 and nothing else, so a 403, a pod that
     # went away mid-exec and a pod holding no conversations all arrive as the same empty string.
     # A reader that has not seen this line did not get an answer, and must not record one - see
     # "never publish a guess" in the registrar reconciler. `states` does not print it, because
-    # three browser parsers read that output and it has to stay exactly what it was.
-    [ "$VERB" = states-all ] && echo '@@end'
+    # three browser parsers read that output and it has to stay exactly what it was. For `state`
+    # it is what tells "this conversation has no state file" from a run that never finished.
+    case "$VERB" in states-all|state) echo '@@end' ;; esac
     ;;
 
   new)
@@ -409,6 +428,22 @@ case "$VERB" in
     SUFFIX=''
     [ -n "$LOCATION" ] && SUFFIX="_$LOCATION"
 
+    # The conversation's generation: when its id was handed out, written into its directory as
+    # `.born`.
+    #
+    # An id is reused - `end` frees the ordinal and the next `new` under that base takes the lowest
+    # free one, and a workspace deleted and made again under its name starts again at 1 - and what
+    # the last holder of the id left beside the directory is still there: the hook's state file and
+    # event log, which `end` keeps (see there). Without a stamp the new conversation started out as
+    # the old one, `finished` with the old hook's time on it. agents-api reads this as the
+    # conversation's `born` and takes a hook fact, a state file or an event-log line from before it
+    # as the previous conversation's; dev-api starts the new one's counters afresh when it moves.
+    #
+    # Taken before the mkdir, so everything this conversation's own pane and hook ever write is
+    # later than it. Milliseconds where date can say them, as the hook's own times are.
+    BORN=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ 2>/dev/null || true)
+    case "$BORN" in *N*|'') BORN=$(date -u +%Y-%m-%dT%H:%M:%SZ) ;; esac
+
     n=1
 
     while [ "$n" -lt 1000 ]; do
@@ -416,6 +451,14 @@ case "$VERB" in
         id="$BASE$SUFFIX-$n"
 
         if mkdir "$SESSIONS/$id" 2>/dev/null; then
+          printf '%s\n' "$BORN" > "$SESSIONS/$id/.born" 2>/dev/null || true
+
+          # What the last holder of the id left that something would take without asking when it
+          # was written: a message waiting for a pane, context waiting for a first prompt (the
+          # hook hands it over whatever its age), and the marker saying who started it. The new
+          # conversation's own are written after this, by whoever asked for it.
+          rm -f "$QUEUE_DIR/$id" "$SESSIONS/$id.context.md" "$SESSIONS/$id.by" 2>/dev/null || true
+
           printf '%s\n' "$id"
           exit 0
         fi
@@ -448,6 +491,15 @@ case "$VERB" in
     # Its screenshots. They are its own by where they are (`.images/<id>/`), so this is all of
     # them; anything this misses - a pod that died mid-end - `sweep-images` takes later.
     rm -rf "$IMAGES/$ID"
+
+    # The hook's state file and event log are left too, and that is a choice.
+    #
+    # dev-api keeps an ended conversation in its document as `gone` for six hours, and the event
+    # log is how anybody reading it then finds out how it ended (`GET /conversations/<id>/events`);
+    # agents-api lists the state file as an orphan, which the document leaves out. What made
+    # leaving them wrong was a reused id inheriting them, and the generation `new` stamps is what
+    # stops that now: anything the hook wrote before `.born` is the previous conversation's, to
+    # agents-api and to dev-api alike. Removing them here as well would only lose that record.
 
     # The transcript is deliberately left alone.
     #
@@ -586,6 +638,145 @@ case "$VERB" in
     echo @@END
     ;;
 
+  queue)
+    # A message for the conversation's pane to open with, after any already waiting.
+    #
+    # Appended, never written whole: a second message sent before the pane starts - an automation's,
+    # say, while the setup's first is still waiting - used to replace the first, and only the last
+    # was ever said. The pane hands what it finds to claude as one first prompt (claude-session.sh),
+    # which is the one thing it can take before the CLI is up, so the messages are joined with a
+    # line that says another one follows, in the order they were sent.
+    #
+    # Under the queue directory's lock, which the pane takes to read and remove the file: a message
+    # appended as the pane starts is either in what it reads or in a file of its own afterwards,
+    # never in one it deletes unread. The message comes on stdin, because it can be tens of
+    # kilobytes and an argument is no place for that; the whole queue goes back on stdout, so the
+    # caller knows what will be said if it ends up typing it in instead.
+    [ -n "$ID" ] || { echo "queue needs a session id" >&2; exit 2; }
+    [ -d "$SESSIONS/$ID" ] || { echo "there is no conversation called $ID" >&2; exit 1; }
+
+    mkdir -p "$QUEUE_DIR"
+    in=$(mktemp)
+    cat > "$in"
+
+    if [ ! -s "$in" ]; then
+      rm -f "$in"
+      echo "there is nothing to queue" >&2
+      exit 2
+    fi
+
+    exec 9<"$QUEUE_DIR"
+    if command -v flock >/dev/null 2>&1 && ! flock -w 10 9; then
+      rm -f "$in"
+      echo "the queue stayed locked for ten seconds" >&2
+      exit 1
+    fi
+
+    if [ -s "$QUEUE_DIR/$ID" ]; then
+      printf '\n\n%s\n\n' "$QUEUE_SEPARATOR" >> "$QUEUE_DIR/$ID"
+    fi
+    cat "$in" >> "$QUEUE_DIR/$ID"
+    rm -f "$in"
+    cat "$QUEUE_DIR/$ID"
+    ;;
+
+  unqueue)
+    # What is waiting for the pane, gone: it was typed in instead, and a restart must not say it again.
+    #
+    # Only what was typed, which comes on stdin. Anything queued after it stays, without the line
+    # that joined it on, so a message that arrived while the first was being typed is not removed
+    # unsaid; with nothing on stdin, the lot goes. Under the queue's lock, as `queue` writes it.
+    [ -n "$ID" ] || { echo "unqueue needs a session id" >&2; exit 2; }
+
+    said=$(mktemp)
+    cat > "$said"
+
+    if [ -d "$QUEUE_DIR" ]; then
+      exec 9<"$QUEUE_DIR"
+      if command -v flock >/dev/null 2>&1; then
+        flock -w 10 9 || true
+      fi
+      file="$QUEUE_DIR/$ID"
+      n=$(wc -c < "$said")
+
+      if [ "$n" -eq 0 ] || cmp -s "$said" "$file"; then
+        rm -f "$file"
+      elif [ -f "$file" ] && head -c "$n" "$file" | cmp -s - "$said"; then
+        sep=$(mktemp)
+        rest=$(mktemp)
+        printf '\n\n%s\n\n' "$QUEUE_SEPARATOR" > "$sep"
+        m=$(wc -c < "$sep")
+        tail -c +$((n + 1)) "$file" > "$rest"
+        # A dot name while it is written, so nothing reading `.queue/*` takes it for a conversation's.
+        if head -c "$m" "$rest" | cmp -s - "$sep"; then
+          tail -c +$((m + 1)) "$rest" > "$QUEUE_DIR/.$ID.left"
+        else
+          cat "$rest" > "$QUEUE_DIR/.$ID.left"
+        fi
+        mv -f "$QUEUE_DIR/.$ID.left" "$file"
+        rm -f "$sep" "$rest"
+        [ -s "$file" ] || rm -f "$file"
+      fi
+    fi
+    rm -f "$said"
+    if [ -f "$QUEUE_DIR/$ID" ]; then
+      echo left
+    else
+      echo ok
+    fi
+    ;;
+
+  stage)
+    # Context for the conversation's next prompt, which the hook hands claude quietly and the chat
+    # does not draw (chat-hook.mjs). On stdin, written whole and renamed into place, so the hook never
+    # reads half of it.
+    [ -n "$ID" ] || { echo "stage needs a session id" >&2; exit 2; }
+    [ -d "$SESSIONS/$ID" ] || { echo "there is no conversation called $ID" >&2; exit 1; }
+
+    cat > "$SESSIONS/.$ID.context.md.$$"
+    mv -f "$SESSIONS/.$ID.context.md.$$" "$SESSIONS/$ID.context.md"
+    echo ok
+    ;;
+
+  mark)
+    # Who started a conversation, beside it: `panel` or `api`. See markSessionOrigin in agent.ts.
+    [ -n "$ID" ] || { echo "mark needs a session id" >&2; exit 2; }
+
+    case "$3" in
+      panel|api) ;;
+      *) echo "not an origin: $3" >&2; exit 2 ;;
+    esac
+    # Renamed into place: a marker the page wrote by exec is root's, and this runs as the pane's user,
+    # which may replace a file in the sessions directory but not write into root's.
+    printf '%s' "$3" > "$SESSIONS/.$ID.by.$$"
+    mv -f "$SESSIONS/.$ID.by.$$" "$SESSIONS/$ID.by"
+    echo ok
+    ;;
+
+  pane)
+    # Whether the conversation's pane is running, whether the agent is what is running in it, and
+    # whether a message is still waiting for it to start: one line each that holds, then `@@END`.
+    #
+    # The agent rather than the shell it drops to when claude is not installed yet, is interrupted
+    # or keeps failing, or the loop between two of its runs: a message typed into any of those
+    # would be run by bash. tmux's own `pane_current_command` cannot tell, since it says `bash` for
+    # every pane (the pane's process is claude-session.sh and claude is its child), so what is
+    # printed is that process's children, and the caller looks for claude or agy among them.
+    [ -n "$ID" ] || { echo "pane needs a session id" >&2; exit 2; }
+
+    if tmux has-session -t "mc-$ID" 2>/dev/null; then
+      echo alive
+      pid=$(tmux display-message -p -t "mc-$ID" '#{pane_pid}' 2>/dev/null || true)
+      if [ -n "$pid" ]; then
+        ps -o comm= --ppid "$pid" 2>/dev/null | sed 's/^/child /' || true
+      fi
+    fi
+    if [ -f "$QUEUE_DIR/$ID" ]; then
+      echo queued
+    fi
+    echo @@END
+    ;;
+
   rename)
     [ -n "$ID" ] || { echo "rename needs a session id" >&2; exit 2; }
     [ -d "$SESSIONS/$ID" ] || { echo "there is no conversation called $ID" >&2; exit 1; }
@@ -602,7 +793,7 @@ case "$VERB" in
     ;;
 
   *)
-    echo "unknown verb: $VERB (list [project], states [project], states-all, new [project], end ID, ids, reap-clients, rest-idle, rename ID TITLE)" >&2
+    echo "unknown verb: $VERB (list [project], states [project], states-all, state ID, new [project] [location], end ID, ids, reap-clients, rest-idle, rename ID TITLE, queue ID, unqueue ID, stage ID, mark ID WHO, pane ID)" >&2
     exit 2
     ;;
 esac

@@ -64,10 +64,11 @@ import { POD_SETTLE_MS } from '../agent-activity.mjs';
 import { agentsApiSupervisor, agentsApiPassRoute, AGENTS_API_URL, AGENTS_API_PASS_READS, AGENTS_API_PASS_STREAMS } from './agents-api.mjs';
 import {
   AGENTS_LISTING_FLOOR_MS, agentsListingEmpty, agentsListingRow, agentsListingState, agentsListingApply, agentsListingDue, agentsListingRetry, agentsListingUnseen,
+  agentsListingOne, agentsListingReborn,
 } from './agents-listing.mjs';
 import {
   SETUP_STEPS, WORKSPACE_NAME, DELIVERY_WAIT_MS, MESSAGE_TEMPLATES, setupRequest, resolveName, nameContext, newSetup, addConversation, setupToStart, setupToConfirm,
-  setupAdvance, setupNoted, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, deliveryOf, terminalsToRepair,
+  setupAdvance, setupNoted, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, terminalsToRepair,
 } from './workspace-setup.mjs';
 import { paneSendScript } from '../pane-send.mjs';
 import { withoutReviewAction } from '../automation-scripts.mjs';
@@ -2879,7 +2880,10 @@ const OPENAPI = {
       post: {
         operationId: 'ringConversations',
         summary:     'The claude hook\'s doorbell: start a listing and answer at once.',
-        description: 'Rung by the hook when a turn starts and when one settles. The same listing as /conversations/refresh, not waited for: the hook runs inside the turn, and claude waits for it on UserPromptSubmit before the turn begins.',
+        description: 'Rung by the hook when a turn starts and when one settles, not waited for: the hook runs inside the turn, and claude waits for it on UserPromptSubmit before the turn begins. With `?id=<conversation>` agents-api reads that one conversation after the ring (its `/conversations/one`) and dev-api folds it in; without, the same whole listing as /conversations/refresh.',
+        parameters:  [{
+          name: 'id', in: 'query', required: false, schema: { type: 'string' }, description: 'The conversation the hook fired for (its `MC_SESSION`).',
+        }],
         responses:   { 200: { description: '`{ rung: true }`, before the listing has run.' } },
       },
     },
@@ -6495,7 +6499,7 @@ let agentsHeld = agentsListingEmpty();
 /** When this process last asked agents-api for the whole list, answered or not: the floor's clock. */
 let listingReadAt = 0;
 /** What the next listing reads; see `listingTick`. */
-const listingWants = { read: false, fresh: false };
+const listingWants = { read: false, fresh: false, ones: new Set() };
 /** The agent pod's name, which the document carries, looked up once for each container agents-api reports. */
 let agentPodSeen = { name: '', startedAt: '' };
 /** What this process knows about its own looking. In memory: a write per tick to say "nothing
@@ -6723,17 +6727,32 @@ async function serveAgentsApi(res, url) {
  * One listing: agents-api's list folded into the document.
  *
  * What it reads depends on who asked. `read` (the floor, a reconnect) asks agents-api for its list;
- * `fresh` (the hook's doorbell, a page that has just changed something) asks for one read after this
- * ask, since the list agents-api last made may predate the state file the hook has just written; a
- * stream frame asks for neither, having brought what moved with it. Single-flighted by `once`, so an
- * ask made while a listing runs is answered by the one after it, which reads whatever the asks made
- * meanwhile wanted.
+ * `fresh` (a page that has just changed something, a hook too old to say which conversation it
+ * rang for) asks for one read after this ask, since the list agents-api last made may predate the
+ * state file the hook has just written; `one` (the hook's doorbell) asks for that one conversation,
+ * read after the ring; a stream frame asks for none of them, having brought what moved with it.
+ * Single-flighted by `once`, so an ask made while a listing runs is answered by the one after it,
+ * which reads whatever the asks made meanwhile wanted.
  */
-function listingTick({ read = true, fresh = false } = {}) {
+function listingTick({ read = true, fresh = false, one = '' } = {}) {
   listingWants.read = listingWants.read || read;
   listingWants.fresh = listingWants.fresh || fresh;
+  if (one) {
+    listingWants.ones.add(one);
+  }
 
   return once(listingWork);
+}
+
+/**
+ * One conversation from agents-api, read after the doorbell rang: its answer, or null when it cannot
+ * be had that way - a service older than the route (whose 404 the lease holder's ask replaces it
+ * for), a read that failed, no list yet - and the caller reads the whole list after the ring instead.
+ */
+async function agentsOne(id) {
+  const answer = await agentsApi(`/conversations/one?id=${ encodeURIComponent(id) }`).catch(() => null);
+
+  return answer?.ok ? answer : null;
 }
 
 async function listingWork() {
@@ -6741,10 +6760,25 @@ async function listingWork() {
     return;
   }
   const started = Date.now();
-  const { read, fresh } = listingWants;
+  let { read, fresh } = listingWants;
+  const ones = [...listingWants.ones];
 
   listingWants.read = false;
   listingWants.fresh = false;
+  listingWants.ones.clear();
+
+  // The doorbell's conversations, each on its own, unless the whole list is being read anyway.
+  if (!read && !fresh && ones.length) {
+    for (const id of ones) {
+      const one = agentsHeld.rev ? await agentsOne(id) : null;
+
+      if (!one) {
+        fresh = true;
+        break;
+      }
+      agentsHeld = agentsListingOne(agentsHeld, one).held;
+    }
+  }
 
   if (read || fresh) {
     listingReadAt = started;
@@ -6942,7 +6976,14 @@ async function absorb(records, pod, podStartedMs, started) {
     }
     seen.add(row.id);
     rows.push(row);
-    const before = items[row.id] || null;
+    /*
+     * The id ended and was handed out again since this row was written: a new conversation, which
+     * inherits nothing from the row - not its counters, not its hook stamp - and is adopted, not
+     * announced (foldOne with nothing before it). Its `bornAt` moves, which is how a client holding
+     * the old one's counters learns they are not this one's (agent-await.mjs).
+     */
+    const reborn = agentsListingReborn(items[row.id], record);
+    const before = reborn ? null : items[row.id] || null;
     const state = agentsListingState(record);
 
     // Doubt rather than news: agents-api has never had a believable state for it - a state file
@@ -6952,7 +6993,7 @@ async function absorb(records, pod, podStartedMs, started) {
       continue;
     }
 
-    const gap = watch.first && before && before.hookAt && before.hookAt !== row.at ? hookGap(row.id, before.hookAt, row.at) : null;
+    const gap = watch.first && before && before.hookAt && before.hookAt !== row.at ? hookGap(row.id, before.hookAt, row.at, record.stamped ? row.born : '') : null;
     // And the firing that ends the gap, where the state shows no edge for the fold to count it by.
     const unseen = agentsListingUnseen(before, row, state);
     const base = gap || unseen.stops || unseen.asks ? {
@@ -6968,7 +7009,7 @@ async function absorb(records, pod, podStartedMs, started) {
       Object.assign(next, detailOf(row));
     }
     changed = changed || !before || next.stops !== before.stops || next.asks !== before.asks ||
-      next.state !== before.state || next.alive !== before.alive;
+      next.state !== before.state || next.alive !== before.alive || next.born !== before.born;
     items[row.id] = next;
   }
 
@@ -7023,9 +7064,10 @@ async function absorb(records, pod, podStartedMs, started) {
   for (const row of rows) {
     const next = items[row.id];
     const before = (doc.items || {})[row.id];
+    const again = !!before && !!next && before.bornAt !== next.bornAt && before.state !== 'gone';
 
-    if (next && (!before || before.state !== next.state)) {
-      console.log(`[dev-api] conversation ${ row.id }: ${ before?.state || 'new' } -> ${ next.state }${ next.note ? ` (${ next.note })` : '' } (stops ${ next.stops }, asks ${ next.asks })`);
+    if (next && (!before || before.state !== next.state || again)) {
+      console.log(`[dev-api] conversation ${ row.id }: ${ again ? 'reused, new' : before?.state || 'new' } -> ${ next.state }${ next.note ? ` (${ next.note })` : '' } (stops ${ next.stops }, asks ${ next.asks })`);
     }
   }
 }
@@ -7050,9 +7092,14 @@ async function absorb(records, pod, podStartedMs, started) {
  * Zero when the file cannot be read, which includes the case where this pod is on a different node
  * from the agent pod: recovering nothing is the right failure, because these are events that are
  * already over and inventing one is worse than missing one.
+ *
+ * `bornAt` is the conversation's stamped generation, when it has one: the log of a reused id runs
+ * on from the previous conversation's (`sessions.sh end` leaves it, on purpose), and a firing from
+ * before it is that conversation's, not this one's.
  */
-function hookGap(id, fromAt, toAt) {
-  const from = Date.parse(fromAt || '') || 0;
+function hookGap(id, fromAt, toAt, bornAt = '') {
+  // Nothing from before the conversation's generation: a reused id's log starts with the last one's.
+  const from = Math.max(Date.parse(fromAt || '') || 0, Date.parse(bornAt || '') || 0);
   const to = Date.parse(toAt || '') || 0;
 
   if (!from || !to || to <= from) {
@@ -7099,9 +7146,14 @@ function hookGap(id, fromAt, toAt) {
   return out.stops || out.asks ? out : null;
 }
 
-/** The same file, as the sequence a person can read. See GET /conversations/{id}/events. */
-function hookEvents(id, limit) {
+/**
+ * The same file, as the sequence a person can read. See GET /conversations/{id}/events. `bornAt`
+ * is the generation of the conversation that holds the id now: a reused id's log starts with the
+ * previous conversation's firings, which are not this one's.
+ */
+function hookEvents(id, limit, bornAt = '') {
   const want = Math.min(Math.max(1, limit || 50), 200);
+  const born = Date.parse(bornAt || '') || 0;
 
   try {
     const lines = fs.readFileSync(`${ AGENT_SESSIONS }/${ id }.events.jsonl`, 'utf8').split('\n');
@@ -7114,6 +7166,9 @@ function hookEvents(id, limit) {
       try {
         const event = JSON.parse(lines[n]);
 
+        if (born && !((Date.parse(event.at || '') || 0) >= born)) {
+          break;
+        }
         out.push({
           event:        String(event.event || ''),
           at:           String(event.at || ''),
@@ -7731,9 +7786,11 @@ const routes = [
   }],
   // The sequence, read off the hook's own log rather than from a log of our own. The id pattern
   // is spelled out rather than `[^/]+` because this one interpolates into a path.
-  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/events$/, async(m, url) => ({
-    id: m[1], ...hookEvents(m[1], Number(url.searchParams.get('limit') || 50)),
-  })],
+  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/events$/, async(m, url) => {
+    const held = agentsHeld.conversations.get(m[1]);
+
+    return { id: m[1], ...hookEvents(m[1], Number(url.searchParams.get('limit') || 50), held?.stamped ? held.born : '') };
+  }],
   // Look now: a list agents-api reads after this ask, not one it made a moment before. Two callers:
   // the hook's doorbell, rung right after it wrote the state file of a turn that started or stopped, and a
   // page that has just set an agent working - without it the card it put aside comes back at the
@@ -7747,9 +7804,14 @@ const routes = [
   // The hook's doorbell: the same look, answered before it is done. The hook runs inside claude's
   // turn - on UserPromptSubmit claude waits for it before the turn starts - and a refresh answers
   // only after agents-api's fresh read, about two seconds, so a hook asking that held every prompt
-  // for its whole one-second timeout.
-  ['POST', /^\/conversations\/ring$/, async() => {
-    listingTick({ fresh: true }).catch((e) => console.error('[dev-api] conversation listing failed:', e.message || e));
+  // for its whole one-second timeout. A hook that names its conversation (`?id=`) has that one
+  // conversation read, which takes milliseconds rather than a run over every state file in the pod;
+  // one that does not, a hook older than the parameter, has the whole list read as before.
+  ['POST', /^\/conversations\/ring$/, async(m, url) => {
+    const id = url.searchParams.get('id') || '';
+
+    listingTick(CONVERSATION_ID.test(id) ? { read: false, one: id } : { fresh: true })
+      .catch((e) => console.error('[dev-api] conversation listing failed:', e.message || e));
 
     return { rung: true };
   }],
@@ -10737,8 +10799,8 @@ function runVars(def, run, event, context, there) {
  *
  * A script is written beside a wrapper (scriptWrapper) and started detached as the pane user, so
  * it does not die with the exec, and records its own exit; settleAutoRuns picks that up. An
- * agent is a drawer conversation made the way the drawer makes one - `sessions.sh new`, a title,
- * the prompt queued, the pane started detached - so it shows up in the drawer like any other.
+ * agent is a drawer conversation made the way the drawer makes one - agents-api's `new` with a
+ * title, the prompt queued, the pane started detached - so it shows up in the drawer like any other.
  */
 async function startAutoRun(def, run, event = null, context = null) {
   const dir = autoPath('runs', run.id);
@@ -10791,26 +10853,17 @@ async function startAutoRun(def, run, event = null, context = null) {
       return;
     }
 
-    fs.writeFileSync(path.join(dir, 'prompt'), fillTemplate(def.prompt, runVars(def, run, event, context, there)));
+    const prompt = fillTemplate(def.prompt, runVars(def, run, event, context, there));
+
+    fs.writeFileSync(path.join(dir, 'prompt'), prompt);
     chownTree(dir, 1000, 1000);
-    const id = String(await podExec(ns, name, AGENT_CONTAINER, ['/bin/sh', '/seed/sessions.sh', 'new', '', `auto-${ def.name }`], 30_000)).trim().split('\n').pop() || '';
+    // Made, named, given its prompt and marked as the API's by agents-api; starting its pane is
+    // still an exec (shell.sh, step A5's).
+    const { id } = await newConversation({ location: `auto-${ def.name }`, title: `${ def.name } · ${ event ? event.subject : run.trigger }` });
 
-    if (!CONVERSATION_ID.test(id)) {
-      throw new Error(`The agent pod answered "${ id.slice(0, 80) }" when asked for a conversation.`);
-    }
     updateAutoRun(def.name, run.id, { conversation: id, note: 'starting the conversation' });
-    const title = `${ def.name } · ${ event ? event.subject : run.trigger }`;
-    const queued = await podExec(ns, name, AGENT_CONTAINER, ['/bin/sh', '-c', [
-      'ID="$1"; D="$2"; T="$3"',
-      '/bin/sh /seed/sessions.sh rename "$ID" "$T" >/dev/null 2>&1',
-      'mkdir -p /workspace/.queue && cp "$D/prompt" "/workspace/.queue/$ID" && chown 1000:1000 /workspace/.queue "/workspace/.queue/$ID"',
-      'mkdir -p /workspace/sessions && printf api > "/workspace/sessions/$ID.by"',
-      'echo QUEUED',
-    ].join('\n'), 'queue', id, there, title], 30_000);
-
-    if (!queued.includes('QUEUED')) {
-      throw new Error('The prompt could not be queued in the agent pod.');
-    }
+    await queueFirstMessage(id, prompt);
+    await agentsApiWrite('/conversations/origin', { id, by: 'api' });
     await podExec(ns, name, AGENT_CONTAINER, ['/bin/sh', '/seed/shell.sh', id, '/workspace/conversations', '/workspace/.home', 'start'], 60_000);
     updateAutoRun(def.name, run.id, { state: 'running', note: '' });
   } catch (e) {
@@ -12623,26 +12676,52 @@ async function runningAgentPod() {
   return pod;
 }
 
-/** A sessions.sh verb in the agent pod. */
-async function agentSessions(...args) {
-  const pod = await runningAgentPod();
+/*
+ * A conversation's lifecycle is agents-api's (refactor step A4): it makes one, names it, ends it,
+ * stages its context, queues its first message and marks who started it, and says whether its pane
+ * is running, as `POST /conversations/<verb>` and `GET /conversations/pane` (seed/agent/state-api.mjs).
+ * Each runs the sessions.sh verb this file ran by exec, as the same user, and agents-api takes them
+ * one at a time per conversation. What is still done here by exec is the pane itself - starting it
+ * (shell.sh) and typing into it (pane-send.mjs) - which step A5 moves.
+ */
 
-  return { pod, out: String(await podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, ['/bin/sh', '/seed/sessions.sh', ...args], 30_000)) };
+/** One of agents-api's lifecycle writes: the body of its answer, or a thrown error with its status. */
+function agentsApiWrite(path, payload) {
+  return agentsApiClient.write(path, payload);
+}
+
+/** A new conversation, its id allocated in the agent pod and its title written: `{ id, title }`. */
+async function newConversation({ workspace = '', location = '', title = '' } = {}) {
+  const made = await agentsApiWrite('/conversations/new', { workspace, location, title });
+
+  if (!CONVERSATION_ID.test(String(made?.id || ''))) {
+    throw new Error(`agents-api answered "${ String(made?.id || '').slice(0, 80) }" when asked for a conversation.`);
+  }
+  if (made.error) {
+    console.error(`[dev-api] conversation ${ made.id }: ${ made.error }`);
+  }
+
+  return { id: made.id, title: made.title || '' };
 }
 
 /**
  * A workspace's conversations, oldest first, as sessions.sh lists them: [{ id, title }].
  *
- * Still an exec, until making a conversation is agents-api's too (refactor step A4). A message is
- * routed by title, and these are the titles the page shows (sessions.sh's: a rename, else claude's
- * own for a drawer conversation only), where agents-api's `/conversations` gives a workspace's
- * conversations claude's titles as well. And it must include one made a moment ago by the request
- * before this one, which its cached `/project-sessions` may not.
+ * A message is routed by title, and these are the titles the page shows (sessions.sh's: a rename,
+ * else claude's own for a drawer conversation only), where agents-api's `/conversations` gives a
+ * workspace's conversations claude's titles as well. And it must include one made a moment ago by
+ * the request before this one, so it is a list read after this ask (`/project-sessions/now`), never
+ * the cached `/project-sessions`.
  */
 async function conversationsIn(workspace) {
   const own = new RegExp(`^p-${ workspace }(_[a-z0-9-]+)?-\\d+$`);
+  const listed = await agentsApi(`/project-sessions/now?project=${ encodeURIComponent(workspace) }`);
 
-  return (await agentSessions('list', workspace)).out.split('\n')
+  if (!listed?.ok) {
+    throw new Error(`${ workspace }'s conversations could not be listed: ${ listed?.error || 'agents-api did not say why' }.`);
+  }
+
+  return String(listed.text || '').split('\n')
     .map((line) => line.split('\t'))
     .filter(([id]) => CONVERSATION_ID.test(id || '') && own.test(id))
     .map(([id, title]) => ({ id, title: String(title || '').trim() }));
@@ -12652,32 +12731,52 @@ function inAgent(pod, argv, timeoutMs = 30_000) {
   return podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, argv, timeoutMs).then(String);
 }
 
-/** Whether a conversation's pane is running: a tmux session is what a person is attached to. */
-async function paneAlive(pod, id) {
-  const out = await inAgent(pod, ['/bin/sh', '-c', 'su node -c "tmux has-session -t mc-$1" >/dev/null 2>&1 && echo ALIVE || echo GONE', 'alive', id], 20_000);
-
-  return !out.includes('GONE');
-}
-
-/** A file under the agent pod's directory, written whole and owned by the pane's user. */
-async function agentFile(pod, dir, id, text, said) {
-  const out = await inAgent(pod, ['/bin/sh', '-c',
-    `mkdir -p "${ AGENT_DIR }/$1" && echo "$3" | base64 -d > "${ AGENT_DIR }/$1/$2" && chown 1000:1000 "${ AGENT_DIR }/$1" "${ AGENT_DIR }/$1/$2" 2>/dev/null; echo WRITTEN`,
-    'write', dir, id, Buffer.from(text, 'utf8').toString('base64')]);
-
-  if (!out.includes('WRITTEN')) {
-    throw new Error(`${ said } could not be written into the agent pod.`);
+/**
+ * What agents-api says about a conversation's pane: `{ alive, agent, queued }` - whether its tmux
+ * session is running, whether the agent is what is running in it rather than the shell it drops to,
+ * and whether a message is still waiting for it to start. Throws when it cannot say.
+ */
+async function paneOf(id) {
+  if (!CONVERSATION_ID.test(id)) {
+    throw new Error(`"${ String(id).slice(0, 60) }" is not a conversation id.`);
   }
+  const pane = await agentsApi(`/conversations/pane?id=${ encodeURIComponent(id) }`);
+
+  if (!pane?.ok) {
+    throw new Error(`Whether ${ id }'s pane is running could not be told: ${ pane?.error || 'agents-api did not say why' }.`);
+  }
+
+  return { alive: !!pane.alive, agent: !!pane.agent, queued: !!pane.queued };
 }
 
-/** The message a conversation opens with: claude-session.sh hands the file to claude when the pane starts. */
-function queueFirstMessage(pod, id, text) {
-  return agentFile(pod, '.queue', id, text, 'The first message');
+/** Whether a conversation's pane is running: a tmux session is what a person is attached to. */
+async function paneAlive(id) {
+  return (await paneOf(id)).alive;
 }
 
 /** Context the agent is given with the first thing said, and the chat does not draw (chat-hook.mjs). */
-function stageContext(pod, id, text) {
-  return agentFile(pod, 'sessions', `${ id }.context.md`, text, 'The conversation\'s context');
+async function stageContext(id, text) {
+  await agentsApiWrite('/conversations/context', { id, text });
+}
+
+/**
+ * A message for the conversation's pane to open with: claude-session.sh hands what is queued to
+ * claude when the pane starts. Appended after anything already waiting, so a second message sent
+ * before the pane starts is said after the first rather than instead of it; the answer is all that
+ * is waiting now, which is what to type in if the pane started without reading it.
+ */
+async function queueFirstMessage(id, text) {
+  const queued = await agentsApiWrite('/conversations/queue', { id, text });
+
+  return typeof queued?.queued === 'string' && queued.queued ? queued.queued : text;
+}
+
+/**
+ * What was typed into a pane instead of waiting for it, out of its queue so a restart does not say
+ * it again. Only that: a message queued after it stays waiting.
+ */
+async function unqueueMessage(id, text) {
+  await agentsApiWrite('/conversations/unqueue', { id, text });
 }
 
 /** What each end of pane-send.mjs's script means, said the way a page shows it. */
@@ -12692,18 +12791,16 @@ const PANE_SEND_FAILURE = {
 /**
  * Whether the agent is running in the pane - not the shell it drops to when claude is not installed
  * yet, is interrupted, or keeps failing, and not the loop between two of its runs. A message typed
- * into any of those would be run by bash. tmux's own `pane_current_command` cannot tell: it says
- * `bash` for every pane, since the pane's process is claude-session.sh and claude is its child. So
- * the question is whether that process has a claude (or agy) child.
+ * into any of those would be run by bash. agents-api asks whether the pane's process has a claude
+ * (or agy) child (`sessions.sh pane`), since tmux's own `pane_current_command` says `bash` for
+ * every pane.
  */
-async function agentInPane(pod, id) {
+async function agentInPane(id) {
   if (!CONVERSATION_ID.test(id)) {
     return false;
   }
-  const out = await inAgent(pod, ['/bin/sh', '-c',
-    'P=$(su node -c "tmux display-message -p -t mc-$1 \'#{pane_pid}\'" 2>/dev/null); [ -n "$P" ] && ps -o comm= --ppid "$P" 2>/dev/null; echo @@END', 'which', id], 20_000);
 
-  return out.split('\n').map((l) => l.trim()).some((comm) => /^(claude|agy)\b/.test(comm));
+  return (await paneOf(id)).agent;
 }
 
 /** Type a message into a running pane, the way a person would. The script's last word: SENT, NOPANE, … */
@@ -12711,7 +12808,7 @@ async function typeIntoPane(pod, id, text) {
   if (!CONVERSATION_ID.test(id)) {
     throw new Error(`"${ String(id).slice(0, 60) }" is not a conversation id.`);
   }
-  if (!(await agentInPane(pod, id))) {
+  if (!(await agentInPane(id))) {
     return 'NOAGENT';
   }
   const file = `/tmp/.say-${ Date.now().toString(36) }${ crypto.randomBytes(2).toString('hex') }`;
@@ -12739,10 +12836,11 @@ async function wsStartPane(workspace, id, cli = '') {
   await inAgent(pod, ['/bin/sh', '/seed/shell.sh', id, `/workspaces/${ workspace }/dashboard`, `${ AGENT_DIR }/.home`, 'start', `/workspaces/${ workspace }/bin/dev-shell`, ...(cli ? [cli] : [])], 60_000);
 }
 
-/** Whether a queued first message has been read: TAKEN, QUEUED (still waiting) or NOPANE. */
-async function firstMessageState(pod, id) {
-  return deliveryOf(await inAgent(pod, ['/bin/sh', '-c',
-    `if ! su node -c "tmux has-session -t mc-$1" >/dev/null 2>&1; then echo NOPANE; elif [ -f "${ AGENT_DIR }/.queue/$1" ]; then echo QUEUED; else echo TAKEN; fi`, 'taken', id], 20_000));
+/** Whether a queued first message has been read: taken, waiting (still queued) or nopane. */
+async function firstMessageState(id) {
+  const pane = await paneOf(id);
+
+  return !pane.alive ? 'nopane' : pane.queued ? 'waiting' : 'taken';
 }
 
 /**
@@ -12754,7 +12852,6 @@ async function firstMessageState(pod, id) {
  * answer is never typed into: the message would land as the answer.
  */
 async function wsConversation(workspace, message) {
-  const pod = await runningAgentPod();
   const listed = message.find === 'none' && !message.conversation ? [] : await conversationsIn(workspace);
   let chosen = null;
 
@@ -12787,12 +12884,12 @@ async function wsConversation(workspace, message) {
   if (!chosen) {
     chosen = beside('');
     stepped = !!chosen;
-  } else if (message.open === 'new' && await paneAlive(pod, chosen.id)) {
+  } else if (message.open === 'new' && await paneAlive(chosen.id)) {
     chosen = beside(chosen.id);
     stepped = true;
   }
 
-  if (chosen && await paneAlive(pod, chosen.id)) {
+  if (chosen && await paneAlive(chosen.id)) {
     const title = chosen.title || chosen.id;
 
     if (message.open === 'leave' && !stepped) {
@@ -12810,9 +12907,10 @@ async function wsConversation(workspace, message) {
         throw failure(409, `${ title } is waiting on your answer, so nothing was typed into it. Answer it first, then ask again.`);
       }
       if (message.context) {
-        await stageContext(pod, chosen.id, message.context);
+        await stageContext(chosen.id, message.context);
       }
-      const said = await typeIntoPane(pod, chosen.id, message.prompt);
+      // Typing is still an exec into the pod (step A5's), so the pod is looked up for it alone.
+      const said = await typeIntoPane(await runningAgentPod(), chosen.id, message.prompt);
 
       if (said === 'SENT') {
         return { ...chosen, reused: true, delivery: 'typed' };
@@ -12826,35 +12924,32 @@ async function wsConversation(workspace, message) {
     }
   }
 
+  /*
+   * Queued, after anything already waiting for it: `queued` is the whole of what its pane will open
+   * with, which the setup types in if the pane starts without reading it (WS_STEPS.delivered).
+   */
   if (chosen) {
     if (message.context) {
-      await stageContext(pod, chosen.id, message.context);
+      await stageContext(chosen.id, message.context);
     }
-    if (message.prompt) {
-      await queueFirstMessage(pod, chosen.id, message.prompt);
-    }
+    const queued = message.prompt ? await queueFirstMessage(chosen.id, message.prompt) : '';
 
-    return { ...chosen, reused: true, delivery: message.prompt ? 'queued' : 'none' };
+    return {
+      ...chosen, reused: true, delivery: message.prompt ? 'queued' : 'none', ...(queued ? { queued } : {}),
+    };
   }
 
-  const id = (await agentSessions('new', workspace, locationSlug(message.from))).out.trim().split('\n').pop() || '';
+  // Made and named in one request: agents-api allocates the id and writes the title.
+  const { id, title } = await newConversation({ workspace, location: locationSlug(message.from), title: message.newTitle || message.title || '' });
 
-  if (!CONVERSATION_ID.test(id)) {
-    throw new Error(`The agent pod answered "${ id.slice(0, 80) }" when asked for a conversation.`);
-  }
-  const title = message.newTitle || message.title || '';
-
-  if (title) {
-    await agentSessions('rename', id, title);
-  }
   if (message.context) {
-    await stageContext(pod, id, message.context);
+    await stageContext(id, message.context);
   }
-  if (message.prompt) {
-    await queueFirstMessage(pod, id, message.prompt);
-  }
+  const queued = message.prompt ? await queueFirstMessage(id, message.prompt) : '';
 
-  return { id, title, reused: false, delivery: message.prompt ? 'queued' : 'none' };
+  return {
+    id, title, reused: false, delivery: message.prompt ? 'queued' : 'none', ...(queued ? { queued } : {}),
+  };
 }
 
 // -- The workspace's own objects -------------------------------------------------------------
@@ -13266,7 +13361,6 @@ const WS_STEPS = {
     if (!pending.length) {
       return;
     }
-    const pod = await runningAgentPod();
     const until = Date.now() + DELIVERY_WAIT_MS;
 
     for (const c of pending) {
@@ -13275,7 +13369,7 @@ const WS_STEPS = {
 
       say(`waiting for ${ name } to take its first message`);
       for (;;) {
-        const state = await firstMessageState(pod, c.id);
+        const state = await firstMessageState(c.id);
 
         if (state === 'taken') {
           c.takenAt = new Date().toISOString();
@@ -13289,12 +13383,12 @@ const WS_STEPS = {
           await wsStartPane(record.name, c.id, c.cli);
         } else if (Date.now() >= until) {
           say(`${ name } started without reading its first message; typing it in`);
-          const said = await typeIntoPane(pod, c.id, c.prompt || '');
+          const said = await typeIntoPane(await runningAgentPod(), c.id, c.prompt || '');
 
           if (said !== 'SENT') {
             throw new Error(`${ name } never took its first message, and typing it in failed: ${ PANE_SEND_FAILURE[said] || said || 'the pane did not answer' }.`);
           }
-          await inAgent(pod, ['/bin/sh', '-c', `rm -f "${ AGENT_DIR }/.queue/$1"`, 'unqueue', c.id]).catch(() => '');
+          await unqueueMessage(c.id, c.prompt || '').catch(() => {});
           c.delivery = 'typed';
           c.takenAt = new Date().toISOString();
           break;
@@ -14730,7 +14824,10 @@ function runForHousekeeping(cmd, args) {
   });
 }
 
-/** One sessions.sh verb in the agent pod, with nothing if there is no pod to ask. podExec hands back only stdout. */
+/**
+ * One of sessions.sh's housekeeping verbs in the agent pod by exec, with nothing if there is no pod
+ * to ask. podExec hands back only stdout. A conversation's own lifecycle is agents-api's, not this.
+ */
 async function askAgentSessions(...args) {
   const pod = await agentPod();
 
@@ -14774,15 +14871,19 @@ async function readPlanUsage() {
   planUsage.value = { claude, at: fresh.claude.week ? fresh.at : (planUsage.value?.at || ''), ok: !!claude.week };
 }
 
-/** Null without `@@END`: a seed older than the verb, or an exec that was cut off, knows nothing. */
+/**
+ * Every workspace conversation the agent pod holds in any form, from agents-api (`sessions.sh ids`
+ * there); null when it cannot say, which is not "none": a listing cut off must end nothing.
+ */
 async function heldConversations() {
-  const lines = (await askAgentSessions('ids')).split('\n').map((line) => line.trim());
+  const held = await agentsApi('/conversations/held').catch(() => null);
 
-  return lines.includes('@@END') ? lines.filter((line) => line && line !== '@@END') : null;
+  return held?.ok && Array.isArray(held.ids) ? held.ids.filter((id) => CONVERSATION_ID.test(id)) : null;
 }
 
+/** End one, as the page's close does: through agents-api, which takes it in its turn. */
 async function endHeldConversation(id) {
-  return (await askAgentSessions('end', id)).trim().endsWith('ok');
+  return !!(await agentsApiWrite('/conversations/end', { id }))?.ok;
 }
 
 /** Screenshots whose conversation has ended, and loose ones no conversation still mentions. See sessions.sh. */

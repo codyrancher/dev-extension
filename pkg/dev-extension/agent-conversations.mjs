@@ -6,7 +6,9 @@
 // whether the pane is there, how long since the transcript moved, the hook's last event - put
 // through the one copy of the rules, agent-activity.mjs, which nothing else runs: dev-api and the
 // browser take each state from here. A state file whose directory has gone is not a conversation: `end` removes the
-// directory and leaves the hook's file behind, so those come back as `orphans`.
+// directory and leaves the hook's file behind, so those come back as `orphans`. And a state file
+// written before the conversation's generation (`.born`, which `sessions.sh new` stamps) is the
+// previous holder of a reused id's, so it is not this conversation's state either.
 //
 // Copied flat into /seed by gen-seed.mjs with the two modules it imports, which import nothing.
 import { activityBucket } from './agent-activity.mjs';
@@ -61,10 +63,50 @@ export function parseStates(text) {
       reason:       String(hook.reason || '').slice(0, REASON_MAX),
       at:           String(hook.at || ''),
       transcript:   String(hook.transcript || ''),
+      stamp:        hookStamp(hook, head),
     });
   }
 
   return { complete, facts };
+}
+
+/**
+ * When the hook wrote a state file, in ms, or NaN when it cannot be told.
+ *
+ * Its own `at`, which it writes second, right after the event. The listing carries a state file's
+ * first 800 bytes, and a prompt longer than that leaves JSON that does not parse; `at` is still in
+ * those bytes, so it is read out of them then. Not put back into `at` itself: what the rules make
+ * of a state file they cannot parse is theirs, and this is only for telling which conversation a
+ * file belongs to and which of two reads of one is newer.
+ */
+function hookStamp(hook, head) {
+  const at = typeof hook.at === 'string' ? hook.at : (/"at":"([0-9T:.Z-]{10,40})"/.exec(String(head || ''))?.[1] || '');
+
+  return Date.parse(at);
+}
+
+/** A generation stamp as `sessions.sh new` writes it into `.born`, or '' for anything else. */
+export function bornStamp(text) {
+  const stamp = String(text || '').trim();
+  const ms = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?Z$/.test(stamp) ? Date.parse(stamp) : NaN;
+
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : '';
+}
+
+/**
+ * A conversation's facts if they are this conversation's, or null when they are the previous
+ * holder's of a reused id: written before the generation `new` stamped.
+ *
+ * Only for a stamped conversation. One made before the stamp existed has nothing to compare with -
+ * its `born` is its directory's, which a file system without birth times can only guess - and it
+ * keeps its facts exactly as it did, rather than being reset by a guess.
+ */
+export function factsOfGeneration(dir, fact) {
+  if (!fact || !dir?.stamped) {
+    return fact || null;
+  }
+
+  return fact.stamp >= Date.parse(dir.born) ? fact : null;
 }
 
 /** A title as a tab can show it: no control characters, and no longer than title_of allows. */
@@ -138,56 +180,52 @@ export function nextRev(previous, now) {
 }
 
 /**
- * Fold one listing into what is held, and answer every conversation with its state and rev.
+ * Fold one conversation's facts into what is held, and answer it with its state and rev.
  *
  * `held` maps id to `{ born, state, title, rev }` and is updated in place: it is what lets a state
  * of `''` (the rules' "nothing believable", a pane absent while the pod settles) keep the last
  * believable one rather than flicker, and what moves `rev` exactly when a conversation's state,
  * title or birth changes. A different `born` under the same id is a new conversation that reused
- * the id, and inherits nothing.
+ * the id, and inherits nothing - nor do facts from before its generation (factsOfGeneration).
  *
  * @param {Map<string, object>} held
- * @param {{ dirs: { id: string, born: string, title: string, cli: string }[], facts: Map<string, object>,
- *   podStartedMs: number, at: number, now: number }} listing `at` is when the facts were read,
- *   which is the moment their ages are counted from.
- * @returns {{ conversations: object[], orphans: string[], changed: boolean }}
+ * @param {{ id: string, born: string, stamped?: boolean, title: string, cli: string }} dir
+ * @param {object|null} found The facts the listing has for it, if any.
+ * @param {{ podStartedMs?: number, at: number, now: number }} when `at` is when the facts were
+ *   read, which is the moment their ages are counted from.
+ * @returns {{ record: object, moved: boolean }}
  */
-export function foldConversations(held, {
-  dirs, facts, podStartedMs = 0, at, now,
-}) {
-  const conversations = [];
-  const present = new Set();
-  let changed = false;
+export function foldConversation(held, dir, found, { podStartedMs = 0, at, now }) {
+  const fact = factsOfGeneration(dir, found);
+  const before = held.get(dir.id);
+  const same = before && before.born === dir.born;
+  // No state file of its own: never opened, which the rules answer `none` for.
+  const signals = fact || {
+    alive: false, resting: false, wroteAgo: -1, event: '', notification: '', at: '',
+  };
+  const bucket = activityBucket(signals, podStartedMs, at);
+  const state = bucket || (same ? before.state : '');
+  const moved = !same || before.state !== state || before.title !== dir.title;
+  const rev = moved ? nextRev(before?.rev, now) : before.rev;
 
-  // By code unit, not localeCompare: a collation puts `_` before `-`, and the pod's ICU is not the browser's.
-  for (const dir of [...dirs].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
-    const fact = facts.get(dir.id) || null;
-    const before = held.get(dir.id);
-    const same = before && before.born === dir.born;
-    // No state file: never opened, which the rules answer `none` for.
-    const signals = fact || {
-      alive: false, resting: false, wroteAgo: -1, event: '', notification: '', at: '',
-    };
-    const bucket = activityBucket(signals, podStartedMs, at);
-    const state = bucket || (same ? before.state : '');
-    const moved = !same || before.state !== state || before.title !== dir.title;
-    const rev = moved ? nextRev(before?.rev, now) : before.rev;
+  held.set(dir.id, {
+    born: dir.born, state, title: dir.title, rev,
+  });
 
-    present.add(dir.id);
-    changed = changed || moved;
-    held.set(dir.id, {
-      born: dir.born, state, title: dir.title, rev,
-    });
+  const workspace = conversationProject(dir.id);
 
-    const workspace = conversationProject(dir.id);
-
-    conversations.push({
+  return {
+    moved,
+    record: {
       id:           dir.id,
       kind:         workspace ? 'workspace' : 'drawer',
       workspace,
       title:        dir.title,
       cli:          dir.cli,
       born:         dir.born,
+      // Whether `born` is the generation `new` stamped, which a reader may compare to tell a reused
+      // id from the conversation before it, or the directory's birth, which it may not.
+      stamped:      !!dir.stamped,
       state,
       rev,
       alive:        !!fact?.alive,
@@ -199,8 +237,53 @@ export function foldConversations(held, {
       reason:       fact?.reason || '',
       at:           fact?.at || '',
       transcript:   fact?.transcript || '',
-    });
+    },
+  };
+}
+
+/** By code unit, not localeCompare: a collation puts `_` before `-`, and the pod's ICU is not the browser's. */
+export function byConversationId(a, b) {
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/**
+ * Fold one listing into what is held, and answer every conversation with its state and rev.
+ *
+ * `keep` is the conversations a read of their own has told more recently than this listing's facts
+ * (agents-api's doorbell read, seed/agent/state-api.mjs): each one's held state and rev stand and
+ * its record is the one given, since folding older facts over newer would take a conversation back
+ * a step - and a step back and forward again is a second stop to anybody counting them.
+ *
+ * @param {Map<string, object>} held
+ * @param {{ dirs: { id: string, born: string, stamped?: boolean, title: string, cli: string }[],
+ *   facts: Map<string, object>, podStartedMs: number, at: number, now: number,
+ *   keep?: Map<string, object> }} listing
+ * @returns {{ conversations: object[], orphans: string[], changed: boolean }}
+ */
+export function foldConversations(held, {
+  dirs, facts, podStartedMs = 0, at, now, keep = new Map(),
+}) {
+  const conversations = [];
+  const present = new Set();
+  let changed = false;
+
+  for (const dir of [...dirs].sort(byConversationId)) {
+    present.add(dir.id);
+    if (keep.has(dir.id)) {
+      continue;
+    }
+    const { record, moved } = foldConversation(held, dir, facts.get(dir.id) || null, { podStartedMs, at, now });
+
+    changed = changed || moved;
+    conversations.push(record);
   }
+  // What a newer read has, listed or not. The directories are read after the facts, so either may
+  // be the newer: a conversation that has just ended stays one more listing, the safe way round.
+  for (const record of keep.values()) {
+    present.add(record.id);
+    conversations.push(record);
+  }
+  conversations.sort(byConversationId);
 
   for (const id of [...held.keys()]) {
     if (!present.has(id)) {

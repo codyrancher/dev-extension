@@ -108,12 +108,21 @@ trust_here
 
 # A prompt somebody queued for this conversation, used once and then gone. Read before the loop
 # and deleted before agy runs, so a crash on the prompt does not ask it again on every restart.
+# Under the queue directory's lock, as claude-session.sh takes it and for the same reason.
 QUEUE=${1:-}
 PROMPT=""
 
+take_queue() {
+  if command -v flock >/dev/null 2>&1 &&
+    flock -w 10 "$(dirname "$1")" sh -c 'cat "$1" 2>/dev/null; rm -f "$1"; exit 0' sh "$1"; then
+    return 0
+  fi
+  cat "$1" 2>/dev/null
+  rm -f "$1"
+}
+
 if [ -n "$QUEUE" ] && [ -f "$QUEUE" ]; then
-  PROMPT=$(cat "$QUEUE")
-  rm -f "$QUEUE"
+  PROMPT=$(take_queue "$QUEUE")
 fi
 
 # Where this pane records which conversation is its own, so a restart resumes that one and not

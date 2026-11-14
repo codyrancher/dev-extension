@@ -15,7 +15,8 @@
  * This serves the same answers over HTTP. The browser reached it through the apiserver's
  * `pods/<name>:<port>/proxy` subresource until step A3, and reaches it through dev-api now
  * (`GET /agents-api/<route>`, a read-only pass-through of the routes the page reads), which holds
- * the token below and keeps this running.
+ * the token below and keeps this running. Since step A4 it also makes, names, ends and queues for
+ * conversations when dev-api asks (`POST /conversations/<verb>`), which dev-api did by exec before.
  *
  * ── The one design decision worth arguing with ──────────────────────────────────────────────
  *
@@ -195,18 +196,24 @@ function entry(key) {
  *
  * Resolves rather than rejects for a non-zero exit, the way the browser's own exec helper does:
  * an exit code is a fact about the script, not a failure of this service. Rejects only when the
- * child could not be run or had to be killed.
+ * child could not be run or had to be killed. `input`, when there is one, is the script's stdin:
+ * a message to queue is too long for an argument and is no business of a command line.
  */
-function runScript(argv, timeoutMs = RUN_TIMEOUT_MS) {
+function runScript(argv, timeoutMs = RUN_TIMEOUT_MS, input = undefined) {
   return new Promise((resolve, reject) => {
     let child;
 
     try {
-      child = spawn(argv[0], argv.slice(1), { stdio: ['ignore', 'pipe', 'pipe'] });
+      child = spawn(argv[0], argv.slice(1), { stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
     } catch (e) {
       reject(new Error(`could not start ${ argv.join(' ') }: ${ e?.message || e }`));
 
       return;
+    }
+    if (input !== undefined) {
+      // A script that exits before reading all of it closes the pipe; its exit code says why.
+      child.stdin.on('error', () => {});
+      child.stdin.end(input);
     }
 
     let out = '';
@@ -449,9 +456,19 @@ function body(held, extra = {}) {
 
 /* ── The routes ─────────────────────────────────────────────────────────────────────────────
  *
- * Deliberately few, and all reads. Nothing here changes anything in the pod: a write still goes
- * through exec, where it has an exit code and an audit trail, and where a bug in this file
- * cannot cost anybody a conversation.
+ * Reads, and since step A4 the writes that make and end a conversation too.
+ *
+ * This file used to answer only reads, on the grounds that a write through exec had an exit code
+ * and an audit trail and that a bug here could then cost nobody a conversation. The owner's
+ * partition (docs/data-model/refactor-plan.md) settled it the other way: agents-api owns
+ * everything in the agent pod, writes included, and everything else reaches the pod through it
+ * over HTTP. What made exec safe is kept rather than given up. A write runs the same seed script
+ * the exec ran, as the same user, so it does exactly what it did; its exit code and the first line
+ * of what it said on stderr come back as the HTTP status and the error, so a failure is as
+ * legible as it was; and a write that could hurt a conversation - two at once for one id - is
+ * made impossible here rather than left to luck (`oneWriter`). The writes are POSTs on paths of
+ * their own (`WRITES`, below the reads): a service older than them answers a POST with 405 and
+ * dev-api replaces it, as it does one that 404s a read it lacks.
  */
 /**
  * A project name safe to hand a shell script.
@@ -853,6 +870,31 @@ async function aiTitleOf(lib, file, deadline) {
   return held.title;
 }
 
+/**
+ * Who one conversation is, or null when it has no directory.
+ *
+ * `born` is the generation `sessions.sh new` stamped into `.born` (`stamped`), and the directory's
+ * birth for a conversation made before there was a stamp: those keep the `born` they always had.
+ */
+async function readIdentity(lib, id, transcript, deadline) {
+  const stat = await fs.promises.lstat(`${ SESSIONS_DIR }/${ id }`).catch(() => null);
+
+  if (!stat?.isDirectory()) {
+    return null;
+  }
+  const [manual, pane, ai, born] = await Promise.all([
+    readSmall(`${ SESSIONS_DIR }/${ id }/.title`),
+    readSmall(`${ PANES_DIR }/${ id }`),
+    transcript ? aiTitleOf(lib, transcript, deadline) : '',
+    readSmall(`${ SESSIONS_DIR }/${ id }/.born`),
+  ]);
+  const generation = lib.bornStamp(born);
+
+  return {
+    id, born: generation || bornOf(id, stat), stamped: !!generation, title: lib.titleOf(id, manual, ai), cli: lib.cliOf(pane),
+  };
+}
+
 /** Who every conversation is. Throws when the sessions directory cannot be read: no list is not an empty one. */
 async function readIdentities(lib, facts) {
   const ids = lib.conversationIds((await fs.promises.readdir(SESSIONS_DIR, { withFileTypes: true }))
@@ -862,23 +904,7 @@ async function readIdentities(lib, facts) {
   const deadline = Date.now() + TITLE_WAIT_MS;
 
   for (let i = 0; i < ids.length; i += IDENTITY_READS) {
-    const read = await Promise.all(ids.slice(i, i + IDENTITY_READS).map(async(id) => {
-      const stat = await fs.promises.lstat(`${ SESSIONS_DIR }/${ id }`).catch(() => null);
-
-      if (!stat?.isDirectory()) {
-        return null;
-      }
-      const transcript = facts.get(id)?.transcript || '';
-      const [manual, pane, ai] = await Promise.all([
-        readSmall(`${ SESSIONS_DIR }/${ id }/.title`),
-        readSmall(`${ PANES_DIR }/${ id }`),
-        transcript ? aiTitleOf(lib, transcript, deadline) : '',
-      ]);
-
-      return {
-        id, born: bornOf(id, stat), title: lib.titleOf(id, manual, ai), cli: lib.cliOf(pane),
-      };
-    }));
+    const read = await Promise.all(ids.slice(i, i + IDENTITY_READS).map((id) => readIdentity(lib, id, facts.get(id)?.transcript || '', deadline)));
 
     dirs.push(...read.filter(Boolean));
   }
@@ -906,12 +932,17 @@ async function readIdentities(lib, facts) {
  * What has been folded so far: each conversation's last believable state and its rev (`held`), the
  * listing's own rev, and the facts the answer was made from. Folded once per run of the script,
  * however many readers and streams ask.
+ *
+ * `factsFrom` is when the run behind the last listing folded began, and `newer` is the conversations
+ * a doorbell read (`conversationOne`) has folded since from a run that began later: by id, that
+ * run's start, the hook stamp it read and the record it made. A listing whose run began before one
+ * of those leaves that conversation as the doorbell read left it (foldConversations' `keep`).
  */
 const conversationFold = {
-  held: new Map(), rev: 0, factsAt: 0, list: null, error: '', folding: null,
+  held: new Map(), rev: 0, factsAt: 0, factsFrom: 0, list: null, error: '', folding: null, newer: new Map(),
 };
 
-async function foldListing(lib, text, at) {
+async function foldListing(lib, text, at, from) {
   try {
     const { complete, facts } = lib.parseStates(text);
 
@@ -920,8 +951,26 @@ async function foldListing(lib, text, at) {
     }
 
     const dirs = await readIdentities(lib, facts);
+    const keep = new Map();
+
+    /*
+     * Decided after the identities are read, not before: a doorbell read can land while they are.
+     *
+     * By when each run began, which is the order the files were read in near enough, and by the
+     * hook's own stamp where the two runs disagree about it: a listing that began first but reached
+     * this conversation's file after the hook wrote it again has the newer facts, whatever its start.
+     */
+    for (const [id, newer] of conversationFold.newer) {
+      const listed = facts.get(id)?.stamp;
+
+      if (newer.from > from && !(listed > (Number.isFinite(newer.stamp) ? newer.stamp : -Infinity))) {
+        keep.set(id, newer.record);
+      } else {
+        conversationFold.newer.delete(id);
+      }
+    }
     const { conversations, orphans, changed } = lib.foldConversations(conversationFold.held, {
-      dirs, facts, podStartedMs: containerStartedMs(), at, now: Date.now(),
+      dirs, facts, podStartedMs: containerStartedMs(), at, now: Date.now(), keep,
     });
 
     if (changed || !conversationFold.rev) {
@@ -929,6 +978,13 @@ async function foldListing(lib, text, at) {
     }
     conversationFold.list = { conversations, orphans };
     conversationFold.error = '';
+    conversationFold.factsFrom = Math.max(conversationFold.factsFrom, from || 0);
+    // A doorbell read's own cache goes with the conversation it was for.
+    for (const key of cache.keys()) {
+      if (key.startsWith('state:') && !cache.get(key).reading && !conversationFold.held.has(key.slice(6))) {
+        cache.delete(key);
+      }
+    }
   } catch (e) {
     const message = String(e?.message || e);
 
@@ -964,7 +1020,7 @@ async function conversationsNow(wait, workspace = '', after = 0) {
 
   for (let tries = 0; lib && listing.ok && tries < 2 && facts.at !== conversationFold.factsAt; tries++) {
     if (!conversationFold.folding) {
-      conversationFold.folding = foldListing(lib, facts.text, facts.at).finally(() => {
+      conversationFold.folding = foldListing(lib, facts.text, facts.at, facts.from).finally(() => {
         conversationFold.folding = null;
       });
     }
@@ -986,6 +1042,115 @@ async function conversationsNow(wait, workspace = '', after = 0) {
     service:      { pid: process.pid, startedAt: new Date(startedAt).toISOString() },
     ...list,
   };
+}
+
+/**
+ * A chat read with the hook's state file left out when it is the previous conversation's: written
+ * before the generation of the conversation that holds the id now, the rule the listing keeps
+ * (factsOfGeneration). Without this a reused id's chat opened `finished`, under the last holder's
+ * hook, as its listing did. What is left is what a conversation with no state file reads, and a
+ * conversation with no stamp, or a pane that is not a conversation's, reads as it always did.
+ */
+async function chatOfGeneration(id, nonce, text) {
+  const lib = await conversationReads();
+  const born = lib?.bornStamp ? lib.bornStamp(await readSmall(`${ SESSIONS_DIR }/${ id }/.born`)) : '';
+  const open = `@@HOOK-${ nonce }\n`;
+  const start = born ? text.indexOf(open) : -1;
+  const end = start < 0 ? -1 : text.indexOf(`\n@@ENDHOOK-${ nonce }`, start);
+
+  if (end < 0) {
+    return text;
+  }
+  let at = NaN;
+
+  try {
+    at = Date.parse(JSON.parse(text.slice(start + open.length, end).trim() || '{}')?.at);
+  } catch { /* half a file, or none: not this conversation's either way */ }
+
+  return at >= Date.parse(born) ? text : `${ text.slice(0, start + open.length) }${ text.slice(end) }`;
+}
+
+/** How long a doorbell read waits for a title search: a title that is late lands with the next listing. */
+const ONE_TITLE_WAIT_MS = 200;
+
+/**
+ * One conversation, from a read of its own facts that began after the request: agents-api's half of
+ * the hook's doorbell.
+ *
+ * The hook rings dev-api as soon as it has written the state file, naming its conversation, and
+ * dev-api asks for this. `sessions.sh state <id>` is that one conversation's line of `states-all`,
+ * a few milliseconds where the whole run takes about two seconds - and the whole run also had to
+ * wait out the one already going, which was most of the 2.7 s and 4.9 s measured from the hook to
+ * dev-api's document.
+ *
+ * Folded into the one fold, so its rev is the listing's and the stream carries it too, and so a
+ * listing from a run that began before this one cannot take the conversation back a step (see
+ * `newer` and foldListing). It never removes a conversation: one whose directory has gone answers
+ * `conversation: null`, and the next listing says it went, as it always has.
+ */
+async function conversationOne(id, arrived) {
+  const lib = await conversationReads();
+  const answer = (extra) => ({
+    version:      VERSION,
+    ok:           false,
+    at:           '',
+    error:        '',
+    rev:          conversationFold.rev,
+    podStartedAt: containerStartedMs() ? new Date(containerStartedMs()).toISOString() : '',
+    service:      { pid: process.pid, startedAt: new Date(startedAt).toISOString() },
+    conversation: null,
+    ...extra,
+  });
+
+  if (!lib) {
+    return answer({ error: 'This pod cannot serve conversation reads.' });
+  }
+  // A conversation is folded into a list, so there has to be one: the first read of a new service.
+  if (!conversationFold.list) {
+    await conversationsNow(true);
+    if (!conversationFold.list) {
+      return answer({ error: conversationFold.error || 'There is no listing yet.' });
+    }
+  }
+
+  const held = await since(`state:${ id }`, ['/bin/sh', `${ SEED }/sessions.sh`, 'state', id], arrived);
+  const read = body(held);
+
+  if (!read.ok || held.error || held.from < arrived) {
+    return answer({ error: read.error || held.error || 'The conversation could not be read in time.' });
+  }
+  const { complete, facts } = lib.parseStates(held.text);
+
+  if (!complete) {
+    return answer({ error: 'The read did not run to the end.' });
+  }
+  const fact = facts.get(id) || null;
+  const dir = await readIdentity(lib, id, fact?.transcript || '', Date.now() + ONE_TITLE_WAIT_MS);
+  const listed = () => conversationFold.list.conversations.find((c) => c.id === id) || null;
+  const at = new Date(held.at).toISOString();
+
+  if (!dir) {
+    return answer({ ok: true, at });
+  }
+  // Something newer has been folded for it already: a listing from a later run, or another of these.
+  if (held.from <= conversationFold.factsFrom || held.from <= (conversationFold.newer.get(id)?.from || 0)) {
+    return answer({ ok: true, at, conversation: listed() });
+  }
+
+  const { record, moved } = lib.foldConversation(conversationFold.held, dir, fact, {
+    podStartedMs: containerStartedMs(), at: held.at, now: Date.now(),
+  });
+
+  conversationFold.newer.set(id, { from: held.from, stamp: fact ? fact.stamp : NaN, record });
+  if (moved) {
+    conversationFold.rev = lib.nextRev(conversationFold.rev, Date.now());
+  }
+  conversationFold.list = {
+    conversations: [...conversationFold.list.conversations.filter((c) => c.id !== id), record].sort(lib.byConversationId),
+    orphans:       conversationFold.list.orphans.filter((o) => o !== id),
+  };
+
+  return answer({ ok: true, at, rev: conversationFold.rev, conversation: record });
 }
 
 /**
@@ -1135,7 +1300,7 @@ const ROUTES = [
       const { out } = await runScript(asPane(at.home, chatReadScript(at)), 25_000);
 
       return {
-        version: VERSION, ok: true, text: out, age: 0, stale: false, error: '',
+        version: VERSION, ok: true, text: await chatOfGeneration(at.id, at.nonce, out), age: 0, stale: false, error: '',
       };
     } catch (e) {
       // The browser falls back to its own exec on this, which is the path it used before.
@@ -1351,7 +1516,293 @@ const ROUTES = [
 
     return reads ? runOnce(['/bin/sh', '-c', reads.originsScript()]) : refused('This pod cannot serve this read.');
   }],
+  /*
+   * One conversation, from a read that began after this request: the hook's doorbell, through
+   * dev-api (conversationOne). A path of its own rather than a parameter on `/conversations/now`,
+   * because a service older than a parameter answers it with 200 and the whole list - which a
+   * caller would fold in as the one conversation - where one older than a path answers 404.
+   */
+  ['/conversations/one', async(url) => {
+    const id = url.searchParams.get('id') || '';
+
+    if (!CONVERSATION.test(id)) {
+      return { ...refused('That is not a conversation id.'), conversation: null };
+    }
+
+    return conversationOne(id, Date.now());
+  }],
+  /*
+   * Whether a conversation's pane is running (`alive`), with the agent in it rather than a shell
+   * (`agent`), and whether a message is still waiting for it to start (`queued`). Uncached: the
+   * caller is deciding whether to type, queue or start, and has usually just changed one of them.
+   */
+  ['/conversations/pane', async(url) => {
+    const id = url.searchParams.get('id') || '';
+
+    if (!CONVERSATION.test(id)) {
+      return refused('That is not a conversation id.');
+    }
+    const run = await runOnce(['/bin/sh', `${ SEED }/sessions.sh`, 'pane', id]);
+    const lines = run.text.split('\n').map((line) => line.trim());
+
+    if (!run.ok || !lines.includes('@@END')) {
+      return refused(run.error || 'The pane could not be asked about.');
+    }
+
+    return {
+      version: VERSION,
+      ok:      true,
+      error:   '',
+      id,
+      alive:   lines.includes('alive'),
+      agent:   lines.some((line) => /^child (claude|agy)\b/.test(line)),
+      queued:  lines.includes('queued'),
+    };
+  }],
+  /*
+   * Every workspace conversation the pod holds in any form - a running session, the record that
+   * would bring one back after a restart, or the directory: `sessions.sh ids`, for dev-api's
+   * housekeeping, which ends the ones whose workspace has gone. Uncached, and nothing without the
+   * script's `@@END`: an answer cut off must not read as "none".
+   */
+  ['/conversations/held', async() => {
+    const run = await runOnce(['/bin/sh', `${ SEED }/sessions.sh`, 'ids']);
+    const lines = run.text.split('\n').map((line) => line.trim());
+
+    if (!run.ok || !lines.includes('@@END')) {
+      return { ...refused(run.error || 'The list did not run to the end.'), ids: [] };
+    }
+
+    return {
+      version: VERSION, ok: true, error: '', ids: lines.filter((line) => CONVERSATION.test(line)),
+    };
+  }],
+  /*
+   * `/project-sessions` from a run that began after this request: one workspace's conversations as
+   * `sessions.sh list` names them, including one made a moment ago by the request before this one,
+   * which the cached answer may not have yet. dev-api routes a message by these titles. Shares the
+   * cache, so a page's next read of `/project-sessions` has the fresh list too; and answers nothing
+   * rather than an older list when the fresh run did not finish.
+   */
+  ['/project-sessions/now', async(url) => {
+    const arrived = Date.now();
+    const project = url.searchParams.get('project') || '';
+
+    if (!PROJECT.test(project)) {
+      return refused('That is not a project name.');
+    }
+    const held = await since(`list:${ project }`, ['/bin/sh', `${ SEED }/sessions.sh`, 'list', project], arrived);
+
+    return held.from >= arrived && !held.error ? body(held) : refused(held.error || 'The list could not be read in time.');
+  }],
 ];
+
+/* ── The writes ──────────────────────────────────────────────────────────────────────────────
+ *
+ * Making, naming, ending and queueing for a conversation, as `POST /conversations/<verb>` with a
+ * JSON body. Each runs the sessions.sh verb dev-api ran by exec, as root, which the script turns
+ * into the pane's user as it always did - so a write does here exactly what it did there.
+ *
+ * Its exit code is the status: 0 is 200, 2 (what it was asked is not a thing it can do: a bad id,
+ * a bad name) is 400, 1 (the pod says no: there is no such conversation, the queue stayed locked)
+ * is 409, and anything else, or a run that did not finish, is 500. The first line it wrote to
+ * stderr is the error. Never 404, which is kept for a path this service does not serve: dev-api
+ * replaces a service that answers one (agentsApiDecision in dev-api/agents-api.mjs).
+ */
+
+/** A conversation's id, as conversation-id.mjs and dev-api spell it; the only id a write takes. */
+const CONVERSATION = /^(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/;
+/** A workspace's name and where a conversation was started from, as sessions.sh checks them. */
+const PROJECT = /^[a-z0-9]([a-z0-9-]{0,118}[a-z0-9])?$/;
+const LOCATION = /^[a-z0-9]([a-z0-9-]{0,46}[a-z0-9])?$/;
+/** A title as somebody typed it; sessions.sh keeps the first 200 characters. */
+const TITLE_MAX = 1000;
+/** A message or a context: a prompt is up to 64 KiB of characters (dev-api's PROMPT_MAX), in UTF-8. */
+const TEXT_MAX = 1024 * 1024;
+const BODY_MAX = TEXT_MAX + 64 * 1024;
+/** Under REQUEST_TIMEOUT_MS, so the caller hears the script's failure rather than a dropped connection. */
+const WRITE_TIMEOUT_MS = 20_000;
+
+/**
+ * One writer per conversation: a lifecycle write for an id waits for the one before it.
+ *
+ * Two at once for one conversation could interleave - an end that ran between a queue's check
+ * that the conversation is there and its append left a message waiting for a conversation that
+ * no longer existed, and a rename racing an end wrote a title into a directory being removed. In
+ * order, each sees what the one before it did. `new` needs no turn: it has no id until mkdir has
+ * given it one, and mkdir is what settles two of those at once, as it always has.
+ */
+const writers = new Map();
+
+function oneWriter(id, fn) {
+  const before = writers.get(id) || Promise.resolve();
+  const mine = before.catch(() => {}).then(fn);
+  const tail = mine.catch(() => {});
+
+  writers.set(id, tail);
+  tail.then(() => {
+    if (writers.get(id) === tail) {
+      writers.delete(id);
+    }
+  });
+
+  return mine;
+}
+
+/** One sessions.sh verb as a write: `{ status, out }`, or `{ status, error }` for one that failed. */
+async function runWrite(args, input = undefined) {
+  let run;
+
+  try {
+    run = await runScript(['/bin/sh', `${ SEED }/sessions.sh`, ...args], WRITE_TIMEOUT_MS, input);
+  } catch (e) {
+    return { status: 500, error: String(e?.message || e) };
+  }
+  if (run.code === 0) {
+    return { status: 200, out: run.out };
+  }
+
+  return {
+    status: run.code === 2 ? 400 : run.code === 1 ? 409 : 500,
+    error:  run.err.trim().split('\n')[0].slice(0, 300) || `sessions.sh ${ args[0] } exited ${ run.code }`,
+  };
+}
+
+/** What a write was asked, checked: the field's text, or a 400 to answer with. */
+function field(input, name, { pattern = null, max = TITLE_MAX, required = true } = {}) {
+  const value = input?.[name] ?? '';
+
+  if (typeof value !== 'string') {
+    return { bad: `${ name } is not a string.` };
+  }
+  if (required && !value) {
+    return { bad: `There is no ${ name }.` };
+  }
+  if (value.length > max) {
+    return { bad: `${ name } is longer than ${ max } characters.` };
+  }
+  if (value && pattern && !pattern.test(value)) {
+    return { bad: `Bad ${ name }.` };
+  }
+
+  return { value };
+}
+
+/** The checked fields of a write, or the first refusal among them as a 400. */
+function fields(input, specs) {
+  const out = {};
+
+  for (const [name, spec] of Object.entries(specs)) {
+    const got = field(input, name, spec);
+
+    if (got.bad) {
+      return { refusal: { status: 400, error: got.bad } };
+    }
+    out[name] = got.value;
+  }
+
+  return { out };
+}
+
+/** A write about one conversation: its id checked, the verb run in its turn, its answer said. */
+function aboutOne(specs, verb, answer = () => ({})) {
+  return async(input) => {
+    const { out, refusal } = fields(input, { id: { pattern: CONVERSATION, max: 160 }, ...specs });
+
+    if (refusal) {
+      return refusal;
+    }
+    const done = await oneWriter(out.id, () => verb(out));
+
+    return done.status === 200 ? { status: 200, id: out.id, ...answer(out, done) } : { ...done, id: out.id };
+  };
+}
+
+const WRITES = [
+  /*
+   * A new conversation: `{ workspace, location, title }`, each optional. The id is allocated here,
+   * by sessions.sh's mkdir, and comes back with the title written. A conversation that was made and
+   * could not be named is still made: it answers 200 with its id and the reason in `error`, since a
+   * caller told "failed" would ask again and make a second.
+   */
+  ['/conversations/new', async(input) => {
+    const { out, refusal } = fields(input, {
+      workspace: { pattern: PROJECT, max: 120, required: false },
+      location:  { pattern: LOCATION, max: 48, required: false },
+      title:     { required: false },
+    });
+
+    if (refusal) {
+      return refusal;
+    }
+    const made = await runWrite(['new', out.workspace, out.location]);
+
+    if (made.status !== 200) {
+      return made;
+    }
+    const id = made.out.trim().split('\n').pop() || '';
+
+    if (!CONVERSATION.test(id)) {
+      return { status: 500, error: `sessions.sh new answered "${ id.slice(0, 80) }", which is not a conversation.` };
+    }
+    if (!out.title) {
+      return { status: 200, id, title: '' };
+    }
+    const named = await oneWriter(id, () => runWrite(['rename', id, out.title]));
+
+    return named.status === 200 ? { status: 200, id, title: out.title } : {
+      status: 200, id, title: '', error: `It was made but not named: ${ named.error }`,
+    };
+  }],
+  ['/conversations/rename', aboutOne({ title: { required: false } }, ({ id, title }) => runWrite(['rename', id, title]), ({ title }) => ({ title }))],
+  /*
+   * Ended: its pane, its directory, its queue and its screenshots, as `sessions.sh end` does. The
+   * doorbell's record of it goes too, so the next listing says it went rather than keeping it.
+   */
+  ['/conversations/end', aboutOne({}, async({ id }) => {
+    const done = await runWrite(['end', id]);
+
+    if (done.status === 200) {
+      conversationFold.newer.delete(id);
+      cache.delete(`state:${ id }`);
+    }
+
+    return done;
+  })],
+  // Context for its next prompt, which the hook hands claude quietly (chat-hook.mjs).
+  ['/conversations/context', aboutOne({ text: { max: TEXT_MAX } }, ({ id, text }) => runWrite(['stage', id], text))],
+  // A message for its pane to open with, after any already waiting; `queued` is all that is waiting now.
+  ['/conversations/queue', aboutOne({ text: { max: TEXT_MAX } }, ({ id, text }) => runWrite(['queue', id], text), (asked, done) => ({ queued: done.out }))],
+  /*
+   * What is waiting, gone: it was typed in instead, and must not be said again when the pane
+   * restarts. `text` is what was typed, and only that goes; `left` says something queued after it
+   * is still waiting. With no `text`, everything waiting goes.
+   */
+  ['/conversations/unqueue', aboutOne(
+    { text: { max: TEXT_MAX, required: false } },
+    ({ id, text }) => runWrite(['unqueue', id], text),
+    (asked, done) => ({ left: done.out.trim() === 'left' }),
+  )],
+  // Who started it, `panel` or `api`, beside it: see markSessionOrigin in agent.ts.
+  ['/conversations/origin', aboutOne({ by: { pattern: /^(panel|api)$/, max: 8 } }, ({ id, by }) => runWrite(['mark', id, by]))],
+];
+
+/** A request's body, up to `max` bytes; past that, a 413 once the rest has been drained. */
+function readBody(req, max = BODY_MAX) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size <= max) {
+        chunks.push(chunk);
+      }
+    });
+    req.on('end', () => (size > max ? reject(Object.assign(new Error(`The body is over ${ max } bytes.`), { status: 413 })) : resolve(Buffer.concat(chunks).toString('utf8'))));
+    req.on('error', reject);
+  });
+}
 
 /* ── One socket ─────────────────────────────────────────────────────────────────────────────
  *
@@ -1702,13 +2153,8 @@ const server = http.createServer(async(req, res) => {
     const url = new URL(req.url || '/', 'http://pod');
     const path = url.pathname.replace(/\/+$/, '') || '/healthz';
 
-    if (req.method !== 'GET') {
-      send(405, { version: VERSION, error: 'Only GET.' });
-
-      return;
-    }
     // Before the token, and the only route that is: see `served`.
-    if (path === '/served') {
+    if (path === '/served' && req.method === 'GET') {
       send(200, {
         version: VERSION,
         ok:      true,
@@ -1721,6 +2167,49 @@ const server = http.createServer(async(req, res) => {
     if (!allowed(req)) {
       // Nothing about why. A caller without the token learns that it needs one, and no more.
       send(401, { version: VERSION, error: 'No.' });
+
+      return;
+    }
+
+    /*
+     * A write. Anything else that is not a GET is a path this service does not serve, and says so
+     * with the 404 every unknown path gets: the 405 a service before the writes answered for every
+     * POST is how dev-api knows one of those, so this one never sends it.
+     */
+    if (req.method === 'POST') {
+      const write = WRITES.find(([at]) => at === path);
+
+      if (!write) {
+        send(404, { version: VERSION, error: 'No such path.' });
+
+        return;
+      }
+      asked++;
+      served[`POST ${ path }`] = (served[`POST ${ path }`] || 0) + 1;
+      let input;
+
+      try {
+        input = JSON.parse(await readBody(req) || '{}');
+      } catch (e) {
+        send(e?.status || 400, { version: VERSION, ok: false, error: e?.status ? e.message : 'The body is not JSON.' });
+
+        return;
+      }
+      if (!input || typeof input !== 'object' || Array.isArray(input)) {
+        send(400, { version: VERSION, ok: false, error: 'The body is not a JSON object.' });
+
+        return;
+      }
+      const { status = 200, ...answer } = await write[1](input);
+
+      send(status, {
+        version: VERSION, ok: status >= 200 && status < 300, error: '', ...answer,
+      });
+
+      return;
+    }
+    if (req.method !== 'GET') {
+      send(404, { version: VERSION, error: 'No such path.' });
 
       return;
     }

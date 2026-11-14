@@ -29,6 +29,8 @@ export const AGENTS_API_BACKOFF_MS = 30_000;
 export const AGENTS_API_BACKOFF_MAX_MS = 10 * 60_000;
 /** Under the service's own WAIT_MS plus a run of the script: longer is a service that is wedged. */
 const AGENTS_API_READ_MS = 12_000;
+/** A write: the service's own WRITE_TIMEOUT_MS, and its request timeout behind that, with room. */
+export const AGENTS_API_WRITE_MS = 30_000;
 /** A stream that has sent nothing for this long has stopped: the service beats every 25 s when idle. */
 export const AGENTS_API_SILENT_MS = 60_000;
 /** More than any frame the service sends (the whole list, once): past it the stream is not its. */
@@ -77,8 +79,9 @@ export function agentsApiPassRoute(pathname) {
  *   start    nothing is listening, or the token is not the pod's (a 401: the pod restarted and
  *            minted another). `state-api.sh start` starts it, or just says the token when it runs.
  *   restart  it is older than this dev-api reads, or does not serve the path asked for (a 404 from
- *            the right version: a service started before the seed had the route). Replaced once
- *            the kubelet has synced the new seed, which the backoff waits out.
+ *            the right version: a service started before the seed had the route; or a 405, which
+ *            is how one from before the writes answered every POST). Replaced once the kubelet
+ *            has synced the new seed, which the backoff waits out.
  *   token    as start, for a process that does not hold the lease: it asks for the token with
  *            `state-api.sh status` and starts nothing.
  *   wait     nothing to do now: the answer is not usable and an exec would not help, or this
@@ -102,7 +105,7 @@ export function agentsApiDecision(answer, {
     return version === want ? 'use' : 'wait';
   } else if (status === 401) {
     wanted = holder ? 'start' : 'token';
-  } else if (status === 404 && version === want) {
+  } else if ((status === 404 || status === 405) && version === want) {
     wanted = 'restart';
   } else if (!status && !AGENTS_API_NO_SERVICE.has(answer?.code)) {
     wanted = 'start';
@@ -147,11 +150,42 @@ export function agentsApiReason(answer, want = AGENTS_API_VERSION) {
   if (status === 404) {
     return 'it does not serve that path yet (404)';
   }
+  if (status === 405) {
+    return 'it serves no writes yet (405)';
+  }
   if (answer?.body && answer.body.ok === false) {
     return String(answer.body.error || 'it has no answer');
   }
 
   return `it answered ${ status }`;
+}
+
+/**
+ * Whether a write certainly did not run, so that asking again cannot do it twice: refused at the
+ * token (401, which the service checks before anything else), at a path it does not serve (404,
+ * or a 405 from one before the writes), or never delivered (nothing listening, no such name). A
+ * write that timed out or lost its connection may well have run - a conversation made, a message
+ * queued - and is not asked again.
+ */
+export function agentsApiUnsent(answer, want = AGENTS_API_VERSION) {
+  const status = Number(answer?.status) || 0;
+
+  if (!status) {
+    return ['ECONNREFUSED', ...AGENTS_API_NO_SERVICE].includes(answer?.code);
+  }
+
+  return status === 401 || ((status === 404 || status === 405) && Number(answer?.version) === want);
+}
+
+/**
+ * A write's own refusal, as opposed to the service failing: a 4xx or 5xx from this version with an
+ * error in its body. What sessions.sh said goes back to the caller with its status, and the
+ * service is not counted as down for it.
+ */
+export function agentsApiRefusal(answer, want = AGENTS_API_VERSION) {
+  const status = Number(answer?.status) || 0;
+
+  return status >= 400 && ![401, 404, 405].includes(status) && Number(answer?.version) === want && typeof answer?.body?.error === 'string' && !!answer.body.error;
 }
 
 /**
@@ -215,12 +249,12 @@ export function agentsApiSupervisor({
     },
   };
 
-  async function ask(path, init = {}) {
+  async function ask(path, init = {}, timeoutMs = readMs) {
     try {
       const resp = await fetchFn(`${ url }${ path }`, {
         ...init,
         headers: { accept: 'application/json', ...(held.token ? { 'x-state-token': held.token } : {}), ...(init.headers || {}) },
-        signal:  AbortSignal.timeout(readMs),
+        signal:  AbortSignal.timeout(timeoutMs),
       });
       const body = await resp.json().catch(() => null);
 
@@ -355,6 +389,63 @@ export function agentsApiSupervisor({
 
     error.status = 503;
     // What agents-api itself answered, 0 for nothing: a caller can tell a route it lacks from an outage.
+    error.upstream = answer.status;
+    throw error;
+  }
+
+  /**
+   * One of the service's writes (`POST <path>` with `payload` as JSON): the body of its answer, or
+   * a thrown error.
+   *
+   * Supervised as `call` is, with one difference that matters: it is asked again after the exec
+   * only when it certainly did not run the first time (agentsApiUnsent). A write that timed out may
+   * have made a conversation, and making it again would make a second one; that comes back as a
+   * 503 that says so. A refusal of the write's own - a bad id, no such conversation - comes back
+   * with the status the service gave it and what the script said (`error.status`, `error.message`),
+   * and says nothing about whether the service is working.
+   */
+  async function write(path, payload = {}, { timeoutMs = AGENTS_API_WRITE_MS } = {}) {
+    if (held.running) {
+      await held.running;
+    }
+
+    const init = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) };
+    let answer = await ask(path, init, timeoutMs);
+
+    heard(answer);
+
+    let decision = agentsApiDecision(answer, {
+      want, holder: holder(), now: now(), retryAt: held.retryAt,
+    });
+
+    if (decision !== 'use' && agentsApiUnsent(answer, want) && (held.running || decision !== 'wait')) {
+      if (!held.running) {
+        log(`${ agentsApiReason(answer, want) } (a write to ${ path }); running state-api.sh ${ decision === 'token' ? 'status' : decision }`);
+      }
+      await (held.running || supervise(decision));
+      answer = await ask(path, init, timeoutMs);
+      heard(answer);
+      decision = agentsApiDecision(answer, { want, holder: holder(), retryAt: Infinity });
+    }
+    // Working, and nothing more: a write's answer does not say which process gave it, as a read's does.
+    if (decision === 'use') {
+      fine(answer);
+
+      return answer.body;
+    }
+    if (agentsApiRefusal(answer, want)) {
+      fine(answer);
+      const error = new Error(answer.body.error);
+
+      error.status = answer.status;
+      error.upstream = answer.status;
+      throw error;
+    }
+
+    const said = failed(answer);
+    const error = new Error(`agents-api: ${ said }${ answer.status || agentsApiUnsent(answer, want) ? '' : '; it may have done it' }`);
+
+    error.status = 503;
     error.upstream = answer.status;
     throw error;
   }
@@ -563,6 +654,6 @@ export function agentsApiSupervisor({
   }
 
   return {
-    call, relay, follow, report, held,
+    call, write, relay, follow, report, held,
   };
 }
