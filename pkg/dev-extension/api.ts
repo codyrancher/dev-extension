@@ -22,6 +22,7 @@ import { numbersIn } from './artifact-subjects.mjs';
 import { browserFallbackDue } from './dev-api/housekeeping.mjs';
 import { note } from './dev-log.mjs';
 import { source } from './source-cache.mjs';
+import { runningPods, forgetPod } from './pod-memo.mjs';
 import {
   DEV_POD_NAMESPACE as POD_NAMESPACE, DEV_POD_SERVED,
   LABEL_WORKSPACE, LABEL_APP, LABEL_CLUSTER, LABEL_ROLE, workspaceRoot,
@@ -1075,6 +1076,8 @@ export async function setWorkspaceRunning(name: string, running: boolean, cluste
   const { setWorkspaceRunningVia } = await import('./workspace-service');
 
   await setWorkspaceRunningVia(name, running);
+  // Its pod is going, or a new one is coming: the name this page remembered is no longer the one.
+  forgetPod(workspaceNamespace(name));
 }
 
 /**
@@ -1356,27 +1359,40 @@ export async function deleteWorkspace(store: Store, name: string): Promise<void>
  * Steve ignores labelSelector (see WORKSPACE_FILTER), so the matching is done here.
  */
 export async function findPod(namespace: string, labels: Record<string, string>, own?: string, base = BASE): Promise<string | null> {
+  return (await findRunningPod(namespace, labels, own, base))?.metadata?.name || null;
+}
+
+async function findRunningPod(namespace: string, labels: Record<string, string>, own?: string, base = BASE): Promise<Json | null> {
   // Bounded, because this is asked on the way to drawing a page and the answer can be "there is
   // no cluster to ask". Five seconds is longer than the local answer (tens of milliseconds) and
   // shorter than anybody waits for a page; a workspace that is simply slow to answer reads as
   // "no pod yet", which is what the next poll corrects.
   const pods = await devFetch(`${ base }/v1/pods/${ namespace }`, { timeoutMs: 5000 }).catch(() => null);
 
-  const running = (pods?.data || []).find((pod: Json) => (
+  return (pods?.data || []).find((pod: Json) => (
     Object.entries(labels).every(([key, value]) => pod.metadata?.labels?.[key] === value) &&
     // A workspace's sidecars are in its namespace and carry its label, so without this a terminal
     // could open in whichever of them the collection happened to list first.
     (!own || ownedByWorkspace(pod, own)) &&
     pod.status?.phase === 'Running' &&
     !pod.metadata?.deletionTimestamp
-  ));
-
-  return running?.metadata?.name || null;
+  )) || null;
 }
 
-/** The pod running a workspace itself, or null while there isn't one. */
-export function workspacePod(name: string): Promise<string | null> {
-  return findPod(workspaceNamespace(name), { [LABEL_WORKSPACE]: name }, name);
+/**
+ * The pod running a workspace itself, or null while there isn't one. Remembered for a minute, and
+ * forgotten when an exec into it fails or the workspace is started or stopped from here
+ * (pod-memo.mjs): it was a LIST before every exec.
+ */
+export async function workspacePod(name: string): Promise<string | null> {
+  const namespace = workspaceNamespace(name);
+  const pod = await runningPods.lookup(`${ BASE }|${ namespace }`, namespace, async() => {
+    const found = await findRunningPod(namespace, { [LABEL_WORKSPACE]: name }, name);
+
+    return found ? { name: found.metadata.name, startedAt: Date.parse(found.status?.startTime || '') || 0 } : null;
+  });
+
+  return pod?.name || null;
 }
 
 /**
@@ -2980,6 +2996,7 @@ export function podExecDetail(
        */
       timer = setTimeout(() => {
         status = status || `no answer from the pod in ${ Math.round(waitMs / 1000) }s`;
+        forgetPod(namespace, pod);
         done();
         try {
           socket.close();
@@ -2989,9 +3006,12 @@ export function podExecDetail(
       socket.onclose = done;
       socket.onerror = () => {
         status = status || 'the connection to the pod failed';
+        // The pod may have been replaced: the next lookup asks again rather than trusting the name.
+        forgetPod(namespace, pod);
         done();
       };
     } catch (e: any) {
+      forgetPod(namespace, pod);
       resolve({ out, status: e?.message || 'the pod could not be reached' });
     }
   });

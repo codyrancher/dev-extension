@@ -28,7 +28,7 @@
  * written to reduce.
  */
 
-import { AGENT_BASE, AGENT_NS, AGENT_CONTAINER, podExecResult } from './pod';
+import { AGENT_BASE, AGENT_NS, AGENT_CONTAINER, podExecResult, forgetPod } from './pod';
 
 // The same local alias the other modules here use rather than a shared export.
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -115,6 +115,8 @@ export class PodStateUnavailable extends Error {
 }
 
 interface Known {
+  /** The pod's name, so a pod that stops answering is forgotten by the lookup that named it. */
+  pod: string;
   token: string;
   /** When the circuit opened; 0 while it is closed. */
   downSince: number;
@@ -169,7 +171,7 @@ function held(pod: string): Known {
 
   if (!it) {
     it = {
-      token: '', downSince: 0, why: '', starting: null, replaceAfter: 0, replaceGap: REPLACE_GAP_MS, replacing: null, settledAt: 0, missing: new Set(), feed: null,
+      pod, token: '', downSince: 0, why: '', starting: null, replaceAfter: 0, replaceGap: REPLACE_GAP_MS, replacing: null, settledAt: 0, missing: new Set(), feed: null,
     };
     known.set(pod, it);
   }
@@ -187,11 +189,15 @@ function restarting(it: Known): boolean {
   return !!it.replacing || Date.now() < it.settledAt;
 }
 
-/** Stop asking this pod for a while, and say why when somebody does. */
+/**
+ * Stop asking this pod for a while, and say why when somebody does. The pod's name is forgotten too
+ * (pod-memo.mjs): a pod that cannot serve may be one that was replaced, and the next lookup asks.
+ */
 function down(it: Known, why: string): PodStateUnavailable {
   it.downSince = Date.now();
   it.why = why;
   it.token = '';
+  forgetPod(AGENT_NS, it.pod);
   // The token it was opened with is gone, and a pod being left alone means left alone.
   it.feed?.stop?.abort();
   if (it.feed) {

@@ -16,6 +16,7 @@ export const AGENT_BASE = '';
 export const AGENT_NS = 'dev-agents';
 export const AGENT_CONTAINER = 'agent';
 export const podExecResult = (...args) => globalThis.podExec(...args);
+export const forgetPod = (...args) => (globalThis.forgotPods ||= []).push(args);
 `);
 fs.writeFileSync(path.join(dir, 'pod-state.ts'), fs.readFileSync(path.join(PKG, 'pod-state.ts'), 'utf8').replace(/from '\.\/pod'/, "from './pod-stub.mjs'"));
 

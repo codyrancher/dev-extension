@@ -7,6 +7,10 @@
 // already has, which is what makes this extension something a Rancher can install on its own.
 import { FIND_FORMAT, parseListing } from './fs-listing.mjs';
 import { devFetch } from './api';
+import { forgetPod } from './pod-memo.mjs';
+
+// For pod-state.ts, which takes everything about the agent pod from here.
+export { forgetPod };
 
 /** The cluster the agent pod is in, which is this Rancher's own. */
 const EXT_CLUSTER = 'local';
@@ -114,6 +118,8 @@ export function podExecResult(
       if (transport) {
         out.transport = true;
         out.status = out.status || status;
+        // The pod may have been replaced: the next lookup asks again rather than trusting the name.
+        forgetPod(namespace, pod);
       }
       try {
         socket?.close();

@@ -19,6 +19,7 @@ import {
 } from './pod';
 import { podStateText, PodStateUnavailable } from './pod-state';
 import { originsScript } from './agent-reads.mjs';
+import { runningPods } from './pod-memo.mjs';
 // The coarse bucket, shared and tested. See activityBucket there.
 import { activityBucket } from './chat-state.mjs';
 // What an id is made of, and how to take one apart. Every shape question about an id is asked
@@ -415,22 +416,30 @@ async function carryCredentialOver(): Promise<void> {
 }
 
 /**
- * The running agent pod, or null while there isn't one.
+ * The running agent pod - its name, and when it came up - or null while there isn't one.
  *
  * `Running` rather than `Ready` is not the distinction it is for an extension - this pod has no
  * probes - but the shape is the same as extensionPod's on purpose, because the terminal polls
  * this the same way and a first boot is still installing tmux and claude for a minute or two.
+ *
+ * Remembered for a minute and forgotten when something sent to it fails (pod-memo.mjs): this was a
+ * LIST before every read of the pod, a chat's poll included.
  */
+function agentPodNow(): Promise<{ name: string; startedAt: number } | null> {
+  return runningPods.lookup(`${ AGENT_BASE }|${ AGENT_NS }`, AGENT_NS, async() => {
+    const pods = await devFetch(`${ AGENT_BASE }/v1/pods/${ AGENT_NS }`).catch(() => null);
+    const running = (pods?.data || []).find((pod: Json) => (
+      pod.metadata?.labels?.app === AGENT_OBJECT &&
+      pod.status?.phase === 'Running' &&
+      !pod.metadata?.deletionTimestamp
+    ));
+
+    return running ? { name: running.metadata.name, startedAt: Date.parse(running.status?.startTime || '') || 0 } : null;
+  });
+}
+
 export async function agentPod(): Promise<string | null> {
-  const pods = await devFetch(`${ AGENT_BASE }/v1/pods/${ AGENT_NS }`).catch(() => null);
-
-  const running = (pods?.data || []).find((pod: any) => (
-    pod.metadata?.labels?.app === AGENT_OBJECT &&
-    pod.status?.phase === 'Running' &&
-    !pod.metadata?.deletionTimestamp
-  ));
-
-  return running?.metadata?.name || null;
+  return (await agentPodNow())?.name || null;
 }
 
 /**
@@ -550,15 +559,7 @@ export function activityState(a: SessionActivity, podStartedMs = 0): AgentActivi
  * what the extension used to do permanently by never asking.
  */
 export async function agentPodStartedAt(): Promise<number> {
-  const pods = await devFetch(`${ AGENT_BASE }/v1/pods/${ AGENT_NS }`).catch(() => null);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const running = (pods?.data || []).find((pod: any) => (
-    pod.metadata?.labels?.app === AGENT_OBJECT &&
-    pod.status?.phase === 'Running' &&
-    !pod.metadata?.deletionTimestamp
-  ));
-
-  return Date.parse(running?.status?.startTime || '') || 0;
+  return (await agentPodNow())?.startedAt || 0;
 }
 
 /**

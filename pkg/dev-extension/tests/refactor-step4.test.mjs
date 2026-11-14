@@ -9,6 +9,7 @@ import { actionOf } from '../dev-api/automation-rules.mjs';
 import { seedRollout, seedRolloutStep } from '../dev-api/seed-rollout.mjs';
 import { terminalsToRepair } from '../dev-api/workspace-setup.mjs';
 import { singleFlight } from '../dev-api/housekeeping.mjs';
+import { podMemo, POD_MEMO_MS } from '../pod-memo.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -298,4 +299,84 @@ test('the registrar\'s reconcile repairs; the sidebar\'s per-workspace checks ar
   // Downstream clusters keep their API refresh; nothing there mounts dev-terminal (previews do not).
   assert.match(source('components/DevSidebar.vue'), /refreshWorkspaceApis\(/);
   assert.doesNotMatch(fnOf(source('apps.ts'), 'export function dashboardPreviewApp(): Json {'), /dev-terminal/);
+});
+
+// ── 5. Pod names, remembered ─────────────────────────────────────────────────────────────────
+
+/** A memo on a hand-turned clock, and a LIST that counts itself. */
+function memo(answers) {
+  const clock = { t: 1_000_000 };
+  const it = { lists: 0, clock };
+
+  it.memo = podMemo({ now: () => clock.t });
+  it.find = async() => {
+    it.lists++;
+
+    return answers.length > 1 ? answers.shift() : answers[0];
+  };
+
+  return it;
+}
+
+test('a pod found is remembered for a minute: one LIST, however often it is asked for', async() => {
+  const it = memo([{ name: 'agent-abc', startedAt: 5 }]);
+  const ask = () => it.memo.lookup('local|dev-agents', 'dev-agents', it.find);
+
+  assert.deepEqual(await Promise.all([ask(), ask(), ask()]), [{ name: 'agent-abc', startedAt: 5 }, { name: 'agent-abc', startedAt: 5 }, { name: 'agent-abc', startedAt: 5 }]);
+  assert.equal(it.lists, 1, 'callers at the same moment share one LIST');
+  it.clock.t += POD_MEMO_MS - 1;
+  await ask();
+  assert.equal(it.lists, 1, 'a chat polling every 1.5 s lists nothing');
+  it.clock.t += 2;
+  await ask();
+  assert.equal(it.lists, 2, 'and after a minute it is asked again');
+});
+
+test('a failure sent to the pod forgets it at once; another pod\'s failure does not', async() => {
+  const it = memo([{ name: 'agent-old', startedAt: 1 }, { name: 'agent-new', startedAt: 2 }]);
+  const ask = () => it.memo.lookup('local|dev-agents', 'dev-agents', it.find);
+
+  assert.equal((await ask()).name, 'agent-old');
+  it.memo.forget('dev-agents', 'agent-other');
+  it.memo.forget('dev-lte-pr-1', 'agent-old');
+  assert.equal((await ask()).name, 'agent-old', 'not this namespace\'s pod, or not this one');
+  it.memo.forget('dev-agents', 'agent-old');
+  assert.equal((await ask()).name, 'agent-new', 'replaced: found on the next call');
+  assert.equal(it.lists, 2);
+});
+
+test('no pod is never remembered, and a find on its way when the pod failed does not put it back', async() => {
+  const it = memo([null, null, { name: 'ws-1', startedAt: 0 }]);
+  const ask = () => it.memo.lookup('local|dev-lte-1', 'dev-lte-1', it.find);
+
+  assert.equal(await ask(), null);
+  assert.equal(await ask(), null);
+  assert.equal((await ask()).name, 'ws-1', 'a pod on its way is asked for on every call until it is up');
+  assert.equal(it.lists, 3);
+
+  const slow = memo([{ name: 'ws-gone', startedAt: 0 }, { name: 'ws-2', startedAt: 0 }]);
+  const asking = slow.memo.lookup('local|dev-lte-2', 'dev-lte-2', slow.find);
+
+  slow.memo.forget('dev-lte-2');
+  assert.equal((await asking).name, 'ws-gone', 'the caller still gets its answer');
+  assert.equal((await slow.memo.lookup('local|dev-lte-2', 'dev-lte-2', slow.find)).name, 'ws-2', 'but it was not kept');
+});
+
+test('every pod lookup goes through the one memo, and every exec or proxy failure forgets', () => {
+  const agent = source('agent.ts');
+  const api = source('api.ts');
+
+  // The agent pod's name and start time are one lookup, not two LISTs.
+  assert.equal((agent.match(/\/v1\/pods\/\$\{ AGENT_NS \}/g) || []).length, 1);
+  assert.match(fnOf(agent, 'export async function agentPod(): Promise<string | null> {'), /return \(await agentPodNow\(\)\)\?\.name \|\| null;/);
+  assert.match(fnOf(agent, 'export async function agentPodStartedAt(): Promise<number> {'), /return \(await agentPodNow\(\)\)\?\.startedAt \|\| 0;/);
+  assert.match(agent, /runningPods\.lookup\(`\$\{ AGENT_BASE \}\|\$\{ AGENT_NS \}`, AGENT_NS,/);
+  assert.match(fnOf(api, 'export async function workspacePod(name: string): Promise<string | null> {'), /runningPods\.lookup\(`\$\{ BASE \}\|\$\{ namespace \}`, namespace,/);
+
+  // Forgotten: an exec that could not reach the pod (pod.ts and api.ts), a state service that
+  // stopped answering (pod-state.ts), and a workspace started or stopped from this page.
+  assert.match(source('pod.ts'), /out\.transport = true;\n\s*out\.status = out\.status \|\| status;\n[^\n]*\n\s*forgetPod\(namespace, pod\);/);
+  assert.equal((fnOf(api, 'export function podExecDetail(').match(/forgetPod\(namespace, pod\);/g) || []).length, 3);
+  assert.match(fnOf(source('pod-state.ts'), 'function down(it: Known, why: string): PodStateUnavailable {'), /forgetPod\(AGENT_NS, it\.pod\);/);
+  assert.match(fnOf(api, 'export async function setWorkspaceRunning('), /forgetPod\(workspaceNamespace\(name\)\);/);
 });
