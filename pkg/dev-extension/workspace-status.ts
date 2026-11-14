@@ -17,6 +17,7 @@ import { isLte, LTE_PREFIX, DEFAULT_APP } from './config/constants';
 import { listApps } from './apps';
 import { reconcileStage } from './stages';
 import type { StageRecord } from './stages';
+import { versionedStore } from './versioned-store.mjs';
 
 // The stage a workspace shows is stored and guarded, not re-guessed each read: see stages.ts. These
 // re-exports let the rail and the PR panel set or release a manual stage without knowing where it lives.
@@ -129,6 +130,11 @@ export interface WorkspaceStatus {
    */
   othersAt?: number;
   spokeAt?: number;
+  /** dev-api's version of it (versioned-store.mjs); absent on one this tab worked out itself. */
+  rev?: number;
+  gen?: string;
+  /** Why dev-api's last read for it failed; '' when it did not. The stage is as of `readAt`. */
+  error?: string;
 }
 
 /**
@@ -528,12 +534,27 @@ async function refreshAgents(): Promise<void> {
 // out (see stage-derive.mjs): from GitHub only when its events poll says a pull request moved, so
 // a tab - however many are open - asks GitHub nothing for them. Watched, so a stage that moves is
 // here within a few seconds of dev-api seeing it. `null` until dev-api has answered once; `false`
-// for a dev-api from before the route, which this tab then reads the old way, below.
+// for a dev-api from before the route, which this tab then reads the old way, below. A dev-api that
+// does not answer is neither: what is held stands, and the rail says since when (statusNote) rather
+// than this tab working the stages out in its place.
 
 let server: boolean | null = null;
 let serverAsked: Promise<void> | null = null;
 
-/** What of dev-api's status this tab shows; the agent's state stays this tab's own, read more often. */
+/** The status document as last taken: when its statuses changed and were derived, by whom, and why they are behind. */
+export const statusDoc = reactive({
+  at:        '',
+  checkedAt: '',
+  holder:    '',
+  error:     '',
+  /** This tab's last ask of dev-api went unanswered. */
+  failed:    false,
+});
+
+/**
+ * What of dev-api's status this tab shows. Not its `agent`, which this tab reads for itself more
+ * often (knownStatus), nor `manual`: a stage held by hand is stages.ts's, which the rail asks.
+ */
 function fromServer(s: Json): Partial<WorkspaceStatus> {
   return {
     label:      s.label || '',
@@ -548,26 +569,56 @@ function fromServer(s: Json): Partial<WorkspaceStatus> {
     pr:         s.pr || 0,
     othersAt:   s.othersAt || 0,
     spokeAt:    s.spokeAt || 0,
-    readAt:     s.readAt || Date.now(),
+    readAt:     Number(s.readAt) || 0,
+    rev:        Number(s.rev) || 0,
+    gen:        String(s.gen ?? ''),
+    error:      String(s.error || ''),
   };
 }
 
+/**
+ * dev-api's statuses go into the store the rows draw from in rev order within each workspace's gen
+ * (versioned-store.mjs): a push, a fallback poll and a refresh's answer can land in any order and
+ * the newest stands. Laid over what is held, so this tab's own fields stay; another gen - the
+ * workspace deleted and made again - starts from empty.
+ */
+const serverTaken = versionedStore((s: Json) => s.name, {
+  values: workspaceStatusStore.byName,
+  merge:  (held: WorkspaceStatus | undefined, s: Json) => ({ ...(held || empty()), ...fromServer(s) }),
+});
+
 function takeServer(answer: Json): void {
-  for (const [name, s] of Object.entries(answer?.statuses || {}) as [string, Json][]) {
-    if (s && s.kind !== 'other') {
-      setStatus(name, { ...(workspaceStatusStore.byName[name] || empty()), ...fromServer(s) });
-    }
+  if (!answer?.statuses) {
+    return;
   }
-  persist();
+  Object.assign(statusDoc, {
+    at: String(answer.at || ''), checkedAt: String(answer.checkedAt || ''), holder: String(answer.holder || ''), error: String(answer.error || ''), failed: false,
+  });
+  // The whole document, so a workspace it no longer has loses its status here too. `other` is what
+  // the name alone says (provisionalStatus).
+  const list = Object.entries(answer.statuses as Record<string, Json>)
+    .filter(([, s]) => s && s.kind !== 'other')
+    .map(([name, s]) => ({ ...s, name }));
+
+  if (serverTaken.takeAll(list, { full: true })) {
+    persist();
+  }
 }
 
-/** Ask dev-api once whether it derives statuses, and from then on hear them as they change. */
+/** Ask dev-api whether it derives statuses, and from then on hear them as they change. */
 function serverStatuses(): Promise<void> {
   if (!serverAsked) {
     serverAsked = (async() => {
       const answer = await devApi('/workspaces/status').catch(() => null);
 
-      server = !!answer?.statuses;
+      // No answer is not a dev-api from before the route: asked again next time.
+      if (!answer) {
+        statusDoc.failed = true;
+        serverAsked = null;
+
+        return;
+      }
+      server = !!answer.statuses;
       if (server) {
         takeServer(answer);
         watchPath('/workspaces/status', takeServer, { every: 15000 });
@@ -578,18 +629,49 @@ function serverStatuses(): Promise<void> {
   return serverAsked;
 }
 
-/** One workspace's pull request read again by dev-api now: after an action, a page wants the result. */
-async function serverRefresh(name: string): Promise<Partial<WorkspaceStatus> | null> {
+/** Whether dev-api works this workspace's status out: a review's or a fix's. A Jira bug's is read here. */
+function serverDerives(name: string): boolean {
+  const { pr, bug } = numbers(name);
+
+  return server !== false && !bug && (pr > 0 || isFix(name));
+}
+
+/**
+ * One workspace's pull request read again by dev-api now: after an action, a page wants the result.
+ * The answer is taken like a push; none leaves what is held, and says so.
+ */
+async function serverRefresh(name: string): Promise<void> {
   const answer = await devApi(`/workspaces/${ name }/status/refresh`, { method: 'POST', body: '{}' }).catch(() => null);
 
-  return answer?.status && answer.status.kind !== 'other' ? fromServer(answer.status) : null;
+  statusDoc.failed = !answer;
+  if (answer?.status && answer.status.kind !== 'other' && serverTaken.take({ ...answer.status, name })) {
+    persist();
+  }
+}
+
+/**
+ * What the rail says under the stage when it cannot vouch for it: why, and as of when - dev-api's
+ * reason for the whole document, else this workspace's own failed read. Empty when it is current.
+ */
+export function statusNote(status: Pick<WorkspaceStatus, 'kind' | 'error' | 'readAt'> | null | undefined): { error: string; asOf: string } {
+  const derived = status?.kind === 'review' || status?.kind === 'fix';
+
+  if (derived && (statusDoc.failed || statusDoc.error)) {
+    return { error: statusDoc.error || 'dev-api is not answering', asOf: statusDoc.checkedAt || statusDoc.at };
+  }
+  if (status?.error) {
+    return { error: status.error, asOf: status.readAt ? new Date(status.readAt).toISOString() : '' };
+  }
+
+  return { error: '', asOf: '' };
 }
 
 // ── The work ────────────────────────────────────────────────────────────────────────────────
 //
 // How a review or a fix workspace reads - reviewWork, fixWork, and the store's trust rules - is
 // stage-derive.mjs, shared with dev-api, which works every workspace's status out itself and serves
-// it (`/workspaces/status`). This tab takes those; what is below is for a dev-api from before that.
+// it (`/workspaces/status`). This tab takes those; what is below is a Jira bug's reading, and every
+// workspace's for a dev-api from before that.
 
 /** The stored record, as the row shows it. */
 function display(rec: StageRecord, w: Json): Pick<WorkspaceStatus, 'label' | 'tone' | 'stage' | 'stageLabel' | 'reviewed' | 'round'> {
@@ -598,15 +680,6 @@ function display(rec: StageRecord, w: Json): Pick<WorkspaceStatus, 'label' | 'to
 
 async function readWork(name: string): Promise<Partial<WorkspaceStatus>> {
   const { pr, issue, bug } = numbers(name);
-
-  await serverStatuses();
-  if (server && !bug && (pr || isFix(name))) {
-    const fresh = await serverRefresh(name);
-
-    if (fresh) {
-      return fresh;
-    }
-  }
   const agent = workspaceStatusStore.agents[name] || 'none';
   const links: WorkspaceStatus['links'] = [];
   // The workspace's own, not this product's, known before anything is read. See workspace-repos.mjs.
@@ -751,15 +824,23 @@ export function knownStatus(name: string): WorkspaceStatus | null {
  */
 export async function readStatusNow(name: string, github = true): Promise<WorkspaceStatus> {
   agentsAt = 0;
-  const before = workspaceStatusStore.byName[name] || empty();
+  await serverStatuses();
+  // dev-api's answer goes into the store as a push would; without one, what is held stands.
+  if (serverDerives(name)) {
+    await Promise.all([github ? serverRefresh(name) : Promise.resolve(), refreshAgents()]);
+
+    return knownStatus(name) || provisionalStatus(name);
+  }
   const [work] = await Promise.all([github ? readWork(name) : Promise.resolve({}), refreshAgents()]);
+  // Taken after the reads, so a push that landed during them is not written back over.
+  const before = workspaceStatusStore.byName[name] || empty();
   const agent = workspaceStatusStore.agents[name] || 'none';
   // A fix with no PR yet moves between Assess and Code on what the checkout says and what the
   // agent is doing, which the tick knows without GitHub - still through the store, so the move only
   // ever goes forward and never undoes a stored stage.
   let rewrite: Partial<WorkspaceStatus> = {};
 
-  if (!server && !github && before.readAt && isFix(name) && !before.pr) {
+  if (server === false && !github && before.readAt && isFix(name) && !before.pr) {
     const w = fixWork(null, agent, coded[name] || false);
 
     rewrite = display(await reconcileStage(name, toDerived('fix', w, 0, await repoFor(name))), w);
@@ -794,7 +875,7 @@ const READ_AT_ONCE = 3;
 async function readStale(names: string[]): Promise<void> {
   await serverStatuses();
   // dev-api reads these and pushes what it finds; only a Jira bug's workspace is read from here.
-  if (server) {
+  if (server !== false) {
     names = names.filter((name) => numbers(name).bug);
   }
   if (reading) {
@@ -861,6 +942,10 @@ export async function workspaceStatuses(workspaces: { name: string; cluster?: st
    */
   await refreshAgents();
   void readStale(names);
+  // A tab that found dev-api not answering asks again on this sweep, which is how its "as of" goes.
+  if (server && statusDoc.failed) {
+    void devApi('/workspaces/status').then(takeServer).catch(() => {});
+  }
 
   const out: Record<string, WorkspaceStatus> = {};
 
@@ -872,7 +957,7 @@ export async function workspaceStatuses(workspaces: { name: string; cluster?: st
     // so this soft move only carries Assess to Code and never undoes a stored stage.
     let rewrite: Partial<WorkspaceStatus> = {};
 
-    if (!server && known.readAt && isFix(name) && !known.links.some((l) => l.label.startsWith('PR'))) {
+    if (server === false && known.readAt && isFix(name) && !known.links.some((l) => l.label.startsWith('PR'))) {
       const w = fixWork(null, agent, coded[name] || false);
 
       rewrite = display(await reconcileStage(name, toDerived('fix', w, 0, await repoFor(name))), w);

@@ -14,6 +14,7 @@ import { reactive } from 'vue';
 import { clusterBase, devFetch } from './api';
 import { watch } from './events';
 import type { ConversationOrigin } from './agent';
+import { versionedStore } from './versioned-store.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -85,6 +86,8 @@ export interface WorkspaceSetup {
   updatedAt: string;
   finishedAt: string | null;
   rev: number;
+  /** When it was requested: a setup made again for the same workspace starts its revs over. */
+  gen: string;
 }
 
 export interface WorkspaceAnswer {
@@ -99,6 +102,13 @@ export interface WorkspaceAnswer {
 /** Every setup dev-api holds, by workspace, while something on the page watches them. */
 export const workspaceSetups = reactive({ byName: {} as Record<string, WorkspaceSetup> });
 
+/**
+ * How a setup gets into `workspaceSetups`: in rev order within its gen (versioned-store.mjs), so the
+ * list's push, one setup's push and the answer to a request can land in any order and the newest
+ * stands.
+ */
+const setups = versionedStore((setup: WorkspaceSetup) => setup.name, { values: workspaceSetups.byName });
+
 function call(path: string, init?: RequestInit & { timeoutMs?: number }): Promise<Json> {
   return devFetch(`${ DEV_API }${ path }`, init);
 }
@@ -112,7 +122,7 @@ export async function requestWorkspace(request: WorkspaceRequest): Promise<Works
   const answer: WorkspaceAnswer = await call('/workspaces', { method: 'POST', body: JSON.stringify(request), timeoutMs: 120_000 });
 
   if (answer?.setup) {
-    workspaceSetups.byName[answer.name] = answer.setup;
+    setups.take(answer.setup);
   }
 
   return answer;
@@ -123,21 +133,24 @@ export async function readSetup(name: string): Promise<WorkspaceSetup | null> {
   return (await call(`/workspaces/${ encodeURIComponent(name) }/setup`))?.setup || null;
 }
 
-/** Watch one workspace's setup: `onChange` hears it each time it moves, and null when there is none. */
+/**
+ * Watch one workspace's setup: `onChange` hears it each time it moves, and null when there is none.
+ * What it hears is what the store holds, so a frame older than one the list brought is not heard.
+ */
 export function watchSetup(name: string, onChange: (setup: WorkspaceSetup | null) => void): () => void {
-  let seen = -1;
+  let seen: string | null = null;
 
   return watch(`/workspaces/${ name }/setup`, (value: Json) => {
-    const setup: WorkspaceSetup | null = value?.setup || null;
-    const rev = setup ? setup.rev : 0;
-
-    if (setup) {
-      workspaceSetups.byName[name] = setup;
+    if (value?.setup) {
+      setups.take(value.setup);
     } else {
-      delete workspaceSetups.byName[name];
+      setups.forget(name);
     }
-    if (rev !== seen) {
-      seen = rev;
+    const setup = workspaceSetups.byName[name] || null;
+    const version = setup ? `${ setup.gen }/${ setup.rev }` : '';
+
+    if (version !== seen) {
+      seen = version;
       onChange(setup);
     }
   }, { every: 15_000 });
@@ -146,21 +159,11 @@ export function watchSetup(name: string, onChange: (setup: WorkspaceSetup | null
 /** Watch every setup. */
 export function watchSetups(onChange?: (setups: WorkspaceSetup[]) => void): () => void {
   return watch('/workspaces/setup', (value: Json) => {
-    const setups: WorkspaceSetup[] = Array.isArray(value?.setups) ? value.setups : [];
-    const keep = new Set<string>();
+    const list: WorkspaceSetup[] = Array.isArray(value?.setups) ? value.setups : [];
 
-    for (const setup of setups) {
-      keep.add(setup.name);
-      if (workspaceSetups.byName[setup.name]?.rev !== setup.rev) {
-        workspaceSetups.byName[setup.name] = setup;
-      }
-    }
-    for (const name of Object.keys(workspaceSetups.byName)) {
-      if (!keep.has(name)) {
-        delete workspaceSetups.byName[name];
-      }
-    }
-    onChange?.(setups);
+    // All of them: one the list no longer has is gone.
+    setups.takeAll(list, { full: true });
+    onChange?.(list);
   }, { every: 15_000 });
 }
 
@@ -171,7 +174,13 @@ export function setupActive(setup: WorkspaceSetup | null | undefined): boolean {
 
 /** Try a stopped or waiting setup again, now, from the step it is on. */
 export async function retrySetup(name: string): Promise<WorkspaceSetup | null> {
-  return (await call(`/workspaces/${ encodeURIComponent(name) }/setup/retry`, { method: 'POST', body: '{}' }))?.setup || null;
+  const setup = (await call(`/workspaces/${ encodeURIComponent(name) }/setup/retry`, { method: 'POST', body: '{}' }))?.setup || null;
+
+  if (setup) {
+    setups.take(setup);
+  }
+
+  return setup;
 }
 
 /** Prepare a workspace for a page opening it; dev-api skips it when it already is. */

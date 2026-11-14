@@ -37,7 +37,7 @@ import StageSteps from './StageSteps.vue';
 import CodeView from './code/CodeView.vue';
 import { fromRailRows } from './code/rows';
 import {
-  readStatusNow, knownStatus, provisionalStatus, agentLabel, displayTone, setManualStage, clearManualStage, isManual, workspaceTitle, markSeen, noteRepo
+  readStatusNow, knownStatus, provisionalStatus, agentLabel, displayTone, setManualStage, clearManualStage, isManual, workspaceTitle, markSeen, noteRepo, statusNote
 } from '../workspace-status';
 import {
   stepsFor, gatherEvidence, forgetBranch, ago, commitFiles, combinedFiles, contextRows, skillsFor, skillPrompt, skillTemplate, promptVars, expandPrompt, ACTION_TEMPLATES
@@ -422,6 +422,18 @@ export default {
      */
     status() {
       return knownStatus(this.workspace.name) || this.provisional;
+    },
+
+    /**
+     * Under the stage, when it may be behind: why, and as of when (statusNote). The stage stays the
+     * one dev-api last gave; this page no longer works one out itself in its place.
+     */
+    staleLine() {
+      const { error, asOf } = statusNote(this.status);
+      const t = new Date(asOf);
+      const when = asOf && Number.isFinite(t.getTime()) ? `as of ${ t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }` : '';
+
+      return [error, when].filter(Boolean).join(' · ');
     },
 
     /** The conversation the sheet is showing, looked up fresh so a refresh cannot strand it. */
@@ -3884,6 +3896,13 @@ export default {
           >cancel</button>
         </template>
       </div>
+      <div
+        v-if="steps.length && staleLine"
+        class="workspace-rail__stale"
+        data-testid="dev-status-stale"
+      >
+        {{ staleLine }}
+      </div>
 
       <!--
         The one thing to press. Stays on the current stage while a past one is being read.
@@ -5627,6 +5646,13 @@ export default {
 
   &__manual-note {
     color: var(--muted);
+  }
+
+  /* The status may be behind: why, and as of when. As quiet as the manual row above it. */
+  &__stale {
+    margin-top: 6px;
+    color:      var(--muted);
+    font-size:  11px;
   }
 
   &__manual-btn {

@@ -15,6 +15,7 @@
 import { reactive } from 'vue';
 import { clusterBase, devFetch } from './api';
 import { watch } from './events';
+import { versionedStore } from './versioned-store.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -62,6 +63,8 @@ export interface GithubItem {
   number: number;
   kind: 'pr' | 'issue' | '';
   rev: number;
+  /** When dev-api first held it: an item let go and held again starts its revs over. */
+  gen: string;
   checkedAt: string | null;
   changedAt: string | null;
   error: string;
@@ -74,6 +77,13 @@ export const githubStore = reactive({
   /** key -> the whole item, for each item something on the page watches. */
   items: {} as Record<string, GithubItem>,
 });
+
+/**
+ * How an item gets into `githubStore.items`: in rev order within its gen (versioned-store.mjs). A
+ * frame that brings only a newer `checkedAt` or `error` is not taken - nothing here draws those, and
+ * the rev is what says the item moved.
+ */
+const items = versionedStore((item: GithubItem) => item.key, { values: githubStore.items });
 
 export function itemKey(repo: string, number: number): string {
   return `${ repo }#${ Number(number) }`;
@@ -112,24 +122,28 @@ export function watchGithubLines(onChange?: (lines: GithubLine[]) => void): () =
 /**
  * Watch one item. `onChange` hears the item each time its revision moves, and once when it first
  * arrives (`first` true) - which is when a component that already drew from something else can
- * tell the two apart and not redraw for nothing.
+ * tell the two apart and not redraw for nothing. What it hears is what the store holds, which a
+ * second watcher of the same item may have taken first.
  */
 export function watchGithubItem(repo: string, number: number, onChange?: (item: GithubItem, first: boolean) => void): () => void {
   if (!repo || !(number > 0)) {
     return () => undefined;
   }
-  let seen = -1;
+  let seen: string | null = null;
 
   return watch(itemPath(repo, number), (value: Json) => {
     if (!value?.key) {
       return;
     }
-    githubStore.items[value.key] = value;
-    if (value.rev !== seen) {
-      const first = seen === -1;
+    items.take(value);
+    const item = githubStore.items[value.key];
+    const version = item ? `${ item.gen }/${ item.rev }` : '';
 
-      seen = value.rev;
-      onChange?.(value, first);
+    if (item && version !== seen) {
+      const first = seen === null;
+
+      seen = version;
+      onChange?.(item, first);
     }
   }, { every: 60_000 });
 }
