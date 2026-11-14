@@ -59,7 +59,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 4 | Delete dead and per-tab paths; memo pod names; trim the sweep; dev-terminal repair moved from step 11 | done | 0.3.758 |
 | 5 | `/vpn`, `/tools` and secrets pushed, with adaptive floors | done | 0.3.759 |
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
-| A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | doing (A1-A3, A4a done) | 0.3.761-0.3.767 |
+| A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | doing (A1-A4 done; A5 next) | 0.3.761-0.3.770 |
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | todo | |
 | C | ui-aggregator-api as an aggregated API that knows the caller | todo | |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
@@ -110,6 +110,7 @@ Same method as the baseline (one visible workspace tab, last 6-7 whole minutes).
 | A3 before (0.3.763) | 73.8 | 290 | page `k8s:get pods/proxy` 40: agents-api's `/served` counted 520 `/chat` in 14.3 min, so nearly all of it is an open chat's 1.5 s poll |
 | A3 (0.3.764, 0.3.765) | 77 | 318 | page `k8s:get pods/proxy` 40 → 0 (page `k8s` is now 3, all `nodes/proxy`); the chat's poll is `dev-api:GET /agents-api/chat` 40 and dev-api `http:agents-api` 43.6. Two "Load earlier" presses: two 200s from `/agents-api/earlier`, the chat 12021 → 13433 characters. On a scratch turn the sidebar dot went `working` 2.8 s after the hook's UserPromptSubmit and back 5.0 s after its Stop; dev-api's push reached the page 0.06-0.12 s after its write, so the seconds are agents-api's read (below) |
 | A4a (0.3.766, live in 0.3.767) | - | - | the first create met the old agents-api, which 404'd `/conversations/new`; dev-api restarted it once and the call went through the new route (the exec fallback was not needed). Two messages queued before the conversation started both reached claude, joined by the separator. The scoped doorbell: hook UserPromptSubmit → document 97 ms, Stop → document 99 ms (were 2.7 s and 4.9 s). The workspace deleted and made again under its name: the reused id started `none`, stops 0, a new `born` (was `finished`, inherited). Agent-pod execs left: `shell.sh` (pane start), `state-api.sh restart` once, two teardown reads |
+| A4b (0.3.768-0.3.770) | - | - | from the page, on a scratch workspace: create, rename and end were one dev-api call each (`POST /conversations` 200 in 498 ms, `PATCH` 200 in 63 ms, `DELETE` 200 in 43 ms) and no exec for any of them; the renamed tab's label changed 252 ms after Enter and the ended tab left at once. The page's remaining exec sockets: the new conversation's terminal attaching (`shell.sh`, tty, A5) and the workspace pod's own tools on load (not the agent pod; no step yet) |
 
 The estimates were off in both directions, so this table, not §3.3, is the baseline each later step is
 measured against. Reproduce with `scratchpad/mob/calls.mjs <workspace> <minutes>` (headless Chrome on
@@ -181,6 +182,13 @@ agents-api is started and supervised by dev-api (the lease holder) instead of by
   with its comments stripped (terser, no compression or renaming): 1,012,472 → 679,661 bytes. A failed
   write is logged and nothing is rolled, and `tests/dev-api-size.test.mjs` holds the shipped size under a
   900 KB budget. Gzipping the source behind a small loader is the next lever if it is needed.
+- **A tab's list lagged one write behind (fixed in 0.3.769-0.3.770).** The page re-reads its workspace's
+  conversations the moment a write answers, and agents-api served that list from a cache up to 2.5 s old,
+  and the rail re-lists only when a conversation appears or goes. dev-api's create, rename, end and fork
+  now read `/project-sessions/now` (which refreshes that cache) before they answer, and a renamed tab
+  takes its label from the rename that answered.
+- **The A4a exec fallback is now removable.** It covered the window between a new dev-api and agents-api
+  serving the new routes; the window closed on this cluster with one supervised restart.
 - **What the browser still does to the agent pod.** Exec fallbacks for these reads when dev-api cannot
   answer, and the lifecycle writes (A4); typing and terminals (A5); the file explorer's listing and a
   reference in `ranchers.ts`, not yet assigned to a step. Installing the agent pod's objects stays in the
