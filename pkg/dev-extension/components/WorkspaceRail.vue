@@ -26,6 +26,7 @@ import { CLI_CHOICES } from '../agent-clis.mjs';
 import { readPrefs } from '../prefs';
 import ask from './ask';
 import PromptEditor from './PromptEditor.vue';
+import Facts from './ui/Facts.vue';
 import PrButton from './pr/PrButton.vue';
 import CommentDiscussion from './pr/CommentDiscussion.vue';
 import CommentAttachments from './pr/CommentAttachments.vue';
@@ -150,7 +151,7 @@ export default {
   name: 'WorkspaceRail',
 
   components: {
-    Banner, RcButton, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, PrButton, CommentDiscussion, CommentAttachments, Reviewers, ArtifactViewer, WorkspaceArtifacts, WorkspaceTools, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer,
+    Banner, RcButton, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, PrButton, CommentDiscussion, CommentAttachments, Reviewers, ArtifactViewer, WorkspaceArtifacts, WorkspaceTools, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts,
   },
 
   // Every question this rail asks goes through DevDialog (components/ask.ts). The browser's
@@ -4351,18 +4352,10 @@ export default {
               />
               <template v-else>{{ item.text }}</template>
             </div>
-            <dl
+            <Facts
               v-else-if="item.kind === 'kv'"
-              class="workspace-rail__kv"
-            >
-              <template
-                v-for="row in item.rows"
-                :key="row.k"
-              >
-                <dt>{{ row.k }}</dt>
-                <dd :class="row.tone ? `workspace-rail__tone--${ row.tone }` : ''">{{ row.v }}</dd>
-              </template>
-            </dl>
+              :rows="item.rows"
+            />
             <!--
               What was said since your review, a row per thread: who, where, the first words.
               Pressing one opens that thread where it is in the threads section - the reply is
@@ -6621,21 +6614,6 @@ export default {
     color:        var(--muted);
     font-size:    12px;
   }
-
-  &__kv {
-    display:               grid;
-    grid-template-columns: 90px minmax(0, 1fr);
-    gap:                   4px 12px;
-    margin:                0;
-    font-size:             13px;
-
-    dt { color: var(--muted); }
-    dd { margin: 0; overflow-wrap: anywhere; }
-  }
-
-  &__tone--ok { color: var(--status-done); }
-  &__tone--bad { color: var(--status-error); }
-  &__tone--warn { color: var(--status-input); }
 
   &__list {
     margin:     0;

@@ -79,6 +79,7 @@ export type EvidenceItem =
    * because toggling one rewrites that source rather than the rendered HTML.
    */
   | { kind: 'text'; text: string; html?: string; at?: string; who?: string; taskBody?: string; pr?: number; repo?: string }
+  /** Labelled facts, for components/ui/Facts.vue: `tone` is `ok`, `bad` or `warn`. */
   | { kind: 'kv'; rows: { k: string; v: string; tone?: string }[] }
   /** The workspace's artifacts directory: every top-level directory in it, and the loose files. */
   | { kind: 'artifacts'; groups: ArtifactGroup[]; total: number; truncated: boolean; lead: string[] }
@@ -1041,10 +1042,10 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
     const rows: { k: string; v: string; tone?: string }[] = [
       { k: 'Status', v: bug.status },
       { k: 'Priority', v: bug.priority || 'none' },
-      { k: 'Assignee', v: bug.assignee || 'nobody', ...(bug.assignee ? {} : { tone: 'warning' }) },
+      { k: 'Assignee', v: bug.assignee || 'nobody', ...(bug.assignee ? {} : { tone: 'warn' }) },
       { k: 'Reporter', v: bug.reporter || 'unknown' },
-      { k: 'Rancher Team', v: bug.team || 'unset', ...(bug.team ? {} : { tone: 'warning' }) },
-      { k: 'Affects', v: bug.affectsVersions.join(', ') || 'unset', ...(bug.affectsVersions.length ? {} : { tone: 'warning' }) },
+      { k: 'Rancher Team', v: bug.team || 'unset', ...(bug.team ? {} : { tone: 'warn' }) },
+      { k: 'Affects', v: bug.affectsVersions.join(', ') || 'unset', ...(bug.affectsVersions.length ? {} : { tone: 'warn' }) },
       { k: 'Fix version', v: bug.fixVersions.join(', ') || 'none' },
       { k: 'Raised', v: `${ bug.ageDays } business day${ bug.ageDays === 1 ? '' : 's' } ago` },
     ];

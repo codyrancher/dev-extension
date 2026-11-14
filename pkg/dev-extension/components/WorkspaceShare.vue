@@ -9,6 +9,7 @@
 // the workspace's own tools is exposed, which is the point of keeping them apart.
 import { Banner } from '@components/Banner';
 import AsyncButton from '@shell/components/AsyncButton';
+import Facts from './ui/Facts.vue';
 import {
   previewState, removePreview, shareWorkspace, previewBase, retargetPreview, rebuildPreview, pickShareHost, LOCAL_HOST
 } from '../previews';
@@ -28,7 +29,7 @@ const KINDS = [
 export default {
   name: 'WorkspaceShare',
 
-  components: { Banner, AsyncButton },
+  components: { Banner, AsyncButton, Facts },
 
   props: {
     workspace: { type: Object, required: true },
@@ -431,7 +432,7 @@ export default {
           >{{ stateOf(k.kind).state }}</span>
         </header>
 
-        <dl class="workspace-share__facts">
+        <Facts class="workspace-share__facts">
           <dt>Branch</dt>
           <dd>
             <div class="workspace-share__pick">
@@ -612,7 +613,7 @@ export default {
               </div>
             </dd>
           </template>
-        </dl>
+        </Facts>
 
         <pre
           v-if="buildOf(k.kind) && ['failed', 'stopped'].includes(buildOf(k.kind).state) && buildOf(k.kind).log"
@@ -663,6 +664,9 @@ export default {
   &--ok { color: var(--status-done); }
 }
 
+// Through the card, to outrank the list's own margin and columns.
+.workspace-share__card > .workspace-share__facts { margin: var(--dev-space-3) 0; }
+
 .workspace-share__log {
   max-height: 160px;
   overflow:   auto;
@@ -677,8 +681,6 @@ export default {
   .workspace-share {
     padding:    var(--dev-space-5);
     overflow-y: auto;
-
-    &__intro { margin: 0 0 var(--dev-space-4) 0; }
 
     &__grid {
       display:               grid;
@@ -702,8 +704,6 @@ export default {
 
       h3 { margin: 0; }
     }
-
-    &__blurb { margin: 0 0 var(--dev-space-4) 0; }
 
     &__state {
       padding:        1px 8px;
@@ -740,23 +740,6 @@ export default {
     }
     &__linkrow--direct { font-size: 12px; a { word-break: break-all; } }
 
-    &__facts {
-      display:               grid;
-      grid-template-columns: max-content 1fr;
-      gap:                   var(--dev-space-2) var(--dev-space-4);
-      margin:                var(--dev-space-3) 0;
-
-      dt { color: var(--muted); }
-      dd { margin: 0; }
-    }
-
-    &__row {
-      display:       flex;
-      align-items:   center;
-      flex-wrap:     wrap;
-      gap:           var(--dev-space-3);
-      margin-bottom: var(--dev-space-3);
-    }
     &__rancher { flex: 1 1 200px; min-width: 0; }
 
     &__stale {
@@ -770,7 +753,6 @@ export default {
 
     &__hint { font-size: 12px; }
     &__copied { color: var(--success) !important; }
-    &__callback { font-size: 12px; code { font-size: 11px; } }
     &__detail { margin: 0; }
 
     &__pick {
@@ -799,11 +781,12 @@ export default {
 @media (max-width: 760px) {
   .workspace-share {
     &__grid { grid-template-columns: 1fr; }
-    &__facts { grid-template-columns: 1fr; gap: var(--dev-space-1); }
     &__facts dt { margin-top: var(--dev-space-3); }
     &__link { word-break: break-all; }
     &__linkrow { flex-wrap: wrap; }
     &__select { max-width: 100%; }
   }
+
+  .workspace-share__card > .workspace-share__facts { grid-template-columns: 1fr; gap: var(--dev-space-1); }
 }
 </style>

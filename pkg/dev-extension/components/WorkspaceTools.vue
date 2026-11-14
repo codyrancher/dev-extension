@@ -15,6 +15,7 @@ import {
 } from '../tools';
 import { DEFAULT_LEASE_MINUTES } from '../config/constants';
 import DevModal from './DevModal';
+import Facts from './ui/Facts.vue';
 import {
   previewState, shareWorkspace, rebuildPreview, removePreview, retargetPreview, preferredShareHost, agentShares,
 } from '../previews';
@@ -25,7 +26,7 @@ import { watch } from '../events';
 export default {
   name: 'WorkspaceTools',
 
-  components: { DevModal },
+  components: { DevModal, Facts },
 
   props: {
     /** The workspace's name. */
@@ -657,9 +658,8 @@ export default {
                 :class="`workspace-tools__site-state--${ site.status }`"
               >{{ site.statusText }}</span>
             </div>
-            <dl
+            <Facts
               v-if="site.up"
-              class="workspace-tools__facts"
             >
               <template v-if="site.href">
                 <dt>Address</dt>
@@ -677,7 +677,7 @@ export default {
                 <dt>Why</dt>
                 <dd>{{ site.state.detail }}</dd>
               </template>
-            </dl>
+            </Facts>
             <p
               v-else
               class="workspace-tools__what"
@@ -743,7 +743,7 @@ export default {
               <span class="workspace-tools__site-name">{{ a.suffix || a.name }}</span>
               <span class="workspace-tools__site-state workspace-tools__site-state--agent">made by the agent</span>
             </div>
-            <dl class="workspace-tools__facts">
+            <Facts>
               <dt>Address</dt>
               <dd>
                 <a
@@ -754,7 +754,7 @@ export default {
                 >{{ a.url }}</a>
                 <span v-else>no public name yet</span>
               </dd>
-            </dl>
+            </Facts>
             <p class="workspace-tools__what">
               Built with the rancher-share skill and managed where it was made: ask the agent to
               rebuild it or take it down.
@@ -780,10 +780,10 @@ export default {
         class="workspace-tools__panel"
       >
         <p class="workspace-tools__what">{{ opened.what }}</p>
-        <dl class="workspace-tools__facts">
+        <Facts>
           <dt>State</dt>
           <dd>{{ opened.state }}</dd>
-        </dl>
+        </Facts>
         <div class="workspace-tools__actions">
           <button
             type="button"
@@ -806,7 +806,7 @@ export default {
         class="workspace-tools__panel"
       >
         <p class="workspace-tools__what">{{ opened.what }}</p>
-        <dl class="workspace-tools__facts">
+        <Facts>
           <dt>State</dt>
           <dd>{{ opened.tool.state }}</dd>
           <template v-if="opened.tool.href && opened.tool.tool.ready">
@@ -819,7 +819,7 @@ export default {
               >{{ opened.tool.href }}</a>
             </dd>
           </template>
-        </dl>
+        </Facts>
         <div class="workspace-tools__actions">
           <a
             v-if="opened.tool.href && opened.tool.tool.ready"
@@ -1011,22 +1011,6 @@ export default {
     opacity:       .8;
   }
 
-  &__link {
-    background: none;
-    border:     none;
-    padding:    0;
-    font-size:  12px;
-    color:      var(--link);
-    cursor:     pointer;
-
-    &:hover { text-decoration: underline; }
-
-    &:disabled {
-      opacity: .5;
-      cursor:  default;
-    }
-  }
-
   // One row across the page: the label, then each tool with its state and its links beside it.
   // It wraps rather than scrolls, so a narrow window gets two lines and not a clipped fourth tool.
   &--inline {
@@ -1066,28 +1050,6 @@ export default {
   margin:    0;
   color:     var(--muted);
   font-size: 13px;
-}
-
-/* What it is, in pairs: the label in the column the rail's own labels use. */
-.workspace-tools__facts {
-  display:               grid;
-  grid-template-columns: auto 1fr;
-  gap:                   6px 16px;
-  margin:                0;
-
-  dt {
-    color:          var(--muted);
-    font-size:      11px;
-    font-weight:    600;
-    letter-spacing: .04em;
-    text-transform: uppercase;
-  }
-
-  dd {
-    margin:     0;
-    font-size:  13px;
-    word-break: break-all;
-  }
 }
 
 .workspace-tools__actions {

@@ -17,6 +17,7 @@ import AsyncButton from '@shell/components/AsyncButton';
 import Banner from '@components/Banner/Banner.vue';
 import Stack from '../design/Stack.vue';
 import Row from '../design/Row.vue';
+import Facts from './ui/Facts.vue';
 import {
   jiraOptions, jiraProposal, jiraApply, dismissJiraRecommendation, amendJiraRecommendation, jiraEmbed, JIRA_BASE
 } from '../jira';
@@ -47,7 +48,7 @@ export default {
   name: 'JiraTriage',
 
   components: {
-    RcButton, AsyncButton, Banner, Stack, Row, CommentDiscussion, PrButton, CommentAttachments, ArtifactThumb,
+    RcButton, AsyncButton, Banner, Stack, Row, Facts, CommentDiscussion, PrButton, CommentAttachments, ArtifactThumb,
   },
 
   props: {
@@ -902,18 +903,10 @@ export default {
         -->
         <template v-if="focused">
           <p class="jira-triage__about">{{ focused.about }}</p>
-          <ul
+          <Facts
             v-if="settled.length"
-            class="jira-triage__settled"
-          >
-            <li
-              v-for="row in settled"
-              :key="row.k"
-            >
-              <span class="text-muted">{{ row.k }}</span>
-              <strong>{{ row.v }}</strong>
-            </li>
-          </ul>
+            :rows="settled"
+          />
         </template>
 
         <Row
@@ -1236,21 +1229,6 @@ export default {
    * What a focused move does by itself, read rather than chosen: one line per field, the name
    * quiet and the value not, so the row that matters - "Moves it to  In Triage" - carries.
    */
-  &__settled {
-    display:        flex;
-    flex-direction: column;
-    gap:            var(--dev-space-2);
-    margin:         0;
-    padding:        0;
-    list-style:     none;
-
-    li {
-      display:     flex;
-      align-items: baseline;
-      gap:         var(--dev-space-3);
-    }
-  }
-
   &__note { font-size: 11px; }
 
   /*

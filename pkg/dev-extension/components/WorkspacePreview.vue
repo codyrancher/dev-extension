@@ -3,6 +3,7 @@
 // do with it - rebuild at the ref's current head, or take it down. See previews.ts.
 import { Banner } from '@components/Banner';
 import AsyncButton from '@shell/components/AsyncButton';
+import Facts from './ui/Facts.vue';
 import { previewState, rebuildPreview, deleteWorkspace } from '../previews';
 import { DEV_PRODUCT, BLANK_CLUSTER, WORKSPACES_ROUTE } from '../config/constants';
 
@@ -11,7 +12,7 @@ const REFRESH_MS = 8000;
 export default {
   name: 'WorkspacePreview',
 
-  components: { Banner, AsyncButton },
+  components: { Banner, AsyncButton, Facts },
 
   props: {
     workspace: { type: Object, required: true },
@@ -115,14 +116,14 @@ export default {
           rel="noopener noreferrer"
         >{{ state.direct }}</a>
       </p>
-      <dl class="workspace-preview__facts">
+      <Facts class="workspace-preview__facts">
         <dt>Built at</dt>
         <dd><code>{{ state.ref }}</code></dd>
         <template v-if="kind === 'dashboard'">
           <dt>Talks to</dt>
           <dd>{{ state.rancherUrl }}</dd>
         </template>
-      </dl>
+      </Facts>
       <p class="text-muted">
         {{ kind === 'storybook' ? 'Share either link. The first asks for a login on this Rancher; the direct one asks for nothing.' : 'Share the link. It is on this Rancher, so a reviewer signs in the way they always do - GitHub included - and nothing else is theirs to set up.' }}
       </p>
@@ -168,15 +169,8 @@ export default {
     &__link { font-size: 16px; font-weight: 600; word-break: break-all; }
     &__direct { font-size: 12px; a { word-break: break-all; } }
 
-    &__facts {
-      display:               grid;
-      grid-template-columns: max-content 1fr;
-      gap:                   var(--dev-space-2) var(--dev-space-4);
-      margin:                var(--dev-space-4) 0;
-
-      dt { color: var(--muted); }
-      dd { margin: 0; }
-    }
+    // Through the panel, to outrank the list's own margin.
+    > .workspace-preview__facts { margin: var(--dev-space-4) 0; }
 
     &__actions { display: flex; gap: var(--dev-space-3); }
   }
