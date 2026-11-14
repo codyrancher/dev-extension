@@ -948,6 +948,11 @@ type IdleWorkspace = { name: string; cluster?: string; preview?: boolean; state?
  * swallowed: a stop that does not take is asked for again next poll.
  */
 export async function autoStopIdle(workspaces: IdleWorkspace[]): Promise<void> {
+  // Only a workspace from before leasing runs anything to stop (see below): with none, there is
+  // nothing to look at, and nothing is read or written.
+  if (!workspaces.some((w) => !isLte(w.name))) {
+    return;
+  }
   const now = Date.now();
 
   // Blind is not idle. If the agent states have not been read successfully and recently - the

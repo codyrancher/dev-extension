@@ -481,3 +481,42 @@ test('prefs are read once in five minutes, kept current by this tab\'s saves, an
     done();
   }
 });
+
+// ── 7. Auto-stop, when there is nothing it could stop ────────────────────────────────────────
+
+/** workspace-status.ts's autoStopIdle, run for real (type stripping) over counted stand-ins. */
+async function autoStop() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-stop-'));
+  const fn = fnOf(source('workspace-status.ts'), 'export async function autoStopIdle(');
+
+  fs.writeFileSync(path.join(dir, 'auto-stop.ts'), `
+type IdleWorkspace = { name: string; cluster?: string; preview?: boolean; state?: string; replicas?: number };
+const it = globalThis.autoStopRig;
+const isLte = (name: string) => name.startsWith('lte-');
+const IDLE_STOP_MS = 45 * 60_000;
+const idleSince = new Map<string, number>();
+const stopping = new Set<string>();
+const viewing = '';
+const workspaceStatusStore = new Proxy({ agents: {} }, { get: (t, k) => { it.reads++; return t[k]; } });
+const persistIdle = () => { it.writes++; };
+const setWorkspaceRunning = async(name: string) => { it.stopped.push(name); };
+let agentsAt = Date.now();
+${ fn }`);
+  globalThis.autoStopRig = { reads: 0, writes: 0, stopped: [] };
+  const mod = await import(pathToFileURL(path.join(dir, 'auto-stop.ts')).href);
+
+  fs.rmSync(dir, { recursive: true, force: true });
+
+  return { rig: globalThis.autoStopRig, autoStopIdle: mod.autoStopIdle };
+}
+
+test('auto-stop does nothing at all when every workspace is a leased one, and still looks at the others', async() => {
+  const { rig, autoStopIdle } = await autoStop();
+
+  await autoStopIdle([{ name: 'lte-pr-1', state: 'running' }, { name: 'lte-issue-2', state: 'running' }]);
+  assert.deepEqual({ reads: rig.reads, writes: rig.writes }, { reads: 0, writes: 0 }, 'no agent state read, nothing kept');
+
+  await autoStopIdle([{ name: 'lte-pr-1', state: 'running' }, { name: 'pr-3', state: 'running' }]);
+  assert.ok(rig.reads > 0 && rig.writes === 1, 'a workspace from before leasing is still watched for idleness');
+  assert.deepEqual(rig.stopped, [], 'and not stopped on its first idle sight');
+});
