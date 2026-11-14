@@ -8,6 +8,7 @@
 // The token comes from the same secret store Settings writes, which is per-user: two people
 // looking at this page are looking at their own work, without either of them configuring
 // anything here.
+import { everyWhileShown } from '../read-pacing.mjs';
 import Tabbed from '@shell/components/Tabbed';
 import Tab from '@shell/components/Tabbed/Tab';
 import { Banner } from '@components/Banner';
@@ -268,11 +269,12 @@ export default {
     // Poll while the page is open, so the tables keep up without a manual Refresh. It reuses the
     // same refresh, which writes the cache behind whatever is on screen - so a visible table is
     // only ever replaced by newer rows, never by the spinner.
-    this.refreshTimer = setInterval(() => this.refresh().catch(() => {}), REFRESH_MS);
+    // Only while the tab is seen (everyWhileShown).
+    this.refreshTimer = everyWhileShown(() => this.refresh().catch(() => {}), REFRESH_MS);
   },
 
   beforeUnmount() {
-    clearInterval(this.refreshTimer);
+    this.refreshTimer?.();
   },
 
   data() {

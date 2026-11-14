@@ -1,6 +1,7 @@
 <script>
 // A static preview, from its own page: the link, what it was built at, and the two things to
 // do with it - rebuild at the ref's current head, or take it down. See previews.ts.
+import { everyWhileShown } from '../read-pacing.mjs';
 import { Banner } from '@components/Banner';
 import AsyncButton from '@shell/components/AsyncButton';
 import Facts from './ui/Facts.vue';
@@ -29,11 +30,12 @@ export default {
   },
 
   mounted() {
-    this.timer = setInterval(() => this.refresh(), REFRESH_MS);
+    // Only while the tab is seen (everyWhileShown).
+    this.timer = everyWhileShown(() => this.refresh(), REFRESH_MS);
   },
 
   beforeUnmount() {
-    clearInterval(this.timer);
+    this.timer?.();
   },
 
   computed: {

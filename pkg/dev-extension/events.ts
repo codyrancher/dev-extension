@@ -51,6 +51,8 @@ interface Watch {
   /** The last value serialized, so a poll that brings back the same answer wakes nobody. */
   text: string;
   seen: boolean;
+  /** A newer value arrived while the tab was hidden and nobody has been told: see `deliver`. */
+  held?: boolean;
   timer: ReturnType<typeof setInterval> | null;
 }
 
@@ -103,6 +105,21 @@ function deliver(watch: Watch, value: Json) {
   if (watch.seen && text === watch.text) {
     return;
   }
+  /*
+   * A hidden tab keeps the latest and tells nobody.
+   *
+   * What listens is the page reacting - a sidebar sweep on a registrar frame, a rail re-reading its
+   * agents on a status - and in a tab nobody can see that is work for no one: each background tab
+   * cost about as much as the one in front. The value is kept (`last`), and handed over once on
+   * coming back, newest only (the visibilitychange below). The first value is still delivered, so a
+   * page opened in the background has something to draw.
+   */
+  if (watch.seen && !visible()) {
+    watch.held = true;
+
+    return;
+  }
+  watch.held = false;
   watch.text = text;
   watch.seen = true;
   for (const listener of [...watch.listeners]) {
@@ -441,6 +458,14 @@ function idle() {
 
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
+    // What arrived while hidden, newest only, now that someone can see it.
+    if (visible()) {
+      for (const watch of watches.values()) {
+        if (watch.held) {
+          deliver(watch, watch.last);
+        }
+      }
+    }
     if (visible() && !up) {
       // Back in front of someone with no socket: fetch now rather than at the end of an
       // interval that has been running against a hidden tab.

@@ -9,6 +9,7 @@
  * watched (`/automations/status`), so a run an event, a schedule or another dashboard starts shows
  * up here as it happens.
  */
+import { everyWhileShown } from '../../read-pacing.mjs';
 import { Banner } from '@components/Banner';
 import { RcButton } from '@components/RcButton';
 import DevDialog from '../DevDialog.vue';
@@ -176,14 +177,15 @@ export default {
   },
 
   mounted() {
-    this.timer = setInterval(() => this.refresh(), 15000);
+    // Only while the tab is seen (everyWhileShown).
+    this.timer = everyWhileShown(() => this.refresh(), 15000);
     this.unwatch = watch(STATUS_PATH, (value) => {
       this.status = value || { runs: {}, attempts: {} };
     }, { every: 5000 });
   },
 
   beforeUnmount() {
-    clearInterval(this.timer);
+    this.timer?.();
     this.unwatch?.();
   },
 

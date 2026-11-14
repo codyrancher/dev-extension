@@ -9,6 +9,7 @@
 // The rows themselves are DevList, which is also the conversation list inside a workspace. What
 // is left here is what is particular to the nav: which sections there are, what a row links to,
 // and the strip of everything that is not a workspace along the foot.
+import { everyWhileShown } from '../read-pacing.mjs';
 import {
   listAllWorkspaces, deleteWorkspace, listClusters, readableBytes, refreshWorkspaceScripts, refreshWorkspaceApis,
   runHousekeepingFallback
@@ -518,7 +519,8 @@ export default {
         handRancherToken(setup.name).catch(() => {});
       }
     });
-    this.refreshTimer = setInterval(() => this.refresh(), SWEEP_MS);
+    // Only while the tab is seen: a background tab's sweep is for no one (everyWhileShown).
+    this.refreshTimer = everyWhileShown(() => this.refresh(), SWEEP_MS);
     // Where the column was scrolled to, back where it was.
     if (cache.scroll && this.$refs.scroll) {
       this.$refs.scroll.scrollTop = cache.scroll;
@@ -530,7 +532,7 @@ export default {
     this.stopStats?.();
     this.stopUsage?.();
     this.stopSetups?.();
-    clearInterval(this.refreshTimer);
+    this.refreshTimer?.();
     cache.scroll = this.$refs.scroll?.scrollTop || 0;
   },
 

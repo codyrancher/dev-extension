@@ -996,10 +996,10 @@ export default {
     this.timers = [
       // The agents every fifteen seconds; GitHub every five minutes and after an action - not
       // on every tick, which overlapped itself on a big PR.
-      setInterval(() => this.refreshStatus(false), STATUS_MS),
+      everyWhileShown(() => this.refreshStatus(false), STATUS_MS),
       // Which panes are up, on the same beat as the status: the panel under the action bar
       // appears and goes on its own as agents start and stop.
-      setInterval(() => this.refreshLive(), STATUS_MS),
+      everyWhileShown(() => this.refreshLive(), STATUS_MS),
     ];
     /*
      * GitHub arrives rather than being asked for. dev-api's store holds this workspace's pull
@@ -1048,7 +1048,8 @@ export default {
     this.stopStatusPush?.();
     this.stopSetup?.();
     this.stopGithub.forEach((stop) => stop());
-    this.timers.forEach((t) => clearInterval(t));
+    // Each is everyWhileShown's stop: only while the tab is seen.
+    this.timers.forEach((stop) => stop());
     this.stopEvidenceBeat?.();
     clearTimeout(this.statusRetryTimer);
     clearTimeout(this.evidenceRetryTimer);
