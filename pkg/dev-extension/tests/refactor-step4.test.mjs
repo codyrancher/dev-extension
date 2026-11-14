@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { actionOf } from '../dev-api/automation-rules.mjs';
+import { seedRollout, seedRolloutStep } from '../dev-api/seed-rollout.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -73,4 +74,142 @@ test('the tab no longer asks dev-api which checkouts have commits; dev-api\'s st
   // And dev-api still reads it off the disk for every workspace, into the statuses it pushes.
   assert.match(server, /const state = branchState\(WORKSPACES_ROOT, w\.name, \{ fs, path \}\);/);
   assert.match(server, /fixWork\(pr \? i\.detail : null, agent, !!i\.coded\)/);
+});
+
+// ── 3. The skill rollout ─────────────────────────────────────────────────────────────────────
+
+test('a seed version is rolled out when it moved, adopted when nothing was rolled out before', () => {
+  assert.equal(seedRolloutStep('v1', 'v2'), 'roll');
+  assert.equal(seedRolloutStep('v1', 'v1'), 'none');
+  assert.equal(seedRolloutStep('', 'v1'), 'adopt', 'a first sight prepares nothing: each workspace started on the seed of its day');
+  assert.equal(seedRolloutStep('v1', ''), 'none', 'no answer is not a move');
+});
+
+/** A rollout on fakes: a disk, a seed version, a list of running workspaces and a log of prepares. */
+function rig({ disk = null, version = 'v2', running = ['a', 'b'], fail = [] } = {}) {
+  const it = {
+    disk, version, running, prepared: [], published: 0, active: 0, overlapped: false,
+  };
+
+  it.make = () => seedRollout({
+    version: async() => it.version,
+    running: () => it.running,
+    prepare: async(name) => {
+      it.overlapped = it.overlapped || it.active > 0;
+      it.active++;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      it.active--;
+      it.prepared.push(name);
+      if (fail.includes(name)) {
+        throw new Error(`${ name } has no pod that is up yet.`);
+      }
+    },
+    load:    () => (it.disk ? JSON.parse(it.disk) : null),
+    save:    (record) => {
+      it.disk = JSON.stringify(record);
+    },
+    publish: () => it.published++,
+  });
+
+  return it;
+}
+
+test('a moved seed prepares each running workspace once, one at a time, however many ask', async() => {
+  const it = rig({ disk: JSON.stringify({ rolled: 'v1', endedAt: '2026-11-14T10:00:00.000Z' }), running: ['a', 'b', 'a'] });
+  const rollout = it.make();
+
+  // Three tabs saving, or a save and the minute's tick, at the same moment.
+  const flights = [rollout.check(), rollout.check(), rollout.check()];
+
+  assert.ok(flights.every((f) => f === flights[0]), 'one rollout, which the later asks wait on');
+  await flights[0];
+  assert.deepEqual(it.prepared, ['a', 'b'], 'once each');
+  assert.equal(it.overlapped, false, 'sequentially');
+  const answer = rollout.answer();
+
+  assert.equal(answer.rolled, 'v2');
+  assert.equal(answer.running, false);
+  assert.deepEqual(answer.done, ['a', 'b']);
+  assert.ok(it.published >= 4, 'the page is told as each one starts');
+
+  assert.equal(await rollout.check(), 'none');
+  assert.deepEqual(it.prepared, ['a', 'b'], 'the same version again is nothing');
+
+  // A restart reads the disk and does not roll the same version out again.
+  const restarted = it.make();
+
+  assert.equal(await restarted.check(), 'none');
+  assert.equal(it.prepared.length, 2);
+  assert.equal(JSON.parse(it.disk).rolled, 'v2');
+});
+
+test('nothing rolled out before: the version is adopted and nothing is prepared', async() => {
+  const it = rig();
+  const rollout = it.make();
+
+  assert.equal(await rollout.check(), 'adopt');
+  assert.deepEqual(it.prepared, []);
+  assert.equal(JSON.parse(it.disk).rolled, 'v2');
+  it.version = 'v3';
+  assert.equal(await rollout.check(), 'roll');
+  assert.deepEqual(it.prepared, ['a', 'b']);
+});
+
+test('a workspace that cannot be prepared is reported, and the version still counts as rolled out', async() => {
+  const it = rig({ disk: JSON.stringify({ rolled: 'v1', endedAt: '2026-11-14T10:00:00.000Z' }), fail: ['a'] });
+  const rollout = it.make();
+
+  await rollout.check();
+  const answer = rollout.answer();
+
+  assert.deepEqual(answer.done, ['b']);
+  assert.deepEqual(answer.failed.map((f) => f.name), ['a']);
+  assert.match(answer.failed[0].error, /no pod/);
+  assert.equal(await rollout.check(), 'none', 'not retried every minute');
+});
+
+test('a save in the middle of a rollout is rolled out straight after it', async() => {
+  const it = rig({ disk: JSON.stringify({ rolled: 'v1', endedAt: '2026-11-14T10:00:00.000Z' }) });
+  const rollout = it.make();
+  const first = rollout.check();
+
+  await new Promise((resolve) => setTimeout(resolve, 2));
+  it.version = 'v3';
+  rollout.check();
+  await first;
+  assert.deepEqual(it.prepared, ['a', 'b', 'a', 'b']);
+  assert.equal(rollout.answer().rolled, 'v3');
+});
+
+test('another process that rolled a version out is believed; a record this one could not write is not', async() => {
+  const it = rig({ disk: JSON.stringify({ rolled: 'v1', endedAt: '2026-11-14T10:00:00.000Z' }) });
+  const rollout = it.make();
+
+  await rollout.check();
+  assert.equal(it.prepared.length, 2);
+  // The lease moved away and back: the other holder rolled v3 out meanwhile.
+  it.version = 'v3';
+  it.disk = JSON.stringify({ rolled: 'v3', endedAt: '2099-01-01T00:00:00.000Z' });
+  assert.equal(await rollout.check(), 'none');
+  // And a disk stuck at an old record (writes failing) does not send it round again.
+  it.disk = JSON.stringify({ rolled: 'v1', endedAt: '2026-11-14T10:00:00.000Z' });
+  assert.equal(await rollout.check(), 'none');
+  assert.equal(it.prepared.length, 2);
+});
+
+test('dev-api\'s lease holder rolls it out, a save kicks it, and the page only watches', () => {
+  assert.match(fnOf(server, 'function kickSeedRollout() {'), /if \(auto\.holder\) \{\n\s*skillRollout\.check\(\)/);
+  assert.match(server, /const saved = await saveSkill\(m\[1\], body\);\n\n\s*kickSeedRollout\(\);/);
+  assert.match(server, /await dropSkillOverride\(m\[1\], path\);\n\s*kickSeedRollout\(\);/);
+  assert.match(server, /setInterval\(kickSeedRollout, SEED_ROLLOUT_EVERY_MS\);/);
+  assert.match(server, /\[\/\^\\\/agent-seed\\\/rollout\$\/, 30_000\],/, 'watchable');
+  assert.match(server, /const SEED_ROLLOUT_FILE = path\.join\(WORKSPACES_ROOT, '\.seed-rollout\.json'\);/);
+
+  const sidebar = source('components/DevSidebar.vue');
+  const skills = source('skills.ts');
+
+  assert.doesNotMatch(sidebar, /watchSkills|refreshSkillsEverywhere|seedVersion/);
+  assert.doesNotMatch(skills, /refreshSkillsEverywhere|prepareWorkspaceNow|listAllWorkspaces/);
+  assert.match(skills, /watch\('\/agent-seed\/rollout'/);
+  assert.equal((source('pages/Skills.vue').match(/await seedRolledOut\(/g) || []).length, 2, 'save and reset show the rollout');
 });

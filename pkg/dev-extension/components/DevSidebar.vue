@@ -31,7 +31,6 @@ import { watchSetups, handRancherToken } from '../workspace-service';
 import {
   workspaceStatuses, agentLabel, statusLine, stageName, attentionTone, attentionReason, autoStopIdle, workspaceTitle, knownStatus, unread, loadSeen, attentionRank
 } from '../workspace-status';
-import { seedVersion, refreshSkillsEverywhere } from '../skills';
 import { ensureCertControllers } from '../certs';
 import DevList from './DevList.vue';
 import ToolMark from './ToolMark.vue';
@@ -158,31 +157,6 @@ function rememberCache() {
 }
 // Whether this page load has already asked for the default App; see refresh().
 let seeded = false;
-
-let skillsSeen = '';
-let skillsAskedAt = 0;
-let skillsBusy = false;
-
-/** The seed's version, once a minute; a move means a skill was saved somewhere, and every workspace is prepared again. */
-async function watchSkills() {
-  if (skillsBusy || Date.now() - skillsAskedAt < 60_000) {
-    return;
-  }
-  skillsAskedAt = Date.now();
-  skillsBusy = true;
-  try {
-    const version = await seedVersion();
-
-    if (version && skillsSeen && version !== skillsSeen) {
-      await refreshSkillsEverywhere();
-    }
-    if (version) {
-      skillsSeen = version;
-    }
-  } catch { /* the next minute asks again */ } finally {
-    skillsBusy = false;
-  }
-}
 
 export default {
   name: 'DevSidebar',
@@ -638,10 +612,6 @@ export default {
         // Spin down dev servers no agent is in and nobody is looking at, so an idle workspace
         // stops holding a couple of gigabytes; opening one starts it again. See autoStopIdle.
         autoStopIdle(workspaces).catch(() => {});
-
-        // A skill saved - here or by an agent - reaches every workspace: when the seed's version
-        // moves, each running workspace is prepared again. Asked once a minute.
-        watchSkills();
 
         // The App every Rancher gets. From here rather than only from the product's init,
         // because at init Apps Plus's own types are not in the store yet - its bundle loads

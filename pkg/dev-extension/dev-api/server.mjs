@@ -32,6 +32,7 @@ import {
 import { sweepHousekeeping, singleFlight, sweepsAreWorking, firstSweepDelay, nextSweepDelay, SWEEP_EVERY_MS } from './housekeeping.mjs';
 import { numbersIn } from '../artifact-subjects.mjs';
 import { branchState } from './branch-state.mjs';
+import { seedRollout } from './seed-rollout.mjs';
 import { byteRange } from './ranges.mjs';
 import {
   GITHUB_POLL_MS, FULL_EVERY, EVENT_NAMES, makeEvent, GITHUB_LIGHT_FIELDS, GITHUB_LIGHT_QUERY, GITHUB_LIGHT_PAGE_QUERY, GITHUB_NODES_QUERY, DETAIL_BATCH, watchQueries, itemsToRead, githubRound, stageEvents, workspaceForItem,
@@ -1886,8 +1887,8 @@ function bakedSeed() {
 // Skills, rules, CLAUDE.md, and the workspace's own scripts (the layout step, bin/, the git hook,
 // settings). None of them are in this extension. They live in one private repository, and this
 // service pulls its branch, so a commit there reaches every workspace without a release here: the
-// sidebar polls /agent-seed/version, which carries the repository's commit, and lays the seed out
-// again when it moves. The seed a workspace gets is three layers: the one file the extension
+// seed's version carries the repository's commit, and the skill rollout (seed-rollout.mjs) lays the
+// seed out again when it moves. The seed a workspace gets is three layers: the one file the extension
 // ships (CLAUDE.dev.md, what CLAUDE.md says about this environment), the repository's files, and
 // the Skills page's overrides over those. An edit saved on that page is an override until it is committed, and
 // committing writes it to the repository, where it replaces the override.
@@ -3066,6 +3067,14 @@ const OPENAPI = {
         summary:     "The seed's version, which moves when any skill or script is saved.",
         description: 'Cheap enough to poll: it is how a workspace knows its copies are stale.',
         responses:   { 200: { description: '{ version }' } },
+      },
+    },
+    '/agent-seed/rollout': {
+      get: {
+        operationId: 'agentSeedRollout',
+        summary:     'Where laying the last seed that moved out in every running workspace has got to.',
+        description: 'dev-api prepares each running workspace once when the seed\'s version moves (a skill saved here, or a commit to the skills repository). Answers `{ rolled, running, version, current, total, done, failed, startedAt, endedAt }`: `rolled` is the version last laid out everywhere, `version` the one being laid out while `running`. Watchable.',
+        responses:   { 200: { description: 'The rollout.' } },
       },
     },
     '/skills/{name}': {
@@ -7541,6 +7550,8 @@ const routes = [
   // arguments and this is most of a megabyte.
   ['GET', /^\/agent-seed$/, async() => agentSeed()],
   ['GET', /^\/agent-seed\/version$/, async() => ({ version: await seedVersion() })],
+  // Where the rollout of the last seed that moved is: pushed as each workspace is prepared.
+  ['GET', /^\/agent-seed\/rollout$/, async() => seedRolloutAnswer()],
   ['GET', /^\/skills$/, async() => ({ skills: await listSkills(), version: await seedVersion() })],
   ['GET', /^\/prompts$/, async() => ({ prompts: await promptOverrides() })],
   // A key is a skill's name or an action's method name, and the methods are camelCase
@@ -7636,7 +7647,13 @@ const routes = [
   ['PUT', /^\/focus\/cards\/([a-z0-9-]+)$/, async(m, url, body) => writeCard(m[1], body)],
   ['DELETE', /^\/focus\/cards\/([a-z0-9-]+)$/, async(m) => deleteCard(m[1])],
   ['GET', /^\/skills\/([a-z0-9-]+)$/, async(m) => readSkill(m[1])],
-  ['PUT', /^\/skills\/([a-z0-9-]+)$/, async(m, url, body) => saveSkill(m[1], body)],
+  ['PUT', /^\/skills\/([a-z0-9-]+)$/, async(m, url, body) => {
+    const saved = await saveSkill(m[1], body);
+
+    kickSeedRollout();
+
+    return saved;
+  }],
   ['POST', /^\/skills\/([a-z0-9-]+)\/reset$/, async(m, url, body) => {
     if (!SKILL_NAME.test(m[1])) {
       throw failure(400, 'Not a skill name.');
@@ -7647,6 +7664,7 @@ const routes = [
       throw failure(400, `${ path } is not a file of a skill.`);
     }
     await dropSkillOverride(m[1], path);
+    kickSeedRollout();
 
     return { ok: true, version: await seedVersion() };
   }],
@@ -9577,6 +9595,8 @@ const WATCHABLE = [
   // The plan's usage: dev-api reads it at most every five minutes whoever asks, so this is only
   // how soon a new number reaches the sidebar.
   [/^\/system\/usage$/, 60_000],
+  // Pushed as each workspace is prepared; the floor is for another replica's.
+  [/^\/agent-seed\/rollout$/, 30_000],
   [/^\/workspaces$/, 5_000],
   [/^\/conversations$/, 5_000],
   [/^\/tools\/[a-z0-9-]+$/, 10_000],
@@ -13238,6 +13258,58 @@ async function workspacePrepare(name, force = false) {
   return { name, prepared: true, skipped };
 }
 
+/*
+ * The skill rollout: when the seed's version moves, every running workspace is prepared again, once,
+ * by the lease holder (seed-rollout.mjs says why it is no longer each tab's). The version last rolled
+ * out is kept in SEED_ROLLOUT_FILE, which is also what a process that is not the holder answers
+ * /agent-seed/rollout from. A save is rolled out at once (kickSeedRollout); a commit to the skills
+ * repository, or a save another process served, within SEED_ROLLOUT_EVERY_MS.
+ */
+const SEED_ROLLOUT_FILE = path.join(WORKSPACES_ROOT, '.seed-rollout.json');
+const SEED_ROLLOUT_EVERY_MS = 60_000;
+
+function readSeedRollout() {
+  try {
+    return JSON.parse(fs.readFileSync(SEED_ROLLOUT_FILE, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+const skillRollout = seedRollout({
+  version: () => seedVersion(),
+  running: () => (registrarDoc?.workspaces || [])
+    .filter((w) => (w.cluster || 'local') === 'local' && !w.preview && w.state === 'running')
+    .map((w) => w.name),
+  prepare: async(name) => {
+    const { skipped } = await workspacePrepare(name);
+
+    console.log(`[dev-api] skill rollout: ${ name } ${ skipped ? 'already had this seed' : 'prepared' }`);
+  },
+  load: readSeedRollout,
+  save: (record) => {
+    try {
+      fs.writeFileSync(SEED_ROLLOUT_FILE, JSON.stringify(record));
+    } catch (e) {
+      console.error('[dev-api] skill rollout: its record could not be written:', e.message || e);
+    }
+  },
+  publish: () => hubPublish((p) => p === '/agent-seed/rollout'),
+  log:     (line) => console.log(`[dev-api] skill rollout: ${ line }`),
+});
+
+/** Compare and, when the seed moved, roll it out: the lease holder only, so it happens once. */
+function kickSeedRollout() {
+  if (auto.holder) {
+    skillRollout.check().catch((e) => console.error('[dev-api] skill rollout failed:', e.message || e));
+  }
+}
+
+/** Where the rollout is: this process's own if it holds the lease, else what the holder wrote. */
+function seedRolloutAnswer() {
+  return auto.holder ? skillRollout.answer() : (readSeedRollout() || skillRollout.answer());
+}
+
 /** Which nav group a workspace is in, on its Installation. */
 async function workspaceRole(name, role) {
   if (!/^[a-z][a-z0-9-]{0,30}$/.test(role)) {
@@ -14382,6 +14454,9 @@ server.listen(PORT, () => {
   setInterval(() => wsDeleteTick().catch((e) => console.error('[dev-api] workspace removal tick failed:', e.message || e)), WS_DELETE_TICK_MS);
   setInterval(() => wsSetupTick().catch((e) => console.error('[dev-api] workspace setup tick failed:', e.message || e)), WS_SETUP_TICK_MS);
   // Strata's daily backup, checked by the same process that holds the lease. See strataBackupTick.
+  // The skill rollout, by the same process: first soon after it has the lease, then on a minute.
+  setTimeout(kickSeedRollout, 15_000);
+  setInterval(kickSeedRollout, SEED_ROLLOUT_EVERY_MS);
   setTimeout(() => strataBackupTick().catch(() => {}), 5 * 60_000);
   setInterval(() => strataBackupTick().catch((e) => console.error('[dev-api] strata backup tick failed:', e.message || e)), STRATA_BACKUP_TICK_MS);
   process.once('SIGTERM', () => {

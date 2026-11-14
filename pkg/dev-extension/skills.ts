@@ -1,11 +1,10 @@
 // The skills the agents run on, editable from here: read and saved through the in-cluster API
 // (dev-api), which keeps edits in a ConfigMap over the shipped seed and can commit them to the
-// repository the skills are kept in. Every workspace lays out the edited skill the next time
-// it is prepared - which refreshSkillsEverywhere does at once, and the sidebar's poll does
-// whenever the seed's version moves (an agent may have saved one).
+// repository the skills are kept in. Every running workspace lays the edited skill out when dev-api
+// rolls the moved seed out, once, whoever saved it and however many tabs are open
+// (dev-api/seed-rollout.mjs); a page only watches that happen.
 import { devApi } from './reviews';
-import { listAllWorkspaces } from './api';
-import { prepareWorkspaceNow } from './workspace-service';
+import { watch } from './events';
 
 export interface SkillSummary {
   name: string;
@@ -49,37 +48,57 @@ export async function saveSkill(name: string, content: string, commit = false, m
   });
 }
 
-export async function resetSkill(name: string, path = 'SKILL.md'): Promise<void> {
-  await devApi(`/skills/${ encodeURIComponent(name) }/reset`, {
+/** Drop one file's override; the answer carries the seed's new version, for seedRolledOut. */
+export async function resetSkill(name: string, path = 'SKILL.md'): Promise<{ version: string }> {
+  return devApi(`/skills/${ encodeURIComponent(name) }/reset`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path }),
   });
 }
 
-export async function seedVersion(): Promise<string> {
-  return (await devApi('/agent-seed/version'))?.version || '';
+/** Where dev-api's rollout of the last seed that moved has got to. See dev-api/seed-rollout.mjs. */
+export interface SeedRollout {
+  /** The version last laid out in every running workspace. */
+  rolled: string;
+  running: boolean;
+  /** The version being laid out, while `running`. */
+  version: string;
+  /** The workspace being prepared now. */
+  current: string;
+  total: number;
+  done: string[];
+  failed: { name: string; error: string }[];
 }
 
 /**
- * Lay the current skills out in every running workspace on this cluster, one after another.
- * dev-api prepares each (workspace-service.ts): cheap when a workspace already has the seed at this
- * version and a few seconds when it does not. Failures are reported per workspace, not thrown.
+ * Wait for dev-api to lay `version` out in every running workspace, saying where it has got to as it
+ * goes. A save starts it at once; this only watches. Resolves with how it went, or null if it is
+ * still going after `waitMs` - it finishes without the page.
  */
-export async function refreshSkillsEverywhere(onNote?: (note: string) => void): Promise<{ done: string[]; failed: { name: string; error: string }[] }> {
-  const workspaces = (await listAllWorkspaces().catch(() => [])).filter((w) => (w.cluster || 'local') === 'local' && !w.preview && w.state === 'running');
-  const done: string[] = [];
-  const failed: { name: string; error: string }[] = [];
+export function seedRolledOut(version: string, onNote?: (note: string) => void, waitMs = 10 * 60_000): Promise<SeedRollout | null> {
+  return new Promise((resolve) => {
+    let stop: (() => void) | null = null;
+    let over = false;
+    const finish = (answer: SeedRollout | null) => {
+      if (!over) {
+        over = true;
+        clearTimeout(timer);
+        stop?.();
+        resolve(answer);
+      }
+    };
+    const timer = setTimeout(() => finish(null), waitMs);
 
-  for (const w of workspaces) {
-    onNote?.(`updating ${ w.name }…`);
-    try {
-      await prepareWorkspaceNow(w.name);
-      done.push(w.name);
-    } catch (e) {
-      failed.push({ name: w.name, error: (e as Error)?.message || String(e) });
+    stop = watch('/agent-seed/rollout', (r: SeedRollout | null) => {
+      if (r?.running && r.current) {
+        onNote?.(`updating ${ r.current } (${ r.done.length + r.failed.length + 1 } of ${ r.total })…`);
+      } else if (r && !r.running && r.rolled === version) {
+        finish(r);
+      }
+    }, { every: 2_000 });
+    if (over) {
+      stop();
     }
-  }
-
-  return { done, failed };
+  });
 }
 
 // ── The prompts the rail's buttons send ─────────────────────────────────────────────────────

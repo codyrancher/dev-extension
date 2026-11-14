@@ -25,11 +25,22 @@ import DevDialog from '../components/DevDialog.vue';
 import PageHeader from '../design/PageHeader.vue';
 import ask from '../components/ask';
 import {
-  listSkills, readSkill, saveSkill, resetSkill, refreshSkillsEverywhere
+  listSkills, readSkill, saveSkill, resetSkill, seedRolledOut
 } from '../skills';
 
 /** The prose, which every skill has and which is what the page opens on. */
 const PROSE = 'SKILL.md';
+
+/** How a rollout went, in a clause: dev-api prepares the workspaces, and a save waits to say so. */
+function spread(outcome) {
+  if (!outcome) {
+    return 'every running workspace is still being updated';
+  }
+  const n = outcome.done.length;
+  const failed = outcome.failed.length ? `, ${ outcome.failed.length } could not be (${ outcome.failed.map((f) => f.name).join(', ') })` : '';
+
+  return `${ n } workspace${ n === 1 ? '' : 's' } updated${ failed }`;
+}
 
 export default {
   name: 'DevSkills',
@@ -207,12 +218,12 @@ export default {
         this.skill = await readSkill(this.selected);
         this.version = result.version;
         await this.load();
-        const spread = await refreshSkillsEverywhere((note) => {
+        const outcome = await seedRolledOut(result.version, (note) => {
           this.notice = note;
         });
         const committed = result.commit ? (result.commit.committed ? `committed (${ result.commit.url })` : 'already in the repository') : 'not committed';
 
-        this.notice = `Saved ${ path }: ${ spread.done.length } workspace${ spread.done.length === 1 ? '' : 's' } updated${ spread.failed.length ? `, ${ spread.failed.length } could not be (${ spread.failed.map((f) => f.name).join(', ') })` : '' }; ${ committed }.`;
+        this.notice = `Saved ${ path }: ${ spread(outcome) }; ${ committed }.`;
       });
     },
 
@@ -226,15 +237,16 @@ export default {
       return this.run('reset', async() => {
         const path = this.path;
 
-        await resetSkill(this.selected, path);
+        const { version } = await resetSkill(this.selected, path);
+
         this.skill = await readSkill(this.selected);
         this.show(path, true);
         await this.load();
-        const spread = await refreshSkillsEverywhere((note) => {
+        const outcome = await seedRolledOut(version, (note) => {
           this.notice = note;
         });
 
-        this.notice = `${ path } is back to what shipped, in ${ spread.done.length } workspaces.`;
+        this.notice = `${ path } is back to what shipped: ${ spread(outcome) }.`;
       });
     },
   },
