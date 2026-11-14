@@ -418,6 +418,7 @@ export default {
       :card="card"
       @keep="keepCard"
       @hide="hideCard"
+      @drop="dropCard"
     />
     <DevDialog
       v-if="asking"

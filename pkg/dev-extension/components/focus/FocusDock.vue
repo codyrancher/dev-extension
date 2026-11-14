@@ -14,10 +14,12 @@
  *
  * Hovered rather than clicked, and it stays while the pointer is on the card, because what is in
  * it is a list of links - a control that exists only while the pointer is on the mark is a
- * control you have to chase. The delays are the dashboard's own; see hover-card.js.
+ * control you have to chase. The delays are the dashboard's own hover cards'; see hover-open.ts.
  */
 import { computed, onBeforeUnmount, ref } from 'vue';
 import AppIcon from './AppIcon.vue';
+import DevPopover from '../DevPopover.vue';
+import { hoverOpen } from '../hover-open';
 import type { IconName } from './icons';
 import type { DockRow, DockSection } from './dock';
 
@@ -58,85 +60,19 @@ function press(section: string, row: DockRow, action: { id: string; danger?: boo
 const open = ref(false);
 const mark = ref<HTMLElement | null>(null);
 
-/**
- * Where the card goes, measured off the mark each time it opens.
- *
- * It is teleported to the body, which is what every other popover in this view does and what this
- * one did not. The deck sets `perspective` on itself and `transform-style: preserve-3d` on the
- * card it is showing, and inside a 3D rendering context what paints on top follows Z position
- * rather than `z-index` - so the card drew over this popover whatever number it was given. Out of
- * that subtree it is an ordinary fixed box and the number means something again.
+/*
+ * A DevPopover, out of the deck: the deck sets `perspective` on itself and `transform-style:
+ * preserve-3d` on the card it is showing, and inside a 3D rendering context what paints on top
+ * follows Z position rather than `z-index` - so the card drew over this whatever number it was
+ * given. It hangs under the mark, or over it when there is more room above.
  */
-const at = ref<{ left: number; top: number | null; bottom: number | null }>({ left: 0, top: null, bottom: null });
-
-/** What the card is at most; it is `min(340px, 78vw)` in the stylesheet. */
-const CARD_W = 340;
-const GAP = 8;
-
-/**
- * Below the mark or above it, whichever has the room, and never off an edge.
- *
- * It opened upward unconditionally, from when both marks sat in the bottom-left corner. They are
- * at the top now, so "upward" put the card 357px above the top of the window and 49px past the
- * right of it - measured, with `elementFromPoint` returning null at every corner of it. It read as
- * the popover being behind the card; it was never on the screen.
- *
- * So the direction follows the room, and both axes are clamped to the window. A popover that
- * decides its side from where its control actually is does not care where the dock moves to next.
- */
-function place() {
-  const box = mark.value?.getBoundingClientRect();
-
-  if (!box) {
-    return;
-  }
-  const room = { below: window.innerHeight - box.bottom, above: box.top };
-  const width = Math.min(CARD_W, window.innerWidth * 0.78);
-  const left = Math.round(Math.min(Math.max(GAP, box.left), window.innerWidth - width - GAP));
-
-  at.value = room.below >= room.above
-    ? { left, top: Math.round(box.bottom + GAP), bottom: null }
-    : { left, top: null, bottom: Math.round(window.innerHeight - box.top + GAP) };
-}
-let showing: ReturnType<typeof setTimeout> | null = null;
-let hiding: ReturnType<typeof setTimeout> | null = null;
-
-const SHOW_MS = 280;
-const HIDE_MS = 240;
-
-function enter() {
-  if (hiding) {
-    clearTimeout(hiding);
-    hiding = null;
-  }
-  if (!open.value && !showing) {
-    showing = setTimeout(() => {
-      place();
-      open.value = true;
-      showing = null;
-    }, SHOW_MS);
-  }
-}
-
-function leave() {
-  if (showing) {
-    clearTimeout(showing);
-    showing = null;
-  }
-  hiding = setTimeout(() => {
-    open.value = false;
-    hiding = null;
-  }, HIDE_MS);
-}
-
-onBeforeUnmount(() => {
-  if (showing) {
-    clearTimeout(showing);
-  }
-  if (hiding) {
-    clearTimeout(hiding);
-  }
+const hover = hoverOpen(() => {
+  open.value = true;
+}, () => {
+  open.value = false;
 });
+
+onBeforeUnmount(hover.cancel);
 
 /** Each section's rows, up first and then the rest: a stopped one is still worth seeing, just not first. */
 const shown = computed(() => props.sections.map((section) => {
@@ -174,7 +110,7 @@ const summary = computed(() => shown.value.map((section) => `${ section.label }:
 </script>
 
 <template>
-  <div class="dock" @mouseenter="enter" @mouseleave="leave">
+  <div class="dock" @mouseenter="hover.enter" @mouseleave="hover.leave">
     <button
       type="button"
       class="dock__mark"
@@ -183,7 +119,7 @@ const summary = computed(() => shown.value.map((section) => `${ section.label }:
       :aria-label="`${ label }: ${ status.text }. ${ summary }`"
       ref="mark"
       :aria-expanded="open ? 'true' : 'false'"
-      @click="place(); open = !open"
+      @click="hover.cancel(); open = !open"
     >
       <AppIcon :name="icon" :size="15" />
       <span class="dock__dot" :class="`dock__dot--${ status.tone }`" />
@@ -193,17 +129,18 @@ const summary = computed(() => shown.value.map((section) => `${ section.label }:
       <span class="dock__name">{{ status.text }}</span>
     </button>
 
-    <Teleport to="body">
-      <div class="dev-focus dock-layer" @mouseenter="enter" @mouseleave="leave">
-        <Transition name="dock">
-          <div
-            v-if="open"
-            class="dock__card"
-            :style="{
-              left: `${ at.left }px`,
-              ...(at.top === null ? { bottom: `${ at.bottom }px` } : { top: `${ at.top }px` }),
-            }"
-          >
+    <DevPopover
+      focus
+      role="dialog"
+      :aria-label="label"
+      :open="open"
+      :anchor="mark"
+      :holds="false"
+      @close="open = false"
+      @mouseenter="hover.enter"
+      @mouseleave="hover.leave"
+    >
+      <div class="dock__card">
         <section v-for="section in shown" :key="section.key" class="dock__section">
         <header class="dock__head">
           <span class="dock__title">{{ section.label }}</span>
@@ -256,17 +193,15 @@ const summary = computed(() => shown.value.map((section) => `${ section.label }:
 
         <p v-else class="dock__empty">{{ section.empty || 'Nothing here yet.' }}</p>
         </section>
-          </div>
-        </Transition>
       </div>
-    </Teleport>
+    </DevPopover>
   </div>
 </template>
 
 <style scoped>
 /*
  * Placed by the page: the bottom-left corner on the chat bar's line, or the header on a phone.
- * See `.focus__status` in Focus.vue. The card opens on whichever side has the room (`place`).
+ * See `.focus__status` in Focus.vue. The card is a DevPopover, on whichever side has the room.
  */
 .dock { position: relative; }
 
@@ -323,32 +258,8 @@ const summary = computed(() => shown.value.map((section) => `${ section.label }:
   border-top: 1px solid var(--border);
 }
 
-/*
- * Opens downward, from the header's right edge: it hangs under the control that opened it, over
- * the deck, which is where there is room. It opened upward when the mark lived in the bottom-left
- * corner.
- */
-/* A box of nothing that carries the view's tokens to a teleported child. See FocusModal. */
-.dock-layer {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  pointer-events: none;
-}
-
-.dock-layer > * { pointer-events: auto; }
-
-.dock__card {
-  position: fixed;
-  width: min(340px, 78vw);
-  padding: var(--s3);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-lg);
-  background: var(--surface);
-  box-shadow: var(--shadow-3);
-}
-
-.dock__card { right: 0; }
+/* The surface is DevPopover's; this is how wide the list is. */
+.dock__card { width: min(340px, 78vw); }
 
 .dock__head {
   display: flex;
@@ -496,8 +407,4 @@ const summary = computed(() => shown.value.map((section) => `${ section.label }:
 
 .dock__empty { margin: 0; color: var(--text-muted); font-size: var(--t-sm); line-height: 1.5; }
 
-.dock-enter-active { transition: opacity var(--fast) var(--ease-out), transform var(--fast) var(--ease-out); }
-.dock-leave-active { transition: opacity var(--fast) linear; }
-.dock-enter-from,
-.dock-leave-to { opacity: 0; transform: translateY(4px); }
 </style>

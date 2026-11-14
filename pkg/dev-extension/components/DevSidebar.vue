@@ -1255,6 +1255,7 @@ export default {
       :card="card"
       @keep="keepCard"
       @hide="hideCard"
+      @drop="dropCard"
     >
       <template
         v-if="card.item.room"

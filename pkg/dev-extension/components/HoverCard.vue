@@ -7,40 +7,46 @@
 // from. They are the same thing, so they are one thing now, and anything else that wants a
 // card on a row gets the same card.
 //
-// Two decisions are the whole of why this is a component rather than a div in each list:
+// It is a DevPopover beside the row: out of the scrolling column, placed where it fits, and shut
+// by Escape or a press elsewhere as well as by the pointer leaving. It stays while the pointer is
+// on the card itself, which is what makes what is in it usable rather than just readable - the
+// links, and the row's actions, which is where they belong: a control that is only there while
+// the pointer is on the row is a control you have to chase.
 //
-//   - it is teleported to the body and positioned `fixed`. A card inside a scrolling column is
-//     either clipped by it or makes it scroll; neither is something a person wants from resting
-//     the pointer on a row.
-//   - it stays while the pointer is on the card itself. That is what makes what is in it usable
-//     rather than just readable - the links, and now the row's actions, which is where they
-//     belong: a control that is only there while the pointer is on the row is a control you
-//     have to chase.
-//
-// The timing and the anchoring are in hover-card.js, which the lists mix in.
+// When it comes and goes is hover-card.js, which the lists mix in.
+import DevPopover from './DevPopover.vue';
+
 export default {
   name: 'HoverCard',
 
+  components: { DevPopover },
+
   props: {
-    /** Where it goes and what it says: { top, left, title, lines, links }. See hover-card.js. */
+    /** What it says and what it hangs from: { anchor, title, lines, links }. See hover-card.js. */
     card: {
       type:     Object,
       required: true,
     },
   },
 
-  emits: ['keep', 'hide'],
+  /** `keep` and `hide` are the pointer arriving and leaving; `drop` is Escape or a press elsewhere. */
+  emits: ['keep', 'hide', 'drop'],
 };
 </script>
 
 <template>
-  <Teleport to="body">
-    <div
-      class="dev-card"
-      :style="{ top: `${ card.top }px`, left: `${ card.left }px` }"
-      @mouseenter="$emit('keep')"
-      @mouseleave="$emit('hide')"
-    >
+  <DevPopover
+    open
+    side="right"
+    role="dialog"
+    :aria-label="card.title || 'Details'"
+    :anchor="card.anchor"
+    :holds="false"
+    @close="$emit('drop')"
+    @mouseenter="$emit('keep')"
+    @mouseleave="$emit('hide')"
+  >
+    <div class="dev-card">
       <div
         v-if="card.title"
         class="dev-card__title"
@@ -75,19 +81,13 @@ export default {
         <slot name="actions" />
       </div>
     </div>
-  </Teleport>
+  </DevPopover>
 </template>
 
 <style lang="scss" scoped>
   .dev-card {
-    position:      fixed;
-    z-index:       1000;
     max-width:     340px;
     padding:       10px 12px;
-    border:        1px solid var(--border);
-    border-radius: var(--r-sm);
-    background:    var(--body-bg);
-    box-shadow:    0 4px 16px rgba(0, 0, 0, 0.25);
     font-size:     12px;
     line-height:   1.4;
     color:         var(--body-text);

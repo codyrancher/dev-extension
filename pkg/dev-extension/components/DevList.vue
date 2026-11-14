@@ -476,6 +476,7 @@ export default {
       :card="card"
       @keep="keepCard"
       @hide="hideCard"
+      @drop="dropCard"
     >
       <template
         v-if="canDelete(card.item)"
