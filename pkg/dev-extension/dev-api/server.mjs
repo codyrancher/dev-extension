@@ -2871,8 +2871,16 @@ const OPENAPI = {
       post: {
         operationId: 'refreshConversations',
         summary:     'Run one listing now rather than waiting for the stream or the next read.',
-        description: 'For a caller that has just started or ended a conversation, and the doorbell the claude hook rings when a turn starts and when it stops: agents-api is asked for a list read after this request (its `/conversations/now`). One listing in flight at a time, however many callers press it.',
+        description: 'For a caller that has just started or ended a conversation and wants the snapshot after it: agents-api is asked for a list read after this request (its `/conversations/now`). One listing in flight at a time, however many callers press it.',
         responses:   { 200: { description: 'The snapshot, after the listing.' } },
+      },
+    },
+    '/conversations/ring': {
+      post: {
+        operationId: 'ringConversations',
+        summary:     'The claude hook\'s doorbell: start a listing and answer at once.',
+        description: 'Rung by the hook when a turn starts and when one settles. The same listing as /conversations/refresh, not waited for: the hook runs inside the turn, and claude waits for it on UserPromptSubmit before the turn begins.',
+        responses:   { 200: { description: '`{ rung: true }`, before the listing has run.' } },
       },
     },
     '/focus': {
@@ -7731,6 +7739,15 @@ const routes = [
     await listingTick({ fresh: true });
 
     return conversationsAnswer(new URL('http://dev-api/conversations'));
+  }],
+  // The hook's doorbell: the same look, answered before it is done. The hook runs inside claude's
+  // turn - on UserPromptSubmit claude waits for it before the turn starts - and a refresh answers
+  // only after agents-api's fresh read, about two seconds, so a hook asking that held every prompt
+  // for its whole one-second timeout.
+  ['POST', /^\/conversations\/ring$/, async() => {
+    listingTick({ fresh: true }).catch((e) => console.error('[dev-api] conversation listing failed:', e.message || e));
+
+    return { rung: true };
   }],
   ['GET', /^\/templates$/, async() => ({ templates: await apps() })],
   // What a workspace is laid out from: the extension's own files, with the skills, rules and

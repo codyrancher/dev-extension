@@ -374,11 +374,11 @@ async function ring(event, payload = {}) {
 test('the hook rings the doorbell when a turn starts, as well as when one settles', async() => {
   const started = await ring('UserPromptSubmit', { prompt: 'Fix it.' });
 
-  assert.deepEqual(started.rang, ['POST /conversations/refresh']);
+  assert.deepEqual(started.rang, ['POST /conversations/ring']);
   assert.equal(started.state.event, 'UserPromptSubmit', 'after the state file it is ringing about was written');
 
   for (const event of ['Stop', 'Notification', 'SessionEnd']) {
-    assert.deepEqual((await ring(event)).rang, ['POST /conversations/refresh'], event);
+    assert.deepEqual((await ring(event)).rang, ['POST /conversations/ring'], event);
   }
   // Not for the CLI coming up, which is not a turn's edge.
   assert.deepEqual((await ring('SessionStart')).rang, []);
@@ -387,7 +387,7 @@ test('the hook rings the doorbell when a turn starts, as well as when one settle
   const hook = read('seed/chat-hook.mjs');
 
   assert.match(hook, /const NOTIFY = new Set\(\['UserPromptSubmit', 'Stop', 'Notification', 'SessionEnd'\]\);/);
-  assert.match(hook, /await fetch\(`\$\{ api \}\/conversations\/refresh`, \{ method: 'POST', signal: AbortSignal\.timeout\(1000\) \}\);\n\s+\} catch \{ \/\* the sweep will find it \*\/ \}/);
+  assert.match(hook, /await fetch\(`\$\{ api \}\/conversations\/ring`, \{ method: 'POST', signal: AbortSignal\.timeout\(1000\) \}\);\n\s+\} catch \{ \/\* the sweep will find it \*\/ \}/);
 });
 
 test('a dev-api that does not answer costs the turn at most the hook\'s second', async() => {
@@ -686,4 +686,13 @@ test('the sidebar, the rail and auto-stop take the document, and nothing polls t
   // The public API's two state reads are the document, and say when they cannot.
   assert.match(fnOf(agent, 'export async function conversationActivity('), /const states = await conversationStatesById\(project\);\s+if \(!states\) \{\s+throw/);
   assert.match(fnOf(agent, 'export async function projectConversations('), /const states = await conversationStatesById\(\);\s+if \(!states\) \{\s+throw/);
+});
+
+test('the doorbell answers before the listing it starts, so a hook never waits out a read', () => {
+  const route = server.slice(server.indexOf("['POST', /^\\/conversations\\/ring$/"), server.indexOf("['GET', /^\\/templates$/"));
+
+  assert.match(route, /listingTick\(\{ fresh: true \}\)\.catch\(/, 'started, its failure logged');
+  assert.doesNotMatch(route, /await listingTick/, 'not waited for');
+  assert.match(route, /return \{ rung: true \};/);
+  assert.match(server, /'\/conversations\/ring': \{/, 'documented');
 });

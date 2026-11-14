@@ -147,6 +147,10 @@ try {
  * shorter than agents-api's two-second tick was never `working` there, so without this the dot
  * did not move for it at all, and a longer one moved only when the tick came round.
  *
+ * `/conversations/ring`, which starts that read and answers at once, not `/conversations/refresh`,
+ * which answers after it: claude waits for this hook on UserPromptSubmit before the turn begins,
+ * and the read takes about two seconds, so waiting for it held every prompt for the whole second.
+ *
  * It carries no state. agents-api re-reads everything itself, and it must - the two facts that
  * decide a conversation's state are tmux liveness and the transcript's mtime, and a hook can see
  * neither. So this says "look", never "here is what happened", and there is nothing to trust.
@@ -175,7 +179,7 @@ if (NOTIFY.has(event.event)) {
   const api = process.env.CLAUDE_HARNESS_API || 'http://dev-api.dev-system.svc.cluster.local:8080';
 
   try {
-    await fetch(`${ api }/conversations/refresh`, { method: 'POST', signal: AbortSignal.timeout(1000) });
+    await fetch(`${ api }/conversations/ring`, { method: 'POST', signal: AbortSignal.timeout(1000) });
   } catch { /* the sweep will find it */ }
 }
 
