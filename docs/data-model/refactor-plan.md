@@ -59,7 +59,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 4 | Delete dead and per-tab paths; memo pod names; trim the sweep; dev-terminal repair moved from step 11 | done | 0.3.758 |
 | 5 | `/vpn`, `/tools` and secrets pushed, with adaptive floors | done | 0.3.759 |
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
-| A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | doing (A1, A2 done) | 0.3.761-0.3.763 |
+| A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | doing (A1-A3 done) | 0.3.761-0.3.765 |
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | todo | |
 | C | ui-aggregator-api as an aggregated API that knows the caller | todo | |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
@@ -107,6 +107,8 @@ Same method as the baseline (one visible workspace tab, last 6-7 whole minutes).
 | 6 (0.3.760) | - | - | statuses carry rev, gen (Installation uid) and error; a workspace deleted and made again under its name got a new gen and an empty row; with dev-api unreachable the rail says "dev-api is not answering" rather than deriving stages |
 | A1 (0.3.761) | - | - | the agents-api Service exists and the agent pod did not roll; dev-api reaches it over HTTP (ok, version 3, startedBy dev-api: one restart because the old service lacked /conversations); 49 conversations, 0 state disagreements with dev-api's listing; the listing also holds 99 orphans (state files of ended conversations) that A2 drops |
 | A2 (0.3.762, 0.3.763) | - | - | no `exec:agents sessions.sh states-all` (was the listing's exec); agents-api 1.3 HTTP calls/min plus its stream. A Stop reached the `/conversations` document 2.1 s later (hook 19:58:35.189, written 19:58:37.326; the doorbell's read waits for a fresh `states-all` run). A 5.8 s turn the listing never saw `working` still moved `stops` 1 → 2: 0.3.763's fix (below). Left in the agent pod: `sessions.sh list` 0.7/min, `su` 0.7, `mkdir`, `shell.sh`, `node -c`, `export` (A4's lifecycle writes) |
+| A3 before (0.3.763) | 73.8 | 290 | page `k8s:get pods/proxy` 40: agents-api's `/served` counted 520 `/chat` in 14.3 min, so nearly all of it is an open chat's 1.5 s poll |
+| A3 (0.3.764, 0.3.765) | 77 | 318 | page `k8s:get pods/proxy` 40 → 0 (page `k8s` is now 3, all `nodes/proxy`); the chat's poll is `dev-api:GET /agents-api/chat` 40 and dev-api `http:agents-api` 43.6. Two "Load earlier" presses: two 200s from `/agents-api/earlier`, the chat 12021 → 13433 characters. On a scratch turn the sidebar dot went `working` 2.8 s after the hook's UserPromptSubmit and back 5.0 s after its Stop; dev-api's push reached the page 0.06-0.12 s after its write, so the seconds are agents-api's read (below) |
 
 The estimates were off in both directions, so this table, not §3.3, is the baseline each later step is
 measured against. Reproduce with `scratchpad/mob/calls.mjs <workspace> <minutes>` (headless Chrome on
@@ -150,6 +152,31 @@ agents-api is started and supervised by dev-api (the lease holder) instead of by
 - **A second message queued before a conversation starts replaces the first (A4).** `queueFirstMessage`
   writes `.queue/<id>` whole, so a message sent while the setup's first message is still waiting (an
   automation, say) erases it; only the last one is typed. A4's queue route appends.
+
+### Found while verifying A3
+
+- **The doorbell must not wait for the read (fixed in 0.3.764, before release).** Ringing on
+  UserPromptSubmit put the hook in front of every turn, and `/conversations/refresh` answers after
+  agents-api's fresh read, so every prompt would have waited out the hook's one-second timeout. The hook
+  rings `POST /conversations/ring`, which starts the read and answers at once.
+- **Every page watching `/conversations` cost twelve ConfigMap GETs a minute (fixed in 0.3.765).** The hub
+  re-reads a watched topic every five seconds and the document's memo was two seconds. dev-api is its
+  writer, so the memo now lasts the listing floor: dev-api's `k8s:get configmaps` 23.5 → 8 a minute with
+  the hub still reading the topic 12 times (from memory), below the 11 before A3.
+- **A doorbell's read waits for a whole `states-all` run (A4).** agents-api answers `/conversations/now`
+  with a run that began after the ring, and waits out one in flight first: 2.7 s from UserPromptSubmit and
+  4.9 s from Stop to dev-api's write, measured. The hook knows its conversation, so the ring can name it
+  and agents-api can read that one conversation's facts; A4 adds that route alongside the lifecycle ones.
+- **The chat is still a poll, now through dev-api (A5).** 40 reads a minute per open chat moved from the
+  apiserver's pods proxy to dev-api, which relays each one. A5's stream pass-through is where the chat
+  becomes pushed.
+- **The pass-through widens who can read a chat (C).** Through the pods proxy a reader needed `pods/proxy`
+  on the agent pod; `/agents-api/*` serves whoever reaches dev-api's service proxy, the same audience as
+  every other dev-api route. Step C's caller identity is where this narrows again.
+- **What the browser still does to the agent pod.** Exec fallbacks for these reads when dev-api cannot
+  answer, and the lifecycle writes (A4); typing and terminals (A5); the file explorer's listing and a
+  reference in `ranchers.ts`, not yet assigned to a step. Installing the agent pod's objects stays in the
+  browser by design.
 
 ## Verification rules
 
