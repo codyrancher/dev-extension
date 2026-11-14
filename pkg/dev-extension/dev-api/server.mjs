@@ -12798,8 +12798,10 @@ async function runningAgentPod() {
  * stages its context, queues its first message and marks who started it, and says whether its pane
  * is running, as `POST /conversations/<verb>` and `GET /conversations/pane` (seed/agent/state-api.mjs).
  * Each runs the sessions.sh verb this file ran by exec, as the same user, and agents-api takes them
- * one at a time per conversation. What is still done here by exec is the pane itself - starting it
- * (shell.sh) and typing into it (pane-send.mjs) - which step A5 moves.
+ * one at a time per conversation. A route the service does not serve is replaced once (the
+ * supervised restart, agents-api.mjs) and is then a 503 that says so: none of these is done by exec
+ * any more. What is still done here by exec is the pane itself - starting it (shell.sh) and typing
+ * into it (pane-send.mjs) - which step A5 moves.
  */
 
 /**
@@ -12812,8 +12814,7 @@ function agentsApiWrite(path, payload, opts) {
 
 /** A new conversation, its id allocated in the agent pod and its title written: `{ id, title }`. */
 async function newConversation({ workspace = '', location = '', title = '' } = {}) {
-  const made = await agentsOrExec('/conversations/new', () => agentsApiWrite('/conversations/new', { workspace, location, title }),
-    () => newConversationByExec({ workspace, location, title }));
+  const made = await agentsApiWrite('/conversations/new', { workspace, location, title });
 
   if (!CONVERSATION_ID.test(String(made?.id || ''))) {
     throw new Error(`The agent pod answered "${ String(made?.id || '').slice(0, 80) }" when asked for a conversation.`);
@@ -12836,8 +12837,7 @@ async function newConversation({ workspace = '', location = '', title = '' } = {
  */
 async function conversationsIn(workspace) {
   const own = new RegExp(`^p-${ workspace }(_[a-z0-9-]+)?-\\d+$`);
-  const listed = await agentsOrExec('/project-sessions/now', () => agentsApi(`/project-sessions/now?project=${ encodeURIComponent(workspace) }`),
-    () => listByExec(workspace));
+  const listed = await agentsApi(`/project-sessions/now?project=${ encodeURIComponent(workspace) }`);
 
   if (!listed?.ok) {
     throw new Error(`${ workspace }'s conversations could not be listed: ${ listed?.error || 'agents-api did not say why' }.`);
@@ -12862,7 +12862,7 @@ async function paneOf(id) {
   if (!CONVERSATION_ID.test(id)) {
     throw new Error(`"${ String(id).slice(0, 60) }" is not a conversation id.`);
   }
-  const pane = await agentsOrExec('/conversations/pane', () => agentsApi(`/conversations/pane?id=${ encodeURIComponent(id) }`), () => paneByExec(id));
+  const pane = await agentsApi(`/conversations/pane?id=${ encodeURIComponent(id) }`);
 
   if (!pane?.ok) {
     throw new Error(`Whether ${ id }'s pane is running could not be told: ${ pane?.error || 'agents-api did not say why' }.`);
@@ -12878,7 +12878,7 @@ async function paneAlive(id) {
 
 /** Context the agent is given with the first thing said, and the chat does not draw (chat-hook.mjs). */
 async function stageContext(id, text) {
-  const staged = await agentsOrExec('/conversations/context', () => agentsApiWrite('/conversations/context', { id, text }), () => stageByExec(id, text));
+  const staged = await agentsApiWrite('/conversations/context', { id, text });
 
   if (!staged?.ok) {
     throw new Error('The conversation\'s context could not be written into the agent pod.');
@@ -12892,7 +12892,7 @@ async function stageContext(id, text) {
  * is waiting now, which is what to type in if the pane started without reading it.
  */
 async function queueFirstMessage(id, text) {
-  const queued = await agentsOrExec('/conversations/queue', () => agentsApiWrite('/conversations/queue', { id, text }), () => queueByExec(id, text));
+  const queued = await agentsApiWrite('/conversations/queue', { id, text });
 
   if (!queued?.ok) {
     throw new Error('The first message could not be queued in the agent pod.');
@@ -12906,213 +12906,17 @@ async function queueFirstMessage(id, text) {
  * it again. Only that: a message queued after it stays waiting.
  */
 async function unqueueMessage(id, text) {
-  await agentsOrExec('/conversations/unqueue', () => agentsApiWrite('/conversations/unqueue', { id, text }), () => unqueueByExec(id, text));
+  await agentsApiWrite('/conversations/unqueue', { id, text });
 }
 
 /** Who started a conversation, `panel` or `api`, beside it in the agent pod (markSessionOrigin in agent.ts). */
 async function markOrigin(id, by) {
-  const marked = await agentsOrExec('/conversations/origin', () => agentsApiWrite('/conversations/origin', { id, by }), () => originByExec(id, by));
+  const marked = await agentsApiWrite('/conversations/origin', { id, by });
 
   if (!marked?.ok) {
     throw new Error(`Who started ${ id } could not be written into the agent pod.`);
   }
 }
-
-/*
- * ── TRANSITIONAL (step A4a): exec, for an agents-api that does not serve a route yet ─────────
- *
- * Remove this block - agentsOrExec and every `…ByExec` below - once step A4b has shipped and been
- * verified.
- *
- * A publish writes the new seed and rolls dev-api together, but agents-api goes on running the code
- * it started with until the lease holder replaces it, and the replacement runs whatever seed the
- * kubelet has synced by then, which can be a minute behind. Until then the lifecycle routes are not
- * there, and without this every `POST /workspaces` with a message, every automation's agent, every
- * setup's delivery and every delete's ending of conversations failed for that minute of every
- * release - and the owner's automations post into workspaces exactly that way.
- *
- * So for exactly that answer - the route certainly missing: a 404 or 405 from this version after
- * the supervised restart (`error.missing`, agents-api.mjs) - the call is made the way it was before
- * A4, by exec. Never for the script's own refusal (400, 409, 500) and never for a timeout or a lost
- * connection, after which a write may already have run: doing it again by exec would make a second
- * conversation or say a message twice. The queue is appended under the lock the pane takes to read
- * it (sessions.sh `queue`), by a script of its own rather than the seed's `queue` verb, which the
- * pod may not have yet - so the window cannot lose a message either.
- */
-
-/** The routes this process is using exec for now, so each is said once a spell. */
-const agentsExecSpell = new Set();
-
-/** `viaApi`, or `viaExec` when agents-api does not serve `route` yet; said once a spell. */
-async function agentsOrExec(route, viaApi, viaExec) {
-  let answer;
-
-  try {
-    answer = await viaApi();
-  } catch (e) {
-    if (!e?.missing) {
-      throw e;
-    }
-    if (!agentsExecSpell.has(route)) {
-      agentsExecSpell.add(route);
-      console.log(`[dev-api] agents-api does not serve ${ route } yet; using exec until it does`);
-    }
-
-    return viaExec();
-  }
-  if (agentsExecSpell.delete(route)) {
-    console.log(`[dev-api] agents-api serves ${ route } now; no more exec for it`);
-  }
-
-  return answer;
-}
-
-/** One command in the agent pod by exec: its stdout, which is how each fallback says it worked. */
-async function agentPodExec(argv, timeoutMs = 30_000) {
-  return inAgent(await runningAgentPod(), argv, timeoutMs);
-}
-
-/** The line between two queued messages: sessions.sh's QUEUE_SEPARATOR, which the pane reads past. */
-const AGENTS_QUEUE_SEPARATOR = '--- Another message, sent before this conversation started: ---';
-
-async function newConversationByExec({ workspace, location, title }) {
-  const id = (await agentPodExec(['/bin/sh', '/seed/sessions.sh', 'new', workspace, location])).trim().split('\n').pop() || '';
-
-  if (!CONVERSATION_ID.test(id) || !title) {
-    return { id, title: '' };
-  }
-  const named = (await agentPodExec(['/bin/sh', '/seed/sessions.sh', 'rename', id, title])).trim().endsWith('ok');
-
-  return { id, title: named ? title : '', error: named ? '' : 'It was made but not named.' };
-}
-
-async function listByExec(workspace) {
-  return { ok: true, text: await agentPodExec(['/bin/sh', '/seed/sessions.sh', 'list', workspace]) };
-}
-
-/** Null-free: `ok` is false without `@@END`, since a listing cut off must end nothing. */
-async function heldByExec() {
-  const lines = (await agentPodExec(['/bin/sh', '/seed/sessions.sh', 'ids'])).split('\n').map((line) => line.trim());
-
-  return { ok: lines.includes('@@END'), ids: lines.filter((line) => line && line !== '@@END') };
-}
-
-async function endByExec(id) {
-  return { ok: (await agentPodExec(['/bin/sh', '/seed/sessions.sh', 'end', id])).trim().endsWith('ok') };
-}
-
-/** sessions.sh `pane`'s answer, as root asks it: tmux as the pane's user, the rest as itself. */
-function paneExecScript() {
-  return [
-    'R="$1"; I="$2"',
-    'if su node -c "tmux has-session -t mc-$I" >/dev/null 2>&1; then',
-    '  echo alive',
-    `  P=$(su node -c "tmux display-message -p -t mc-$I '#{pane_pid}'" 2>/dev/null)`,
-    '  [ -n "$P" ] && ps -o comm= --ppid "$P" 2>/dev/null | sed "s/^/child /"',
-    'fi',
-    '[ -f "$R/.queue/$I" ] && echo queued',
-    'echo @@END',
-  ].join('\n');
-}
-
-/** `{ ok, alive, agent, queued }` from what sessions.sh `pane` or paneExecScript printed. */
-function paneFromLines(text) {
-  const lines = String(text || '').split('\n').map((line) => line.trim());
-  const ok = lines.includes('@@END');
-
-  return {
-    ok, error: ok ? '' : 'The pane could not be asked about.', alive: lines.includes('alive'), agent: lines.some((line) => /^child (claude|agy)\b/.test(line)), queued: lines.includes('queued'),
-  };
-}
-
-async function paneByExec(id) {
-  return paneFromLines(await agentPodExec(['/bin/sh', '-c', paneExecScript(), 'pane', AGENT_DIR, id], 20_000));
-}
-
-/** The context, written whole and renamed into place for the hook, owned by the pane's user. */
-function stageExecScript() {
-  return [
-    'D="$1/sessions"; T="$D/.$2.context.md.$$"',
-    'mkdir -p "$D" && printf %s "$3" | base64 -d > "$T" && { chown 1000:1000 "$T" 2>/dev/null; mv -f "$T" "$D/$2.context.md"; } && echo STAGED',
-  ].join('\n');
-}
-
-async function stageByExec(id, text) {
-  return { ok: (await agentPodExec(['/bin/sh', '-c', stageExecScript(), 'stage', AGENT_DIR, id, Buffer.from(text, 'utf8').toString('base64')])).includes('STAGED') };
-}
-
-/**
- * sessions.sh `queue`, as root: appended after what is waiting, with the separator between, under
- * the `.queue` directory's flock - the lock claude-session.sh and agy-session.sh take to read and
- * remove it. Then all that is waiting, after `@@QUEUED`.
- */
-function queueExecScript() {
-  return [
-    'R="$1"; I="$2"; Q="$R/.queue"; F="$Q/$I"',
-    'mkdir -p "$Q" && chown 1000:1000 "$Q" 2>/dev/null',
-    'in=$(mktemp) || exit 0',
-    'printf %s "$3" | base64 -d > "$in"',
-    '[ -s "$in" ] || { rm -f "$in"; echo EMPTY; exit 0; }',
-    'exec 9<"$Q"',
-    'if command -v flock >/dev/null 2>&1 && ! flock -w 10 9; then rm -f "$in"; echo LOCKED; exit 0; fi',
-    '[ -s "$F" ] && printf "\\n\\n%s\\n\\n" "$4" >> "$F"',
-    'cat "$in" >> "$F" || { rm -f "$in"; echo FAILED; exit 0; }',
-    'chown 1000:1000 "$F" 2>/dev/null',
-    'rm -f "$in"',
-    'echo @@QUEUED',
-    'cat "$F"',
-  ].join('\n');
-}
-
-async function queueByExec(id, text) {
-  const out = await agentPodExec(['/bin/sh', '-c', queueExecScript(), 'queue', AGENT_DIR, id, Buffer.from(text, 'utf8').toString('base64'), AGENTS_QUEUE_SEPARATOR]);
-  const at = out.indexOf('@@QUEUED\n');
-
-  return at < 0 ? { ok: false } : { ok: true, queued: out.slice(at + 9) };
-}
-
-/** sessions.sh `unqueue`, as root: only what was typed goes, under the same lock. */
-function unqueueExecScript() {
-  return [
-    'R="$1"; I="$2"; Q="$R/.queue"; F="$Q/$I"',
-    '[ -d "$Q" ] || { echo UNQUEUED; exit 0; }',
-    'said=$(mktemp) || exit 0',
-    'printf %s "$3" | base64 -d > "$said"',
-    'exec 9<"$Q"',
-    'command -v flock >/dev/null 2>&1 && flock -w 10 9',
-    'n=$(wc -c < "$said")',
-    'if [ "$n" -eq 0 ] || cmp -s "$said" "$F"; then',
-    '  rm -f "$F"',
-    'elif [ -f "$F" ] && head -c "$n" "$F" | cmp -s - "$said"; then',
-    '  sep=$(mktemp); rest=$(mktemp)',
-    '  printf "\\n\\n%s\\n\\n" "$4" > "$sep"; m=$(wc -c < "$sep")',
-    '  tail -c +$((n + 1)) "$F" > "$rest"',
-    '  if head -c "$m" "$rest" | cmp -s - "$sep"; then tail -c +$((m + 1)) "$rest" > "$Q/.$I.left"; else cat "$rest" > "$Q/.$I.left"; fi',
-    '  chown 1000:1000 "$Q/.$I.left" 2>/dev/null; mv -f "$Q/.$I.left" "$F"; rm -f "$sep" "$rest"',
-    '  [ -s "$F" ] || rm -f "$F"',
-    'fi',
-    'rm -f "$said"',
-    'echo UNQUEUED',
-  ].join('\n');
-}
-
-async function unqueueByExec(id, text) {
-  return { ok: (await agentPodExec(['/bin/sh', '-c', unqueueExecScript(), 'unqueue', AGENT_DIR, id, Buffer.from(text || '', 'utf8').toString('base64'), AGENTS_QUEUE_SEPARATOR])).includes('UNQUEUED') };
-}
-
-/** The origin marker, renamed into place. */
-function originExecScript() {
-  return [
-    'D="$1/sessions"; T="$D/.$2.by.$$"',
-    'mkdir -p "$D" && printf %s "$3" > "$T" && mv -f "$T" "$D/$2.by" && echo MARKED',
-  ].join('\n');
-}
-
-async function originByExec(id, by) {
-  return { ok: (await agentPodExec(['/bin/sh', '-c', originExecScript(), 'origin', AGENT_DIR, id, by])).includes('MARKED') };
-}
-
-// ── end of TRANSITIONAL ──────────────────────────────────────────────────────────────────────
 
 /** What each end of pane-send.mjs's script means, said the way a page shows it. */
 const PANE_SEND_FAILURE = {
@@ -13292,9 +13096,9 @@ async function wsConversation(workspace, message) {
 // What the routes beside `/conversations` do (POST /conversations, PATCH and DELETE
 // /conversations/{id}, and its queue, context, start, fork and screen). The page did each of these
 // by exec in the agent pod until A4b. Each is one of the helpers above, the ones dev-api's own
-// workspace service uses - agents-api's routes, with the A4a block's exec only where agents-api
-// does not serve one yet - so the page and dev-api change a conversation the same way. Starting a
-// pane is still an exec of shell.sh here, as it is for the setup; step A5 moves the pane.
+// workspace service uses - agents-api's routes, and nothing else - so the page and dev-api change a
+// conversation the same way. Starting a pane is still an exec of shell.sh here, as it is for the
+// setup; step A5 moves the pane.
 
 /** A fork's copy: a transcript can be tens of megabytes. Over agents-api's own bound for it, so its answer arrives. */
 const CONVERSATION_FORK_MS = 150_000;
@@ -15477,14 +15281,14 @@ async function readPlanUsage() {
  * there); null when it cannot say, which is not "none": a listing cut off must end nothing.
  */
 async function heldConversations() {
-  const held = await agentsOrExec('/conversations/held', () => agentsApi('/conversations/held'), () => heldByExec()).catch(() => null);
+  const held = await agentsApi('/conversations/held').catch(() => null);
 
   return held?.ok && Array.isArray(held.ids) ? held.ids.filter((id) => CONVERSATION_ID.test(id)) : null;
 }
 
 /** End one, as the page's close does: through agents-api, which takes it in its turn. */
 async function endHeldConversation(id) {
-  return !!(await agentsOrExec('/conversations/end', () => agentsApiWrite('/conversations/end', { id }), () => endByExec(id)))?.ok;
+  return !!(await agentsApiWrite('/conversations/end', { id }))?.ok;
 }
 
 /** Screenshots whose conversation has ended, and loose ones no conversation still mentions. See sessions.sh. */

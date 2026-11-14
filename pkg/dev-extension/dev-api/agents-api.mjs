@@ -161,22 +161,11 @@ export function agentsApiReason(answer, want = AGENTS_API_VERSION) {
 }
 
 /**
- * Whether the service certainly does not serve the path asked for: a 404 from this version, or the
- * 405 one from before the writes answered every POST with. Said on a thrown error as `missing`, for
- * a caller with another way to do it (server.mjs, agentsOrExec).
- */
-export function agentsApiMissing(answer, want = AGENTS_API_VERSION) {
-  const status = Number(answer?.status) || 0;
-
-  return (status === 404 || status === 405) && Number(answer?.version) === want;
-}
-
-/**
  * Whether a write certainly did not run, so that asking again cannot do it twice: refused at the
- * token (401, which the service checks before anything else), at a path it does not serve
- * (agentsApiMissing), or never delivered (nothing listening, no such name). A write that timed
- * out or lost its connection may well have run - a conversation made, a message queued - and is
- * not asked again.
+ * token (401, which the service checks before anything else), at a path it does not serve (a 404
+ * from this version, or the 405 one from before the writes answered every POST with), or never
+ * delivered (nothing listening, no such name). A write that timed out or lost its connection may
+ * well have run - a conversation made, a message queued - and is not asked again.
  */
 export function agentsApiUnsent(answer, want = AGENTS_API_VERSION) {
   const status = Number(answer?.status) || 0;
@@ -185,7 +174,7 @@ export function agentsApiUnsent(answer, want = AGENTS_API_VERSION) {
     return ['ECONNREFUSED', ...AGENTS_API_NO_SERVICE].includes(answer?.code);
   }
 
-  return status === 401 || agentsApiMissing(answer, want);
+  return status === 401 || ((status === 404 || status === 405) && Number(answer?.version) === want);
 }
 
 /**
@@ -401,7 +390,6 @@ export function agentsApiSupervisor({
     error.status = 503;
     // What agents-api itself answered, 0 for nothing: a caller can tell a route it lacks from an outage.
     error.upstream = answer.status;
-    error.missing = agentsApiMissing(answer, want);
     throw error;
   }
 
@@ -459,8 +447,6 @@ export function agentsApiSupervisor({
 
     error.status = 503;
     error.upstream = answer.status;
-    // The path is not served, so the write did not run: the one case a caller may do it another way.
-    error.missing = agentsApiMissing(answer, want);
     throw error;
   }
 

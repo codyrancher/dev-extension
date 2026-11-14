@@ -398,11 +398,9 @@ test('a fork with nothing to copy is a 409 that says so; one elsewhere or onto i
 
 // ── dev-api: the routes as they ship, served over HTTP against that agents-api ──────────────
 
-/** What A4a's lifecycle uses, with the transitional exec each falls back to; and what A4b adds. */
-const HELPERS = ['agentsApi', 'agentsApiWrite', 'agentsOrExec', 'agentPodExec', 'inAgent', 'newConversation', 'newConversationByExec', 'conversationsIn',
-  'listByExec', 'paneOf', 'paneAlive', 'paneByExec', 'paneExecScript', 'paneFromLines', 'stageContext', 'stageByExec', 'stageExecScript',
-  'queueFirstMessage', 'queueByExec', 'queueExecScript', 'unqueueMessage', 'unqueueByExec', 'unqueueExecScript', 'markOrigin', 'originByExec',
-  'originExecScript', 'heldConversations', 'heldByExec', 'endHeldConversation', 'endByExec', 'wsStartPane',
+/** What A4a's lifecycle uses, and what A4b adds. */
+const HELPERS = ['agentsApi', 'agentsApiWrite', 'inAgent', 'newConversation', 'conversationsIn', 'paneOf', 'paneAlive', 'stageContext', 'queueFirstMessage',
+  'unqueueMessage', 'markOrigin', 'heldConversations', 'endHeldConversation', 'wsStartPane',
   'conversationsRing', 'conversationsListFresh', 'conversationCli', 'conversationPaneStart', 'conversationPrepare', 'conversationCreate', 'conversationRename', 'conversationEnd',
   'conversationQueue', 'conversationUnqueue', 'conversationContext', 'conversationStart', 'conversationFork', 'conversationScreen'];
 
@@ -494,7 +492,7 @@ async function devApiRig(t, { agentsUrl = `http://127.0.0.1:${ port }`, deleting
     console:         { error: () => {}, log: () => {} },
   };
   const code = [
-    line('const CONVERSATION_ID ='), line('const agentsExecSpell ='), line('const AGENTS_QUEUE_SEPARATOR ='), line('const CONVERSATION_FORK_MS ='),
+    line('const CONVERSATION_ID ='), line('const CONVERSATION_FORK_MS ='),
     ...HELPERS.map(slice),
     `const routes = [\n${ routeTable() }];`,
   ].join('\n');
@@ -819,16 +817,17 @@ test('the routes are dev-api\'s own: dispatched with their bodies, documented, a
   assert.match(slice('conversationRename'), /agentsApiWrite\('\/conversations\/rename', \{ id, title \}\)/);
   assert.match(slice('conversationFork'), /agentsApiWrite\('\/conversations\/fork', \{ id: made\.id, source: id, cli: [^}]+\}, \{ timeoutMs: CONVERSATION_FORK_MS \}\)/);
   assert.match(slice('conversationScreen'), /await agentsApi\(`\/conversations\/screen\?id=\$\{ encodeURIComponent\(id\) \}&lines=\$\{ n \}`\)/);
-  // No new exec: the A4a block's fallbacks are reached from where they were, and from nowhere new.
+  // No exec, here or in the A4a helpers they call: a route agents-api does not serve is its 503.
   for (const name of ['conversationCreate', 'conversationRename', 'conversationEnd', 'conversationQueue', 'conversationUnqueue', 'conversationContext',
-    'conversationFork', 'conversationScreen', 'conversationsRing']) {
-    assert.doesNotMatch(slice(name), /podExec|inAgent\(|agentPodExec\(|ByExec\(|'\/seed\/sessions\.sh'/, name);
+    'conversationFork', 'conversationScreen', 'conversationsRing', 'newConversation', 'conversationsIn', 'paneOf', 'stageContext', 'queueFirstMessage',
+    'unqueueMessage', 'markOrigin', 'heldConversations', 'endHeldConversation']) {
+    assert.doesNotMatch(slice(name), /podExec|inAgent\(|agentPodExec\(|agentsOrExec\(|ByExec\(|'\/seed\/sessions\.sh'/, name);
   }
   // Starting a pane is still an exec of shell.sh, here as in the setup: step A5's.
   assert.match(slice('conversationPaneStart'), /await wsStartPane\(workspace, id, cli === 'agy' \? 'agy' : ''\);/);
   assert.match(slice('conversationPaneStart'), /await inAgent\(await runningAgentPod\(\), \['\/bin\/sh', '\/seed\/shell\.sh', id, `\$\{ AGENT_DIR \}\/conversations`/);
-  // The A4a block is where it was, to be removed once this has been verified.
-  assert.match(server, /── TRANSITIONAL \(step A4a\)/);
+  // The A4a block's exec fallback is gone, now that this has shipped and been verified (0.3.770).
+  assert.doesNotMatch(server, /TRANSITIONAL|agentsOrExec|agentPodExec|ByExec\(|ExecScript\(/);
 });
 
 test('a request\'s fields, checked: what POST /conversations takes', () => {

@@ -244,8 +244,6 @@ function conversationIn(existing = []) {
   const stubs = {
     // Looked up only to type into, which is still an exec.
     runningAgentPod: async() => ({ metadata: { namespace: 'dev-agents', name: 'agent-0' } }),
-    // agents-api serves every route here; its exec fallback is refactor-stepA4a.test.mjs's.
-    agentsOrExec:    async(route, viaApi) => viaApi(),
     agentsApi:       async(p) => {
       const project = /^\/project-sessions\/now\?project=([a-z0-9-]+)$/.exec(p)?.[1];
 
