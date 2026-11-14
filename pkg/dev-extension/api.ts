@@ -23,6 +23,7 @@ import { browserFallbackDue } from './dev-api/housekeeping.mjs';
 import { note } from './dev-log.mjs';
 import { source } from './source-cache.mjs';
 import { runningPods, forgetPod } from './pod-memo.mjs';
+import { sharedRead } from './read-pacing.mjs';
 import {
   DEV_POD_NAMESPACE as POD_NAMESPACE, DEV_POD_SERVED,
   LABEL_WORKSPACE, LABEL_APP, LABEL_CLUSTER, LABEL_ROLE, workspaceRoot,
@@ -164,8 +165,19 @@ export async function missingCluster(id: string): Promise<boolean> {
   return !!response?.data && !response.data.some((cluster: Json) => cluster.id === id);
 }
 
+/**
+ * Rancher's cluster list, read once for everything one sweep of the sidebar wants it for - the
+ * clusters' room, the Ranchers, the downstream APIs - which was three reads of it a sweep. Shared
+ * while it runs and for a few seconds after; a failure is not kept.
+ */
+const clustersRead: (key: string) => Promise<Json> = sharedRead(() => devFetch('/v3/clusters'), 10_000);
+
+export function readClusters(): Promise<Json> {
+  return clustersRead('');
+}
+
 export async function listClusters(): Promise<DevCluster[]> {
-  const response = await devFetch('/v3/clusters').catch(() => null);
+  const response = await readClusters().catch(() => null);
   /*
    * Active, and also errored-but-still-measurable.
    *
@@ -187,10 +199,7 @@ export async function listClusters(): Promise<DevCluster[]> {
     || (cluster.state === 'error' && bytes(cluster.allocatable?.memory) > 0));
 
   return Promise.all(clusters.map(async(cluster: Json) => {
-    const [nodes, pods] = await Promise.all([
-      devFetch(`${ clusterBase(cluster.id) }/v1/nodes`).catch(() => null),
-      devFetch(`${ clusterBase(cluster.id) }/v1/pods`).catch(() => null),
-    ]);
+    const nodes = await devFetch(`${ clusterBase(cluster.id) }/v1/nodes`).catch(() => null);
 
     // Measured first; the requests-based figures below are the fallback for a cluster whose
     // kubelets cannot be asked through the proxy.
@@ -212,6 +221,9 @@ export async function listClusters(): Promise<DevCluster[]> {
       };
     }
 
+    // Only now the cluster's every pod, which is what the fallback needs and the measurement does
+    // not: it was read beside the nodes on every sweep and thrown away whenever the kubelets answered.
+    const pods = await devFetch(`${ clusterBase(cluster.id) }/v1/pods`).catch(() => null);
     const memoryFree = Math.max(0, bytes(cluster.allocatable?.memory) - bytes(cluster.requested?.memory));
 
     const allocatable = (nodes?.data || [])
@@ -1676,7 +1688,7 @@ export async function refreshWorkspaceApis(clusters: string[]): Promise<void> {
   if (!wanted.length) {
     return;
   }
-  const known = await devFetch('/v3/clusters', { timeoutMs: 8000 }).catch(() => null);
+  const known = await readClusters().catch(() => null);
   // A list that did not arrive proves nothing, so nothing is skipped when it fails.
   const have: Set<string> | null = known?.data ? new Set(known.data.map((cluster: Json) => String(cluster.id))) : null;
 

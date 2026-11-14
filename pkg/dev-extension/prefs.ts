@@ -95,12 +95,53 @@ async function prefsName(): Promise<string> {
   return `dev-prefs-${ await currentOwner() }`;
 }
 
+/**
+ * How long this tab trusts the preferences it last read or wrote.
+ *
+ * They were read again on every sweep of the sidebar, every page that wanted the CLI or the starred
+ * Rancher, and inside every save. This tab's saves keep the copy current (savePrefs); what another
+ * tab or device saved is seen within this long.
+ */
+const PREFS_KEEP_MS = 5 * 60_000;
+
+/** The stored text as last read or written here, by ConfigMap name; a read in flight is shared. */
+const kept = new Map<string, { text: string; at: number }>();
+const reading = new Map<string, Promise<string>>();
+
+/**
+ * The stored text, read now and kept. A read that failed - or a person with no preferences saved
+ * yet, which this cannot tell from one - is no preferences for this call and is not kept, so the
+ * next call asks again rather than going on without them for minutes.
+ */
+async function readStored(name: string): Promise<string> {
+  const found = await devFetch(`${ BASE }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }/${ name }`).catch(() => null);
+  const text = found?.data?.['prefs.json'];
+
+  if (typeof text === 'string') {
+    kept.set(name, { text, at: Date.now() });
+  }
+
+  return text || '{}';
+}
+
 export async function readPrefs(): Promise<DevPrefs> {
   const name = await prefsName();
-  const found = await devFetch(`${ BASE }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }/${ name }`).catch(() => null);
+  const held = kept.get(name);
 
+  if (held && Date.now() - held.at < PREFS_KEEP_MS) {
+    return prefsOf(held.text);
+  }
+  if (!reading.has(name)) {
+    reading.set(name, readStored(name).finally(() => reading.delete(name)));
+  }
+
+  return prefsOf(await (reading.get(name) as Promise<string>));
+}
+
+/** The preferences in a stored text, every field checked; a fresh object each time, so nobody edits the kept copy. */
+function prefsOf(text: string): DevPrefs {
   try {
-    const parsed = JSON.parse(found?.data?.['prefs.json'] || '{}');
+    const parsed = JSON.parse(text || '{}');
 
     return {
       ...EMPTY,
@@ -130,11 +171,15 @@ export async function savePrefs(changes: Partial<DevPrefs>): Promise<void> {
   const name = await prefsName();
   const url = `${ BASE }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }/${ name }`;
   const existing = await devFetch(url).catch(() => null);
-  const prefs: DevPrefs = { ...(await readPrefs()), ...changes };
+  // Merged into what is stored now, never into the kept copy: another tab's save in the last few
+  // minutes is in the ConfigMap and not in this tab's copy, and writing the copy back would undo it.
+  const prefs: DevPrefs = { ...prefsOf(existing?.data?.['prefs.json'] || '{}'), ...changes };
   const data = { 'prefs.json': JSON.stringify(prefs) };
+  const keep = () => kept.set(name, { text: data['prefs.json'], at: Date.now() });
 
   if (existing) {
     await devFetch(url, { method: 'PUT', body: JSON.stringify({ ...existing, data }) });
+    keep();
 
     return;
   }
@@ -152,5 +197,6 @@ export async function savePrefs(changes: Partial<DevPrefs>): Promise<void> {
       data,
     }),
   });
+  keep();
 }
 

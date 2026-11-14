@@ -3,8 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { actionOf } from '../dev-api/automation-rules.mjs';
 import { seedRollout, seedRolloutStep } from '../dev-api/seed-rollout.mjs';
 import { terminalsToRepair } from '../dev-api/workspace-setup.mjs';
@@ -379,4 +380,104 @@ test('every pod lookup goes through the one memo, and every exec or proxy failur
   assert.equal((fnOf(api, 'export function podExecDetail(').match(/forgetPod\(namespace, pod\);/g) || []).length, 3);
   assert.match(fnOf(source('pod-state.ts'), 'function down(it: Known, why: string): PodStateUnavailable {'), /forgetPod\(AGENT_NS, it\.pod\);/);
   assert.match(fnOf(api, 'export async function setWorkspaceRunning('), /forgetPod\(workspaceNamespace\(name\)\);/);
+});
+
+// ── 6. The sweep, trimmed ────────────────────────────────────────────────────────────────────
+
+test('one /v3/clusters read serves the whole sweep, and a cluster\'s pods are read only when its kubelets did not answer', () => {
+  const api = source('api.ts');
+  const list = fnOf(api, 'export async function listClusters(): Promise<DevCluster[]> {');
+
+  assert.match(api, /const clustersRead: \(key: string\) => Promise<Json> = sharedRead\(\(\) => devFetch\('\/v3\/clusters'\), 10_000\);/);
+  assert.match(list, /await readClusters\(\)/);
+  assert.match(fnOf(api, 'export async function refreshWorkspaceApis('), /await readClusters\(\)/);
+  assert.match(source('ranchers.ts'), /readClusters\(\)\.then/);
+  assert.doesNotMatch(source('ranchers.ts'), /devFetch\('\/v3\/clusters'/);
+  // Only missingCluster, which a workspace page asks on its own, still reads it for itself.
+  assert.equal((api.match(/devFetch\('\/v3\/clusters'/g) || []).length, 2);
+  assert.ok(list.indexOf('/v1/pods') > list.indexOf('if (live.length && live.every(Boolean)) {'), 'the pods after the measured return');
+});
+
+test('the Installations come from the store\'s watched list, and a ready Rancher is not re-read for five minutes', () => {
+  const apps = source('apps.ts');
+
+  for (const fn of ['export async function reconcileUnrendered(store: Store): Promise<void> {', 'export async function releaseTerminating(store: Store): Promise<void> {']) {
+    assert.doesNotMatch(fnOf(apps, fn), /force: true/, fn);
+  }
+  const ranchers = source('ranchers.ts');
+  const kept = fnOf(ranchers, 'async function instanceTargetKept(');
+
+  assert.match(ranchers, /const READY_KEEP_MS = 5 \* 60_000;/);
+  assert.match(ranchers, /out\.push\(await instanceTargetKept\(/);
+  assert.match(kept, /if \(kept && cluster\?\.state === 'active' && Date\.now\(\) - kept\.at < READY_KEEP_MS\) \{\n\s*return \{ \.\.\.kept\.target \};/);
+  assert.match(kept, /if \(target\.phase === 'ready' && cluster\?\.state === 'active'\) \{/);
+});
+
+/** prefs.ts, run for real with node's type stripping against a fake ConfigMap. */
+async function prefsRig() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prefs-'));
+  const it = { gets: 0, puts: 0, stored: null, fail: false, clock: Date.now() };
+
+  globalThis.prefsRig = it;
+  fs.writeFileSync(path.join(dir, 'api-stub.mjs'), `
+export const DEV_SYSTEM_NAMESPACE = 'dev-system';
+export const clusterBase = () => '/k8s/clusters/local';
+export const currentOwner = async() => 'me';
+export async function devFetch(url, init = {}) {
+  const it = globalThis.prefsRig;
+  if ((init.method || 'GET') === 'GET') {
+    it.gets++;
+    if (it.fail || !it.stored) throw new Error('HTTP 404');
+    return JSON.parse(JSON.stringify(it.stored));
+  }
+  it.puts++;
+  it.stored = JSON.parse(init.body);
+  return it.stored;
+}
+`);
+  fs.writeFileSync(path.join(dir, 'prefs.ts'), source('prefs.ts').replace(/from '\.\/api'/, "from './api-stub.mjs'"));
+  const realNow = Date.now;
+
+  Date.now = () => it.clock;
+  const prefs = await import(pathToFileURL(path.join(dir, 'prefs.ts')).href);
+
+  return {
+    it, prefs, done: () => {
+      Date.now = realNow;
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test('prefs are read once in five minutes, kept current by this tab\'s saves, and a failed read is not kept', async() => {
+  const { it, prefs, done } = await prefsRig();
+
+  try {
+    it.stored = { metadata: { name: 'dev-prefs-me' }, data: { 'prefs.json': JSON.stringify({ defaultRancher: 'https://a', cli: 'agy' }) } };
+    assert.equal((await prefs.readPrefs()).defaultRancher, 'https://a');
+    const again = await prefs.readPrefs();
+
+    assert.equal(it.gets, 1, 'the sweep\'s second read is the kept one');
+    again.trackedIssues.push('mutated');
+    assert.deepEqual((await prefs.readPrefs()).trackedIssues, [], 'a caller cannot edit the kept copy');
+
+    // Another tab saves; this tab's save merges into what is stored, not into its own copy.
+    it.stored.data['prefs.json'] = JSON.stringify({ defaultRancher: 'https://b', cli: 'agy', trackedIssues: ['o/r#1'] });
+    await prefs.savePrefs({ cli: '' });
+    assert.deepEqual(JSON.parse(it.stored.data['prefs.json']).trackedIssues, ['o/r#1'], 'the other tab\'s change survives');
+    const gets = it.gets;
+    const after = await prefs.readPrefs();
+
+    assert.equal(it.gets, gets, 'the save left the copy current');
+    assert.equal(after.defaultRancher, 'https://b');
+    assert.equal(after.cli, '');
+
+    it.clock += 5 * 60_000 + 1;
+    it.fail = true;
+    assert.equal((await prefs.readPrefs()).defaultRancher, '', 'past five minutes it is read again; failing, there is nothing');
+    it.fail = false;
+    assert.equal((await prefs.readPrefs()).defaultRancher, 'https://b', 'and the failure was not kept');
+  } finally {
+    done();
+  }
 });

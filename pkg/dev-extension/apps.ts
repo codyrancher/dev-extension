@@ -341,7 +341,10 @@ export async function reconcileUnrendered(store: Store): Promise<void> {
     // Workspaces, and the Ranchers the sidebar makes (ranchers.ts): both are this product's
     // Installations, and a Rancher whose bundle was removed to re-render it from a changed App
     // sat unrendered for good while only workspaces were looked at.
-    const all: Json[] = await store.dispatch('management/findAll', { type: APP_INSTANCE, opt: { force: true } });
+    //
+    // The store's list, which it keeps current by watching: a forced LIST on every sweep, here and
+    // in releaseTerminating, read again what the watch had already said.
+    const all: Json[] = await store.dispatch('management/findAll', { type: APP_INSTANCE });
 
     instances = (all || []).filter((instance: Json) => !!instance.metadata?.labels?.[LABEL_WORKSPACE] || instance.metadata?.labels?.['dev.rancher.io/kind'] === 'rancher');
     apps = await store.dispatch('management/findAll', { type: APP }).catch(() => []) || [];
@@ -502,7 +505,8 @@ export async function releaseTerminating(store: Store): Promise<void> {
   let instances: Json[] = [];
 
   try {
-    const all: Json[] = await store.dispatch('management/findAll', { type: APP_INSTANCE, opt: { force: true } });
+    // The store's watched list, as reconcileUnrendered reads it.
+    const all: Json[] = await store.dispatch('management/findAll', { type: APP_INSTANCE });
 
     instances = (all || []).filter((instance: Json) => (
       !!instance.metadata?.deletionTimestamp && typeof instance.releaseWhenEmpty === 'function'

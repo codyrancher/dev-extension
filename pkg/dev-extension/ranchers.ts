@@ -6,7 +6,7 @@
 // a workspace made from My Work or the Create page is pointed at when nobody says otherwise.
 // Kept per person, beside the other preferences (prefs.ts).
 
-import { devFetch, clusterBase, cloudCredentialsManifest, secretValue, DEV_SYSTEM_NAMESPACE } from './api';
+import { devFetch, clusterBase, cloudCredentialsManifest, secretValue, readClusters, DEV_SYSTEM_NAMESPACE } from './api';
 import { APP_INSTANCE } from './config/constants';
 import { AGENT_NS, AGENT_BASE } from './pod';
 import { readPrefs, savePrefs } from './prefs';
@@ -108,7 +108,7 @@ export async function listRanchers(store: Store): Promise<RancherTarget[]> {
   }
 
   const [clusters, bundles, machines] = await Promise.all([
-    devFetch('/v3/clusters').then((r: Json) => r?.data || []).catch(() => []) as Promise<Json[]>,
+    readClusters().then((r: Json) => r?.data || []).catch(() => []) as Promise<Json[]>,
     store.dispatch('management/findAll', { type: 'fleet.cattle.io.bundle' }).catch(() => []) as Promise<Json[]>,
     // The CAPI machines the parent owns for its provisioning-and-cleanup link. Read here rather
     // than from each instance's downstream, because the parent's view of an instance's cluster
@@ -135,7 +135,7 @@ export async function listRanchers(store: Store): Promise<RancherTarget[]> {
       });
       continue;
     }
-    out.push(await instanceTarget(name, instance.metadata?.creationTimestamp || '', cluster, bundle, machine));
+    out.push(await instanceTargetKept(name, instance.metadata?.creationTimestamp || '', cluster, bundle, machine));
   }
 
   // And the ones made directly on EC2, which have no Installation to be found by the loop
@@ -150,6 +150,35 @@ export async function listRanchers(store: Store): Promise<RancherTarget[]> {
   }
 
   return out;
+}
+
+/** How long a Rancher found ready is taken to still be: its three reads were every sweep's. */
+const READY_KEEP_MS = 5 * 60_000;
+/** `<name>@<created>` -> a ready target and when it was found, so a Rancher made again is asked again. */
+const readyTargets = new Map<string, { target: RancherTarget; at: number }>();
+
+/**
+ * instanceTarget, kept for READY_KEEP_MS once it says ready, while the parent still sees the cluster
+ * as active. What those reads decide - the address, whether the admins are in effect - matters until
+ * an instance is first up, and its three GETs on the instance's own cluster were repeated for every
+ * ready Rancher on every sweep.
+ */
+async function instanceTargetKept(name: string, since: string, cluster: Json | undefined, bundle: Json | undefined, machine: Json | undefined): Promise<RancherTarget> {
+  const key = `${ name }@${ since }`;
+  const kept = readyTargets.get(key);
+
+  if (kept && cluster?.state === 'active' && Date.now() - kept.at < READY_KEEP_MS) {
+    return { ...kept.target };
+  }
+  const target = await instanceTarget(name, since, cluster, bundle, machine);
+
+  if (target.phase === 'ready' && cluster?.state === 'active') {
+    readyTargets.set(key, { target: { ...target }, at: Date.now() });
+  } else {
+    readyTargets.delete(key);
+  }
+
+  return target;
 }
 
 async function instanceTarget(name: string, since: string, cluster: Json | undefined, bundle: Json | undefined, machine: Json | undefined): Promise<RancherTarget> {
