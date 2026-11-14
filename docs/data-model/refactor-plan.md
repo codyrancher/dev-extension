@@ -187,8 +187,15 @@ agents-api is started and supervised by dev-api (the lease holder) instead of by
   and the rail re-lists only when a conversation appears or goes. dev-api's create, rename, end and fork
   now read `/project-sessions/now` (which refreshes that cache) before they answer, and a renamed tab
   takes its label from the rename that answered.
-- **The A4a exec fallback is now removable.** It covered the window between a new dev-api and agents-api
-  serving the new routes; the window closed on this cluster with one supervised restart.
+- **The A4a exec fallback is removed (0.3.771).** It covered the window between a new dev-api and
+  agents-api serving the new routes; the window closed on this cluster with one supervised restart. A
+  route agents-api does not serve is now the 503 that says so, after one restart, and nothing is exec'd.
+  dev-api's remaining agent-pod execs are listed in a test that fails on a new one: supervising agents-api,
+  automation runs, typing and pane starts (A5), the tree removal, plan usage and three housekeeping verbs.
+- **Typing, before A5 (0.3.770).** A conversation's terminal on a scratch workspace, 20 keystrokes into
+  claude's prompt, timed from the keystroke's frame leaving the page to the first frame back on the same
+  exec socket (CDP's frame timestamps, so the renderer does not count): median 5.9 ms, p90 8.5 ms, max
+  14.8 ms. `scratchpad/mob/typing.mjs`.
 - **What the browser still does to the agent pod.** Exec fallbacks for these reads when dev-api cannot
   answer, and the lifecycle writes (A4); typing and terminals (A5); the file explorer's listing and a
   reference in `ranchers.ts`, not yet assigned to a step. Installing the agent pod's objects stays in the
