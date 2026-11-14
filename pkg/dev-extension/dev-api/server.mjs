@@ -23,7 +23,9 @@ import { spawn } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { encodeFrame, closeFrame, decodeFrames, joinFrames, handshakeResponse, OP_TEXT, OP_PING, OP_PONG, OP_CLOSE } from './ws-frame.mjs';
 import { newsOf } from './news.mjs';
-import { HUB_LINGER_MS, hubReadIn } from './hub-pace.mjs';
+import {
+  HUB_LINGER_MS, vpnWatchEvery, toolsWatchEvery, hubReadIn, heldFor,
+} from './hub-pace.mjs';
 import {
   itemKey, parseItemKey, itemFileName, newItem, takeDetail, isWanted, pullPaths, checkPaths, PART_FROM, assemblePull, latestRuns, ciFromRest,
   reviewCommentFrom, writeAllowed, writeEffect, withWrites, applyToIssue, opsFor, CONFIRM_MS,
@@ -6022,6 +6024,11 @@ async function toolsOf(workspace) {
   return Promise.all(TOOL_KINDS.map((kind) => toolState(workspace, kind).catch((e) => ({ kind, workspace, error: e.message }))));
 }
 
+/** A workspace's tools moved (every workspace's, with none named): its watched /tools path reads now. */
+function toolsMoved(workspace = '') {
+  hubPublish((p) => (workspace ? p === `/tools/${ workspace }` : p.startsWith('/tools/')));
+}
+
 /**
  * Start a tool, or renew the one that is already there.
  *
@@ -6094,11 +6101,12 @@ async function startTool(workspace, kind, body = {}) {
         throw failure(409, refusal);
       }
 
-      return renderTool(workspace, kind, app, owner, body);
+      return renderTool(workspace, kind, app, owner, body).finally(() => toolsMoved(workspace));
     });
   }
 
-  return renderTool(workspace, kind, app, owner, body);
+  // Published whether it all applied or not: a namespace made before a failure is a tool too.
+  return renderTool(workspace, kind, app, owner, body).finally(() => toolsMoved(workspace));
 }
 
 /** Apply a tool's templates for one workspace, with its lease and its owner on the namespace. */
@@ -6168,6 +6176,7 @@ async function renewTool(workspace, kind, minutes) {
     method: 'PATCH',
     body:   JSON.stringify({ metadata: { annotations: { [LEASE_ANNOTATION]: lease.expires, [LEASE_MINUTES_ANNOTATION]: String(lease.minutes) } } }),
   });
+  toolsMoved(workspace);
 
   return { ...(await podTool(workspace, kind)), ...lease };
 }
@@ -6188,6 +6197,7 @@ async function stopTool(workspace, kind) {
       throw e;
     }
   });
+  toolsMoved(workspace);
   console.log(`[dev-api] released the ${ kind } tool for ${ workspace }`);
 
   return { kind, workspace, running: false };
@@ -6235,6 +6245,9 @@ async function reapTools() {
           console.error(`[dev-api] tools: namespace ${ ns.metadata.name }:`, e.message || e);
         }
       });
+    if (owner) {
+      toolsMoved(owner);
+    }
   }
 
 }
@@ -7742,11 +7755,17 @@ const routes = [
   ['GET', /^\/vpn$/, async() => vpnStatus()],
   ['POST', /^\/vpn\/request$/, async(m, url, body, req) => vpnRequest(req, body || {}, url.searchParams.get('wait'))],
   ['POST', /^\/vpn\/login$/, async(m, url, body, req) => vpnLogin(req, body || {})],
-  ['POST', /^\/vpn\/logout$/, async() => vpnControl('POST', '/logout')],
+  ['POST', /^\/vpn\/logout$/, async() => {
+    try {
+      return await vpnControl('POST', '/logout');
+    } finally {
+      vpnChanged();
+    }
+  }],
   ['POST', /^\/vpn\/dismiss$/, async() => {
     const doc = await vpnDoc();
 
-    await writeDoc(VPN_DOC, VPN_DOC_KEY, { ...doc, dismissedAt: new Date().toISOString() });
+    await vpnWriteDoc({ ...doc, dismissedAt: new Date().toISOString() });
 
     return { dismissed: true };
   }],
@@ -7939,11 +7958,13 @@ const routes = [
     await writeDoc(RANCHER_MASTER_DOC, 'state', {
       host, url: String(body.url || `https://${ host }/dashboard/`), cluster: String(body.cluster || ''), rancher: String(body.rancher || ''), rancherUrl: String(body.rancherUrl || ''), since: new Date().toISOString(),
     });
+    toolsMoved();
 
     return rancherMaster();
   }],
   ['DELETE', /^\/rancher-master$/, async() => {
     await writeDoc(RANCHER_MASTER_DOC, 'state', null);
+    toolsMoved();
 
     return { installed: false };
   }],
@@ -9635,7 +9656,9 @@ const WATCHABLE = [
   [/^\/agent-seed\/rollout$/, 30_000],
   [/^\/workspaces$/, 5_000],
   [/^\/conversations$/, 5_000],
-  [/^\/tools\/[a-z0-9-]+$/, 10_000],
+  // Published by start, stop, renew and the reaper (toolsMoved); read often only while a leased
+  // tool is coming up or going, which nothing announces.
+  [/^\/tools\/[a-z0-9-]+$/, toolsWatchEvery],
   [/^\/focus$/, 10_000],
   [/^\/my-work\/pr\/\d+$/, 30_000],
   [/^\/my-work\/pr\/\d+\/comments$/, 2_500],
@@ -9646,7 +9669,8 @@ const WATCHABLE = [
   [/^\/automations\/events$/, 3_000],
   [/^\/automations\/status$/, 3_000],
   // The VPN: whether it is up, and whether something is waiting for the person to log in.
-  [/^\/vpn$/, 5_000],
+  // Published by its routes (vpnChanged); read often only while the pod is moving through a login.
+  [/^\/vpn$/, (status) => vpnWatchEvery(status, vpnLoggingIn > 0)],
   [/^\/workspaces\/status$/, 3_000],
   [/^\/automations\/runs\/r[0-9a-z]{10,24}$/, 2_000],
   // The GitHub store. Pushed the moment an item moves (hubPublish); the minute is only the floor
@@ -13927,11 +13951,34 @@ async function vpnSecrets(caller = '', fresh = false) {
   return out;
 }
 
+/**
+ * vpn.json, held: dev-api is the only thing that writes it, and it keeps what it wrote (vpnWriteDoc).
+ * Read again after VPN_DOC_HOLD_MS for an ask taken by the other dev-api while two overlap during
+ * a publish.
+ */
+const VPN_DOC_HOLD_MS = 5 * 60_000;
+const vpnDocHeld = heldFor(VPN_DOC_HOLD_MS, () => readDoc(VPN_DOC, VPN_DOC_KEY));
+
 async function vpnDoc() {
-  const doc = (await readDoc(VPN_DOC, VPN_DOC_KEY).catch(() => null)) || {};
+  const doc = (await vpnDocHeld.get().catch(() => null)) || {};
   const asks = (Array.isArray(doc.asks) ? doc.asks : []).filter((a) => Date.now() - (Date.parse(a.at) || 0) < VPN_ASK_MS);
 
   return { ...doc, asks };
+}
+
+/** Write vpn.json, keep it, and tell the pages watching /vpn. */
+async function vpnWriteDoc(doc) {
+  await writeDoc(VPN_DOC, VPN_DOC_KEY, doc);
+  vpnDocHeld.put(doc);
+  vpnChanged();
+}
+
+/** Logins under way here: while there is one, /vpn is read on its short floor (vpnWatchEvery). */
+let vpnLoggingIn = 0;
+
+/** /vpn has moved: the pages watching it read it now rather than at its floor. */
+function vpnChanged() {
+  hubPublish((p) => p === '/vpn');
 }
 
 /**
@@ -13977,7 +14024,7 @@ async function vpnRequest(req, body = {}, waitSeconds = 0) {
   const doc = await vpnDoc();
   const ask = { who, reason: String(body.reason || '').slice(0, 200), at: new Date().toISOString() };
 
-  await writeDoc(VPN_DOC, VPN_DOC_KEY, { ...doc, asks: [...doc.asks.filter((a) => a.who !== who), ask] });
+  await vpnWriteDoc({ ...doc, asks: [...doc.asks.filter((a) => a.who !== who), ask] });
   const until = Date.now() + Math.min(Math.max(Number(waitSeconds) || 0, 0), 600) * 1000;
 
   while (Date.now() < until) {
@@ -14010,27 +14057,36 @@ async function vpnLogin(req, body = {}) {
   if (missing.length) {
     throw failure(409, `Set ${ missing.join(', ') } in Settings → VPN first.`);
   }
-  await ensureVpnPod(true);
-  // The pod may be new: openvpn and tinyproxy are installed as it starts.
-  for (let i = 0; i < 45; i++) {
-    if (await vpnControl('GET', '/status', null, 2_000).then(() => true, () => false)) {
-      break;
+  // Said now and again at the end, and read on the short floor in between: the pod starting and the
+  // tunnel coming up are steps nothing here is told about.
+  vpnLoggingIn++;
+  vpnChanged();
+  try {
+    await ensureVpnPod(true);
+    // The pod may be new: openvpn and tinyproxy are installed as it starts.
+    for (let i = 0; i < 45; i++) {
+      if (await vpnControl('GET', '/status', null, 2_000).then(() => true, () => false)) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
     }
-    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    const state = await vpnControl('POST', '/login', {
+      username: secrets.username, password: secrets.password, ca: secrets.ca, ta: secrets.ta, otp, waitMs: 45_000,
+    }, 60_000);
+
+    if (state.phase === 'connected') {
+      const doc = await vpnDoc();
+
+      await vpnWriteDoc({
+        ...doc, asks: [], dismissedAt: '', lastLogin: { at: new Date().toISOString(), since: state.since },
+      });
+    }
+
+    return state;
+  } finally {
+    vpnLoggingIn--;
+    vpnChanged();
   }
-  const state = await vpnControl('POST', '/login', {
-    username: secrets.username, password: secrets.password, ca: secrets.ca, ta: secrets.ta, otp, waitMs: 45_000,
-  }, 60_000);
-
-  if (state.phase === 'connected') {
-    const doc = await vpnDoc();
-
-    await writeDoc(VPN_DOC, VPN_DOC_KEY, {
-      ...doc, asks: [], dismissedAt: '', lastLogin: { at: new Date().toISOString(), since: state.since },
-    });
-  }
-
-  return state;
 }
 
 const server = http.createServer(async(req, res) => {

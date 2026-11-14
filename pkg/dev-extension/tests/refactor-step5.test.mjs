@@ -188,6 +188,85 @@ test('heldFor holds what this process wrote, without a load', async() => {
   assert.equal(loads, 0);
 });
 
+// ── /vpn ─────────────────────────────────────────────────────────────────────────────────────
+
+/** vpnDoc, vpnWriteDoc and vpnChanged from server.mjs, over a fake ConfigMap and hub. */
+function vpnDocs(stored) {
+  const reads = [];
+  const writes = [];
+  const pushes = [];
+  let cm = stored;
+  const code = between('const VPN_DOC_HOLD_MS', '/**\n * Where the VPN is:');
+  const make = new Function('heldFor', 'readDoc', 'writeDoc', 'hubPublish', 'VPN_DOC', 'VPN_DOC_KEY', 'VPN_ASK_MS',
+    `${ code }\nreturn { vpnDoc, vpnWriteDoc, loggingIn: () => vpnLoggingIn };`);
+
+  return {
+    reads,
+    writes,
+    pushes,
+    ...make(
+      heldFor,
+      async(name, key) => {
+        reads.push(`${ name }/${ key }`);
+
+        return cm;
+      },
+      async(name, key, doc) => {
+        cm = doc;
+        writes.push(doc);
+      },
+      (t) => pushes.push(['/vpn', '/tools/w', '/registrar'].filter((p) => t(p, p))),
+      'dev-vpn-state',
+      'vpn.json',
+      60 * 60_000,
+    ),
+  };
+}
+
+test('vpn.json is read once and then held; a write keeps what it wrote and publishes /vpn', async() => {
+  const now = new Date().toISOString();
+  const old = new Date(Date.now() - 2 * 60 * 60_000).toISOString();
+  const v = vpnDocs({ asks: [{ who: 'a', at: now }, { who: 'lapsed', at: old }], dismissedAt: '' });
+
+  assert.deepEqual((await v.vpnDoc()).asks.map((a) => a.who), ['a'], 'a lapsed ask is not one');
+  await v.vpnDoc();
+  await v.vpnDoc();
+  assert.deepEqual(v.reads, ['dev-vpn-state/vpn.json'], 'one read');
+
+  await v.vpnWriteDoc({ asks: [], dismissedAt: now });
+  assert.deepEqual(v.writes, [{ asks: [], dismissedAt: now }]);
+  assert.deepEqual(v.pushes, [['/vpn']], 'published, and only /vpn');
+  assert.equal((await v.vpnDoc()).dismissedAt, now, 'read back from memory');
+  assert.equal(v.reads.length, 1);
+  assert.equal(v.loggingIn(), 0);
+});
+
+test('the wiring: every write of vpn.json goes through vpnWriteDoc, and logins and logouts publish', () => {
+  assert.equal(server.split('writeDoc(VPN_DOC, VPN_DOC_KEY').length - 1, 1, 'only inside vpnWriteDoc');
+  assert.match(fnOf('async function vpnRequest('), /await vpnWriteDoc\(\{ \.\.\.doc, asks: /);
+  assert.match(server, /\['POST', \/\^\\\/vpn\\\/dismiss\$\/, async\(\) => \{\n\s*const doc = await vpnDoc\(\);\n\n\s*await vpnWriteDoc\(/);
+  assert.match(server, /\['POST', \/\^\\\/vpn\\\/logout\$\/, async\(\) => \{\n\s*try \{\n\s*return await vpnControl\('POST', '\/logout'\);\n\s*\} finally \{\n\s*vpnChanged\(\);/);
+
+  const login = fnOf('async function vpnLogin(');
+
+  assert.match(login, /vpnLoggingIn\+\+;\n\s*vpnChanged\(\);\n\s*try \{/, 'said as it starts');
+  assert.match(login, /\} finally \{\n\s*vpnLoggingIn--;\n\s*vpnChanged\(\);/, 'and as it ends, however it ends');
+  assert.match(login, /await vpnWriteDoc\(\{\n\s*\.\.\.doc, asks: \[\], dismissedAt: '', lastLogin:/);
+  assert.match(server, /\[\/\^\\\/vpn\$\/, \(status\) => vpnWatchEvery\(status, vpnLoggingIn > 0\)\],/, 'its floor is adaptive');
+});
+
+// ── /tools/<ws> ──────────────────────────────────────────────────────────────────────────────
+
+test('the wiring: start, renew, stop and the reaper publish the workspace\'s /tools; its floor is adaptive', () => {
+  assert.match(fnOf('function toolsMoved('), /hubPublish\(\(p\) => \(workspace \? p === `\/tools\/\$\{ workspace \}` : p\.startsWith\('\/tools\/'\)\)\);/);
+  assert.equal(fnOf('async function startTool(').split('renderTool(workspace, kind, app, owner, body).finally(() => toolsMoved(workspace))').length - 1, 2,
+    'both ways in, whether it applied or not');
+  assert.match(fnOf('async function renewTool('), /method: 'PATCH',[\s\S]*\}\);\n\s*toolsMoved\(workspace\);/);
+  assert.match(fnOf('async function stopTool('), /method: 'DELETE' \}\)[\s\S]*\}\);\n\s*toolsMoved\(workspace\);/);
+  assert.match(fnOf('async function reapTools('), /if \(owner\) \{\n\s*toolsMoved\(owner\);/);
+  assert.match(server, /\[\/\^\\\/tools\\\/\[a-z0-9-\]\+\$\/, toolsWatchEvery\],/);
+});
+
 // ── The hub: adaptive floors and the linger ─────────────────────────────────────────────────
 
 /** The hub from server.mjs - pump, hubPublish, join, leave - over fake routes and a fake clock. */
