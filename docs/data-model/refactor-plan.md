@@ -105,6 +105,7 @@ Same method as the baseline (one visible workspace tab, last 6-7 whole minutes).
 | 4 (0.3.758) | 74 | 280 | Steve pods 74 → 1.8, configmaps 40 → 3; left on the page: state-api via pods/proxy 40 (step A). Rollout adopted the seed once; a deleted dev-terminal was written back in 9 s |
 | 5 (0.3.759) | 75 | 203 | dev-api: /vpn reads 12 → 1, VPN HTTP 12 → 1, secret LISTs 8 → 1, /tools reads 6 → 1, namespace GETs 24 → 4, rancher-master 6 → 1; a tool start reached a /tools subscriber 20 ms after the start answered |
 | 6 (0.3.760) | - | - | statuses carry rev, gen (Installation uid) and error; a workspace deleted and made again under its name got a new gen and an empty row; with dev-api unreachable the rail says "dev-api is not answering" rather than deriving stages |
+| A1 (0.3.761) | - | - | the agents-api Service exists and the agent pod did not roll; dev-api reaches it over HTTP (ok, version 3, startedBy dev-api: one restart because the old service lacked /conversations); 49 conversations, 0 state disagreements with dev-api's listing; the listing also holds 99 orphans (state files of ended conversations) that A2 drops |
 
 The estimates were off in both directions, so this table, not §3.3, is the baseline each later step is
 measured against. Reproduce with `scratchpad/mob/calls.mjs <workspace> <minutes>` (headless Chrome on
