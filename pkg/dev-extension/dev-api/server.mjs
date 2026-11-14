@@ -24,7 +24,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { encodeFrame, closeFrame, decodeFrames, joinFrames, handshakeResponse, OP_TEXT, OP_PING, OP_PONG, OP_CLOSE } from './ws-frame.mjs';
 import { newsOf } from './news.mjs';
 import {
-  HUB_LINGER_MS, vpnWatchEvery, toolsWatchEvery, hubReadIn, heldFor,
+  HUB_LINGER_MS, vpnWatchEvery, toolsWatchEvery, hubReadIn, heldFor, SECRET_STORES_HOLD_MS, RANCHER_MASTER_HOLD_MS,
 } from './hub-pace.mjs';
 import {
   itemKey, parseItemKey, itemFileName, newItem, takeDetail, isWanted, pullPaths, checkPaths, PART_FROM, assemblePull, latestRuns, ciFromRest,
@@ -493,8 +493,18 @@ async function ownerOfCaller(req) {
   return (await callerOf(req)).owner;
 }
 
+/**
+ * The stores themselves: one LIST, shared by every key and every caller for SECRET_STORES_HOLD_MS.
+ *
+ * Each key used to be a LIST of its own - the VPN's status alone was four every 30 s - for objects
+ * that change when the person saves Settings. That save writes the Secret from the browser, so
+ * nothing here hears of it: the hold is what bounds how long a new value takes to be used, and a
+ * reader that must not miss one (the VPN login) forgets it first.
+ */
+const secretStores = heldFor(SECRET_STORES_HOLD_MS, () => k8s(`/api/v1/namespaces/${ NAMESPACE }/secrets?labelSelector=${ SECRET_KIND_LABEL }%3Dsecrets`));
+
 async function secretFromStores(key, caller = '') {
-  const list = await k8s(`/api/v1/namespaces/${ NAMESPACE }/secrets?labelSelector=${ SECRET_KIND_LABEL }%3Dsecrets`);
+  const list = await secretStores.get();
   const holding = (list.items || []).filter((secret) => secret.data?.[key]);
 
   if (!holding.length) {
@@ -5829,7 +5839,19 @@ async function masterStatus(host) {
   return null;
 }
 
-async function rancherMaster() {
+/**
+ * Where rancher-master is and what it is serving, held for RANCHER_MASTER_HOLD_MS: every
+ * workspace's /tools answer includes it, and each read was a ConfigMap GET and a fetch to its host.
+ * Forgotten when the Tools page moves it (PUT and DELETE /rancher-master); GET /rancher-master
+ * reads it fresh.
+ */
+const rancherMasterHeld = heldFor(RANCHER_MASTER_HOLD_MS, () => rancherMasterNow());
+
+function rancherMaster() {
+  return rancherMasterHeld.get();
+}
+
+async function rancherMasterNow() {
   const where = await readDoc(RANCHER_MASTER_DOC, 'state');
 
   if (!where?.host) {
@@ -7948,7 +7970,9 @@ const routes = [
     return { tools, limits: TOOL_LIMITS };
   }],
   ['GET', /^\/tools\/([a-z0-9-]+)$/, async(m) => ({ workspace: m[1], tools: await toolsOf(m[1]) })],
-  ['GET', /^\/rancher-master$/, async() => rancherMaster()],
+  // Fresh, and kept for the /tools reads: the Tools page changes pause and pin on the master's own
+  // cluster, out of dev-api's sight, and reads this back to see them take effect.
+  ['GET', /^\/rancher-master$/, async() => rancherMasterHeld.get(true)],
   ['PUT', /^\/rancher-master$/, async(m, url, body) => {
     const host = String(body?.host || '');
 
@@ -7958,12 +7982,14 @@ const routes = [
     await writeDoc(RANCHER_MASTER_DOC, 'state', {
       host, url: String(body.url || `https://${ host }/dashboard/`), cluster: String(body.cluster || ''), rancher: String(body.rancher || ''), rancherUrl: String(body.rancherUrl || ''), since: new Date().toISOString(),
     });
+    rancherMasterHeld.forget();
     toolsMoved();
 
     return rancherMaster();
   }],
   ['DELETE', /^\/rancher-master$/, async() => {
     await writeDoc(RANCHER_MASTER_DOC, 'state', null);
+    rancherMasterHeld.forget();
     toolsMoved();
 
     return { installed: false };
@@ -13932,21 +13958,16 @@ async function vpnControl(method, route, body = null, timeoutMs = 8_000) {
   return answer;
 }
 
-/** Which of the four the secret store holds: the login needs all of them. Held 30s for the watch. */
-const vpnSecretsHeld = new Map();
-
+/** Which of the four the secret store holds: the login needs all of them. */
 async function vpnSecrets(caller = '', fresh = false) {
-  const held = vpnSecretsHeld.get(caller);
-
-  if (!fresh && held && Date.now() - held.at < 30_000) {
-    return held.value;
+  if (fresh) {
+    secretStores.forget();
   }
   const out = {};
 
   for (const [name, key] of Object.entries(VPN_SECRETS)) {
     out[name] = await secretFromStores(key, caller).catch(() => '');
   }
-  vpnSecretsHeld.set(caller, { at: Date.now(), value: out });
 
   return out;
 }

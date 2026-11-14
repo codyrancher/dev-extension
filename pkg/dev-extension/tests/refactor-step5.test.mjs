@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { newsOf } from '../dev-api/news.mjs';
 import {
-  HUB_LINGER_MS, VPN_IDLE_EVERY_MS, VPN_BUSY_EVERY_MS, TOOLS_IDLE_EVERY_MS, TOOLS_BUSY_EVERY_MS,
+  HUB_LINGER_MS, VPN_IDLE_EVERY_MS, VPN_BUSY_EVERY_MS, TOOLS_IDLE_EVERY_MS, TOOLS_BUSY_EVERY_MS, SECRET_STORES_HOLD_MS,
   vpnWatchEvery, toolsWatchEvery, hubReadIn, heldFor,
 } from '../dev-api/hub-pace.mjs';
 
@@ -188,6 +188,56 @@ test('heldFor holds what this process wrote, without a load', async() => {
   assert.equal(loads, 0);
 });
 
+// ── One secret-store LIST ────────────────────────────────────────────────────────────────────
+
+/** secretStores and secretFromStores from server.mjs, over a fake apiserver. */
+function secretReader(items) {
+  const lists = [];
+  const code = between('const secretStores = heldFor(', '/**\n * The GitHub token, cached for a minute');
+  const make = new Function('heldFor', 'SECRET_STORES_HOLD_MS', 'k8s', 'NAMESPACE', 'SECRET_KIND_LABEL', 'failure',
+    `${ code }\nreturn { secretFromStores, secretStores };`);
+  let t = 0;
+  const reader = make((ms, load) => heldFor(ms, load, () => t), SECRET_STORES_HOLD_MS, async(p) => {
+    lists.push(p);
+
+    return { items };
+  }, 'dev-system', 'dev.rancher.io/kind', (status, message) => Object.assign(new Error(message), { status }));
+
+  return {
+    lists, ...reader, at: (ms) => {
+      t = ms;
+    },
+  };
+}
+
+test('every key and every caller is answered from one LIST of the stores, held for 30 s', async() => {
+  const b64 = (s) => Buffer.from(s).toString('base64');
+  const r = secretReader([{ metadata: { name: 'dev-secrets-alice' }, data: { GH_TOKEN: b64('gh'), JIRA_TOKEN: b64('jira'), VPN_USERNAME: b64('al') } }]);
+
+  for (const key of ['GH_TOKEN', 'JIRA_TOKEN', 'CONFLUENCE_TOKEN', 'VPN_USERNAME', 'VPN_PASSWORD', 'VPN_CA', 'VPN_TLS_AUTH', 'GIT_NAME']) {
+    await r.secretFromStores(key);
+  }
+  assert.equal(await r.secretFromStores('GH_TOKEN', 'alice'), 'gh');
+  assert.equal(await r.secretFromStores('JIRA_TOKEN'), 'jira');
+  assert.equal(r.lists.length, 1, 'one LIST for all of them');
+  assert.match(r.lists[0], /\/api\/v1\/namespaces\/dev-system\/secrets\?labelSelector=dev\.rancher\.io\/kind%3Dsecrets/);
+
+  r.at(SECRET_STORES_HOLD_MS);
+  await r.secretFromStores('GH_TOKEN');
+  assert.equal(r.lists.length, 2, 'and again once the hold is up');
+
+  r.secretStores.forget();
+  await r.secretFromStores('VPN_CA');
+  assert.equal(r.lists.length, 3, 'a forget reads the stores again');
+});
+
+test('the wiring: the readers share secretStores, and the VPN login forgets it first', () => {
+  assert.doesNotMatch(fnOf('async function secretFromStores('), /k8s\(/, 'no LIST of its own');
+  assert.ok(!server.includes('vpnSecretsHeld'), 'the per-caller VPN hold went with it');
+  assert.match(fnOf('async function vpnSecrets('), /if \(fresh\) \{\n\s*secretStores\.forget\(\);/);
+  assert.match(fnOf('async function vpnLogin('), /await vpnSecrets\(await ownerOfCaller\(req\), true\)/);
+});
+
 // ── /vpn ─────────────────────────────────────────────────────────────────────────────────────
 
 /** vpnDoc, vpnWriteDoc and vpnChanged from server.mjs, over a fake ConfigMap and hub. */
@@ -255,7 +305,7 @@ test('the wiring: every write of vpn.json goes through vpnWriteDoc, and logins a
   assert.match(server, /\[\/\^\\\/vpn\$\/, \(status\) => vpnWatchEvery\(status, vpnLoggingIn > 0\)\],/, 'its floor is adaptive');
 });
 
-// ── /tools/<ws> ──────────────────────────────────────────────────────────────────────────────
+// ── /tools/<ws> and rancher-master ───────────────────────────────────────────────────────────
 
 test('the wiring: start, renew, stop and the reaper publish the workspace\'s /tools; its floor is adaptive', () => {
   assert.match(fnOf('function toolsMoved('), /hubPublish\(\(p\) => \(workspace \? p === `\/tools\/\$\{ workspace \}` : p\.startsWith\('\/tools\/'\)\)\);/);
@@ -265,6 +315,19 @@ test('the wiring: start, renew, stop and the reaper publish the workspace\'s /to
   assert.match(fnOf('async function stopTool('), /method: 'DELETE' \}\)[\s\S]*\}\);\n\s*toolsMoved\(workspace\);/);
   assert.match(fnOf('async function reapTools('), /if \(owner\) \{\n\s*toolsMoved\(owner\);/);
   assert.match(server, /\[\/\^\\\/tools\\\/\[a-z0-9-\]\+\$\/, toolsWatchEvery\],/);
+});
+
+test('rancher-master is held for 30 s for the /tools reads, and forgotten when the Tools page moves it', () => {
+  assert.match(server, /const rancherMasterHeld = heldFor\(RANCHER_MASTER_HOLD_MS, \(\) => rancherMasterNow\(\)\);/);
+  assert.match(fnOf('function rancherMaster('), /return rancherMasterHeld\.get\(\);/);
+  assert.match(server, /\['GET', \/\^\\\/rancher-master\$\/, async\(\) => rancherMasterHeld\.get\(true\)\],/,
+    'but the Tools page reads it fresh: pause and pin change on the master\'s own cluster, out of dev-api\'s sight');
+  for (const verb of ['PUT', 'DELETE']) {
+    const at = server.indexOf(`['${ verb }', /^\\/rancher-master$/`);
+    const route = server.slice(at, server.indexOf('}],', at));
+
+    assert.match(route, /rancherMasterHeld\.forget\(\);\n\s*toolsMoved\(\);/, verb);
+  }
 });
 
 // ── The hub: adaptive floors and the linger ─────────────────────────────────────────────────
