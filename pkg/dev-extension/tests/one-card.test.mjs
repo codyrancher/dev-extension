@@ -158,3 +158,12 @@ test('a heading over part of a page is a Section, not an h3 or a span with a cla
   }
   assert.doesNotMatch(source('components/WorkspaceRail.vue'), /workspace-rail__section-title/);
 });
+
+test('the strips\' chips set their own line height, not Rancher\'s 40px for every button', () => {
+  const rail = source('components/WorkspaceRail.vue');
+  const tools = source('components/WorkspaceTools.vue');
+  const rule = (text, name) => text.slice(text.indexOf(`  &__${ name } {`), text.indexOf('\n  }\n', text.indexOf(`  &__${ name } {`)));
+
+  assert.match(rule(rail, 'came-back-item'), /line-height:\s+1\.3;/);
+  assert.match(rule(tools, 'chip'), /line-height:\s+1\.3;/);
+});

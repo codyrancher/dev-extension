@@ -6460,6 +6460,9 @@ export default {
     gap:           6px;
     min-height:    0;
     padding:       4px 10px;
+    // Its own, not Rancher's: every <button> there has `line-height: 40px`, which made each of
+    // these a 50px slab in a strip meant to be one line of chips.
+    line-height:   1.3;
     border:        1px solid transparent;
     border-radius: var(--r-sm);
     background:    transparent;

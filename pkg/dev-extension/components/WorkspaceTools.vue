@@ -929,6 +929,8 @@ export default {
     background:    transparent;
     color:         var(--input-label);
     font-size:     12px;
+    // Its own, not Rancher's 40px button line-height, which made each chip a 50px slab.
+    line-height:   1.3;
     text-align:    left;
     cursor:        pointer;
 
