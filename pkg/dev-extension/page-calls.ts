@@ -1,0 +1,88 @@
+/**
+ * What this page calls, counted by kind: `window.__devCalls.report(5)` gives the last five whole
+ * minutes. The browser half of the data-model refactor's measure (docs/data-model/refactor-plan.md,
+ * step 0); dev-api's half is GET /system/calls.
+ *
+ * Counted where the requests leave the page rather than at each call site - fifteen-odd places
+ * fetch, and more open sockets - so nothing is missed and nothing has to remember to count. `fetch`
+ * is nearly all the extension's own; `xhr:` is mostly Rancher's (its store uses XHR) and is kept
+ * apart for that reason. Only counting: every call goes through unchanged.
+ */
+import { callCounter, browserCallKey } from './call-counter.mjs';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Any = any;
+
+const counter = callCounter();
+
+/** Count one call; events.ts counts each pushed frame through this. */
+export function countPageCall(key: string, n = 1): void {
+  counter.count(key, n);
+}
+
+/** What kind of socket a URL opens. */
+function socketKind(url: string): string {
+  if (/\/exec\?/.test(url)) {
+    return 'exec';
+  }
+  if (/\/services\/https?:dev-api:\d+\/proxy/.test(url)) {
+    return 'dev-api events';
+  }
+  if (/\/v1\/subscribe/.test(url)) {
+    return 'steve subscribe';
+  }
+  if (/:8111\/proxy/.test(url)) {
+    return 'state-api';
+  }
+
+  return 'other';
+}
+
+/** Wrap fetch, XHR, WebSocket and EventSource once, at load. */
+export function countPageCalls(): void {
+  const w = window as Any;
+
+  if (typeof window === 'undefined' || w.__devCalls) {
+    return;
+  }
+  const origin = window.location.origin;
+  const fetchUncounted = window.fetch.bind(window);
+
+  window.fetch = ((input: Any, init?: Any) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input?.url;
+
+    counter.count(browserCallKey(init?.method || input?.method || 'GET', String(url || ''), origin));
+
+    return fetchUncounted(input, init);
+  }) as typeof window.fetch;
+
+  const open = XMLHttpRequest.prototype.open;
+
+  XMLHttpRequest.prototype.open = function(this: XMLHttpRequest, method: string, url: string | URL, ...rest: Any[]) {
+    counter.count(`xhr:${ browserCallKey(method, String(url), origin) }`);
+
+    return (open as Any).call(this, method, url, ...rest);
+  } as Any;
+
+  const SocketUncounted = window.WebSocket;
+
+  w.WebSocket = class extends SocketUncounted {
+    constructor(url: string | URL, protocols?: string | string[]) {
+      counter.count(`socket:${ socketKind(String(url)) }`);
+      super(url, protocols);
+    }
+  };
+
+  if (window.EventSource) {
+    const StreamUncounted = window.EventSource;
+
+    w.EventSource = class extends StreamUncounted {
+      constructor(url: string | URL, init?: EventSourceInit) {
+        counter.count(`socket:${ socketKind(String(url)) } (sse)`);
+        super(url, init);
+      }
+    };
+  }
+
+  w.__devCalls = { report: (minutes = 5) => counter.report(minutes) };
+}

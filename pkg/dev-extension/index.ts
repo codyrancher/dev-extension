@@ -21,11 +21,15 @@ import { ADD_TO_APP_ACTION } from './config/types';
 import { ensureAgent } from './agent';
 import { registerAgentOverlay } from './overlay';
 import { installBrowserApi } from './public-api';
+import { countPageCalls } from './page-calls';
 import { keepThemeLocal } from './theme-local';
 import { whenLoggedIn } from './dashboard-app';
 
 // Init the package
 export default function(plugin: IPlugin): void {
+  // Counting what the page calls, before anything calls anything: see page-calls.ts.
+  countPageCalls();
+
   // ── Agents ────────────────────────────────────────────────────────────────────────────────
   //
   // First, and before anything that needs a cluster: the API other code places a pane with has

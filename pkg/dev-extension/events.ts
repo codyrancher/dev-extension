@@ -29,6 +29,8 @@
  * socket is not up, every watch that was given a `fetch` is on its own timer, and the moment it
  * comes up they stop.
  */
+import { countPageCall } from './page-calls';
+import { shapeOf } from './call-counter.mjs';
 import { clusterBase, devFetch } from './api';
 import { backoffMs, wasStable, subscription } from './events-retry.mjs';
 import { newsOf } from './dev-api/news.mjs';
@@ -218,6 +220,7 @@ function onFrame(text: string) {
   if (!watch) {
     return;
   }
+  countPageCall(`push:${ shapeOf(String(message.t)) }`);
 
   if (message.e) {
     // A path the server cannot answer. Say it once, and let this watch fetch for itself - the

@@ -72,9 +72,61 @@ import {
 import { strataHtmlToMarkdown, strataMarkdownToHtml, strataNoteLines } from './strata-markdown.mjs';
 import { searchCql, searchLimit, searchResult, pageAnswer } from './confluence.mjs';
 import { STAGING_CHARTS, IMAGE_REGISTRIES, RANCHER_REPO, stagingVersions, releasedVersions, imageExists, registryTags } from './rancher-images.mjs';
+import { callCounter, k8sCall, shapeOf, execCallKey } from '../call-counter.mjs';
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = 'https://kubernetes.default.svc';
+
+/*
+ * Every call this process makes, counted by kind a minute at a time and served on GET
+ * /system/calls: the measure each step of the data-model refactor is checked against (docs/
+ * data-model/refactor-plan.md, step 0). Everything outbound goes through `fetch` - the apiserver,
+ * GitHub, Jira, Confluence, the in-cluster services - so wrapping it once counts them all; execs
+ * are counted in podExec and the hub's reads and frames in pump and hubPublish.
+ */
+const outboundCalls = callCounter();
+const fetchUncounted = globalThis.fetch;
+
+function keyOfServerCall(method, url) {
+  let u;
+
+  try {
+    u = new URL(url);
+  } catch {
+    return 'other:unparsed';
+  }
+  if (`${ u.protocol }//${ u.host }` === ROOT) {
+    return `k8s:${ k8sCall(method, `${ u.pathname }${ u.search }`) || `${ method } ${ shapeOf(u.pathname) }` }`;
+  }
+  if (u.hostname === 'api.github.com') {
+    return u.pathname === '/graphql' ? 'github:graphql' : `github:rest ${ method }`;
+  }
+  if (/(^|\.)jira\./.test(u.hostname)) {
+    return 'jira:rest';
+  }
+  if (/(^|\.)confluence\./.test(u.hostname)) {
+    return 'confluence:rest';
+  }
+
+  return `http:${ u.hostname }`;
+}
+
+globalThis.fetch = (input, init = {}) => {
+  const url = typeof input === 'string' ? input : input?.url || String(input);
+  const method = String(init?.method || input?.method || 'GET').toUpperCase();
+  const key = keyOfServerCall(method, url);
+
+  outboundCalls.count(key);
+
+  return fetchUncounted(input, init).then((response) => {
+    // A conditional read the far end answered from its cache: still a call, but a cheap one.
+    if (response.status === 304) {
+      outboundCalls.count(`${ key.split(':')[0] }:304`);
+    }
+
+    return response;
+  });
+};
 const SA = '/var/run/secrets/kubernetes.io/serviceaccount';
 const TOKEN = fs.readFileSync(`${ SA }/token`, 'utf8').trim();
 const NAMESPACE = process.env.DEV_SYSTEM_NAMESPACE || 'dev-system';
@@ -218,6 +270,8 @@ function b64url(text) {
  * reconcile loop is a loop that never ticks again.
  */
 function podExec(namespace, pod, container, command, waitMs = EXEC_WAIT_MS) {
+  outboundCalls.count(execCallKey(namespace, command));
+
   return new Promise((resolve) => {
     const params = new URLSearchParams({ container, stdout: 'true', stderr: 'true', stdin: 'false', tty: 'false' });
 
@@ -2648,6 +2702,21 @@ const OPENAPI = {
           'without the workspace\'s pod.',
         ].join('\n'),
         responses: { 200: { description: 'One entry per name asked for.' } },
+      },
+    },
+    '/system/calls': {
+      get: {
+        operationId: 'readSystemCalls',
+        summary:     'What this process has been calling, a minute at a time.',
+        description: [
+          'Every outbound call counted by kind - `k8s:list pods`, `github:graphql`, `exec:agents',
+          'sessions.sh states-all`, `hub:read /workspaces/status` - over the last `minutes` whole',
+          'minutes (default 5, at most 30). `perMinute` is each kind\'s rate, `groups` the same summed by',
+          'the part before the colon, `covered` how many minutes the figures are over. The measure the',
+          'data-model refactor checks each step against.',
+        ].join('\n'),
+        parameters:  [{ name: 'minutes', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 30 } }],
+        responses:   { 200: { description: 'The rates.' } },
       },
     },
     '/system/stats': {
@@ -7407,6 +7476,8 @@ const routes = [
    * Zeroes rather than an error when a source cannot be read. A bar that cannot be drawn is a
    * missing bar; it is not worth failing a page over, and `ok` says which happened.
    */
+  // What this process has been calling, a minute at a time: see `outboundCalls`.
+  ['GET', /^\/system\/calls$/, async(m, url) => outboundCalls.report(Number(url.searchParams.get('minutes')) || 5)],
   ['GET', /^\/system\/stats$/, async() => {
     let memTotal = 0;
     let memUsed = 0;
@@ -9557,6 +9628,7 @@ async function pump(watch) {
     return;
   }
   watch.reading = true;
+  outboundCalls.count(`hub:read ${ shapeOf(watch.path) }`);
   try {
     const value = await runGet(watch.path, watch.req);
     const text = JSON.stringify(value ?? null);
@@ -9567,6 +9639,7 @@ async function pump(watch) {
       watch.text = text;
       watch.error = '';
       watch.rev++;
+      outboundCalls.count(`hub:frame ${ shapeOf(watch.path) }`, watch.subs.size);
       for (const client of watch.subs) {
         client.send(`{"t":${ JSON.stringify(watch.path) },"r":${ watch.rev },"d":${ text }}`);
       }
@@ -9604,6 +9677,7 @@ function hubPublish(test) {
     if (!test(watch.path.split('?')[0], watch.path)) {
       continue;
     }
+    outboundCalls.count(`hub:publish ${ shapeOf(watch.path) }`);
     if (watch.reading) {
       watch.again = true;
     } else {
