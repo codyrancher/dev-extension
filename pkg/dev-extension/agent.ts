@@ -8,8 +8,9 @@
 //
 // It is made the way the service is made: a ConfigMap holding the pod's source, a Deployment
 // running stock node over it, and both fingerprinted so a cluster running last month's copy is
-// replaced rather than left alone. There is no Service, because nothing here is served - the
-// only way in is the exec subresource, which addresses a pod.
+// replaced rather than left alone. Its terminals are the exec subresource, which addresses a pod;
+// the one thing served is the pod's state service on 8111 (seed/agent/state-api.mjs), which
+// dev-api reaches through the `agents-api` Service made here.
 //
 // Its terminal is PodTerminal, and its panes are shell.sh, tmux and a claude loop - the same
 // scripts Extension Studio's dev-server pods run, carried here in seed/ for this pod.
@@ -245,8 +246,9 @@ function deploymentSpec(): Record<string, unknown> {
               // this Secret, and the pod comes up local-only without it.
               { name: 'downstream-exec', mountPath: '/var/run/downstream-exec', readOnly: true },
             ],
-            // No probes. There is no port and nothing to ask; a pod with neither is Ready as
-            // soon as it is Running, which for this one is the truth.
+            // No probes, and no port declared: the state service on 8111 is started by an exec
+            // rather than by the pod, and the agents-api Service targets it by number. A pod with
+            // neither is Ready as soon as it is Running, which for this one is the truth.
           }],
           volumes: [
             { name: 'seed', configMap: { name: AGENT_OBJECT } },
@@ -305,7 +307,45 @@ export function sharedSteps(): InstallStep[] {
   ];
 }
 
-/** The two objects, in the order they have to be made: a Deployment naming an absent ConfigMap never starts. */
+/** The Service dev-api reaches the agent pod's state service through. See dev-api/agents-api.mjs. */
+export const AGENTS_API_SERVICE = 'agents-api';
+/** The port state-api.sh starts it on, which the pod's template does not declare: see agentsApiServiceBody. */
+export const AGENTS_API_PORT = 8111;
+
+/**
+ * agents-api: the agent pod's state service, by name, for dev-api.
+ *
+ * A Service rather than the pod's IP, because the pod is replaced and its name and address go with
+ * it. The port is targeted by number and not declared on the container: declaring it would change
+ * the Deployment's spec, which would roll the pod and end every conversation in it. Selected by
+ * the same label the Deployment's pods carry, so it follows whichever pod is running.
+ */
+export function agentsApiServiceBody(): Record<string, unknown> {
+  const spec = {
+    type:     'ClusterIP',
+    selector: { app: AGENT_OBJECT },
+    ports:    [{
+      name: 'http', protocol: 'TCP', port: AGENTS_API_PORT, targetPort: AGENTS_API_PORT,
+    }],
+  };
+
+  return {
+    apiVersion: 'v1',
+    kind:       'Service',
+    metadata:   {
+      namespace:   AGENT_NS,
+      name:        AGENTS_API_SERVICE,
+      labels:      { app: AGENT_OBJECT },
+      annotations: { [VERSION_ANNOTATION]: contentVersion([JSON.stringify(spec)]) },
+    },
+    spec,
+  };
+}
+
+/**
+ * The objects, in the order they have to be made: a Deployment naming an absent ConfigMap never
+ * starts. The Service last, so a cluster that refuses it still gets the pod's source.
+ */
 export function agentSteps(): InstallStep[] {
   return [
     {
@@ -327,6 +367,16 @@ export function agentSteps(): InstallStep[] {
       namespace:   AGENT_NS,
       name:        AGENT_OBJECT,
       body:        agentDeploymentBody,
+    },
+    {
+      id:          'agents-api-service',
+      label:       `Service ${ AGENTS_API_SERVICE }`,
+      description: 'How dev-api reaches the agent pod\'s state service, which it keeps running: what each conversation is doing, over HTTP rather than exec.',
+      type:        'services',
+      uiType:      'service',
+      namespace:   AGENT_NS,
+      name:        AGENTS_API_SERVICE,
+      body:        agentsApiServiceBody,
     },
   ];
 }

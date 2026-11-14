@@ -1,5 +1,8 @@
 /**
- * A small HTTP service in the agent pod, so the browser can ask it things instead of shelling in.
+ * A small HTTP service in the agent pod, so the browser and dev-api can ask it things instead of
+ * shelling in. It is agents-api in docs/data-model/refactor-plan.md: dev-api reaches it over the
+ * pod network through the `dev-agents/agents-api` Service the install step makes (agent.ts) and
+ * keeps it running (dev-api/agents-api.mjs); the browser still reaches it through pods/proxy.
  *
  * ── Why this exists ─────────────────────────────────────────────────────────────────────────
  *

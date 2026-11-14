@@ -1,0 +1,308 @@
+// agents-api: the agent pod's state service (seed/agent/state-api.mjs), as dev-api uses it.
+//
+// Reached over the pod network through the `dev-agents/agents-api` Service the install step makes
+// (agent.ts), with the token the service checks. And kept running from here: the service is a
+// process an exec starts, not something the pod's boot runs (boot.sh is hashed into the pod
+// template, and changing it ends every conversation), so until now it ran only once a browser
+// had started it. The process holding the lease starts it when it does not answer, takes a new
+// token when the pod has minted one, and replaces it when it has fallen behind the seed - one
+// exec at a time, backing off, so a pod that cannot run it is not exec'd in a loop.
+//
+// Inlined into server.mjs by gen-dev-api.mjs, so every top-level name here is in the server's
+// scope: they all start with `agentsApi`/`AGENTS_API`.
+
+/** The Service: agent.ts, agentsApiServiceBody. */
+export const AGENTS_API_URL = 'http://agents-api.dev-agents.svc:8111';
+/**
+ * The answer shape dev-api reads, as the service's VERSION says it.
+ *
+ * The same number as state-api.mjs's VERSION and pod-state.ts's WANT_VERSION, and a test keeps it
+ * so: a browser and dev-api wanting different versions would each replace the service the other
+ * had just started.
+ */
+export const AGENTS_API_VERSION = 3;
+export const AGENTS_API_BACKOFF_MS = 30_000;
+export const AGENTS_API_BACKOFF_MAX_MS = 10 * 60_000;
+/** Under the service's own WAIT_MS plus a run of the script: longer is a service that is wedged. */
+const AGENTS_API_READ_MS = 12_000;
+
+/** A name the Service cannot be found by: the install step has not made it, and an exec cannot. */
+const AGENTS_API_NO_SERVICE = new Set(['ENOTFOUND', 'EAI_AGAIN']);
+
+/**
+ * What to do about one answer, before anything in it is believed.
+ *
+ * `answer` is `{ status, version, code }`: the HTTP status (0 when nothing answered, with the
+ * error's `code`) and the version the service put on it - every answer carries one, a 401 and a
+ * 404 included, and it is read first because a status means nothing from a service of another
+ * vintage.
+ *
+ *   use      the answer is good
+ *   start    nothing is listening, or the token is not the pod's (a 401: the pod restarted and
+ *            minted another). `state-api.sh start` starts it, or just says the token when it runs.
+ *   restart  it is older than this dev-api reads, or does not serve the path asked for (a 404 from
+ *            the right version: a service started before the seed had the route). Replaced once
+ *            the kubelet has synced the new seed, which the backoff waits out.
+ *   token    as start, for a process that does not hold the lease: it asks for the token with
+ *            `state-api.sh status` and starts nothing.
+ *   wait     nothing to do now: the answer is not usable and an exec would not help, or this
+ *            process may not exec again before `retryAt`.
+ *
+ * @returns {'use'|'start'|'restart'|'token'|'wait'}
+ */
+export function agentsApiDecision(answer, {
+  want = AGENTS_API_VERSION, holder = true, now = Date.now(), retryAt = 0,
+} = {}) {
+  const status = Number(answer?.status) || 0;
+  const version = Number(answer?.version) || 0;
+  let wanted;
+
+  if (status && version > want) {
+    // Newer than this process knows: its answers cannot be read, and a restart runs the same seed.
+    return 'wait';
+  } else if (status && version && version < want) {
+    wanted = 'restart';
+  } else if (status >= 200 && status < 300) {
+    return version === want ? 'use' : 'wait';
+  } else if (status === 401) {
+    wanted = holder ? 'start' : 'token';
+  } else if (status === 404 && version === want) {
+    wanted = 'restart';
+  } else if (!status && !AGENTS_API_NO_SERVICE.has(answer?.code)) {
+    wanted = 'start';
+  } else {
+    return 'wait';
+  }
+
+  // Replacing or starting the service is the lease holder's; any process may learn the token.
+  if (!holder && wanted !== 'token') {
+    return 'wait';
+  }
+
+  return now < retryAt ? 'wait' : wanted;
+}
+
+/** How long after this exec the next may run: doubling from AGENTS_API_BACKOFF_MS to the cap. */
+export function agentsApiBackoff(previousMs) {
+  return Math.min(Math.max(AGENTS_API_BACKOFF_MS, (Number(previousMs) || 0) * 2), AGENTS_API_BACKOFF_MAX_MS);
+}
+
+/** The token `state-api.sh` prints on every verb, or ''. */
+export function agentsApiTokenOf(output) {
+  return /^token ([0-9a-f]{16,})$/m.exec(String(output || ''))?.[1] || '';
+}
+
+/** Why an answer could not be used, in words for the log and for /system/agents-api. */
+export function agentsApiReason(answer, want = AGENTS_API_VERSION) {
+  const status = Number(answer?.status) || 0;
+  const version = Number(answer?.version) || 0;
+
+  if (!status) {
+    return AGENTS_API_NO_SERVICE.has(answer?.code) ?
+      `there is no agents-api Service to reach (${ answer.code }): a page has not loaded this extension since it was added` :
+      `it did not answer (${ answer?.code || answer?.error || 'no response' })`;
+  }
+  if (version && version !== want) {
+    return `it speaks version ${ version } and this dev-api reads ${ want }`;
+  }
+  if (status === 401) {
+    return 'it does not know this token (401)';
+  }
+  if (status === 404) {
+    return 'it does not serve that path yet (404)';
+  }
+  if (answer?.body && answer.body.ok === false) {
+    return String(answer.body.error || 'it has no answer');
+  }
+
+  return `it answered ${ status }`;
+}
+
+/**
+ * The client: `call(path)` answers the body of a usable reply or throws, supervising on the way.
+ *
+ * @param {{ url?: string, want?: number, fetch: Function, exec: (verb: string) => Promise<{ out: string, pod?: string }>,
+ *   holder?: () => boolean, log?: (line: string) => void, now?: () => number, readMs?: number }} deps
+ *   `exec` runs `sh /seed/state-api.sh <verb>` in the agent pod and hands back its stdout.
+ */
+export function agentsApiSupervisor({
+  url = AGENTS_API_URL, want = AGENTS_API_VERSION, fetch: fetchFn, exec, holder = () => true,
+  log = () => {}, now = () => Date.now(), readMs = AGENTS_API_READ_MS,
+}) {
+  const held = {
+    token:      '',
+    version:    0,
+    reachable:  false,
+    ok:         false,
+    answeredAt: 0,
+    retryAt:    0,
+    backoffMs:  0,
+    running:    null,
+    lastStart:  null,
+    lastError:  '',
+    errorAt:    0,
+    // The service process this dev-api started, by pid, and whether the next answer names it.
+    ours:       0,
+    claiming:   false,
+    pid:        0,
+  };
+
+  async function ask(path, init = {}) {
+    try {
+      const resp = await fetchFn(`${ url }${ path }`, {
+        ...init,
+        headers: { accept: 'application/json', ...(held.token ? { 'x-state-token': held.token } : {}), ...(init.headers || {}) },
+        signal:  AbortSignal.timeout(readMs),
+      });
+      const body = await resp.json().catch(() => null);
+
+      return {
+        status: resp.status, version: Number(resp.headers.get('x-state-api')) || Number(body?.version) || 0, body,
+      };
+    } catch (e) {
+      const cause = e?.cause || e;
+
+      return {
+        status: 0, version: 0, body: null, code: String(cause?.code || cause?.name || ''), error: String(cause?.message || e),
+      };
+    }
+  }
+
+  function heard(answer) {
+    held.reachable = answer.status > 0;
+    if (answer.version) {
+      held.version = answer.version;
+    }
+    if (answer.status) {
+      held.answeredAt = now();
+    }
+  }
+
+  /** One exec, shared by every caller that wants one meanwhile. The backoff starts with it. */
+  function supervise(decision) {
+    if (!held.running) {
+      const verb = decision === 'token' ? 'status' : decision;
+
+      held.backoffMs = agentsApiBackoff(held.backoffMs);
+      held.retryAt = now() + held.backoffMs;
+      held.running = (async() => {
+        const at = new Date(now()).toISOString();
+
+        try {
+          const { out, pod } = await exec(verb);
+          const said = String(out || '').split('\n').find((line) => line.trim() && !line.startsWith('token ')) || '';
+          const token = agentsApiTokenOf(out);
+
+          if (token) {
+            held.token = token;
+          }
+          // `started` only when this exec made the process: `already running` is somebody else's.
+          held.claiming = verb !== 'status' && /\bstarted\b/.test(said);
+          held.lastStart = {
+            at, verb, pod: pod || '', ok: !!token, said: said.slice(0, 200),
+          };
+          log(`${ verb }${ pod ? ` in ${ pod }` : '' }: ${ said || 'it printed nothing' }${ token ? '' : '; no token, so nothing changes' }. Next exec no sooner than ${ Math.round(held.backoffMs / 1000) }s from now.`);
+        } catch (e) {
+          held.lastStart = {
+            at, verb, pod: '', ok: false, said: String(e?.message || e).slice(0, 200),
+          };
+          log(`${ verb } could not run: ${ e?.message || e }`);
+        }
+      })().finally(() => {
+        held.running = null;
+      });
+    }
+
+    return held.running;
+  }
+
+  function failed(answer) {
+    const reason = agentsApiReason(answer, want);
+
+    held.ok = false;
+    // Said once per spell: a pod that has been unreachable for an hour is one line, not sixty.
+    if (reason !== held.lastError) {
+      log(`${ url } cannot be used: ${ reason }`);
+    }
+    held.lastError = reason;
+    held.errorAt = now();
+
+    return reason;
+  }
+
+  function used(answer) {
+    if (!held.ok && held.lastError) {
+      log(`answering again, version ${ answer.version }`);
+    }
+    held.ok = true;
+    held.lastError = '';
+    // Working again: the next failure waits out what is left of this backoff and no more.
+    held.backoffMs = 0;
+    held.pid = Number(answer.body?.service?.pid || answer.body?.pid) || 0;
+    if (held.claiming && held.pid) {
+      held.ours = held.pid;
+      held.claiming = false;
+    }
+
+    return answer.body;
+  }
+
+  /** The body of a usable answer to `path`, or a thrown 503 that says why. */
+  async function call(path, init = {}) {
+    if (held.running) {
+      await held.running;
+    }
+
+    let answer = await ask(path, init);
+
+    heard(answer);
+
+    const decision = agentsApiDecision(answer, {
+      want, holder: holder(), now: now(), retryAt: held.retryAt,
+    });
+
+    if (decision === 'use') {
+      return used(answer);
+    }
+    // An exec another caller started while this one was asking is this one's too; else its own.
+    if (held.running || decision !== 'wait') {
+      if (!held.running) {
+        log(`${ agentsApiReason(answer, want) }; running state-api.sh ${ decision === 'token' ? 'status' : decision }`);
+      }
+      await (held.running || supervise(decision));
+      answer = await ask(path, init);
+      heard(answer);
+      // One exec per call at most: whatever this says, the next one waits for the backoff.
+      if (agentsApiDecision(answer, { want, holder: holder(), retryAt: Infinity }) === 'use') {
+        return used(answer);
+      }
+    }
+
+    const error = new Error(`agents-api: ${ failed(answer) }`);
+
+    error.status = 503;
+    throw error;
+  }
+
+  /** What /system/agents-api says. */
+  function report() {
+    return {
+      url,
+      reachable:   held.reachable,
+      ok:          held.ok,
+      version:     held.version,
+      wantVersion: want,
+      startedBy:   held.ours && held.pid === held.ours ? 'dev-api' : 'unknown',
+      pid:         held.pid,
+      holder:      !!holder(),
+      hasToken:    !!held.token,
+      answeredAt:  held.answeredAt ? new Date(held.answeredAt).toISOString() : '',
+      lastStart:   held.lastStart,
+      lastError:   held.lastError,
+      errorAt:     held.errorAt ? new Date(held.errorAt).toISOString() : '',
+      retryAt:     held.retryAt > now() ? new Date(held.retryAt).toISOString() : '',
+    };
+  }
+
+  return { call, report, held };
+}

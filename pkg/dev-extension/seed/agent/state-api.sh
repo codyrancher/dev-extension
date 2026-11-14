@@ -9,10 +9,11 @@
 # else in /seed is a ConfigMap mount that the kubelet updates in place, which is why a new
 # script reaches a running pod without a restart.
 #
-# So this file arrives in a pod that is already up, and the browser starts it with one exec the
-# first time it finds nothing listening. After that the browser talks HTTP and never forks
-# anything here again. A pod that has never been asked simply has no service, which costs
-# nothing and is exactly the state every pod is in today.
+# So this file arrives in a pod that is already up, and it is started with one exec by whoever
+# first finds nothing listening: dev-api's lease holder, which checks on it every minute and runs
+# `start` or `restart` here when it does not answer or has fallen behind the seed
+# (dev-api/agents-api.mjs), or a browser, which does the same through pods/proxy. Both want the
+# same VERSION, so neither replaces what the other started. After that everything is HTTP.
 #
 # ── What it guarantees ──────────────────────────────────────────────────────────────────────
 #

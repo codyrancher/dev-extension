@@ -60,6 +60,7 @@ import { locationSlug, conversationProject } from '../conversation-id.mjs';
 // What a conversation is doing, from the listing's signals: the one copy of the rules, which the
 // agent pod's agents-api and the browser run too.
 import { activityBucket, POD_SETTLE_MS } from '../agent-activity.mjs';
+import { agentsApiSupervisor, AGENTS_API_URL } from './agents-api.mjs';
 import {
   SETUP_STEPS, WORKSPACE_NAME, DELIVERY_WAIT_MS, MESSAGE_TEMPLATES, setupRequest, resolveName, nameContext, newSetup, addConversation, setupToStart, setupToConfirm,
   setupAdvance, setupNoted, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, deliveryOf, terminalsToRepair,
@@ -2726,6 +2727,24 @@ const OPENAPI = {
         responses:   { 200: { description: 'The rates.' } },
       },
     },
+    '/system/agents-api': {
+      get: {
+        operationId: 'readAgentsApi',
+        summary:     'Whether dev-api can reach agents-api, the agent pod\'s state service, and what it last did to keep it running.',
+        description: [
+          'agents-api is reached at `url` (the `dev-agents/agents-api` Service) with a token the pod',
+          'mints. The process holding the automations lease checks on it every minute and runs',
+          '`state-api.sh start` in the agent pod when it does not answer or does not know the token,',
+          'and `restart` when it is older than `wantVersion` or does not serve `/conversations` yet,',
+          'backing off from 30 s to 10 min between execs. `reachable` is whether anything answered,',
+          '`ok` whether the answer was usable; `startedBy` is `dev-api` while the process answering is',
+          'the one this dev-api started, else `unknown`; `lastStart` is the last exec (`verb`, `pod`,',
+          'what it `said`), `lastError` why the last read was not usable, `retryAt` when the next exec',
+          'may run. Read again first when the last answer is more than half a minute old.',
+        ].join('\n'),
+        responses: { 200: { description: '{ url, reachable, ok, version, wantVersion, startedBy, pid, holder, hasToken, answeredAt, lastStart, lastError, errorAt, retryAt }' } },
+      },
+    },
     '/system/stats': {
       get: {
         operationId: 'readSystemStats',
@@ -2780,6 +2799,25 @@ const OPENAPI = {
           { name: 'state', in: 'query', schema: { type: 'string' }, description: 'Comma separated: working, input, idle, finished, none, gone.' },
         ],
         responses: { 200: { description: 'The conversations, newest change first, and the watcher\'s own freshness.' } },
+      },
+    },
+    '/agents/conversations': {
+      get: {
+        operationId: 'readAgentConversations',
+        summary:     'Every conversation as agents-api computes it: who it is and what it is doing.',
+        description: [
+          'agents-api\'s `/conversations`, passed through with its `version`. One entry per',
+          'conversation directory in the agent pod: `id`, `kind`, `workspace`, `title` (a rename,',
+          'else claude\'s own title, else the id\'s label), `cli`, `born` (when the directory was',
+          'made: a reused id has a new one), `state` (working, input, idle, finished, none, or \'\'',
+          'when nothing believable has been seen yet) and `rev`, which moves when the state, title or',
+          '`born` does - plus the facts the state came from (`alive`, `resting`, `wroteAgo`, `event`,',
+          '`notification`, `at`, ...). `orphans` are hook state files whose conversation has ended.',
+          '`ok: false` means the list is the last one there was, not the truth; `rev` is the list\'s.',
+          'A 503 says why agents-api could not be read; see /system/agents-api.',
+        ].join('\n'),
+        parameters: [{ name: 'workspace', in: 'query', schema: { type: 'string' }, description: 'Only that workspace\'s conversations.' }],
+        responses:  { 200: { description: '{ version, ok, at, age, rev, podStartedAt, service, conversations, orphans }' }, 503: { description: 'agents-api could not be read.' } },
       },
     },
     '/conversations/{id}/events': {
@@ -6539,6 +6577,62 @@ function agentStartedMs(pod) {
   return Date.parse(container?.state?.running?.startedAt || pod.status?.startTime || '') || 0;
 }
 
+/*
+ * agents-api: the agent pod's state service, over the pod network (see agents-api.mjs).
+ *
+ * Read by any process, started and replaced only by the one holding the automations lease, so the
+ * two dev-api pods of a rollout do not both exec into the agent pod. Its calls are counted with
+ * every other fetch, as `http:agents-api.dev-agents.svc`, and its execs as `exec:agents
+ * state-api.sh <verb>`: while it is up there should be none.
+ */
+const agentsApiClient = agentsApiSupervisor({
+  url:    process.env.AGENTS_API_URL || AGENTS_API_URL,
+  fetch:  (...args) => fetch(...args),
+  holder: () => auto.holder,
+  log:    (line) => console.log(`[dev-api] agents-api: ${ line }`),
+  exec:   async(verb) => {
+    const pod = await agentPod();
+
+    if (!pod) {
+      throw new Error('the agent pod is not running');
+    }
+
+    // `sh`, not the script itself: the seed is a ConfigMap mount with no exec bit.
+    return { pod: pod.metadata.name, out: await podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, ['/bin/sh', '/seed/state-api.sh', verb], 20_000) };
+  },
+});
+
+/** One read of agents-api: the body of its answer, or a 503 that says why there is none. */
+function agentsApi(path, init) {
+  return agentsApiClient.call(path, init);
+}
+
+/**
+ * How often the lease holder looks at agents-api when nothing else has: a minute, the most a
+ * service that went away goes unnoticed. It reads `/conversations`, the path dev-api needs, so a
+ * service started before the seed had that route is replaced rather than reported healthy.
+ */
+const AGENTS_API_CHECK_MS = 60_000;
+
+function agentsApiTick() {
+  if (!auto.holder || noAgentPod) {
+    return;
+  }
+  // A failure is in the client's report and said once in the log; there is nobody to throw to.
+  agentsApi('/conversations').catch(() => {});
+}
+
+/** /system/agents-api: the client's own account, after a fresh read when its last answer is over half a minute old. */
+async function agentsApiStatus() {
+  const answered = Date.parse(agentsApiClient.report().answeredAt) || 0;
+
+  if (Date.now() - answered > AGENTS_API_CHECK_MS / 2) {
+    await agentsApi('/conversations').catch(() => {});
+  }
+
+  return agentsApiClient.report();
+}
+
 /**
  * The listing: one exec, and the only thing here allowed to decide what a conversation IS.
  *
@@ -7375,6 +7469,8 @@ const routes = [
    */
   // What this process has been calling, a minute at a time: see `outboundCalls`.
   ['GET', /^\/system\/calls$/, async(m, url) => outboundCalls.report(Number(url.searchParams.get('minutes')) || 5)],
+  // Whether dev-api can reach agents-api, and what it last did to keep it running.
+  ['GET', /^\/system\/agents-api$/, async() => agentsApiStatus()],
   ['GET', /^\/system\/stats$/, async() => {
     let memTotal = 0;
     let memUsed = 0;
@@ -7425,6 +7521,15 @@ const routes = [
     }
 
     return planUsage.value || { claude: null, at: '', ok: false };
+  }],
+  /*
+   * The same conversations as agents-api computes them, passed through with its version: what the
+   * listing above and the browser will read in their next steps, here to be checked against them.
+   */
+  ['GET', /^\/agents\/conversations$/, async(m, url) => {
+    const workspace = url.searchParams.get('workspace') || '';
+
+    return agentsApi(workspace ? `/conversations?workspace=${ encodeURIComponent(workspace) }` : '/conversations');
   }],
   ['GET', /^\/conversations$/, async(m, url) => conversationsAnswer(url)],
   ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/, async(m) => {
@@ -14580,6 +14685,10 @@ server.listen(PORT, () => {
   const listing = () => listingTick().catch((e) => console.error('[dev-api] conversation listing tick failed:', e.message || e));
   setTimeout(listing, 5_000);
   setInterval(listing, LISTING_MS);
+
+  // agents-api, kept running by the lease holder: first once the automations tick has taken the lease.
+  setTimeout(agentsApiTick, 20_000);
+  setInterval(agentsApiTick, AGENTS_API_CHECK_MS);
 
   // Automations: the events log and its runs. Watched and ticked in every process; recorded by
   // the one holding the lease, which it gives back on the way out so a rollout hands over in a
