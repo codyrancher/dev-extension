@@ -38,7 +38,6 @@ import {
 import StageSteps from '../components/StageSteps.vue';
 import { storedStages } from '../stages';
 import { issuesByNumber } from '../github';
-import { savePrefs } from '../prefs';
 import { issueStage } from '../issue-stage.mjs';
 import { stepsFor as stagesFor } from '../workspace-rail';
 import {
@@ -46,7 +45,7 @@ import {
 } from '../issue-table';
 import { priorityQueue } from '../priority';
 import { workspaceStatuses, readStatusNow } from '../workspace-status';
-import { readPrefs, shownApps } from '../prefs';
+import { readPrefs, savePrefs } from '../prefs';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE, WORKSPACE_ROUTE, DEFAULT_APP, lteName
 } from '../config/constants';
@@ -667,14 +666,13 @@ export default {
       this.loading = true;
 
       try {
-        const [work, workspaces, apps, prefs] = await Promise.all([
+        const [work, workspaces, apps] = await Promise.all([
           myWork(undefined, undefined, [section]),
           listAllWorkspaces().catch(() => []),
           listApps(this.$store).catch(() => []),
-          readPrefs().catch(() => ({ hiddenApps: [] })),
         ]);
 
-        this.apps = shownApps(apps, prefs);
+        this.apps = apps;
 
         // Merged, not replaced: the other tabs' sections are still in here, and `login` and
         // `projectStatusError` come back with whichever section was asked for.

@@ -89,6 +89,11 @@ export default {
       return this.status?.team || [];
     },
 
+    /** No team set, once dev-api has said so: not while the status is still on its way. */
+    teamUnset() {
+      return Array.isArray(this.status?.team) && !this.status.team.length;
+    },
+
     headers() {
       return this.narrow ? narrowed(HEADERS, NARROW) : HEADERS;
     },
@@ -188,10 +193,8 @@ export default {
       return words.length ? words : ['by hand only'];
     },
 
-    editTo(name, template = '') {
-      return {
-        name: AGENT_EDIT_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, ...(name ? { name } : {}) }, query: template ? { template } : {},
-      };
+    editTo(name) {
+      return { name: AGENT_EDIT_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, name } };
     },
 
     apiUrl(def) {
@@ -313,66 +316,26 @@ export default {
       @close="error = ''"
     />
 
-    <!-- Ready-made: the one that is asked for most, set up and waiting for its lists. -->
-    <div class="autos__templates">
-      <span class="autos__label">Start from</span>
-      <router-link
-        :to="editTo('', 'review-requests')"
-        class="autos__template"
-        data-testid="automation-template-review"
-      >
-        Review PRs I'm asked to review
-      </router-link>
-      <router-link
-        :to="editTo('', 'review-new-commits')"
-        class="autos__template"
-        data-testid="automation-template-review-again"
-      >
-        Review new commits when I'm asked again
-      </router-link>
-      <router-link
-        :to="editTo('', 'address-feedback')"
-        class="autos__template"
-        data-testid="automation-template-address-feedback"
-      >
-        Address feedback when a review asks for changes
-      </router-link>
-      <router-link
-        :to="editTo('', 'fix-when-assigned')"
-        class="autos__template"
-        data-testid="automation-template-fix-assigned"
-      >
-        Fix issues I'm assigned
-      </router-link>
-      <router-link
-        :to="editTo('', 'stage-script')"
-        class="autos__template"
-      >
-        Run a script when a workspace changes stage
-      </router-link>
-    </div>
-
-    <!-- Whose work starts an agent: the review and feedback scripts read this as $TEAM. -->
-    <div
-      class="autos__templates"
+    <!--
+      Automations start agents for your team's work ($TEAM to a script), so until there is a team
+      there is nothing here to run: the banner says what to do, in place of the list.
+    -->
+    <Banner
+      v-if="teamUnset"
+      color="info"
       data-testid="automation-team"
     >
-      <span class="autos__label">Team</span>
-      <span v-if="team.length">{{ team.map((login) => `@${ login }`).join(', ') }}</span>
-      <span
-        v-else
-        class="text-muted"
-      >None set: the review and feedback automations start the agent for everyone.</span>
-      <router-link
-        :to="teamTo()"
-        class="autos__template"
-        data-testid="automation-team-edit"
-      >
-        {{ team.length ? 'Edit in Settings' : 'Set your team in Settings' }}
-      </router-link>
-    </div>
+      <span>
+        Set your team before using automations: they start an agent for the work of the people on it.
+        <router-link
+          :to="teamTo()"
+          data-testid="automation-team-edit"
+        >Set your team in Settings</router-link>
+      </span>
+    </Banner>
 
     <SortableTable
+      v-if="!teamUnset"
       :headers="headers"
       :rows="rows"
       key-field="key"
@@ -579,23 +542,6 @@ export default {
   display:        flex;
   flex-direction: column;
   gap:            var(--dev-space-3);
-
-  &__label {
-    color:          var(--muted);
-    font-size:      11px;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-  }
-
-  &__templates {
-    display:     flex;
-    flex-wrap:   wrap;
-    align-items: center;
-    gap:         var(--dev-space-2) var(--dev-space-4);
-    font-size:   13px;
-  }
-
-  &__template { white-space: nowrap; }
 
   &__empty { margin: var(--dev-space-3) 0; white-space: normal; }
 

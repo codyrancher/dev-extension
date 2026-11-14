@@ -19,7 +19,6 @@ import {
 import { listApps, appsPlusAvailable } from '../apps';
 import { ROLES, roleOf } from '../workspace-roles.mjs';
 import { defaultRancher } from '../ranchers';
-import { readPrefs, shownApps } from '../prefs';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE, DEFAULT_APP, LTE_APP, lteName, isLte, APP
 } from '../config/constants';
@@ -83,23 +82,21 @@ export default {
   },
 
   async created() {
-    const [clusters, apps, prefs] = await Promise.all([
+    const [clusters, apps] = await Promise.all([
       listClusters().catch(() => []),
       listApps(this.$store).catch((e) => {
         this.appsError = e.message || String(e);
 
         return [];
       }),
-      readPrefs().catch(() => ({ hiddenApps: [] })),
     ]);
 
     // The local cluster only: dev-api makes every workspace (workspace-service.ts), and it makes
     // them where it runs. The picker still shows the room there is.
     this.clusters = clusters.filter((entry) => entry.id === 'local');
     this.cluster = this.clusters[0]?.id || 'local';
-    // Workspace apps only - a build or a browser is not something to make a workspace of - the
-    // ones this person kept in Settings, plus whichever the opener asked for by id.
-    this.apps = shownApps(apps, prefs).concat(apps.filter((app) => app.id === this.initialApp && prefs.hiddenApps.includes(app.id))).filter((app) => app.workspace);
+    // Workspace apps only: a build or a browser is not something to make a workspace of.
+    this.apps = apps.filter((app) => app.workspace);
 
     const knownApp = (id) => this.apps.some((app) => app.id === id) && id;
 

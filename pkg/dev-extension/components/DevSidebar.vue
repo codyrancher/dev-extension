@@ -21,7 +21,7 @@ import { openCreateWorkspace } from '../create-workspace';
 import {
   LEGACY_WORKSPACE_APPS, LABEL_CLUSTER, APP_INSTANCE
 } from '../config/constants';
-import { readPrefs, shownApps } from '../prefs';
+import { readPrefs } from '../prefs';
 import {
   listRanchers, setDefaultRancher, createRancherInstance, deleteRancherInstance, nextRancherName, rancherAddress, ensureRancherHosts, RANCHER_STEPS,
   RANCHER_REGISTRIES, rancherVersionsFor
@@ -553,7 +553,7 @@ export default {
           listAllWorkspaces(),
           listClusters().catch(() => this.clusters),
           listApps(this.$store).catch(() => this.apps),
-          readPrefs().catch(() => ({ hiddenApps: [], defaultRancher: '' })),
+          readPrefs().catch(() => ({ defaultRancher: '' })),
           listRanchers(this.$store).catch(() => this.ranchers),
         ]);
 
@@ -582,8 +582,8 @@ export default {
         this.defaultRancher = prefs.defaultRancher || '';
         cache.ranchers = ranchers;
         cache.defaultRancher = this.defaultRancher;
-        // Every App for the seed check below; the sections show the ones this person kept.
-        this.apps = shownApps(apps, prefs);
+        // Every App, for the seed check below and the sections.
+        this.apps = apps;
         cache.workspaces = workspaces;
         cache.clusters = clusters;
         cache.apps = this.apps;

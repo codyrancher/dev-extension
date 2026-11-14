@@ -22,7 +22,7 @@ import { browserFallbackDue } from './dev-api/housekeeping.mjs';
 import { note } from './dev-log.mjs';
 import { source } from './source-cache.mjs';
 import {
-  DEV_POD_NAMESPACE as POD_NAMESPACE, DEV_POD_SERVICE as POD_SERVICE,
+  DEV_POD_NAMESPACE as POD_NAMESPACE, DEV_POD_SERVICE as POD_SERVICE, DEV_POD_SERVED,
   LABEL_WORKSPACE, LABEL_APP, LABEL_CLUSTER, LABEL_ROLE, workspaceRoot,
   WORKSPACE_PORT_ANNOTATION, WORKSPACE_SCHEME_ANNOTATION, WORKSPACE_TITLE_ANNOTATION, DEFAULT_WORKSPACE_PORT, DEFAULT_WORKSPACE_SCHEME, PREVIEW_ANNOTATION,
   APP_INSTANCE, lteName,
@@ -2032,6 +2032,16 @@ export async function ensureDevRbac(): Promise<void> {
       verbs:         ['get', 'update', 'patch'],
     }],
   });
+
+  /*
+   * The global terminals' identity, which only exists where there is a dev pod for them to run
+   * in. Installed as a Rancher UI extension this page is not served by one, and asking for the
+   * account anyway put it in a namespace called `barn` that is not there - a failure Settings
+   * reported on every load, about something nothing was going to use.
+   */
+  if (!DEV_POD_SERVED) {
+    return;
+  }
 
   await ensure('serviceaccounts', DEV_POD_NAMESPACE, GLOBAL_SERVICE_ACCOUNT, {
     apiVersion: 'v1',

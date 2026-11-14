@@ -66,17 +66,22 @@ export const AGENT_EDIT_ROUTE = `${ DEV_PRODUCT }-c-cluster-agent-edit`;
  * The fallback is for a build served any other way - a plain `yarn dev` against a Rancher, on
  * somebody's laptop - where there is no pod to attach to and the terminal cannot work anyway.
  */
-function servedFrom(): { namespace: string; service: string } {
+function servedFrom(): { namespace: string; service: string; pod: boolean } {
   const match = window.location.pathname.match(
     /\/api\/v1\/namespaces\/([^/]+)\/services\/[^:/]+:([^:/]+):\d+\/proxy/
   );
 
-  return match ? { namespace: match[1], service: match[2] } : { namespace: 'barn', service: 'barn-dev-extension' };
+  return match ? { namespace: match[1], service: match[2], pod: true } : { namespace: 'barn', service: 'barn-dev-extension', pod: false };
 }
 
 const SERVED_FROM = servedFrom();
 
 export const DEV_POD_NAMESPACE = SERVED_FROM.namespace;
+/**
+ * Whether this page is served by a dev pod at all. Installed as a Rancher UI extension it is not:
+ * there is no pod for a global terminal to run in, and `barn` above is a name, not a namespace.
+ */
+export const DEV_POD_SERVED = SERVED_FROM.pod;
 /** The Deployment, the Service and the seed ConfigMap all carry this name. */
 export const DEV_POD_SERVICE = SERVED_FROM.service;
 

@@ -39,12 +39,14 @@ echo "$EVENT_NAME on $EVENT_SUBJECT"
 jq -r '.payload.comment.body // empty' < "$EVENT_FILE"`;
 
 /**
- * Ready-made starts, from the Automations tab. The review one is the one asked for: every pull
- * request you are asked to review, reviewed the way the Review button does it (a script asking
- * dev-api, REVIEW_PR_SCRIPT), narrowed to the repositories and the people you name.
+ * Ready-made starts, offered as "Start from" when a new automation is made. The review one is the
+ * one asked for: every pull request you are asked to review, reviewed the way the Review button
+ * does it (a script asking dev-api, REVIEW_PR_SCRIPT), narrowed to the repositories and the
+ * people you name.
  */
 const TEMPLATES = {
   'review-requests': {
+    label: "Review PRs I'm asked to review",
     def: {
       name: 'review-requests', description: 'Reviews each pull request I am asked to review, the first time and once it is ready - what My Work\'s Review button does.', action: 'script', script: REVIEW_PR_SCRIPT, timeoutSec: 1800,
     },
@@ -54,6 +56,7 @@ const TEMPLATES = {
   },
   // A second pass: the commits pushed since my review, when I am asked to review again.
   'review-new-commits': {
+    label: "Review new commits when I'm asked again",
     def: {
       name: 'review-new-commits', description: 'Reviews the new commits on a pull request I reviewed before, when I am asked to review it again or the push dismissed my review - the workspace\'s "Review the new commits" button.', action: 'script', script: REVIEW_NEW_COMMITS_SCRIPT, timeoutSec: 1800,
     },
@@ -63,6 +66,7 @@ const TEMPLATES = {
   },
   // My side of a review: the changes asked for, addressed in the workspace the PR came from.
   'address-feedback': {
+    label: 'Address feedback when a review asks for changes',
     def: {
       name: 'address-feedback', description: 'Addresses the feedback when a review asks for changes on a pull request of mine - the developer workspace\'s "Address the feedback" button.', action: 'script', script: ADDRESS_FEEDBACK_SCRIPT, timeoutSec: 1800,
     },
@@ -72,6 +76,7 @@ const TEMPLATES = {
   },
   // An issue assigned to me: its workspace made and the fix started, as My Work's "Start fix" does.
   'fix-when-assigned': {
+    label: "Fix issues I'm assigned",
     def: {
       name: 'fix-when-assigned', description: 'Starts the fix of each issue I am assigned - what My Work\'s "Start fix" does: the issue\'s workspace, and a Fix #N conversation with the fix as its first message.', action: 'script', script: FIX_ASSIGNED_SCRIPT, timeoutSec: 1800,
     },
@@ -80,6 +85,7 @@ const TEMPLATES = {
     },
   },
   'stage-script': {
+    label: 'Run a script when a workspace changes stage',
     def: {
       name: 'stage-merged', description: 'Runs a script when a workspace reaches Merged.', action: 'script', script: SCRIPT_EXAMPLE_STAGE,
     },
@@ -136,6 +142,8 @@ export default {
       tried:    null,
       PROMPT_KEYS,
       editing:  false,
+      /** The template a new automation was started from; '' for a blank one. */
+      startedFrom: '',
       error:    '',
       /** The skill whose definition is open, or null. */
       doc:      null,
@@ -147,6 +155,11 @@ export default {
   },
 
   computed: {
+    /** "Start from", for a new automation: a blank one, or one of the ready-made ones. */
+    templateOptions() {
+      return [{ value: '', label: 'Blank' }, ...Object.entries(TEMPLATES).map(([value, t]) => ({ value, label: t.label }))];
+    },
+
     /** The skills the agents carry, by name. */
     skills() {
       return this.skillNames;
@@ -289,14 +302,6 @@ export default {
       this.skillNames = skills.map((s) => s.name).sort();
     }).catch(() => {});
 
-    const template = !name && TEMPLATES[this.$route.query?.template];
-
-    if (template) {
-      this.def = { ...this.def, ...template.def };
-      this.evt = { ...this.evt, ...template.evt };
-      this.on.event = true;
-    }
-
     if (name) {
       const found = await getAgent(name).catch(() => null);
 
@@ -332,6 +337,21 @@ export default {
   },
 
   methods: {
+    /**
+     * Start a new automation from a template, or from nothing: what it is, what it does and what
+     * sets it off, all from the template, over a blank form - so switching from one to another
+     * does not leave the last one's trigger behind.
+     */
+    startFrom(id) {
+      const blank = this.$options.data.call(this);
+      const template = TEMPLATES[id];
+
+      this.startedFrom = id || '';
+      this.def = { ...blank.def, ...(template?.def || {}) };
+      this.evt = { ...blank.evt, ...(template?.evt || {}) };
+      this.on = { ...blank.on, event: !!template };
+    },
+
     /** A suggestion taken: the prompt opens with that skill, and the cursor is after it. */
     complete(name) {
       this.def.prompt = `/${ name } `;
@@ -482,6 +502,18 @@ export default {
 
     <section class="agent-edit__section">
       <h3>What it is</h3>
+      <LabeledSelect
+        v-if="!editing"
+        :value="startedFrom"
+        label="Start from"
+        :options="templateOptions"
+        option-label="label"
+        option-key="value"
+        :reduce="(entry) => entry.value"
+        :clearable="false"
+        data-testid="automation-start-from"
+        @update:value="startFrom"
+      />
       <LabeledInput
         v-model:value="def.name"
         label="Name"

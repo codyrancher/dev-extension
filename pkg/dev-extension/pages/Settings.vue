@@ -30,9 +30,7 @@ import {
   listCloudCredentials, setCloudCredentialPropagate, installProblems
 } from '../api';
 import { GLOBAL_SECRETS, SECRET_GROUPS } from '../secrets';
-import { listApps } from '../apps';
 import { readPrefs, savePrefs } from '../prefs';
-import { log } from '../dev-log.mjs';
 import { CLI_CHOICES } from '../agent-clis.mjs';
 import { readTeam, setTeam } from '../automations';
 import ArrayList from '@shell/components/form/ArrayList';
@@ -55,18 +53,6 @@ export default {
     await this.refresh();
   },
 
-  mounted() {
-    this.activity = log.lines(60);
-    // Live, because the interesting line is usually the one that lands while you are looking.
-    this.unwatch = log.watch(() => {
-      this.activity = log.lines(60);
-    });
-  },
-
-  beforeUnmount() {
-    this.unwatch?.();
-  },
-
   data() {
     return {
       /*
@@ -83,13 +69,11 @@ export default {
        * alternative was devtools: nine places used to console.warn and nothing kept the line.
        * Shut by default - it is an answer to a question, not part of the page.
        */
-      activity:     [],
       /** Which CLI new conversations are held with. '' reads as claude. */
       cli:          '',
       /** The cards that fold, shut until opened: what is in them is changed rarely. */
       showCreds:    false,
       showCli:      false,
-      showApps:     false,
       /** The team, one login a row as edited, and as dev-api has it. */
       teamRows:     [],
       teamSaved:    [],
@@ -101,15 +85,10 @@ export default {
        */
       // The route's hash on a link from inside the dashboard; the window's on a page loaded at #team.
       showTeam:     this.$route?.hash === '#team' || (typeof window !== 'undefined' && window.location.hash === '#team'),
-      showActivity: false,
       /** The filesystem explorer, which is a dialog rather than a section: it wants the room. */
       showFiles:    false,
       unwatch:      null,
       keys:     [],
-      // Every App, and which of them this person has hidden. See prefs.ts.
-      apps:         [],
-      hiddenApps:   [],
-      hiddenSaved:  [],
       // The managing Rancher's cloud credentials, and which are set to propagate to new
       // provisioned instances. `credsSaved` is the on-disk state, to know what a Save changed.
       credentials:  [],
@@ -200,21 +179,6 @@ export default {
       this.open = { ...this.open, [section.id]: !this.open[section.id] };
     },
 
-    /** One declaration, joined to whether the cluster has it. */
-    appShown(app) {
-      return !this.hiddenApps.includes(app.id);
-    },
-
-    setAppShown(app, shown) {
-      this.hiddenApps = shown
-        ? this.hiddenApps.filter((id) => id !== app.id)
-        : [...new Set([...this.hiddenApps, app.id])];
-    },
-
-    appsChanged() {
-      return [...this.hiddenApps].sort().join(',') !== [...this.hiddenSaved].sort().join(',');
-    },
-
     /** The rows, the way dev-api keeps them: no blanks, no @, no repeats whatever the case, in order. */
     teamList() {
       const seen = new Set();
@@ -249,19 +213,6 @@ export default {
       }
     },
 
-    async saveApps(done) {
-      this.error = '';
-
-      try {
-        await savePrefs({ hiddenApps: this.hiddenApps });
-        this.hiddenSaved = [...this.hiddenApps];
-        done(true);
-      } catch (e) {
-        this.error = e.message || String(e);
-        done(false);
-      }
-    },
-
     field(secret, key) {
       return {
         ...secret,
@@ -271,10 +222,9 @@ export default {
     },
 
     async refresh() {
-      const [keys, apps, prefs, credentials, team] = await Promise.all([
+      const [keys, prefs, credentials, team] = await Promise.all([
         setSecretKeys().catch(() => []),
-        listApps(this.$store).catch(() => []),
-        readPrefs().catch(() => ({ hiddenApps: [] })),
+        readPrefs().catch(() => ({})),
         listCloudCredentials().catch(() => []),
         readTeam().catch(() => null),
       ]);
@@ -284,10 +234,7 @@ export default {
       this.teamRows = [...this.teamSaved];
 
       this.keys = keys;
-      this.apps = apps.filter((app) => app.workspace);
-      this.hiddenApps = [...prefs.hiddenApps];
       this.cli = prefs.cli || '';
-      this.hiddenSaved = [...prefs.hiddenApps];
       this.credentials = credentials.map((cred) => ({ ...cred }));
       this.credsSaved = credentials.map((cred) => ({ ...cred }));
     },
@@ -776,70 +723,6 @@ export default {
     </section>
 
     <!--
-      Which Apps Plus apps to offer as templates. Every App in the cluster is one, and a cluster
-      has Apps that are not for making workspaces from; the person says which, and the sidebar
-      and the Create page show only those. A new App is shown until it is hidden.
-    -->
-    <section class="dev-settings__card">
-      <div
-        class="dev-settings__card-head dev-settings__card-head--toggle"
-        role="button"
-        tabindex="0"
-        :aria-expanded="showApps"
-        data-testid="settings-apps-toggle"
-        @click="showApps = !showApps"
-        @keydown.enter.prevent="showApps = !showApps"
-        @keydown.space.prevent="showApps = !showApps"
-      >
-        <i class="dev-settings__card-icon icon icon-apps" />
-        <div class="dev-settings__card-title">
-          <h3>Apps</h3>
-          <p class="dev-settings__card-meta">
-            {{ apps.length - hiddenApps.length }} of {{ apps.length }} shown
-          </p>
-        </div>
-        <i
-          class="icon dev-settings__card-chev"
-          :class="showApps ? 'icon-chevron-up' : 'icon-chevron-down'"
-        />
-      </div>
-      <template v-if="showApps">
-        <p
-          v-if="!apps.length"
-          class="dev-settings__help"
-        >
-          There are no Apps Plus apps in this Rancher yet.
-        </p>
-        <div
-          v-if="apps.length"
-          class="dev-settings__list"
-        >
-          <label
-            v-for="app in apps"
-            :key="app.id"
-            class="dev-settings__app"
-          >
-            <input
-              type="checkbox"
-              :checked="appShown(app)"
-              @change="(event) => setAppShown(app, event.target.checked)"
-            >
-            <span class="dev-settings__app-name">{{ app.label }}</span>
-            <span class="dev-settings__card-meta">{{ app.installations }} workspace{{ app.installations === 1 ? '' : 's' }}</span>
-          </label>
-        </div>
-        <div class="dev-settings__actions">
-          <AsyncButton
-            mode="apply"
-            action-label="Save apps"
-            :disabled="!appsChanged()"
-            @click="saveApps"
-          />
-        </div>
-      </template>
-    </section>
-
-    <!--
       Whose work an automation starts an agent for. dev-api keeps it (PUT /automations/team) and
       hands it to every script run as $TEAM; the review and feedback scripts read it.
     -->
@@ -907,7 +790,7 @@ export default {
     </section>
 
     <!-- Skills lives here rather than as a rail shortcut of its own: it is something you set up,
-         like the secrets and the apps, not somewhere you go often. -->
+         like the secrets, not somewhere you go often. -->
     <section
       class="dev-settings__card dev-settings__card--link"
       role="link"
@@ -952,68 +835,6 @@ export default {
         </div>
         <i class="icon icon-chevron-right dev-settings__card-chev" />
       </div>
-    </section>
-
-    <!--
-      What the page has been doing. Last, and shut: it is the answer to "why is this empty?",
-      which is a question somebody asks occasionally and nobody asks on the way past.
-    -->
-    <section
-      class="dev-settings__card"
-    >
-      <div
-        class="dev-settings__card-head dev-settings__card-head--toggle"
-        role="button"
-        tabindex="0"
-        :aria-expanded="showActivity"
-        @click="showActivity = !showActivity"
-        @keydown.enter.prevent="showActivity = !showActivity"
-        @keydown.space.prevent="showActivity = !showActivity"
-      >
-        <i class="dev-settings__card-icon icon icon-list-flat" />
-        <div class="dev-settings__card-title">
-          <h3>Activity</h3>
-          <p class="dev-settings__card-meta">
-            {{ activity.length }} line{{ activity.length === 1 ? '' : 's' }}
-          </p>
-        </div>
-        <i
-          class="icon dev-settings__card-chev"
-          :class="showActivity ? 'icon-chevron-up' : 'icon-chevron-down'"
-        />
-      </div>
-
-
-      <template v-if="showActivity">
-        <p
-          v-if="!activity.length"
-          class="dev-settings__card-help"
-        >
-          Nothing yet. Lines appear as pages read things.
-        </p>
-        <ul
-          v-else
-          class="dev-settings__log"
-        >
-          <li
-            v-for="(line, i) in activity"
-            :key="`${ line.at }-${ i }`"
-            class="dev-settings__log-line"
-            :class="line.outcome === 'failed' || line.kind === 'note' ? 'dev-settings__log-line--bad' : ''"
-          >
-            <span class="dev-settings__log-at">{{ logTime(line.at) }}</span>
-            <span class="dev-settings__log-what">
-              <template v-if="line.kind === 'note'">{{ line.scope }}: {{ line.what }}</template>
-              <template v-else>{{ line.source || 'read' }} {{ line.key }}</template>
-            </span>
-            <span class="dev-settings__log-detail">{{ line.kind === 'note' ? line.detail : line.outcome }}</span>
-            <span
-              v-if="line.kind !== 'note'"
-              class="dev-settings__log-ms"
-            >{{ line.ms }}ms</span>
-          </li>
-        </ul>
-      </template>
     </section>
 
     <DevModal
@@ -1142,15 +963,6 @@ export default {
       font-family: monospace;
       font-size:   12px;
       color:       var(--muted);
-    }
-
-    // The line inside an opened card, under the summary. Aligned with the fields below it
-    // rather than indented to the title above, because what it describes is the fields.
-    &__card-help {
-      max-width: $measure;
-      margin:    0;
-      color:     var(--muted);
-      font-size: 13px;
     }
 
     // A card that opens: its whole head is the control, so it says so on hover and focus. The
@@ -1299,16 +1111,18 @@ export default {
       .icon { font-size: 16px; }
     }
 
-    // ── The two checkbox lists ────────────────────────────────────────────────────────────────
+    // ── The checkbox lists ────────────────────────────────────────────────────────────────────
     //
-    // One grid for the whole list, with each row `display: contents`, so the four columns are
-    // worked out once over every row. A grid per row - which is what this was - lets every row
-    // choose its own column widths, and a list whose second column starts in a different place
-    // on every line is the thing that reads as broken.
+    // One grid for the whole list, with each row `display: contents`, so the columns are worked
+    // out once over every row: a list whose second column starts in a different place on every
+    // line is the thing that reads as broken.
+    // Three columns because these rows have three cells - the box, the name and what it is; in a
+    // `display: contents` grid a row with the wrong number of cells does not wrap, it pushes the
+    // next row along by the difference.
     &__list {
       display:               grid;
       // `minmax(0, 1fr)`: a bare 1fr still grows to its content's width.
-      grid-template-columns: max-content max-content minmax(0, 1fr) max-content;
+      grid-template-columns: max-content max-content minmax(0, 1fr);
       align-items:           baseline;
       gap:                   var(--dev-space-3) var(--dev-space-4);
       margin-top:            0;
@@ -1375,39 +1189,4 @@ export default {
       margin-top: 0;
     }
   }
-
-.dev-settings__log {
-  list-style: none;
-  margin:     0;
-  padding:    0;
-  max-height: 320px;
-  overflow-y: auto;
-  font-size:  12px;
-}
-
-.dev-settings__log-line {
-  display:               grid;
-  grid-template-columns: auto 1fr auto auto;
-  gap:                   var(--dev-space-3);
-  align-items:           baseline;
-  padding:               2px 0;
-  border-bottom:         1px solid var(--border);
-}
-
-.dev-settings__log-line--bad .dev-settings__log-detail { color: var(--error); }
-
-.dev-settings__log-at,
-.dev-settings__log-ms {
-  color:       var(--muted);
-  font-family: monospace;
-}
-
-.dev-settings__log-what {
-  min-width:     0;
-  overflow:      hidden;
-  text-overflow: ellipsis;
-  white-space:   nowrap;
-}
-
-.dev-settings__log-detail { color: var(--muted); }
 </style>

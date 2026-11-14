@@ -38,8 +38,6 @@ export interface FocusPrefs {
 }
 
 export interface DevPrefs {
-  /** App ids the person has hidden. Everything not listed is shown; a new App shows up on its own. */
-  hiddenApps: string[];
   /** The Rancher new workspaces point at, by URL; '' is the one this dashboard is on. See ranchers.ts. */
   defaultRancher: string;
   /**
@@ -75,7 +73,7 @@ export interface DevPrefs {
 
 const EMPTY_FOCUS: FocusPrefs = { pinned: [], snoozed: {}, done: {} };
 const EMPTY: DevPrefs = {
-  hiddenApps: [], defaultRancher: '', trackedIssues: [], cli: '', focus: EMPTY_FOCUS,
+  defaultRancher: '', trackedIssues: [], cli: '', focus: EMPTY_FOCUS,
 };
 
 /** A record of strings, or an empty one: what came out of JSON is whatever was written. */
@@ -106,7 +104,6 @@ export async function readPrefs(): Promise<DevPrefs> {
 
     return {
       ...EMPTY,
-      hiddenApps:     Array.isArray(parsed.hiddenApps) ? parsed.hiddenApps.filter((id: unknown) => typeof id === 'string') : [],
       defaultRancher: typeof parsed.defaultRancher === 'string' ? parsed.defaultRancher : '',
       trackedIssues:  Array.isArray(parsed.trackedIssues) ? parsed.trackedIssues.filter((key: unknown) => typeof key === 'string') : [],
       // Read back, every one of them. `savePrefs` writes what this returns plus the change, so a
@@ -157,9 +154,3 @@ export async function savePrefs(changes: Partial<DevPrefs>): Promise<void> {
   });
 }
 
-/** The apps a person wants offered: every App minus the ones they hid. */
-export function shownApps<T extends { id: string }>(apps: T[], prefs: DevPrefs): T[] {
-  const hidden = new Set(prefs.hiddenApps);
-
-  return apps.filter((app) => !hidden.has(app.id));
-}
