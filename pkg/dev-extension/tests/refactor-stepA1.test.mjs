@@ -714,16 +714,15 @@ test('dev-api exposes it, documents it, and only the lease holder supervises', (
   assert.match(spec, /'\/system\/agents-api': \{/);
   assert.match(server, /holder: \(\) => auto\.holder,/);
   assert.match(server, /\['\/bin\/sh', '\/seed\/state-api\.sh', verb\]/);
-  const tick = server.slice(server.indexOf('function agentsApiTick('), server.indexOf('async function agentsApiStatus('));
-
-  assert.match(tick, /if \(!auto\.holder \|\| noAgentPod\) \{/);
-  assert.match(tick, /agentsApi\('\/conversations'\)/);
-  assert.match(server, /setInterval\(agentsApiTick, AGENTS_API_CHECK_MS\);/);
+  // Since A2 the conversation listing's reads are what supervise it (refactor-stepA2.test.mjs).
+  assert.match(server, /agentsApi\(fresh \? '\/conversations\/now' : '\/conversations'\)/);
+  assert.match(server, /setInterval\(listingFloor, AGENTS_LISTING_FLOOR_MS \/ 4\);/);
 });
 
-test('one copy of the rules: dev-api and the browser call it, and chat-state no longer holds one', () => {
-  assert.match(server, /^import \{ activityBucket, POD_SETTLE_MS \} from '\.\.\/agent-activity\.mjs';$/m);
-  assert.match(server, /const state = activityBucket\(row, podStartedMs\);/);
+test('one copy of the rules: agents-api and the browser call it, and chat-state no longer holds one', () => {
+  // dev-api takes each state from agents-api since A2, and keeps only the rules' settle window.
+  assert.match(server, /^import \{ POD_SETTLE_MS \} from '\.\.\/agent-activity\.mjs';$/m);
+  assert.doesNotMatch(server, /activityBucket\(/);
   assert.doesNotMatch(server, /function conversationState\(|const SPEAKS_LAST\b|const WORKING_WINDOW_S\b|const POD_SETTLE_MS/);
   assert.doesNotMatch(source('chat-state.mjs'), /activityBucket|SPEAKS_LAST_EVENTS|POD_SETTLE_MS/);
   assert.match(source('agent.ts'), /import \{ activityBucket \} from '\.\/agent-activity\.mjs';/);

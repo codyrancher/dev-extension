@@ -138,12 +138,13 @@ try {
 /**
  * Tell the watcher to look now, on the three events that settle a turn.
  *
- * The state file above is the record; this is the doorbell. dev-api watches these conversations on
- * a thirty-second timer (server.mjs, the conversation listing), which is fine for a dot on a tab
- * and too slow for the one thing this is really for: a card the person put aside until its agent
- * stopped, which should come back when it stopped and not up to half a minute later.
+ * The state file above is the record; this is the doorbell. dev-api follows these conversations
+ * through agents-api's change stream (server.mjs, the conversation listing), which reaches it a few
+ * seconds after agents-api next lists them; the doorbell has dev-api ask for a list read after this
+ * file was written, for the one thing this is really for: a card the person put aside until its
+ * agent stopped, which should come back when it stopped.
  *
- * It carries no state. The listing re-reads everything itself, and it must - the two facts that
+ * It carries no state. agents-api re-reads everything itself, and it must - the two facts that
  * decide a conversation's state are tmux liveness and the transcript's mtime, and a hook can see
  * neither. So this says "look", never "here is what happened", and there is nothing to trust.
  *
@@ -154,7 +155,7 @@ try {
  *
  * Bounded and swallowed, because of the rule above: one second, no retry, every failure ignored. A
  * dev-api that is rolling - which happens on every release - must not add a second to somebody's
- * turn, and the thirty-second sweep is what makes losing this harmless.
+ * turn, and the stream and the minute's read are what make losing this harmless.
  */
 // The staged context, as the hook's answer. Written synchronously: stdout is a pipe, and the
 // process.exit below would cut an asynchronous write short.

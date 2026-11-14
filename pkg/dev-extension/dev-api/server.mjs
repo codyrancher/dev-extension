@@ -57,10 +57,13 @@ import {
 } from '../review-prompt.mjs';
 import { pickConversation, isDiscussion } from '../conversation-pick.mjs';
 import { locationSlug, conversationProject } from '../conversation-id.mjs';
-// What a conversation is doing, from the listing's signals: the one copy of the rules, which the
-// agent pod's agents-api and the browser run too.
-import { activityBucket, POD_SETTLE_MS } from '../agent-activity.mjs';
+// How long after the agent container starts a missing pane is not news: the rules' own figure,
+// from the one copy of them, which agents-api runs to compute every conversation's state.
+import { POD_SETTLE_MS } from '../agent-activity.mjs';
 import { agentsApiSupervisor, AGENTS_API_URL } from './agents-api.mjs';
+import {
+  AGENTS_LISTING_FLOOR_MS, agentsListingEmpty, agentsListingRow, agentsListingState, agentsListingApply, agentsListingDue, agentsListingRetry,
+} from './agents-listing.mjs';
 import {
   SETUP_STEPS, WORKSPACE_NAME, DELIVERY_WAIT_MS, MESSAGE_TEMPLATES, setupRequest, resolveName, nameContext, newSetup, addConversation, setupToStart, setupToConfirm,
   setupAdvance, setupNoted, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, deliveryOf, terminalsToRepair,
@@ -2718,7 +2721,7 @@ const OPENAPI = {
         summary:     'What this process has been calling, a minute at a time.',
         description: [
           'Every outbound call counted by kind - `k8s:list pods`, `github:graphql`, `exec:agents',
-          'sessions.sh states-all`, `hub:read /workspaces/status` - over the last `minutes` whole',
+          'sessions.sh new`, `hub:read /workspaces/status` - over the last `minutes` whole',
           'minutes (default 5, at most 30). `perMinute` is each kind\'s rate, `groups` the same summed by',
           'the part before the colon, `covered` how many minutes the figures are over. The measure the',
           'data-model refactor checks each step against.',
@@ -2733,16 +2736,21 @@ const OPENAPI = {
         summary:     'Whether dev-api can reach agents-api, the agent pod\'s state service, and what it last did to keep it running.',
         description: [
           'agents-api is reached at `url` (the `dev-agents/agents-api` Service) with a token the pod',
-          'mints. The process holding the automations lease checks on it every minute and runs',
-          '`state-api.sh start` in the agent pod when it does not answer or does not know the token,',
-          'and `restart` when it is older than `wantVersion` or does not serve `/conversations` yet,',
-          'backing off from 30 s to 10 min between execs. `reachable` is whether anything answered,',
-          '`ok` whether the answer was usable; `startedBy` is `dev-api` while the process answering is',
-          'the one this dev-api started, else `unknown`; `lastStart` is the last exec (`verb`, `pod`,',
-          'what it `said`), `lastError` why the last read was not usable, `retryAt` when the next exec',
-          'may run. Read again first when the last answer is more than half a minute old.',
+          'mints. The conversation listing reads it at least every minute; when a read finds it not',
+          'answering or not knowing the token, the process holding the automations lease runs',
+          '`state-api.sh start` in the agent pod, and `restart` when it is older than `wantVersion` or',
+          'does not serve the path asked for, backing off from 30 s to 10 min between execs. `reachable`',
+          'is whether anything answered, `ok` whether the answer was usable; `startedBy` is `dev-api`',
+          'while the process answering is the one this dev-api started, else `unknown`; `lastStart` is',
+          'the last exec (`verb`, `pod`, what it `said`), `lastError` why the last read was not usable,',
+          '`retryAt` when the next exec may run. `stream` is the change stream the listing follows',
+          '(`open`, `since`, `frames` on this connection, `frameAt`, why the last one `ended`), and',
+          '`listing` what it holds of the list: its `rev` and `at`, how many `conversations` and',
+          '`orphans` (state files whose conversation has ended, which the document does not carry), and',
+          'when the whole list was last read (`readAt`). Read again first when the last answer is more',
+          'than half a minute old.',
         ].join('\n'),
-        responses: { 200: { description: '{ url, reachable, ok, version, wantVersion, startedBy, pid, holder, hasToken, answeredAt, lastStart, lastError, errorAt, retryAt }' } },
+        responses: { 200: { description: '{ url, reachable, ok, version, wantVersion, startedBy, pid, holder, hasToken, answeredAt, lastStart, lastError, errorAt, retryAt, stream, listing }' } },
       },
     },
     '/system/stats': {
@@ -2782,17 +2790,17 @@ const OPENAPI = {
         operationId: 'readConversations',
         summary:     'Every conversation in the Studio\'s agent pod, and what it is doing.',
         description: [
-          'Written by a loop in this pod (reconcileConversations), not by a browser - which is the',
-          'point, since every other read of a conversation is an exec a tab issues. So this is also',
-          'the answer to "what finished while nothing was open".',
+          'Written by this process from agents-api\'s list (its change stream, the hook\'s doorbell and',
+          'a read every minute), not by a browser. So this is also the answer to "what finished while',
+          'nothing was open". A conversation that has ended is `gone`, kept six hours.',
           '',
           '`stops` and `asks` are how many times each conversation has ended a turn and asked for',
           'something, ever. Store them, compare them, and you know how many you missed. They say how',
           'many and never what; for that, read /conversations/{id}/events.',
           '',
           '`stale: true` means the loop has stopped and the states are history. `ok: false` means the',
-          'last listing failed, so every state is as the listing before it left them: old rather',
-          'than wrong, and `watchedAt` says how old.',
+          'last listing failed - agents-api did not answer, or had no list - so every state is as the',
+          'listing before it left them: old rather than wrong, and `watchedAt` says how old.',
         ].join('\n'),
         parameters: [
           { name: 'workspace', in: 'query', schema: { type: 'string' }, description: 'Only that workspace\'s conversations.' },
@@ -2834,8 +2842,8 @@ const OPENAPI = {
     '/conversations/refresh': {
       post: {
         operationId: 'refreshConversations',
-        summary:     'Run one listing now rather than waiting for the next tick.',
-        description: 'For a caller that has just started or ended a conversation. One listing in flight at a time, however many callers press it.',
+        summary:     'Run one listing now rather than waiting for the stream or the next read.',
+        description: 'For a caller that has just started or ended a conversation, and the doorbell the claude hook rings when a turn stops: agents-api is asked for a list read after this request (its `/conversations/now`). One listing in flight at a time, however many callers press it.',
         responses:   { 200: { description: 'The snapshot, after the listing.' } },
       },
     },
@@ -6384,21 +6392,16 @@ function readBody(req) {
 // the morning and the only record of it was a hook file nobody would read until somebody loaded
 // a page.
 //
-// The expensive half of that question and the cheap half are different questions, and separating
-// them is the whole of this loop's cost.
+// Which conversations exist and what each is doing is agents-api's to say (seed/agent/state-api.mjs,
+// reached over HTTP: agents-api.mjs): it lists them in the agent pod, the only place a pane's
+// liveness can be asked, and computes each one's state with the one copy of the rules. This keeps
+// what only a watcher that never stops can: the history. Each conversation's counters, the `gone`
+// it leaves when it ends, and what it last said, in the `dev-conversations` document.
 //
-//   The listing - which conversations exist, and whether each pane is alive - is one exec, because
-//   `sessions.sh` owns the first and only a process inside that pod can answer the second.
-//
-//   The fields that move every few seconds - the hook's last event, the transcript's mtime - are
-//   files, and this pod already has them: it mounts the agent pod's /workspace read-only at
-//   AGENT_ROOT so a review's evidence can be served out of it, and the same mount holds
-//   sessions/<id>.state.json.
-//
-// So: one exec every thirty seconds. The listing carries the whole state head, so that one read is
-// sufficient by itself - which is why the five-second refresh off that mount was dropped rather
-// than kept as an accelerator. The mount is still read on demand, for a conversation's own event
-// log and for what it last said, where a stale or absent answer costs one response and not a tick.
+// agents-api's change stream brings a state change within a few seconds; the hook's doorbell
+// asks for a list read after it rang; and the whole list is read every minute whatever the stream
+// is doing (AGENTS_LISTING_FLOOR_MS). The agent pod's /workspace is mounted read-only at AGENT_ROOT,
+// and read on demand for a conversation's own event log and for what it last said.
 
 // The agent pod, which lives in `dev-agents` as `agent` (pod.ts). The old namespace and name are
 // the fallback rather than the default: a cluster whose pod has not been retired yet is still
@@ -6416,19 +6419,10 @@ const CONVERSATIONS_KEY = 'conversations.json';
 const CONVERSATION_LABELS = { 'dev.rancher.io/kind': 'conversations' };
 
 /**
- * One exec, every thirty seconds, and nothing else.
- *
- * There was a second tick at five seconds that re-stat'ed each conversation's hook file off the
- * mount this pod has of the agent pod's volume, to beat thirty-second freshness. It is gone, and
- * thirty seconds is the answer: the listing's own output carries the whole state head, so the exec
- * was always sufficient on its own, and the mount never was - both hostPaths are node-local and
- * neither Deployment pins a node, so on a multi-node cluster that mount is a different, empty
- * directory which throws nothing and refreshes nothing. A cadence that is right everywhere beats
- * one that is six times faster on a single-node cluster and silently stale on any other.
+ * Past this with no listing at all, the loop has stopped and the states are history: two and a half
+ * floors, since the floor reads whether or not the stream is bringing anything.
  */
-const LISTING_MS = 30_000;
-/** Five missed listings. Past this the loop has stopped and the states are history. */
-const STALE_MS = 5 * LISTING_MS;
+const STALE_MS = 150_000;
 
 /**
  * How long a conversation is kept after its directory has gone.
@@ -6460,13 +6454,19 @@ const QUESTION_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode']);
  */
 const CONVERSATION_ID = /^(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/;
 
-/** Which agent pod the last listing came from, and when this process first saw that one. */
-let agentSeen = { pod: '', since: 0 };
+/** agents-api's list as last heard, by id (agentsListingApply): what a listing folds into the document. */
+let agentsHeld = agentsListingEmpty();
+/** When this process last asked agents-api for the whole list, answered or not: the floor's clock. */
+let listingReadAt = 0;
+/** What the next listing reads; see `listingTick`. */
+const listingWants = { read: false, fresh: false };
+/** The agent pod's name, which the document carries, looked up once for each container agents-api reports. */
+let agentPodSeen = { name: '', startedAt: '' };
 /** What this process knows about its own looking. In memory: a write per tick to say "nothing
  * happened" is the cost this design exists to avoid, and what a client wants from this is whether
  * THIS process is still looking, which only this process knows. */
 let watch = { at: 0, ms: 0, ok: true, detail: '', first: true };
-/** One tick at a time, whichever kind. See `once`. */
+/** One listing at a time, whoever asked. See `once`. */
 let ticking = null;
 /** The one listing owed after the one in flight, when something asked during it. See `once`. */
 let tickingAgain = null;
@@ -6566,17 +6566,6 @@ async function agentPod() {
   return null;
 }
 
-/**
- * When the claude side of this pod started, which is what decides whether `alive: no` means
- * anything. The container's own start, not the pod's: a pod scheduled an hour ago whose container
- * restarted ninety seconds ago has an empty tmux server either way.
- */
-function agentStartedMs(pod) {
-  const container = (pod.status?.containerStatuses || []).find((c) => c.name === AGENT_CONTAINER);
-
-  return Date.parse(container?.state?.running?.startedAt || pod.status?.startTime || '') || 0;
-}
-
 /*
  * agents-api: the agent pod's state service, over the pod network (see agents-api.mjs).
  *
@@ -6608,107 +6597,180 @@ function agentsApi(path, init) {
 }
 
 /**
- * How often the lease holder looks at agents-api when nothing else has: a minute, the most a
- * service that went away goes unnoticed. It reads `/conversations`, the path dev-api needs, so a
- * service started before the seed had that route is replaced rather than reported healthy.
+ * /system/agents-api: the client's own account, after a fresh read when its last answer is over half
+ * a minute old, and what the listing holds of its list.
+ *
+ * Nothing else looks after the service: the listing reads `/conversations` at least every minute in
+ * every process (see `listingTick`), and that read starts the service, replaces it or learns its
+ * token as it needs to - which only the lease holder may do.
  */
-const AGENTS_API_CHECK_MS = 60_000;
-
-function agentsApiTick() {
-  if (!auto.holder || noAgentPod) {
-    return;
-  }
-  // A failure is in the client's report and said once in the log; there is nobody to throw to.
-  agentsApi('/conversations').catch(() => {});
-}
-
-/** /system/agents-api: the client's own account, after a fresh read when its last answer is over half a minute old. */
 async function agentsApiStatus() {
   const answered = Date.parse(agentsApiClient.report().answeredAt) || 0;
 
-  if (Date.now() - answered > AGENTS_API_CHECK_MS / 2) {
+  if (Date.now() - answered > AGENTS_LISTING_FLOOR_MS / 2) {
     await agentsApi('/conversations').catch(() => {});
   }
 
-  return agentsApiClient.report();
+  return {
+    ...agentsApiClient.report(),
+    listing: {
+      rev:           agentsHeld.rev,
+      at:            agentsHeld.at,
+      podStartedAt:  agentsHeld.podStartedAt,
+      conversations: agentsHeld.conversations.size,
+      orphans:       agentsHeld.orphans,
+      readAt:        listingReadAt ? new Date(listingReadAt).toISOString() : '',
+    },
+  };
 }
 
 /**
- * The listing: one exec, and the only thing here allowed to decide what a conversation IS.
+ * One listing: agents-api's list folded into the document.
  *
- * `sessions.sh states-all` owns that. A conversation is a directory under /workspace/sessions and
- * not a tmux session, a distinction two earlier versions of this question got wrong in two
- * different ways, and that script is also the only place that can say whether a pane is alive.
+ * What it reads depends on who asked. `read` (the floor, a reconnect) asks agents-api for its list;
+ * `fresh` (the hook's doorbell, a page that has just changed something) asks for one read after this
+ * ask, since the list agents-api last made may predate the state file the hook has just written; a
+ * stream frame asks for neither, having brought what moved with it. Single-flighted by `once`, so an
+ * ask made while a listing runs is answered by the one after it, which reads whatever the asks made
+ * meanwhile wanted.
  */
-async function listingTick() {
-  return once(async() => {
+function listingTick({ read = true, fresh = false } = {}) {
+  listingWants.read = listingWants.read || read;
+  listingWants.fresh = listingWants.fresh || fresh;
+
+  return once(listingWork);
+}
+
+async function listingWork() {
+  if (noAgentPod) {
+    return;
+  }
+  const started = Date.now();
+  const { read, fresh } = listingWants;
+
+  listingWants.read = false;
+  listingWants.fresh = false;
+
+  if (read || fresh) {
+    listingReadAt = started;
+    let answer;
+
+    try {
+      answer = await agentsApi(fresh ? '/conversations/now' : '/conversations').catch((e) => {
+        // A service started before the seed had the route: its list is still the newest there is.
+        // The lease holder's ask replaces it (agentsApiDecision), once its backoff allows an exec.
+        if (fresh && e.upstream === 404) {
+          return agentsApi('/conversations');
+        }
+        throw e;
+      });
+    } catch (e) {
+      return listingFailed(String(e?.message || e), started);
+    }
+    /*
+     * Not "no conversations", and nothing is marked gone on it: agents-api answers `ok: false` when
+     * its own listing failed or has not run yet, with the last list it had, which is not the truth.
+     * The document stands as the last good list left it. There is no exec to fall back on here:
+     * that was the second copy of this question, and the supervisor restarts a service that has
+     * stopped answering.
+     */
+    if (!answer?.ok) {
+      return listingFailed(`agents-api has no list to give (${ answer?.error || 'it did not say why' })`, started);
+    }
+    agentsHeld = agentsListingApply(agentsHeld, { ...answer, full: true }).held;
+  }
+
+  // A frame that arrived before any list did: there is nothing to fold yet.
+  if (!agentsHeld.rev) {
+    return;
+  }
+  await absorb([...agentsHeld.conversations.values()], await agentPodNamed(agentsHeld.podStartedAt), Date.parse(agentsHeld.podStartedAt) || 0, started);
+}
+
+/** A listing that could not read the list: noted, the document left as it is. */
+async function listingFailed(detail, started) {
+  // Which failure it is: no agent pod on this cluster at all (said once, and nothing is asked again),
+  // no pod running, or a pod whose service is not answering, which the lease holder starts again.
+  const pod = await agentPod().catch(() => null);
+
+  if (noAgentPod) {
+    return;
+  }
+  note(pod ? `${ detail }; keeping the last snapshot` : 'the agent pod is not running, so the conversations could not be listed', started);
+}
+
+/** The agent pod's name, looked up once for each container agents-api reports; '' while it cannot be. */
+async function agentPodNamed(startedAt) {
+  if (!agentPodSeen.name || agentPodSeen.startedAt !== startedAt) {
+    const pod = await agentPod().catch(() => null);
+
+    agentPodSeen = { name: pod?.metadata?.name || '', startedAt };
+  }
+
+  return agentPodSeen.name;
+}
+
+/**
+ * One frame of agents-api's change stream: what moved, folded in now rather than at the next read.
+ *
+ * A frame that is not `ok` says agents-api's own listing is failing; that is noted and nothing it
+ * held is taken back, the same doubt a failed read is. The next good frame folds in even when
+ * nothing in it moved, so the note does not outlast the failure by up to a floor.
+ */
+function agentsFrame(frame) {
+  if (noAgentPod) {
+    return;
+  }
+  if (frame?.ok === false) {
+    note(`agents-api's listing is failing (${ frame.error || 'it did not say why' }); keeping the last snapshot`, Date.now());
+
+    return;
+  }
+  const taken = agentsListingApply(agentsHeld, frame);
+
+  agentsHeld = taken.held;
+  if (taken.moved || !watch.ok) {
+    listingTick({ read: false }).catch((e) => console.error('[dev-api] conversation listing failed:', e.message || e));
+  }
+}
+
+/**
+ * agents-api's change stream, followed for as long as this process runs.
+ *
+ * Each connection starts with a read: it brings the list up to date across the gap, and it is the
+ * call that supervises, so a service that is down is started (by the lease holder) and a token the
+ * pod has minted since is learned before the stream is asked for. A stream that ends is opened
+ * again soon after one that had been up, and after a doubling wait when each attempt fails; the
+ * floor's reads go on meanwhile.
+ */
+async function followAgents() {
+  let retryMs = 0;
+  let said = '';
+
+  for (;;) {
+    await listingTick().catch((e) => console.error('[dev-api] conversation listing failed:', e.message || e));
     if (noAgentPod) {
       return;
     }
-    const started = Date.now();
-    const pod = await agentPod();
+    const opened = Date.now();
+    const why = await agentsApiClient.follow('/conversations/stream', agentsFrame);
+    const lasted = Date.now() - opened;
 
-    if (!pod) {
-      // Not "no conversations": every one of them is still on the hostPath. Record that the tick
-      // could not look, and change nothing.
-      return note('the agent pod is not running, so the conversations could not be listed', started);
+    retryMs = agentsListingRetry(retryMs, lasted);
+    // Said once per spell: a service that is down is one line, not one per attempt.
+    if (why !== said || lasted >= AGENTS_LISTING_FLOOR_MS) {
+      console.log(`[dev-api] agents-api's change stream ended after ${ Math.round(lasted / 1000) }s: ${ why }. Opening it again in ${ Math.round(retryMs / 1000) }s.`);
+      said = why;
     }
-    if (pod.metadata.name !== agentSeen.pod) {
-      agentSeen = { pod: pod.metadata.name, since: Date.now() };
-    }
-
-    const out = await podExec(AGENT_NAMESPACE, pod.metadata.name, AGENT_CONTAINER, ['/bin/sh', '/seed/sessions.sh', 'states-all'], 30_000);
-
-    /*
-     * The sentinel, and why it is not `out.trim()`.
-     *
-     * `podExec` hands back stdout and throws away stderr and the exit status (see its note), so an
-     * exec that failed - a 403 because the pods/exec rule has not reached this cluster, a pod going
-     * away mid-tick, a socket the apiserver abandoned - is indistinguishable from a pod holding no
-     * conversations, and from a listing cut off halfway. Folding any of those in as the truth would
-     * mark conversations gone and bump counters, which is the one mistake this loop can make that a
-     * client cannot recover from. So the script says it ran to the end.
-     */
-    if (!out.includes('@@end')) {
-      return note('the listing did not run to the end; keeping the last snapshot. If this persists, check that the pods/exec rule in api.ts has reached this cluster', started);
-    }
-
-    const rows = [];
-
-    for (const line of out.split('\n')) {
-      const [id, alive, wrote, head] = line.replace(/\r$/, '').split('\t');
-
-      if (!id || !CONVERSATION_ID.test(id)) {
-        continue;
-      }
-      rows.push({ ...rowOf(id, head), alive: alive === 'yes', resting: alive === 'rest', wroteAgo: Number(wrote ?? -1) });
-    }
-
-    await absorb(rows, pod.metadata.name, agentStartedMs(pod), true, started);
-  });
+    await new Promise((resolve) => setTimeout(resolve, retryMs));
+  }
 }
 
-/** One row, from an id and the 800-byte head of its state file. */
-function rowOf(id, head) {
-  let hook = {};
-
-  try {
-    hook = JSON.parse(head || '{}');
-  } catch { /* a state file caught between the hook's write and its rename; next tick reads it whole */ }
-
-  const workspace = conversationProject(id);
-
-  return {
-    id,
-    kind:         workspace ? 'workspace' : 'drawer',
-    workspace,
-    event:        String(hook.event || ''),
-    notification: String(hook.notification || ''),
-    message:      String(hook.message || '').slice(0, 500),
-    reason:       String(hook.reason || '').slice(0, 80),
-    at:           String(hook.at || ''),
-    transcript:   String(hook.transcript || ''),
-  };
+/** The floor: the whole list when nothing has read it for a minute, stream or no stream. */
+function listingFloor() {
+  if (!noAgentPod && agentsListingDue(listingReadAt, Date.now())) {
+    listingTick().catch((e) => console.error('[dev-api] conversation listing failed:', e.message || e));
+  }
 }
 
 /**
@@ -6762,22 +6824,35 @@ function foldOne(before, seen, state, now) {
   };
 }
 
-/** `listing` says this came from the exec, which is the only thing allowed to call one gone. */
-async function absorb(rows, pod, podStartedMs, listing, started) {
+/**
+ * Fold agents-api's list in: `records` is every conversation it holds, each a directory under the
+ * agent pod's sessions, with the state it computed. A conversation the document holds that is not
+ * among them has ended - its directory gone, as `sessions.sh end` leaves it - and so is `gone`.
+ */
+async function absorb(records, pod, podStartedMs, started) {
   const doc = await conversationDoc(true);
   const nowMs = Date.now();
   const now = new Date(nowMs).toISOString();
   const items = { ...(doc.items || {}) };
   const seen = new Set();
+  const rows = [];
+  const ended = [];
   let changed = false;
 
-  for (const row of rows) {
-    seen.add(row.id);
-    const before = items[row.id] || null;
-    const state = activityBucket(row, podStartedMs);
+  for (const record of records) {
+    const row = agentsListingRow(record);
 
-    // Doubt rather than news: a state file caught mid-rename, or a pane whose absence cannot yet
-    // be believed. Nothing moves, so nothing anybody put aside comes back on a publish.
+    if (!row) {
+      continue;
+    }
+    seen.add(row.id);
+    rows.push(row);
+    const before = items[row.id] || null;
+    const state = agentsListingState(record);
+
+    // Doubt rather than news: agents-api has never had a believable state for it - a state file
+    // caught mid-rename, a pane whose absence cannot yet be believed. Nothing moves, so nothing
+    // anybody put aside comes back on a publish.
     if (!state) {
       continue;
     }
@@ -6796,29 +6871,31 @@ async function absorb(rows, pod, podStartedMs, listing, started) {
     items[row.id] = next;
   }
 
-  if (listing) {
-    for (const [id, held] of Object.entries(items)) {
-      if (held.state === 'gone') {
-        if (nowMs - Date.parse(held.changedAt || '') > GONE_TTL_MS) {
-          delete items[id];
-          changed = true;
-        }
-        continue;
+  for (const [id, held] of Object.entries(items)) {
+    if (held.state === 'gone') {
+      if (nowMs - Date.parse(held.changedAt || '') > GONE_TTL_MS) {
+        delete items[id];
+        changed = true;
       }
-      if (seen.has(id)) {
-        continue;
-      }
-      /*
-       * Its directory has gone, which `end` does deliberately - it is what `new` allocates
-       * against. News, and it gets an entry of its own rather than simply disappearing: a client
-       * holding a card until this conversation moved would otherwise hold it until somebody
-       * noticed. The counters stop here; a reused id gets a new `bornAt` and starts again.
-       */
-      items[id] = {
-        ...held, state: 'gone', was: held.state, alive: false, changedAt: now, said: '', question: null,
-      };
-      changed = true;
+      continue;
     }
+    if (seen.has(id)) {
+      continue;
+    }
+    /*
+     * Its directory has gone, which `end` does deliberately - it is what `new` allocates against.
+     * News, and it gets an entry of its own rather than simply disappearing: a client holding a card
+     * until this conversation moved would otherwise hold it until somebody noticed. The counters
+     * stop here; a reused id gets a new `bornAt` and starts again.
+     *
+     * `end` leaves the hook's state file behind, and agents-api lists such a file as an orphan, not
+     * a conversation, so an ended conversation lands here even though its state file is still there.
+     */
+    items[id] = {
+      ...held, state: 'gone', was: held.state, alive: false, changedAt: now, said: '', question: null,
+    };
+    ended.push(id);
+    changed = true;
   }
 
   // The ceiling, enforced on write. A dropped entry is rediscovered by the next listing with fresh
@@ -6835,8 +6912,13 @@ async function absorb(rows, pod, podStartedMs, listing, started) {
   watch = {
     at: nowMs, ms: nowMs - started, ok: true, detail: '', first: false,
   };
-  await writeConversations({ ...doc, at: now, pod, startedAt: podStartedMs, items }, changed);
+  await writeConversations({
+    ...doc, at: now, pod: pod || doc.pod || '', startedAt: podStartedMs, items,
+  }, changed);
 
+  if (ended.length) {
+    console.log(`[dev-api] ${ ended.length } conversation(s) gone: ${ ended.slice(0, 12).join(' ') }${ ended.length > 12 ? ' ...' : '' }`);
+  }
   for (const row of rows) {
     const next = items[row.id];
     const before = (doc.items || {})[row.id];
@@ -7059,23 +7141,23 @@ function tailLines(file, bytes = TAIL_BYTES) {
 }
 
 /**
- * One tick at a time, whichever kind.
+ * One listing at a time, whoever asked: the floor, the doorbell, a stream frame.
  *
- * The listing and the refresh write the same key, and `writeDoc` is a merge-patch with no
- * precondition - so a refresh that read the document before the listing's write and wrote after it
- * would silently undo a transition. Serialising them inside this process costs nothing (the disk
- * tick is a handful of stats) and removes the only race this design can actually prevent. The
- * overlap between two processes cannot be prevented, which is what the idempotent fold is for.
+ * Every one of them writes the same key, and `writeDoc` is a merge-patch with no precondition - so
+ * one that read the document before another's write and wrote after it would silently undo a
+ * transition. Serialising them inside this process costs nothing and removes the only race this
+ * design can actually prevent. The overlap between two processes cannot be prevented, which is
+ * what the idempotent fold is for.
  */
 function once(work) {
   /*
    * Asked while a listing is running: one more after it, and the answer is that one.
    *
    * Handing back the listing in flight lost edges. A Stop hook rings the doorbell the moment
-   * claude stops; if a listing had already read the state files before the hook wrote them, the
-   * doorbell was answered with that stale read and the stop waited for the next 30 s tick. The
-   * hub's own `watch.again` does the same thing for the same reason. However many ask during one
-   * listing, they share the one after it.
+   * claude stops; if a listing had already read the list before the hook wrote its state file, the
+   * doorbell was answered with that stale read and the stop waited for the stream or the floor.
+   * The hub's own `watch.again` does the same thing for the same reason. However many ask during
+   * one listing, they share the one after it.
    */
   if (ticking) {
     if (!tickingAgain) {
@@ -7108,22 +7190,26 @@ function note(detail, started) {
  * `stale` is about the loop: `at` is stamped by every tick whatever happened, so this is "nothing
  * is looking any more", and a client releases everything it was holding on it.
  *
- * `ok`/`detail` are about the last listing only. An exec that failed changes nothing - the states
- * stand as the listing before it left them, old rather than wrong, with `watchedAt` saying how
- * old. A client must NOT release the cards it is holding on `ok: false`: a busy cluster with
- * several working agents is exactly when an exec is most likely to time out, and that is the
- * moment releasing everything would be most wrong.
+ * `ok`/`detail` are about the last listing only. A read of agents-api that failed, or an answer
+ * from it that was not `ok`, changes nothing - the states stand as the listing before it left them,
+ * old rather than wrong, with `watchedAt` saying how old. A client must NOT release the cards it is
+ * holding on `ok: false`: a busy pod with several working agents is exactly when a read is most
+ * likely to time out, and that is the moment releasing everything would be most wrong.
+ *
+ * `podSettled` is whether the agent container has been up for POD_SETTLE_MS, the window in which
+ * a pane that is not there is not yet news; agents-api says when it started.
  *
  * `at: ''` is "has not looked yet", the few seconds after a publish, and is not stale: the counters
  * were read back from the document and are correct.
  */
 function freshness() {
   const doc = memo.doc || freshDoc();
+  const started = Date.parse(agentsHeld.podStartedAt) || Number(doc.startedAt) || 0;
 
   return {
     epoch:      doc.epoch || '',
     pod:        doc.pod || '',
-    podSettled: !agentSeen.since || Date.now() - agentSeen.since > POD_SETTLE_MS,
+    podSettled: !started || Date.now() - started > POD_SETTLE_MS,
     watchedAt:  watch.at ? new Date(watch.at).toISOString() : '',
     ageMs:      watch.at ? Date.now() - watch.at : -1,
     stale:      !!watch.at && Date.now() - watch.at > STALE_MS,
@@ -7523,8 +7609,8 @@ const routes = [
     return planUsage.value || { claude: null, at: '', ok: false };
   }],
   /*
-   * The same conversations as agents-api computes them, passed through with its version: what the
-   * listing above and the browser will read in their next steps, here to be checked against them.
+   * The conversations as agents-api computes them, passed through with its version: the list the
+   * document below is folded from, with the orphans the document leaves out.
    */
   ['GET', /^\/agents\/conversations$/, async(m, url) => {
     const workspace = url.searchParams.get('workspace') || '';
@@ -7546,12 +7632,13 @@ const routes = [
   ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/events$/, async(m, url) => ({
     id: m[1], ...hookEvents(m[1], Number(url.searchParams.get('limit') || 50)),
   })],
-  // Look now rather than at the next tick. One caller: a page that has just set an agent
-  // working. Without it the card it put aside comes back for one tick at the counters it was put
-  // aside at, on top of somebody who has just dealt with it. At most one listing in flight
-  // however many tabs press it.
+  // Look now: a list agents-api reads after this ask, not one it made a moment before. Two callers:
+  // the hook's doorbell, rung right after it wrote the state file of a turn that stopped, and a
+  // page that has just set an agent working - without it the card it put aside comes back at the
+  // counters it was put aside at, on top of somebody who has just dealt with it. At most one
+  // listing in flight however many press it.
   ['POST', /^\/conversations\/refresh$/, async() => {
-    await listingTick();
+    await listingTick({ fresh: true });
 
     return conversationsAnswer(new URL('http://dev-api/conversations'));
   }],
@@ -12437,7 +12524,15 @@ async function agentSessions(...args) {
   return { pod, out: String(await podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, ['/bin/sh', '/seed/sessions.sh', ...args], 30_000)) };
 }
 
-/** A workspace's conversations, oldest first, as sessions.sh lists them: [{ id, title }]. */
+/**
+ * A workspace's conversations, oldest first, as sessions.sh lists them: [{ id, title }].
+ *
+ * Still an exec, until making a conversation is agents-api's too (refactor step A4). A message is
+ * routed by title, and these are the titles the page shows (sessions.sh's: a rename, else claude's
+ * own for a drawer conversation only), where agents-api's `/conversations` gives a workspace's
+ * conversations claude's titles as well. And it must include one made a moment ago by the request
+ * before this one, which its cached `/project-sessions` may not.
+ */
 async function conversationsIn(workspace) {
   const own = new RegExp(`^p-${ workspace }(_[a-z0-9-]+)?-\\d+$`);
 
@@ -14677,18 +14772,12 @@ server.listen(PORT, () => {
   setInterval(tools, 60_000);
 
   // The conversations in the agent pod: what finished, and what is asking, while no page was open.
-  //
-  // Thirty seconds for the listing, which is the one exec; five for the refresh, which is a stat
-  // per conversation on a mount this pod already has. Five is below the browser's own fifteen
-  // (workspace-status.ts, AGENTS_EVERY_MS), so nothing reading this is ever staler than what the
-  // sidebar managed by itself. Staggered off the three loops above the way they are off each other.
-  const listing = () => listingTick().catch((e) => console.error('[dev-api] conversation listing tick failed:', e.message || e));
-  setTimeout(listing, 5_000);
-  setInterval(listing, LISTING_MS);
-
-  // agents-api, kept running by the lease holder: first once the automations tick has taken the lease.
-  setTimeout(agentsApiTick, 20_000);
-  setInterval(agentsApiTick, AGENTS_API_CHECK_MS);
+  // agents-api's change stream, opened after a first read of its list, and the floor's read of the
+  // whole list every minute whatever the stream is doing; the clock looks four times a minute so a
+  // doorbell's read puts the next one back. Staggered off the loops above the way they are off each
+  // other. Every read supervises agents-api: the lease holder starts it when it does not answer.
+  setTimeout(() => followAgents().catch((e) => console.error('[dev-api] agents-api\'s change stream stopped:', e.message || e)), 5_000);
+  setInterval(listingFloor, AGENTS_LISTING_FLOOR_MS / 4);
 
   // Automations: the events log and its runs. Watched and ticked in every process; recorded by
   // the one holding the lease, which it gives back on the way out so a rollout hands over in a

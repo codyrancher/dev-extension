@@ -1,0 +1,156 @@
+// The conversation listing's pure half: agents-api's list (seed/agent/state-api.mjs, `/conversations`
+// and its stream) held in dev-api, and each record as a row of the `dev-conversations` document.
+// server.mjs (listingTick, absorb) does the reading, the folding into the document and the timing.
+//
+// agents-api is the one place a conversation's state is computed, so a record's `state` is taken
+// as it comes. What dev-api adds is history: the counters, the `gone` a conversation leaves, what
+// it last said. A state file whose conversation has ended is an orphan in agents-api's answer and
+// never becomes a row: the document's ended conversations are the ones that went.
+//
+// Inlined into server.mjs by gen-dev-api.mjs, so every top-level name here is in the server's
+// scope: they all start with `agentsListing`/`AGENTS_LISTING`.
+import { isConversationId, conversationProject } from '../conversation-id.mjs';
+
+/**
+ * The whole list is read at least this often, stream or no stream.
+ *
+ * The stream carries only conversations whose rev moved, and rev moves with the state, the title
+ * and the birth: a fact that changes alone - a pane closed for being idle, which is still idle -
+ * reaches the document on these reads, and so does anything a dropped stream missed. With the
+ * stream down this and the doorbell are all there is.
+ */
+export const AGENTS_LISTING_FLOOR_MS = 60_000;
+/** How long after a stream ends the next is opened: doubling from this to the cap while each fails. */
+export const AGENTS_LISTING_RETRY_MS = 2_000;
+export const AGENTS_LISTING_RETRY_MAX_MS = 5 * 60_000;
+
+/** The states agents-api computes. Its `''` is doubt about a conversation it has never been sure of. */
+const AGENTS_LISTING_STATES = new Set(['working', 'input', 'idle', 'finished', 'none']);
+
+/** Nothing heard yet: `rev` 0 is what a frame or a read is compared against. */
+export function agentsListingEmpty() {
+  return {
+    rev: 0, at: '', podStartedAt: '', conversations: new Map(), orphans: 0,
+  };
+}
+
+/**
+ * One agents-api record as the document's row: the fields the exec listing produced, so the
+ * document and everything that reads it keep their shape. `null` for an id that is not a
+ * conversation's, since an id here becomes a file name under the agent pod's sessions.
+ */
+export function agentsListingRow(record) {
+  const id = String(record?.id || '');
+
+  if (!isConversationId(id)) {
+    return null;
+  }
+  const workspace = conversationProject(id);
+  const wroteAgo = Number(record.wroteAgo);
+
+  return {
+    id,
+    kind:         workspace ? 'workspace' : 'drawer',
+    workspace,
+    event:        String(record.event || ''),
+    notification: String(record.notification || ''),
+    message:      String(record.message || '').slice(0, 500),
+    reason:       String(record.reason || '').slice(0, 80),
+    at:           String(record.at || ''),
+    transcript:   String(record.transcript || ''),
+    alive:        !!record.alive,
+    resting:      !!record.resting,
+    wroteAgo:     Number.isFinite(wroteAgo) ? wroteAgo : -1,
+  };
+}
+
+/** A record's state, or '' for doubt and for anything this dev-api does not know, which changes nothing. */
+export function agentsListingState(record) {
+  const state = String(record?.state || '');
+
+  return AGENTS_LISTING_STATES.has(state) ? state : '';
+}
+
+/**
+ * The list after one answer or stream frame, and whether any conversation in it moved.
+ *
+ * A whole list (a read's answer, or a stream's first frame, `full`) replaces what is held; a
+ * stream's later frame carries the conversations whose rev moved (`changed`) and the ids that went
+ * (`gone`). The list's own `rev` only goes up, so a frame no newer than what is held - one a read
+ * already brought in, since the stream and the read are the same fold - changes nothing. An answer
+ * that is not `ok` is doubt: what is held stands.
+ *
+ * @returns {{ held: object, moved: boolean }}
+ */
+export function agentsListingApply(held, frame) {
+  const before = held || agentsListingEmpty();
+
+  if (!frame || frame.ok === false) {
+    return { held: before, moved: false };
+  }
+  const rev = Number(frame.rev) || 0;
+
+  if (rev && before.rev && rev <= before.rev) {
+    return { held: before, moved: false };
+  }
+
+  const full = !!frame.full || !Array.isArray(frame.changed);
+
+  // A whole list that is not one would end every conversation held, and so would what moved
+  // applied to no list at all: the stream sends its whole list before anything that moved.
+  if (full ? !Array.isArray(frame.conversations) : !before.rev) {
+    return { held: before, moved: false };
+  }
+  const conversations = full ? new Map() : new Map(before.conversations);
+  let moved = false;
+
+  for (const record of (full ? frame.conversations : frame.changed) || []) {
+    if (!record?.id) {
+      continue;
+    }
+    const had = before.conversations.get(record.id);
+
+    moved = moved || !had || had.rev !== record.rev || had.state !== record.state;
+    conversations.set(record.id, record);
+  }
+  for (const id of full ? [...before.conversations.keys()].filter((id) => !conversations.has(id)) : frame.gone || []) {
+    moved = moved || before.conversations.has(id);
+    conversations.delete(id);
+  }
+
+  return {
+    held: {
+      rev:          rev || before.rev,
+      at:           String(frame.at || before.at || ''),
+      podStartedAt: String(frame.podStartedAt || before.podStartedAt || ''),
+      conversations,
+      orphans:      Array.isArray(frame.orphans) ? frame.orphans.length : before.orphans,
+    },
+    moved,
+  };
+}
+
+/**
+ * Whether the listing's clock reads the whole list now: when nothing has read it for the floor.
+ *
+ * The stream does not count, being only what moved; a read made for another reason - a doorbell, a
+ * reconnect - does, so the clock does not read again straight after one.
+ */
+export function agentsListingDue(readAt, now, floorMs = AGENTS_LISTING_FLOOR_MS) {
+  return !readAt || now - readAt >= floorMs;
+}
+
+/**
+ * How long to wait before opening the stream again, after one that lasted `lastedMs`.
+ *
+ * A stream that stayed up past the floor was a working one that ended - a service replaced, this
+ * process's connection dropped - so the next is opened soon. One that ended sooner is failing, and
+ * each wait doubles, so a service that is down costs a connection every few minutes, not a loop.
+ */
+export function agentsListingRetry(previousMs, lastedMs) {
+  if (lastedMs >= AGENTS_LISTING_FLOOR_MS || !previousMs) {
+    return AGENTS_LISTING_RETRY_MS;
+  }
+
+  return Math.min(previousMs * 2, AGENTS_LISTING_RETRY_MAX_MS);
+}

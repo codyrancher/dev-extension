@@ -25,6 +25,10 @@ export const AGENTS_API_BACKOFF_MS = 30_000;
 export const AGENTS_API_BACKOFF_MAX_MS = 10 * 60_000;
 /** Under the service's own WAIT_MS plus a run of the script: longer is a service that is wedged. */
 const AGENTS_API_READ_MS = 12_000;
+/** A stream that has sent nothing for this long has stopped: the service beats every 25 s when idle. */
+export const AGENTS_API_SILENT_MS = 60_000;
+/** More than any frame the service sends (the whole list, once): past it the stream is not its. */
+const AGENTS_API_FRAME_MAX = 8 * 1024 * 1024;
 
 /** A name the Service cannot be found by: the install step has not made it, and an exec cannot. */
 const AGENTS_API_NO_SERVICE = new Set(['ENOTFOUND', 'EAI_AGAIN']);
@@ -119,6 +123,33 @@ export function agentsApiReason(answer, want = AGENTS_API_VERSION) {
 }
 
 /**
+ * The frames in what a stream has sent so far, and the part after the last whole one.
+ *
+ * Server-sent events as the service writes them: `data: <json>` and a blank line per frame, and
+ * `: open` and `: beat` comments, which say only that it is still there.
+ *
+ * @returns {{ frames: object[], rest: string }}
+ */
+export function agentsApiFrames(buffer) {
+  const chunks = String(buffer || '').split(/\r?\n\r?\n/);
+  const rest = chunks.pop();
+  const frames = [];
+
+  for (const chunk of chunks) {
+    const data = chunk.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).replace(/^ /, '')).join('\n');
+
+    if (!data) {
+      continue;
+    }
+    try {
+      frames.push(JSON.parse(data));
+    } catch { /* not a frame of its: skipped, and the stream goes on */ }
+  }
+
+  return { frames, rest };
+}
+
+/**
  * The client: `call(path)` answers the body of a usable reply or throws, supervising on the way.
  *
  * @param {{ url?: string, want?: number, fetch: Function, exec: (verb: string) => Promise<{ out: string, pod?: string }>,
@@ -145,6 +176,10 @@ export function agentsApiSupervisor({
     ours:       0,
     claiming:   false,
     pid:        0,
+    // The stream `follow` holds open, as /system/agents-api reports it.
+    stream:     {
+      open: false, since: 0, frames: 0, frameAt: 0, ended: '', endedAt: 0,
+    },
   };
 
   async function ask(path, init = {}) {
@@ -281,7 +316,101 @@ export function agentsApiSupervisor({
     const error = new Error(`agents-api: ${ failed(answer) }`);
 
     error.status = 503;
+    // What agents-api itself answered, 0 for nothing: a caller can tell a route it lacks from an outage.
+    error.upstream = answer.status;
     throw error;
+  }
+
+  /**
+   * Follow one of the service's streams: `onFrame` with each frame, until the service closes it,
+   * nothing arrives for `silentMs`, or `signal` aborts. Resolves with why it ended and never throws.
+   *
+   * It does not supervise. A stream refused - no token yet, a service that is down or too old - is
+   * reported, and the `call` its caller makes before opening the next one starts the service,
+   * replaces it or learns the token, as any read does.
+   */
+  async function follow(path, onFrame, { signal, silentMs = AGENTS_API_SILENT_MS } = {}) {
+    const stop = new AbortController();
+    const halt = () => stop.abort();
+    const stream = held.stream;
+    let silent = false;
+    let timer = null;
+    const quiet = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        silent = true;
+        stop.abort();
+      }, silentMs);
+    };
+
+    const run = async() => {
+      try {
+        quiet();
+        const resp = await fetchFn(`${ url }${ path }`, {
+          headers: { accept: 'text/event-stream', ...(held.token ? { 'x-state-token': held.token } : {}) },
+          signal:  stop.signal,
+        });
+        const answer = { status: resp.status, version: Number(resp.headers.get('x-state-api')) || 0 };
+
+        heard(answer);
+        if (agentsApiDecision(answer, { want, holder: false, retryAt: Infinity }) !== 'use' || !resp.body) {
+          await resp.body?.cancel().catch(() => {});
+
+          return `it was refused: ${ agentsApiReason(answer, want) }`;
+        }
+
+        Object.assign(stream, { open: true, since: now(), frames: 0 });
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        for await (const chunk of resp.body) {
+          quiet();
+          buffer += decoder.decode(chunk, { stream: true });
+          if (buffer.length > AGENTS_API_FRAME_MAX) {
+            return `a frame ran past ${ AGENTS_API_FRAME_MAX } bytes`;
+          }
+          const { frames, rest } = agentsApiFrames(buffer);
+
+          buffer = rest;
+          for (const frame of frames) {
+            stream.frames++;
+            stream.frameAt = now();
+            try {
+              onFrame(frame);
+            } catch (e) {
+              log(`a frame from ${ path } could not be taken: ${ e?.message || e }`);
+            }
+          }
+        }
+
+        return 'the service closed it';
+      } catch (e) {
+        if (silent) {
+          return `nothing arrived for ${ Math.round(silentMs / 1000) }s`;
+        }
+        if (signal?.aborted) {
+          return 'it was stopped';
+        }
+        const cause = e?.cause || e;
+
+        return `it failed (${ cause?.code || cause?.message || e?.message || e })`;
+      }
+    };
+
+    signal?.addEventListener('abort', halt);
+    try {
+      const why = await run();
+
+      stream.ended = why;
+
+      return why;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', halt);
+      // Whatever ended it, the connection goes with it: a return from inside the loop leaves it open.
+      stop.abort();
+      Object.assign(stream, { open: false, endedAt: now() });
+    }
   }
 
   /** What /system/agents-api says. */
@@ -301,8 +430,18 @@ export function agentsApiSupervisor({
       lastError:   held.lastError,
       errorAt:     held.errorAt ? new Date(held.errorAt).toISOString() : '',
       retryAt:     held.retryAt > now() ? new Date(held.retryAt).toISOString() : '',
+      stream:      {
+        open:    held.stream.open,
+        since:   held.stream.open && held.stream.since ? new Date(held.stream.since).toISOString() : '',
+        frames:  held.stream.frames,
+        frameAt: held.stream.frameAt ? new Date(held.stream.frameAt).toISOString() : '',
+        ended:   held.stream.ended,
+        endedAt: held.stream.endedAt ? new Date(held.stream.endedAt).toISOString() : '',
+      },
     };
   }
 
-  return { call, report, held };
+  return {
+    call, follow, report, held,
+  };
 }
