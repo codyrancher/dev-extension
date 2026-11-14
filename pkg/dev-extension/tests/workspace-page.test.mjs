@@ -62,3 +62,15 @@ test('Create Workspace is a dialog over the page, opened from anywhere, not a pa
   assert.match(modal, /<DevModal\n\s*title="Create workspace"/, 'the one modal');
   assert.doesNotMatch(modal, /\$route\.query|\$fetchState/, 'what it starts from comes in as props');
 });
+
+test('the top of each scrolling nav section stays pinned: the find box and Workspaces heading, and Ranchers', () => {
+  const sidebar = source('components/DevSidebar.vue');
+  const block = (name) => sidebar.slice(sidebar.indexOf(`    &__${ name } {`), sidebar.indexOf('\n    }\n', sidebar.indexOf(`    &__${ name } {`)));
+
+  assert.match(block('find'), /position:\s+sticky;\n\s*top:\s+0;/);
+  assert.match(block('scroll'), /:deep\(\.dev-list > \.dev-nav-head\) \{\n\s*position:\s+sticky;\n\s*top:\s+var\(--dev-row\);/, 'under the find row');
+  assert.match(block('ranchers-head'), /position:\s+sticky;\n\s*top:\s+0;/);
+  for (const name of ['find', 'ranchers-head']) {
+    assert.match(block(name), /background:\s+var\(--nav-bg, var\(--body-bg\)\);/, `${ name } is opaque over the rows`);
+  }
+});

@@ -1654,6 +1654,19 @@ export default {
       // Nothing here is meant to be scrolled sideways: a name too long for the column is
       // truncated, and a popover is sized to fit it.
       overflow-x: hidden;
+
+      /*
+       * The top of each scrolling section stays put: here the find box and the Workspaces
+       * heading under it (with its +), so a long list never scrolls the search or the way to
+       * make one out of reach. Opaque, since the rows pass underneath. The heading's offset is
+       * the find row's height, which is the column's row height.
+       */
+      :deep(.dev-list > .dev-nav-head) {
+        position:   sticky;
+        top:        var(--dev-row);
+        z-index:    3;
+        background: var(--nav-bg, var(--body-bg));
+      }
     }
 
     /*
@@ -1688,9 +1701,16 @@ export default {
       height:        var(--dev-row);
       padding:       0;
       border-bottom: 1px solid var(--border);
+      // Pinned at the top of the scrolling list; see `&__scroll`.
+      position:      sticky;
+      top:           0;
+      z-index:       4;
+      background:    var(--nav-bg, var(--body-bg));
 
       &:focus-within {
-        background: var(--dev-row-hover, var(--default-hover-bg, transparent));
+        // The row's hover shade over the opaque ground, not instead of it: a translucent shade
+        // alone would show the rows scrolling underneath.
+        box-shadow: inset 0 0 0 100vmax var(--dev-row-hover, var(--default-hover-bg, transparent));
 
         .dev-sidebar__find-icon { color: var(--dev-accent, var(--link)); }
       }
@@ -1770,6 +1790,11 @@ export default {
     // sitting under the list, which is something only this file knows.
     &__ranchers-head {
       border-top: 1px solid var(--nav-border, var(--border));
+      // Pinned at the top of its own scrolling section, as the Workspaces heading is in its.
+      position:   sticky;
+      top:        0;
+      z-index:    3;
+      background: var(--nav-bg, var(--body-bg));
     }
 
     // The clusters under it, indented by one rail so the nesting is visible without a line.
