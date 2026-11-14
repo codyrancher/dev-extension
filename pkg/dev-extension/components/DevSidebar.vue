@@ -11,7 +11,7 @@
 // and the strip of everything that is not a workspace along the foot.
 import { everyWhileShown } from '../read-pacing.mjs';
 import {
-  listAllWorkspaces, takeRegistrar, registrarAsOf, deleteWorkspace, listClusters, readableBytes, refreshWorkspaceScripts, refreshWorkspaceApis,
+  listAllWorkspaces, takeRegistrar, registrarAsOf, deleteWorkspace, listClusters, readableBytes, refreshWorkspaceApis,
   runHousekeepingFallback
 } from '../api';
 import {
@@ -601,9 +601,6 @@ export default {
         // The node's tidying is dev-api's, on its own clock. This only notices a dev-api that is
         // not doing it, and does not open a socket on a refresh otherwise: see the function.
         runHousekeepingFallback(workspaces).catch(() => {});
-        // And the scripts a workspace's pod mounts at /seed, which its namespace holds and a
-        // re-render therefore takes with it. See ensureWorkspaceScripts.
-        refreshWorkspaceScripts(workspaces.map((w) => ({ name: w.name, cluster: w.cluster || 'local' }))).catch(() => {});
         // And the API on any cluster other than this one that has a workspace on it: it is only
         // written when a workspace is created there, so without this a downstream cluster runs
         // whatever server it was first given. See refreshWorkspaceApis.

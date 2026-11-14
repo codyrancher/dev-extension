@@ -7,6 +7,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { actionOf } from '../dev-api/automation-rules.mjs';
 import { seedRollout, seedRolloutStep } from '../dev-api/seed-rollout.mjs';
+import { terminalsToRepair } from '../dev-api/workspace-setup.mjs';
+import { singleFlight } from '../dev-api/housekeeping.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -212,4 +214,88 @@ test('dev-api\'s lease holder rolls it out, a save kicks it, and the page only w
   assert.doesNotMatch(skills, /refreshSkillsEverywhere|prepareWorkspaceNow|listAllWorkspaces/);
   assert.match(skills, /watch\('\/agent-seed\/rollout'/);
   assert.equal((source('pages/Skills.vue').match(/await seedRolledOut\(/g) || []).length, 2, 'save and reset show the rollout');
+});
+
+// ── 4. The terminal scripts, repaired by dev-api ─────────────────────────────────────────────
+
+const LABEL = 'dev.rancher.io/workspace';
+const ns = (name, label = name, extra = {}) => ({ metadata: { name: `dev-${ name }`, labels: { [LABEL]: label }, ...extra.metadata }, status: extra.status || { phase: 'Active' } });
+
+test('only a workspace namespace with no dev-terminal in it is repaired, and not one on its way out', () => {
+  const now = Date.now();
+  const namespaces = [
+    ns('a'),
+    ns('b'),
+    ns('c', 'c', { metadata: { deletionTimestamp: '2026-11-14T10:00:00Z' } }),
+    ns('d'),
+    ns('e'),
+    ns('f', 'g'), // a namespace whose label is another workspace's: not one wsFinishNamespace would write into
+    ns('h', 'h', { status: { phase: 'Terminating' } }),
+  ];
+  const terminals = [{ metadata: { namespace: 'dev-b', name: 'dev-terminal' } }];
+  const opts = {
+    label: LABEL, removing: new Set(['d']), tried: new Map([['dev-e', now - 60_000]]), now, gapMs: 10 * 60_000,
+  };
+
+  assert.deepEqual(terminalsToRepair(namespaces, terminals, opts), ['a']);
+  assert.deepEqual(terminalsToRepair(namespaces, terminals, { ...opts, now: now + 10 * 60_000 }), ['a', 'e'], 'tried again after the gap');
+  assert.deepEqual(terminalsToRepair(namespaces, [...terminals, { metadata: { namespace: 'dev-a' } }], opts), []);
+});
+
+/** dev-api's repairTerminals against a fake apiserver. */
+function repairer(list) {
+  const calls = [];
+  const finished = [];
+  const start = server.indexOf('const TERMINAL_REPAIR_GAP_MS');
+  const code = server.slice(start, server.indexOf('\n});\n', start) + 5);
+  const make = new Function('k8s', 'terminalsToRepair', 'singleFlight', 'LABEL_WORKSPACE', 'wsDeletingNames', 'wsFinishNamespace', 'WS_TERMINAL_MAP', `${ code }\nreturn repairTerminals;`);
+
+  return {
+    calls,
+    finished,
+    repair: make(
+      async(url) => {
+        calls.push(url);
+        if (!list) {
+          throw new Error('apiserver unreachable');
+        }
+
+        return { items: list };
+      },
+      terminalsToRepair,
+      singleFlight,
+      LABEL,
+      () => new Set(),
+      async(name, title) => finished.push([name, title]),
+      'dev-terminal',
+    ),
+  };
+}
+
+test('dev-api lists every dev-terminal once per reconcile and rewrites only what is missing', async() => {
+  const r = repairer([{ metadata: { namespace: 'dev-b', name: 'dev-terminal' } }]);
+
+  await r.repair([ns('a'), ns('b')]);
+  assert.deepEqual(r.calls, ['/api/v1/configmaps?fieldSelector=metadata.name%3Ddev-terminal'], 'one cluster-wide LIST');
+  assert.deepEqual(r.finished, [['a', '']], 'the title is left alone');
+  await r.repair([ns('a'), ns('b')]);
+  assert.equal(r.finished.length, 1, 'not again on the next tick');
+
+  const blind = repairer(null);
+
+  await blind.repair([ns('a')]);
+  assert.deepEqual(blind.finished, [], 'a list that did not arrive repairs nothing');
+});
+
+test('the registrar\'s reconcile repairs; the sidebar\'s per-workspace checks are gone', () => {
+  assert.match(fnOf(server, 'async function reconcileRegistrar(instances) {'), /repairTerminals\(nss\.items\)\.catch\(/);
+  const api = source('api.ts');
+
+  for (const gone of ['refreshWorkspaceScripts', 'ensureWorkspaceScripts', 'ensureWorkspaceTerminal', 'resolveTerminalSeed', 'ensureWorkspaceRbac', 'TERMINAL_FILES', "'dev-terminal'"]) {
+    assert.ok(!api.includes(gone), `api.ts has no ${ gone }`);
+  }
+  assert.doesNotMatch(source('components/DevSidebar.vue'), /refreshWorkspaceScripts/);
+  // Downstream clusters keep their API refresh; nothing there mounts dev-terminal (previews do not).
+  assert.match(source('components/DevSidebar.vue'), /refreshWorkspaceApis\(/);
+  assert.doesNotMatch(fnOf(source('apps.ts'), 'export function dashboardPreviewApp(): Json {'), /dev-terminal/);
 });

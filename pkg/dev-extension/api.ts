@@ -23,7 +23,7 @@ import { browserFallbackDue } from './dev-api/housekeeping.mjs';
 import { note } from './dev-log.mjs';
 import { source } from './source-cache.mjs';
 import {
-  DEV_POD_NAMESPACE as POD_NAMESPACE, DEV_POD_SERVICE as POD_SERVICE, DEV_POD_SERVED,
+  DEV_POD_NAMESPACE as POD_NAMESPACE, DEV_POD_SERVED,
   LABEL_WORKSPACE, LABEL_APP, LABEL_CLUSTER, LABEL_ROLE, workspaceRoot,
   WORKSPACE_PORT_ANNOTATION, WORKSPACE_SCHEME_ANNOTATION, WORKSPACE_TITLE_ANNOTATION, DEFAULT_WORKSPACE_PORT, DEFAULT_WORKSPACE_SCHEME, PREVIEW_ANNOTATION,
   APP_INSTANCE, lteName,
@@ -1032,52 +1032,6 @@ export async function createWorkspace(store: Store, name: string, appId: string,
 }
 
 /**
- * The per-workspace objects this product owns, for a namespace that has just appeared.
- *
- * Not everything a workspace needs comes from its Bundle. The terminal scripts (/seed) and the
- * credentials binding are written by this extension into the workspace's namespace, so anything
- * that recreates that namespace takes them with it - and a workspace re-rendered onto a changed
- * App does exactly that. The pod then boots with an empty /seed: no tmux, no kubectl, no
- * shell.sh, and a Workspace shell row that fails with "no such file".
- *
- * So the sidebar's poll asks, per workspace, whether the ConfigMap is there, and writes it when
- * it is not. One GET each while nothing is wrong, which is the price of the workspace surviving
- * its own re-render.
- */
-export async function ensureWorkspaceScripts(names: string[], cluster = ''): Promise<void> {
-  /*
-   * The cluster is named, not taken from the module's BASE.
-   *
-   * This swept every workspace against whatever BASE happened to hold, and the sweep's own
-   * caller used to move BASE to get it right - which worked only while nothing else was in
-   * flight. Nothing else is ever not in flight: the poll runs every few seconds, each `await`
-   * inside it is a window, and every read any other part of the page makes during that window
-   * goes to the cluster the sweep is visiting. Measured in a browser console: a burst of
-   * `/k8s/clusters/c-m-j28g6bbz/v1/namespaces/dev-lte-pr-19078` and four more like it, all 404,
-   * for workspaces that are on `local`, repeating once per poll.
-   */
-  const base = cluster ? clusterBase(cluster) : BASE;
-
-  for (const name of names) {
-    const namespace = workspaceNamespace(name);
-    const exists = await devFetch(`${ base }/v1/configmaps/${ namespace }/${ WORKSPACE_TERMINAL_MAP }`).catch(() => null);
-
-    if (exists?.metadata?.name) {
-      continue;
-    }
-    // Only where there is a namespace to write into: a workspace that is still being created,
-    // or one on another cluster, is not this poll's business.
-    const ns = await devFetch(`${ base }/v1/namespaces/${ namespace }`).catch(() => null);
-
-    if (!ns?.metadata?.name) {
-      continue;
-    }
-    await ensureWorkspaceRbac(name, cluster).catch(() => {});
-    await ensureWorkspaceTerminal(name, cluster).catch(() => {});
-  }
-}
-
-/**
  * Start or stop a workspace by scaling its Deployment.
  *
  * Read-modify-write rather than a patch: Steve wants the whole object back on a PUT, and
@@ -1121,116 +1075,6 @@ export async function setWorkspaceRunning(name: string, running: boolean, cluste
   const { setWorkspaceRunningVia } = await import('./workspace-service');
 
   await setWorkspaceRunningVia(name, running);
-}
-
-/**
- * The terminal scripts, in the workspace's namespace and up to date.
- *
- * Rewritten on every start rather than created once, for the reason the dev server config is:
- * the scripts are this repo's, and a workspace made a week ago would otherwise go on running
- * last week's copy of them for ever.
- *
- * It fails quietly. A person whose Rancher session cannot read the barn namespace can
- * still start a workspace; what they get is a pod without the scripts, which is a terminal that
- * says claude is not installed rather than a workspace that will not boot.
- */
-/**
- * Find a ConfigMap that actually carries the terminal scripts.
- *
- * The seed used to be addressed by a name derived from the URL this dashboard was served at
- * (servedFrom, config/constants). That works when the extension is the dev server behind the
- * apiserver proxy - the path carries its namespace and service - and it is wrong the moment the
- * extension is the *installed UIPlugin*, where the path is `/dashboard/dev/...` and the derive
- * falls back to a `barn/barn-dev-extension` object that does not exist. The workspace's `/seed`
- * then mounts an empty ConfigMap, and every conversation dies on `cannot open /seed/shell.sh`.
- *
- * So the seed is resolved by content, not by name: the URL-derived object first (still right on
- * the dev server), then any ConfigMap in the studio namespace that has `shell.sh`. Those scripts
- * belong to the agent infrastructure the Studio seeds, so one of them is always present wherever
- * a workspace can run at all - and reading the file out of whichever holds it is what makes the
- * published install behave like the dev-served one.
- */
-async function resolveTerminalSeed(): Promise<Record<string, string> | null> {
-  // The agent pod's own, first and by name. These scripts belong to the agents extension, and
-  // that ConfigMap is the copy it maintains; every extension pod in the namespace also carries a
-  // copy, older, because it is seeded when that pod is made and not again. "The first one with a
-  // shell.sh" therefore picked `apps-plus-extension` - alphabetically first - and workspaces
-  // spent months running scripts nobody was updating. The visible cost was a flag the agents
-  // extension had just added being ignored; the invisible one was every fix to these scripts
-  // since whenever that pod was created.
-  const agent = await devFetch(`${ BASE }/v1/configmaps/${ AGENT_SEED_NAMESPACE }/${ AGENT_SEED_MAP }`).catch(() => null);
-
-  if (agent?.data?.['shell.sh']) {
-    return agent.data;
-  }
-  const named = await devFetch(`${ BASE }/v1/configmaps/${ SEED_NAMESPACE }/${ SEED_CONFIG_MAP }`).catch(() => null);
-
-  if (named?.data?.['shell.sh']) {
-    return named.data;
-  }
-
-  // Whatever else in the studio namespace carries these scripts: a Studio old enough not to have
-  // the agent pod still has an extension pod's copy, and those scripts do start a pane.
-  const list = await devFetch(`${ BASE }/v1/configmaps/${ STUDIO_NAMESPACE }`).catch(() => null);
-  const holder = (list?.data || []).find((cm: Json) => cm?.data?.['shell.sh']);
-
-  return holder?.data || null;
-}
-
-/**
- * The agent pod's seed: the ConfigMap beside the pod that runs it, in the agents' own namespace.
- *
- * Read by name rather than found, because every extension pod in the Studio's namespace carries
- * an older copy of these scripts - seeded when that pod was made and never again - and "the
- * first ConfigMap with a shell.sh in it" picked one of those for months. The fallbacks below
- * still look there for a cluster whose agent pod has not moved yet.
- */
-// Spelled out rather than imported from pod.ts, which imports `devFetch` from this file: the
-// cycle compiles but puts these in the temporal dead zone for whichever module webpack decides
-// to evaluate second. Keep them the same as AGENT_NS and AGENT_OBJECT there.
-const AGENT_SEED_NAMESPACE = 'dev-agents';
-const AGENT_SEED_MAP = 'agent';
-
-async function ensureWorkspaceTerminal(name: string, cluster = ''): Promise<void> {
-  const namespace = workspaceNamespace(name);
-  const base = cluster ? clusterBase(cluster) : BASE;
-  const seed = await resolveTerminalSeed();
-  const data: Record<string, string> = {};
-
-  for (const file of TERMINAL_FILES) {
-    if (seed?.[file]) {
-      data[file] = seed[file];
-    }
-  }
-
-  // Nothing to write is not the same as writing nothing: an empty ConfigMap here would replace a
-  // good copy with one that cannot open a terminal.
-  if (!Object.keys(data).length) {
-    return;
-  }
-
-  const url = `${ base }/v1/configmaps/${ namespace }/${ WORKSPACE_TERMINAL_MAP }`;
-  const existing = await devFetch(url).catch(() => null);
-
-  if (!existing) {
-    await devFetch(`${ base }/v1/configmaps`, {
-      method: 'POST',
-      body:   JSON.stringify({
-        apiVersion: 'v1',
-        kind:       'ConfigMap',
-        metadata:   { namespace, name: WORKSPACE_TERMINAL_MAP },
-        data,
-      }),
-    }).catch(() => null);
-
-    return;
-  }
-
-  if (TERMINAL_FILES.every((file) => existing.data?.[file] === data[file])) {
-    return;
-  }
-
-  await devFetch(url, { method: 'PUT', body: JSON.stringify({ ...existing, data }) }).catch(() => null);
 }
 
 /**
@@ -1681,60 +1525,9 @@ const GITHUB_BROWSER_HOST_PATH = '/var/lib/rancher/extension-studio/browser-conf
 // exposes it on the pod IP). The flags are the linuxserver/chromium container's own.
 const GITHUB_BROWSER_CHROME_CLI = 'https://github.com/ --no-first-run --start-maximized --disable-infobars --disable-session-crashed-bubble --hide-crash-restore-bubble --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling --allow-insecure-localhost --ignore-certificate-errors --remote-debugging-port=9222 --allow-running-insecure-content';
 
-/**
- * The terminal scripts a workspace's pod runs, in the workspace's own namespace.
- *
- * They are not written here and they are not a second copy of anything. The dev server pod is
- * seeded with them by the barn extension (`dev-extension.ts`), into a ConfigMap in that
- * extension's namespace, and this copies the terminal half of that ConfigMap into each
- * workspace. A workspace cannot mount the original: a ConfigMap volume only reaches pods in its
- * own namespace, which is exactly the reason a workspace's Conversations tab was a bare shell
- * for as long as it was.
- *
- * Copying rather than re-deriving keeps one source of truth. Edit `dev-extension/pod/*`, run
- * `gen-dev-extension-seed.mjs` and `apply-dev-extension-seed.mjs`, and every workspace picks the
- * new version up on its next start, the same way the dev pod's own tabs do.
- */
-const WORKSPACE_TERMINAL_MAP = 'dev-terminal';
-
-/**
- * Where the agent infrastructure and every extension's seed live.
- *
- * The terminal scripts are seeded into ConfigMaps here by Extension Studio and the agents
- * extension, so this is where resolveTerminalSeed looks when the URL-derived name misses - which
- * it always does for the installed UIPlugin. A constant rather than derived, because the whole
- * point is not to depend on how this dashboard happens to be served.
- */
-const STUDIO_NAMESPACE = 'extension-studio';
-
-/**
- * Where the originals live: this pod's own seed ConfigMap.
- *
- * Not a constant, because there is one of these per named extension and this dashboard has to
- * copy from the one it was itself seeded from. Both come from the URL it is served at - see
- * DEV_POD_SERVICE in config/constants.
- */
-const SEED_NAMESPACE = POD_NAMESPACE;
-const SEED_CONFIG_MAP = POD_SERVICE;
-
-/**
- * The keys to copy, named rather than filtered.
- *
- * The seed also carries the whole dev-extension source tree (flattened, `pkg__dev-extension__…`),
- * which is hundreds of kilobytes and has nothing to do with running a terminal. A ConfigMap is
- * capped at a megabyte, so "copy everything" is not a smaller decision than this list.
- */
-const TERMINAL_FILES = [
-  'shell.sh', 'terminal-tools.sh', 'claude-session.sh', 'claude-credentials.mjs',
-  'claude-defaults.mjs', 'tmux.conf', 'session-claude.md',
-];
-
 /** Where the dev server's pod lives, which is the pod the global terminals attach to. */
 const DEV_POD_NAMESPACE = POD_NAMESPACE;
 export const GLOBAL_SERVICE_ACCOUNT = 'dev-global-terminal';
-
-/** The ServiceAccount every workspace pod runs as, one per workspace namespace. */
-export const WORKSPACE_SERVICE_ACCOUNT = 'dev-workspace';
 
 /** Create if it is not there; leave it alone if it is. */
 /**
@@ -1849,53 +1642,18 @@ export async function installDevResources(store: Store): Promise<void> {
  * `/k8s/clusters/<downstream>/v1/namespaces/dev-lte-pr-19078` 404s for workspaces on `local`,
  * and execs failing with no reason because the namespace is not there.
  *
- * Both callers name the cluster to the work now (`ensureWorkspaceScripts`,
- * `ensureWorkspaceApi`), which is what `setWorkspaceRunning` has always done. If something
- * needs to act on another cluster, give it a base - do not move everyone else's.
+ * What is left of it names the cluster to the work (`ensureWorkspaceApi`), which is what
+ * `setWorkspaceRunning` has always done. If something needs to act on another cluster, give it a
+ * base - do not move everyone else's.
  */
-
-/**
- * The terminal scripts, on every cluster that has workspaces rather than only this one.
- *
- * A workspace's scripts live in its namespace, so a re-render takes them with it and they have to
- * be put back - which is what the sidebar's sweep is for. It only ever swept `local`, so a
- * downstream workspace that was re-rendered lost its scripts for good: the one place that repairs
- * them could not see it.
- */
-export async function refreshWorkspaceScripts(byCluster: { name: string; cluster: string }[]): Promise<void> {
-  /*
-   * Each cluster named to the sweep, rather than moved under it.
-   *
-   * This went through `perCluster`, which sets the module's BASE, awaits, and puts it back.
-   * The restore is right and the window is not: every `await` inside the sweep is a moment
-   * when the whole page is addressing whichever cluster it is visiting, and the poll runs
-   * every few seconds. With a preview or a share on a downstream - which there always is -
-   * that window opened on every tick, and reads for `local` workspaces went to the downstream
-   * and 404'd. Nothing moves BASE here now, so nothing else can be dragged along with it.
-   */
-  const clusters = [...new Set(byCluster.map((workspace) => workspace.cluster || DEFAULT_CLUSTER))];
-  const known = await devFetch('/v3/clusters', { timeoutMs: 8000 }).catch(() => null);
-  // A list that did not arrive proves nothing, so when it fails nothing is skipped - the rule
-  // perCluster and missingCluster() both follow.
-  const have: Set<string> | null = known?.data ? new Set(known.data.map((cluster: Json) => String(cluster.id))) : null;
-
-  for (const cluster of clusters) {
-    if (have && !have.has(cluster)) {
-      continue;
-    }
-    const here = byCluster.filter((workspace) => (workspace.cluster || DEFAULT_CLUSTER) === cluster).map((workspace) => workspace.name);
-
-    await ensureWorkspaceScripts(here, cluster).catch(() => {});
-  }
-}
 
 export async function refreshWorkspaceApis(clusters: string[]): Promise<void> {
   /*
-   * Named, not moved - the other half of refreshWorkspaceScripts.
+   * Named, not moved.
    *
-   * Both run in the same sidebar poll, and this one holds the longer await: a ConfigMap read,
-   * a write, a rollout, a ServiceAccount and a ClusterRole, all against a downstream. Through
-   * `perCluster` that was the whole page addressing that cluster, every few seconds.
+   * It runs in the sidebar's poll and holds a long await: a ConfigMap read, a write, a rollout,
+   * a ServiceAccount and a ClusterRole, all against a downstream. Through `perCluster` that was
+   * the whole page addressing that cluster, every few seconds.
    */
   const wanted = [...new Set(clusters.filter((cluster) => cluster && cluster !== DEFAULT_CLUSTER))];
 
@@ -2082,41 +1840,6 @@ export async function ensureDevRbac(): Promise<void> {
   const binding = credentialsRoleBinding(GLOBAL_SERVICE_ACCOUNT, DEV_POD_NAMESPACE);
 
   await ensure('rbac.authorization.k8s.io.rolebindings', DEV_SYSTEM_NAMESPACE, binding.metadata.name, binding);
-}
-
-/**
- * The ServiceAccount a workspace's pod runs as: its own namespace, and the shared login.
- *
- * Created with the workspace rather than by ensureDevRbac, because it is per workspace and the
- * namespace it lives in does not exist until the workspace does.
- */
-async function ensureWorkspaceRbac(name: string, cluster = ''): Promise<void> {
-  const namespace = workspaceNamespace(name);
-  // Named rather than taken from BASE, for the reason ensureWorkspaceScripts gives.
-  const base = cluster ? clusterBase(cluster) : BASE;
-
-  await ensure('serviceaccounts', namespace, WORKSPACE_SERVICE_ACCOUNT, {
-    apiVersion: 'v1',
-    kind:       'ServiceAccount',
-    metadata:   { namespace, name: WORKSPACE_SERVICE_ACCOUNT },
-  }, base);
-
-  // Whatever the workspace runs can manage the workspace's own namespace. It is a sandbox, and
-  // this is the edge of it: `edit` is Kubernetes' own aggregated role for exactly this, so the
-  // rules do not have to be maintained here as the API grows.
-  await ensure('rbac.authorization.k8s.io.rolebindings', namespace, WORKSPACE_SERVICE_ACCOUNT, {
-    apiVersion: 'rbac.authorization.k8s.io/v1',
-    kind:       'RoleBinding',
-    metadata:   { namespace, name: WORKSPACE_SERVICE_ACCOUNT },
-    roleRef:    {
-      apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: 'edit'
-    },
-    subjects: [{ kind: 'ServiceAccount', name: WORKSPACE_SERVICE_ACCOUNT, namespace }],
-  }, base);
-
-  const binding = credentialsRoleBinding(WORKSPACE_SERVICE_ACCOUNT, namespace);
-
-  await ensure('rbac.authorization.k8s.io.rolebindings', DEV_SYSTEM_NAMESPACE, binding.metadata.name, binding, base);
 }
 
 /**
@@ -2617,7 +2340,7 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
   const namespace = DEV_SYSTEM_NAMESPACE;
   const labels = { app: API_NAME };
   /*
-   * Named, not taken from BASE - the other half of what ensureWorkspaceScripts fixed.
+   * Named, not taken from BASE.
    *
    * This runs in the same sidebar poll, through `perCluster`, which moves the module's BASE and
    * awaits. This function is the longest await in that loop: a ConfigMap read, a write, a

@@ -55,7 +55,7 @@ import { pickConversation, isDiscussion } from '../conversation-pick.mjs';
 import { locationSlug, conversationProject } from '../conversation-id.mjs';
 import {
   SETUP_STEPS, WORKSPACE_NAME, DELIVERY_WAIT_MS, MESSAGE_TEMPLATES, setupRequest, resolveName, nameContext, newSetup, addConversation, setupToStart, setupToConfirm,
-  setupAdvance, setupNoted, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, deliveryOf,
+  setupAdvance, setupNoted, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, deliveryOf, terminalsToRepair,
 } from './workspace-setup.mjs';
 import { paneSendScript } from '../pane-send.mjs';
 import { withoutReviewAction } from '../automation-scripts.mjs';
@@ -9146,6 +9146,8 @@ async function reconcileRegistrar(instances) {
 
     return;
   }
+  // Not awaited: a namespace's objects written again must not hold the list back.
+  repairTerminals(nss.items).catch((e) => console.error('[dev-api] repairing terminal scripts failed:', e.message || e));
   const depBy = byWorkspace(deps);
   const podBy = byWorkspace(pods);
   const nsBy = byWorkspace(nss);
@@ -9243,6 +9245,37 @@ async function reconcileRegistrar(instances) {
 
   await keepRegistrar(workspaces);
 }
+
+/*
+ * A workspace's terminal scripts, put back where its namespace lost them (terminalsToRepair).
+ *
+ * wsFinishNamespace writes them on every setup and every start; this is for a namespace that lost
+ * them in between, which a re-render onto a changed App does. One cluster-wide LIST of `dev-terminal`
+ * ConfigMaps per reconcile, against the namespaces the registrar has just listed. It was every tab's
+ * sweep that checked, with a GET per workspace.
+ */
+const TERMINAL_REPAIR_GAP_MS = 10 * 60_000;
+/** namespace -> when it was last repaired, so one that cannot be is not tried on every tick. */
+const terminalRepairs = new Map();
+
+const repairTerminals = singleFlight(async(namespaces) => {
+  const terminals = await k8s(`/api/v1/configmaps?fieldSelector=${ encodeURIComponent(`metadata.name=${ WS_TERMINAL_MAP }`) }`).catch(() => null);
+
+  // A list that did not arrive says nothing is missing, not that everything is.
+  if (!terminals) {
+    return;
+  }
+  const names = terminalsToRepair(namespaces, terminals.items, {
+    label: LABEL_WORKSPACE, removing: wsDeletingNames(), tried: terminalRepairs, gapMs: TERMINAL_REPAIR_GAP_MS,
+  });
+
+  for (const name of names) {
+    terminalRepairs.set(`dev-${ name }`, Date.now());
+    await wsFinishNamespace(name, '', () => {})
+      .then(() => console.log(`[dev-api] dev-${ name } had no ${ WS_TERMINAL_MAP }: its terminal scripts and ServiceAccount are written again`))
+      .catch((e) => console.error(`[dev-api] dev-${ name }: its terminal scripts could not be written again:`, e.message || e));
+  }
+});
 
 // The server-side half of releaseWhenEmpty (appinstance.js): an Installation with the cleanup
 // finalizer stays Terminating until its Bundles are deleted and the finalizer cleared.

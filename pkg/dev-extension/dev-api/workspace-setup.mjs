@@ -517,3 +517,43 @@ export function deliveryOf(out) {
 
   return 'nopane';
 }
+
+/**
+ * The workspaces whose namespace has lost its terminal scripts: a namespace labelled for a workspace
+ * (`dev-<name>`, as wsFinishNamespace writes into) with no `dev-terminal` ConfigMap in it.
+ *
+ * A re-render onto a changed App recreates the namespace and takes the ConfigMap, the ServiceAccount
+ * and its bindings with it, and the pod then boots with an empty /seed. Left out: a namespace on its
+ * way out, a workspace being removed, and one tried within `gapMs` - a seed with nothing to write
+ * would otherwise be tried again on every reconcile.
+ *
+ * @param namespaces The labelled namespaces' items.
+ * @param terminals  The `dev-terminal` ConfigMaps' items, from every namespace.
+ * @param opts.label    The label naming a namespace's workspace.
+ * @param opts.removing Names of workspaces being removed.
+ * @param opts.tried    namespace -> when it was last repaired.
+ */
+export function terminalsToRepair(namespaces, terminals, {
+  label, removing = new Set(), tried = new Map(), now = Date.now(), gapMs = 10 * 60_000,
+} = {}) {
+  const held = new Set((terminals || []).map((cm) => cm?.metadata?.namespace).filter(Boolean));
+  const out = [];
+
+  for (const ns of namespaces || []) {
+    const meta = ns?.metadata || {};
+    const name = meta.labels?.[label] || '';
+
+    if (!WORKSPACE_NAME.test(name) || meta.name !== `dev-${ name }` || held.has(meta.name)) {
+      continue;
+    }
+    if (meta.deletionTimestamp || ns.status?.phase === 'Terminating' || removing.has(name)) {
+      continue;
+    }
+    if (now - (tried.get(meta.name) || 0) < gapMs) {
+      continue;
+    }
+    out.push(name);
+  }
+
+  return out;
+}
