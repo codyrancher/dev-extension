@@ -15,9 +15,12 @@
 // comment; this is one call per page instead (see `watchPopouts`), and it re-scans when the
 // page changes, so a comment loaded later is covered without anybody remembering to say so.
 //
-// The overlay is built here too, for the same reason: a module function has no parent to
-// teleport a DevModal into. It is the product's own tokens and the same two ways out a modal
-// has - the close button, and Escape.
+// What it opens is a DevModal all the same, mounted on its own because a module function has no
+// parent to render one from. It was a dialog built here by hand at a z-index under the dialogs
+// these comments are usually read in, so it opened behind the pull request it came from, and its
+// Escape closed that instead and left this one stranded on the page.
+import { createApp, h } from 'vue';
+import DevModal from './components/DevModal.vue';
 
 /** What inside a comment is worth opening larger. Everything else wraps. */
 const CANDIDATES = '.md-body table, .md-body pre, .comment-body table, .comment-body pre';
@@ -60,57 +63,6 @@ const CSS = `
 .md-pop__btn:hover,
 .md-pop__btn:focus-visible { opacity: 1; border-color: var(--link, #3d98d3); color: var(--link, #3d98d3); }
 
-.md-popover {
-  position:        fixed;
-  inset:           0;
-  z-index:         1000;
-  display:         flex;
-  flex-direction:  column;
-  padding:         24px;
-  background:      var(--overlay-bg, rgba(0, 0, 0, .6));
-}
-.md-popover__frame {
-  display:        flex;
-  flex-direction: column;
-  flex:           1 1 auto;
-  min-height:     0;
-  border:         1px solid var(--border, #444);
-  border-radius:  var(--r-sm, 4px);
-  background:     var(--body-bg, #1b1c21);
-  box-shadow:     0 0 24px var(--shadow, rgba(0, 0, 0, .45));
-}
-.md-popover__head {
-  display:         flex;
-  align-items:     center;
-  justify-content: space-between;
-  gap:             12px;
-  flex:            0 0 auto;
-  padding:         10px 14px;
-  border-bottom:   1px solid var(--border, #444);
-}
-.md-popover__title {
-  font-size:      11px;
-  font-weight:    700;
-  letter-spacing: .06em;
-  text-transform: uppercase;
-  color:          var(--input-label, #999);
-}
-.md-popover__close {
-  min-height:    0;
-  padding:       2px 8px;
-  border:        1px solid var(--border, #444);
-  border-radius: var(--dev-r-xs, 4px);
-  background:    transparent;
-  color:         var(--body-text, #eee);
-  cursor:        pointer;
-}
-.md-popover__close:hover { color: var(--error, #e05) }
-.md-popover__body {
-  flex:       1 1 auto;
-  min-height: 0;
-  overflow:   auto;
-  padding:    14px;
-}
 /* The thing itself, at whatever width it wants now that it has the page. */
 .md-popover__body table { border-collapse: collapse; }
 .md-popover__body th,
@@ -148,47 +100,29 @@ function overflows(node, within) {
   return room > 0 && node.scrollWidth > room + 4;
 }
 
-/** The thing, over the page. */
-function openOver(html, label) {
+/**
+ * The thing, over the page: a DevModal of its own, taken down when it closes.
+ *
+ * In the Focus view's look when the comment was in that view, the way the view's own dialogs are.
+ */
+function openOver(html, label, focus) {
   sheet();
 
-  const over = document.createElement('div');
-
-  over.className = 'md-popover';
-  over.innerHTML = `
-    <div class="md-popover__frame" role="dialog" aria-modal="true" aria-label="${ label }">
-      <div class="md-popover__head">
-        <span class="md-popover__title">${ label }</span>
-        <button type="button" class="md-popover__close">Close</button>
-      </div>
-      <div class="md-popover__body"></div>
-    </div>`;
-  // The content as a node rather than through innerHTML on the frame: it is already rendered
-  // markdown that was sanitised on the way in, and re-parsing the whole frame around it would
-  // be a second place for that to be got wrong.
-  over.querySelector('.md-popover__body').innerHTML = html;
-
-  const shut = () => {
-    document.removeEventListener('keydown', onKey);
-    over.remove();
-  };
-  const onKey = (event) => {
-    if (event.key === 'Escape') {
-      event.stopPropagation();
-      shut();
-    }
-  };
-
-  over.querySelector('.md-popover__close').addEventListener('click', shut);
-  // A press on the backdrop, not on the frame.
-  over.addEventListener('mousedown', (event) => {
-    if (event.target === over) {
-      shut();
-    }
+  const host = document.createElement('div');
+  const app = createApp({
+    render: () => h(DevModal, {
+      title: label, size: 'large', padded: true, focus, onClose: shut,
+    }, {
+      // Already rendered markdown that was sanitised on the way in, handed over as it is.
+      default: () => h('div', { class: 'md-popover__body', innerHTML: html }),
+    }),
   });
-  document.addEventListener('keydown', onKey);
-  document.body.appendChild(over);
-  over.querySelector('.md-popover__close').focus();
+
+  function shut() {
+    app.unmount();
+  }
+
+  app.mount(host);
 }
 
 /** One pass: give everything that does not fit a way out, and take it back from what now does. */
@@ -226,7 +160,7 @@ export function scanPopouts(root) {
     button.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
-      openOver(node.outerHTML, node.tagName === 'TABLE' ? 'Table' : 'Block');
+      openOver(node.outerHTML, node.tagName === 'TABLE' ? 'Table' : 'Block', !!wrap.closest('.dev-focus'));
     });
     wrap.appendChild(button);
   }
