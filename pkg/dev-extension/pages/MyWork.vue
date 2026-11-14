@@ -8,7 +8,6 @@
 // The token comes from the same secret store Settings writes, which is per-user: two people
 // looking at this page are looking at their own work, without either of them configuring
 // anything here.
-import SortableTable from '@shell/components/SortableTable';
 import Tabbed from '@shell/components/Tabbed';
 import Tab from '@shell/components/Tabbed/Tab';
 import { Banner } from '@components/Banner';
@@ -36,6 +35,7 @@ import {
   jiraQueue, actionForBug, TRIAGE_ACTIONS
 } from '../jira';
 import StageSteps from '../components/StageSteps.vue';
+import DevTable from '../components/ui/DevTable.vue';
 import { storedStages } from '../stages';
 import { issuesByNumber } from '../github';
 import { issueStage } from '../issue-stage.mjs';
@@ -148,6 +148,31 @@ const ALERT_COLUMNS = [
 ];
 
 /**
+ * A Jira queue's bugs, in the order the team's filter returns them: no column sorts, because that
+ * order is the filter's own and the reason it was saved.
+ */
+const JIRA_COLUMNS = [
+  {
+    name: 'bug', label: 'Bug', value: 'key', width: 110
+  },
+  { name: 'summary', label: 'Summary', value: 'summary' },
+  {
+    name: 'status', label: 'Status', value: 'status', width: 130
+  },
+  {
+    name: 'priority', label: 'Priority', value: 'priority', width: 100
+  },
+  {
+    name: 'assignee', label: 'Assignee', value: 'assignee.displayName', width: 150
+  },
+  {
+    name: 'age', label: 'Age', value: 'ageDays', width: 60
+  },
+  { name: 'triage', label: 'Triage', width: 120 },
+];
+const NARROW_JIRA_COLUMNS = ['bug', 'summary', 'status', 'age', 'triage'];
+
+/**
  * The last results, kept across visits.
  *
  * My Work is a page somebody leaves and comes back to, and its data is a slow GitHub round trip;
@@ -230,7 +255,7 @@ export default {
   },
 
   components: {
-    SortableTable, Tabbed, Tab, Banner, RcButton, AsyncButton, StageSteps, DevDialog,
+    DevTable, Tabbed, Tab, Banner, RcButton, AsyncButton, StageSteps, DevDialog,
   },
 
   async fetch() {
@@ -442,6 +467,10 @@ export default {
 
     alertHeaders() {
       return this.narrow ? narrowed(ALERT_COLUMNS, NARROW_ALERT_COLUMNS) : ALERT_COLUMNS;
+    },
+
+    jiraHeaders() {
+      return this.narrow ? narrowed(JIRA_COLUMNS, NARROW_JIRA_COLUMNS) : JIRA_COLUMNS;
     },
 
     /** The issues with their board rank on them, zero-padded so the table sorts it as text. */
@@ -1475,14 +1504,9 @@ export default {
         </div>
         <template v-if="sections.reviewing">
           <h3>PRs with me as a reviewer <span class="dev-my-work__count">{{ reviewing.length }}</span></h3>
-          <SortableTable
+          <DevTable
             :headers="reviewHeaders"
             :rows="reviewing"
-            key-field="key"
-            :table-actions="false"
-            :row-actions="false"
-            :search="false"
-            :paging="true"
             :rows-per-page="5"
           >
             <template #cell:state="{ row }">
@@ -1575,7 +1599,7 @@ export default {
             <template #cell:updated="{ row }">
               {{ ago(row.updatedAt) }}
             </template>
-          </SortableTable>
+          </DevTable>
 
         </template>
       </Tab>
@@ -1594,14 +1618,9 @@ export default {
         </div>
         <template v-if="sections.mine">
           <h3>My PRs <span class="dev-my-work__count">{{ mine.length }}</span></h3>
-          <SortableTable
+          <DevTable
             :headers="mineHeaders"
             :rows="mine"
-            key-field="key"
-            :table-actions="false"
-            :row-actions="false"
-            :search="false"
-            :paging="true"
             :rows-per-page="5"
           >
             <template #cell:state="{ row }">
@@ -1711,7 +1730,7 @@ export default {
             <template #cell:commented="{ row }">
               <span :class="row.commentedAt ? '' : 'text-muted'">{{ ago(row.commentedAt) }}</span>
             </template>
-          </SortableTable>
+          </DevTable>
         </template>
       </Tab>
 
@@ -1744,15 +1763,10 @@ export default {
               rel="noopener noreferrer"
             >Edit the token</a>
           </Banner>
-          <SortableTable
+          <DevTable
             :headers="issueHeaders"
             :rows="issueRows"
-            key-field="key"
             :default-sort-by="issueSort"
-            :table-actions="false"
-            :row-actions="false"
-            :search="false"
-            :paging="true"
             :rows-per-page="5"
           >
             <template #cell:number="{ row }">
@@ -1863,7 +1877,7 @@ export default {
                 @click="(done) => startFix(row, done)"
               />
             </template>
-          </SortableTable>
+          </DevTable>
         </template>
       </Tab>
 
@@ -1918,16 +1932,12 @@ export default {
         <span>Reading the stages&hellip;</span>
       </div>
 
-      <SortableTable
+      <DevTable
         v-else
         :headers="issueHeaders"
         :rows="trackerRows"
-        key-field="key"
         default-sort-by="status"
-        :table-actions="false"
-        :row-actions="false"
         :search="true"
-        :paging="true"
         :rows-per-page="25"
         :sub-rows="true"
         :sub-expandable="true"
@@ -1952,14 +1962,14 @@ export default {
             :href="row.projectStatus.url"
             target="_blank"
             rel="noopener noreferrer"
-            class="dev-my-work__tracker__status"
-            :class="`dev-my-work__tracker__status--${ statusHue(row.projectStatus) }`"
+            class="dev-my-work__status"
+            :class="`dev-my-work__status--${ statusHue(row.projectStatus) }`"
             :title="row.projectStatus.project"
           >{{ row.projectStatus.name }}</a>
           <span
             v-else-if="row.projectStatus"
-            class="dev-my-work__tracker__status"
-            :class="`dev-my-work__tracker__status--${ statusHue(row.projectStatus) }`"
+            class="dev-my-work__status"
+            :class="`dev-my-work__status--${ statusHue(row.projectStatus) }`"
             :title="row.projectStatus.project"
           >{{ row.projectStatus.name }}</span>
           <span
@@ -2076,7 +2086,7 @@ export default {
             </td>
           </tr>
         </template>
-      </SortableTable>
+      </DevTable>
       </Tab>
 
       <!--
@@ -2153,66 +2163,53 @@ export default {
               class="text-muted dev-my-work__jira-empty"
             >Nothing in this queue.</p>
 
-            <table
+            <DevTable
               v-else
-              class="dev-my-work__jira-table"
+              :headers="jiraHeaders"
+              :rows="cat.bugs"
             >
-              <thead>
-                <tr>
-                  <th>Bug</th>
-                  <th>Summary</th>
-                  <th>Status</th>
-                  <th>Priority</th>
-                  <th>Assignee</th>
-                  <th>Age</th>
-                  <th>Triage</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="bug in cat.bugs"
-                  :key="bug.key"
-                >
-                  <td>
-                    <a
-                      :href="bug.url"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >{{ bug.key }}</a>
-                  </td>
-                  <td class="dev-my-work__jira-summary">{{ bug.summary }}</td>
-                  <td>{{ bug.status }}</td>
-                  <td>{{ bug.priority || '—' }}</td>
-                  <td>{{ bug.assignee ? bug.assignee.displayName : '—' }}</td>
-                  <!-- Business days, and red once the status's own deadline has passed. -->
-                  <td
-                    :class="{ 'dev-my-work__jira-overdue': bug.overdue }"
-                    :title="bug.overdue ? 'Past the deadline for this status' : 'Business days since it was raised'"
-                  >{{ bug.ageDays }}d</td>
-                  <!--
-                    The step this bug is waiting on, as one button: a workspace named for the bug
-                    and a conversation in it running that step's skill. A status no step of this
-                    team's process covers - To Test, QA Working, anything downstream - gets
-                    nothing rather than a button that would start the wrong step.
-                  -->
-                  <td class="dev-my-work__jira-do">
-                    <AsyncButton
-                      v-if="triageLabel(bug, cat)"
-                      mode="apply"
-                      :action-label="triageLabel(bug, cat)"
-                      waiting-label="Opening"
-                      success-label="Opened"
-                      size="sm"
-                      @click="(done) => startTriage(bug, cat, done)"
-                    />
-                    <span
-                      v-else
-                      class="text-muted"
-                    >&mdash;</span>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+              <template #cell:bug="{ row }">
+                <a
+                  :href="row.url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >{{ row.key }}</a>
+              </template>
+              <template #cell:priority="{ row }">
+                {{ row.priority || '—' }}
+              </template>
+              <template #cell:assignee="{ row }">
+                {{ row.assignee ? row.assignee.displayName : '—' }}
+              </template>
+              <!-- Business days, and red once the status's own deadline has passed. -->
+              <template #cell:age="{ row }">
+                <span
+                  :class="{ 'dev-my-work__jira-overdue': row.overdue }"
+                  :title="row.overdue ? 'Past the deadline for this status' : 'Business days since it was raised'"
+                >{{ row.ageDays }}d</span>
+              </template>
+              <!--
+                The step this bug is waiting on, as one button: a workspace named for the bug
+                and a conversation in it running that step's skill. A status no step of this
+                team's process covers - To Test, QA Working, anything downstream - gets
+                nothing rather than a button that would start the wrong step.
+              -->
+              <template #cell:triage="{ row }">
+                <AsyncButton
+                  v-if="triageLabel(row, cat)"
+                  mode="apply"
+                  :action-label="triageLabel(row, cat)"
+                  waiting-label="Opening"
+                  success-label="Opened"
+                  size="sm"
+                  @click="(done) => startTriage(row, cat, done)"
+                />
+                <span
+                  v-else
+                  class="text-muted"
+                >&mdash;</span>
+              </template>
+            </DevTable>
           </template>
         </template>
       </Tab>
@@ -2260,16 +2257,11 @@ export default {
             <i class="icon icon-spinner icon-spin" />
             <span>Reading the repository&rsquo;s advisories&hellip;</span>
           </div>
-          <SortableTable
+          <DevTable
             v-else
             :headers="alertHeaders"
             :rows="alerts"
-            key-field="key"
             default-sort-by="severity"
-            :table-actions="false"
-            :row-actions="false"
-            :search="false"
-            :paging="true"
             :rows-per-page="5"
           >
             <template #cell:severity="{ row }">
@@ -2312,7 +2304,7 @@ export default {
                 @click="(done) => startAlertFix(row, done)"
               />
             </template>
-          </SortableTable>
+          </DevTable>
 
           <h3>
             Dependabot PRs <span class="dev-my-work__count">{{ botPrs.length }}</span>
@@ -2329,16 +2321,11 @@ export default {
             <i class="icon icon-spinner icon-spin" />
             <span>Reading Dependabot&rsquo;s open pull requests&hellip;</span>
           </div>
-          <SortableTable
+          <DevTable
             v-else
             :headers="botHeaders"
             :rows="botPrs"
-            key-field="key"
             :default-sort-by="botSort"
-            :table-actions="false"
-            :row-actions="false"
-            :search="false"
-            :paging="true"
             :rows-per-page="8"
           >
             <template #cell:pr="{ row }">
@@ -2446,7 +2433,7 @@ export default {
                 </template>
               </div>
             </template>
-          </SortableTable>
+          </DevTable>
       </Tab>
 
       <!--
@@ -2476,17 +2463,13 @@ export default {
           <i class="icon icon-spinner icon-spin" />
           <span>Working out what is waiting on you&hellip;</span>
         </div>
-        <SortableTable
+        <DevTable
           v-else
           :headers="queueHeaders"
           :rows="queue"
-          key-field="key"
-          :table-actions="false"
-          :row-actions="false"
-          :search="false"
-          :paging="true"
           :rows-per-page="25"
           default-sort-by="rank"
+          empty="Nothing is waiting on you."
         >
           <template #cell:rank="{ row }">
             <span class="text-muted">{{ row.rank }}</span>
@@ -2511,12 +2494,7 @@ export default {
           <template #cell:why="{ row }">
             <span class="text-muted">{{ row.why }}</span>
           </template>
-          <template #no-rows>
-            <td :colspan="queueHeaders.length">
-              <span class="text-muted">Nothing is waiting on you.</span>
-            </td>
-          </template>
-        </SortableTable>
+        </DevTable>
       </Tab>
     </Tabbed>
     <DevDialog
@@ -2790,36 +2768,9 @@ export default {
 
 .dev-my-work__jira-empty { font-size: 12px; }
 
-.dev-my-work__jira-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-
-  th, td {
-    text-align: left;
-    padding: 4px 8px;
-    border-bottom: 1px solid var(--border);
-    vertical-align: top;
-  }
-
-  th { color: var(--muted); font-weight: normal; }
-}
-
-.dev-my-work__jira-summary { max-width: 52ch; }
-
 .dev-my-work__jira-overdue { color: var(--error); font-weight: 600; }
 
-/* The step button sits on its own line of the row and never wraps: the labels are one word. */
-.dev-my-work__jira-do { white-space: nowrap; }
-
 /* ── The tracker tab, moved here from the page it used to be ── */
-.dev-my-work__tracker__error {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  justify-content: space-between;
-}
-
 .dev-my-work__tracker__stages-row td {
   padding: 8px 12px 12px 40px;
   background: var(--sortable-table-top-divider, var(--default));
@@ -2869,22 +2820,4 @@ export default {
   padding: 24px 0;
   color: var(--muted);
 }
-
-/* The board's own colours, as My Work draws them. */
-.dev-my-work__tracker__status {
-  display: inline-block;
-  padding: 1px 8px;
-  border-radius: var(--r-md);
-  font-size: 12px;
-  white-space: nowrap;
-  background: var(--default);
-  color: var(--body-text);
-}
-
-.dev-my-work__tracker__status--muted   { background: var(--default); color: var(--muted); }
-.dev-my-work__tracker__status--info    { background: var(--info-banner-bg); color: var(--info); }
-.dev-my-work__tracker__status--success { background: var(--success-banner-bg); color: var(--success); }
-.dev-my-work__tracker__status--warning { background: var(--warning-banner-bg); color: var(--warning); }
-.dev-my-work__tracker__status--error   { background: var(--error-banner-bg); color: var(--error); }
-.dev-my-work__tracker__status--accent  { background: var(--primary-banner-bg, var(--default)); color: var(--primary); }
 </style>

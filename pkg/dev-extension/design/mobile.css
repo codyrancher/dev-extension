@@ -159,8 +159,7 @@
   }
 
   /* ── Tables: the row is what is wide, so the box scrolls and the page does not ── */
-  .dev-root .sortable-table-wrapper,
-  .dev-root .dev-table-scroll {
+  .dev-root .sortable-table-wrapper {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
   }
@@ -569,11 +568,11 @@
 /*
  * ── Nothing makes the page itself wide ──────────────────────────────────────────────────────
  *
- * The rules above name the two table classes the shell renders. Seven components draw a
- * `<table>` of their own, and several more draw `<pre>`, and either will happily be wider than
- * a phone - at which point the whole document scrolls sideways. That is the single most
- * annoying thing a page can do on a phone: every vertical scroll drifts, and the thing you were
- * reading slides out from under your thumb.
+ * The rules above name the two table classes the shell renders. A few components still draw a
+ * `<table>` of their own - a file listing, a diff, rendered markdown - and several more draw
+ * `<pre>`, and either will happily be wider than a phone - at which point the whole document
+ * scrolls sideways. That is the single most annoying thing a page can do on a phone: every
+ * vertical scroll drifts, and the thing you were reading slides out from under your thumb.
  *
  * So anything that is legitimately wider than the screen scrolls inside its own box instead.
  * `display: block` on a table is what lets it have its own scrollbar; the rows and cells inside

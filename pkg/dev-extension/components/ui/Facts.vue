@@ -1,0 +1,110 @@
+<script>
+/**
+ * Labelled facts - a label and its value - as one <dl>, for every such list in the product.
+ *
+ * Two shapes, because these lists are read two ways. `aside` puts the label in a column beside
+ * its value: the facts about one thing (a share, a tool, a pull request), read down. `tiles`
+ * gives each fact a small box of its own, label over value, fitted across the width: the summary
+ * at the top of a run or an event, taken in at a glance. `boxed` draws a border round either.
+ *
+ * Fed one of two ways. `rows` of `{ k, v, tone? }`, with a `value:<k>` slot for a value that is
+ * more than text; `tone` is `ok`, `bad` or `warn`, in the status palette. Or `<dt>`/`<dd>` pairs
+ * written into the default slot, each pair in a `<div>` - which `aside` dissolves into its two
+ * columns and `tiles` makes the tile - for a list whose rows come and go with v-if.
+ *
+ * One label style for all of them, small muted capitals: these lists used to carry four between
+ * them, and two of the same kind of fact on one page read as different kinds.
+ */
+export default {
+  name: 'Facts',
+
+  props: {
+    rows: {
+      type:    Array,
+      default: null,
+    },
+
+    layout: {
+      type:      String,
+      default:   'aside',
+      validator: (value) => ['aside', 'tiles'].includes(value),
+    },
+
+    boxed: {
+      type:    Boolean,
+      default: false,
+    },
+  },
+};
+</script>
+
+<template>
+  <dl
+    class="dev-facts"
+    :class="[`dev-facts--${ layout }`, { 'dev-facts--boxed': boxed }]"
+  >
+    <div
+      v-for="row in rows || []"
+      :key="row.k"
+    >
+      <dt>{{ row.k }}</dt>
+      <dd :class="row.tone ? `dev-facts__tone--${ row.tone }` : ''">
+        <slot
+          :name="`value:${ row.k }`"
+          :row="row"
+        >
+          {{ row.v }}
+        </slot>
+      </dd>
+    </div>
+    <slot />
+  </dl>
+</template>
+
+<style lang="scss" scoped>
+// `:deep` on the pairs: the ones written into the slot are the caller's elements, not this one's.
+.dev-facts {
+  display:   grid;
+  margin:    0;
+  font-size: 13px;
+
+  :deep(dt) {
+    color:          var(--muted);
+    font-size:      11px;
+    font-weight:    400;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+  }
+
+  :deep(dd) {
+    min-width:     0;
+    margin:        0;
+    overflow-wrap: anywhere;
+  }
+
+  &--aside {
+    grid-template-columns: max-content minmax(0, 1fr);
+    align-items:           baseline;
+    gap:                   6px 16px;
+
+    > :deep(div) { display: contents; }
+  }
+
+  &--tiles {
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap:                   8px 16px;
+
+    :deep(dd) { margin-top: 2px; }
+  }
+
+  &--boxed {
+    padding:       12px 14px;
+    border:        1px solid var(--border);
+    border-radius: var(--dev-r-ctl, 4px);
+  }
+}
+
+.dev-facts__tone--ok { color: var(--status-done); }
+.dev-facts__tone--bad { color: var(--status-error); }
+.dev-facts__tone--warn { color: var(--status-input); }
+</style>

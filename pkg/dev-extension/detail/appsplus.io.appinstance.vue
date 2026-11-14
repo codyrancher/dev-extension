@@ -1,12 +1,13 @@
 <script>
 import ResourceTabs from '@shell/components/form/ResourceTabs';
-import SortableTable from '@shell/components/SortableTable';
 import Tab from '@shell/components/Tabbed/Tab';
 import { Banner } from '@components/Banner';
 import {
   FLEET_BUNDLE, FLEET_BUNDLE_DEPLOYMENT, APP, PROVISIONING_CLUSTER, REGISTRATION_TOKEN, steveType
 } from '../config/types';
 import { undeclaredWarnings } from '../render';
+import DevTable from '../components/ui/DevTable.vue';
+import ValuesTable from '../components/ValuesTable.vue';
 
 /**
  * What one instance actually deployed, and what Fleet says about it.
@@ -19,7 +20,7 @@ export default {
   name: 'DetailAppInstance',
 
   components: {
-    ResourceTabs, Tab, Banner, SortableTable
+    ResourceTabs, Tab, Banner, DevTable, ValuesTable
   },
 
   props: {
@@ -248,14 +249,12 @@ export default {
         :label="t('appsPlus.instance.deployed')"
         :weight="10.7"
       >
-        <SortableTable
+        <DevTable
           v-if="deployedRows.length"
           :rows="deployedRows"
           :headers="deployedHeaders"
-          key-field="key"
           default-sort-by="kind"
-          :table-actions="false"
-          :row-actions="false"
+          :search="true"
           :paging="true"
         >
           <template #cell:state="{row}">
@@ -297,7 +296,7 @@ export default {
             </router-link>
             <span v-else>{{ row.clusterName }}</span>
           </template>
-        </SortableTable>
+        </DevTable>
         <Banner
           v-else
           color="info"
@@ -324,48 +323,11 @@ export default {
             {{ t('appsPlus.values.undeclaredDeclareEdit', { app: value.app.nameDisplay }) }}
           </router-link>
         </Banner>
-        <table
+        <ValuesTable
           v-if="valueRows.length"
-          class="values-table"
-        >
-          <thead>
-            <tr>
-              <th>{{ t('appsPlus.values.key') }}</th>
-              <th>{{ t('appsPlus.values.default') }}</th>
-              <th>{{ t('appsPlus.values.override') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="row in valueRows"
-              :key="row.name"
-            >
-              <td>
-                <div
-                  v-if="row.label"
-                  class="values-table__label"
-                >
-                  {{ row.label }}
-                </div>
-                <code>{{ row.name }}</code>
-              </td>
-              <td>
-                <span v-if="String(row.default ?? '').trim() !== ''">{{ row.default }}</span>
-                <span
-                  v-else
-                  class="text-muted"
-                >—</span>
-              </td>
-              <td>
-                <span v-if="String(row.override ?? '').trim() !== ''">{{ row.override }}</span>
-                <span
-                  v-else
-                  class="text-muted"
-                >—</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+          :rows="valueRows"
+          overrides
+        />
         <!-- See the app detail page: "declares no values" must not sit under a warning that
              just said a template refers to one. -->
         <Banner
@@ -452,30 +414,6 @@ export default {
     border: 1px solid var(--border);
     border-radius: 0 0 var(--border-radius) var(--border-radius);
     overflow-x: auto;
-  }
-}
-
-.values-table {
-  border-collapse: collapse;
-  min-width: 50%;
-
-  th {
-    text-align: left;
-    font-weight: 600;
-    font-size: 12px;
-    color: var(--muted);
-    padding: 6px 24px 6px 0;
-    border-bottom: 1px solid var(--border);
-  }
-
-  td {
-    padding: 8px 24px 8px 0;
-    border-bottom: 1px solid var(--border);
-    vertical-align: top;
-  }
-
-  &__label {
-    font-weight: 600;
   }
 }
 </style>

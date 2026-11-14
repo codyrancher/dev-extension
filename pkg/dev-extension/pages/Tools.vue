@@ -15,6 +15,8 @@
  */
 import { Banner } from '@components/Banner';
 import DevPage from '../components/DevPage.vue';
+import DevTable from '../components/ui/DevTable.vue';
+import Facts from '../components/ui/Facts.vue';
 import { RcButton } from '@components/RcButton';
 import { inject } from 'vue';
 import {
@@ -37,11 +39,22 @@ import {
   readRancherMaster, installRancherMaster, removeRancherMaster, moveRancherMaster, controlRancherMaster, masterCommitUrl, RANCHER_MASTER_OPENAPI
 } from '../rancher-master';
 
+/** A tool's leases, one row per workspace holding one. The last column is the per-workspace tools' only. */
+const LEASE_HEADERS = [
+  { name: 'workspace', label: 'Workspace', value: 'workspace' },
+  { name: 'where', label: 'Where', value: 'namespace' },
+  { name: 'lease', label: 'Lease', value: 'expires' },
+  { name: 'state', label: 'State', value: 'detail' },
+  {
+    name: 'actions', label: '', align: 'right', width: 150
+  },
+];
+
 export default {
   name: 'DevTools',
 
   components: {
-    Banner, RcButton, DevPage, VpnLogin
+    Banner, RcButton, DevPage, DevTable, Facts, VpnLogin
   },
 
   /**
@@ -149,7 +162,9 @@ export default {
 
       return TOOL_ORDER.map((kind) => {
         const meta = TOOLS[kind];
-        const instances = this.running.filter((tool) => tool.kind === kind && tool.running);
+        const instances = this.running
+          .filter((tool) => tool.kind === kind && tool.running)
+          .map((inst) => ({ ...inst, key: `${ inst.workspace }/${ inst.kind }` }));
 
         return {
           kind,
@@ -161,6 +176,7 @@ export default {
           app:         TOOL_APPS[kind] || '',
           openapi:     defs[kind]?.openapi || (kind === 'rancher-master' ? RANCHER_MASTER_OPENAPI : ''),
           instances,
+          headers:     meta.multitenant ? LEASE_HEADERS : LEASE_HEADERS.slice(0, -1),
           // The ceiling dev-api holds starts to, and how much of it is taken: a stop in progress
           // has already given its place back.
           limit:       toolLimit(kind),
@@ -573,7 +589,10 @@ export default {
             of. master's own head is only news when it is ahead of what is served, so it is a
             clause on Serving rather than a row of its own.
           -->
-          <dl class="dev-tools__master-facts">
+          <Facts
+            boxed
+            class="dev-tools__master-facts"
+          >
             <dt>Link</dt>
             <dd>
               <a
@@ -675,7 +694,7 @@ export default {
                 class="dev-tools__move-note text-muted"
               >It is reinstalled on that Rancher's cluster, so the link changes, kept builds stay behind and it goes back to following master.</span>
             </dd>
-          </dl>
+          </Facts>
 
           <p
             v-if="master.status && master.status.error"
@@ -802,80 +821,69 @@ export default {
         class="dev-tools__none"
       >None running &middot; <code>tools start {{ tool.kind }}</code></p>
 
-      <table
+      <DevTable
         v-else-if="tool.instances.length"
-        class="dev-tools__table"
+        :headers="tool.headers"
+        :rows="tool.instances"
       >
-        <thead>
-          <tr>
-            <th>Workspace</th>
-            <th>Where</th>
-            <th>Lease</th>
-            <th>State</th>
-            <th v-if="tool.multitenant" />
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-for="inst in tool.instances"
-            :key="inst.workspace + inst.kind"
+        <template #cell:workspace="{ row }">
+          <span class="dev-tools__ws">{{ row.workspace }}</span>
+        </template>
+        <template #cell:where="{ row }">
+          <a
+            v-if="toolHref(row)"
+            :href="toolHref(row)"
+            target="_blank"
+            rel="noopener noreferrer"
+          >open</a>
+          <code
+            v-if="row.namespace"
+            class="dev-tools__ns"
+          >{{ row.namespace }}</code>
+        </template>
+        <template #cell:lease="{ row }">
+          <span
+            v-if="row.expires"
+            :title="row.expires"
+          >{{ ago(row.expires) }}</span>
+          <span
+            v-else
+            class="text-muted"
+          >&mdash;</span>
+        </template>
+        <template #cell:state="{ row }">
+          <span v-if="row.removing">removing</span>
+          <span v-else-if="row.ready">ready</span>
+          <span v-else>{{ row.detail || 'starting' }}</span>
+        </template>
+        <!--
+          A shared tool has no lease of its own and nothing to stop: a shared instance gets no
+          buttons, and a tool that is only ever shared gets no column (see `headers`).
+        -->
+        <template #cell:actions="{ row }">
+          <div
+            v-if="!row.shared"
+            class="dev-tools__row-actions"
           >
-            <td class="dev-tools__ws">{{ inst.workspace }}</td>
-            <td>
-              <a
-                v-if="toolHref(inst)"
-                :href="toolHref(inst)"
-                target="_blank"
-                rel="noopener noreferrer"
-              >open</a>
-              <code
-                v-if="inst.namespace"
-                class="dev-tools__ns"
-              >{{ inst.namespace }}</code>
-            </td>
-            <td :title="inst.expires || ''">
-              <span v-if="inst.expires">{{ ago(inst.expires) }}</span>
-              <span
-                v-else
-                class="text-muted"
-              >&mdash;</span>
-            </td>
-            <td>
-              <span v-if="inst.removing">removing</span>
-              <span v-else-if="inst.ready">ready</span>
-              <span v-else>{{ inst.detail || 'starting' }}</span>
-            </td>
-            <!--
-              The shared tool has no lease of its own and nothing to stop. The flex row is inside
-              the cell: a td that is itself display:flex stops being a table cell, and the row's
-              rule stopped short of the card's edge.
-            -->
-            <td
-              v-if="tool.multitenant"
-              class="dev-tools__row-actions"
+            <RcButton
+              variant="link"
+              size="small"
+              :disabled="busy === row.workspace + '/' + row.kind"
+              @click="renew(row)"
             >
-              <div v-if="!inst.shared">
-                <RcButton
-                  variant="link"
-                  size="small"
-                  :disabled="busy === inst.workspace + '/' + inst.kind"
-                  @click="renew(inst)"
-                >
-                  Renew
-                </RcButton>
-                <RcButton
-                  variant="link"
-                  size="small"
-                  :disabled="busy === inst.workspace + '/' + inst.kind"
-                  @click="stop(inst)"
-                >
-                  Stop
-                </RcButton>
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+              Renew
+            </RcButton>
+            <RcButton
+              variant="link"
+              size="small"
+              :disabled="busy === row.workspace + '/' + row.kind"
+              @click="stop(row)"
+            >
+              Stop
+            </RcButton>
+          </div>
+        </template>
+      </DevTable>
     </div>
 
     <!--
@@ -987,31 +995,6 @@ export default {
   max-height: 260px;
 }
 
-.dev-tools__table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-
-  th, td {
-    text-align: left;
-    padding: 8px 12px;
-    border-top: 1px solid var(--border);
-  }
-
-  th:first-child, td:first-child { padding-left: 0; }
-  th:last-child, td:last-child { padding-right: 0; }
-
-  th {
-    border-top:     0;
-    padding-top:    0;
-    color:          var(--muted);
-    font-size:      11px;
-    font-weight:    normal;
-    text-transform: uppercase;
-    letter-spacing: .04em;
-  }
-}
-
 .dev-tools__ws { font-weight: 600; }
 
 .dev-tools__ns { margin-left: 8px; color: var(--muted); }
@@ -1056,32 +1039,12 @@ export default {
 .dev-tools__state--ok   { background: var(--success-banner-bg); color: var(--success); }
 .dev-tools__state--held { background: var(--warning-banner-bg); color: var(--warning); }
 
-.dev-tools__master-facts {
-  display:               grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap:                   8px 16px;
-  margin:                0;
-  padding:               12px 14px;
-  border:                1px solid var(--border);
-  border-radius:         var(--dev-r-ctl);
-
-  dt {
-    color:          var(--muted);
-    font-size:      11px;
-    line-height:    20px;
-    text-transform: uppercase;
-    letter-spacing: .04em;
-  }
-
-  dd {
-    display:     flex;
-    flex-wrap:   wrap;
-    gap:         4px 8px;
-    align-items: center;
-    min-width:   0;
-    margin:      0;
-    line-height: 20px;
-  }
+/* A value here is a link with a button or a clause beside it, so each one lays out as a row. */
+.dev-tools__master-facts dd {
+  display:     flex;
+  flex-wrap:   wrap;
+  gap:         4px 8px;
+  align-items: center;
 }
 
 .dev-tools__master-url { overflow-wrap: anywhere; }
@@ -1132,7 +1095,7 @@ export default {
 
 .dev-tools__master-remove { margin-left: auto; }
 
-.dev-tools__row-actions > div {
+.dev-tools__row-actions {
   display: flex;
   gap: 6px;
   justify-content: flex-end;

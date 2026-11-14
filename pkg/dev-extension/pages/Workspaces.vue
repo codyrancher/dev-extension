@@ -1,15 +1,16 @@
 <script>
 // The workspaces list: the harness's home page, on Kubernetes.
 //
-// The rows are plain objects rather than Steve models, so this is SortableTable directly
-// instead of ResourceTable: there is no single schema behind a workspace (it is a namespace
-// joined to a Deployment) and nothing for ResourceTable's schema-driven columns to read.
-// Everything else about the table is the shell's, including the state badge and the live age.
-import SortableTable from '@shell/components/SortableTable';
+// The rows are plain objects rather than Steve models, so this is the product's DevTable
+// (SortableTable underneath) instead of ResourceTable: there is no single schema behind a
+// workspace (it is a namespace joined to a Deployment) and nothing for ResourceTable's
+// schema-driven columns to read. Everything else about the table is the shell's, including the
+// state badge and the live age.
 import Loading from '@shell/components/Loading';
 import { Banner } from '@components/Banner';
 import { RcButton } from '@components/RcButton';
 import ConfirmDeleteWorkspace from '../components/ConfirmDeleteWorkspace.vue';
+import DevTable from '../components/ui/DevTable.vue';
 import { listAllWorkspaces, setWorkspaceRunning } from '../api';
 import { watch } from '../events';
 import { lastWorkspace } from '../recent';
@@ -29,7 +30,7 @@ export default {
   name: 'DevWorkspaces',
 
   components: {
-    SortableTable, Loading, Banner, RcButton, ConfirmDeleteWorkspace
+    DevTable, Loading, Banner, RcButton, ConfirmDeleteWorkspace
   },
 
   async fetch() {
@@ -215,14 +216,14 @@ export default {
       :label="error"
     />
 
-    <SortableTable
+    <DevTable
       :headers="headers"
       :rows="rows"
       key-field="name"
       default-sort-by="name"
-      :table-actions="false"
-      :row-actions="false"
+      :search="true"
       :paging="true"
+      empty="There are no workspaces yet. Create one to get started."
     >
       <template #cell:name="{ row }">
         <router-link :to="workspaceTo(row)">
@@ -271,15 +272,7 @@ export default {
           </RcButton>
         </div>
       </template>
-
-      <template #no-rows>
-        <tr>
-          <td :colspan="headers.length">
-            <span class="text-muted">There are no workspaces yet. Create one to get started.</span>
-          </td>
-        </tr>
-      </template>
-    </SortableTable>
+    </DevTable>
 
     <ConfirmDeleteWorkspace
       v-if="deleting"

@@ -5,13 +5,14 @@ import { Banner } from '@components/Banner';
 import { RcButton } from '@components/RcButton';
 import { APP_INSTANCE } from '../config/types';
 import { undeclaredWarnings } from '../render';
+import ValuesTable from '../components/ValuesTable.vue';
 
 /** An app's templates, and the instances currently running them. */
 export default {
   name: 'DetailApp',
 
   components: {
-    ResourceTabs, Tab, Banner, RcButton
+    ResourceTabs, Tab, Banner, RcButton, ValuesTable
   },
 
   props: {
@@ -113,40 +114,11 @@ export default {
             {{ t('appsPlus.values.undeclaredDeclareEdit', { app: value.nameDisplay }) }}
           </router-link>
         </Banner>
-        <table
+        <ValuesTable
           v-if="valueRows.length"
-          class="values-table"
-        >
-          <thead>
-            <tr>
-              <th>{{ t('appsPlus.values.key') }}</th>
-              <th>{{ t('appsPlus.values.default') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="row in valueRows"
-              :key="row.name"
-            >
-              <td>
-                <div
-                  v-if="row.label"
-                  class="values-table__label"
-                >
-                  {{ row.label }}
-                </div>
-                <code>{{ row.name }}</code>
-              </td>
-              <td>
-                <span v-if="String(row.default ?? '').trim() !== ''">{{ row.default }}</span>
-                <span
-                  v-else
-                  class="text-muted"
-                >{{ t('appsPlus.instance.valueNoDefault') }}</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+          :rows="valueRows"
+          :no-default="t('appsPlus.instance.valueNoDefault')"
+        />
         <!-- Only when the templates truly answer for themselves: with an undeclared `${...}`
              on the books, "declares no values" would be this page contradicting its own
              warning. -->
@@ -214,30 +186,6 @@ export default {
   li {
     padding: 6px 0;
     border-bottom: 1px solid var(--border);
-  }
-}
-
-.values-table {
-  border-collapse: collapse;
-  min-width: 50%;
-
-  th {
-    text-align: left;
-    font-weight: 600;
-    font-size: 12px;
-    color: var(--muted);
-    padding: 6px 24px 6px 0;
-    border-bottom: 1px solid var(--border);
-  }
-
-  td {
-    padding: 8px 24px 8px 0;
-    border-bottom: 1px solid var(--border);
-    vertical-align: top;
-  }
-
-  &__label {
-    font-weight: 600;
   }
 }
 </style>
