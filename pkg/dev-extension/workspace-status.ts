@@ -691,53 +691,17 @@ async function readWork(name: string): Promise<Partial<WorkspaceStatus>> {
 }
 
 /**
- * Whether a fix workspace's branch has commits yet.
+ * Whether a fix workspace's branch has commits yet, as the workspace page last read it (git in the
+ * checkout, while the page is open).
  *
- * Told by two readers: the workspace page, which runs git in the checkout while it is open, and
- * refreshCoded below, which asks dev-api for every fix workspace the sidebar lists. Only the page
- * did, so a row stayed Assess until somebody opened it - and the switch to Code is the moment the
- * row exists to announce.
+ * Only this tab's own derivation reads it - the one for a dev-api that does not derive statuses, or
+ * whose read failed. dev-api reads the same thing off the disk for every workspace (branch-state.mjs)
+ * and its statuses arrive already moved from Assess to Code, so nothing here asks it again.
  */
 const coded: Record<string, boolean> = {};
 
 export function noteCoded(name: string, value: boolean): void {
   coded[name] = value;
-}
-
-const CODED_EVERY_MS = 30000;
-let codedAt = 0;
-let codedInFlight: Promise<void> | null = null;
-
-/**
- * Ask dev-api which fix workspaces' checkouts have commits (GET /workspaces/coded, which reads
- * git's reflog off the disk - see dev-api/branch-state.mjs). Every 30 seconds at most, one
- * request in flight, and a null answer - no checkout yet - leaves what was known. A dev-api from
- * before the route answers 404, which is the same as not knowing.
- */
-async function refreshCoded(names: string[]): Promise<void> {
-  const fixes = names.filter((name) => isFix(name) && !workspaceStatusStore.byName[name]?.links.some((l) => l.label.startsWith('PR')));
-
-  if (!fixes.length || Date.now() - codedAt < CODED_EVERY_MS) {
-    return codedInFlight || undefined;
-  }
-  codedAt = Date.now();
-  codedInFlight = (async() => {
-    try {
-      const answer = await devApi(`/workspaces/coded?names=${ encodeURIComponent(fixes.join(',')) }`);
-
-      for (const [name, state] of Object.entries(answer || {}) as [string, { coded: boolean | null }][]) {
-        if (typeof state?.coded === 'boolean') {
-          coded[name] = state.coded;
-        }
-      }
-    } catch (e) {
-      note('dev', 'which workspaces have commits could not be read', e);
-    } finally {
-      codedInFlight = null;
-    }
-  })();
-
-  return codedInFlight;
 }
 
 /** What the name alone says - the kind, the links - so a page can draw its rail before any read answers. */
@@ -896,9 +860,6 @@ export async function workspaceStatuses(workspaces: { name: string; cluster?: st
    * shared by every caller. The sidebar's poll pays nothing for it.
    */
   await refreshAgents();
-  // Before the rewrite below reads `coded`, so a fix whose agent has committed moves to Code
-  // on this poll rather than on the next visit to its page.
-  await refreshCoded(names);
   void readStale(names);
 
   const out: Record<string, WorkspaceStatus> = {};

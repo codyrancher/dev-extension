@@ -59,3 +59,18 @@ test('a review run left on the disk from before is settled like any run that nev
   await settle();
   assert.deepEqual(updates.map((u) => [u.id, u.state]), [['r1', 'failed']], 'the old one fails; the new one is left its five minutes');
 });
+
+// ── 2. /workspaces/coded ─────────────────────────────────────────────────────────────────────
+
+test('the tab no longer asks dev-api which checkouts have commits; dev-api\'s statuses carry it', () => {
+  const statuses = source('workspace-status.ts');
+
+  assert.ok(!server.includes('/workspaces/coded') && !server.includes('workspaces\\/coded'), 'no route, no OpenAPI entry');
+  assert.doesNotMatch(statuses, /refreshCoded|\/workspaces\/coded|CODED_EVERY_MS/);
+  // What is left reads `coded` only where this tab derives the stage itself, fed by the page's own git.
+  assert.equal((statuses.match(/coded\[name\] \|\| false/g) || []).length, 3);
+  assert.match(source('workspace-rail.ts'), /noteCoded\(workspace, /);
+  // And dev-api still reads it off the disk for every workspace, into the statuses it pushes.
+  assert.match(server, /const state = branchState\(WORKSPACES_ROOT, w\.name, \{ fs, path \}\);/);
+  assert.match(server, /fixWork\(pr \? i\.detail : null, agent, !!i\.coded\)/);
+});
