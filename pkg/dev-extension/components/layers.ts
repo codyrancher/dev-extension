@@ -52,7 +52,7 @@ const FOREIGN = '.vs__dropdown-menu, .v-popper__popper';
 
 function onKey(event: KeyboardEvent) {
   for (let i = stack.length - 1; i >= 0; i--) {
-    if (stack[i].onKey?.(event)) {
+    if (stack[i]?.onKey?.(event)) {
       return;
     }
   }
@@ -80,6 +80,10 @@ function onPress(event: PointerEvent) {
  * terminal's) are under whatever is open over them.
  */
 export function openLayer(layer: Layer): () => void {
+  // Nothing to put on the pile: a null there would take every key after it down with it.
+  if (!layer || typeof layer !== 'object') {
+    return () => {};
+  }
   if (!stack.length) {
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('pointerdown', onPress, true);

@@ -115,7 +115,12 @@ export default {
      * image or a file opened from inside that conversation, are three dialogs deep, and the
      * order they open in is the order they are stacked whatever the document says.
      */
-    layer() {
+    /*
+     * Not `layer`: that is the dialog's entry on the pile (mounted), and a computed of the same
+     * name made the assignment a silent no-op - every first dialog went on the pile as null, and
+     * the next Escape anywhere threw on it.
+     */
+    layerStyle() {
       return this.depth ? { zIndex: `calc(var(--dev-z-modal) + ${ this.depth })` } : null;
     },
 
@@ -166,7 +171,7 @@ export default {
       },
     };
     this.closeLayer = openLayer(this.layer);
-    // Its place in the pile, for the z-index: see `layer`.
+    // Its place in the pile, for the z-index: see `layerStyle`.
     this.depth = depthOf(this.layer);
     this.returnTo = document.activeElement;
     // After paint, because the panel and everything in it has to exist to be focused. The
@@ -257,7 +262,7 @@ export default {
     <div
       class="dev-modal"
       :class="{ 'dev-focus': focus, 'dev-modal--focus': focus, [`dev-modal--${ size }`]: true }"
-      :style="layer"
+      :style="layerStyle"
       :data-testid="testid || null"
       @pointerdown="onVeilPress"
       @click.self="onVeil"

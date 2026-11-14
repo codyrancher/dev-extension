@@ -193,3 +193,24 @@ test('no z-index of four digits outside the token scale', () => {
   }
   assert.match(source('design/tokens.css'), /--dev-z-modal:\s+1200;[\s\S]*--dev-z-popover:\s+1400;[\s\S]*--dev-z-toast:\s+2500;/);
 });
+
+test('a null layer is refused, so it cannot take every later key down with it (0.3.750)', () => {
+  const closed = [];
+  const shutNothing = openLayer(null);
+  const shutDialog = openLayer({ onKey: (e) => (e.key === 'Escape' ? (closed.push('dialog'), true) : false) });
+
+  assert.doesNotThrow(() => window.dispatchEvent(key('Escape')));
+  assert.deepEqual(closed, ['dialog']);
+  shutDialog();
+  shutNothing();
+});
+
+test('a dialog\'s pile entry and its z-index are two names, not one computed shadowing the other', () => {
+  for (const file of ['components/DevModal.vue', 'components/DevPopover.vue']) {
+    const text = source(file);
+    const computed = text.slice(text.indexOf('  computed: {'), text.indexOf('\n  },\n', text.indexOf('  computed: {')));
+
+    assert.doesNotMatch(computed, /^ {4}layer\(\) \{/m, `${ file }: a computed named layer would swallow this.layer = {...}`);
+  }
+  assert.match(source('components/DevModal.vue'), /:style="layerStyle"/);
+});
