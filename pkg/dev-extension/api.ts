@@ -2460,12 +2460,22 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
       const metadata = { ...existing.metadata, labels: { ...(existing.metadata?.labels || {}), ...labels, [VERSION_LABEL]: OUR_VERSION } };
 
       delete (metadata.annotations || {})['kubectl.kubernetes.io/last-applied-configuration'];
-      await devFetch(url, { method: 'PUT', body: JSON.stringify({ ...existing, metadata, data }) }).catch(() => null);
+      const written = await devFetch(url, { method: 'PUT', body: JSON.stringify({ ...existing, metadata, data }) }).then(() => true).catch((e: Error) => {
+        // Said, and nothing rolled: a write that failed left the old source in place, and rolling
+        // dev-api onto it again on every load is a restart a page for nothing. 0.3.766's source
+        // was over the 1 MiB Rancher's proxy accepts and did exactly that, silently.
+        console.error(`[dev] dev-api's source for ${ OUR_VERSION } could not be written, so dev-api was left as it is: ${ e?.message || e }`); // eslint-disable-line no-console
+
+        return false;
+      });
+
       // node read the old script at start, so the pod has to be replaced for the new one to be
       // run; the replacement mounts the ConfigMap as it is now. Rolled rather than deleted, so
       // the Service is never without an endpoint - see `rollWorkspaceApi`. Quiet like the rest;
       // a user who may not do this changes nothing.
-      await rollWorkspaceApi(namespace, base);
+      if (written) {
+        await rollWorkspaceApi(namespace, base);
+      }
     }
   }
 
