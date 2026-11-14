@@ -6525,11 +6525,15 @@ const freshDoc = () => ({
  * (see `foldOne`), and the clobber is harmless. Caching the document in a module variable is what
  * would make it harmful.
  *
- * The memo is two seconds, for the browser tabs polling this through the service proxy; a tick
- * passes `true` and reads through it.
+ * A tick passes `true` and reads through the memo. Everything else - the hub's read of
+ * `/conversations`, the status tick, a page's GET - is answered from it for as long as the listing
+ * floor, because this process is the document's writer: every listing reads it through and every
+ * write sets the memo, so between the two the ConfigMap holds what the memo holds. It was two
+ * seconds, which was a read of the apiserver for each of the hub's reads of the topic (every five
+ * seconds) once every page watched it (step A3): twelve GETs a minute to learn nothing.
  */
 async function conversationDoc(force = false) {
-  if (!force && memo.doc && Date.now() - memo.at < 2_000) {
+  if (!force && memo.doc && Date.now() - memo.at < AGENTS_LISTING_FLOOR_MS) {
     return memo.doc;
   }
   const held = await readDoc(CONVERSATIONS_DOC, CONVERSATIONS_KEY).catch(() => null);

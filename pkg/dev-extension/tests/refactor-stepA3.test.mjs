@@ -696,3 +696,15 @@ test('the doorbell answers before the listing it starts, so a hook never waits o
   assert.match(route, /return \{ rung: true \};/);
   assert.match(server, /'\/conversations\/ring': \{/, 'documented');
 });
+
+test('the conversations document is served from memory between listings, which read it through and set it', () => {
+  const body = (name) => {
+    const at = server.indexOf(`function ${ name }(`);
+
+    return server.slice(at, server.indexOf('\n}\n', at));
+  };
+
+  assert.match(body('conversationDoc'), /Date\.now\(\) - memo\.at < AGENTS_LISTING_FLOOR_MS/, 'as long as the listing floor, not two seconds');
+  assert.match(body('writeConversations'), /^[^]*?memo = \{ at: Date\.now\(\), doc \};[^]*?if \(!changed\)/, 'every write, changed or not, sets the memo first');
+  assert.match(body('absorb'), /conversationDoc\(true\)/, 'every listing reads it through');
+});
