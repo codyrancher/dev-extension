@@ -239,11 +239,10 @@ function conversationIn(existing = []) {
   }));
   const done = [];
   const stubs = {
-    agentSessions: async(verb, ...args) => {
+    // The pod is looked up, not asked for with an exec whose answer nothing read.
+    runningAgentPod: async() => ({ metadata: { namespace: 'dev-agents', name: 'agent-0' } }),
+    agentSessions:   async(verb, ...args) => {
       done.push(`sessions ${ verb }${ args.length ? ` ${ args.join(' ') }` : '' }`);
-      if (verb === 'ids') {
-        return { pod: { metadata: { namespace: 'dev-agents', name: 'agent-0' } }, out: '@@END\n' };
-      }
       if (verb === 'list') {
         return { out: list.map((c) => `${ c.id }\t${ c.title }\t\n`).join('') };
       }
@@ -665,7 +664,7 @@ function delivering(states) {
   const done = [];
   const stubs = {
     setupToConfirm,
-    agentSessions:     async() => ({ pod: { metadata: { namespace: 'dev-agents', name: 'agent-0' } } }),
+    runningAgentPod:   async() => ({ metadata: { namespace: 'dev-agents', name: 'agent-0' } }),
     DELIVERY_WAIT_MS:  0,
     firstMessageState: async() => states.shift() || 'taken',
     wsStartPane:       async(ws, id) => done.push(`start ${ id }`),

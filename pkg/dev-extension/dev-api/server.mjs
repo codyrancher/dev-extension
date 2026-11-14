@@ -12513,13 +12513,20 @@ function wsLocked(name, fn) {
 
 // -- The agent pod: conversations, their queues and their panes ------------------------------
 
-/** A sessions.sh verb in the agent pod. */
-async function agentSessions(...args) {
+/** The running agent pod, for what is done in it by exec; it throws when there is none. */
+async function runningAgentPod() {
   const pod = await agentPod();
 
   if (!pod) {
     throw new Error('The agent pod is not running, so there is nowhere to hold the conversation.');
   }
+
+  return pod;
+}
+
+/** A sessions.sh verb in the agent pod. */
+async function agentSessions(...args) {
+  const pod = await runningAgentPod();
 
   return { pod, out: String(await podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, ['/bin/sh', '/seed/sessions.sh', ...args], 30_000)) };
 }
@@ -12628,7 +12635,7 @@ async function wsStartPane(workspace, id, cli = '') {
   if (!CONVERSATION_ID.test(id) || !['', 'agy'].includes(cli)) {
     throw new Error(`"${ String(id).slice(0, 60) }" is not a conversation to start.`);
   }
-  const { pod } = await agentSessions('ids');
+  const pod = await runningAgentPod();
 
   await inAgent(pod, ['/bin/sh', '/seed/shell.sh', id, `/workspaces/${ workspace }/dashboard`, `${ AGENT_DIR }/.home`, 'start', `/workspaces/${ workspace }/bin/dev-shell`, ...(cli ? [cli] : [])], 60_000);
 }
@@ -12648,7 +12655,7 @@ async function firstMessageState(pod, id) {
  * answer is never typed into: the message would land as the answer.
  */
 async function wsConversation(workspace, message) {
-  const { pod } = await agentSessions('ids');
+  const pod = await runningAgentPod();
   const listed = message.find === 'none' && !message.conversation ? [] : await conversationsIn(workspace);
   let chosen = null;
 
@@ -13160,7 +13167,7 @@ const WS_STEPS = {
     if (!pending.length) {
       return;
     }
-    const { pod } = await agentSessions('ids');
+    const pod = await runningAgentPod();
     const until = Date.now() + DELIVERY_WAIT_MS;
 
     for (const c of pending) {
