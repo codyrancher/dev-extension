@@ -13311,6 +13311,25 @@ function conversationsRing(id, { ended = false } = {}) {
     .catch((e) => console.error('[dev-api] conversation listing failed:', e.message || e));
 }
 
+/**
+ * agents-api's list of the conversation's workspace, read again before a write answers.
+ *
+ * The page re-reads that list (`/agents-api/project-sessions`) the moment a create, rename, end or
+ * fork comes back, and agents-api answers it from a cache up to two and a half seconds old - so,
+ * measured on 0.3.768, a renamed tab kept its old name and an ended one stayed on the strip until the
+ * rail's next tick, each re-read showing the list from before the write. `/project-sessions/now`
+ * runs the list after this request and puts the answer in that same cache. Awaited, since the point
+ * is to be done before the page asks; a failure only leaves the page the cached list it would have
+ * had anyway. A drawer conversation has no workspace list to freshen.
+ */
+async function conversationsListFresh(id) {
+  const workspace = conversationProject(id);
+
+  if (workspace) {
+    await agentsApi(`/project-sessions/now?project=${ encodeURIComponent(workspace) }`).catch(() => null);
+  }
+}
+
 /** The CLI a request names, checked: '' leaves it to the pane's own record, which says claude when it has none. */
 function conversationCli(body) {
   const cli = body?.cli == null ? '' : String(body.cli);
@@ -13404,6 +13423,7 @@ async function conversationCreate(body) {
     });
   }
   conversationsRing(id);
+  await conversationsListFresh(id);
 
   return {
     id, title, workspace: ask.workspace, cli: ask.cli, started: ask.start, ...(prepared === undefined ? {} : { prepared }), ...(queued ? { queued } : {}),
@@ -13416,6 +13436,7 @@ async function conversationRename(id, body) {
   const named = await agentsApiWrite('/conversations/rename', { id, title });
 
   conversationsRing(id);
+  await conversationsListFresh(id);
 
   return { id, title: typeof named?.title === 'string' ? named.title : title };
 }
@@ -13426,6 +13447,7 @@ async function conversationEnd(id) {
     throw failure(502, `${ id } could not be ended: agents-api did not say it was.`);
   }
   conversationsRing(id, { ended: true });
+  await conversationsListFresh(id);
 
   return { id, ended: true };
 }
@@ -13510,6 +13532,7 @@ async function conversationFork(id, body) {
     throw failure(502, `${ made.id } has ${ id }'s history, but its pane did not start: ${ e.message || e }`);
   });
   conversationsRing(made.id);
+  await conversationsListFresh(made.id);
 
   return {
     id: made.id, title: made.title, source: id, workspace, cli: cli === 'agy' ? 'agy' : '',

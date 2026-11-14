@@ -403,7 +403,7 @@ const HELPERS = ['agentsApi', 'agentsApiWrite', 'agentsOrExec', 'agentPodExec', 
   'listByExec', 'paneOf', 'paneAlive', 'paneByExec', 'paneExecScript', 'paneFromLines', 'stageContext', 'stageByExec', 'stageExecScript',
   'queueFirstMessage', 'queueByExec', 'queueExecScript', 'unqueueMessage', 'unqueueByExec', 'unqueueExecScript', 'markOrigin', 'originByExec',
   'originExecScript', 'heldConversations', 'heldByExec', 'endHeldConversation', 'endByExec', 'wsStartPane',
-  'conversationsRing', 'conversationCli', 'conversationPaneStart', 'conversationPrepare', 'conversationCreate', 'conversationRename', 'conversationEnd',
+  'conversationsRing', 'conversationsListFresh', 'conversationCli', 'conversationPaneStart', 'conversationPrepare', 'conversationCreate', 'conversationRename', 'conversationEnd',
   'conversationQueue', 'conversationUnqueue', 'conversationContext', 'conversationStart', 'conversationFork', 'conversationScreen'];
 
 /** The A4b block of the route table, as it ships. */
@@ -1177,4 +1177,22 @@ test('new routes, not a new version, and nothing the agent pod\'s template hashe
   assert.match(service, /await Promise\.all\(\[import\('\.\/pane-fork\.mjs'\), import\('\.\/conversation-id\.mjs'\)\]\)/, 'loaded when wanted, not at the top');
   assert.match(read('agent.ts'), /const boot = \['boot\.sh', 'terminal-tools\.sh', 'tmux\.conf'\]/);
   assert.doesNotMatch(read('agent.ts'), /containerPort/);
+});
+
+test('a create, rename, end or fork freshens its workspace list before it answers, so the page re-reads the list after the write', () => {
+  const server = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-api', 'server.mjs'), 'utf8');
+  const body = (name) => {
+    const at = server.indexOf(`async function ${ name }(`);
+
+    return server.slice(at, server.indexOf('\n}\n', at));
+  };
+
+  assert.match(body('conversationsListFresh'), /agentsApi\(`\/project-sessions\/now\?project=\$\{ encodeURIComponent\(workspace\) \}`\)\.catch\(/);
+  for (const name of ['conversationCreate', 'conversationRename', 'conversationEnd', 'conversationFork']) {
+    const route = body(name);
+    const fresh = route.lastIndexOf('await conversationsListFresh(');
+
+    assert.ok(fresh > 0, `${ name } freshens the list`);
+    assert.ok(fresh < route.lastIndexOf('return '), `${ name } freshens it before it answers`);
+  }
 });
