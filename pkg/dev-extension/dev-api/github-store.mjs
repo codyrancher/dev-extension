@@ -82,13 +82,18 @@ export function textHash(text) {
   return `${ h1.toString(16).padStart(8, '0') }${ h2.toString(16).padStart(8, '0') }${ text.length.toString(16) }`;
 }
 
-export function newItem(repo, number) {
+/**
+ * An item not held before. `born` is its gen (versioned-store.mjs): an item let go and wanted again
+ * starts its revisions over, and a page that held the old one must not take the new rev 1 as stale.
+ */
+export function newItem(repo, number, now = Date.now()) {
   return {
     key:       itemKey(repo, number),
     repo,
     number:    Number(number),
     kind:      '',
     rev:       0,
+    born:      now,
     hash:      '',
     detail:    null,
     parts:     {},
@@ -383,6 +388,11 @@ function newestStamp(...stamps) {
   return best || null;
 }
 
+/** An item's gen: when it was first held. '' for one kept from before items had one. */
+export function itemGen(item) {
+  return item.born ? new Date(item.born).toISOString() : '';
+}
+
 /**
  * One line of GET /github/items: enough to draw a row, a chip or a stage without the whole
  * detail, which is what a page asks for when it opens the item. Small on purpose - the list goes
@@ -395,6 +405,7 @@ export function itemSummary(item, now) {
     number:     item.number,
     kind:       item.kind,
     rev:        item.rev,
+    gen:        itemGen(item),
     checkedAt:  item.readAt ? new Date(item.readAt).toISOString() : null,
     changedAt:  item.changedAt ? new Date(item.changedAt).toISOString() : null,
     error:      item.error || '',

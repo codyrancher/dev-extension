@@ -29,7 +29,7 @@ import {
 import {
   itemKey, parseItemKey, itemFileName, newItem, takeDetail, isWanted, pullPaths, checkPaths, PART_FROM, assemblePull, latestRuns, ciFromRest,
   reviewCommentFrom, writeAllowed, writeEffect, withWrites, applyToIssue, opsFor, CONFIRM_MS,
-  ISSUE_QUERY, issueDetailFrom, itemSummary, clockQuery, clockOf, clockMoved, feedMoves,
+  ISSUE_QUERY, issueDetailFrom, itemSummary, itemGen, clockQuery, clockOf, clockMoved, feedMoves,
   CLOCK_POLL_MS, FEED_POLL_MS, REVALIDATE_MS, VIEWED_KEEP_MS, READ_CONCURRENCY, RETRY_MS, CLOCK_BATCH,
 } from './github-store.mjs';
 import { sweepHousekeeping, singleFlight, sweepsAreWorking, firstSweepDelay, nextSweepDelay, SWEEP_EVERY_MS } from './housekeeping.mjs';
@@ -47,6 +47,7 @@ import {
   AGENT_RANK, workspaceNumbers, isFixWorkspace, reviewWork, fixWork, toDerived, reconcileRecord, displayOf, activityTimes, stageInputs,
 } from '../stage-derive.mjs';
 import { renderAppTemplates } from '../render-core.mjs';
+import { stampVersion } from '../versioned-store.mjs';
 import {
   seedMark, workspaceTree, rootScript, nodeScript, rootCommand, nodeCommand, baseScript, seedCheckScript, seedCurrent, seedScript, toolsCheckScript, toolsMissing, toolsScript,
   rancherTokenScript, firstWorkingTokenScript, environmentScript, checkoutScript, repoFromGitConfig,
@@ -3258,8 +3259,8 @@ const OPENAPI = {
       get: {
         operationId: 'workspaceStatuses',
         summary:     'Every workspace\'s status as dev-api derives it: stage, what it needs, title, links, the agent\'s state.',
-        description: 'Derived here, with the same code the dashboard used (stage-derive.mjs), from the pull request - read from GitHub only when the events poll says it moved - the agent\'s state, the review\'s own comments and the checkout. Writing the stage store when a stage changes is this service\'s too.',
-        responses:   { 200: { description: '{ statuses }' } },
+        description: 'Derived here, with the same code the dashboard used (stage-derive.mjs), from the pull request - read from GitHub only when the events poll says it moved - the agent\'s state, the review\'s own comments and the checkout. Writing the stage store when a stage changes is this service\'s too. Each status carries `rev` (moves when it changes), `gen` (the Installation uid: a workspace made again under the same name is another) and `error` (why its last read failed). `at` is when the statuses last changed, `checkedAt` when they were last derived and by `holder`, and `error` why they are behind; a page shows "as of" then rather than deriving them itself.',
+        responses:   { 200: { description: '{ at, checkedAt, holder, error, statuses }' } },
       },
     },
     '/workspaces/{workspace}/status/refresh': {
@@ -4727,8 +4728,9 @@ function ghStoreLoad() {
     if (!ref || !doc.detail) {
       continue;
     }
+    // An item saved before items had a gen keeps 0, which is the same on every load and replica.
     const item = Object.assign(newItem(ref.repo, ref.number), {
-      kind: doc.kind || '', rev: Number(doc.rev) || 1, hash: doc.hash || '', detail: doc.detail, parts: doc.parts || {}, readAt: Number(doc.readAt) || 0, changedAt: Number(doc.changedAt) || 0,
+      kind: doc.kind || '', rev: Number(doc.rev) || 1, born: Number(doc.born) || 0, hash: doc.hash || '', detail: doc.detail, parts: doc.parts || {}, readAt: Number(doc.readAt) || 0, changedAt: Number(doc.changedAt) || 0,
     });
 
     // Who wants it is worked out on the first tick; until then it is kept as if a page had asked.
@@ -4741,7 +4743,7 @@ function ghStoreLoad() {
 function ghStoreSave(item) {
   try {
     writeStoreDoc(`${ GH_STORE_DIR }/${ itemFileName(item.key) }`, {
-      key: item.key, repo: item.repo, number: item.number, kind: item.kind, rev: item.rev, hash: item.hash, detail: item.detail, parts: item.parts, pending: item.pending, issueRead: item.issueRead, readAt: item.readAt, changedAt: item.changedAt,
+      key: item.key, repo: item.repo, number: item.number, kind: item.kind, rev: item.rev, born: item.born, hash: item.hash, detail: item.detail, parts: item.parts, pending: item.pending, issueRead: item.issueRead, readAt: item.readAt, changedAt: item.changedAt,
     });
   } catch (e) {
     console.error(`[dev-api] github store: ${ item.key } could not be saved:`, e.message || e);
@@ -4788,7 +4790,12 @@ function ghStoreListMoved() {
  * nobody wants any more - its workspace gone, no page asking - is let go, file and all.
  */
 async function ghStoreWanted() {
-  const { list } = await workspacesForStatus();
+  const { list, failed } = await workspacesForStatus();
+
+  // Without the Installations a workspace with no tree yet looks gone, and its items would be let go.
+  if (failed) {
+    return;
+  }
   const now = Date.now();
   const wanted = new Map();
   const add = (repo, number, kind, ws) => {
@@ -5386,6 +5393,7 @@ function ghStoreAnswer(item) {
     number:    item.number,
     kind:      item.kind,
     rev:       item.rev,
+    gen:       itemGen(item),
     checkedAt: item.readAt ? new Date(item.readAt).toISOString() : null,
     changedAt: item.changedAt ? new Date(item.changedAt).toISOString() : null,
     error:     item.error || '',
@@ -7815,7 +7823,7 @@ const routes = [
   ['GET', /^\/workspaces\/status$/, async() => {
     freshWorkspaceStatuses();
 
-    return { statuses: wsStatus.statuses };
+    return workspaceStatusDoc();
   }],
   ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,120})\/status\/refresh$/, async(m) => refreshWorkspaceStatus(m[1])],
   ['GET', /^\/automations\/runs\/(r[0-9a-z]{10,24})$/, async(m) => automationRunAnswer(m[1])],
@@ -11338,28 +11346,49 @@ const BRANCH_PR_QUERY = `query($owner: String!, $name: String!, $branch: String!
   repository(owner: $owner, name: $name) { pullRequests(headRefName: $branch, last: 20) { nodes { number state author { login } } } }
 }`;
 
+/** Four ticks without a pass and the statuses are said to be behind, rather than shown as current. */
+const STATUS_STALE_MS = 4 * STATUS_TICK_MS;
+
 const wsStatus = {
-  /** name -> the status the dashboard is served. */
-  statuses: {},
+  /** name -> the status the dashboard is served, each with its `rev`, `gen` and `error`. */
+  statuses:  {},
   /** name -> what the status is derived from: the PR's stage inputs, when read, and the rest. */
-  inputs:   {},
+  inputs:    {},
   /** The stage store as last read, whole, for the reconciliation. */
-  stored:   null,
-  loadedAt: 0,
-  diskMark: '',
+  stored:    null,
+  loadedAt:  0,
+  diskMark:  '',
+  /** When the statuses last changed. */
+  at:        '',
+  /** When they were last derived: a heartbeat, so not news to the hub (news.mjs). */
+  checkedAt: '',
+  /** The process that derived them. */
+  holder:    '',
+  /** Why the last pass could not derive them; '' when it did. */
+  error:     '',
 };
 
 const statusPath = () => autoPath('statuses.json');
 const statusInputsPath = () => autoPath('status-inputs.json');
+const statusMetaPath = () => autoPath('status-meta.json');
 
 function loadWorkspaceStatuses() {
   wsStatus.statuses = autoReadJson(statusPath(), {}) || {};
   wsStatus.inputs = autoReadJson(statusInputsPath(), {}) || {};
+  loadStatusMeta();
   wsStatus.loadedAt = Date.now();
   try {
     wsStatus.diskMark = String(fs.statSync(statusPath()).mtimeMs);
   } catch {
     wsStatus.diskMark = '';
+  }
+}
+
+function loadStatusMeta() {
+  const meta = autoReadJson(statusMetaPath(), {}) || {};
+
+  for (const key of ['at', 'checkedAt', 'holder', 'error']) {
+    wsStatus[key] = String(meta[key] || '');
   }
 }
 
@@ -11379,7 +11408,52 @@ function freshWorkspaceStatuses() {
   if (mark !== wsStatus.diskMark || !wsStatus.loadedAt) {
     loadWorkspaceStatuses();
   } else {
+    // Every pass says when it ran, whether or not a status moved: how this one tells behind from quiet.
+    loadStatusMeta();
     wsStatus.loadedAt = Date.now();
+  }
+}
+
+/**
+ * GET /workspaces/status: the statuses, and how far to trust them. `error` is the document's own -
+ * the last pass failed, or none has run for STATUS_STALE_MS - and a page says "as of `checkedAt`"
+ * when it is set rather than working the stages out itself. Judged here, on every read the hub's
+ * floor makes, because `checkedAt` is not news and a page holding an old one may just be idle.
+ */
+function workspaceStatusDoc() {
+  const checked = Date.parse(wsStatus.checkedAt) || 0;
+  const late = checked && Date.now() - checked > STATUS_STALE_MS ? 'dev-api has stopped working these out' : '';
+
+  return {
+    at:        wsStatus.at,
+    checkedAt: wsStatus.checkedAt,
+    holder:    wsStatus.holder,
+    error:     wsStatus.error || late,
+    statuses:  wsStatus.statuses,
+  };
+}
+
+/**
+ * A pass over the statuses is done, or could not be: record when, by whom and why not, beside the
+ * statuses for a process that is not deriving. A change or a new error is pushed now.
+ */
+function statusPassDone(error, changed = false) {
+  const now = new Date().toISOString();
+  const was = wsStatus.error;
+
+  wsStatus.holder = AUTO_HOST;
+  wsStatus.error = error;
+  if (!error) {
+    wsStatus.checkedAt = now;
+  }
+  if (changed) {
+    wsStatus.at = now;
+  }
+  autoWriteJson(statusMetaPath(), {
+    at: wsStatus.at, checkedAt: wsStatus.checkedAt, holder: wsStatus.holder, error: wsStatus.error,
+  });
+  if (changed || error !== was) {
+    hubPublish((pathname) => pathname === '/workspaces/status');
   }
 }
 
@@ -11451,6 +11525,11 @@ function workspaceMoved(name) {
  * A share, a preview or a Rancher of one's own is an Installation too, and named for an issue as
  * often as not (`share-issue-19351-colors`), which is not the same thing as being the work on it;
  * those come back as `others`, so a stage stored under one of their names can be taken away.
+ *
+ * `gen` is the Installation's uid, '' for a tree alone: a workspace deleted and made again under its
+ * name is another one. `failed` when the Installations could not be listed, which is doubt rather
+ * than a cluster without them - the list is then only the trees, and nothing should be dropped for
+ * being missing from it.
  */
 async function workspacesForStatus() {
   const list = new Map();
@@ -11466,16 +11545,20 @@ async function workspacesForStatus() {
     }
     const ws = workspaceFromInstance(inst);
 
-    list.set(name, { name, repo: ws.repo || DEFAULT_REPO, role: String(inst.metadata?.labels?.[LABEL_ROLE] || '') });
+    list.set(name, {
+      name, repo: ws.repo || DEFAULT_REPO, role: String(inst.metadata?.labels?.[LABEL_ROLE] || ''), gen: String(inst.metadata?.uid || ''),
+    });
   }
   // A workspace that is only its tree - its cluster objects gone or not there yet - is still work.
   for (const name of workspaceDirs() || []) {
     if (!list.has(name) && !others.has(name)) {
-      list.set(name, { name, repo: treeRepo(name) || DEFAULT_REPO, role: '' });
+      list.set(name, {
+        name, repo: treeRepo(name) || DEFAULT_REPO, role: '', gen: '',
+      });
     }
   }
 
-  return { list: [...list.values()], others };
+  return { list: [...list.values()], others, failed: !instances && !noInstallations.has('workspaceStatuses') };
 }
 
 /** The busiest of each workspace's conversations, as the watcher last saw them. */
@@ -11668,8 +11751,16 @@ const workspaceStatusTick = singleFlight(async() => {
   if (!auto.holder) {
     return;
   }
+  const { list: found, others, failed } = await workspacesForStatus();
+
+  // A list that is only the trees would drop every other workspace's status from a document pages
+  // take as whole; the last one stands, and says why it is behind.
+  if (failed) {
+    statusPassDone('the workspaces could not be listed');
+
+    return;
+  }
   // The ones somebody is waiting on first, so a refresh is not queued behind a fresh start's reads.
-  const { list: found, others } = await workspacesForStatus();
   const list = found.sort((a, b) => Number(!!wsStatus.inputs[b.name]?.fresh) - Number(!!wsStatus.inputs[a.name]?.fresh));
   const agents = await agentsByWorkspace();
   let stored = wsStatus.stored;
@@ -11678,7 +11769,10 @@ const workspaceStatusTick = singleFlight(async() => {
     try {
       stored = JSON.parse(await readStagesMap() || '{}') || {};
     } catch {
-      return; // The store cannot be read; nothing is derived against a store this cannot see.
+      // Nothing is derived against a store this cannot see.
+      statusPassDone('the stage store could not be read');
+
+      return;
     }
   }
   const watched = watchedGithubItems();
@@ -11690,11 +11784,16 @@ const workspaceStatusTick = singleFlight(async() => {
 
   wsStatus.stored = stored;
   for (const w of list) {
-    const i = wsStatus.inputs[w.name] = wsStatus.inputs[w.name] || { fresh: true };
+    // Another workspace under the same name - deleted and made again - starts from nothing: neither
+    // its predecessor's inputs nor its status stand for it. One kept from before gens is this one.
+    const sameGen = (held) => !!held && (held.gen === undefined || held.gen === w.gen);
+    const i = wsStatus.inputs[w.name] = sameGen(wsStatus.inputs[w.name]) ? wsStatus.inputs[w.name] : { fresh: true };
+    const prev = sameGen(wsStatus.statuses[w.name]) ? wsStatus.statuses[w.name] : null;
     const state = branchState(WORKSPACES_ROOT, w.name, { fs, path });
     const { pr, bug } = workspaceNumbers(w.name);
     const hasGithub = !bug && (pr > 0 || isFixWorkspace(w.name, w.role));
 
+    i.gen = w.gen;
     i.repo = w.repo;
     i.branch = state.branch || i.branch || '';
     if (typeof state.coded === 'boolean') {
@@ -11717,13 +11816,14 @@ const workspaceStatusTick = singleFlight(async() => {
     await refreshLocalInputs(i);
     const derived = deriveWorkspaceStatus(w, i, agents[w.name] || 'none', stored, now);
 
+    // Versioned against what was served (versioned-store.mjs): the same rev while nothing moves.
     if (!derived) {
-      if (wsStatus.statuses[w.name]) {
-        next[w.name] = { ...wsStatus.statuses[w.name], agent: agents[w.name] || 'none' };
+      if (prev) {
+        next[w.name] = stampVersion(wsStatus.statuses[w.name], { ...prev, agent: agents[w.name] || 'none', error: i.error || '' }, w.gen, nowMs);
       }
       continue;
     }
-    next[w.name] = derived.status;
+    next[w.name] = stampVersion(wsStatus.statuses[w.name], { ...derived.status, error: i.error || '' }, w.gen, nowMs);
     if (derived.write) {
       changes[w.name] = derived.write;
     }
@@ -11744,14 +11844,14 @@ const workspaceStatusTick = singleFlight(async() => {
   if (Object.keys(changes).length) {
     await writeDerivedStages(changes, stored).catch((e) => console.error('[dev-api] statuses: the stages could not be written:', e.message || e));
   }
-  const before = JSON.stringify(wsStatus.statuses);
+  const changed = JSON.stringify(next) !== JSON.stringify(wsStatus.statuses);
 
   wsStatus.statuses = next;
-  if (JSON.stringify(next) !== before) {
+  if (changed) {
     autoWriteJson(statusPath(), next);
-    hubPublish((pathname) => pathname === '/workspaces/status');
   }
   autoWriteJson(statusInputsPath(), wsStatus.inputs);
+  statusPassDone('', changed);
 });
 
 /** One workspace now: its pull request read again, for a page that has just changed something. */

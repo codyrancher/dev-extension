@@ -495,6 +495,8 @@ export function setupSummary(record) {
     updatedAt:    record.updatedAt,
     finishedAt:   record.finishedAt || null,
     rev:          record.rev || 0,
+    // Its gen (versioned-store.mjs): a setup made again for the same workspace starts at rev 1.
+    gen:          record.requestedAt || '',
   };
 }
 
