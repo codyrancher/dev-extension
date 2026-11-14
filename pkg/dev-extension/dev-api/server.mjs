@@ -57,6 +57,9 @@ import {
 } from '../review-prompt.mjs';
 import { pickConversation, isDiscussion } from '../conversation-pick.mjs';
 import { locationSlug, conversationProject } from '../conversation-id.mjs';
+// What a conversation is doing, from the listing's signals: the one copy of the rules, which the
+// agent pod's agents-api and the browser run too.
+import { activityBucket, POD_SETTLE_MS } from '../agent-activity.mjs';
 import {
   SETUP_STEPS, WORKSPACE_NAME, DELIVERY_WAIT_MS, MESSAGE_TEMPLATES, setupRequest, resolveName, nameContext, newSetup, addConversation, setupToStart, setupToConfirm,
   setupAdvance, setupNoted, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, deliveryOf, terminalsToRepair,
@@ -6390,17 +6393,6 @@ const LISTING_MS = 30_000;
 const STALE_MS = 5 * LISTING_MS;
 
 /**
- * How long after a new agent pod appears a dead pane is not news.
- *
- * Measured, and the reason this guard exists: tmux is empty for the first minute after the agent
- * pod restarts, while every conversation is still there on the hostPath with its transcript and
- * its name intact - the note at the top of sessions.sh is about exactly this. dev-api is rolled by
- * the same publish that rolls that pod, so without this the first tick after every release would
- * declare every conversation in the cluster finished at once.
- */
-const POD_SETTLE_MS = 120_000;
-
-/**
  * How long a conversation is kept after its directory has gone.
  *
  * Not dropped the moment it disappears, because disappearing is itself the news: a deck holding a
@@ -6414,34 +6406,6 @@ const ITEM_CAP = 400;
 const SAID_MAX = 500;
 /** Several turns of transcript. A transcript itself runs to many megabytes. */
 const TAIL_BYTES = 128 * 1024;
-
-/**
- * How recently the transcript must have moved for a conversation to count as working.
- *
- * The same ninety seconds the browser used when it made this judgement itself. Long enough to
- * cover a subagent thinking between writes, short enough that a conversation nobody is in stops
- * claiming to be busy. Kept identical on purpose: the point of moving the derivation here is that
- * one answer is given, not that a third one is invented.
- */
-const WORKING_WINDOW_S = 90;
-
-/**
- * The hook events that are the last word on a conversation, when they are the latest thing to
- * have happened.
- *
- * `Stop` and `SessionEnd` say the turn is over and both fire after that turn's final writes land,
- * so for a few seconds afterwards the transcript still looks like it is moving. `Notification`
- * fires right after the tool call it is asking permission for was written down. Each has to be
- * able to overrule a transcript that has only just stopped, which is the five-second margin below.
- *
- * `SessionStart` and `UserPromptSubmit` are not on this list, and that is the point of having one:
- * neither says anything about whether claude is busy now. SessionStart is the case that was wrong
- * for longest - the CLI fires it the moment it finishes an auto-compact and then carries straight
- * on with the rest of the turn, while the transcript, quiet all through the compaction, is the only
- * thing that knows. Letting it know halved the samples where a working conversation showed an idle
- * dot (agent.ts, activityState, which this is ported from).
- */
-const SPEAKS_LAST = new Set(['Stop', 'SessionEnd', 'Notification']);
 
 /** The states that mean it has stopped and the work is a person's again. */
 const SETTLED = new Set(['input', 'idle', 'finished']);
@@ -6471,108 +6435,6 @@ let tickingAgain = null;
 let noAgentPod = false;
 /** A short memo, so a dozen browser tabs polling do not each cost an apiserver read. */
 let memo = { at: 0, doc: null };
-
-/**
- * The bucket a conversation falls in, from what the pod reported about it.
- *
- * Ported verbatim from `activityState` (agent.ts:448) - the newer of the two browser copies, the
- * one that carries the SessionStart fix - and it is here because this is the judgement that has to
- * be made when nobody is looking. `agentStateOf` (workspace-status.ts) is deleted in the same
- * change; it was the drifted copy, with neither SPEAKS_LAST nor that fix, which is why the same
- * conversation read `idle` in the sidebar and `working` in the conversation strip after a compact.
- *
- * The transcript outranks the hook: a hook fires only at a turn's edges, so a turn spent inside
- * subagents reads as finished to it while the subagents write all the while, and a permission
- * prompt answered in the terminal leaves the last Notification standing over an agent that is
- * working again.
- *
- * '' is returned for "nothing believable", which the caller folds in as no change at all. A state
- * file caught between the hook's write and its rename, and an `alive: no` from a pod that has only
- * just started, are both doubt rather than news.
- */
-function conversationState(a, podStartedMs = 0) {
-  // Neither a hook file nor a transcript: a conversation nobody has ever opened. Which is what
-  // leaves a fresh tab with no dot rather than a misleading one.
-  if (!a.event && a.wroteAgo < 0) {
-    return 'none';
-  }
-
-  // Closed for being idle, with everything in place to resume: see seed/agent/rest-idle.mjs.
-  if (a.resting) {
-    return 'idle';
-  }
-
-  const hookMs = Date.parse(a.at) || 0;
-
-  if (!a.alive) {
-    /*
-     * A pane that is not there, which is only believable twice over.
-     *
-     * For the first two minutes after the agent pod changes there is no tmux server at all while
-     * every conversation is still on the hostPath waiting to be reattached. And a hook event
-     * written before this container started was written by a claude that no longer exists, so its
-     * pane being absent says nothing that was not already true - and that holds however long ago
-     * the pod came up, which is what stops a conversation last touched a week ago becoming
-     * `finished` news the moment the settle window passes.
-     */
-    if (!podStartedMs || Date.now() - podStartedMs < POD_SETTLE_MS || (hookMs && hookMs < podStartedMs)) {
-      return '';
-    }
-
-    return 'finished';
-  }
-
-  const hookAgo = (Date.now() - hookMs) / 1000;
-  const subAgo = a.subAgo === undefined || a.subAgo === null ? -1 : Number(a.subAgo);
-  /*
-   * A hook is the MAIN agent talking, so it is weighed against the main transcript alone.
-   *
-   * Weighed against the conversation and its subagents together - which is what one number for
-   * both amounts to - every Stop briefly overruled subagents that were still writing, and a
-   * conversation with eleven of them flickered between working and idle for five seconds at a
-   * time. The same change is in chat-state.mjs's activityBucket; these two are one algorithm
-   * with two homes and they have to agree.
-   *
-   * `subAgo` is -1 here until `sessions.sh states-all` reports the subagents in a column of
-   * their own - that script is the Agents repo's - and -1 behaves exactly as this did before.
-   */
-  const overruled = SPEAKS_LAST.has(a.event) && hookAgo <= a.wroteAgo + 5;
-
-  // The main agent asked something and stopped: the one state that is about the person, and it
-  // has to survive its own subagents.
-  if (overruled && a.event === 'Notification' && a.notification && a.notification !== 'idle_prompt') {
-    return 'input';
-  }
-  // A subagent still writing: working, whatever the main agent's last hook said. Nothing the
-  // main agent reports speaks for a subagent, so there is no margin to apply.
-  if (subAgo >= 0 && subAgo <= WORKING_WINDOW_S) {
-    return 'working';
-  }
-
-  if (a.wroteAgo >= 0 && a.wroteAgo <= WORKING_WINDOW_S && !overruled) {
-    return 'working';
-  }
-  // claude said it exited. The pane may well still be there - the loop that owns it restarts
-  // claude in a moment - but nothing is running in it now. Below the transcript window on purpose:
-  // a `/clear` fires SessionEnd too, and the SessionStart a second later takes this back.
-  if (a.event === 'SessionEnd') {
-    return 'finished';
-  }
-  if (a.event === 'Notification' && a.notification && a.notification !== 'idle_prompt') {
-    return 'input';
-  }
-  switch (a.event) {
-  case 'UserPromptSubmit':
-  case 'PreToolUse':
-  case 'PostToolUse':
-  case 'SubagentStop':
-    return 'working';
-  case 'Notification':
-    return a.notification === 'idle_prompt' ? 'idle' : 'input';
-  default:
-    return 'idle';
-  }
-}
 
 const freshDoc = () => ({
   v: 1, epoch: `${ Date.now().toString(36) }${ Math.random().toString(36).slice(2, 6) }`, at: '', pod: '', items: {},
@@ -6818,7 +6680,7 @@ async function absorb(rows, pod, podStartedMs, listing, started) {
   for (const row of rows) {
     seen.add(row.id);
     const before = items[row.id] || null;
-    const state = conversationState(row, podStartedMs);
+    const state = activityBucket(row, podStartedMs);
 
     // Doubt rather than news: a state file caught mid-rename, or a pane whose absence cannot yet
     // be believed. Nothing moves, so nothing anybody put aside comes back on a publish.

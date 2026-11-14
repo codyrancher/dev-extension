@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { decide, inProgress, lastStampMs, IDLE_MS } from '../seed/agent/rest-idle.mjs';
-import { activityBucket } from '../chat-state.mjs';
+import { activityBucket } from '../agent-activity.mjs';
 import { paneReadyScript } from '../pane-send.mjs';
 
 const NOW = Date.parse('2026-11-02T12:00:00Z');

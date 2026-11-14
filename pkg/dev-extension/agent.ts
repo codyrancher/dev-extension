@@ -20,8 +20,8 @@ import {
 import { podStateText, PodStateUnavailable } from './pod-state';
 import { originsScript } from './agent-reads.mjs';
 import { runningPods } from './pod-memo.mjs';
-// The coarse bucket, shared and tested. See activityBucket there.
-import { activityBucket } from './chat-state.mjs';
+// The coarse bucket, the one copy of the rules: dev-api and the agent pod's agents-api run it too.
+import { activityBucket } from './agent-activity.mjs';
 // What an id is made of, and how to take one apart. Every shape question about an id is asked
 // there rather than spelled as a regex here, because the same question is asked in four other
 // places and they have to agree. See conversation-id.mjs.

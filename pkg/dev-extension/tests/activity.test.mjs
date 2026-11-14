@@ -6,7 +6,7 @@
 // exited reading as idle. The cases below are those three, stated as behaviour.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activityBucket, POD_SETTLE_MS } from '../chat-state.mjs';
+import { activityBucket, POD_SETTLE_MS } from '../agent-activity.mjs';
 
 const NOW = Date.parse('2026-10-19T12:00:00Z');
 const agoSeconds = (n) => new Date(NOW - (n * 1000)).toISOString();

@@ -20,11 +20,6 @@
 //   4. the pane's last lines, read for one thing only: the login flow, which no other channel
 //      carries.
 
-/**
- * @typedef {{ alive: boolean, event: string, notification: string, at: string, wroteAgo: number,
- *   subAgo?: number }} ActivitySignals
- */
-
 /** @typedef {{ phase: 'absent'|'gone'|'idle'|'working'|'question'|'waiting'|'login', since: string, status: string, verb: string, queue: string[], question: object|null, login: object|null, model: string, modelName: string, modelFrom: string, effort: string, effortSeen: boolean, pendingModel: string, pendingEffort: string, fallbackFrom: string, modelMark: string, effortMark: string, promptMark: string, answeredMark: string, mode: string, permissionMode: string, title: string, cost: object|null, outputTokens: number, lastEnd: string, interrupted: boolean }} ChatState */
 import { agyUserText } from './agent-clis.mjs';
 
@@ -1269,27 +1264,6 @@ export function sentSeen(text, sentAt, entries, hook, queue) {
   }).length;
 }
 
-// ── What a conversation is doing, from the cheap signals ───────────────────────────────────
-//
-// The coarse bucket - working, input, idle, finished - that colours a dot beside every
-// conversation. Distinct from `deriveState` above and deliberately so: that one reads the whole
-// transcript and answers richly, which is right for the one conversation on screen and far too
-// expensive for a list of forty. This answers from three cheap signals the pod reports per
-// conversation: whether the pane is there, how long since anything was written, and the last
-// hook event.
-//
-// Ported here from the in-cluster API's `conversationState`, which is where the considered
-// version lived. The extension had its own, and it was wrong three ways: it had no `none` for a
-// conversation nobody has opened, no settle guard after the pod changes, and no SessionEnd -
-// so a fresh tab got a misleading dot, every conversation read `finished` for two minutes after
-// a release, and a session that had exited read as idle.
-//
-// It is not shared with the server, which is the honest limitation: `gen-dev-api.mjs` packs one
-// file, so the server keeps its copy. One of the two is now tested, which is the half that can
-// be fixed from this repository.
-
-const WORKING_WINDOW_SECONDS = 90;
-
 /**
  * How long ago, in the one unit worth reading at a glance.
  *
@@ -1337,115 +1311,6 @@ export function fullTime(iso) {
   const at = iso ? new Date(iso) : null;
 
   return at && !Number.isNaN(at.getTime()) ? at.toLocaleString() : '';
-}
-
-/** The hooks that speak last, so a recent one outranks a transcript that is still settling. */
-const SPEAKS_LAST_EVENTS = new Set(['Stop', 'SessionEnd', 'Notification']);
-
-/** Two minutes: how long after the agent pod changes its panes are legitimately absent. */
-export const POD_SETTLE_MS = 120_000;
-
-/**
- * `''` means nothing believable - the caller folds it in as no change at all.
- *
- * A state file caught between the hook's write and its rename, and an `alive: no` from a pod
- * that has only just started, are both doubt rather than news.
- */
-export function activityBucket(a, podStartedMs = 0, now = Date.now()) {
-  // Neither a hook file nor a transcript: a conversation nobody has ever opened. Which is what
-  // leaves a fresh tab with no dot rather than a misleading one.
-  if (!a.event && Number(a.wroteAgo) < 0) {
-    return 'none';
-  }
-
-  // Closed for being idle, with everything in place to resume: see seed/agent/rest-idle.mjs.
-  if (a.resting) {
-    return 'idle';
-  }
-
-  const hookMs = Date.parse(a.at) || 0;
-
-  if (!a.alive) {
-    /*
-     * A pane that is not there, which is only believable twice over.
-     *
-     * For the first two minutes after the agent pod changes there is no tmux server at all while
-     * every conversation is still on the hostPath waiting to be reattached. And a hook event
-     * written before this container started was written by a claude that no longer exists, so
-     * its pane being absent says nothing that was not already true - and that holds however long
-     * ago the pod came up, which is what stops a conversation last touched a week ago becoming
-     * `finished` news the moment the settle window passes.
-     */
-    if (!podStartedMs || now - podStartedMs < POD_SETTLE_MS || (hookMs && hookMs < podStartedMs)) {
-      return '';
-    }
-
-    return 'finished';
-  }
-
-  const hookAgo = (now - hookMs) / 1000;
-  const mainAgo = Number(a.wroteAgo);
-  /*
-   * The subagents, when the caller can tell them apart from the main transcript; -1 when it
-   * cannot, and then `wroteAgo` already covers both as it always did.
-   */
-  const subAgo = a.subAgo === undefined || a.subAgo === null ? -1 : Number(a.subAgo);
-
-  /*
-   * A hook is the MAIN agent talking, so it is weighed against the main transcript alone.
-   *
-   * It used to be weighed against the newest write of the conversation and its subagents
-   * together, and that is how a conversation with eleven subagents in it flickered. Each time
-   * the main agent finished a turn - which, with background subagents reporting in, is every
-   * time one of them finishes - the Stop landed while a subagent had written a second ago, so
-   * `hookAgo <= wroteAgo + 5` held, the hook overruled the lot, and the switch below has no
-   * case for Stop: the conversation read `idle` for the five seconds until the margin expired,
-   * then `working` again. A dot that changes colour twice a minute says nothing.
-   */
-  const overruled = SPEAKS_LAST_EVENTS.has(a.event) && hookAgo <= mainAgo + 5;
-
-  /*
-   * The main agent asked something and stopped. First, because it is the one state that is
-   * about the person rather than about the machine, and it has to survive its own subagents:
-   * a question raised while six of them are still running is still a question, and it was
-   * being drawn as "working" the moment the hook stopped overruling.
-   */
-  if (overruled && a.event === 'Notification' && a.notification && a.notification !== 'idle_prompt') {
-    return 'input';
-  }
-
-  /*
-   * A subagent wrote recently: the conversation is working, whatever the main agent's last
-   * hook said. Nothing the main agent reports speaks for a subagent, so there is no margin to
-   * apply here and nothing that can overrule it.
-   */
-  if (subAgo >= 0 && subAgo <= WORKING_WINDOW_SECONDS) {
-    return 'working';
-  }
-
-  if (mainAgo >= 0 && mainAgo <= WORKING_WINDOW_SECONDS && !overruled) {
-    return 'working';
-  }
-  // claude said it exited. The pane may well still be there - the loop that owns it restarts
-  // claude in a moment - but nothing is running in it now. Below the transcript window on
-  // purpose: a `/clear` fires SessionEnd too, and the SessionStart a second later takes it back.
-  if (a.event === 'SessionEnd') {
-    return 'finished';
-  }
-  if (a.event === 'Notification' && a.notification && a.notification !== 'idle_prompt') {
-    return 'input';
-  }
-  switch (a.event) {
-  case 'UserPromptSubmit':
-  case 'PreToolUse':
-  case 'PostToolUse':
-  case 'SubagentStop':
-    return 'working';
-  case 'Notification':
-    return a.notification === 'idle_prompt' ? 'idle' : 'input';
-  default:
-    return 'idle';
-  }
 }
 
 /**
