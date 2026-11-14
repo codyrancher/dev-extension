@@ -280,6 +280,51 @@ export const STAGE_TONE = {
   'bug-new': 'attention', 'bug-triage': 'attention', 'bug-waiting': 'waiting', 'bug-prioritized': 'green', 'bug-done': 'green',
 };
 
+/** What `attentionRank` answers, first to last. */
+export const ATTENTION_RANK = {
+  asking: 1, mine: 2, theirs: 3, moving: 4, done: 5,
+};
+
+/**
+ * Where a workspace goes in its nav section: the one that needs me most at the top.
+ *
+ *   1. asking - an agent asked something and stopped until it hears back.
+ *   2. mine   - nothing is running and the stage is mine to move on: findings to go through,
+ *               feedback to answer, a draft to mark ready, a developer who responded.
+ *   3. theirs - somebody else's turn: a reviewer, the developer, the reporter.
+ *   4. moving - an agent is working, or the stage says nothing either way: not started, no PR
+ *               yet, nothing left to go through, or not read yet.
+ *   5. done   - approved, merged, closed, or a bug past triage.
+ *
+ * A question is first whatever the stage says, because it blocks everything behind it; done is
+ * last even with an agent at work in it. The order inside a rank is the caller's.
+ *
+ * @param {{agent?: string, tone?: string, stage?: string} | null | undefined} status
+ * @returns {number}
+ */
+export function attentionRank(status) {
+  if (!status) {
+    return ATTENTION_RANK.moving;
+  }
+  if (status.agent === 'input') {
+    return ATTENTION_RANK.asking;
+  }
+  if (status.tone === 'green' || ['approved', 'merged', 'bug-done', 'bug-prioritized'].includes(status.stage || '')) {
+    return ATTENTION_RANK.done;
+  }
+  if (status.agent === 'working' || status.tone === 'working') {
+    return ATTENTION_RANK.moving;
+  }
+  if (status.tone === 'attention') {
+    return ATTENTION_RANK.mine;
+  }
+  if (status.tone === 'waiting') {
+    return ATTENTION_RANK.theirs;
+  }
+
+  return ATTENTION_RANK.moving;
+}
+
 /**
  * The stored stage, as the row shows it. When it is the one just derived, the derived state's own
  * words and tone are used - they say the most; when they differ - a manual hold, or a soft guess

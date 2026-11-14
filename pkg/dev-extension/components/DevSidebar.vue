@@ -27,7 +27,7 @@ import {
 import { tickAgents } from '../agent-defs';
 import { watchSetups, handRancherToken } from '../workspace-service';
 import {
-  workspaceStatuses, agentLabel, statusLine, stageName, attentionTone, attentionReason, autoStopIdle, workspaceTitle, knownStatus, unread, loadSeen
+  workspaceStatuses, agentLabel, statusLine, stageName, attentionTone, attentionReason, autoStopIdle, workspaceTitle, knownStatus, unread, loadSeen, attentionRank
 } from '../workspace-status';
 import { seedVersion, refreshSkillsEverywhere } from '../skills';
 import { ensureCertControllers } from '../certs';
@@ -973,9 +973,21 @@ export default {
       ].filter(Boolean).map(String).some((n) => n.includes(digits));
     },
 
-    /** A workspace as a row: its name, its state, and the page it opens. */
+    /**
+     * A workspace as a row: its name, its state, and the page it opens.
+     *
+     * Ordered by what each wants of me (attentionRank): an agent asking first, then work that is
+     * mine to move on, then work waiting on somebody else, then work in motion or unclear, and
+     * approved or done last. A row moves the moment its status changes, since the statuses are
+     * the live store's. Inside a rank, the list's own order - by name - so rows do not shuffle.
+     */
     rowsFor(workspaces) {
-      return workspaces.map((workspace) => {
+      const ranked = workspaces
+        .map((workspace, at) => ({ workspace, at, rank: attentionRank(this.statuses[workspace.name]) }))
+        .sort((a, b) => a.rank - b.rank || a.at - b.at)
+        .map(({ workspace }) => workspace);
+
+      return ranked.map((workspace) => {
         const status = this.statuses[workspace.name];
         const title = workspace.title || status?.title || '';
         // The row says the stage, in the rail's own words for it, and nothing else. What that

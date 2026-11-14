@@ -30,7 +30,7 @@ import { noteRepo, notedRepo, resolveRepo } from './workspace-repos.mjs';
 import { readPrefs, savePrefs } from './prefs';
 import { watch as watchPath } from './events';
 import {
-  reviewWork, fixWork, toDerived, displayOf, activityTimes as activityTimesOf, isBot as isBotOf, STAGE_LABELS as SHARED_STAGE_LABELS, STAGE_TONE, workspaceNumbers,
+  reviewWork, fixWork, toDerived, displayOf, activityTimes as activityTimesOf, isBot as isBotOf, STAGE_LABELS as SHARED_STAGE_LABELS, STAGE_TONE, workspaceNumbers, attentionRank as attentionRankOf,
 } from './stage-derive.mjs';
 
 export type AgentState = 'working' | 'input' | 'idle' | 'finished' | 'none';
@@ -279,6 +279,15 @@ export function attentionReason(status: Pick<WorkspaceStatus, 'tone' | 'agent'>)
   default:
     return 'Nothing is running';
   }
+}
+
+/**
+ * Where a workspace goes in its nav section, 1 (an agent is asking) to 5 (approved or done). Beside
+ * attentionTone because the order and the dot answer one question - what wants me - and the rules
+ * are stage-derive.mjs's, where they are tested.
+ */
+export function attentionRank(status: Pick<WorkspaceStatus, 'tone' | 'agent' | 'stage'> | null | undefined): number {
+  return attentionRankOf(status);
 }
 
 export function agentLabel(state: AgentState): string {
