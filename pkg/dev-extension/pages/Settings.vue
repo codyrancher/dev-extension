@@ -81,7 +81,6 @@ export default {
       showTeam:     this.$route?.hash === '#team' || (typeof window !== 'undefined' && window.location.hash === '#team'),
       /** The filesystem explorer, which is a dialog rather than a section: it wants the room. */
       showFiles:    false,
-      unwatch:      null,
       keys:     [],
       // The managing Rancher's cloud credentials, and which are set to propagate to new
       // provisioned instances. `credsSaved` is the on-disk state, to know what a Save changed.

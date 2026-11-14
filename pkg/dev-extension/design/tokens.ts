@@ -21,6 +21,3 @@ export function spaceVar(step: string | number): string {
 
   return SPACE.includes(value) ? `var(--dev-space-${ value })` : '0';
 }
-
-/** Control heights, by the same rule: named here, valued in the stylesheet. */
-export const CONTROL = ['row', 'sm', 'md'];
