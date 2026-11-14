@@ -55,8 +55,8 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 0 | Count calls: dev-api `GET /system/calls`, browser `window.__devCalls` | done | 0.3.754 |
 | 1 | Correctness hotfixes | done | 0.3.755 |
 | 2 | Quiet hidden tabs | done | 0.3.756 |
-| 3 | Registrar written on change; frames carry the rows | doing | |
-| 4 | Delete dead and per-tab paths; memo pod names; trim the sweep | todo | |
+| 3 | Registrar written on change; frames carry the rows | done | 0.3.757 |
+| 4 | Delete dead and per-tab paths; memo pod names; trim the sweep; dev-terminal repair moved from step 11 | doing | |
 | 5 | `/vpn`, `/tools` and secrets pushed, with adaptive floors | todo | |
 | 6 | Versioned status document and one `versionedStore` | todo | |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | todo | |
@@ -92,6 +92,16 @@ own tabs); the page figures are that one tab.
 | dev-api to GitHub (REST + GraphQL + 304) | 14 | ~60-65 |
 | dev-api execs | 3 | ~12 (fewer agents were working than scenario S assumes) |
 | dev-api hub reads (internal) | 153 | |
+
+### Measured after each step
+
+Same method as the baseline (one visible workspace tab, last 6-7 whole minutes).
+
+| After step | Page / min | dev-api / min | Notes |
+|---|---|---|---|
+| 0 (baseline, 0.3.754) | 498 | 309 | |
+| 2 (0.3.756), hidden tab | 11 | - | only incoming pushed frames; 0 requests while hidden; on show it caught up at once |
+| 3 (0.3.757) | 196 | 274 | Steve configmaps 201 → 40, pods 95 → 74; a new workspace's row showed 4.5 s after create, gone at once on delete; "As of" shown when /registrar fails |
 
 The estimates were off in both directions, so this table, not §3.3, is the baseline each later step is
 measured against. Reproduce with `scratchpad/mob/calls.mjs <workspace> <minutes>` (headless Chrome on

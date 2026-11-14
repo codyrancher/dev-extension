@@ -9138,9 +9138,8 @@ async function reconcileRegistrar(instances) {
   ]);
 
   // These three reads DECIDE each local workspace's state. If any failed, a workspace whose objects
-  // we could not read falls to workspaceFromInstance ('starting') - wrong, and written with a fresh
-  // timestamp the browser would trust over its own live path. Skip the write; the existing ConfigMap
-  // ages into staleness and the browser falls back to querying clusters. Never publish a guess.
+  // we could not read falls to workspaceFromInstance ('starting') - wrong. Skip the tick: the list
+  // stands as it was, its `checkedAt` ages, and a page says "as of" rather than drawing a guess.
   if (!deps || !pods || !nss) {
     console.error('[dev-api] reconcileRegistrar: a local list read failed, leaving registrar unchanged this tick');
 
