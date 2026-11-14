@@ -1,0 +1,81 @@
+# The data-model refactor: plan and progress
+
+The plan for moving dev-extension from the current model (`current-model.md`) to the proposed one
+(`proposed-model.md`), with the service partition the owner chose on 2026-11-14. Each step ships on its
+own and is verified live before the next one starts. The analysis documents in this folder were written
+against snapshot 0.3.749 (commit 73dd63d8); their `file:line` cites refer to that commit.
+
+## Checkpoint: `refactor-backup`
+
+Taken before step 0, at dev-extension **0.3.753**:
+
+- **Code:** tag `refactor-backup` and branch `refactor-backup` on dev-extension-priv, at e0adde2d.
+- **Published chart and plugin:** tag `refactor-backup-charts` on the `charts` branch (9cb7c78a), which keeps
+  0.3.753 after the in-cluster repo prunes it (it keeps 10 versions).
+- **Live state:** a read-only export of the `dev-system` and `dev-agents` ConfigMaps, the dev-system
+  Deployments, the workspace Installations (AppInstances) and the UIPlugin record, on the workstation at
+  `/tmp/claude-1000/refactor-backup/20261114T162133Z/`. Secrets were not exported; no step changes them.
+- **Files on `/dev-workspaces`:** a step that changes a file format keeps the old file beside the new one
+  (`<name>.pre-refactor`) until the step after it has shipped.
+
+**Rolling back the code:** check out `refactor-backup`, set `pkg/dev-extension/package.json` to the next
+unused version, then build, `scripts/publish-local.sh` and `scripts/install-local.sh <version>`. dev-api
+rolls to the matching source on the next page load. **Rolling back state:** re-apply the exported
+ConfigMaps (`kubectl replace -f`, after removing `resourceVersion` and `uid`).
+
+## The partition (owner's decisions, 2026-11-14)
+
+- **external-services-api** owns every outside source: GitHub, Jira, Confluence and the rest. It holds the
+  tokens. dev-api and the agents use it. Agents get git and gh credentials from it through a credential
+  helper rather than a long-lived token in the workspace environment.
+- **agents-api** owns everything in the agent pod (it is state-api grown up): conversations, agent state,
+  lifecycle, the chat, terminals. Everything else reaches the pod through it over HTTP, not exec.
+- **ui-aggregator-api** is the only thing the extension talks to for extension-specific actions: the
+  mapping and glue the UI needs, and every change to a Kubernetes resource. It is registered as a
+  Kubernetes aggregated API (an APIService), so the apiserver authenticates the person and forwards who
+  they are; the aggregator makes changes impersonating them. Streams (terminals, typing, the chat) are a
+  WebSocket pass-through.
+- **dev-api** is the layer over Rancher and Kubernetes (one informer) and the source of events for the
+  other services. It consumes external-services-api rather than wrapping outside services itself.
+- **Deployables:** three to start. agents-api in the agent pod; external-services-api on its own;
+  ui-aggregator-api and dev-api in one process as two modules with a hard boundary (the aggregator calls
+  dev-api's interface, never its stores), split when there is a reason.
+- **Installation stays in the browser:** the extension page still deploys the services, since that is the
+  install step. Ideally all of them become one chart the extension bundles.
+- **One event path:** dev-api (Kubernetes changes), external-services-api (GitHub and Jira changes) and
+  agents-api (hook doorbells) publish versioned records; the aggregator subscribes, composes and pushes
+  to the page.
+
+## Steps
+
+Status: `todo`, `doing`, `done (version)`. A step is done when its verification has passed live.
+
+| # | Step | Status | Version |
+|---|---|---|---|
+| 0 | Count calls: dev-api `GET /system/calls`, browser `window.__devCalls` | todo | |
+| 1 | Correctness hotfixes | todo | |
+| 2 | Quiet hidden tabs | todo | |
+| 3 | Registrar written on change; frames carry the rows | todo | |
+| 4 | Delete dead and per-tab paths; memo pod names; trim the sweep | todo | |
+| 5 | `/vpn`, `/tools` and secrets pushed, with adaptive floors | todo | |
+| 6 | Versioned status document and one `versionedStore` | todo | |
+| A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | todo | |
+| B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | todo | |
+| C | ui-aggregator-api as an aggregated API that knows the caller | todo | |
+| 9 | Stage single writer, plus the Jira bug stage | todo | |
+| 10 | One Kubernetes informer in dev-api | todo | |
+| 11 | Retire the browser's reconcilers (installation stays) | todo | |
+| 12 | A real Lease object; writes forwarded to the holder | todo | |
+| 13 | Prefs `PATCH`, owner on writes | todo | |
+| 14 | Review doc keyed by repo, atomic submit, composed frames | todo | |
+| 17 | Identity labels and backfill | todo | |
+| 21 | One artifact keeper, hygiene | todo | |
+
+Each step's change, value, risk and verification are in `proposed-model.md` §6 (steps A, B and C are
+defined by the partition above; their verification is written into this file when they start).
+
+## Verification rules
+
+- Measure with the step 0 counters after the `dev-system` pods have settled following a publish.
+- Drive the UI through the visible tab only, read-only where possible.
+- Use a scratch workspace and a scratch conversation for anything that writes, never the person's own.
