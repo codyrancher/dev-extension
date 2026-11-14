@@ -10,10 +10,7 @@
 import {
   podExecDetail, workspacePod, workspaceNamespace, WORKSPACE_CONTAINER, devFetch, clusterBase
 } from './api';
-import { agentPod } from './agent';
-import { readyFields } from './agent-reads.mjs';
 import { nodeScript, nodeCommand } from './workspace-provision.mjs';
-import { podStateText } from './pod-state';
 import { UNREWRITE_B64 } from './apps';
 import { workspaceRoot } from './config/constants';
 
@@ -35,7 +32,7 @@ export interface WorkspaceContext {
   pr?: number | null;
 }
 
-export async function workspaceTarget(workspace: string): Promise<WorkspaceTarget> {
+async function workspaceTarget(workspace: string): Promise<WorkspaceTarget> {
   const pod = await workspacePod(workspace);
 
   if (!pod) {
@@ -150,45 +147,6 @@ export async function startDevServer(workspace: string): Promise<string> {
 
 export async function readInWorkspace(workspace: string, script: string): Promise<string> {
   return asNode(await workspaceTarget(workspace), script);
-}
-
-/**
- * The stamp in a workspace's tree, as the agent pod's service reads it, or null.
- *
- * Null for every way this can fail: no agent pod, a service that is down or older than this route,
- * no file, a bad file, a downstream tree whose mount is not answering. All of them provision.
- */
-async function readReadyStamp(workspace: string): Promise<{ stamp: ReturnType<typeof readyFields>; now: number; autoShared: boolean } | null> {
-  try {
-    const pod = await agentPod();
-
-    if (!pod) {
-      return null;
-    }
-
-    const text = await podStateText(pod, `/ready?workspace=${ encodeURIComponent(workspace) }`);
-
-    if (!text) {
-      return null;
-    }
-
-    const { now, autoShared } = JSON.parse(text);
-
-    return { stamp: readyFields(text, workspace), now: Number(now), autoShared: autoShared === true };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Whether the default share has already been made, if the service can say.
- *
- * False only means ask the workspace, so a service that cannot answer costs what it always did.
- */
-export async function defaultShareMarked(workspace: string): Promise<boolean> {
-  const found = await readReadyStamp(workspace);
-
-  return !!found?.stamp && found.autoShared;
 }
 
 // ── Talking to a conversation ───────────────────────────────────────────────────────────────

@@ -23,7 +23,7 @@ import { note } from './dev-log.mjs';
 import { source } from './source-cache.mjs';
 import {
   DEV_POD_NAMESPACE as POD_NAMESPACE, DEV_POD_SERVICE as POD_SERVICE,
-  LABEL_WORKSPACE, LABEL_APP, LABEL_CLUSTER, LABEL_ROLE, workspaceRoot, workspaceWorkdir, workspaceHome,
+  LABEL_WORKSPACE, LABEL_APP, LABEL_CLUSTER, LABEL_ROLE, workspaceRoot,
   WORKSPACE_PORT_ANNOTATION, WORKSPACE_SCHEME_ANNOTATION, WORKSPACE_TITLE_ANNOTATION, DEFAULT_WORKSPACE_PORT, DEFAULT_WORKSPACE_SCHEME, PREVIEW_ANNOTATION,
   APP_INSTANCE, lteName,
 } from './config/constants';
@@ -1030,7 +1030,7 @@ export async function workspaceFor(base: string): Promise<string> {
  * Every workspace runs on the local cluster now: the downstream placement this used to work out
  * (a workspace beside the Rancher it develops against) had no workspace left using it.
  */
-export async function createWorkspace(store: Store, name: string, appId: string, cluster?: string, values: Record<string, unknown> = {}, title = ''): Promise<void> {
+export async function createWorkspace(store: Store, name: string, appId: string, cluster?: string, values: Record<string, unknown> = {}, title = '', role = ''): Promise<void> {
   void store;
   if (cluster && cluster !== DEFAULT_CLUSTER) {
     throw new Error('Workspaces are made on the local cluster; every one runs there now.');
@@ -1038,7 +1038,7 @@ export async function createWorkspace(store: Store, name: string, appId: string,
   const { requestWorkspace } = await import('./workspace-service');
 
   await requestWorkspace({
-    name, app: appId, title, repo: typeof values.repo === 'string' ? values.repo : undefined, rancherUrl: typeof values.rancherUrl === 'string' ? values.rancherUrl : undefined,
+    name, app: appId, title, repo: typeof values.repo === 'string' ? values.repo : undefined, rancherUrl: typeof values.rancherUrl === 'string' ? values.rancherUrl : undefined, role: role || undefined,
   });
 }
 
@@ -1707,7 +1707,6 @@ const GITHUB_BROWSER_CHROME_CLI = 'https://github.com/ --no-first-run --start-ma
  * new version up on its next start, the same way the dev pod's own tabs do.
  */
 const WORKSPACE_TERMINAL_MAP = 'dev-terminal';
-const WORKSPACE_TERMINAL_MOUNT = '/seed';
 
 /**
  * Where the agent infrastructure and every extension's seed live.
@@ -3120,32 +3119,6 @@ export function workspaceMediaFileUrl(name: string, relPath: string): string {
 }
 
 /**
- * Whether anything is answering on that port yet.
- *
- * A workspace can be Running with nothing listening: the image is still starting, the server
- * inside it is still compiling, or the template's command is wrong. The proxy's own answer to
- * that is a 503 with a Kubernetes Status in it, and framing that is how a page ends up
- * showing someone an apiserver error page and calling it their app.
- *
- * Only the proxy's own failures count as not serving. A 404 or a 500 from the workspace is the
- * workspace answering, which is something to show rather than something to wait through.
- */
-export function workspaceServing(name: string, port: number, scheme = 'http'): Promise<boolean> {
-  return proxyServing(workspaceProxyUrl(name, port, scheme));
-}
-
-async function proxyServing(url: string): Promise<boolean> {
-  try {
-    const resp = await fetch(url, { cache: 'no-store' });
-
-    return ![502, 503, 504].includes(resp.status);
-  } catch {
-    // A network-level failure, which here means the request never reached Rancher.
-    return false;
-  }
-}
-
-/**
  * WebSocket URL for running a command in a pod, on a TTY.
  *
  * This is the Kubernetes exec subresource, the same one the dashboard's own container shell
@@ -3153,7 +3126,7 @@ async function proxyServing(url: string): Promise<boolean> {
  * The protocol is `base64.channel.k8s.io`: every frame is a channel digit (0 stdin, 1 stdout,
  * 2 stderr, 3 error, 4 resize) followed by base64.
  */
-export function podExecUrl(namespace: string, pod: string, container: string, command: string[], tty = true, base = BASE): string {
+function podExecUrl(namespace: string, pod: string, container: string, command: string[], tty = true, base = BASE): string {
   const origin = window.location.origin.replace(/^http/, 'ws');
   const params = new URLSearchParams({
     container,
@@ -3300,30 +3273,6 @@ export function podExecDetail(
       resolve({ out, status: e?.message || 'the pod could not be reached' });
     }
   });
-}
-
-/**
- * What a workspace's conversation runs, which is the same thing the dev server pod's tabs run.
- *
- * It was a bare shell, and that was not a design: nothing installed claude into a workspace and
- * nothing shared a login with one, so the tab landed in `sh` and said so. Both halves are now
- * the workspace's own — the scripts are mounted at /seed (ensureWorkspaceTerminal) and the
- * template installs claude on boot — so this is `shell.sh`, exactly as the dev pod calls it:
- * tmux, so a conversation outlives the browser tab, then claude in a loop.
- *
- * The three arguments are the session, the directory, and the home:
- *
- *   - the session names the tmux session, so conversation 2 is a different pane from
- *     conversation 1 and both survive a page reload.
- *   - the directory is the checkout, because that is the thing a workspace exists to work on.
- *     The dev pod gives each of its global terminals a directory of its own instead, since
- *     claude keys its history by working directory and those sessions have nothing in common;
- *     here they do, and a second conversation continuing the first one's history in the same
- *     repository is the behaviour to want rather than one to design around.
- *   - the home is on the workspace's own hostPath, so a login survives a restart.
- */
-export function workspaceTerminalCommand(workspace: string, session: string | number): string[] {
-  return ['/bin/sh', `${ WORKSPACE_TERMINAL_MOUNT }/shell.sh`, workspaceSession(session), workspaceWorkdir(workspace), workspaceHome(workspace)];
 }
 
 /**

@@ -169,16 +169,6 @@ export function setupActive(setup: WorkspaceSetup | null | undefined): boolean {
   return !!setup && setup.state !== 'done' && setup.state !== 'failed';
 }
 
-/** Whether a setup has prepared the workspace - so a conversation's pane may start in it. */
-export function setupPrepared(setup: WorkspaceSetup | null | undefined): boolean {
-  if (!setup || setup.state === 'done') {
-    return true;
-  }
-  const steps = setup.steps || [];
-
-  return steps.indexOf(setup.step) > steps.indexOf('prepare');
-}
-
 /** Try a stopped or waiting setup again, now, from the step it is on. */
 export async function retrySetup(name: string): Promise<WorkspaceSetup | null> {
   return (await call(`/workspaces/${ encodeURIComponent(name) }/setup/retry`, { method: 'POST', body: '{}' }))?.setup || null;

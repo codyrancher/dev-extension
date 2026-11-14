@@ -55,7 +55,7 @@ import {
 } from '../conversations';
 import { putArtifact, saveArtifact, devServerState, stopDevServer } from '../workspace-tools';
 import {
-  requestWorkspace, prepareWorkspaceNow, workspaceSetups, setupActive, watchSetup
+  requestWorkspace, prepareWorkspaceNow, workspaceSetups, setupActive, watchSetup, retrySetup
 } from '../workspace-service';
 import { everyWhileShown } from '../read-pacing.mjs';
 import WorkspaceTools from './WorkspaceTools.vue';
@@ -290,6 +290,8 @@ export default {
       stopStatusPush: null,
       /** dev-api's setup of this workspace, pushed as it moves; null when there is none. */
       setup:          null,
+      /** A Retry now on the setup's banner is in flight. */
+      retryingSetup:  false,
       stopSetup:      null,
       /** The conversation, in its own window over the page. */
       popped:      false,
@@ -355,6 +357,41 @@ export default {
   },
 
   computed: {
+    /**
+     * What dev-api's setup of this workspace is doing, while it is doing anything: setting up
+     * (and which conversations start by themselves once it is ready), waiting on something, or
+     * stopped at a step - the two of those with a Retry now. Null once it is done.
+     *
+     * It was the Conversations tab's, which only Other workspaces opened on, so a staged
+     * workspace whose setup failed said nothing about it anywhere. Every workspace has this page
+     * now, and the banner is on it.
+     */
+    setupBanner() {
+      const setup = this.setup;
+
+      if (!setup || setup.state === 'done') {
+        return null;
+      }
+      const which = (setup.conversations || []).map((c) => c.title || c.id).filter(Boolean).join(', ');
+
+      if (setup.state === 'failed') {
+        return { color: 'error', text: `Setting this workspace up stopped at "${ setup.step }": ${ setup.error }${ which ? ` ${ which } has not started.` : '' }`, retry: true };
+      }
+      if (setup.state === 'waiting') {
+        return {
+          color: 'warning',
+          text:  setup.needs === 'rancher-token' ? `Waiting for a Rancher token, which this page is handing over: ${ setup.error }` : `Waiting: ${ setup.error }`,
+          retry: true,
+        };
+      }
+
+      return {
+        color: 'info',
+        text:  `Setting up: ${ setup.note }${ setup.error ? ` (the last try failed: ${ setup.error }; trying again)` : '' }.${ which ? ` ${ which } starts by itself when it is ready.` : '' }`,
+        retry: false,
+      };
+    },
+
     /** The findings pager's verdicts, as the split button takes them. */
     findingVerdicts() {
       return FINDING_VERDICTS.map(({ id, label }) => ({ id, label, icon: 'icon-github' }));
@@ -1435,7 +1472,8 @@ export default {
      * screen after GitHub had already accepted the delete.
      */
     async refreshEvidence(shrinkable = false) {
-      if (!this.status || !this.shown) {
+      // A workspace with no stages reads its column all the same, as stage '' (see compose).
+      if (!this.status || (!this.shown && this.steps.length)) {
         return;
       }
       // Open and on screen is seen: what is on the pull request now is on this page. A tab in the
@@ -3521,6 +3559,18 @@ export default {
       return { all: findings.length, good, ready: good === findings.length };
     },
 
+    /** Try a stopped or waiting setup again now, from the step it is on. */
+    async retrySetupNow() {
+      this.retryingSetup = true;
+      try {
+        this.setup = await retrySetup(this.workspace.name) || this.setup;
+      } catch (e) {
+        this.noteError(e);
+      } finally {
+        this.retryingSetup = false;
+      }
+    },
+
     /**
      * Every finding, marked good, as one review with a verdict: the comments posted together, in
      * one go, as changes to make, an approval or plain comments - `verdict` is a FINDING_VERDICTS
@@ -3698,13 +3748,35 @@ export default {
       color="info"
       :label="notice"
     />
+    <Banner
+      v-if="setupBanner"
+      :color="setupBanner.color"
+      data-testid="dev-setup-banner"
+    >
+      <p>{{ setupBanner.text }}</p>
+      <button
+        v-if="setupBanner.retry"
+        type="button"
+        class="btn btn-sm role-secondary"
+        :disabled="retryingSetup"
+        @click="retrySetupNow"
+      >
+        {{ retryingSetup ? 'Retrying…' : 'Retry now' }}
+      </button>
+    </Banner>
     <div
       v-if="loading && !status"
       class="workspace-rail__loading"
     >
       Reading where this workspace is…
     </div>
-    <template v-if="status && steps.length">
+    <!--
+      Every workspace, staged or not. A workspace that is not named for an issue, a PR or a bug -
+      Other in the nav - is the same page with the stepper and the Actions row left out: its
+      title, its tools, what came back from it and its conversations. Those two are the parts
+      that are about a stage, and an Other workspace's work has no stages to be about.
+    -->
+    <template v-if="status">
       <div class="workspace-rail__head">
         <div class="workspace-rail__title">
           <!--
@@ -3751,6 +3823,7 @@ export default {
         page, the pencil, arrives through the slot the component leaves for it.
       -->
       <StageSteps
+        v-if="steps.length"
         :steps="steps"
         :current-index="currentIndex"
         :round="round"
@@ -3823,7 +3896,7 @@ export default {
         a group of buttons and would otherwise have nothing tying them together.
       -->
       <div
-        v-if="action"
+        v-if="action && steps.length"
         class="workspace-rail__action"
         :class="`workspace-rail__action--${ displayTone(status) }`"
         role="group"
@@ -3946,12 +4019,12 @@ export default {
         line, and the conversation underneath takes everything left (see `--live`).
       -->
       <section class="workspace-rail__came-back">
-        <h3 class="workspace-rail__came-back-label">{{ lookingAhead ? `Ahead: ${ shownLabel }` : lookingBack ? `From ${ shownLabel }` : current ? 'For review' : 'Reading…' }}</h3>
+        <h3 class="workspace-rail__came-back-label">{{ lookingAhead ? `Ahead: ${ shownLabel }` : lookingBack ? `From ${ shownLabel }` : current || !steps.length ? 'For review' : 'Reading…' }}</h3>
         <div
           v-if="!evidence.length && !linkedItems.length"
           class="workspace-rail__came-back-empty"
         >
-          {{ reading ? 'Reading…' : 'Nothing to show for this stage yet.' }}
+          {{ reading ? 'Reading…' : steps.length ? 'Nothing to show for this stage yet.' : 'Nothing to show yet.' }}
         </div>
         <div
           v-else
@@ -5301,12 +5374,6 @@ export default {
         </template>
       </DevModal>
     </template>
-    <div
-      v-else-if="!loading && !(status && steps.length)"
-      class="workspace-rail__empty workspace-rail__empty--page"
-    >
-      This workspace is not named for an issue or a PR, so it has no stages.
-    </div>
     <!--
       Where the bigger view of a conversation is drawn.
 
@@ -6815,8 +6882,6 @@ export default {
     color:     var(--muted);
     font-size: 13px;
     margin:    0;
-
-    &--page { padding: 24px; }
   }
 
   &__loading { color: var(--muted); padding: 24px; }

@@ -14,6 +14,7 @@ import {
   createWorkspace, workspaceNameError, workspaceNamespace, listClusters, readableBytes
 } from '../api';
 import { listApps, appsPlusAvailable } from '../apps';
+import { ROLES, roleOf } from '../workspace-roles.mjs';
 import { defaultRancher } from '../ranchers';
 import { readPrefs, shownApps } from '../prefs';
 import {
@@ -91,6 +92,8 @@ export default {
       clusters:  [],
       cluster:   'local',
       rancherUrl: '',
+      /** The role picked; '' follows the name (see impliedRole) until one is picked. */
+      role:      '',
       apps:      [],
       app:       '',
       appsError: '',
@@ -128,6 +131,28 @@ export default {
         value: entry.id,
         label: `${ entry.name } (MEM ${ readableBytes(entry.memoryFree) }, DSK ${ readableBytes(entry.diskFree) })`,
       }));
+    },
+
+    /** The nav section the name alone would put it in: `pr-` Reviewer, `sure-` Jira, `issue-` Developer. */
+    impliedRole() {
+      return roleOf({ name: this.finalName });
+    },
+
+    /**
+     * The role it is made with: the one picked, else the name's. Stamped on the Installation
+     * (`dev.rancher.io/role`), so the workspace is in that section of the nav - and a developer's
+     * workspace is drawn as work with stages - whatever it is called.
+     */
+    chosenRole() {
+      return this.role || this.impliedRole;
+    },
+
+    roleOptions() {
+      return ROLES.map(({ id, label }) => ({ value: id, label: id === this.impliedRole ? `${ label } (from the name)` : label }));
+    },
+
+    roleLabel() {
+      return ROLES.find(({ id }) => id === this.chosenRole)?.label || this.chosenRole;
     },
 
     nameError() {
@@ -203,12 +228,13 @@ export default {
       const name = this.finalName;
 
       try {
-        await createWorkspace(this.$store, name, this.app, this.cluster, this.rancherUrl.trim() ? { rancherUrl: this.rancherUrl.trim().replace(/\/$/, '') } : {});
+        await createWorkspace(this.$store, name, this.app, this.cluster, this.rancherUrl.trim() ? { rancherUrl: this.rancherUrl.trim().replace(/\/$/, '') } : {}, '', this.chosenRole);
         // Stays here rather than opening what it made: several workspaces at once is a normal
         // thing to want, and being taken to the first one means coming back for the second. The
         // banner is the way in, the name is cleared for the next one, and the sidebar has it.
         this.made = name;
         this.name = '';
+        this.role = '';
         this.touched = false;
         done(true);
       } catch (e) {
@@ -297,6 +323,23 @@ export default {
       />
 
       <!--
+        Which part you play in it, and so which section of the nav it is in: what the name says
+        until something else is picked. Developer draws it as work with stages (fix, PR, review);
+        Other is the same page without them.
+      -->
+      <LabeledSelect
+        :value="chosenRole"
+        label="Role"
+        :options="roleOptions"
+        option-label="label"
+        option-key="value"
+        :reduce="(entry) => entry.value"
+        :clearable="false"
+        data-testid="dev-create-role"
+        @update:value="role = $event"
+      />
+
+      <!--
         The Rancher the workspace's dev server talks to. Empty is the one this cluster belongs
         to; a team's shared Rancher goes here when the infrastructure is kept apart from the
         tools, which is the usual arrangement. Only the apps that declare a rancherUrl value use
@@ -332,7 +375,7 @@ export default {
     <Banner
       v-else-if="namespace && selected && !error"
       color="info"
-      :label="`Installs ${ selected.label } as ${ finalName } on ${ cluster }, in the namespace ${ namespace }.`"
+      :label="`Installs ${ selected.label } as ${ finalName } on ${ cluster }, in the namespace ${ namespace }, under ${ roleLabel } in the nav.`"
     />
 
     <div class="dev-create__actions">

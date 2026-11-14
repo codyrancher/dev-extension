@@ -1358,7 +1358,6 @@ export default {
       return review ? {
         name:   WORKSPACE_ROUTE,
         params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, workspace: review.workspace },
-        hash:   '#conversations',
       } : null;
     },
 

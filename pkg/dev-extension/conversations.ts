@@ -30,7 +30,7 @@ import {
 import type { SessionMode, ConversationOrigin, AgentActivity } from './agent';
 // One answer to every "which workspace is this id's" and "is this an id at all", shared with
 // agent.ts, the pod's sessions.sh and the in-cluster API. See conversation-id.mjs.
-import { conversationProject, conversationLabel, isConversationId, conversationBase } from './conversation-id.mjs';
+import { conversationProject, conversationLabel, isConversationId } from './conversation-id.mjs';
 import { paneSendScript, paneReadyScript } from './pane-send.mjs';
 // The two timer-driven reads, as scripts the pod's state service runs from the same module.
 import { reportScript } from './agent-reads.mjs';
@@ -38,7 +38,7 @@ import { podStateText, PodStateUnavailable } from './pod-state';
 import { forkScript, forkTitle, FORK_UUID_RE } from './pane-fork.mjs';
 
 /** Where the agents extension's API is. The agents extension made the agent pod, so this is its cluster. */
-export const STUDIO_CLUSTER = 'local';
+const STUDIO_CLUSTER = 'local';
 
 /**
  * The base every exec into the agent pod must use. `podExecOnce` defaults to the module-global BASE,
@@ -81,13 +81,6 @@ export function paneCommand(workspace: string, id: string, mode: SessionMode = '
   ];
 }
 
-/**
- * `kubectl` in the agent pod, wherever its tools were installed: the pod's seed puts it in the
- * pane user's `~/.local/bin`, which an exec's own PATH does not have, so a pane that ran a bare
- * `kubectl` stopped working the first time the pod restarted onto a fresh image.
- */
-export const KUBECTL = ['/bin/sh', '-c', 'export PATH=/workspace/.home/.local/bin:/usr/local/bin:$PATH; exec kubectl "$@"', 'kubectl'];
-
 function attachment(workspace: string, id: string, pod: string, mode: SessionMode = 'claude'): Attachment {
   // The namespace and pod are the workspace's, and they are what the pane is *about* rather
   // than where it runs: the terminal always opens on the agent pod (StudioTerminal.vue) and
@@ -120,43 +113,6 @@ export async function listConversations(workspace: string): Promise<ProjectConve
   return sessions.map((session) => ({
     id: session.id, title: session.title, cli: session.cli || '', attach: attachment(workspace, session.id, pod, session.cli === 'agy' ? 'agy' : 'claude'),
   }));
-}
-
-/**
- * Which of a workspace's conversations have run at least once, whatever the workspace's own pod
- * is doing now.
- *
- * A conversation lives in the agent pod: its pane, its transcript and the id file the pane's
- * loop records after claude's first run (claude-session.sh) are all there, beside the agent's
- * home. So a workspace whose pod is restarting - an OOM kill, a re-render, a node under load -
- * has not lost its conversations, and the ones that already started can be shown, and go on,
- * while it is away; only a conversation that has never run waits for the pod, because the
- * prompt it opens with wants the checkout.
- *
- * Two marks of having run, either will do: the state file the pane's hooks write the moment
- * claude starts (chat-hook.mjs, SessionStart), and the id file the pane's loop writes once it
- * has seen claude's transcript - which, for a conversation still on its first run, can be
- * later than that. The state file is the one a running conversation has.
- */
-export async function startedConversations(workspace: string): Promise<Set<string>> {
-  const api = await requireAgents();
-  const pod = await api.agent.pod().catch(() => null);
-
-  if (!pod) {
-    return new Set();
-  }
-  const listing = await podExecOnce(api.agent.namespace, pod, api.agent.container, ['/bin/sh', '-c', `ls ${ AGENT_WORKSPACE }/sessions 2>/dev/null`], AGENT_BASE).catch(() => '');
-  // The base and not a prefix with a dash on it: an id that carries a location has a `_` where
-  // that dash used to be (`p-lte-pr-19630_review-2`), and matching on `p-lte-pr-19630-` would
-  // have said none of those had ever run. The id is parsed afterwards, which is what keeps
-  // project `foo` from claiming project `foo-bar`'s files.
-  const base = conversationBase(workspace);
-
-  return new Set(listing.split('\n')
-    .map((line) => line.replace(/\r$/, ''))
-    .filter((file) => file.startsWith(base))
-    .map((file) => file.match(/^(.+)\.(id|state\.json)$/)?.[1] || '')
-    .filter((id) => conversationProject(id) === workspace));
 }
 
 export interface ConversationState {
@@ -323,7 +279,7 @@ export async function conversationSnapshot(): Promise<ConversationSnapshot | nul
  * pushed instead of making the round trip the push was meant to replace. `conversationStates`
  * below is this plus the read, and is still what a one-off caller wants.
  */
-export function statesFromSnapshot(snapshot: ConversationSnapshot): ConversationState[] {
+function statesFromSnapshot(snapshot: ConversationSnapshot): ConversationState[] {
   return Object.values(snapshot.conversations)
     .filter((c) => c.kind === 'workspace' && c.state !== 'gone')
     .map((c) => ({

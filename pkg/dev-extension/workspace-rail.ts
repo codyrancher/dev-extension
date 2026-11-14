@@ -1341,6 +1341,15 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
       prSection();
       break;
     }
+  } else {
+    /*
+     * A workspace with no stages - Other in the nav. What it holds is what any workspace holds:
+     * the change on its branch, a pull request if it is named for one, and its artifacts. One
+     * column, since there is no stage to choose between columns.
+     */
+    branchSection();
+    prSection();
+    artifactsSection();
   }
 
   return sections;

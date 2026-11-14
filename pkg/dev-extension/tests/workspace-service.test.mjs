@@ -719,7 +719,7 @@ test('the page makes, deletes, starts and stops workspaces only through dev-api'
   assert.match(body('setWorkspaceRunning'), /setWorkspaceRunningVia\(/);
   assert.match(body('setWorkspaceRole'), /setWorkspaceRoleVia\(/);
   for (const gone of ['ensureWorkspaceReady', 'ensureWorkspaceOnOpen', 'startPendingConversations', 'queuedNotStarted']) {
-    for (const file of ['api.ts', 'reviews.ts', 'workspace-tools.ts', 'conversations.ts', 'components/WorkspaceRail.vue', 'components/WorkspaceConversations.vue', 'components/DevSidebar.vue']) {
+    for (const file of ['api.ts', 'reviews.ts', 'workspace-tools.ts', 'conversations.ts', 'components/WorkspaceRail.vue', 'components/DevSidebar.vue']) {
       assert.doesNotMatch(read(file), new RegExp(`\\b${ gone }\\(`), `${ gone } in ${ file }`);
     }
   }

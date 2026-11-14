@@ -16,9 +16,9 @@ import { createWorkspaceInstance, deleteWorkspaceInstance, workspaceInstance } f
 import { PREVIEW_APP, RANCHER_SHARE_APP } from './apps';
 import { APP_INSTANCE } from './config/constants';
 import {
-  buildShare, workspaceBranch, readInWorkspace, workspaceTarget, defaultShareMarked
+  buildShare, workspaceBranch
 } from './workspace-tools';
-import { defaultRancher, talksToDefault, ownRancherUrl, listRanchers } from './ranchers';
+import { defaultRancher, ownRancherUrl, listRanchers } from './ranchers';
 import {
   acmeConfig, acmeRefusal, certState, EMPTY_ACME, CertState
 } from './acme';
@@ -270,34 +270,6 @@ export async function shareWorkspace(store: Store, workspace: string, kind: Shar
       repo: 'rancher/dashboard', ref: branch || 'HEAD', kind, rancherUrl, sourceDir: shareSourceDir(workspace, kind),
     }, cluster);
   }
-}
-
-/**
- * Shared by default: a workspace that has never been shared gets its dashboard built and put
- * on a link the first time it is ready, without anybody pressing anything. Once: a marker in
- * the workspace says it happened, so a share somebody removed stays removed.
- */
-export async function ensureDefaultShare(store: Store, workspace: string, cluster = 'local'): Promise<void> {
-  const target = await workspaceTarget(workspace).catch(() => null);
-
-  if (!target) {
-    return;
-  }
-  // Without an exec when the service can say: this runs on every load, and the answer never changes.
-  if (await defaultShareMarked(workspace)) {
-    return;
-  }
-  const done = await readInWorkspace(workspace, 'test -f $WS/.share/auto && echo AUTO-DONE || true');
-
-  if (done.includes('AUTO-DONE')) {
-    return;
-  }
-  const state = await previewState(store, workspace, cluster, 'dashboard');
-
-  if (!state.exists) {
-    await shareWorkspace(store, workspace, 'dashboard', await talksToDefault(store), cluster, await preferredShareHost(store));
-  }
-  await readInWorkspace(workspace, 'mkdir -p $WS/.share && touch $WS/.share/auto');
 }
 
 async function namespaceGone(namespace: string, cluster: string): Promise<void> {

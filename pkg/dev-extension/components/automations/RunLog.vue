@@ -55,9 +55,9 @@ onBeforeUnmount(() => stop?.());
 const run = computed(() => answer.value?.run || null);
 const live = computed(() => !!run.value && ['requested', 'starting', 'running', 'waiting'].includes(run.value.state));
 
-/** A review's workspace, on its conversations: where the review is read. */
+/** A review's workspace: where the review is read. */
 const workspaceTo = computed(() => (run.value?.workspace ? {
-  name: WORKSPACE_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, workspace: run.value.workspace }, hash: '#conversations',
+  name: WORKSPACE_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, workspace: run.value.workspace },
 } : null));
 const took = computed(() => (run.value ? duration(run.value) : ''));
 

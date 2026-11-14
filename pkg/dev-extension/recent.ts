@@ -15,7 +15,6 @@
  * product opens on its list, which is exactly what it did before any of this existed.
  */
 const WORKSPACE_KEY = 'dev-extension.last-workspace';
-const TAB_KEY = 'dev-extension.last-tab';
 /**
  * The discussions a person has open, by the comment they are under.
  *
@@ -55,22 +54,6 @@ export function lastWorkspace(): string {
 export function rememberWorkspace(name: string): void {
   write(WORKSPACE_KEY, name);
 }
-
-/**
- * The tab last looked at, across workspaces rather than per workspace.
- *
- * Per workspace was the other option and it is worse: the reason to keep a tab at all is that
- * somebody comparing two workspaces wants the same view of both, and a remembered-per-workspace
- * tab is exactly what defeats that.
- */
-export function lastTab(): string {
-  return read(TAB_KEY);
-}
-
-export function rememberTab(tab: string): void {
-  write(TAB_KEY, tab);
-}
-
 
 /** One open discussion: which comment it is under and which conversation it is. */
 export interface OpenDiscussion {

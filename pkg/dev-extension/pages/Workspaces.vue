@@ -12,9 +12,9 @@ import { RcButton } from '@components/RcButton';
 import ConfirmDeleteWorkspace from '../components/ConfirmDeleteWorkspace.vue';
 import { listAllWorkspaces, setWorkspaceRunning } from '../api';
 import { watch } from '../events';
-import { lastWorkspace, lastTab } from '../recent';
+import { lastWorkspace } from '../recent';
 import {
-  DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE, CREATE_ROUTE, DEFAULT_WORKSPACE_TAB
+  DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE, CREATE_ROUTE
 } from '../config/constants';
 
 // How often the list would re-read the cluster if it had to. Workspaces change state without
@@ -55,7 +55,6 @@ export default {
       this.$router.replace({
         name:   WORKSPACE_ROUTE,
         params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, workspace: going.name },
-        hash:   `#${ lastTab() || DEFAULT_WORKSPACE_TAB }`,
       });
     }
   },

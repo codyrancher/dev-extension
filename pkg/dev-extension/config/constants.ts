@@ -51,23 +51,6 @@ export const AGENT_EDIT_PAGE = 'automations/edit';
 export const AGENT_EDIT_ROUTE = `${ DEV_PRODUCT }-c-cluster-agent-edit`;
 
 /**
- * The tabs a workspace opens as, and the one a link with no tab in it means.
- *
- * Conversations is first and is the default, because it is the reason to open a workspace at
- * all. There is no Overview: what it held was the namespace, the Deployment, the Service and
- * the pod, which are plumbing, and the two facts on it anyone acts on are elsewhere already,
- * the state on the sidebar's row and the ports in the Ports tab. A link to `#overview` lands on
- * Conversations, since an unknown tab falls back to the default.
- *
- * Named here rather than in the page because the route carries a tab (see routing/index.ts):
- * the tab is part of the address so that a tab can be linked to and shared, which is the whole
- * reason it is not component state. The list is also what the page validates against, so a URL
- * naming a tab that does not exist lands on Overview instead of on an empty pane.
- */
-export const WORKSPACE_TABS = ['conversations', 'review', 'pr', 'browser', 'share', 'preview'];
-export const DEFAULT_WORKSPACE_TAB = 'conversations';
-
-/**
  * The pod this dashboard is served from, which is what the global terminal attaches to.
  *
  * Read out of the URL rather than written down. There can be several of these pods - barn
@@ -180,17 +163,6 @@ export function workspaceRoot(name: string): string {
 /** Its checkout, which is what a conversation about it starts in. */
 export function workspaceWorkdir(name: string): string {
   return `${ workspaceRoot(name) }/dashboard`;
-}
-
-/**
- * The home the *pod's* commands run with: its tools, its gh login, its shell profile.
- *
- * Not claude's home any more - claude keeps its login and its transcripts in the agent pod (see
- * AGENT_HOME), which is the whole point of one pod holding the conversations. This is still
- * where a command that runs in the workspace lands.
- */
-export function workspaceHome(name: string): string {
-  return `${ workspaceRoot(name) }/.home`;
 }
 
 /** Where the tunnel that carries a conversation's commands into the workspace's pod lives. */
