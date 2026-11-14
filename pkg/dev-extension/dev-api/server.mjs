@@ -13331,10 +13331,20 @@ const skillRollout = seedRollout({
   log:     (line) => console.log(`[dev-api] skill rollout: ${ line }`),
 });
 
+/** The last reason a check failed, so a seed that cannot be read (no GitHub token) is said once, not every minute. */
+let seedRolloutError = '';
+
 /** Compare and, when the seed moved, roll it out: the lease holder only, so it happens once. */
 function kickSeedRollout() {
   if (auto.holder) {
-    skillRollout.check().catch((e) => console.error('[dev-api] skill rollout failed:', e.message || e));
+    skillRollout.check().then(() => {
+      seedRolloutError = '';
+    }, (e) => {
+      if (String(e?.message || e) !== seedRolloutError) {
+        seedRolloutError = String(e?.message || e);
+        console.error('[dev-api] skill rollout: the seed\'s version could not be read:', seedRolloutError);
+      }
+    });
   }
 }
 

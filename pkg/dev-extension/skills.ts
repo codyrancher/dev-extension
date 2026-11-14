@@ -69,15 +69,21 @@ export interface SeedRollout {
   failed: { name: string; error: string }[];
 }
 
+/** How long a save waits to see its rollout begin: dev-api's lease holder looks at least once a minute. */
+const ROLLOUT_START_MS = 90_000;
+
 /**
  * Wait for dev-api to lay `version` out in every running workspace, saying where it has got to as it
- * goes. A save starts it at once; this only watches. Resolves with how it went, or null if it is
- * still going after `waitMs` - it finishes without the page.
+ * goes. A save starts it at once; this only watches. Resolves with how it went, or null when it was
+ * not seen to start within ROLLOUT_START_MS (a later save may have overtaken it, or dev-api is older
+ * than the route) or to finish within `waitMs`: it carries on without the page.
  */
 export function seedRolledOut(version: string, onNote?: (note: string) => void, waitMs = 10 * 60_000): Promise<SeedRollout | null> {
   return new Promise((resolve) => {
     let stop: (() => void) | null = null;
     let over = false;
+    let seen = false;
+    let timer: ReturnType<typeof setTimeout>;
     const finish = (answer: SeedRollout | null) => {
       if (!over) {
         over = true;
@@ -86,11 +92,16 @@ export function seedRolledOut(version: string, onNote?: (note: string) => void, 
         resolve(answer);
       }
     };
-    const timer = setTimeout(() => finish(null), waitMs);
 
+    timer = setTimeout(() => finish(null), ROLLOUT_START_MS);
     stop = watch('/agent-seed/rollout', (r: SeedRollout | null) => {
-      if (r?.running && r.current) {
-        onNote?.(`updating ${ r.current } (${ r.done.length + r.failed.length + 1 } of ${ r.total })…`);
+      if (r?.running && r.version === version) {
+        if (!seen) {
+          seen = true;
+          clearTimeout(timer);
+          timer = setTimeout(() => finish(null), waitMs);
+        }
+        onNote?.(`updating ${ r.current || 'the workspaces' } (${ Math.min(r.total, r.done.length + r.failed.length + 1) } of ${ r.total })…`);
       } else if (r && !r.running && r.rolled === version) {
         finish(r);
       }
