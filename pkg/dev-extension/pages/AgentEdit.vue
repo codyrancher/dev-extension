@@ -11,6 +11,7 @@ import { RcButton } from '@components/RcButton';
 import DevModal from '../components/DevModal.vue';
 import ScriptEditor from '../components/ScriptEditor.vue';
 import DevPage from '../components/DevPage.vue';
+import EventOutcomes from '../components/automations/EventOutcomes.vue';
 import {
   getAgent, saveAgent, validName, cronValid, CRON_PRESETS, triggersOf, compileFilter, filterError, PROMPT_KEYS
 } from '../agent-defs';
@@ -20,7 +21,7 @@ import { EVENT_NAMES } from '../dev-api/automation-events.mjs';
 import {
   conditionLines, nameMatches, SCRIPT_TIMEOUT_S, SCRIPT_TIMEOUT_MAX_S
 } from '../dev-api/automation-rules.mjs';
-import { recentEvents, tryDefinition, OUTCOME_WORDS, stamp } from '../automations';
+import { recentEvents, tryDefinition } from '../automations';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, AGENTS_ROUTE, DEV_API_IN_CLUSTER
 } from '../config/constants';
@@ -103,7 +104,7 @@ export default {
   name: 'AgentEdit',
 
   components: {
-    Banner, AsyncButton, LabeledSelect, LabeledInput, Checkbox, RcButton, DevModal, DevPage, ScriptEditor
+    Banner, AsyncButton, LabeledSelect, LabeledInput, Checkbox, RcButton, DevModal, DevPage, ScriptEditor, EventOutcomes
   },
 
   data() {
@@ -130,7 +131,6 @@ export default {
       /** What trying the constraints against recorded events found, or null. */
       triedEvents: null,
       trying:   false,
-      OUTCOME_WORDS,
       SCRIPT_EXAMPLE,
       SCRIPT_TIMEOUT_MAX_S,
       tz:       Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
@@ -455,7 +455,9 @@ export default {
           total:   events.length,
           reached: found.length,
           ran:     found.filter((f) => f.match.outcome === 'run').length,
-          rows:    found.slice(0, 12),
+          rows:    found.slice(0, 12).map(({ event, match }) => ({
+            key: event.id, at: event.at, name: event.name, subject: event.subject, outcome: match.outcome, condition: match.condition, reason: match.reason,
+          })),
         };
       } catch (e) {
         this.triedEvents = { error: e.message || String(e) };
@@ -463,8 +465,6 @@ export default {
         this.trying = false;
       }
     },
-
-    stamp,
 
     async save(done) {
       this.error = '';
@@ -732,25 +732,10 @@ p.labels.includes('QA/manual-test')"
               data-testid="automation-try-result"
             >Of the last {{ triedEvents.total }} events, {{ triedEvents.reached }} {{ triedEvents.reached === 1 ? 'is' : 'are' }} ones it listens to, and {{ triedEvents.ran }} would have run it.</span>
           </div>
-          <ul
+          <EventOutcomes
             v-if="triedEvents && triedEvents.rows && triedEvents.rows.length"
-            class="agent-edit__tried"
-          >
-            <li
-              v-for="row in triedEvents.rows"
-              :key="row.event.id"
-              :class="`agent-edit__tried--${ row.match.outcome }`"
-            >
-              <span class="agent-edit__tried-when">{{ stamp(row.event.at) }}</span>
-              <code>{{ row.event.name }}</code>
-              <span class="agent-edit__tried-subject">{{ row.event.subject }}</span>
-              <span class="agent-edit__tried-why">
-                <strong>{{ OUTCOME_WORDS[row.match.outcome] || row.match.outcome }}</strong>
-                <code v-if="row.match.condition">{{ row.match.condition }}</code>
-                <template v-else-if="row.match.outcome !== 'run'">{{ row.match.reason }}</template>
-              </span>
-            </li>
-          </ul>
+            :rows="triedEvents.rows"
+          />
           <p class="text-muted agent-edit__hint">
             Every event it listens to is put to it as it is recorded, and the Events tab shows what happened: that it ran, or which constraint stopped it. At most three runs start from one batch of events. A muted workspace's events start nothing.
           </p>
@@ -924,7 +909,6 @@ r.status.conditions.some(c => c.type === 'Ready' && c.status !== 'True')"
   }
 
   &__row { display: flex; gap: var(--dev-space-3); align-items: flex-end; flex-wrap: wrap; > * { flex: 1 1 220px; } }
-  &__skill { flex: 0 1 320px; }
   &__hint { font-size: 12px; margin: 0; flex: 1 1 100%; }
   /* Rancher boxes every <code>; inside a sentence of help it is a word, not a field. */
   &__hint code, &__label code { border: 0; padding: 0 2px; }
@@ -942,9 +926,6 @@ r.status.conditions.some(c => c.type === 'Ready' && c.status !== 'True')"
     border-radius: var(--r-sm);
     resize:        vertical;
   }
-
-  &__choices { display: flex; gap: var(--dev-space-5); }
-  &__choice { display: flex; align-items: center; gap: var(--dev-space-2); font-size: 13px; cursor: pointer; }
 
   &__presets { display: flex; flex-wrap: wrap; gap: var(--dev-space-2); }
   &__preset {
@@ -1077,25 +1058,6 @@ r.status.conditions.some(c => c.type === 'Ready' && c.status !== 'True')"
     &--covered { color: var(--dev-accent); border-style: dashed; border-color: color-mix(in srgb, var(--dev-accent) 60%, var(--border)); }
   }
 
-  &__tried {
-    list-style: none;
-    margin:     0;
-    padding:    0;
-    display:    flex;
-    flex-direction: column;
-    gap:        3px;
-    font-size:  12px;
-
-    li { display: grid; grid-template-columns: 76px auto minmax(0, 1fr) minmax(0, 1.4fr); gap: var(--dev-space-2); align-items: baseline; }
-    strong { font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; margin-right: 4px; }
-  }
-
-  &__tried-when { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  &__tried-subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: monospace; font-size: 11px; }
-  &__tried-why { color: var(--muted); overflow-wrap: anywhere; code { color: var(--body-text); } }
-  &__tried--run strong { color: var(--success); }
-  &__tried--blocked strong { color: var(--warning); }
-  &__tried--error strong { color: var(--error); }
   &__modal-body { flex: 1 1 auto; margin: 0; padding: 14px 18px; border: 0; border-radius: 0; background: transparent; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
 }
 
@@ -1107,7 +1069,6 @@ r.status.conditions.some(c => c.type === 'Ready' && c.status !== 'True')"
     &__actions { flex-direction: column-reverse; }
     &__actions > * { width: 100%; }
     &__suggest { width: 100%; min-width: 0; }
-    &__tried li { grid-template-columns: 1fr; gap: 0; }
   }
 }
 </style>

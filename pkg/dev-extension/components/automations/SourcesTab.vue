@@ -10,6 +10,7 @@
  */
 import { Banner } from '@components/Banner';
 import { RcButton } from '@components/RcButton';
+import Facts from '../ui/Facts.vue';
 import { watch } from '../../events';
 import {
   EVENTS_PATH, pollNow, setMutes, near, stamp
@@ -26,7 +27,7 @@ const SET_WORDS = [
 export default {
   name: 'SourcesTab',
 
-  components: { Banner, RcButton },
+  components: { Banner, RcButton, Facts },
 
   data() {
     return {
@@ -195,7 +196,7 @@ export default {
           <strong>{{ set.n }}</strong> {{ set.what }} <span class="text-muted">- {{ set.why }}</span>
         </li>
       </ul>
-      <dl class="source__facts">
+      <Facts layout="tiles">
         <div>
           <dt>Last read</dt>
           <dd>{{ github.at ? `${ stamp(github.at) } (${ near(github.at, now) })` : 'not yet' }}</dd>
@@ -212,7 +213,7 @@ export default {
           <dt>Rate limit</dt>
           <dd>{{ github.rate.remaining }} left, resets {{ near(github.rate.resetAt, now) }}</dd>
         </div>
-      </dl>
+      </Facts>
     </section>
 
     <section
@@ -228,7 +229,7 @@ export default {
       <p class="source__what">
         The in-cluster API works out every workspace's stage itself - from the pull request, which it reads again when GitHub says it moved, and the agent's state - and stores it. The store is watched, so a stage moving is an event the moment it is stored, whether or not a dashboard is open.
       </p>
-      <dl class="source__facts">
+      <Facts layout="tiles">
         <div v-if="stages.since">
           <dt>Watching since</dt>
           <dd>{{ stamp(stages.since) }}</dd>
@@ -241,7 +242,7 @@ export default {
           <dt>Watch</dt>
           <dd>{{ stages.error }}</dd>
         </div>
-      </dl>
+      </Facts>
     </section>
 
     <section
@@ -390,17 +391,6 @@ export default {
 
   &__ok { color: var(--success); }
   &__err { color: var(--error); }
-
-  &__facts {
-    display:               grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    gap:                   var(--dev-space-2) var(--dev-space-4);
-    margin:                0;
-    font-size:             13px;
-
-    dt { color: var(--muted); font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; }
-    dd { margin: 2px 0 0; overflow-wrap: anywhere; }
-  }
 
   &__mutes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dev-space-2); font-size: 13px; }
 

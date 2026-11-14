@@ -2,8 +2,8 @@
 /**
  * The events log: everything dev-api has recorded, newest first, and what each did.
  *
- * A table like every other list in this product - SortableTable, which design/mobile.css turns into
- * one card per row on a phone - with the columns ordered for that card: where it came from and what
+ * A table like every other list in this product - DevTable, which design/mobile.css turns into one
+ * card per row on a phone - with the columns ordered for that card: where it came from and what
  * happened on the first line, what it is about on the second, then when, by whom, and what it set
  * off. A row opens into the whole event: its payload, which is what a constraint reads, and every
  * automation that listens to it with what happened there - it ran, or the list or the constraint
@@ -12,11 +12,12 @@
  * How each source is doing, and which workspaces are muted, is the Sources tab. A muted workspace's
  * events are still recorded here, hidden until Show muted.
  */
-import SortableTable from '@shell/components/SortableTable';
 import { Banner } from '@components/Banner';
 import { Checkbox } from '@components/Form/Checkbox';
 import { RcButton } from '@components/RcButton';
 import DevModal from '../DevModal.vue';
+import DevTable from '../ui/DevTable.vue';
+import Facts from '../ui/Facts.vue';
 import RunLog from './RunLog.vue';
 import { watch } from '../../events';
 import { NarrowMixin } from '../../design/narrow';
@@ -69,7 +70,7 @@ export default {
   name: 'EventsTab',
 
   components: {
-    SortableTable, Banner, Checkbox, RcButton, DevModal, RunLog
+    DevTable, Facts, Banner, Checkbox, RcButton, DevModal, RunLog
   },
 
   mixins: [NarrowMixin],
@@ -253,18 +254,14 @@ export default {
       @close="error = ''"
     />
 
-    <SortableTable
-      class="events__table"
+    <DevTable
       :headers="headers"
       :rows="rows"
-      key-field="key"
-      :table-actions="false"
-      :row-actions="false"
       :search="true"
-      :paging="true"
       :rows-per-page="20"
       :loading="!data"
       default-sort-by="at"
+      empty="Nothing recorded yet. The first read of GitHub is the baseline - what you are already part of - and only changes after it are events. A stage moving is one at once."
     >
       <template #header-left>
         <div class="events__filters">
@@ -292,16 +289,6 @@ export default {
             />
           </span>
         </div>
-      </template>
-
-      <template #no-rows>
-        <tr>
-          <td :colspan="headers.length">
-            <p class="text-muted events__empty">
-              Nothing recorded yet. The first read of GitHub is the baseline - what you are already part of - and only changes after it are events. A stage moving is one at once.
-            </p>
-          </td>
-        </tr>
       </template>
 
       <template #cell:source="{ row }">
@@ -373,7 +360,7 @@ export default {
           >{{ m.automation }} {{ OUTCOME_WORDS[m.outcome] || m.outcome }}</span>
         </span>
       </template>
-    </SortableTable>
+    </DevTable>
 
     <DevModal
       v-if="open"
@@ -389,7 +376,7 @@ export default {
           <span class="events__subject">{{ open.summary.subject }}</span>
           {{ open.summary.title }}
         </p>
-        <dl class="event__facts">
+        <Facts layout="tiles">
           <div>
             <dt>When</dt>
             <dd>{{ stamp(open.summary.at) }}</dd>
@@ -410,7 +397,7 @@ export default {
               </router-link>
             </dd>
           </div>
-        </dl>
+        </Facts>
         <div class="event__links">
           <a
             v-if="open.summary.url"
@@ -528,14 +515,6 @@ export default {
   flex-direction: column;
   gap:            var(--dev-space-3);
 
-
-
-
-
-
-
-
-
   &__select {
     width:         auto;
     max-width:     100%;
@@ -563,8 +542,6 @@ export default {
 
     :deep(.checkbox-outer-container) { width: auto; margin: 0; }
   }
-
-  &__empty { margin: var(--dev-space-3) 0; white-space: normal; }
 
   &__badge {
     display:        inline-block;
@@ -628,16 +605,6 @@ export default {
   h4 { margin: var(--dev-space-2) 0 0; font-size: 13px; }
 
   &__about { margin: 0; font-size: 14px; display: flex; flex-wrap: wrap; gap: 0 var(--dev-space-2); }
-
-  &__facts {
-    display:               grid;
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-    gap:                   var(--dev-space-2) var(--dev-space-4);
-    margin:                0;
-
-    dt { color: var(--muted); font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; }
-    dd { margin: 2px 0 0; overflow-wrap: anywhere; }
-  }
 
   &__links { display: flex; flex-wrap: wrap; gap: var(--dev-space-2) var(--dev-space-5); }
 

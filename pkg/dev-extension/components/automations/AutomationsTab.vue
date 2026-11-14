@@ -9,13 +9,13 @@
  * watched (`/automations/status`), so a run an event, a schedule or another dashboard starts shows
  * up here as it happens.
  */
-import SortableTable from '@shell/components/SortableTable';
 import { Banner } from '@components/Banner';
 import { RcButton } from '@components/RcButton';
 import DevDialog from '../DevDialog.vue';
 import DevModal from '../DevModal.vue';
-import AgentRunRow from '../AgentRunRow.vue';
 import RunLog from './RunLog.vue';
+import EventOutcomes from './EventOutcomes.vue';
+import DevTable from '../ui/DevTable.vue';
 import SMenu from '../ui/SMenu.vue';
 import '../../design/studio';
 import { NarrowMixin } from '../../design/narrow';
@@ -24,9 +24,8 @@ import {
   listAgents, listRuns, runAutomation, deleteAgent, saveAgent, skillOf, triggersOf
 } from '../../agent-defs';
 import { watch } from '../../events';
-import {
-  STATUS_PATH, OUTCOME_WORDS, stamp
-} from '../../automations';
+import { STATUS_PATH, duration, stamp } from '../../automations';
+import { exitNote } from '../../dev-api/automation-rules.mjs';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, AGENT_EDIT_ROUTE, DEV_API_IN_CLUSTER, SETTINGS_ROUTE
 } from '../../config/constants';
@@ -49,16 +48,41 @@ const HEADERS = [
 
 const NARROW = ['state', 'name', 'what', 'last', 'actions'];
 
+/**
+ * An automation's runs, newest first as dev-api lists them: how each went, when, what set it
+ * off, what it came to, how long it took, and the way in to its log. No column sorts; the order
+ * is the history.
+ */
+const RUN_HEADERS = [
+  {
+    name: 'state', label: 'State', value: 'state', width: 100
+  },
+  {
+    name: 'when', label: 'Started', value: 'when', width: 110
+  },
+  { name: 'trigger', label: 'Set off by', value: 'trigger' },
+  { name: 'outcome', label: 'Came to', value: 'outcome' },
+  {
+    name: 'took', label: 'Took', value: 'took', width: 70, align: 'right'
+  },
+  {
+    name: 'log', label: '', width: 50, align: 'right'
+  },
+];
+
+/** A phone keeps how it went, when, what it came to and the way in. */
+const NARROW_RUN = ['state', 'when', 'outcome', 'log'];
+
 const KIND_WORDS = { agent: 'Agent', script: 'Script', review: 'Review' };
 
-/** What the cards' Did-not-run list keeps: blocked and erroring first, they are the ones to look at. */
+/** What an automation's Did-not-run list keeps: blocked and erroring first, they are the ones to look at. */
 const ATTEMPTS_SHOWN = 30;
 
 export default {
   name: 'AutomationsTab',
 
   components: {
-    SortableTable, Banner, RcButton, DevDialog, DevModal, AgentRunRow, RunLog, SMenu
+    DevTable, Banner, RcButton, DevDialog, DevModal, EventOutcomes, RunLog, SMenu
   },
 
   mixins: [NarrowMixin],
@@ -78,7 +102,6 @@ export default {
       starting: '',
       /** The automation being switched on or off, while that is saved. */
       toggling: '',
-      OUTCOME_WORDS,
       KIND_WORDS,
     };
   },
@@ -96,6 +119,30 @@ export default {
 
     headers() {
       return this.narrow ? narrowed(HEADERS, NARROW) : HEADERS;
+    },
+
+    runHeaders() {
+      return this.narrow ? narrowed(RUN_HEADERS, NARROW_RUN) : RUN_HEADERS;
+    },
+
+    /** The open automation's runs, as rows: each run's own words for the columns above. */
+    runRows() {
+      return (this.open?.runs || []).map((run) => ({
+        key:     run.id,
+        run,
+        state:   run.state === 'requested' ? 'queued' : run.state,
+        when:    stamp(run.startedAt),
+        trigger: this.runTrigger(run),
+        outcome: this.runOutcome(run),
+        took:    duration(run),
+      }));
+    },
+
+    /** The events that reached the open automation without running it, for EventOutcomes. */
+    attemptRows() {
+      return (this.open?.attempts || []).map((a) => ({
+        key: a.event.id, at: a.at, name: a.event.name, subject: a.event.subject, outcome: a.outcome, condition: a.condition, reason: a.reason,
+      }));
     },
 
     rows() {
@@ -140,8 +187,6 @@ export default {
   },
 
   methods: {
-    stamp,
-
     async refresh() {
       try {
         this.agents = await listAgents();
@@ -292,6 +337,25 @@ export default {
       }
     },
 
+    /** What set a run off: the event's name and subject, a pull request, a resource, or the trigger's word. */
+    runTrigger(run) {
+      if (run.event) {
+        return `${ run.event.name } · ${ run.event.subject }`;
+      }
+      if (run.pr) {
+        return `${ run.pr.repo }#${ run.pr.number }`;
+      }
+
+      return run.context?.name ? `${ run.context.event || 'changed' } ${ run.context.name }` : run.trigger;
+    },
+
+    /** The one line a run came to: the agent's last word, the script's last line, or why it failed. */
+    runOutcome(run) {
+      const exit = typeof run.exitCode === 'number' && run.exitCode !== 0 ? exitNote(run.exitCode) : '';
+
+      return [exit, run.result || run.note || (run.workspace ? `in ${ run.workspace }` : '')].filter(Boolean).join(' · ');
+    },
+
     lastWords(run) {
       if (!run) {
         return '';
@@ -334,29 +398,16 @@ export default {
       </span>
     </Banner>
 
-    <SortableTable
+    <DevTable
       v-if="!teamUnset"
       :headers="headers"
       :rows="rows"
-      key-field="key"
-      :table-actions="false"
-      :row-actions="false"
       :search="rows.length > 8"
-      :paging="rows.length > 20"
       :rows-per-page="20"
       :loading="!loaded"
       default-sort-by="name"
+      empty="No automations yet. A review that starts when you are asked for one, a script that posts somewhere when a workspace reaches Merged, a check every morning: each is one automation."
     >
-      <template #no-rows>
-        <tr>
-          <td :colspan="headers.length">
-            <p class="text-muted autos__empty">
-              No automations yet. A review that starts when you are asked for one, a script that posts somewhere when a workspace reaches Merged, a check every morning: each is one automation.
-            </p>
-          </td>
-        </tr>
-      </template>
-
       <template #cell:state="{ row }">
         <span
           class="autos__state"
@@ -420,7 +471,7 @@ export default {
           </SMenu>
         </div>
       </template>
-    </SortableTable>
+    </DevTable>
 
     <DevModal
       v-if="open"
@@ -449,52 +500,53 @@ export default {
         </p>
 
         <h4>Runs <span class="text-muted">{{ open.runs ? open.runs.length : '…' }}</span></h4>
-        <p
-          v-if="open.runs && !open.runs.length"
-          class="text-muted autos__none"
+        <DevTable
+          :headers="runHeaders"
+          :rows="runRows"
+          :loading="!open.runs"
+          empty="Never run."
         >
-          Never run.
-        </p>
-        <ul
-          v-else
-          class="autos__runs"
-        >
-          <AgentRunRow
-            v-for="r in open.runs || []"
-            :key="r.id"
-            :run="r"
-            @open="runId = r.id"
-          />
-        </ul>
+          <template #cell:state="{ row }">
+            <span
+              class="autos__run"
+              :class="`autos__run--${ row.run.state }`"
+            >
+              <span class="autos__dot" />
+              {{ row.state }}
+            </span>
+          </template>
+          <template #cell:when="{ row }">
+            <span class="autos__run-when">{{ row.when }}</span>
+          </template>
+          <template #cell:trigger="{ row }">
+            <span
+              class="autos__run-trigger"
+              :title="row.run.event ? row.run.event.title : (row.run.context ? JSON.stringify(row.run.context) : '')"
+            >{{ row.trigger }}</span>
+          </template>
+          <template #cell:outcome="{ row }">
+            <span
+              :class="{ 'autos__run-failed': row.run.state === 'failed' }"
+              :title="row.outcome || row.run.note || ''"
+            >{{ row.outcome }}</span>
+          </template>
+          <template #cell:took="{ row }">
+            <span class="autos__run-when">{{ row.took }}</span>
+          </template>
+          <template #cell:log="{ row }">
+            <a
+              href="#"
+              data-testid="automation-run-row"
+              @click.prevent="runId = row.run.id"
+            >log</a>
+          </template>
+        </DevTable>
 
         <h4>Did not run on <span class="text-muted">{{ open.attempts.length }}</span></h4>
-        <p
-          v-if="!open.attempts.length"
-          class="text-muted autos__none"
-        >
-          Every event it listens to has run it.
-        </p>
-        <ul
-          v-else
-          class="autos__attempts"
-        >
-          <li
-            v-for="a in open.attempts"
-            :key="a.event.id"
-            class="autos__attempt"
-          >
-            <span class="autos__attempt-when">{{ stamp(a.at) }}</span>
-            <span class="autos__attempt-event">{{ a.event.name }} &middot; {{ a.event.subject }}</span>
-            <span
-              class="autos__attempt-why"
-              :class="`autos__attempt-why--${ a.outcome }`"
-            >
-              <strong>{{ OUTCOME_WORDS[a.outcome] || a.outcome }}</strong>
-              <code v-if="a.condition">{{ a.condition }}</code>
-              <template v-else>{{ a.reason }}</template>
-            </span>
-          </li>
-        </ul>
+        <EventOutcomes
+          :rows="attemptRows"
+          empty="Every event it listens to has run it."
+        />
 
         <div class="autos__detail-actions">
           <RcButton
@@ -543,7 +595,6 @@ export default {
   flex-direction: column;
   gap:            var(--dev-space-3);
 
-  &__empty { margin: var(--dev-space-3) 0; white-space: normal; }
 
   &__state {
     display:        inline-flex;
@@ -645,34 +696,31 @@ export default {
     h4 { margin: var(--dev-space-2) 0 0; font-size: 13px; span { font-weight: 400; margin-left: var(--dev-space-2); } }
   }
 
-  &__desc, &__api, &__none { margin: 0; }
+  &__desc, &__api { margin: 0; }
   &__api code { border: 0; padding: 0; }
 
-  &__runs { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--r-sm, 4px); }
+  // A run's state, in the same dot-and-word the automation's own State column uses.
+  &__run {
+    display:        inline-flex;
+    align-items:    center;
+    gap:            var(--dev-space-2);
+    font-size:      10px;
+    font-weight:    600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color:          var(--status-idle);
 
-  &__attempts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--dev-space-2); }
-
-  &__attempt {
-    display:               grid;
-    grid-template-columns: 90px minmax(0, 1fr) minmax(0, 1.3fr);
-    gap:                   var(--dev-space-3);
-    align-items:           baseline;
-    font-size:             12px;
+    &--running, &--starting { color: var(--status-working); }
+    &--waiting, &--requested { color: var(--status-input); }
+    &--done { color: var(--status-done); }
+    &--failed { color: var(--status-error); }
   }
 
-  &__attempt-when { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  &__attempt-event { font-family: monospace; overflow-wrap: anywhere; }
+  &__run--running &__dot, &__run--starting &__dot { animation: autos-pulse 1.4s infinite ease-in-out; }
 
-  &__attempt-why {
-    color:         var(--muted);
-    overflow-wrap: anywhere;
-
-    strong { margin-right: var(--dev-space-1); font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; }
-    code { border: 0; padding: 0 2px; color: var(--body-text); }
-
-    &--blocked strong, &--throttled strong { color: var(--warning); }
-    &--error strong { color: var(--error); }
-  }
+  &__run-when { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  &__run-trigger { color: var(--muted); font-family: monospace; font-size: 11px; overflow-wrap: anywhere; }
+  &__run-failed { color: var(--error); }
 
   &__detail-actions {
     display:     flex;
@@ -690,7 +738,6 @@ export default {
 }
 
 @media (max-width: 760px) {
-  .autos__attempt { grid-template-columns: 1fr; gap: 0; }
   .autos__actions { justify-content: flex-start; }
 }
 </style>

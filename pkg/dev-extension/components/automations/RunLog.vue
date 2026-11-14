@@ -12,6 +12,7 @@ import { watch } from '../../events';
 import { runPath, stopRun, duration, stamp } from '../../automations';
 import type { RunAnswer } from '../../automations';
 import InlineChat from '../focus/InlineChat.vue';
+import Facts from '../ui/Facts.vue';
 import { exitNote } from '../../dev-api/automation-rules.mjs';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE
@@ -112,7 +113,7 @@ async function stopIt() {
       Reading the run…
     </p>
     <template v-else>
-      <dl class="run-log__facts">
+      <Facts layout="tiles">
         <div>
           <dt>State</dt>
           <dd>
@@ -176,7 +177,7 @@ async function stopIt() {
             <span v-else>{{ run.state === 'requested' ? (run.needsDashboard ? 'waiting for an open dashboard to make it' : 'waiting to start') : '…' }}</span>
           </dd>
         </div>
-      </dl>
+      </Facts>
 
       <div
         v-if="run.result"
@@ -288,17 +289,6 @@ async function stopIt() {
   &__error { color: var(--error); margin: 0; }
   &__wait { margin: 0; }
   &__review { margin: 0; code { border: 0; padding: 0 2px; } }
-
-  &__facts {
-    display:               grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-    gap:                   var(--dev-space-2) var(--dev-space-4);
-    margin:                0;
-    font-size:             12px;
-
-    dt { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; }
-    dd { margin: 2px 0 0; min-width: 0; overflow-wrap: anywhere; }
-  }
 
   &__state {
     font-weight:    600;
