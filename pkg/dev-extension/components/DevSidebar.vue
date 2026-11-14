@@ -17,6 +17,7 @@ import {
   listApps, reconcileUnrendered, releaseTerminating, ensureDefaultApp, workspaceInstance, RANCHER_SHARE_APP
 } from '../apps';
 import { ROLES, roleOf } from '../workspace-roles.mjs';
+import { openCreateWorkspace } from '../create-workspace';
 import {
   LEGACY_WORKSPACE_APPS, LABEL_CLUSTER, APP_INSTANCE
 } from '../config/constants';
@@ -52,7 +53,7 @@ import Row from '../design/Row.vue';
 import { note } from '../dev-log.mjs';
 import { watch } from '../events';
 import {
-  DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE, CREATE_ROUTE, WORKSPACES_ROUTE,
+  DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE, WORKSPACES_ROUTE,
   MY_WORK_ROUTE, TOOLS_ROUTE, SETTINGS_ROUTE, AGENTS_ROUTE, STRATA_ROUTE
 } from '../config/constants';
 
@@ -860,16 +861,9 @@ export default {
     },
 
 
-    /**
-     * The create page. No App in the link any more: which kind of workspace it is - a leased
-     * one, or the all-in-one - is chosen there, beside the name and the Rancher, rather than
-     * by which heading the + was pressed under.
-     */
-    createTo() {
-      return {
-        name:   CREATE_ROUTE,
-        params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER },
-      };
+    /** Create Workspace, over this page. Which kind of workspace it is is chosen there. */
+    openCreateWorkspace() {
+      openCreateWorkspace();
     },
 
     /** A list's workspaces under the part you play in each: Developer, Reviewer, Other. */
@@ -918,17 +912,29 @@ export default {
     },
 
     /**
+     * Whether a workspace's row says NEW: something on its pull request you have not seen, and it
+     * is not the one open. The badge and the order inside a rank both read this.
+     */
+    isUnread(workspace) {
+      return !!(this.seenLoaded && workspace.name !== this.$route?.params?.workspace && unread(workspace.name, this.statuses[workspace.name]));
+    },
+
+    /**
      * A workspace as a row: its name, its state, and the page it opens.
      *
      * Ordered by what each wants of me (attentionRank): an agent asking first, then work that is
      * mine to move on, then work waiting on somebody else, then work in motion or unclear, and
      * approved or done last. A row moves the moment its status changes, since the statuses are
-     * the live store's. Inside a rank, the list's own order - by name - so rows do not shuffle.
+     * the live store's. Inside a rank, the ones marked NEW first; then the list's own order - by
+     * name - so rows do not shuffle.
      */
     rowsFor(workspaces) {
       const ranked = workspaces
-        .map((workspace, at) => ({ workspace, at, rank: attentionRank(this.statuses[workspace.name]) }))
-        .sort((a, b) => a.rank - b.rank || a.at - b.at)
+        .map((workspace, at) => ({
+          workspace, at, rank: attentionRank(this.statuses[workspace.name]), fresh: this.isUnread(workspace),
+        }))
+        // Inside a rank, the ones with something new on them first - what the NEW badge says.
+        .sort((a, b) => a.rank - b.rank || Number(b.fresh) - Number(a.fresh) || a.at - b.at)
         .map(({ workspace }) => workspace);
 
       return ranked.map((workspace) => {
@@ -957,7 +963,7 @@ export default {
           // push by somebody else - since you last spoke on it and last opened it. Whatever the
           // stage says: see unread() in workspace-status.ts. `seenLoaded` is read so the row is
           // worked out again once the record arrives.
-          unread: this.seenLoaded && workspace.name !== this.$route?.params?.workspace && unread(workspace.name, status),
+          unread: this.isUnread(workspace),
           // The agent's state is carried by the row's status disc (its colour), not a glyph; the
           // words are on the card.
           agent:  status?.agent,
@@ -1134,8 +1140,8 @@ export default {
         icon="icon-folder"
         :groups="roleGroups"
         :current="currentWorkspace"
-        :create-to="createTo()"
         create-label="New workspace"
+        @create="openCreateWorkspace()"
         deletable
         @delete="remove"
       />

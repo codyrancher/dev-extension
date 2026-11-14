@@ -1,15 +1,18 @@
 <script>
-// Create a workspace: a name, an Apps Plus app to make it from, and a cluster to put it on.
+// Create a workspace: a name, an Apps Plus app to make it from, its role and a cluster to put it on.
 //
-// The app list is Apps Plus's own. There is no template of this product's to pick from any
-// more - see apps.ts - so what is offered here is every App in the cluster, with a link to
-// where one is made or changed. A workspace of an App is an Installation of it, which is why
-// the banner below the form says so rather than naming an image.
+// A dialog over whatever page asked for it (create-workspace.ts), mounted once by the product's
+// shell. It was a page of its own, which took the person away from where they were to make one.
+//
+// The app list is Apps Plus's own: every App in the cluster that is a workspace, with a link to
+// where one is made or changed. A workspace of an App is an Installation of it, which is why the
+// banner under the form says so rather than naming an image.
 import AsyncButton from '@shell/components/AsyncButton';
 import LabeledSelect from '@shell/components/form/LabeledSelect';
 import { LabeledInput } from '@components/Form/LabeledInput';
 import { Banner } from '@components/Banner';
 import { RcButton } from '@components/RcButton';
+import DevModal from './DevModal.vue';
 import {
   createWorkspace, workspaceNameError, workspaceNamespace, listClusters, readableBytes
 } from '../api';
@@ -18,7 +21,7 @@ import { ROLES, roleOf } from '../workspace-roles.mjs';
 import { defaultRancher } from '../ranchers';
 import { readPrefs, shownApps } from '../prefs';
 import {
-  DEV_PRODUCT, BLANK_CLUSTER, WORKSPACES_ROUTE, WORKSPACE_ROUTE, DEFAULT_APP, LTE_APP, lteName, isLte, APP
+  DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE, DEFAULT_APP, LTE_APP, lteName, isLte, APP
 } from '../config/constants';
 
 /**
@@ -39,13 +42,47 @@ const KINDS = {
 };
 
 export default {
-  name: 'DevCreateWorkspace',
+  name: 'CreateWorkspaceModal',
 
   components: {
-    AsyncButton, LabeledSelect, LabeledInput, Banner, RcButton
+    AsyncButton, DevModal, LabeledSelect, LabeledInput, Banner, RcButton
   },
 
-  async fetch() {
+  props: {
+    /** A name to start from: My Work's `issue-123`. */
+    initialName: {
+      type:    String,
+      default: '',
+    },
+    /** An App to start from, by id; the leased one when empty. */
+    initialApp: {
+      type:    String,
+      default: '',
+    },
+  },
+
+  emits: ['close'],
+
+  data() {
+    return {
+      name:      this.initialName,
+      clusters:  [],
+      cluster:   'local',
+      rancherUrl: '',
+      /** The role picked; '' follows the name (see impliedRole) until one is picked. */
+      role:      '',
+      apps:      [],
+      app:       '',
+      appsError: '',
+      error:     '',
+      loading:   true,
+      /** The last workspace this dialog made, so the banner can say so and link to it. */
+      made:      '',
+      touched:   false,
+    };
+  },
+
+  async created() {
     const [clusters, apps, prefs] = await Promise.all([
       listClusters().catch(() => []),
       listApps(this.$store).catch((e) => {
@@ -59,50 +96,20 @@ export default {
     // The local cluster only: dev-api makes every workspace (workspace-service.ts), and it makes
     // them where it runs. The picker still shows the room there is.
     this.clusters = clusters.filter((entry) => entry.id === 'local');
-    // The ones this person kept (Settings), plus whichever a link asked for by name.
-    const asked = this.$route.query.app || this.$route.query.template;
+    this.cluster = this.clusters[0]?.id || 'local';
+    // Workspace apps only - a build or a browser is not something to make a workspace of - the
+    // ones this person kept in Settings, plus whichever the opener asked for by id.
+    this.apps = shownApps(apps, prefs).concat(apps.filter((app) => app.id === this.initialApp && prefs.hiddenApps.includes(app.id))).filter((app) => app.workspace);
 
-    // Workspace apps only: a build or a browser is not something to create a workspace of.
-    this.apps = shownApps(apps, prefs).concat(apps.filter((app) => app.id === asked && prefs.hiddenApps.includes(app.id))).filter((app) => app.workspace);
-
-    const askedCluster = this.$route.query.cluster;
-    const known = (id) => this.clusters.some((entry) => entry.id === id) && id;
-
-    this.cluster = known(askedCluster) || known('local') || this.clusters[0]?.id || 'local';
-
-    // `app` is the query the sidebar and My Work send; `template` is what older links said.
-    const askedApp = this.$route.query.app || this.$route.query.template;
     const knownApp = (id) => this.apps.some((app) => app.id === id) && id;
 
-    // New workspaces are leased ones unless a link says otherwise: the checkout and the
+    // New workspaces are leased ones unless the opener says otherwise: the checkout and the
     // command-line tools, with a dev server, a storybook, a Rancher or a browser attached only
-    // while the work needs it. The old all-in-one App is still in the picker, and a workspace
-    // already made from it is untouched.
-    this.app = knownApp(askedApp) || knownApp(LTE_APP) || knownApp(DEFAULT_APP) || this.apps[0]?.id || '';
-
-    // The starred Rancher (the sidebar's Ranchers list), unless the link said which.
-    if (!this.rancherUrl) {
-      this.rancherUrl = await defaultRancher().catch(() => '');
-    }
-  },
-
-  data() {
-    return {
-      name:      String(this.$route.query.name || ''),
-      clusters:  [],
-      cluster:   'local',
-      rancherUrl: '',
-      /** The role picked; '' follows the name (see impliedRole) until one is picked. */
-      role:      '',
-      apps:      [],
-      app:       '',
-      appsError: '',
-      error:     '',
-      /** The last workspace this page made, so the banner can say so and link to it. */
-      made:      '',
-      touched:   false,
-      cancelTo:  { name: WORKSPACES_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } },
-    };
+    // while the work needs it. The all-in-one App is still in the picker.
+    this.app = knownApp(this.initialApp) || knownApp(LTE_APP) || knownApp(DEFAULT_APP) || this.apps[0]?.id || '';
+    // The starred Rancher (the sidebar's Ranchers list).
+    this.rancherUrl = await defaultRancher().catch(() => '');
+    this.loading = false;
   },
 
   computed: {
@@ -178,7 +185,7 @@ export default {
       return this.app && isLte(this.app) ? lteName(this.name) : this.name;
     },
 
-    /** The workspace this page just made, for the banner's button. */
+    /** The workspace this dialog just made, for the banner's button. */
     madeTo() {
       return {
         name:   WORKSPACE_ROUTE,
@@ -229,9 +236,9 @@ export default {
 
       try {
         await createWorkspace(this.$store, name, this.app, this.cluster, this.rancherUrl.trim() ? { rancherUrl: this.rancherUrl.trim().replace(/\/$/, '') } : {}, '', this.chosenRole);
-        // Stays here rather than opening what it made: several workspaces at once is a normal
-        // thing to want, and being taken to the first one means coming back for the second. The
-        // banner is the way in, the name is cleared for the next one, and the sidebar has it.
+        // Stays open rather than opening what it made: several workspaces at once is a normal
+        // thing to want. The banner is the way in, the name is cleared for the next one, and the
+        // sidebar has it.
         this.made = name;
         this.name = '';
         this.role = '';
@@ -247,17 +254,22 @@ export default {
 </script>
 
 <template>
-  <div class="dev-create">
-    <header>
-      <h1>Create Workspace</h1>
-      <p class="subheader">
-        A workspace is an installation of an Apps Plus app. The app says what runs;
-        <router-link :to="appsTo">
-          Apps Plus
-        </router-link>
-        is where one is made or changed.
-      </p>
-    </header>
+  <DevModal
+    title="Create workspace"
+    size="medium"
+    :dismissible="false"
+    @close="$emit('close')"
+  >
+    <p class="dev-create__intro">
+      A workspace is an installation of an Apps Plus app. The app says what runs;
+      <router-link
+        :to="appsTo"
+        @click="$emit('close')"
+      >
+        Apps Plus
+      </router-link>
+      is where one is made or changed.
+    </p>
 
     <Banner
       v-if="made"
@@ -266,11 +278,11 @@ export default {
       @close="made = ''"
     >
       <div class="dev-create__made">
-        <span>{{ made }} is starting. It is in the sidebar; this page stayed here so you can make another.</span>
+        <span>{{ made }} is starting. It is in the sidebar; this stayed open so you can make another.</span>
         <RcButton
           variant="secondary"
           size="small"
-          @click="$router.push(madeTo)"
+          @click="$router.push(madeTo); $emit('close')"
         >
           Open it
         </RcButton>
@@ -293,11 +305,14 @@ export default {
       :label="`Could not read the apps: ${ appsError }`"
     />
     <Banner
-      v-else-if="!$fetchState.pending && !apps.length"
+      v-else-if="!loading && !apps.length"
       color="info"
     >
       There are no Apps Plus apps yet, so there is nothing to make a workspace from.
-      <router-link :to="appsTo">
+      <router-link
+        :to="appsTo"
+        @click="$emit('close')"
+      >
         Make one in Apps Plus
       </router-link>.
     </Banner>
@@ -378,32 +393,28 @@ export default {
       :label="`Installs ${ selected.label } as ${ finalName } on ${ cluster }, in the namespace ${ namespace }, under ${ roleLabel } in the nav.`"
     />
 
-    <div class="dev-create__actions">
-      <RcButton
-        variant="secondary"
-        @click="$router.push(cancelTo)"
-      >
-        Cancel
-      </RcButton>
+    <template #footer>
       <AsyncButton
         mode="create"
         :disabled="!name || !app"
         @click="create"
       />
-    </div>
-  </div>
+      <RcButton
+        variant="secondary"
+        @click="$emit('close')"
+      >
+        {{ made ? 'Close' : 'Cancel' }}
+      </RcButton>
+    </template>
+  </DevModal>
 </template>
 
 <style lang="scss" scoped>
   .dev-create {
-    padding: var(--dev-inset);
-
-    header {
-      margin-bottom: var(--dev-space-5);
-    }
-
-    .subheader {
-      color: var(--muted);
+    &__intro {
+      margin:     0 0 var(--dev-space-4);
+      color:      var(--muted);
+      line-height: 1.5;
     }
 
     // The banner's sentence and its button on one line, the button at the end: the sentence is
@@ -420,16 +431,7 @@ export default {
       display:        flex;
       flex-direction: column;
       gap:            var(--dev-space-4);
-      max-width:      640px;
       margin-bottom:  var(--dev-space-4);
-    }
-
-    &__actions {
-      display:         flex;
-      justify-content: flex-end;
-      gap:             var(--dev-space-3);
-      max-width:       640px;
-      margin-top:      var(--dev-space-4);
     }
   }
 </style>

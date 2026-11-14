@@ -19,7 +19,6 @@ export const BLANK_CLUSTER = '_';
 export const DEV_PRODUCT = 'dev';
 
 export const WORKSPACES_PAGE = 'workspaces';
-export const CREATE_PAGE = 'create';
 export const MY_WORK_PAGE = 'my-work';
 export const TOOLS_PAGE = 'tools';
 export const FOCUS_PAGE = 'focus';
@@ -35,7 +34,6 @@ export const DEV_SHELL_ROUTE = `${ DEV_PRODUCT }-c-cluster`;
 
 export const WORKSPACES_ROUTE = `${ DEV_PRODUCT }-c-cluster-${ WORKSPACES_PAGE }`;
 export const WORKSPACE_ROUTE = `${ DEV_PRODUCT }-c-cluster-${ WORKSPACES_PAGE }-workspace`;
-export const CREATE_ROUTE = `${ DEV_PRODUCT }-c-cluster-${ CREATE_PAGE }`;
 export const MY_WORK_ROUTE = `${ DEV_PRODUCT }-c-cluster-${ MY_WORK_PAGE }`;
 export const TOOLS_ROUTE = `${ DEV_PRODUCT }-c-cluster-tools`;
 export const FOCUS_ROUTE = `${ DEV_PRODUCT }-c-cluster-${ FOCUS_PAGE }`;

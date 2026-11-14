@@ -47,3 +47,18 @@ test('the setup banner, with Retry now, is on the rail - so on every workspace',
   assert.match(rail, /@click="retrySetupNow"/);
   assert.match(rail, /this\.setup = await retrySetup\(this\.workspace\.name\) \|\| this\.setup;/);
 });
+
+test('Create Workspace is a dialog over the page, opened from anywhere, not a page of its own', () => {
+  const shell = source('pages/DevShell.vue');
+
+  assert.match(shell, /<CreateWorkspaceModal\n\s*v-if="createAsk\.open"\n\s*:key="createAsk\.seq"/);
+  assert.equal(fs.existsSync(path.join(root, 'pages', 'CreateWorkspace.vue')), false);
+  assert.doesNotMatch(source('routing/index.ts'), /CreateWorkspace|CREATE_ROUTE/);
+  assert.doesNotMatch(source('config/constants.ts'), /CREATE_ROUTE|CREATE_PAGE/);
+  assert.match(source('components/DevSidebar.vue'), /create-label="New workspace"\n\s*@create="openCreateWorkspace\(\)"/, 'the nav\'s +');
+  assert.match(source('pages/Workspaces.vue'), /@click="openCreate"/);
+  const modal = source('components/CreateWorkspaceModal.vue');
+
+  assert.match(modal, /<DevModal\n\s*title="Create workspace"/, 'the one modal');
+  assert.doesNotMatch(modal, /\$route\.query|\$fetchState/, 'what it starts from comes in as props');
+});

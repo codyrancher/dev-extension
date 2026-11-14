@@ -23,6 +23,8 @@ import GlobalConversations from '../components/GlobalConversations.vue';
 import ClaudeLogo from '../components/ClaudeLogo.vue';
 import FocusMark from '../components/FocusMark.vue';
 import VpnLogin from '../components/VpnLogin.vue';
+import CreateWorkspaceModal from '../components/CreateWorkspaceModal.vue';
+import { createWorkspaceAsk, closeCreateWorkspace } from '../create-workspace';
 import { watch as watchApi } from '../events';
 import { VPN_PATH } from '../vpn';
 import { socketsWork, rancherOwnAddress } from '../sockets';
@@ -34,7 +36,7 @@ export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, GlobalConversations, ClaudeLogo, FocusMark, VpnLogin
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, GlobalConversations, ClaudeLogo, FocusMark, VpnLogin, CreateWorkspaceModal
   },
 
   data() {
@@ -53,6 +55,8 @@ export default {
       /** The newest ask the prompt was closed on: it stays down until a newer one comes. */
       vpnClosedOn:   '',
       stopVpn:       null,
+      /** Create Workspace, opened from anywhere by openCreateWorkspace (create-workspace.ts). */
+      createAsk:     createWorkspaceAsk,
     };
   },
 
@@ -143,6 +147,10 @@ export default {
   },
 
   methods: {
+    closeCreate() {
+      closeCreateWorkspace();
+    },
+
     /** The drawer goes as the list comes: it is a nav entry, and a nav entry leaves the drawer. */
     openConversations() {
       this.drawer = false;
@@ -325,6 +333,13 @@ export default {
         @close="conversations = false"
       />
       <!-- A workspace or an agent asked for the VPN and it is down: the person's login, on any page. -->
+      <CreateWorkspaceModal
+        v-if="createAsk.open"
+        :key="createAsk.seq"
+        :initial-name="createAsk.name"
+        :initial-app="createAsk.app"
+        @close="closeCreate"
+      />
       <VpnLogin
         v-if="vpnPrompt"
         :status="vpn"

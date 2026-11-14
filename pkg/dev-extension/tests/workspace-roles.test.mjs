@@ -29,7 +29,7 @@ test('the nav and the Create page share the rule', () => {
 });
 
 test('Create Workspace has a Role, defaulting to the name\'s, and makes the workspace with it', () => {
-  const page = source('pages/CreateWorkspace.vue');
+  const page = source('components/CreateWorkspaceModal.vue');
 
   assert.match(page, /chosenRole\(\) \{\n\s*return this\.role \|\| this\.impliedRole;/);
   assert.match(page, /impliedRole\(\) \{\n\s*return roleOf\(\{ name: this\.finalName \}\);/);

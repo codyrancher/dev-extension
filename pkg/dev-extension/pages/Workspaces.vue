@@ -13,8 +13,9 @@ import ConfirmDeleteWorkspace from '../components/ConfirmDeleteWorkspace.vue';
 import { listAllWorkspaces, setWorkspaceRunning } from '../api';
 import { watch } from '../events';
 import { lastWorkspace } from '../recent';
+import { openCreateWorkspace } from '../create-workspace';
 import {
-  DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE, CREATE_ROUTE
+  DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE
 } from '../config/constants';
 
 // How often the list would re-read the cluster if it had to. Workspaces change state without
@@ -69,7 +70,6 @@ export default {
       // before the list has caught up with the first press.
       busy:         [],
       stopRegistrar: null,
-      createTo:     { name: CREATE_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } },
       headers:      [
         {
           name:          'state',
@@ -115,6 +115,10 @@ export default {
   },
 
   methods: {
+    openCreate() {
+      openCreateWorkspace();
+    },
+
     workspaceTo(workspace) {
       return {
         name:   WORKSPACE_ROUTE,
@@ -194,7 +198,7 @@ export default {
       </div>
       <RcButton
         variant="primary"
-        @click="$router.push(createTo)"
+        @click="openCreate"
       >
         Create
       </RcButton>

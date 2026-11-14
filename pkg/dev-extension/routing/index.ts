@@ -1,8 +1,8 @@
 import { PluginRouteRecordRaw } from '@shell/core/types';
 import {
   BLANK_CLUSTER,
-  DEV_PRODUCT, WORKSPACES_PAGE, CREATE_PAGE, MY_WORK_PAGE, FOCUS_PAGE, SETTINGS_PAGE, AGENTS_PAGE,
-  DEV_SHELL_ROUTE, WORKSPACES_ROUTE, WORKSPACE_ROUTE, CREATE_ROUTE,
+  DEV_PRODUCT, WORKSPACES_PAGE, MY_WORK_PAGE, FOCUS_PAGE, SETTINGS_PAGE, AGENTS_PAGE,
+  DEV_SHELL_ROUTE, WORKSPACES_ROUTE, WORKSPACE_ROUTE,
   MY_WORK_ROUTE, TOOLS_ROUTE, TOOLS_PAGE, FOCUS_ROUTE, SETTINGS_ROUTE, AGENTS_ROUTE, AGENT_EDIT_PAGE, AGENT_EDIT_ROUTE,
   SKILLS_PAGE, SKILLS_ROUTE, STRATA_PAGE, STRATA_ROUTE, STRATA_NOTE_PAGE, STRATA_NOTE_ROUTE,
   STRATA_LABEL_PAGE, STRATA_LABEL_ROUTE
@@ -11,7 +11,6 @@ import Skills from '../pages/Skills.vue';
 import AgentEdit from '../pages/AgentEdit.vue';
 import DevShell from '../pages/DevShell.vue';
 import Workspaces from '../pages/Workspaces.vue';
-import CreateWorkspace from '../pages/CreateWorkspace.vue';
 import WorkspaceDetail from '../pages/WorkspaceDetail.vue';
 import MyWork from '../pages/MyWork.vue';
 import Tools from '../pages/Tools.vue';
@@ -64,10 +63,6 @@ const devRoutes: PluginRouteRecordRaw[] = [
           name: WORKSPACES_ROUTE, path: WORKSPACES_PAGE, component: Workspaces, meta: devMeta
         },
         {
-          name: CREATE_ROUTE, path: CREATE_PAGE, component: CreateWorkspace, meta: devMeta
-        },
-        {
-          // The tab is the hash rather than a path segment. pages/WorkspaceDetail.vue says why.
           name:      WORKSPACE_ROUTE,
           path:      `${ WORKSPACES_PAGE }/:workspace`,
           component: WorkspaceDetail,

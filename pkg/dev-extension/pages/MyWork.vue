@@ -48,7 +48,7 @@ import { priorityQueue } from '../priority';
 import { workspaceStatuses, readStatusNow } from '../workspace-status';
 import { readPrefs, shownApps } from '../prefs';
 import {
-  DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE, WORKSPACE_ROUTE, CREATE_ROUTE, DEFAULT_APP, LTE_APP, lteName, isLte
+  DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE, WORKSPACE_ROUTE, DEFAULT_APP, lteName
 } from '../config/constants';
 import { NarrowMixin } from '../design/narrow';
 import DevDialog from '../components/DevDialog.vue';
@@ -76,7 +76,6 @@ import ask from '../components/ask';
 const NARROW_COLUMNS = ['state', 'pr', 'title', 'ci', 'updated', 'workspace', 'actions'];
 const NARROW_ALERT_COLUMNS = ['severity', 'advisory', 'actions'];
 const NARROW_BOT_COLUMNS = ['pr', 'package', 'actions'];
-
 
 /**
  * Columns shared by both tables, since the two differ only at their right-hand end.
@@ -121,7 +120,6 @@ function columns(extra, narrow = false, withAuthor = false) {
   return narrow ? narrowed(all, NARROW_COLUMNS) : all;
 }
 
-
 const BOT_COLUMNS = [
   { name: 'pr', label: 'PR', value: 'number', width: 90 },
   { name: 'ci', label: 'CI', value: 'ci', width: 130 },
@@ -149,8 +147,6 @@ const ALERT_COLUMNS = [
     name: 'actions', label: 'Action', align: 'right', width: 110
   },
 ];
-
-
 
 /**
  * The last results, kept across visits.
@@ -364,7 +360,6 @@ export default {
         dependabot: this.loadingAlerts, priority: this.loadingQueue, jira: this.loadingJira, tracker: this.loadingTracker,
       }[this.tab] ?? this.loading;
     },
-
 
     // The two tables' own last columns: when you last reviewed something that is waiting on
     // you, and when anyone last said anything on something you wrote. Computed rather than
@@ -961,11 +956,6 @@ export default {
       return this.workspaces.includes(base) ? base : lteName(base);
     },
 
-    /** The App a workspace of that name is made from. */
-    appFor(name) {
-      return isLte(name) ? LTE_APP : DEFAULT_APP;
-    },
-
     /** A workspace by name, for the queue's second line. */
     workspaceRouteFor(name) {
       return {
@@ -974,22 +964,9 @@ export default {
       };
     },
 
-    /** Where its workspace is, when it has one, and where one would be made when it does not. */
+    /** Where its workspace is: only offered when it has one (hasWorkspace). */
     workspaceTo(pr) {
-      const name = this.workspaceName(pr);
-
-      if (this.workspaces.includes(name)) {
-        return {
-          name:   WORKSPACE_ROUTE,
-          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, workspace: name },
-        };
-      }
-
-      return {
-        name:   CREATE_ROUTE,
-        params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER },
-        query:  { app: this.appFor(name), name },
-      };
+      return this.workspaceRouteFor(this.workspaceName(pr));
     },
 
     hasWorkspace(pr) {
@@ -1046,20 +1023,7 @@ export default {
     },
 
     issueWorkspaceTo(issue) {
-      const name = this.nameFor(`issue-${ issue.number }`);
-
-      if (this.workspaces.includes(name)) {
-        return {
-          name:   WORKSPACE_ROUTE,
-          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, workspace: name },
-        };
-      }
-
-      return {
-        name:   CREATE_ROUTE,
-        params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER },
-        query:  { app: this.appFor(name), name },
-      };
+      return this.workspaceRouteFor(this.nameFor(`issue-${ issue.number }`));
     },
 
     /**
@@ -1917,7 +1881,6 @@ export default {
         label="Tracker"
         :weight="1.8"
       >
-
 
       <!--
         Follow an issue GitHub will not hand over: somebody else's, or nobody's. A number is what
