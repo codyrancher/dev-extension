@@ -180,7 +180,10 @@ function entry(key) {
   let held = cache.get(key);
 
   if (!held) {
-    held = { key, text: '', at: 0, failedSince: 0, error: '', reading: null };
+    // `from` is when the run that produced `text` began, `readingFrom` when the one going did.
+    held = {
+      key, text: '', at: 0, from: 0, failedSince: 0, error: '', reading: null, readingFrom: 0,
+    };
     cache.set(key, held);
   }
 
@@ -302,6 +305,7 @@ async function cached(key, argv, freshMs = FRESH_MS) {
    */
   const refresh = () => {
     if (!held.reading) {
+      held.readingFrom = Date.now();
       held.reading = read();
     }
 
@@ -337,6 +341,7 @@ async function cached(key, argv, freshMs = FRESH_MS) {
       }
       held.text = out;
       held.at = Date.now();
+      held.from = held.readingFrom;
       held.error = '';
       held.failedSince = 0;
     } catch (e) {
@@ -394,6 +399,31 @@ async function settled(key, argv, { oldMs = AGED_MS, freshMs = FRESH_MS, waitMs 
 
   if (held.at && Date.now() - held.at > oldMs && !held.failedSince && held.reading) {
     await within(held.reading, Math.max(0, deadline - Date.now()));
+  }
+
+  return held;
+}
+
+/**
+ * An answer from a run that began at or after `after`, for a caller that knows the files have just
+ * changed: dev-api's doorbell, which the hook rings right after writing its state file.
+ *
+ * A run already going when the change landed may have read the files before it, so that one is
+ * waited out and another started; one that began after `after` is shared, however many ask. Past
+ * `waitMs` the newest answer there is goes out, with its `at` saying how old it is.
+ */
+async function since(key, argv, after, waitMs = WAIT_MS) {
+  const held = entry(key);
+  const deadline = Date.now() + waitMs;
+  const left = () => Math.max(0, deadline - Date.now());
+
+  if (held.reading && held.readingFrom < after) {
+    await within(held.reading, left());
+  }
+  if (held.from < after && left() > 0) {
+    // Counting nothing as fresh, `cached` starts a run unless one is going - which by now began after `after`.
+    await within(cached(key, argv, 0), left());
+    await within(held.reading, left());
   }
 
   return held;
@@ -915,14 +945,20 @@ async function foldListing(lib, text, at) {
  * Every conversation, folded from the newest facts there are.
  *
  * `wait` is a request's patience (see `settled`); a stream's tick takes what is cached and lets
- * the refresh land for the next one. An answer that is not `ok` still carries the last list, for a
- * reader that wants to show something, and must not be taken for the truth: dev-api never records
- * a guess.
+ * the refresh land for the next one; `after` asks for facts read after that moment (see `since`).
+ * An answer that is not `ok` still carries the last list, for a reader that wants to show
+ * something, and must not be taken for the truth: dev-api never records a guess.
  */
-async function conversationsNow(wait, workspace = '') {
+async function conversationsNow(wait, workspace = '', after = 0) {
   const lib = await conversationReads();
   const argv = ['/bin/sh', `${ SEED }/sessions.sh`, 'states-all'];
-  const facts = !lib ? null : wait ? await settled('states-all', argv) : await cached('states-all', argv).catch(() => entry('states-all'));
+  let facts = null;
+
+  if (lib && after) {
+    facts = await since('states-all', argv, after);
+  } else if (lib) {
+    facts = wait ? await settled('states-all', argv) : await cached('states-all', argv).catch(() => entry('states-all'));
+  }
   const listing = facts ? body(facts) : refused('This pod cannot serve conversation reads.');
 
   for (let tries = 0; lib && listing.ok && tries < 2 && facts.at !== conversationFold.factsAt; tries++) {
@@ -1141,6 +1177,22 @@ const ROUTES = [
     }
 
     return conversationsNow(true, workspace);
+  }],
+  /*
+   * The same answer, from a run of the script that began after this request arrived: for a caller
+   * that knows something has just changed and cannot use a list read a moment before it. A path of
+   * its own rather than a parameter, so a service older than it answers 404 and is replaced rather
+   * than answering from its cache as though it had looked.
+   */
+  ['/conversations/now', async(url) => {
+    const arrived = Date.now();
+    const workspace = url.searchParams.get('workspace') || '';
+
+    if (workspace && !SAFE_NAME.test(workspace)) {
+      return { ...refused('That is not a workspace name.'), conversations: [], orphans: [] };
+    }
+
+    return conversationsNow(true, workspace, arrived);
   }],
   /*
    * One workspace's conversations: `sessions.sh list <project>`.
