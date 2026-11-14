@@ -264,7 +264,7 @@ test('the nav and the workspace page read one live status store, and neither kee
 
   assert.match(statuses, /export const workspaceStatusStore = reactive\(\{/, 'one reactive store');
   assert.doesNotMatch(statuses, /statusesChanged|onStatusesChanged/, 'nothing to listen to: the store is the news');
-  assert.match(statuses, /workspaceStatusStore\.agents = next;/, 'agent states land in it too');
+  assert.match(statuses, /workspaceStatusStore\.agents = workspaceAgents\(/, 'agent states land in it too');
 
   // The sidebar's rows: computed from the store, never assigned.
   assert.match(sidebar, /statuses\(\) \{[\s\S]{0,200}knownStatus\(workspace\?\.name \|\| ''\)/);

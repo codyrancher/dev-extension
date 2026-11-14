@@ -7,11 +7,12 @@
 // per conversation: whether the pane is there, how long since anything was written, and the last
 // hook event.
 //
-// A module of its own, with no imports, because three places run it and none of them may carry
-// more than it needs: the browser (agent.ts), dev-api (inlined into one file by gen-dev-api.mjs,
-// where every top-level name of a module lands in the server's scope) and the agent pod's
-// agents-api (copied flat into /seed by gen-seed.mjs). There were four copies of these rules
-// and they drifted; see docs/data-model/critique-dedupe.md, finding 2.
+// A module of its own, with no imports, because it is carried two ways and neither may bring more
+// than it needs: into the agent pod's agents-api, the one place that runs it (copied flat into
+// /seed by gen-seed.mjs), and into dev-api for the settle window (inlined into one file by
+// gen-dev-api.mjs, where every top-level name of a module lands in the server's scope). There were
+// four copies of these rules and they drifted; see docs/data-model/critique-dedupe.md, finding 2.
+// The browser ran one until step A3, and takes each state from dev-api's document now.
 
 /**
  * @typedef {{ alive: boolean, resting?: boolean, event: string, notification: string, at: string,

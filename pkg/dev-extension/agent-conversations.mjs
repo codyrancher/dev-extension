@@ -4,8 +4,8 @@
 // A conversation IS a directory under /workspace/sessions (sessions.sh says why in its header),
 // so that is what is listed. Its state comes from the facts `sessions.sh states-all` reports -
 // whether the pane is there, how long since the transcript moved, the hook's last event - put
-// through the one copy of the rules, agent-activity.mjs, the same function dev-api and the
-// browser run. A state file whose directory has gone is not a conversation: `end` removes the
+// through the one copy of the rules, agent-activity.mjs, which nothing else runs: dev-api and the
+// browser take each state from here. A state file whose directory has gone is not a conversation: `end` removes the
 // directory and leaves the hook's file behind, so those come back as `orphans`.
 //
 // Copied flat into /seed by gen-seed.mjs with the two modules it imports, which import nothing.

@@ -2,7 +2,7 @@
  * A small HTTP service in the agent pod, so the browser and dev-api can ask it things instead of
  * shelling in. It is agents-api in docs/data-model/refactor-plan.md: dev-api reaches it over the
  * pod network through the `dev-agents/agents-api` Service the install step makes (agent.ts) and
- * keeps it running (dev-api/agents-api.mjs); the browser still reaches it through pods/proxy.
+ * keeps it running (dev-api/agents-api.mjs), and passes the browser's reads through to it.
  *
  * ── Why this exists ─────────────────────────────────────────────────────────────────────────
  *
@@ -12,10 +12,10 @@
  * live chats opened about eighty of those a minute, for ever, and every one of them paid for a
  * socket handshake and a fork to learn something that had not changed.
  *
- * This serves the same answers over HTTP. The browser reaches it through the apiserver's
- * `pods/<name>:<port>/proxy` subresource, which carries the person's own Rancher session exactly
- * as the exec subresource does - and exec is the more privileged of the two, since it spawns
- * processes. So this changes how the browser asks, and nothing about who is asking.
+ * This serves the same answers over HTTP. The browser reached it through the apiserver's
+ * `pods/<name>:<port>/proxy` subresource until step A3, and reaches it through dev-api now
+ * (`GET /agents-api/<route>`, a read-only pass-through of the routes the page reads), which holds
+ * the token below and keeps this running.
  *
  * ── The one design decision worth arguing with ──────────────────────────────────────────────
  *
@@ -50,8 +50,8 @@ import { spawn } from 'node:child_process';
  *
  * A bump tells the browser to distrust this service, and every read on the pod falls back to exec
  * until the kubelet has synced the new seed. An added route does not earn that: an older service
- * can only 404 an unknown path, and the browser replaces it once on that 404 (see RouteMissing in
- * pod-state.ts). That replacement is also how a fix in this file reaches a running service.
+ * can only 404 an unknown path, and dev-api replaces it on that 404 (agentsApiDecision in
+ * dev-api/agents-api.mjs). That replacement is also how a fix in this file reaches a running service.
  *
  * The version rides in every response, because an older server answering a newer browser with a
  * changed shape is the one failure that looks fine from the outside.
@@ -623,8 +623,9 @@ function chatArgs(url) {
  *
  * `/conversations` is the one place each conversation's state is computed: the facts the same
  * `sessions.sh states-all` run reports (shared with `/states`, one cached run however many ask),
- * put through agent-activity.mjs, the rules dev-api and the browser run too. Before this there
- * were two pipelines over those facts and three or four copies of the rules, which drifted.
+ * put through agent-activity.mjs, the rules nothing else runs: dev-api folds these states into its
+ * document and the browser draws from that. Before this there were two pipelines over those facts
+ * and three or four copies of the rules, which drifted.
  *
  * Who each conversation is - its directory, its birth, its title and its CLI - is read here rather
  * than by a script, because a script would fork several times per conversation per read and these

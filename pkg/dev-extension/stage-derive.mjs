@@ -32,6 +32,35 @@ export const AGENT_RANK = {
 };
 
 /**
+ * Each workspace's agent: the busiest state among its conversations in dev-api's `/conversations`
+ * items, keyed by workspace. A workspace with nothing busier than `none` has no entry, and an ended
+ * conversation (`gone`) counts for nothing.
+ *
+ * One function for both halves: dev-api puts this in every status's `agent` (the status tick), and
+ * a page draws the sidebar's dot from it between ticks, off the same document's push. Two copies of
+ * the ranking were how a dot and a row came to disagree.
+ *
+ * @param {Iterable<{ workspace?: string, state?: string }>} items
+ * @returns {Record<string, string>}
+ */
+export function workspaceAgents(items) {
+  const out = {};
+
+  for (const item of items || []) {
+    const state = item?.state;
+
+    if (!item?.workspace || !Object.hasOwn(AGENT_RANK, state)) {
+      continue;
+    }
+    if (AGENT_RANK[state] > (AGENT_RANK[out[item.workspace]] ?? 0)) {
+      out[item.workspace] = state;
+    }
+  }
+
+  return out;
+}
+
+/**
  * What a workspace's name says it is for: a pull request (`pr-123`, `lte-pr-123`), an issue, or
  * a SURE bug - and SURE alone, since `pr-19711` has exactly the shape of a Jira key.
  */

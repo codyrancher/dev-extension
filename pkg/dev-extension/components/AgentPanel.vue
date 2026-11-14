@@ -518,8 +518,9 @@ export default {
         const now = states.get(session.id);
 
         // A conversation the pod no longer reports has ended elsewhere; its dot goes quiet until
-        // the next full refresh drops the tab.
-        return now ? { ...session, title: now.title, state: now.state } : { ...session, state: 'none' };
+        // the next full refresh drops the tab. No state at all is dev-api not having said, and the
+        // dot keeps what it had rather than going quiet over an agent that may be working.
+        return now ? { ...session, title: now.title, state: now.state ?? session.state } : { ...session, state: 'none' };
       });
     },
 

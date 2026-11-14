@@ -1,17 +1,19 @@
 // What each workspace needs from the person, and what its agent is doing: the sidebar's
 // second line, and the card under the pointer.
 //
-// Two sources, kept apart because they cost differently. The agents' states come from the
-// agent pod in one exec (conversationStates), every fifteen seconds. The work's state comes
-// from GitHub - the PR a review is about, the PR an issue's fix opened - which is several
-// calls per workspace, so each workspace is read every five minutes, one at a time, in the
-// background; the sidebar shows whatever was last read and never waits on it.
+// Two sources, kept apart because they change differently. The agents' states are dev-api's
+// `/conversations` document, pushed on the page's socket as it changes (see The agents, below).
+// The work's state is dev-api's too for a review or a fix (`/workspaces/status`); a Jira bug's
+// is read here, a workspace at a time in the background, and the sidebar shows whatever was last
+// read and never waits on it.
 import { reactive } from 'vue';
 import { prDetail, DEFAULT_REPO, devApi } from './reviews';
 import { jiraDetail, JIRA_BASE } from './jira';
 import { jiraStageOf } from './jira-steps.mjs';
 import { linkedPullRequest, branchPullRequest, issueBody } from './github';
-import { conversationStates, agentConversations, ConversationState } from './conversations';
+import {
+  onConversations, heardConversations, conversationsCurrent, conversationsHeard,
+} from './conversations';
 import { setWorkspaceRunning, installationRepos } from './api';
 import { isLte, LTE_PREFIX, DEFAULT_APP } from './config/constants';
 import { listApps } from './apps';
@@ -25,13 +27,13 @@ export { setManualStage, clearManualStage, isManual } from './stages';
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-import { activityState } from './agent';
 import { note } from './dev-log.mjs';
 import { noteRepo, notedRepo, resolveRepo } from './workspace-repos.mjs';
 import { readPrefs, savePrefs } from './prefs';
 import { watch as watchPath } from './events';
 import {
   reviewWork, fixWork, toDerived, displayOf, activityTimes as activityTimesOf, isBot as isBotOf, STAGE_LABELS as SHARED_STAGE_LABELS, STAGE_TONE, workspaceNumbers, attentionRank as attentionRankOf,
+  workspaceAgents,
 } from './stage-derive.mjs';
 
 export type AgentState = 'working' | 'input' | 'idle' | 'finished' | 'none';
@@ -326,7 +328,6 @@ export function workspaceTitle(workspace: { name: string; title?: string }, reso
 // same thing twice. The words (agentLabel) remain for the card and tooltips.
 
 const GITHUB_EVERY_MS = 5 * 60_000;
-const AGENTS_EVERY_MS = 15_000;
 const STORE_KEY = 'dev-extension.workspace-status';
 /**
  * Every workspace's status and every agent's state: the one copy this tab holds, reactive, read
@@ -360,8 +361,6 @@ function persist(): void {
     sessionStorage.setItem(STORE_KEY, JSON.stringify(workspaceStatusStore.byName));
   } catch { /* a browser without storage opens on nothing, as before */ }
 }
-let agentsAt = 0;
-let agentsInFlight: Promise<void> | null = null;
 let reading = false;
 
 function empty(): WorkspaceStatus {
@@ -444,88 +443,60 @@ function isFix(name: string): boolean {
 
 // ── The agents ──────────────────────────────────────────────────────────────────────────────
 
-// A question outranks work in progress. A workspace's state is the busiest of its
-// conversations', and with `working` on top a question went invisible behind a sibling that
-// happened to be busy - the one state a person has to act on, hidden by one they do not. It
-// blocks: that conversation has stopped and will not move again until it hears back.
-const RANK: Record<AgentState, number> = {
-  none: 0, finished: 1, idle: 2, working: 3, input: 4,
-};
+// What each workspace's agent is doing is dev-api's to say: the busiest of its conversations in the
+// `/conversations` document, ranked by `workspaceAgents` (stage-derive.mjs) - the same function the
+// status tick puts each status's `agent` together with, over the same document. This tab is pushed
+// the document as it changes and ranks what it is handed; it works no state out of anything. It
+// needs no crossing with the pod's own list either: since step A2 the document is folded from
+// agents-api's list of conversation directories, so one that has ended is `gone`, which ranks as
+// nothing, rather than a state left behind that went on naming its workspace.
+//
+// It used to. A fifteen-second poll read the agent pod's raw signals and ran the rules over them
+// here, and the conversation strip and the sidebar each had a copy of their own - which is how
+// the same conversation came to be `idle` in one and `working` in the other. When dev-api cannot
+// say, this keeps what it last heard and the rail says since when (statusNote).
 
-/** One conversation's state from the last hook event its pane recorded, and whether the pane is there. */
-export function agentStateOf(c: ConversationState): AgentState {
-  /*
-   * One derivation, and this is no longer it.
-   *
-   * There were two copies of this judgement and they had drifted: the one here had neither the
-   * five-second margin that lets a hook overrule a transcript which has only just stopped, nor the
-   * SessionStart fix - the CLI fires SessionStart the moment it finishes an auto-compact and then
-   * carries straight on, so treating it as "idle" was wrong every time a conversation compacted.
-   * The same conversation therefore read `idle` in this sidebar and `working` in the conversation
-   * strip, which is how the drift was found.
-   *
-   * `activityState` in agent.ts is the surviving copy, and dev-api's watcher was ported from it, so
-   * delegating here leaves one algorithm with two call sites rather than two algorithms. The
-   * snapshot already carries a state decided that same way; this path is what answers when the
-   * watcher cannot be reached.
-   */
-  return activityState({
-    alive:        c.alive,
-    event:        c.event,
-    notification: c.notification,
-    at:           c.at,
-    wroteAgo:     c.wroteAgo,
-    // Apart from wroteAgo, and the reason is the whole of the flicker: a Stop hook ends the
-    // main agent's turn and says nothing about its subagents. See activityBucket.
-    subAgo:       c.subAgo,
-  }) as AgentState;
+/** As of when dev-api's listing last ran, and why the agents this tab holds may be behind. */
+export const agentsDoc = reactive({
+  at:     '',
+  /** dev-api's own word: its listing failed or has stopped. */
+  error:  '',
+  /** This tab's last ask of dev-api for the document went unanswered. */
+  failed: false,
+});
+
+/** Whether a document has been taken at all: until one has, a status's own `agent` stands. */
+let agentsTaken = false;
+let agentsFollowed = false;
+
+/** The document, as each workspace's busiest state, into the store the rows draw from. */
+function takeAgents(answer: Json): void {
+  workspaceStatusStore.agents = workspaceAgents(answer?.conversations || []) as Record<string, AgentState>;
+  agentsTaken = true;
+  Object.assign(agentsDoc, {
+    at:     String(answer?.watchedAt || ''),
+    error:  answer?.stale ? 'the conversation listing has stopped' : answer?.ok === false ? String(answer?.detail || 'the last conversation listing failed') : '',
+    failed: false,
+  });
 }
 
-async function refreshAgents(): Promise<void> {
-  if (Date.now() - agentsAt < AGENTS_EVERY_MS) {
-    return;
+/**
+ * This tab's agents: followed on the page's socket from the first call, and read now when what is
+ * held is not known to be current (conversations.ts, heardConversations) - which is also how a tab
+ * that found dev-api not answering asks again.
+ */
+async function heardAgents(): Promise<void> {
+  if (!agentsFollowed) {
+    agentsFollowed = true;
+    onConversations(takeAgents);
   }
-  if (!agentsInFlight) {
-    agentsInFlight = (async() => {
-      try {
-        const next: Record<string, AgentState> = {};
-        /*
-         * The pod's own answer first: which conversations each workspace HAS, crossed with what
-         * each one is DOING. See agentConversations.
-         *
-         * The fallback below infers the first from the second, and that is the inaccuracy it
-         * replaces - a state left behind by a conversation that has gone still names a workspace,
-         * because the workspace is read out of the id, so the workspace went on reporting an
-         * idle agent with nothing in it. Every state here belongs to a conversation the pod has
-         * just listed.
-         */
-        const asked = await agentConversations();
+  await heardConversations();
+  agentsDoc.failed = conversationsHeard.failed;
+}
 
-        if (asked) {
-          for (const row of asked) {
-            if (RANK[row.state] > RANK[next[row.workspace] || 'none']) {
-              next[row.workspace] = row.state;
-            }
-          }
-        } else {
-          // The agents half cannot answer: an older bundle on the page, or a pod that is away.
-          // The watcher's document is less exact and is still better than going blank.
-          for (const c of await conversationStates()) {
-            const state = agentStateOf(c);
-
-            if (RANK[state] > RANK[next[c.workspace] || 'none']) {
-              next[c.workspace] = state;
-            }
-          }
-        }
-        workspaceStatusStore.agents = next;
-        agentsAt = Date.now();
-      } catch { /* the next poll asks again */ } finally {
-        agentsInFlight = null;
-      }
-    })();
-  }
-  await agentsInFlight;
+/** Whether the agents held can be acted on: current here, and dev-api's listing neither failing nor stopped. */
+function agentsCurrent(): boolean {
+  return agentsTaken && conversationsCurrent() && !agentsDoc.error;
 }
 
 // ── The statuses dev-api derives ──────────────────────────────────────────────────────────
@@ -552,11 +523,14 @@ export const statusDoc = reactive({
 });
 
 /**
- * What of dev-api's status this tab shows. Not its `agent`, which this tab reads for itself more
- * often (knownStatus), nor `manual`: a stage held by hand is stages.ts's, which the rail asks.
+ * What of dev-api's status this tab shows. Its `agent` too, which stands until this tab has the
+ * `/conversations` document the status tick ranked it from, and is drawn from that after (agentOf):
+ * a push of the document reaches the page before the tick that follows it. Not `manual`: a stage
+ * held by hand is stages.ts's, which the rail asks.
  */
 function fromServer(s: Json): Partial<WorkspaceStatus> {
   return {
+    agent:      (s.agent || 'none') as AgentState,
     label:      s.label || '',
     tone:       s.tone || 'muted',
     title:      s.title || '',
@@ -662,6 +636,11 @@ export function statusNote(status: Pick<WorkspaceStatus, 'kind' | 'error' | 'rea
   if (status?.error) {
     return { error: status.error, asOf: status.readAt ? new Date(status.readAt).toISOString() : '' };
   }
+  // The agent's state, whatever the stage: the dot is dev-api's now, and keeps its last colour when
+  // dev-api cannot say, so this is where a person is told that colour may be old.
+  if (agentsDoc.failed || agentsDoc.error) {
+    return { error: `agent state: ${ agentsDoc.error || 'dev-api is not answering' }`, asOf: agentsDoc.at };
+  }
 
   return { error: '', asOf: '' };
 }
@@ -680,7 +659,7 @@ function display(rec: StageRecord, w: Json): Pick<WorkspaceStatus, 'label' | 'to
 
 async function readWork(name: string): Promise<Partial<WorkspaceStatus>> {
   const { pr, issue, bug } = numbers(name);
-  const agent = workspaceStatusStore.agents[name] || 'none';
+  const agent = agentOf(name);
   const links: WorkspaceStatus['links'] = [];
   // The workspace's own, not this product's, known before anything is read. See workspace-repos.mjs.
   const repo = await repoFor(name);
@@ -804,37 +783,39 @@ export function provisionalStatus(name: string): WorkspaceStatus {
   };
 }
 
-/** The agent state last read for a workspace. For a ranking that outlives the read it was built on. */
+/**
+ * The agent state last heard for a workspace: from dev-api's `/conversations` document once this tab
+ * has one, and the status's own `agent` until then. For a ranking that outlives the read it was built on.
+ */
 export function agentOf(name: string): AgentState {
-  return workspaceStatusStore.agents[name] || 'none';
+  return agentsTaken ? workspaceStatusStore.agents[name] || 'none' : workspaceStatusStore.byName[name]?.agent || 'none';
 }
 
 /** What was last read for a workspace, if anything - the page draws this first and reads behind it. */
 export function knownStatus(name: string): WorkspaceStatus | null {
   const known = workspaceStatusStore.byName[name];
 
-  return known ? { ...known, agent: workspaceStatusStore.agents[name] || known.agent } : null;
+  return known ? { ...known, agent: agentOf(name) } : null;
 }
 
 /**
  * One workspace's status, read now rather than on the sidebar's schedule: the page that shows
- * the stage wants it fresh on open, and after an action that changes it. The agents and GitHub
- * are read at the same time, not one after the other. With `github` false only the agents
- * are read and the work's state is what was last read - the page's regular tick.
+ * the stage wants it fresh on open, and after an action that changes it. The agents arrive by
+ * push and are read here only when what is held is not current; GitHub is read alongside. With
+ * `github` false the work's state is what was last read - the page's regular tick.
  */
 export async function readStatusNow(name: string, github = true): Promise<WorkspaceStatus> {
-  agentsAt = 0;
   await serverStatuses();
   // dev-api's answer goes into the store as a push would; without one, what is held stands.
   if (serverDerives(name)) {
-    await Promise.all([github ? serverRefresh(name) : Promise.resolve(), refreshAgents()]);
+    await Promise.all([github ? serverRefresh(name) : Promise.resolve(), heardAgents()]);
 
     return knownStatus(name) || provisionalStatus(name);
   }
-  const [work] = await Promise.all([github ? readWork(name) : Promise.resolve({}), refreshAgents()]);
+  const [work] = await Promise.all([github ? readWork(name) : Promise.resolve({}), heardAgents()]);
   // Taken after the reads, so a push that landed during them is not written back over.
   const before = workspaceStatusStore.byName[name] || empty();
-  const agent = workspaceStatusStore.agents[name] || 'none';
+  const agent = agentOf(name);
   // A fix with no PR yet moves between Assess and Code on what the checkout says and what the
   // agent is doing, which the tick knows without GitHub - still through the store, so the move only
   // ever goes forward and never undoes a stored stage.
@@ -912,9 +893,9 @@ async function readStale(names: string[]): Promise<void> {
 }
 
 /**
- * The statuses of these workspaces, as last known: the agents' states refreshed when they are
- * more than fifteen seconds old, the work's read in the background when more than five
- * minutes old. Returns at once with what there is.
+ * The statuses of these workspaces, as last known: the agents' states as dev-api last pushed them
+ * (read once when this tab holds none, or none it can vouch for), the work's read in the
+ * background when more than five minutes old. Returns at once with what there is.
  */
 export async function workspaceStatuses(workspaces: { name: string; cluster?: string; preview?: boolean; role?: string; repo?: string }[]): Promise<Record<string, WorkspaceStatus>> {
   // Every workspace, not only local ones. The status is GitHub work (read by PR/issue number, the
@@ -937,10 +918,10 @@ export async function workspaceStatuses(workspaces: { name: string; cluster?: st
    * exactly this - so the same queue came out two different ways, one deck for a click out of
    * standard mode and another for a reload, decided by which call got there first.
    *
-   * It costs one GET, and only sometimes: fifteen-second throttle, and one in-flight refresh
-   * shared by every caller. The sidebar's poll pays nothing for it.
+   * It costs one GET, and only on a cold tab or one whose socket is down: after that the document
+   * is pushed, and one in-flight read is shared by every caller.
    */
-  await refreshAgents();
+  await heardAgents();
   void readStale(names);
   // A tab that found dev-api not answering asks again on this sweep, which is how its "as of" goes.
   if (server && statusDoc.failed) {
@@ -951,7 +932,7 @@ export async function workspaceStatuses(workspaces: { name: string; cluster?: st
 
   await Promise.all(names.map(async(name) => {
     const known = workspaceStatusStore.byName[name] || empty();
-    const agent = workspaceStatusStore.agents[name] || 'none';
+    const agent = agentOf(name);
     // The work's wording depends on the agent too, and the agent moves more often than
     // GitHub is read: a fix workspace whose agent has just gone idle says so now. Through the store,
     // so this soft move only carries Assess to Code and never undoes a stored stage.
@@ -1040,10 +1021,10 @@ export async function autoStopIdle(workspaces: IdleWorkspace[]): Promise<void> {
   }
   const now = Date.now();
 
-  // Blind is not idle. If the agent states have not been read successfully and recently - the
-  // agent pod is down, the token has expired - reading every workspace as `none` and stopping
-  // the lot would take working agents with it. So on stale state, stop nothing and wait.
-  if (!agentsAt || now - agentsAt > 2 * 60_000) {
+  // Blind is not idle. If the agent states this tab holds are not current - dev-api is not
+  // answering, or its own listing has failed or stopped - reading every workspace as `none` and
+  // stopping the lot would take working agents with it. So on stale state, stop nothing and wait.
+  if (!agentsCurrent()) {
     return;
   }
 
@@ -1067,7 +1048,7 @@ export async function autoStopIdle(workspaces: IdleWorkspace[]): Promise<void> {
       continue;
     }
 
-    const state = workspaceStatusStore.agents[w.name] || 'none';
+    const state = agentOf(w.name);
 
     // Busy or waiting on an answer. `none` on a running workspace is a dev server whose agent
     // pane is gone - left up with no conversation - which is exactly what should spin down.

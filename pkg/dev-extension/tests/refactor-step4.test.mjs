@@ -367,18 +367,20 @@ test('every pod lookup goes through the one memo, and every exec or proxy failur
   const agent = source('agent.ts');
   const api = source('api.ts');
 
-  // The agent pod's name and start time are one lookup, not two LISTs.
+  // The agent pod's name is one lookup, not a LIST per read. (Its start time went with step A3: it
+  // was for the browser's copy of the state rules.)
   assert.equal((agent.match(/\/v1\/pods\/\$\{ AGENT_NS \}/g) || []).length, 1);
   assert.match(fnOf(agent, 'export async function agentPod(): Promise<string | null> {'), /return \(await agentPodNow\(\)\)\?\.name \|\| null;/);
-  assert.match(fnOf(agent, 'export async function agentPodStartedAt(): Promise<number> {'), /return \(await agentPodNow\(\)\)\?\.startedAt \|\| 0;/);
+  assert.doesNotMatch(agent, /agentPodStartedAt/);
   assert.match(agent, /runningPods\.lookup\(`\$\{ AGENT_BASE \}\|\$\{ AGENT_NS \}`, AGENT_NS,/);
   assert.match(fnOf(api, 'export async function workspacePod(name: string): Promise<string | null> {'), /runningPods\.lookup\(`\$\{ BASE \}\|\$\{ namespace \}`, namespace,/);
 
-  // Forgotten: an exec that could not reach the pod (pod.ts and api.ts), a state service that
-  // stopped answering (pod-state.ts), and a workspace started or stopped from this page.
+  // Forgotten: an exec that could not reach the pod (pod.ts and api.ts), and a workspace started or
+  // stopped from this page. pod-state.ts reaches agents-api through dev-api since step A3 and names
+  // no pod, so a service that stops answering says nothing about the pod's name.
   assert.match(source('pod.ts'), /out\.transport = true;\n\s*out\.status = out\.status \|\| status;\n[^\n]*\n\s*forgetPod\(namespace, pod\);/);
   assert.equal((fnOf(api, 'export function podExecDetail(').match(/forgetPod\(namespace, pod\);/g) || []).length, 3);
-  assert.match(fnOf(source('pod-state.ts'), 'function down(it: Known, why: string): PodStateUnavailable {'), /forgetPod\(AGENT_NS, it\.pod\);/);
+  assert.doesNotMatch(source('pod-state.ts'), /forgetPod|podExec/);
   assert.match(fnOf(api, 'export async function setWorkspaceRunning('), /forgetPod\(workspaceNamespace\(name\)\);/);
 });
 
@@ -497,10 +499,10 @@ const IDLE_STOP_MS = 45 * 60_000;
 const idleSince = new Map<string, number>();
 const stopping = new Set<string>();
 const viewing = '';
-const workspaceStatusStore = new Proxy({ agents: {} }, { get: (t, k) => { it.reads++; return t[k]; } });
+const agentOf = (name: string) => { it.reads++; return 'none'; };
+const agentsCurrent = () => true;
 const persistIdle = () => { it.writes++; };
 const setWorkspaceRunning = async(name: string) => { it.stopped.push(name); };
-let agentsAt = Date.now();
 ${ fn }`);
   globalThis.autoStopRig = { reads: 0, writes: 0, stopped: [] };
   const mod = await import(pathToFileURL(path.join(dir, 'auto-stop.ts')).href);

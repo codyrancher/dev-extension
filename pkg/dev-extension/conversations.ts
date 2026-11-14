@@ -36,6 +36,7 @@ import { paneSendScript, paneReadyScript } from './pane-send.mjs';
 import { reportScript } from './agent-reads.mjs';
 import { podStateText, PodStateUnavailable } from './pod-state';
 import { forkScript, forkTitle, FORK_UUID_RE } from './pane-fork.mjs';
+import { watch as watchPath, pushed } from './events';
 
 /** Where the agents extension's API is. The agents extension made the agent pod, so this is its cluster. */
 const STUDIO_CLUSTER = 'local';
@@ -115,35 +116,6 @@ export async function listConversations(workspace: string): Promise<ProjectConve
   }));
 }
 
-export interface ConversationState {
-  id: string;
-  workspace: string;
-  /** Whether the pane is there - a tmux session in the agent pod. */
-  alive: boolean;
-  /** The last hook event the pane recorded (chat-hook.mjs), and when. */
-  event: string;
-  notification: string;
-  at: string;
-  /**
-   * Seconds since the conversation's OWN transcript last moved, or -1 when there is none. The
-   * hook only fires at a turn's edges; this is what says whether the turn is still going.
-   */
-  wroteAgo: number;
-  /**
-   * Seconds since the newest of its subagents' transcripts moved, or -1 when it has none.
-   *
-   * Apart from `wroteAgo`, because the two answer to different things: a Stop hook ends the
-   * main agent's turn and says nothing whatever about eleven subagents still writing. Counted
-   * into one number, each Stop briefly overruled them and the dot flickered.
-   */
-  subAgo: number;
-}
-
-/**
- * Every workspace conversation's state, in one exec: the last hook event each pane wrote
- * (`<sessions>/<id>.state.json`) and whether its tmux session exists. The state file is one
- * short JSON line, so the whole listing is small however many conversations there are.
- */
 /** The in-cluster API, addressed from here rather than through reviews.ts, which imports this file. */
 const DEV_API = `${ clusterBase(STUDIO_CLUSTER) }/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy`;
 
@@ -185,18 +157,6 @@ export interface ConversationSnapshot {
 }
 
 /**
- * Every conversation's state, from the in-cluster watcher rather than from an exec of our own.
- *
- * This was one exec per read, issued by whichever tab happened to be open - which is both the
- * expensive half (four a minute here, four more in the rail, four more in the strip) and the half
- * that cannot answer anything at all about the hours the page was shut. dev-api watches the pod now
- * (server.mjs, reconcileConversations) and keeps a document, so this is a GET.
- *
- * null when the watcher has nothing to say, which is a real case and not an error: for the twenty
- * seconds after every publish dev-api is being replaced. Every caller falls back to the exec, and
- * the fallback is why the rail does not go blank on a release.
- */
-/**
  * A snapshot out of dev-api's own answer: the guard and the shape, in one place.
  *
  * This exists because `/conversations` is now watched on the page's socket, and a watched path
@@ -213,19 +173,14 @@ export interface ConversationSnapshot {
  */
 export function snapshotFromAnswer(answer: Json): ConversationSnapshot | null {
   /*
-   * Nothing to say is not the same as nothing there, and this is where standard mode breaks.
+   * Nothing to say is not the same as nothing there.
    *
-   * The rail, the conversations page and every workspace's status all read `conversationStates`,
-   * which prefers this and falls back to an exec. The guard used to be `!answer?.conversations`,
-   * and an empty array is truthy - so for the half minute after dev-api restarts, before its first
-   * listing has run, this answered "a snapshot with no conversations" and every one of those
-   * surfaces drew an empty list instead of asking the pod itself. A restart happens on every
-   * release, and while two tabs were rewriting its ConfigMap it happened every few minutes.
-   *
-   * So: a snapshot is only used when it is actually saying something. Empty, stale, or a listing
-   * that failed all fall through to the exec, which is slower and always right. Focus keeps the
-   * snapshot for what it is for - what happened while nothing was watching - and standard never
-   * waits on it to be healthy.
+   * The guard used to be `!answer?.conversations`, and an empty array is truthy - so for the half
+   * minute after dev-api restarted, before its first listing had run, this answered "a snapshot
+   * with no conversations" and the deck drew every agent as gone. So a snapshot is only used when
+   * it is actually saying something: empty, stale, or a listing that failed leave Focus with what
+   * it held. What each conversation is DOING, for every other surface, is `heardConversations`
+   * below, which keeps the document whatever it says and lets the page say how old it is.
    */
   if (!answer?.conversations?.length || answer.stale || answer.ok === false) {
     return null;
@@ -242,18 +197,18 @@ export function snapshotFromAnswer(answer: Json): ConversationSnapshot | null {
 }
 
 /**
- * A read of the agent pod: the state service where it can, the exec where it cannot.
+ * A read of the agent pod: agents-api through dev-api where it can, the exec where it cannot.
  *
- * The same shape `sessionScript` keeps in agent.ts, for the two readers here that ran on a
- * timer. `PodStateUnavailable` is the only thing `podStateText` throws and it means exactly
- * "ask the old way" - a pod whose seed predates the route, a cluster that does not allow
- * `pods/proxy`, a service inside its cooldown. Anything else belongs to the caller.
+ * The same shape `sessionScript` keeps in agent.ts, for the reader here that runs on a timer.
+ * `PodStateUnavailable` is the only thing `podStateText` throws and it means exactly "ask the old
+ * way" - a dev-api or a service that is not answering, a route one of them does not have yet, a
+ * service inside its cooldown. Anything else belongs to the caller. Step A4 takes the exec away.
  *
  * The script is a thunk because building it is not free and the HTTP path never needs it.
  */
 async function readAgent(pod: string, path: string, script: () => string): Promise<string> {
   try {
-    return await podStateText(pod, path);
+    return await podStateText(path);
   } catch (e) {
     if (!(e instanceof PodStateUnavailable)) {
       throw e;
@@ -271,171 +226,161 @@ export async function conversationSnapshot(): Promise<ConversationSnapshot | nul
   return snapshotFromAnswer(answer);
 }
 
-/**
- * The states a snapshot already contains, without asking for it again.
- *
- * Split out of `conversationStates` so a view that is handed the snapshot - one watching
- * `/conversations` on the page's socket rather than fetching it - derives from the value it was
- * pushed instead of making the round trip the push was meant to replace. `conversationStates`
- * below is this plus the read, and is still what a one-off caller wants.
- */
-function statesFromSnapshot(snapshot: ConversationSnapshot): ConversationState[] {
-  return Object.values(snapshot.conversations)
-    .filter((c) => c.kind === 'workspace' && c.state !== 'gone')
-    .map((c) => ({
-      id:           c.id,
-      workspace:    c.workspace,
-      alive:        !!c.alive,
-      event:        c.event || '',
-      notification: c.note || '',
-      at:           c.changedAt || '',
-      wroteAgo:     Number(c.wroteAgo ?? -1),
-      // -1 until dev-api's watcher reports it, which waits on `sessions.sh states-all` in
-      // the Agents repo giving the subagents a column of their own. -1 reads as "cannot
-      // tell them apart" and behaves exactly as this did before; the exec fallback below
-      // does report it today.
-      subAgo:       Number(c.subAgo ?? -1),
-    }));
-}
-
-export async function conversationStates(): Promise<ConversationState[]> {
-  const snapshot = await conversationSnapshot();
-
-  if (snapshot) {
-    return statesFromSnapshot(snapshot);
-  }
-
-  return conversationStatesByExec();
-}
-
-/**
- * What every workspace's agents are doing, asked of the agents half itself.
- *
- * Two questions, crossed, and that is the whole of the fix this is:
- *
- *   1. which conversations a workspace HAS - the pod's own session directories.
- *   2. what each conversation is DOING - the pod's own states verb.
- *
- * `conversationStates` below answers the second alone and infers the first from it, which is
- * how a workspace came to read "agent idle" with nothing running in it: the states it reads
- * come from dev-api's watcher document, a conversation's entry outlives the conversation, and
- * an id is attributed to a workspace by parsing it - so one leftover entry naming
- * `p-lte-pr-19380-2` made the workspace idle whether or not that conversation was still there.
- * A state for a conversation the pod does not list is now dropped rather than counted.
- *
- * `null` when the agents half cannot answer - a bundle older than this one, or a pod that is
- * away - so a caller can keep what it had rather than publish "nothing is running anywhere".
- */
-export async function agentConversations(): Promise<{ id: string; workspace: string; state: AgentActivity }[] | null> {
-  const api = studioApi();
-
-  if (!api?.agent?.projectConversations) {
-    return null;
-  }
-
-  try {
-    const rows = await api.agent.projectConversations();
-
-    return rows.map((row) => ({ id: row.id, workspace: row.project, state: row.state }));
-  } catch {
-    return null;
-  }
-}
-
-/**
- * One workspace's conversations and what each is doing, by id.
- *
- * The same pair as above for a single workspace, which is two execs scoped to it rather than to
- * the pod: what a page already looking at one workspace wants. A conversation the pod lists but
- * the states verb does not mention has never run, and comes back as `none`.
- */
-export async function workspaceAgentStates(workspace: string): Promise<Record<string, AgentActivity>> {
-  const api = await requireAgents();
-  const [sessions, states] = await Promise.all([
-    api.agent.projectSessions(workspace),
-    api.agent.states ? api.agent.states(workspace) : Promise.resolve({} as Record<string, AgentActivity>),
-  ]);
-
-  return Object.fromEntries(sessions.map((session) => [session.id, states[session.id] || 'none']));
-}
-
 /** Look now, for a caller that has just changed something. One call, best effort. */
 export function refreshConversations(): Promise<void> {
   return devFetch(`${ DEV_API }/conversations/refresh`, { method: 'POST' }).then(() => undefined).catch(() => undefined);
 }
 
-async function conversationStatesByExec(): Promise<ConversationState[]> {
-  const api = await requireAgents();
-  const pod = await api.agent.pod().catch(() => null);
+// ── What each conversation is doing ───────────────────────────────────────────────────────────
+//
+// dev-api's to say, and nobody else's. agents-api works each conversation's state out with the one
+// copy of the rules (agent-activity.mjs), dev-api folds it into its `/conversations` document and
+// pushes that on the page's socket, and every surface here draws from that one document: the
+// sidebar's dot (workspace-status.ts), the rail's tabs, the drawer's, Focus. The page used to read
+// the pod's raw signals and run the rules itself, in three places, and the copies were how a dot
+// and a tab came to say different things about one conversation.
+//
+// When dev-api cannot say, the page keeps what it last heard and says how old it is (statusNote)
+// rather than working a state out of something else.
 
-  if (!pod) {
-    return [];
+/** The fallback poll's cadence while the page's socket is down. A push needs none. */
+const CONVERSATIONS_POLL_MS = 15_000;
+/** How long a document read rather than pushed stands before a caller that needs it current reads again. */
+const CONVERSATIONS_FRESH_MS = 30_000;
+/** The states that are an agent. `none` (nobody has opened it) and `gone` (it ended) are no agent. */
+const AGENT_STATES = new Set(['working', 'input', 'idle', 'finished']);
+
+/**
+ * The `/conversations` answer this tab last heard, when it was last known current, and whether the
+ * last read of it went unanswered.
+ */
+export const conversationsHeard: { answer: Json; at: number; failed: boolean } = { answer: null, at: 0, failed: false };
+const conversationListeners = new Set<(answer: Json) => void>();
+let conversationsWatched = false;
+let conversationsReading: Promise<Json> | null = null;
+
+/** A document heard, pushed or read, handed to whoever listens. */
+function takeConversations(answer: Json): void {
+  if (!Array.isArray(answer?.conversations) || answer === conversationsHeard.answer) {
+    return;
   }
-  // The hook file says what claude last told us; the transcript says whether anything is
-  // still happening. Both are needed: a hook only fires at a turn's edges, so a turn that
-  // spends twenty minutes inside subagents looks finished to it - and the subagents write
-  // their own transcripts beside the session's, which is what gives them away.
-  const script = [
-    'export PATH=/workspace/.home/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH',
-    `cd ${ AGENT_WORKSPACE }/sessions 2>/dev/null || exit 0`,
-    'now=$(date +%s)',
-    'for f in p-*.state.json; do',
-    '  [ -f "$f" ] || continue',
-    '  id=${f%.state.json}; a=no; sub=0',
-    '  if [ "$(id -u)" = 0 ]; then setpriv --reuid=1000 --regid=1000 --init-groups env HOME=/workspace/.home tmux has-session -t "mc-$id" 2>/dev/null && a=yes; else tmux has-session -t "mc-$id" 2>/dev/null && a=yes; fi',
-    '  t=$(sed -n \'s/.*"transcript":"\\([^"]*\\)".*/\\1/p\' "$f" | head -1); m=0',
-    '  if [ -n "$t" ] && [ -f "$t" ]; then',
-    '    m=$(stat -c %Y "$t" 2>/dev/null || echo 0)',
-    // A transcript whose last dated line ends a turn moved for the CLI's own housekeeping, not
-    // for work: see `states` in seed/agent/sessions.sh, which this has to agree with.
-    '    l=$(tail -c 65536 "$t" 2>/dev/null | grep \'"timestamp":"\' | tail -n 1)',
-    '    case "$l" in *\'"type":"system","subtype":"turn_duration"\'*|*\'"type":"system","subtype":"stop_hook_summary"\'*|*\'"type":"system","subtype":"away_summary"\'*) m=0 ;; esac',
-    // The subagents are counted SEPARATELY rather than folded into the same number. A hook
-    // fires for the main agent and speaks only for it, so the margin that lets a Stop overrule
-    // a transcript that is still settling must be weighed against the main transcript alone -
-    // folded together, every Stop overruled the subagents too, and the state flickered to idle
-    // for a few seconds each time the main agent finished a turn. See activityBucket.
-    '    for s in "${t%.jsonl}"/subagents/*.jsonl; do',
-    '      [ -f "$s" ] || continue',
-    '      sm=$(stat -c %Y "$s" 2>/dev/null || echo 0); [ "$sm" -gt "$sub" ] && sub=$sm',
-    '    done',
-    '  fi',
-    '  if [ "$m" -gt 0 ]; then wrote=$((now - m)); else wrote=-1; fi',
-    '  if [ "$sub" -gt 0 ]; then subw=$((now - sub)); else subw=-1; fi',
-    '  printf "%s\t%s\t%s\t%s\t%s\n" "$id" "$a" "$wrote" "$subw" "$(head -c 800 "$f" | tr -d "\n\t")"',
-    'done',
-  ].join('\n');
-  const listing = await podExecOnce(api.agent.namespace, pod, api.agent.container, ['/bin/sh', '-c', script], AGENT_BASE).catch(() => '');
-  const out: ConversationState[] = [];
-
-  for (const line of listing.split('\n')) {
-    const [id, alive, wrote, sub, json] = line.replace(/\r$/, '').split('\t');
-
-    // A workspace's conversation, whatever its id carries: `conversationProject` is what tells
-    // `p-foo-bar-2` (workspace foo-bar) from `p-foo_bar-2` (workspace foo, started at `bar`).
-    const workspace = conversationProject(id);
-
-    if (!workspace) {
-      continue;
-    }
-    let event: Json = {};
-
+  Object.assign(conversationsHeard, { answer, at: Date.now(), failed: false });
+  for (const listener of [...conversationListeners]) {
     try {
-      event = JSON.parse(json || '{}');
-    } catch { /* a state file caught mid-write; the next poll reads it whole */ }
-    out.push({
-      id,
-      workspace,
-      alive:        alive === 'yes',
-      event:        String(event.event || ''),
-      notification: String(event.notification || ''),
-      at:           String(event.at || ''),
-      wroteAgo:     Number(wrote ?? -1),
-      subAgo:       Number(sub ?? -1),
-    });
+      listener(answer);
+    } catch { /* one listener's bug is not every listener's */ }
+  }
+}
+
+/**
+ * One read of the document, shared by whoever wants one meanwhile: the socket's fallback poll and a
+ * caller that cannot wait for a push. A read that is answered says the document is current; one
+ * that is not says this tab cannot vouch for it.
+ */
+function readConversations(): Promise<Json> {
+  conversationsReading ||= devFetch(`${ DEV_API }/conversations`).then((answer) => {
+    conversationsHeard.at = Date.now();
+    conversationsHeard.failed = false;
+
+    return answer;
+  }, (e) => {
+    conversationsHeard.failed = true;
+    throw e;
+  }).finally(() => {
+    conversationsReading = null;
+  });
+
+  return conversationsReading;
+}
+
+/**
+ * Whether what this tab holds is current: dev-api is pushing it, or it was read lately, and the
+ * last read was answered. Not whether dev-api's own listing is - the document says that itself
+ * (`ok`, `stale`, `detail`).
+ */
+export function conversationsCurrent(): boolean {
+  return !!conversationsHeard.answer && !conversationsHeard.failed &&
+    (pushed('/conversations') || Date.now() - conversationsHeard.at < CONVERSATIONS_FRESH_MS);
+}
+
+/**
+ * dev-api's `/conversations` as this tab holds it, watched on the page's socket from the first call
+ * for as long as the tab is open, and read now when what is held is not known to be current.
+ *
+ * `null` when dev-api has never answered this tab. Otherwise what was last heard, however old -
+ * `conversationsCurrent` says whether it is - because what a page shows when dev-api is not
+ * answering is what it last knew and since when, not nothing and not a guess.
+ */
+export async function heardConversations(): Promise<Json | null> {
+  if (!conversationsWatched) {
+    conversationsWatched = true;
+    watchPath('/conversations', takeConversations, { every: CONVERSATIONS_POLL_MS, read: readConversations });
+  }
+  if (!conversationsCurrent()) {
+    takeConversations(await readConversations().catch(() => null));
+  }
+
+  return conversationsHeard.answer;
+}
+
+/** Every document from now on, and the one held now if there is one. Returns the unlisten. */
+export function onConversations(listener: (answer: Json) => void): () => void {
+  conversationListeners.add(listener);
+  if (conversationsHeard.answer) {
+    listener(conversationsHeard.answer);
+  }
+  void heardConversations();
+
+  return () => {
+    conversationListeners.delete(listener);
+  };
+}
+
+/**
+ * What each conversation in a document is doing, by id: one workspace's, or every one - the
+ * drawer's too - when none is named. Only the ones that are an agent; a missing id is none.
+ */
+export function agentStatesIn(answer: Json, workspace = ''): Map<string, AgentActivity> {
+  const out = new Map<string, AgentActivity>();
+
+  for (const c of (answer?.conversations || []) as Json[]) {
+    if ((!workspace || c?.workspace === workspace) && AGENT_STATES.has(c?.state)) {
+      out.set(String(c.id), c.state as AgentActivity);
+    }
   }
 
   return out;
+}
+
+/**
+ * What each conversation is doing, by id, as dev-api's document says (`agentStatesIn`). `null`
+ * when dev-api has never answered this tab: not known, which a caller says - or keeps what it had -
+ * rather than drawing every agent as stopped.
+ */
+export async function conversationStatesById(workspace = ''): Promise<Map<string, AgentActivity> | null> {
+  const answer = await heardConversations();
+
+  return answer ? agentStatesIn(answer, workspace) : null;
+}
+
+/**
+ * One workspace's conversations and what each is doing, by id.
+ *
+ * Two questions, crossed: which conversations the workspace HAS - the pod's own session
+ * directories (`projectSessions`) - and what each is DOING, from dev-api's document. A
+ * conversation the pod lists and the document has no agent for is `none`; one the document has
+ * and the pod does not list is not this workspace's any more, and is left out. It throws when
+ * dev-api has never answered, so the rail keeps the tabs it had.
+ */
+export async function workspaceAgentStates(workspace: string): Promise<Record<string, AgentActivity>> {
+  const api = await requireAgents();
+  const [sessions, states] = await Promise.all([api.agent.projectSessions(workspace), conversationStatesById(workspace)]);
+
+  if (!states) {
+    throw new Error('dev-api has not said what this workspace\'s conversations are doing.');
+  }
+
+  return Object.fromEntries(sessions.map((session) => [session.id, states.get(session.id) || 'none']));
 }
 
 export interface AgentReport {
@@ -807,8 +752,9 @@ export interface StudioBrowserApi {
      * the page answers without it, and '' and undefined both read as claude. */
     projectSessions(project: string): Promise<{ id: string; title: string; cli?: string }[]>;
     /**
-     * What each conversation is doing, by id, as the pod decides it. A conversation that has
-     * never run has no entry, so a missing id means no agent.
+     * What each conversation is doing, by id, as dev-api's document says. A conversation that has
+     * never run has no entry, so a missing id means no agent. Nothing here calls it any more: this
+     * page reads the document itself (`conversationStatesById`).
      *
      * Optional, like `cli` above and for the same reason: a page can be holding a bundle older
      * than this one, and every caller has a path that does not need it.

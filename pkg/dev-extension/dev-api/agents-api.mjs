@@ -8,6 +8,10 @@
 // token when the pod has minted one, and replaces it when it has fallen behind the seed - one
 // exec at a time, backing off, so a pod that cannot run it is not exec'd in a loop.
 //
+// Since step A3 a page reaches it through dev-api too, rather than through the apiserver's pods
+// proxy with a token and a start of its own: `relay` passes one of the reads named below through
+// as agents-api answered it.
+//
 // Inlined into server.mjs by gen-dev-api.mjs, so every top-level name here is in the server's
 // scope: they all start with `agentsApi`/`AGENTS_API`.
 
@@ -32,6 +36,34 @@ const AGENTS_API_FRAME_MAX = 8 * 1024 * 1024;
 
 /** A name the Service cannot be found by: the install step has not made it, and an exec cannot. */
 const AGENTS_API_NO_SERVICE = new Set(['ENOTFOUND', 'EAI_AGAIN']);
+
+/**
+ * The reads a page may make of agents-api through dev-api (`GET /agents-api/<route>`), and nothing
+ * else: the ones the browser made through the apiserver's pods proxy until step A3.
+ *
+ * Reads only, named one by one. agents-api serves more than this - `/conversations`, which dev-api
+ * folds into its own document and serves itself, and `/ready`, `/queued`, `/states`, which no page
+ * reads - and a route added there is not a route a page can reach until it is added here.
+ */
+export const AGENTS_API_PASS_READS = ['/sessions', '/project-sessions', '/origins', '/report', '/chat', '/earlier', '/options', '/thinking', '/commands'];
+/** The one stream a page follows: the watch names it reads (pod-state.ts, the feed). */
+export const AGENTS_API_PASS_STREAMS = ['/stream'];
+
+/**
+ * The agents-api route a pass-through path asks for, and whether it streams; null for one that is
+ * not passed through. `/agents-api/sessions` is `/sessions`; nothing else in the path is.
+ *
+ * @returns {{ route: string, stream: boolean } | null}
+ */
+export function agentsApiPassRoute(pathname) {
+  const route = /^\/agents-api(\/[a-z-]+)$/.exec(String(pathname || ''))?.[1] || '';
+
+  if (AGENTS_API_PASS_STREAMS.includes(route)) {
+    return { route, stream: true };
+  }
+
+  return AGENTS_API_PASS_READS.includes(route) ? { route, stream: false } : null;
+}
 
 /**
  * What to do about one answer, before anything in it is believed.
@@ -150,7 +182,8 @@ export function agentsApiFrames(buffer) {
 }
 
 /**
- * The client: `call(path)` answers the body of a usable reply or throws, supervising on the way.
+ * The client: `call(path)` answers the body of a usable reply or throws, supervising on the way;
+ * `relay(path)` hands back the reply itself, for a page's read dev-api passes through.
  *
  * @param {{ url?: string, want?: number, fetch: Function, exec: (verb: string) => Promise<{ out: string, pod?: string }>,
  *   holder?: () => boolean, log?: (line: string) => void, now?: () => number, readMs?: number }} deps
@@ -265,7 +298,8 @@ export function agentsApiSupervisor({
     return reason;
   }
 
-  function used(answer) {
+  /** A usable answer, whoever asked: the service is working again. */
+  function fine(answer) {
     if (!held.ok && held.lastError) {
       log(`answering again, version ${ answer.version }`);
     }
@@ -273,6 +307,10 @@ export function agentsApiSupervisor({
     held.lastError = '';
     // Working again: the next failure waits out what is left of this backoff and no more.
     held.backoffMs = 0;
+  }
+
+  function used(answer) {
+    fine(answer);
     held.pid = Number(answer.body?.service?.pid || answer.body?.pid) || 0;
     if (held.claiming && held.pid) {
       held.ours = held.pid;
@@ -319,6 +357,89 @@ export function agentsApiSupervisor({
     // What agents-api itself answered, 0 for nothing: a caller can tell a route it lacks from an outage.
     error.upstream = answer.status;
     throw error;
+  }
+
+  /**
+   * One request made as dev-api, for a page whose read it passes through (`GET /agents-api/<route>`).
+   *
+   * The token is added on the way; the service's answer comes back as it was sent: `{ status,
+   * version, type, text }`, or for a stream `{ status, version, type, body }` with the body unread,
+   * for the caller to pipe without holding any of it. `status` 0 is nothing answering, with the
+   * error's `code`. Never throws.
+   *
+   * Supervised as `call` is, because a page's read is as good a sign as any that the service is
+   * down, has minted another token or is behind the seed: the exec runs (the lease holder's, within
+   * the backoff), and the request is made once more. Whatever that second answer is goes back, 404
+   * and all - the page reads its version before its status, which is what lets a 404 from this
+   * service mean "not this route" and dev-api's own 404 mean "not passed through".
+   */
+  async function relay(path, { stream = false, signal } = {}) {
+    if (held.running) {
+      await held.running;
+    }
+
+    let answer = await relayOnce(path, stream, signal);
+
+    heard(answer);
+
+    const decision = agentsApiDecision(answer, {
+      want, holder: holder(), now: now(), retryAt: held.retryAt,
+    });
+
+    if (decision !== 'use' && (held.running || decision !== 'wait')) {
+      await answer.body?.cancel().catch(() => {});
+      if (!held.running) {
+        log(`${ agentsApiReason(answer, want) } (a page's ${ path.split('?')[0] }); running state-api.sh ${ decision === 'token' ? 'status' : decision }`);
+      }
+      await (held.running || supervise(decision));
+      answer = await relayOnce(path, stream, signal);
+      heard(answer);
+    }
+    if (agentsApiDecision(answer, { want, holder: false, retryAt: Infinity }) === 'use') {
+      fine(answer);
+    }
+
+    return answer;
+  }
+
+  async function relayOnce(path, stream, signal) {
+    // A read is bounded as dev-api's own are; a stream is not, and ends when the page goes.
+    const limits = [stream ? null : AbortSignal.timeout(readMs), signal].filter(Boolean);
+
+    try {
+      const resp = await fetchFn(`${ url }${ path }`, {
+        headers: { accept: stream ? 'text/event-stream' : 'application/json', ...(held.token ? { 'x-state-token': held.token } : {}) },
+        signal:  limits.length > 1 ? AbortSignal.any(limits) : limits[0],
+      });
+      const version = Number(resp.headers.get('x-state-api')) || 0;
+      const type = resp.headers.get('content-type') || '';
+
+      if (stream) {
+        return {
+          status: resp.status, version, type, body: resp.body,
+        };
+      }
+
+      const text = await resp.text();
+      let said = 0;
+
+      // The header is on every answer the service sends; the body's own is for one that lost it.
+      if (!version) {
+        try {
+          said = Number(JSON.parse(text)?.version) || 0;
+        } catch { /* not JSON: no version, which is what the caller is told */ }
+      }
+
+      return {
+        status: resp.status, version: version || said, type, text,
+      };
+    } catch (e) {
+      const cause = e?.cause || e;
+
+      return {
+        status: 0, version: 0, code: String(cause?.code || cause?.name || ''), error: String(cause?.message || e),
+      };
+    }
   }
 
   /**
@@ -442,6 +563,6 @@ export function agentsApiSupervisor({
   }
 
   return {
-    call, follow, report, held,
+    call, relay, follow, report, held,
   };
 }

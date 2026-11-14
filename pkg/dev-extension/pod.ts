@@ -9,9 +9,6 @@ import { FIND_FORMAT, parseListing } from './fs-listing.mjs';
 import { devFetch } from './api';
 import { forgetPod } from './pod-memo.mjs';
 
-// For pod-state.ts, which takes everything about the agent pod from here.
-export { forgetPod };
-
 /** The cluster the agent pod is in, which is this Rancher's own. */
 const EXT_CLUSTER = 'local';
 

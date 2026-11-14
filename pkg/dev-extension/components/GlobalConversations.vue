@@ -178,7 +178,8 @@ export default {
       this.sessions = this.sessions.map((s) => {
         const at = now.get(s.id);
 
-        return at ? { ...s, title: this.renaming === s.id ? s.title : at.title, state: at.state } : { ...s, state: 'none' };
+        // No state is dev-api not having said (agentSessions): the dot keeps what it had.
+        return at ? { ...s, title: this.renaming === s.id ? s.title : at.title, state: at.state ?? s.state } : { ...s, state: 'none' };
       });
     },
 

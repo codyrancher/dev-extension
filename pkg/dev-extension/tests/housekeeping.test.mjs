@@ -246,7 +246,7 @@ test('the wiring: reads that were given up on stay given up on', () => {
   const agent = fs.readFileSync(path.join(here, '..', 'agent.ts'), 'utf8');
 
   assert.match(tools, /held && Date\.now\(\) - held\.at < DEV_SERVER_FRESH_MS/);
-  assert.match(agent, /podStateText\(pod, '\/origins'\)/);
+  assert.match(agent, /podStateText\('\/origins'\)/);
 });
 
 for (const script of ['gen-dev-api.mjs', 'gen-seed.mjs']) {

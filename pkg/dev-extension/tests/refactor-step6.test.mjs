@@ -236,10 +236,12 @@ test('statuses: the takers go through one versioned store, and the document is t
   assert.match(fnOf(statuses, 'async function serverRefresh('), /serverTaken\.take\(\{ \.\.\.answer\.status, name \}\)/);
   assert.doesNotMatch(statuses, /setStatus\(name, \{ \.\.\.\(workspaceStatusStore\.byName\[name\] \|\| empty\(\)\), \.\.\.fromServer\(s\) \}\)/, 'the old taker is gone');
 
-  // rev, gen and error come across; freshness is not invented; agent and manual stay this tab's.
+  // rev, gen and error come across; freshness is not invented; manual stays this tab's. The agent
+  // comes across too since step A3: it is dev-api's, and the tab no longer works one out.
   assert.match(from, /rev: {8}Number\(s\.rev\) \|\| 0,\s+gen: {8}String\(s\.gen \?\? ''\),\s+error: {6}String\(s\.error \|\| ''\),/);
   assert.match(from, /readAt: {5}Number\(s\.readAt\) \|\| 0,/);
-  assert.doesNotMatch(from, /Date\.now\(\)|agent:|manual:/);
+  assert.match(from, /agent: {6}\(s\.agent \|\| 'none'\) as AgentState,/);
+  assert.doesNotMatch(from, /Date\.now\(\)|manual:/);
 });
 
 test('statuses: a workspace dev-api derives is never worked out by the tab in its place', () => {
@@ -248,7 +250,7 @@ test('statuses: a workspace dev-api derives is never worked out by the tab in it
   const now = fnOf(statuses, 'export async function readStatusNow(');
 
   assert.doesNotMatch(readWork, /serverRefresh|serverStatuses/, 'readWork is the tab\'s own reading only');
-  assert.match(now, /if \(serverDerives\(name\)\) \{\s+await Promise\.all\(\[github \? serverRefresh\(name\) : Promise\.resolve\(\), refreshAgents\(\)\]\);\s+return knownStatus\(name\) \|\| provisionalStatus\(name\);/);
+  assert.match(now, /if \(serverDerives\(name\)\) \{\s+await Promise\.all\(\[github \? serverRefresh\(name\) : Promise\.resolve\(\), heardAgents\(\)\]\);\s+return knownStatus\(name\) \|\| provisionalStatus\(name\);/);
   assert.ok(now.indexOf('const before = workspaceStatusStore.byName[name]') > now.indexOf('readWork(name)'), 'what is held is read after the reads');
   assert.match(fnOf(statuses, 'function serverDerives('), /return server !== false && !bug && \(pr > 0 \|\| isFix\(name\)\);/);
   // The tab's own derivation, and the stage writes it makes, only for a dev-api from before the route.

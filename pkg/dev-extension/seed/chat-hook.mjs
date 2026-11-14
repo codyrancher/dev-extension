@@ -136,13 +136,16 @@ try {
 }
 
 /**
- * Tell the watcher to look now, on the three events that settle a turn.
+ * Tell the watcher to look now, on the event that starts a turn and the three that settle one.
  *
  * The state file above is the record; this is the doorbell. dev-api follows these conversations
  * through agents-api's change stream (server.mjs, the conversation listing), which reaches it a few
  * seconds after agents-api next lists them; the doorbell has dev-api ask for a list read after this
- * file was written, for the one thing this is really for: a card the person put aside until its
- * agent stopped, which should come back when it stopped.
+ * file was written. A Stop is what this was first for: a card the person put aside until its agent
+ * stopped, which should come back when it stopped. UserPromptSubmit is the other edge, and the page
+ * now draws every agent's dot from dev-api's document rather than working it out itself: a turn
+ * shorter than agents-api's two-second tick was never `working` there, so without this the dot
+ * did not move for it at all, and a longer one moved only when the tick came round.
  *
  * It carries no state. agents-api re-reads everything itself, and it must - the two facts that
  * decide a conversation's state are tmux liveness and the transcript's mtime, and a hook can see
@@ -155,7 +158,8 @@ try {
  *
  * Bounded and swallowed, because of the rule above: one second, no retry, every failure ignored. A
  * dev-api that is rolling - which happens on every release - must not add a second to somebody's
- * turn, and the stream and the minute's read are what make losing this harmless.
+ * turn, and the stream and the minute's read are what make losing this harmless. That matters
+ * most on UserPromptSubmit, which claude waits on before the turn starts.
  */
 // The staged context, as the hook's answer. Written synchronously: stdout is a pipe, and the
 // process.exit below would cut an asynchronous write short.
@@ -165,7 +169,7 @@ if (context.trim()) {
   } catch { /* a hook must never fail the turn it is observing */ }
 }
 
-const NOTIFY = new Set(['Stop', 'Notification', 'SessionEnd']);
+const NOTIFY = new Set(['UserPromptSubmit', 'Stop', 'Notification', 'SessionEnd']);
 
 if (NOTIFY.has(event.event)) {
   const api = process.env.CLAUDE_HARNESS_API || 'http://dev-api.dev-system.svc.cluster.local:8080';

@@ -719,13 +719,14 @@ test('dev-api exposes it, documents it, and only the lease holder supervises', (
   assert.match(server, /setInterval\(listingFloor, AGENTS_LISTING_FLOOR_MS \/ 4\);/);
 });
 
-test('one copy of the rules: agents-api and the browser call it, and chat-state no longer holds one', () => {
+test('one copy of the rules: agents-api calls it, and neither chat-state nor the browser holds one', () => {
   // dev-api takes each state from agents-api since A2, and keeps only the rules' settle window.
   assert.match(server, /^import \{ POD_SETTLE_MS \} from '\.\.\/agent-activity\.mjs';$/m);
   assert.doesNotMatch(server, /activityBucket\(/);
   assert.doesNotMatch(server, /function conversationState\(|const SPEAKS_LAST\b|const WORKING_WINDOW_S\b|const POD_SETTLE_MS/);
   assert.doesNotMatch(source('chat-state.mjs'), /activityBucket|SPEAKS_LAST_EVENTS|POD_SETTLE_MS/);
-  assert.match(source('agent.ts'), /import \{ activityBucket \} from '\.\/agent-activity\.mjs';/);
+  // The browser called it too until step A3; it takes each state from dev-api's document now.
+  assert.doesNotMatch(source('agent.ts'), /agent-activity\.mjs'|activityBucket\(/);
   assert.doesNotMatch(source('agent-activity.mjs'), /^import /m, 'it imports nothing: it is inlined and copied flat');
 });
 
@@ -734,8 +735,10 @@ test('the browser and dev-api want the same version, so neither replaces what th
 
   assert.equal(Number(/^const VERSION = (\d+);$/m.exec(service)[1]), AGENTS_API_VERSION);
   assert.equal(Number(/^const WANT_VERSION = (\d+);$/m.exec(source('pod-state.ts'))[1]), AGENTS_API_VERSION);
-  // The browser's path is as it was: it neither knows the new routes nor the Service.
-  assert.doesNotMatch(source('pod-state.ts'), /\/conversations|agents-api/);
+  // The browser reaches agents-api through dev-api since step A3: it knows neither the Service nor a
+  // token, and still reads the version off every answer.
+  assert.doesNotMatch(source('pod-state.ts'), /agents-api\.dev-agents|x-state-token|8111/);
+  assert.match(source('pod-state.ts'), /services\/http:dev-api:8080\/proxy\/agents-api/);
 });
 
 test('the seed carries the new modules flat, and its service loads them without a top-level import', () => {

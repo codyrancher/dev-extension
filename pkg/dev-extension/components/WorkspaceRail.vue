@@ -3141,12 +3141,12 @@ export default {
     /**
      * What each of this workspace's conversations is doing.
      *
-     * Asked of the agents half about THIS workspace: its conversations, and the state of each
-     * (workspaceAgentStates). It used to read every conversation in the dashboard out of
-     * dev-api's watcher document and keep the lines whose id parsed to this workspace's name -
-     * which meant a state left behind by a conversation that had gone still lit a tab, and a
-     * workspace with nothing in it still reported an idle agent. The pod lists what is actually
-     * there, and a state for anything it does not list is not this workspace's business.
+     * THIS workspace's conversations as the pod lists them, each with its state from dev-api's
+     * document (workspaceAgentStates) - the document the sidebar's dot is ranked from, so a tab and
+     * the dot cannot disagree. Crossed with the pod's list because a state for a conversation the
+     * pod no longer has is not this workspace's business: a tab lit by one is how a workspace with
+     * nothing in it once reported an idle agent. When dev-api has not answered, the tabs stay as
+     * they were.
      *
      * A conversation that has never run is `none` and is not a pane; everything else is.
      */

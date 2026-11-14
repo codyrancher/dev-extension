@@ -538,6 +538,18 @@ export function watch(path: string, onValue: Listener, opts: { every?: number; r
   };
 }
 
+/**
+ * Whether a watched path is arriving by push now: the socket is up and a frame of it has come, so
+ * what was last delivered is current until the next one says otherwise. Polling is not this - a
+ * poll that fails says nothing to the listeners - so a caller that must know its value is current
+ * asks for itself when this is false.
+ */
+export function pushed(path: string): boolean {
+  const held = watches.get(path);
+
+  return up && !!held?.seen && !held.timer;
+}
+
 /** For a page that has just changed something and does not want to wait for the next read. */
 export function nudge(path: string, opts: { force?: boolean } = {}): void {
   const held = watches.get(path);

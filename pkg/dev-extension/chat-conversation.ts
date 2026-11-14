@@ -888,7 +888,7 @@ export function useConversation(source: () => ConversationSource) {
    * This is the read that was costing: a live conversation polls every 1.5 seconds, so two of
    * them opened about eighty exec sockets a minute - a WebSocket handshake and a forked process
    * each - to learn something that usually had not changed. The pod serves the same script now,
-   * over a plain GET.
+   * over a plain GET, which dev-api passes through to it (pod-state.ts).
    *
    * Two conditions, and both are about whether the pod that answers is the pod that has it.
    * `prefix` is non-empty when the pane is reached by a `kubectl exec` into somewhere else, and
@@ -916,7 +916,7 @@ export function useConversation(source: () => ConversationSource) {
 
       if (pod) {
         try {
-          const out = await podStateText(pod, `/chat?${ new URLSearchParams({
+          const out = await podStateText(`/chat?${ new URLSearchParams({
             id: at.id, off: String(at.off), sub: at.sub, soff: String(at.soff), n: nonce, proj: at.projKey, home: at.home, cli: at.cli,
           }) }`);
 
@@ -935,10 +935,10 @@ export function useConversation(source: () => ConversationSource) {
             throw e;
           }
           /*
-           * A pod with no service, a cluster that does not allow pods/proxy, a service that is
-           * starting or inside its cooldown: all of them mean "ask the old way" this time, and
+           * A dev-api or an agents-api that is not answering, a route one of them does not have
+           * yet, a service inside its cooldown: all of them mean "ask the old way" this time, and
            * none of them is worth saying twice or holding against the next read. The breaker in
-           * pod-state.ts is what keeps a failing pod from being asked - it throws without a
+           * pod-state.ts is what keeps a failing service from being asked - it throws without a
            * request while it is open - so this is left `unknown` and tried again when it closes.
            */
         }
@@ -961,7 +961,7 @@ export function useConversation(source: () => ConversationSource) {
 
       if (pod) {
         try {
-          const out = await podStateText(pod, path);
+          const out = await podStateText(path);
 
           if (isAnswer(out)) {
             return out;

@@ -21,8 +21,9 @@ import {
 import { podStateText, PodStateUnavailable } from './pod-state';
 import { originsScript } from './agent-reads.mjs';
 import { runningPods } from './pod-memo.mjs';
-// The coarse bucket, the one copy of the rules: dev-api and the agent pod's agents-api run it too.
-import { activityBucket } from './agent-activity.mjs';
+// What each conversation is doing, as dev-api's document says. agents-api works it out with the
+// one copy of the rules (agent-activity.mjs); nothing in the browser runs them any more.
+import { conversationStatesById } from './conversations';
 // What an id is made of, and how to take one apart. Every shape question about an id is asked
 // there rather than spelled as a regex here, because the same question is asked in four other
 // places and they have to agree. See conversation-id.mjs.
@@ -556,135 +557,6 @@ export interface AgentSession {
   cli?: string;
 }
 
-/** The raw signals `sessions.sh states` reports for one conversation, before they become a word. */
-export interface SessionActivity {
-  /** Whether the conversation's tmux session exists in the pod. */
-  alive: boolean;
-  /** Closed for being idle, and resumed by the next attach or send. See seed/agent/rest-idle.mjs. */
-  resting?: boolean;
-  /** The last hook event the pane recorded (chat-hook.mjs), and its notification and time. */
-  event: string;
-  notification: string;
-  at: string;
-  /** Seconds since the conversation's own transcript last moved, or -1 when there is none. */
-  wroteAgo: number;
-  /**
-   * Seconds since the newest of its subagents' transcripts moved, or -1 when the caller cannot
-   * tell them apart from the main one - which the pod's `states` verb cannot, so this is only
-   * set on the paths that read the transcripts themselves. Apart from `wroteAgo` because a
-   * hook ends the main agent's turn and says nothing about its subagents; see activityBucket.
-   */
-  subAgo?: number;
-}
-
-/**
- * The bucket a conversation falls in, from what the pod reported about it.
- *
- * A copy of the Dev extension's `agentStateOf` rather than a call to it: the two extensions do
- * not import across each other, and this is the one derivation both need to make the same way.
- * The transcript outranks the hook: a hook fires only at a turn's edges, so a turn spent inside
- * subagents reads as finished to it while the subagents write all the while, and a permission
- * prompt answered in the terminal leaves the last Notification standing over an agent that is
- * working again.
- *
- * The margin that lets a hook win back used to apply to every event, and `SessionStart` is
- * where that was wrong. It means claude is up; it does not mean claude is idle - and the switch
- * below has no case for it, so it fell through to `idle`, a guess presented as a fact. After an
- * auto-compact it is the wrong guess every time: the CLI fires SessionStart the moment it has
- * finished compacting and then carries straight on with the rest of the turn, while the
- * transcript, quiet all through the compaction, is the only thing that knows. Replayed over
- * this pod's own conversations, letting it know halves the samples where a working conversation
- * was showing an idle dot.
- */
-export function activityState(a: SessionActivity, podStartedMs = 0): AgentActivity | '' | 'none' {
-  return activityBucket(a, podStartedMs) as AgentActivity | '' | 'none';
-}
-
-/**
- * When the agent pod came up, in ms, or 0 when it cannot be told.
- *
- * `activityBucket` needs it to tell "this pane is gone" from "there is no tmux server yet": for
- * the first two minutes after the pod changes, every conversation is legitimately absent. 0 is
- * the safe answer - the guard treats not knowing as doubt and reports no change at all, which is
- * what the extension used to do permanently by never asking.
- */
-export async function agentPodStartedAt(): Promise<number> {
-  return (await agentPodNow())?.startedAt || 0;
-}
-
-/**
- * What each conversation's pane is doing, keyed by id. Asked of the pod's `states` verb, which
- * reports the raw signals; the bucket is worked out here. A conversation that has never run has
- * no line and so no entry, which the caller reads as `none`.
- */
-async function sessionStates(project = '', strict = false): Promise<Map<string, AgentActivity>> {
-  /*
-   * `states` is scoped to a base and `states-all` is not, and that distinction is the whole
-   * reason the second verb exists.
-   *
-   * With no project the base falls back to `agent`, so `states` answers for the DRAWER's
-   * conversations and no workspace's. Measured in this pod: `states` answers 11 lines with no
-   * `p-` among them; `states-all` answers 194, of which 183 are workspaces'. Asking the narrow
-   * one for a pod-wide answer is how `projectConversations` came to report that nothing was
-   * running anywhere.
-   *
-   * So a project-less call asks the wide verb. `agentSessions` is the other caller and now gets
-   * the extra rows; it looks its own ids up by key and never iterates, so they cost it one map
-   * and change nothing it answers.
-   */
-  const args = project ? ['states', project] : ['states-all'];
-  /*
-   * `strict` is whether "the pod did not answer" is allowed to look like "nothing is running".
-   *
-   * A panel drawing its tabs would rather show no dots than an error, so the default swallows it.
-   * A caller deciding what every workspace's agent is doing must not: an empty answer there is
-   * published as fact, and every workspace in the dashboard goes quiet at once.
-   */
-  const [listing, podStartedMs] = await Promise.all([
-    strict ? sessionScript(args, 'read what the conversations are doing') : sessionScript(args, 'read what the conversations are doing').catch(() => ''),
-    agentPodStartedAt().catch(() => 0),
-  ]);
-  const out = new Map<string, AgentActivity>();
-
-  for (const raw of listing.split('\n')) {
-    const line = raw.replace(/\r$/, '');
-
-    if (!line) {
-      continue;
-    }
-
-    const [id, alive, wrote, json] = line.split('\t');
-
-    if (!id) {
-      continue;
-    }
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let event: any = {};
-
-    try {
-      event = JSON.parse(json || '{}');
-    } catch { /* a state file caught mid-write; the next poll reads it whole */ }
-
-    const bucket = activityState({
-      alive:        alive === 'yes',
-      resting:      alive === 'rest',
-      event:        String(event.event || ''),
-      notification: String(event.notification || ''),
-      at:           String(event.at || ''),
-      wroteAgo:     Number(wrote ?? -1),
-    }, podStartedMs);
-
-    // '' is "nothing believable" and 'none' is "nobody has opened this": neither is an entry.
-    // A caller reads a missing id as `none`, which is what both of those mean here.
-    if (bucket && bucket !== 'none') {
-      out.set(id, bucket as AgentActivity);
-    }
-  }
-
-  return out;
-}
-
 /** One call to the pod's own account of its conversations. See pod/agent/sessions.sh. */
 /**
  * One line of `sessions.sh list` as a conversation: `id`, `title`, and optionally the CLI.
@@ -710,13 +582,14 @@ function sessionLine(line: string): { id: string; title: string; cli: string } {
  *
  * Reads only, and only the ones asked for on a timer - which is the whole of the traffic worth
  * moving. A write still goes through exec, where it has an exit code and where a bug in the
- * service cannot cost anybody a conversation.
+ * service cannot cost anybody a conversation (step A4 moves the writes behind dev-api).
  *
- * The verbs that take a project are in SCOPED below.
+ * `states` and `states-all` are not here any more, and not because they went back to exec: what a
+ * conversation is doing is dev-api's document's to say (conversationStatesById), and this page no
+ * longer reads the signals it is worked out from. The verbs that take a project are in SCOPED.
  */
 const OVER_HTTP: Record<string, string> = {
-  list:         '/sessions',
-  'states-all': '/states',
+  list: '/sessions',
 };
 
 /**
@@ -730,8 +603,7 @@ const OVER_HTTP: Record<string, string> = {
  * a thing the browser can act on. See the route's own comment in seed/agent/state-api.mjs.
  */
 const SCOPED: Record<string, string> = {
-  states: '/states',
-  list:   '/project-sessions',
+  list: '/project-sessions',
 };
 
 /** The last reason the HTTP path was skipped, so the log says it once rather than every tick. */
@@ -745,24 +617,24 @@ async function sessionScript(args: string[], what: string): Promise<string> {
   }
 
   /*
-   * Over HTTP where the pod can, and exec where it cannot.
+   * Over HTTP where agents-api can answer, through dev-api, and exec where it cannot.
    *
    * One place decides, so every caller of `sessions.sh` gets it without knowing: the panel, the
    * rail, the drawer. `PodStateUnavailable` is the only thing `podStateText` throws and it
-   * means exactly "ask the old way" - a pod whose seed predates the service, a cluster that
-   * does not allow `pods/proxy`, a service that is wedged or whose answer has gone stale.
-   * Anything else is a real failure and belongs to the caller.
+   * means exactly "ask the old way" - a dev-api or a service that is not answering, a route one
+   * of them does not have yet, an answer that has gone stale. Anything else is a real failure and
+   * belongs to the caller.
    */
-  // `states <project>` is the one two-word verb that moves: the service takes the project as a
-  // query parameter and runs the same scoped verb behind it. A pod whose service predates that
-  // route answers 404, which `podStateText` records against the path alone and not the pod.
+  // `list <project>` is the two-word verb that moves: the service takes the project as a query
+  // parameter and runs the same scoped verb behind it. A service that predates that route answers
+  // 404, which `podStateText` records against the route alone.
   const over = args.length === 1
     ? OVER_HTTP[args[0]] || ''
     : args.length === 2 && SCOPED[args[0]] ? `${ SCOPED[args[0]] }?project=${ encodeURIComponent(args[1]) }` : '';
 
   if (over) {
     try {
-      return await podStateText(pod, over);
+      return await podStateText(over);
     } catch (e) {
       if (!(e instanceof PodStateUnavailable)) {
         throw e;
@@ -798,12 +670,14 @@ async function sessionScript(args: string[], what: string): Promise<string> {
  * is no pod, and the panel would otherwise show an error over a pod that is merely booting.
  */
 export async function agentSessions(): Promise<AgentSession[]> {
-  // The list and the states in one round trip together: the list is which tabs exist (every
-  // conversation, opened here or not), the states are what each is doing (only those that have
-  // run). Merged by id, with `none` for a conversation the states did not mention.
+  // The list and the states together: the list is which tabs exist (every conversation, opened
+  // here or not), from the pod; the states are what each is doing, from dev-api's document, which
+  // has an agent only for those that have run. Merged by id, with `none` for a conversation the
+  // document has no agent for - and no state at all while dev-api has never answered, which the
+  // panel reads as "keep the dot it had" rather than as every agent having stopped.
   const [listing, states] = await Promise.all([
     sessionScript(['list'], 'read the conversations in the agent pod').catch(() => ''),
-    sessionStates(),
+    conversationStatesById().catch(() => null),
   ]);
 
   return listing.split('\n')
@@ -812,7 +686,7 @@ export async function agentSessions(): Promise<AgentSession[]> {
     .map((line) => {
       const session = sessionLine(line);
 
-      return { ...session, state: states.get(session.id) || 'none' as AgentActivity };
+      return states ? { ...session, state: states.get(session.id) || 'none' as AgentActivity } : session;
     })
     // The drawer's, which is `agent-<n>` and now also `agent_<where>-<n>` for one started from
     // somewhere in particular. The ordinal is still the last thing in either, which is what the
@@ -822,11 +696,10 @@ export async function agentSessions(): Promise<AgentSession[]> {
 }
 
 /**
- * A workspace's conversation as the pod holds it: who it belongs to, and what it is doing.
+ * A workspace's conversation as dev-api's document holds it: who it belongs to, and what it is doing.
  *
- * No title and no CLI, deliberately. This comes from the pod's `states`, which is keyed on the
- * state files and says nothing about either - and the one caller wants the state. A page that
- * needs the names asks `projectSessions` for its own workspace, which is one exec scoped to it.
+ * No title and no CLI, deliberately: the callers want the state. A page that needs the names asks
+ * `projectSessions` for its own workspace, which is one read scoped to it.
  */
 export interface PodConversation {
   id: string;
@@ -836,31 +709,27 @@ export interface PodConversation {
 }
 
 /**
- * What each conversation is doing, by id, for a caller outside this bundle.
+ * What each conversation is doing, by id, for a caller outside this bundle: one project's, or every
+ * conversation's when none is named.
  *
- * `sessionStates` is the real work and is private because the bucket it applies has to be the
- * one this extension applies everywhere; this is the same answer as a plain object, which is
- * what crosses a `window` boundary without a Map's identity going with it. A conversation that
- * has never run has no entry - see sessions.sh, which keys the verb on the state files - so a
- * missing id is `none` and the caller reads it that way.
+ * dev-api's document is the answer (conversationStatesById), as a plain object, which is what
+ * crosses a `window` boundary without a Map's identity going with it. A conversation that has never
+ * run has no entry, so a missing id is `none` and the caller reads it that way. It throws when
+ * dev-api has never answered this page, rather than answering that nothing is running.
  */
 export async function conversationActivity(project = ''): Promise<Record<string, AgentActivity>> {
-  return Object.fromEntries(await sessionStates(project));
+  const states = await conversationStatesById(project);
+
+  if (!states) {
+    throw new Error('dev-api has not said what the conversations are doing.');
+  }
+
+  return Object.fromEntries(states);
 }
 
 /**
- * Every workspace conversation the pod holds, with what each is doing.
- *
- * The same two facts `agentSessions` crosses for the drawer's tabs, for the workspaces' - and
- * for the same reason the drawer asks the pod rather than remembering: the pod is the only
- * place a conversation exists. `list` is which conversations ARE there; `states` is what each
- * is doing, and only the ones that have run have a line. A conversation in the first and not
- * the second is `none`, which is a conversation nobody has opened; an id in the second and not
- * the first is a conversation that has gone, and it is dropped, because a state for something
- * that is not there is the thing a status read off states alone gets wrong.
- *
- * Two execs for every workspace in the dashboard, not two per workspace: that is why this
- * lists the pod and divides the answer up, rather than being asked a workspace at a time.
+ * Every workspace conversation with what each is doing, from dev-api's document: the conversations
+ * agents-api lists, with the state it worked out for each, and nothing for one that has ended.
  *
  * It throws rather than answering with an empty list, unlike `agentSessions`. An empty list is
  * the honest answer for a pod that is still booting when a panel is being drawn; it is not an
@@ -868,22 +737,11 @@ export async function conversationActivity(project = ''): Promise<Record<string,
  * having no agent at all. A caller keeps what it had and asks again.
  */
 export async function projectConversations(): Promise<PodConversation[]> {
-  /*
-   * The pod's `states`, and nothing else.
-   *
-   * This asked `list` as well, for which conversations EXIST as against which have run - and
-   * `list` with no project does not list them: its base is `p-<project>`, and with no project
-   * it falls back to `agent`, so the answer was the drawer's own conversations and none of any
-   * workspace's. Crossed with the states, that made every row empty, and an empty answer
-   * published as fact is every workspace in the dashboard reporting no agent at all.
-   *
-   * `states-all` needs no crossing. It is keyed on the state files in the pod - the pod's own
-   * disk, read now - so a conversation that has gone has no line and a conversation that has
-   * never run has none either, which is `none` and is what a missing id already means. The stale
-   * entries this was written to get rid of came from dev-api's watcher DOCUMENT, which outlives
-   * what it describes; the pod does not.
-   */
-  const states = await sessionStates('', true);
+  const states = await conversationStatesById();
+
+  if (!states) {
+    throw new Error('dev-api has not said what the conversations are doing.');
+  }
   const out: PodConversation[] = [];
 
   for (const [id, state] of states) {
@@ -950,7 +808,7 @@ async function sessionOrigins(): Promise<Map<string, SessionOrigin>> {
   if (!pod) {
     return out;
   }
-  const listing = await podStateText(pod, '/origins').catch(async() => {
+  const listing = await podStateText('/origins').catch(async() => {
     const result = await podExecResult(pod, ['/bin/sh', '-c', originsScript()], 15000, AGENT_CONTAINER).catch(() => null);
 
     return result?.stdout || '';

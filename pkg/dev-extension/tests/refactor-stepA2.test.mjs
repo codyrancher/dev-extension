@@ -252,8 +252,8 @@ test('what reads the document is right to see ended conversations as gone', () =
   const focus = read('agent-await.mjs');
 
   assert.match(focus, /return fresh \|\| seen\.state === 'working';/);
-  // The rail and the conversation strip leave gone ones out.
-  assert.match(read('conversations.ts'), /\.filter\(\(c\) => c\.kind === 'workspace' && c\.state !== 'gone'\)/);
+  // The rail, the drawer and the conversation strip leave gone ones out: they are no agent.
+  assert.match(read('conversations.ts'), /const AGENT_STATES = new Set\(\['working', 'input', 'idle', 'finished'\]\);/);
   assert.match(read('focus-artifacts.ts'), /SETTLED_STATES\.has\(c\.state\) && c\.state !== 'gone'/);
   // The status tick's agent field ranks the states it knows, which gone is not.
   assert.doesNotMatch(read('stage-derive.mjs').match(/AGENT_RANK = \{[^}]*\}/)[0], /gone/);

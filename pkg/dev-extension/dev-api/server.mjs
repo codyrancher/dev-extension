@@ -20,6 +20,7 @@ import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import vm from 'node:vm';
 import { spawn } from 'node:child_process';
+import { Readable } from 'node:stream';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { encodeFrame, closeFrame, decodeFrames, joinFrames, handshakeResponse, OP_TEXT, OP_PING, OP_PONG, OP_CLOSE } from './ws-frame.mjs';
 import { newsOf } from './news.mjs';
@@ -44,7 +45,7 @@ import {
   AUTOMATION_BURST, SCRIPT_TIMEOUT_S, SCRIPT_TIMEOUT_MAX_S, triggersOfDef, actionOf, evaluateEvent, conditionScope, fillTemplate, cronDueAt, envFile, scriptWrapper, exitNote,
 } from './automation-rules.mjs';
 import {
-  AGENT_RANK, workspaceNumbers, isFixWorkspace, reviewWork, fixWork, toDerived, reconcileRecord, displayOf, activityTimes, stageInputs,
+  workspaceAgents, workspaceNumbers, isFixWorkspace, reviewWork, fixWork, toDerived, reconcileRecord, displayOf, activityTimes, stageInputs,
 } from '../stage-derive.mjs';
 import { renderAppTemplates } from '../render-core.mjs';
 import { stampVersion } from '../versioned-store.mjs';
@@ -60,7 +61,7 @@ import { locationSlug, conversationProject } from '../conversation-id.mjs';
 // How long after the agent container starts a missing pane is not news: the rules' own figure,
 // from the one copy of them, which agents-api runs to compute every conversation's state.
 import { POD_SETTLE_MS } from '../agent-activity.mjs';
-import { agentsApiSupervisor, AGENTS_API_URL } from './agents-api.mjs';
+import { agentsApiSupervisor, agentsApiPassRoute, AGENTS_API_URL, AGENTS_API_PASS_READS, AGENTS_API_PASS_STREAMS } from './agents-api.mjs';
 import {
   AGENTS_LISTING_FLOOR_MS, agentsListingEmpty, agentsListingRow, agentsListingState, agentsListingApply, agentsListingDue, agentsListingRetry, agentsListingUnseen,
 } from './agents-listing.mjs';
@@ -2828,6 +2829,33 @@ const OPENAPI = {
         responses:  { 200: { description: '{ version, ok, at, age, rev, podStartedAt, service, conversations, orphans }' }, 503: { description: 'agents-api could not be read.' } },
       },
     },
+    '/agents-api/{route}': {
+      parameters: [{
+        name: 'route', in: 'path', required: true, schema: { type: 'string', enum: [...AGENTS_API_PASS_READS, ...AGENTS_API_PASS_STREAMS].map((r) => r.slice(1)) }, description: 'The agents-api route: a read the page makes, or `stream`.',
+      }],
+      get: {
+        operationId: 'readAgentsApiPassThrough',
+        summary:     'One of the agent pod\'s reads, passed through to agents-api as it answered it.',
+        description: [
+          'What the page reads of the agent pod: the conversations\' titles (`sessions`,',
+          '`project-sessions?project=`), who started each (`origins`), a workspace\'s last report',
+          '(`report?workdir=`), an open chat (`chat`, `earlier`) and what its menus offer (`options`,',
+          '`thinking`, `commands`), and `stream?watch=`, the same reads pushed as they change',
+          '(server-sent events, passed on as they arrive). The query string goes through unchanged.',
+          '',
+          'agents-api\'s status and body come back as they were, with its version in `X-State-Api`;',
+          'read the version before the status. A 404 with a version is agents-api not serving that',
+          'route; a 404 without one is a route this does not pass through, and a 502 without one',
+          'is agents-api not answering (see /system/agents-api). Read only, and the same audience as',
+          'every other route here: it does not know who is asking (step C will).',
+        ].join('\n'),
+        responses: {
+          200: { description: 'agents-api\'s answer: `{ version, ok, text, age, stale, error }`, or an event stream.' },
+          404: { description: 'Not passed through (no version), or not served by agents-api (with one).' },
+          502: { description: 'agents-api did not answer.' },
+        },
+      },
+    },
     '/conversations/{id}/events': {
       parameters: [{
         name: 'id', in: 'path', required: true, schema: { type: 'string' }, description: '`agent-<n>` or `p-<workspace>-<n>`, either of which may carry where it was started: `p-<workspace>_<where>-<n>`.',
@@ -2843,7 +2871,7 @@ const OPENAPI = {
       post: {
         operationId: 'refreshConversations',
         summary:     'Run one listing now rather than waiting for the stream or the next read.',
-        description: 'For a caller that has just started or ended a conversation, and the doorbell the claude hook rings when a turn stops: agents-api is asked for a list read after this request (its `/conversations/now`). One listing in flight at a time, however many callers press it.',
+        description: 'For a caller that has just started or ended a conversation, and the doorbell the claude hook rings when a turn starts and when it stops: agents-api is asked for a list read after this request (its `/conversations/now`). One listing in flight at a time, however many callers press it.',
         responses:   { 200: { description: 'The snapshot, after the listing.' } },
       },
     },
@@ -6625,6 +6653,61 @@ async function agentsApiStatus() {
 }
 
 /**
+ * A page's read of agents-api, passed through: `GET /agents-api/<route>`, for the reads and the one
+ * stream named in agents-api.mjs (AGENTS_API_PASS_READS, AGENTS_API_PASS_STREAMS), and 404 for any
+ * other route. The browser read these through the apiserver's pods proxy until step A3, with a
+ * token it got by exec and a service it started and replaced by exec; dev-api holds the token and
+ * supervises the service, so a page needs neither.
+ *
+ * Who may ask is whoever reaches this service, the same audience as every other route here: the
+ * apiserver's service proxy lets a person through, and nothing here asks who they are. The pods
+ * proxy this replaces asked the apiserver for `pods/proxy` on the agent pod, which is the gate exec
+ * has. Step C, the aggregated API, is where a caller's identity reaches dev-api and this can ask.
+ *
+ * The answer is agents-api's: its status, its body and its `X-State-Api` version, which the page
+ * reads before the status. dev-api's own answers carry no version - this 404, and a 502 when
+ * agents-api did not answer - so a page can tell "this service does not serve that route" from
+ * "nothing here passes it". A stream goes out as it arrives, nothing held, and ends when the page
+ * goes: agents-api runs a watcher's reads for as long as its connection is open.
+ */
+async function serveAgentsApi(res, url) {
+  const pass = agentsApiPassRoute(url.pathname);
+
+  if (!pass) {
+    return send(res, 404, { error: 'That agents-api route is not passed through.' });
+  }
+
+  const gone = new AbortController();
+
+  res.on('close', () => gone.abort());
+
+  const answer = await agentsApiClient.relay(`${ pass.route }${ url.search || '' }`, { stream: pass.stream, signal: gone.signal });
+
+  if (!answer.status) {
+    return send(res, 502, { error: `agents-api did not answer (${ answer.code || answer.error || 'no response' })` });
+  }
+
+  const headers = {
+    'content-type':                answer.type || (pass.stream ? 'text/event-stream' : 'application/json'),
+    'cache-control':               'no-store',
+    'access-control-allow-origin': '*',
+    ...(answer.version ? { 'x-state-api': String(answer.version) } : {}),
+  };
+
+  if (!pass.stream || !answer.body) {
+    const text = answer.text ?? '';
+
+    res.writeHead(answer.status, { ...headers, 'content-length': Buffer.byteLength(text) });
+    res.end(text);
+
+    return;
+  }
+  // nginx buffers a proxied response by default, which would hold every frame back; see serveEventStream.
+  res.writeHead(answer.status, { ...headers, connection: 'keep-alive', 'x-accel-buffering': 'no' });
+  Readable.fromWeb(answer.body).on('error', () => res.destroy()).pipe(res);
+}
+
+/**
  * One listing: agents-api's list folded into the document.
  *
  * What it reads depends on who asked. `read` (the floor, a reconnect) asks agents-api for its list;
@@ -7640,7 +7723,7 @@ const routes = [
     id: m[1], ...hookEvents(m[1], Number(url.searchParams.get('limit') || 50)),
   })],
   // Look now: a list agents-api reads after this ask, not one it made a moment before. Two callers:
-  // the hook's doorbell, rung right after it wrote the state file of a turn that stopped, and a
+  // the hook's doorbell, rung right after it wrote the state file of a turn that started or stopped, and a
   // page that has just set an agent working - without it the card it put aside comes back at the
   // counters it was put aside at, on top of somebody who has just dealt with it. At most one
   // listing in flight however many press it.
@@ -11622,23 +11705,11 @@ async function workspacesForStatus() {
   return { list: [...list.values()], others, failed: !instances && !noInstallations.has('workspaceStatuses') };
 }
 
-/** The busiest of each workspace's conversations, as the watcher last saw them. */
+/** The busiest of each workspace's conversations, as the watcher last saw them: the page's own reading too (stage-derive.mjs). */
 async function agentsByWorkspace() {
   const doc = await conversationDoc().catch(() => null);
-  const out = {};
 
-  for (const item of Object.values(doc?.items || {})) {
-    const state = item?.state;
-
-    if (!item?.workspace || !(state in AGENT_RANK)) {
-      continue;
-    }
-    if (AGENT_RANK[state] > (AGENT_RANK[out[item.workspace]] ?? 0)) {
-      out[item.workspace] = state;
-    }
-  }
-
-  return out;
+  return workspaceAgents(Object.values(doc?.items || {}));
 }
 
 /** A fix's pull request: the one from its `issue-<n>` branch, else none yet. Also the issue's title. */
@@ -14301,6 +14372,13 @@ const server = http.createServer(async(req, res) => {
 
   if (eventStream && req.method === 'GET') {
     return serveEventStream(req, res, url);
+  }
+
+  // A page's read of agents-api, passed through as agents-api answered it: see serveAgentsApi.
+  const agentsApiPath = /^\/agents-api\/([a-z-]+)$/.exec(url.pathname);
+
+  if (agentsApiPath && req.method === 'GET') {
+    return serveAgentsApi(res, url);
   }
 
   // One piece of evidence, as bytes rather than JSON: the file an agent attached to a comment,

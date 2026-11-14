@@ -70,21 +70,23 @@ export interface AgentsBrowserApi {
     /**
      * What each conversation is doing, by id: working, input, idle, finished.
      *
-     * The pod decides it, because the two facts it turns on are reachable from nowhere else - a
-     * tmux server answers only to a process inside the pod, and a turn spent inside subagents
-     * fires no hook, so the only sign of it is a transcript file moving. One project's
-     * conversations, or every one in the pod when no project is named.
+     * The agent pod's agents-api decides it, because the two facts it turns on are reachable
+     * from nowhere else - a tmux server answers only to a process inside the pod, and a turn
+     * spent inside subagents fires no hook, so the only sign of it is a transcript file moving.
+     * dev-api keeps what it decided in its `/conversations` document, and this reads that. One
+     * project's conversations, or every one in the pod when no project is named.
      *
      * A conversation that has never run has no entry; read a missing id as having no agent.
      * This says what is running, and NOT what exists - pair it with `projectSessions` or use
-     * `projectConversations`, which is the pair already crossed.
+     * `projectConversations`, which is the pair already crossed. Throws while dev-api has not
+     * answered this page.
      */
     states(project?: string): Promise<Record<string, AgentActivity>>;
     /**
-     * Every workspace conversation in the pod, with what each is doing: which conversations a
-     * workspace has and what each of them is up to, in two execs for the whole dashboard.
+     * Every workspace conversation with what each is doing, from dev-api's `/conversations`
+     * document: one read for the whole dashboard, and none while the page's socket is pushing it.
      *
-     * Throws rather than answering empty, so a caller can keep what it had while the pod is
+     * Throws rather than answering empty, so a caller can keep what it had while dev-api is
      * away instead of reporting that nothing is running anywhere.
      */
     projectConversations(): Promise<PodConversation[]>;
