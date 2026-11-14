@@ -213,11 +213,26 @@ test('findings are posted together, from the pager, once every one is marked goo
 
   assert.match(post, /\['findings', 'findings-so-far'\]\.includes\(section\?\.id\)/, 'both findings sections');
   assert.match(post, /ready: good === findings\.length/);
-  assert.match(post, /submitFindings\('COMMENT'\)/, 'one review with every finding on it');
-  const pager = rail.slice(rail.indexOf('class="workspace-rail__pager"') - 200, rail.indexOf('class="workspace-rail__pager"') + 3000);
+  assert.match(post, /await this\.submitFindings\(event\);/, 'one review with every finding on it');
+  const pager = rail.slice(rail.indexOf('class="workspace-rail__pager"') - 200, rail.indexOf('class="workspace-rail__pager"') + 3500);
 
   assert.match(pager, /findingsToPost\(shownSection, item\)\.ready/);
   assert.match(pager, /marked good/);
+});
+
+test('a review\'s findings go out with a verdict: a split button of Ask for changes, Ship it with comments, Post comments', () => {
+  const rail = source('components/WorkspaceRail.vue');
+  const pager = rail.slice(rail.indexOf('class="workspace-rail__pager"') - 200, rail.indexOf('class="workspace-rail__pager"') + 3500);
+  const verdicts = rail.slice(rail.indexOf('const FINDING_VERDICTS = ['), rail.indexOf('];', rail.indexOf('const FINDING_VERDICTS = [')));
+
+  assert.match(pager, /<SplitButton[\s\S]{0,200}:options="findingVerdicts"[\s\S]{0,80}:value="findingVerdict"[\s\S]{0,300}@pick="postAllFindings"/);
+  assert.doesNotMatch(pager, /`Post \$\{ findingsToPost/, 'no verdictless Post on a review');
+  assert.match(verdicts, /id: 'requestChanges', label: 'Ask for changes', event: 'REQUEST_CHANGES'/);
+  assert.match(verdicts, /id: 'shipWithComments', label: 'Ship it with comments', event: 'APPROVE'/);
+  assert.match(verdicts, /id: 'postComments', label: 'Post comments', event: 'COMMENT'/);
+  assert.doesNotMatch(verdicts, /openApprove/, 'an approval with nothing said would leave the findings behind');
+  // The press is the stage's own verdict, as on the Actions row, and not the last one picked.
+  assert.match(rail, /findingVerdict\(\) \{\n\s*const primary = this\.actionsFor\('you'\)\.find\(\(a\) => a\.isPrimary\)\?\.run;/);
 });
 
 test('the actions row has no Focus, no second Full review and no Demo the change', () => {

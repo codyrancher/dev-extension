@@ -135,6 +135,16 @@ const BUG_DETAIL = {
 };
 
 const GITHUB_VERDICTS = ['requestChanges', 'shipWithComments', 'openApprove', 'postComments'];
+/**
+ * The verdicts a batch of findings can go out as, for the findings pager's split button: the
+ * stage's own words for each, and the review event it sends. Not "Ship it" - an approval with
+ * nothing said would leave the findings just marked good behind.
+ */
+const FINDING_VERDICTS = [
+  { id: 'requestChanges', label: 'Ask for changes', event: 'REQUEST_CHANGES' },
+  { id: 'shipWithComments', label: 'Ship it with comments', event: 'APPROVE' },
+  { id: 'postComments', label: 'Post comments', event: 'COMMENT' },
+];
 
 export default {
   name: 'WorkspaceRail',
@@ -294,7 +304,8 @@ export default {
       promptDraft: '',
       promptSaving: '',
       /** Whether the findings' Post is sending them. */
-      postingFindings: false,
+      /** The verdict the findings are being posted as, while they are; '' otherwise. */
+      postingFindings: '',
       /** Which thread each paged section is showing, by that section's title. */
       pages:       {},
       /** Rows opened to look closer: commits (their patch, read once) and comments (their chain and code). */
@@ -344,6 +355,27 @@ export default {
   },
 
   computed: {
+    /** The findings pager's verdicts, as the split button takes them. */
+    findingVerdicts() {
+      return FINDING_VERDICTS.map(({ id, label }) => ({ id, label, icon: 'icon-github' }));
+    },
+
+    /**
+     * What the pager's press does: the stage's own verdict where it is one of these - "Ask for
+     * changes" on Your pass, as on the Actions row - else asking for changes. Not remembered from
+     * the last pick, for the Actions row's reason: these are ways of ending somebody's review.
+     */
+    findingVerdict() {
+      const primary = this.actionsFor('you').find((a) => a.isPrimary)?.run;
+
+      return FINDING_VERDICTS.some((v) => v.id === primary) ? primary : FINDING_VERDICTS[0].id;
+    },
+
+    /** That verdict's label, for the press. */
+    findingVerdictLabel() {
+      return FINDING_VERDICTS.find((v) => v.id === this.findingVerdict)?.label || '';
+    },
+
     /**
      * This workspace's status, from the one store the sidebar's rows read too (workspace-status.ts):
      * whatever writes it - dev-api's push, this page's read after an action, the agents' poll -
@@ -3489,19 +3521,28 @@ export default {
       return { all: findings.length, good, ready: good === findings.length };
     },
 
-    /** Every finding, marked good, as one review: the comments posted together, in one go. */
-    async postAllFindings() {
+    /**
+     * Every finding, marked good, as one review with a verdict: the comments posted together, in
+     * one go, as changes to make, an approval or plain comments - `verdict` is a FINDING_VERDICTS
+     * id, what the pager's split button picked.
+     */
+    async postAllFindings(verdict = this.findingVerdict) {
       if (this.postingFindings) {
         return;
       }
-      this.postingFindings = true;
+      const event = FINDING_VERDICTS.find((v) => v.id === verdict)?.event;
+
+      if (!event) {
+        return;
+      }
+      this.postingFindings = verdict;
       this.error = '';
       try {
-        await this.submitFindings('COMMENT');
+        await this.submitFindings(event);
       } catch (e) {
         this.noteError(e);
       } finally {
-        this.postingFindings = false;
+        this.postingFindings = '';
       }
     },
 
@@ -4444,16 +4485,27 @@ export default {
                   data-testid="dev-findings-post"
                 >
                   <span class="workspace-rail__post-count">{{ findingsToPost(shownSection, item).good }} of {{ findingsToPost(shownSection, item).all }} marked good</span>
-                  <PrButton
+                  <!--
+                    A review, so it goes with a verdict: the stage's own on the press, the others
+                    behind the caret - the Actions row's verdict control, with the findings.
+                  -->
+                  <SplitButton
                     v-if="findingsToPost(shownSection, item).ready"
-                    size="sm"
+                    :options="findingVerdicts"
+                    :value="findingVerdict"
+                    :label="findingVerdictLabel"
+                    :disabled="!!postingFindings"
                     variant="primary"
-                    :disabled="postingFindings"
-                    :waiting="postingFindings"
-                    @click="postAllFindings"
+                    class="workspace-rail__post-verdict"
+                    data-testid="dev-findings-verdict"
+                    @pick="postAllFindings"
                   >
-                    {{ postingFindings ? 'Posting…' : `Post ${ findingsToPost(shownSection, item).all } finding${ findingsToPost(shownSection, item).all === 1 ? '' : 's' }` }}
-                  </PrButton>
+                    <i
+                      v-if="postingFindings"
+                      class="icon icon-spinner icon-spin"
+                    />
+                    {{ postingFindings ? 'Posting…' : findingVerdictLabel }}
+                  </SplitButton>
                 </span>
               </div>
               <!--
