@@ -2157,35 +2157,6 @@ export async function migrateGithubToken(): Promise<void> {
 }
 
 /**
- * Queue a conversation in a workspace: a prompt the next pane to open will start on.
- *
- * A file in the pod rather than a message to something, because there is nothing to send it to:
- * a conversation is a tmux session that may not exist yet, in a workspace that may still be
- * pulling. The file waits, and shell.sh hands it to claude when the pane starts, once. See
- * claude-session.sh.
- *
- * The text is base64 on the way in. It is somebody's prose, it will contain quotes and newlines,
- * and building a shell command out of it any other way is a quoting bug waiting for the first
- * apostrophe.
- */
-export async function queueConversation(workspace: string, session: string | number, prompt: string): Promise<void> {
-  const namespace = workspaceNamespace(workspace);
-  const pod = await workspacePod(workspace);
-
-  if (!pod) {
-    throw new Error('This workspace has no pod yet, so there is nothing to queue a conversation in.');
-  }
-
-  const encoded = encodeSecret(prompt);
-  const queue = `${ workspaceRoot(workspace) }/.queue`;
-  const file = `${ queue }/${ workspaceSession(session) }`;
-
-  await podExecOnce(namespace, pod, WORKSPACE_CONTAINER, asWorkspaceUser(
-    `mkdir -p ${ queue } && echo ${ encoded } | base64 -d > ${ file }`,
-  ));
-}
-
-/**
  * The workspace API: one service, for everything that is not a person.
  *
  * A page cannot be the only way to make a workspace. An action that has just been told to fix
@@ -3037,23 +3008,6 @@ export function podExecDetail(
       resolve({ out, status: e?.message || 'the pod could not be reached' });
     }
   });
-}
-
-/**
- * A command, run as the user the workspace's conversations belong to.
- *
- * The exec subresource runs as the container's user, which is root, and tmux is not a service:
- * its server is a socket under /tmp owned by whoever started it, and the panes were started as
- * the node user (see shell.sh). So `tmux ls` as root finds no server and answers that a workspace
- * with two conversations in it has none. The same drop shell.sh does, for the same reason.
- */
-function asWorkspaceUser(command: string): string[] {
-  return ['/bin/sh', '-c', `if [ "$(id -u)" = 0 ]; then setpriv --reuid=1000 --regid=1000 --init-groups /bin/sh -c '${ command }'; else /bin/sh -c '${ command }'; fi`];
-}
-
-/** The tmux session one conversation is, named the same way in both places that need it. */
-function workspaceSession(session: string | number): string {
-  return `ws-${ session }`;
 }
 
 // ---------------------------------------------------------------------------

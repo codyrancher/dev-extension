@@ -11,7 +11,9 @@
 //
 // The functions beside the component are the agent pod's conversations - list, start (with a
 // name and an opening prompt), rename, end, read what a pane shows - which is the whole of what
-// a caller needs to place a conversation somewhere and know what it is doing.
+// a caller needs to place a conversation somewhere and know what it is doing. Each is a call to
+// dev-api, which reaches the agent pod through agents-api (refactor step A4b); none execs into it.
+// The shapes are the ones they always had.
 import PodTerminal from './components/PodTerminal.vue';
 import {
   AGENT_CONTAINER, agentPod, agentSessions, projectSessions, startAgentSession, startProjectSession,

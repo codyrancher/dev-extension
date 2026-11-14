@@ -1085,13 +1085,6 @@ export default {
     },
 
     /**
-     * Wait for the pod, then write the prompt into it.
-     *
-     * A workspace that has just been created has no pod for a few seconds, and queueConversation
-     * needs one to write a file. This is the only waiting the action does: everything after it
-     * happens in the workspace, in its own time.
-     */
-    /**
      * Open a conversation in the workspace with a prompt queued for it.
      *
      * In the agent pod, namespaced by the workspace (see conversations.ts), so it is there the

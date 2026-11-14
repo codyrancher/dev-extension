@@ -67,9 +67,12 @@ export async function conversationFor(task: FocusTask | null): Promise<AskTarget
  * next question in the same conversation - and a panel that grows a tab per card is a panel
  * nobody can find anything in. `panel` rather than `api` as the origin: this one is meant to be
  * seen there. See agent.ts.
+ *
+ * A list that could not be read throws rather than reading as empty: an empty list here starts a
+ * conversation, and one started every time dev-api was slow to answer was a tab per blip.
  */
 export async function panelConversation(): Promise<string> {
-  const sessions = await agentSessions().catch(() => []);
+  const sessions = await agentSessions();
 
   return sessions.length ? sessions[sessions.length - 1].id : startAgentSession('panel', 'focus');
 }

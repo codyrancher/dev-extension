@@ -1560,6 +1560,30 @@ const ROUTES = [
     };
   }],
   /*
+   * What a conversation's pane shows: its last `lines` lines (4 to 400), as printable text, and
+   * whether there is a pane at all (`running`). The page reads a verdict off it (reviews.ts) and a
+   * card's preview (focus-artifacts.ts); it exec'd `tmux capture-pane` itself until step A4b.
+   * Uncached: it is read when somebody wants what is there now.
+   */
+  ['/conversations/screen', async(url) => {
+    const id = url.searchParams.get('id') || '';
+    const lines = Math.min(400, Math.max(4, Math.trunc(Number(url.searchParams.get('lines'))) || 60));
+
+    if (!CONVERSATION.test(id)) {
+      return refused('That is not a conversation id.');
+    }
+    const run = await runOnce(['/bin/sh', `${ SEED }/sessions.sh`, 'screen', id, String(lines)]);
+    const end = /(?:^|\n)@@(END|NOPANE)\n*$/.exec(run.text);
+
+    if (!run.ok || !end) {
+      return refused(run.error || 'The pane could not be read.');
+    }
+
+    return {
+      version: VERSION, ok: true, error: '', id, running: end[1] === 'END', text: run.text.slice(0, end.index).replace(/\n+$/, ''),
+    };
+  }],
+  /*
    * Every workspace conversation the pod holds in any form - a running session, the record that
    * would bring one back after a restart, or the directory: `sessions.sh ids`, for dev-api's
    * housekeeping, which ends the ones whose workspace has gone. Uncached, and nothing without the
@@ -1718,6 +1742,15 @@ function aboutOne(specs, verb, answer = () => ({})) {
   };
 }
 
+/** How long a fork's copy may run; dev-api waits longer for the answer (CONVERSATION_FORK_MS). */
+const FORK_TIMEOUT_MS = 120_000;
+/** What the fork script ends with when there is nothing to copy: the conversation's state, not a fault. */
+const FORK_REFUSED = {
+  NOID:         'That conversation has not said anything yet, so there is no history to fork. Ask it something first.',
+  NOTRANSCRIPT: 'Its transcript is not in the agent pod any more, so there is nothing to copy.',
+};
+const FORK_FAILED = { NOCOPY: 'The transcript could not be copied in the agent pod.' };
+
 const WRITES = [
   /*
    * A new conversation: `{ workspace, location, title }`, each optional. The id is allocated here,
@@ -1785,7 +1818,89 @@ const WRITES = [
   )],
   // Who started it, `panel` or `api`, beside it: see markSessionOrigin in agent.ts.
   ['/conversations/origin', aboutOne({ by: { pattern: /^(panel|api)$/, max: 8 } }, ({ id, by }) => runWrite(['mark', id, by]))],
+  /*
+   * A fork's history: `{ id, source, cli }`. `id` is the fork, already made by `new` in the same
+   * workspace (or the drawer) as `source`, and not started yet - see pane-fork.mjs for why that
+   * order is the whole of it. The copy is pane-fork.mjs's script, the one the page ran by exec until
+   * step A4b, run here as root as the exec was; it claims the copy for the fork's pane before any
+   * pane exists. Its own bound, past the one every other write has: a transcript can be tens of
+   * megabytes, and the copy streams it a line at a time.
+   */
+  ['/conversations/fork', async(input) => {
+    const { out, refusal } = fields(input, {
+      id:     { pattern: CONVERSATION, max: 160 },
+      source: { pattern: CONVERSATION, max: 160 },
+      cli:    { pattern: /^(claude|agy)$/, max: 8, required: false },
+    });
+
+    if (refusal) {
+      return refusal;
+    }
+    const lib = await paneForks();
+
+    if (!lib) {
+      return { status: 500, error: 'This pod cannot fork a conversation: pane-fork.mjs is not in its seed.' };
+    }
+    const project = lib.conversationProject(out.source);
+
+    if (out.id === out.source || lib.conversationProject(out.id) !== project) {
+      return { status: 400, error: 'A fork is another conversation in the same place as the one it forks.' };
+    }
+    // The directory claude keeps a conversation's transcripts in is named for the pane's working
+    // directory as the pane sees it, which is these paths whatever this process is pointed at.
+    const workdir = project ? `/workspaces/${ project }/dashboard` : '/workspace/conversations';
+    const agy = (out.cli || conversationFold.list?.conversations.find((c) => c.id === out.source)?.cli) === 'agy';
+    const script = lib.forkScript({
+      sessions:   SESSIONS_DIR,
+      source:     out.source,
+      target:     out.id,
+      uuid:       crypto.randomUUID(),
+      projectDir: agy ? '' : `${ PROJECTS_DIR }/${ workdir.replace(/\//g, '-') }`,
+      brain:      agy ? `${ AGENT_ROOT }/.home/.gemini/antigravity-cli/brain` : '',
+    }).join('\n');
+
+    return oneWriter(out.id, async() => {
+      let run;
+
+      try {
+        run = await runScript(['/bin/sh', '-c', script], FORK_TIMEOUT_MS);
+      } catch (e) {
+        // The message names the argv, which is the whole script: what matters is its end.
+        const why = String(e?.message || e);
+
+        return { status: 500, error: /did not finish/.test(why) ? `The copy did not finish in ${ FORK_TIMEOUT_MS / 1000 }s.` : why.slice(-200) };
+      }
+      const said = run.out.trim().split('\n').pop() || '';
+
+      if (said === 'FORKED') {
+        return { status: 200, id: out.id, source: out.source };
+      }
+
+      return {
+        status: FORK_REFUSED[said] ? 409 : 500,
+        error:  FORK_REFUSED[said] || FORK_FAILED[said] || `The fork did not finish: ${ (run.err || run.out).trim().slice(-200) || `exit ${ run.code }` }`,
+        id:     out.id,
+      };
+    });
+  }, { timeoutMs: FORK_TIMEOUT_MS + 5_000 }],
 ];
+
+/** pane-fork.mjs and the id grammar it is used with, loaded when first wanted. See chatReader. */
+let forkLib;
+async function paneForks() {
+  if (forkLib === undefined) {
+    try {
+      const [fork, ids] = await Promise.all([import('./pane-fork.mjs'), import('./conversation-id.mjs')]);
+
+      forkLib = { forkScript: fork.forkScript, conversationProject: ids.conversationProject };
+    } catch (e) {
+      say(`pane-fork.mjs could not be loaded, so /conversations/fork is not served: ${ e?.message || e }`);
+      forkLib = null;
+    }
+  }
+
+  return forkLib;
+}
 
 /** A request's body, up to `max` bytes; past that, a 413 once the rest has been drained. */
 function readBody(req, max = BODY_MAX) {
@@ -2186,6 +2301,10 @@ const server = http.createServer(async(req, res) => {
       }
       asked++;
       served[`POST ${ path }`] = (served[`POST ${ path }`] || 0) + 1;
+      // A write that is allowed longer than the request timeout above (a fork's copy) moves it out.
+      if (write[2]?.timeoutMs) {
+        res.setTimeout?.(write[2].timeoutMs);
+      }
       let input;
 
       try {

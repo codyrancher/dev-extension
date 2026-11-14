@@ -68,8 +68,10 @@ import {
 } from './agents-listing.mjs';
 import {
   SETUP_STEPS, WORKSPACE_NAME, DELIVERY_WAIT_MS, MESSAGE_TEMPLATES, setupRequest, resolveName, nameContext, newSetup, addConversation, setupToStart, setupToConfirm,
-  setupAdvance, setupNoted, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, terminalsToRepair,
+  setupAdvance, setupNoted, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, terminalsToRepair, conversationRequest, conversationText,
+  CONVERSATION_TITLE_MAX,
 } from './workspace-setup.mjs';
+import { forkTitle } from '../pane-fork.mjs';
 import { paneSendScript } from '../pane-send.mjs';
 import { withoutReviewAction } from '../automation-scripts.mjs';
 import { VPN_NAME, VPN_CONTROL_PORT, vpnObjects } from '../vpn-pod.mjs';
@@ -2810,6 +2812,30 @@ const OPENAPI = {
         ],
         responses: { 200: { description: 'The conversations, newest change first, and the watcher\'s own freshness.' } },
       },
+      post: {
+        operationId: 'createConversation',
+        summary:     'Make a conversation: a workspace\'s, or the drawer\'s.',
+        description: [
+          'agents-api allocates the id (`p-<workspace>-<n>`, or `agent-<n>` with no `workspace`) and writes',
+          'the title. Every field is optional: `workspace`, `title`, `from` (where it was started: a label,',
+          'or `{ path, line, label }`, which the id carries), `context` (given to the agent with the first',
+          'thing said, and not drawn by the chat), `prompt` (queued for its pane to open with), `cli`',
+          '(`claude` or `agy`, for its pane), `by` (`panel` or `api`: whether the drawer lists it), `start`',
+          '(start its pane detached now) and `prepare` (with `start`: start a stopped workspace and prepare',
+          'it if its pod is up, never waiting for the pod; `prepared` says whether it was).',
+          '',
+          'One refused its context or its message is ended again, so asking again makes one conversation.',
+          'One whose pane did not start is kept, and the 502 says so. Unlike POST /workspaces this routes',
+          'nothing by title: it always makes a new conversation.',
+        ].join('\n'),
+        responses:   {
+          200: { description: '`{ id, title, workspace, cli, started, prepared?, queued? }`; `queued` is all that is waiting for its pane.' },
+          400: { description: 'A field that is not what it should be.' },
+          409: { description: 'The workspace is being deleted.' },
+          502: { description: 'It was made, but its pane did not start.' },
+          503: { description: 'agents-api could not be reached; see /system/agents-api.' },
+        },
+      },
     },
     '/agents/conversations': {
       get: {
@@ -2885,6 +2911,69 @@ const OPENAPI = {
           name: 'id', in: 'query', required: false, schema: { type: 'string' }, description: 'The conversation the hook fired for (its `MC_SESSION`).',
         }],
         responses:   { 200: { description: '`{ rung: true }`, before the listing has run.' } },
+      },
+    },
+    '/conversations/{id}/queue': {
+      parameters: [{
+        name: 'id', in: 'path', required: true, schema: { type: 'string' }, description: '`agent-<n>` or `p-<workspace>-<n>`, either of which may carry where it was started: `p-<workspace>_<where>-<n>`.',
+      }],
+      post: {
+        operationId: 'queueConversationMessage',
+        summary:     'Queue `{ text }` for its pane to open with, after whatever is already waiting.',
+        description: 'Appended under the queue\'s lock with a line between messages, so a second message sent before the pane starts is said after the first rather than instead of it. The pane reads them all as its first prompt when it starts; a pane already running does not read the queue (type into it instead).',
+        responses:   { 200: { description: '`{ id, queued }`: all that is waiting now.' }, 400: { description: 'No text.' }, 409: { description: 'There is no such conversation.' } },
+      },
+      delete: {
+        operationId: 'unqueueConversationMessage',
+        summary:     'Take `{ text }` back out of its queue, and only that: it was typed in instead. With no text, everything waiting goes.',
+        responses:   { 200: { description: '`{ id, unqueued: true }`' } },
+      },
+    },
+    '/conversations/{id}/context': {
+      parameters: [{
+        name: 'id', in: 'path', required: true, schema: { type: 'string' }, description: '`agent-<n>` or `p-<workspace>-<n>`, either of which may carry where it was started: `p-<workspace>_<where>-<n>`.',
+      }],
+      post: {
+        operationId: 'stageConversationContext',
+        summary:     'Give it `{ text }` as context with the next thing said; the agent reads it and the chat does not draw it.',
+        responses:   { 200: { description: '`{ id, staged: true }`' }, 400: { description: 'No text.' }, 409: { description: 'There is no such conversation.' } },
+      },
+    },
+    '/conversations/{id}/start': {
+      parameters: [{
+        name: 'id', in: 'path', required: true, schema: { type: 'string' }, description: '`agent-<n>` or `p-<workspace>-<n>`, either of which may carry where it was started: `p-<workspace>_<where>-<n>`.',
+      }],
+      post: {
+        operationId: 'startConversationPane',
+        summary:     'Start its pane detached, so its agent runs (and reads what is queued) with nobody attached.',
+        description: '`{ cli }` (`claude` or `agy`) for a conversation that has never run; otherwise its pane\'s own record says. A workspace\'s pane runs in the workspace\'s checkout with its commands tunnelled into the workspace\'s pod.',
+        responses:   { 200: { description: '`{ id, started: true }`' }, 400: { description: 'Not a CLI.' }, 502: { description: 'The pane did not start.' } },
+      },
+    },
+    '/conversations/{id}/fork': {
+      parameters: [{
+        name: 'id', in: 'path', required: true, schema: { type: 'string' }, description: '`agent-<n>` or `p-<workspace>-<n>`, either of which may carry where it was started: `p-<workspace>_<where>-<n>`.',
+      }],
+      post: {
+        operationId: 'forkConversation',
+        summary:     'Fork it: a new conversation beside it that opens with its history, its pane started.',
+        description: 'Made in the same workspace (or the drawer), its transcript copied under a new id in the agent pod, then its pane started on the CLI the original is held with. `{ title, cli, by }` are optional. A conversation that has said nothing yet has no history to fork (409), and the conversation made for a fork that failed is ended again.',
+        responses:   {
+          200: { description: '`{ id, title, source, workspace, cli }`: the fork.' },
+          409: { description: 'Nothing to fork: it has not said anything yet, or its transcript is gone.' },
+          502: { description: 'The fork has the history, but its pane did not start.' },
+        },
+      },
+    },
+    '/conversations/{id}/screen': {
+      parameters: [{
+        name: 'id', in: 'path', required: true, schema: { type: 'string' }, description: '`agent-<n>` or `p-<workspace>-<n>`, either of which may carry where it was started: `p-<workspace>_<where>-<n>`.',
+      }],
+      get: {
+        operationId: 'readConversationScreen',
+        summary:     'What its pane shows now, as printable text: the last `?lines=` lines (4 to 400, 60 by default).',
+        description: 'Read off tmux in the agent pod by agents-api. `running: false` is a conversation with no pane, which shows nothing.',
+        responses:   { 200: { description: '`{ id, running, text }`' }, 502: { description: 'The pane could not be read.' } },
       },
     },
     '/focus': {
@@ -3155,6 +3244,16 @@ const OPENAPI = {
         operationId: 'conversation',
         summary:     'One conversation: what it is doing, what it last said, and what it is waiting on.',
         responses:   { 200: { description: 'The conversation.' }, 404: { description: 'No conversation of that id.' } },
+      },
+      patch: {
+        operationId: 'renameConversation',
+        summary:     'Rename it: `{ title }`, kept beside it in the agent pod; \'\' takes the name off.',
+        responses:   { 200: { description: '`{ id, title }`' }, 400: { description: 'Not a title.' }, 409: { description: 'There is no such conversation.' } },
+      },
+      delete: {
+        operationId: 'endConversation',
+        summary:     'End it: its pane, its directory and anything waiting for it. Its transcript is kept.',
+        responses:   { 200: { description: '`{ id, ended: true }`' }, 409: { description: 'There is no such conversation.' } },
       },
     },
     '/agent-seed': {
@@ -7815,6 +7914,24 @@ const routes = [
 
     return { rung: true };
   }],
+  /*
+   * A conversation's lifecycle, as the page asks for it (refactor step A4b): make one, rename it,
+   * end it, queue a message for it or take one back out, give it context, start its pane, fork it,
+   * and read what its pane shows. Until A4b the page did each of these by exec in the agent pod;
+   * now each is one call here, made through the helpers dev-api's own workspace service uses (and
+   * so through agents-api), and each write rings the listing so the document moves at once rather
+   * than at the next read. The id pattern is spelled out, as for /events, because it reaches a
+   * path in the agent pod.
+   */
+  ['POST', /^\/conversations$/, async(m, url, body) => conversationCreate(body)],
+  ['PATCH', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/, async(m, url, body) => conversationRename(m[1], body)],
+  ['DELETE', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/, async(m) => conversationEnd(m[1])],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/queue$/, async(m, url, body) => conversationQueue(m[1], body)],
+  ['DELETE', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/queue$/, async(m, url, body) => conversationUnqueue(m[1], body)],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/context$/, async(m, url, body) => conversationContext(m[1], body)],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/start$/, async(m, url, body) => conversationStart(m[1], body)],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/fork$/, async(m, url, body) => conversationFork(m[1], body)],
+  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/screen$/, async(m, url) => conversationScreen(m[1], url.searchParams.get('lines'))],
   ['GET', /^\/templates$/, async() => ({ templates: await apps() })],
   // What a workspace is laid out from: the extension's own files, with the skills, rules and
   // CLAUDE.md from codyrancher/ai-skills-priv over them. Served because an exec command is URL
@@ -12685,9 +12802,12 @@ async function runningAgentPod() {
  * (shell.sh) and typing into it (pane-send.mjs) - which step A5 moves.
  */
 
-/** One of agents-api's lifecycle writes: the body of its answer, or a thrown error with its status. */
-function agentsApiWrite(path, payload) {
-  return agentsApiClient.write(path, payload);
+/**
+ * One of agents-api's lifecycle writes: the body of its answer, or a thrown error with its status.
+ * `opts.timeoutMs` for the one write that can take longer than the client's bound: a fork's copy.
+ */
+function agentsApiWrite(path, payload, opts) {
+  return agentsApiClient.write(path, payload, opts);
 }
 
 /** A new conversation, its id allocated in the agent pod and its title written: `{ id, title }`. */
@@ -13165,6 +13285,247 @@ async function wsConversation(workspace, message) {
   return {
     id, title, reused: false, delivery: message.prompt ? 'queued' : 'none', ...(queued ? { queued } : {}),
   };
+}
+
+// -- A conversation's lifecycle, for the page (refactor step A4b) ---------------------------
+//
+// What the routes beside `/conversations` do (POST /conversations, PATCH and DELETE
+// /conversations/{id}, and its queue, context, start, fork and screen). The page did each of these
+// by exec in the agent pod until A4b. Each is one of the helpers above, the ones dev-api's own
+// workspace service uses - agents-api's routes, with the A4a block's exec only where agents-api
+// does not serve one yet - so the page and dev-api change a conversation the same way. Starting a
+// pane is still an exec of shell.sh here, as it is for the setup; step A5 moves the pane.
+
+/** A fork's copy: a transcript can be tens of megabytes. Over agents-api's own bound for it, so its answer arrives. */
+const CONVERSATION_FORK_MS = 150_000;
+
+/**
+ * The document moved now, after a write from the page, rather than at the next listing: the one
+ * conversation read after the write, or for an end the whole list, since a conversation that has
+ * gone has nothing of its own left to read. Not waited for, as the hook's doorbell is not. Only the
+ * writes the document shows - a conversation made, renamed, ended or started - ring: a queued
+ * message or a staged context changes nothing in it.
+ */
+function conversationsRing(id, { ended = false } = {}) {
+  listingTick(ended ? { fresh: true } : { read: false, one: id })
+    .catch((e) => console.error('[dev-api] conversation listing failed:', e.message || e));
+}
+
+/** The CLI a request names, checked: '' leaves it to the pane's own record, which says claude when it has none. */
+function conversationCli(body) {
+  const cli = body?.cli == null ? '' : String(body.cli);
+
+  if (!['', 'claude', 'agy'].includes(cli)) {
+    throw failure(400, '"cli" is "", "claude" or "agy".');
+  }
+
+  return cli;
+}
+
+/**
+ * A conversation's pane, started detached, so its agent begins without anybody attached: a
+ * workspace's in that workspace's checkout with its commands tunnelled into the workspace's pod
+ * (wsStartPane), the drawer's in the directory every drawer conversation shares. `cli` is the
+ * program to hold one that has never run; '' leaves it to the pane's own record.
+ */
+async function conversationPaneStart(id, cli = '') {
+  const workspace = conversationProject(id);
+
+  if (workspace) {
+    await wsStartPane(workspace, id, cli === 'agy' ? 'agy' : '');
+
+    return;
+  }
+  if (!CONVERSATION_ID.test(id) || !['', 'claude', 'agy'].includes(cli)) {
+    throw new Error(`"${ String(id).slice(0, 60) }" is not a conversation to start.`);
+  }
+  // shell.sh's sixth argument is the tunnel, which the drawer's conversations have none of.
+  await inAgent(await runningAgentPod(), ['/bin/sh', '/seed/shell.sh', id, `${ AGENT_DIR }/conversations`, `${ AGENT_DIR }/.home`, 'start', ...(cli ? ['', cli] : [])], 60_000);
+}
+
+/**
+ * A workspace made as ready as it can be now for a pane the page is starting in it: started if it
+ * was stopped, and prepared if its pod is up (free when it was lately). The pod is not waited for,
+ * and nothing here stops the pane starting - the strip's + always started it regardless, and a
+ * workspace still coming up is prepared by whatever opens it next. Says whether it was prepared.
+ */
+async function conversationPrepare(workspace) {
+  const target = await wsPodReady(workspace, () => {}, 0).catch(() => null);
+
+  if (!target) {
+    return false;
+  }
+
+  return wsPrepareOnce(target, workspace, {}, () => {}, { strict: false }).then(() => true, (e) => {
+    console.error(`[dev-api] workspace ${ workspace }: not prepared for a new pane: ${ e.message || e }`);
+
+    return false;
+  });
+}
+
+/**
+ * `POST /conversations`: a new conversation, a workspace's or the drawer's, with what the page's
+ * buttons give one, and its pane started when asked (see conversationRequest).
+ *
+ * agents-api allocates the id and writes the title; the context is staged and the first message
+ * queued, appended after anything already waiting; who started a drawer conversation is marked. One
+ * made and then refused its context or its message is ended again, so that asking again makes one
+ * conversation and not two. One whose pane would not start is kept - it is there, with what it was
+ * given, and opening it starts it - and the error says so.
+ */
+async function conversationCreate(body) {
+  const ask = conversationRequest(body);
+
+  if (ask.workspace && wsDeletingNames().has(ask.workspace)) {
+    throw failure(409, `${ ask.workspace } is being deleted, so nothing is started in it.`);
+  }
+  const { id, title } = await newConversation({ workspace: ask.workspace, location: locationSlug(ask.from), title: ask.title });
+  let queued = '';
+
+  try {
+    if (ask.context.trim()) {
+      await stageContext(id, ask.context);
+    }
+    queued = ask.prompt.trim() ? await queueFirstMessage(id, ask.prompt) : '';
+  } catch (e) {
+    await endHeldConversation(id).catch(() => false);
+    conversationsRing(id, { ended: true });
+    throw e;
+  }
+  if (ask.by) {
+    await markOrigin(id, ask.by).catch((e) => console.error(`[dev-api] conversation ${ id }: who started it was not written: ${ e.message || e }`));
+  }
+  const prepared = ask.start && ask.prepare && ask.workspace ? await conversationPrepare(ask.workspace) : undefined;
+
+  if (ask.start) {
+    await conversationPaneStart(id, ask.cli).catch((e) => {
+      conversationsRing(id);
+      throw failure(502, `${ id } was made, but its pane did not start: ${ e.message || e }`);
+    });
+  }
+  conversationsRing(id);
+
+  return {
+    id, title, workspace: ask.workspace, cli: ask.cli, started: ask.start, ...(prepared === undefined ? {} : { prepared }), ...(queued ? { queued } : {}),
+  };
+}
+
+/** `PATCH /conversations/{id}`: its title, `{ title }`. '' takes the name off, and the id's label shows again. */
+async function conversationRename(id, body) {
+  const title = conversationText(body, 'title', CONVERSATION_TITLE_MAX).replace(/\s+/g, ' ').trim();
+  const named = await agentsApiWrite('/conversations/rename', { id, title });
+
+  conversationsRing(id);
+
+  return { id, title: typeof named?.title === 'string' ? named.title : title };
+}
+
+/** `DELETE /conversations/{id}`: its pane, its directory and what was waiting for it, as housekeeping ends one. */
+async function conversationEnd(id) {
+  if (!(await endHeldConversation(id))) {
+    throw failure(502, `${ id } could not be ended: agents-api did not say it was.`);
+  }
+  conversationsRing(id, { ended: true });
+
+  return { id, ended: true };
+}
+
+/**
+ * `POST /conversations/{id}/queue`: `{ text }`, for its pane to open with, appended after whatever is
+ * already waiting rather than written over it; the answer is all that is waiting now.
+ */
+async function conversationQueue(id, body) {
+  const text = conversationText(body, 'text');
+
+  if (!text.trim()) {
+    throw failure(400, 'There is nothing to queue: send {"text": "..."}.');
+  }
+
+  return { id, queued: await queueFirstMessage(id, text) };
+}
+
+/** `DELETE /conversations/{id}/queue`: `{ text }`, typed in instead, out of the queue, and only that; no text is all of it. */
+async function conversationUnqueue(id, body) {
+  await unqueueMessage(id, conversationText(body, 'text'));
+
+  return { id, unqueued: true };
+}
+
+/** `POST /conversations/{id}/context`: `{ text }`, given to the agent with the next thing said, and not drawn by the chat. */
+async function conversationContext(id, body) {
+  const text = conversationText(body, 'text');
+
+  if (!text.trim()) {
+    throw failure(400, 'There is no context: send {"text": "..."}.');
+  }
+  await stageContext(id, text);
+
+  return { id, staged: true };
+}
+
+/** `POST /conversations/{id}/start`: its pane, started detached; `{ cli }` for one that has never run. */
+async function conversationStart(id, body) {
+  const cli = conversationCli(body);
+
+  await conversationPaneStart(id, cli).catch((e) => {
+    throw failure(502, `${ id }'s pane did not start: ${ e.message || e }`);
+  });
+  conversationsRing(id);
+
+  return { id, started: true };
+}
+
+/**
+ * `POST /conversations/{id}/fork`: a second conversation beside it - in its workspace, or the
+ * drawer - that opens with its turns behind it.
+ *
+ * Three steps, in the order pane-fork.mjs explains: agents-api's `new` allocates the fork's id,
+ * agents-api's `fork` copies the history under a uuid of its own and claims it for the new pane,
+ * and only then is the pane started, on the CLI the original is held with. A fork whose history
+ * could not be copied is not a fork, so what the first step made is ended again. `{ title, cli, by }`
+ * are optional: "Fork of <its title>", the CLI the listing says holds it, and the drawer's panel.
+ */
+async function conversationFork(id, body) {
+  const held = agentsHeld.conversations.get(id) || null;
+  const cli = conversationCli(body) || (held?.cli === 'agy' ? 'agy' : '');
+  const by = body?.by === 'api' ? 'api' : 'panel';
+  const workspace = conversationProject(id);
+  const title = conversationText(body, 'title', CONVERSATION_TITLE_MAX).replace(/\s+/g, ' ').trim() || forkTitle(held?.title || '');
+  const made = await newConversation({ workspace, location: 'fork', title });
+
+  if (!workspace) {
+    await markOrigin(made.id, by).catch((e) => console.error(`[dev-api] conversation ${ made.id }: who started it was not written: ${ e.message || e }`));
+  }
+  try {
+    await agentsApiWrite('/conversations/fork', { id: made.id, source: id, cli: cli === 'agy' ? 'agy' : 'claude' }, { timeoutMs: CONVERSATION_FORK_MS });
+  } catch (e) {
+    await endHeldConversation(made.id).catch(() => false);
+    conversationsRing(made.id, { ended: true });
+    throw e;
+  }
+  // The drawer's pane is told claude outright: a conversation that has never run has no pane record
+  // for shell.sh to read it off, and the drawer has no tunnel argument to leave it after.
+  await conversationPaneStart(made.id, cli === 'agy' ? 'agy' : workspace ? '' : 'claude').catch((e) => {
+    conversationsRing(made.id);
+    throw failure(502, `${ made.id } has ${ id }'s history, but its pane did not start: ${ e.message || e }`);
+  });
+  conversationsRing(made.id);
+
+  return {
+    id: made.id, title: made.title, source: id, workspace, cli: cli === 'agy' ? 'agy' : '',
+  };
+}
+
+/** `GET /conversations/{id}/screen?lines=`: what its pane shows, as printable text, from agents-api. */
+async function conversationScreen(id, lines) {
+  const n = Math.min(400, Math.max(4, Math.trunc(Number(lines)) || 60));
+  const answer = await agentsApi(`/conversations/screen?id=${ encodeURIComponent(id) }&lines=${ n }`);
+
+  if (!answer?.ok) {
+    throw failure(502, `What ${ id }'s pane shows could not be read: ${ answer?.error || 'agents-api did not say why' }.`);
+  }
+
+  return { id, running: !!answer.running, text: String(answer.text || '') };
 }
 
 // -- The workspace's own objects -------------------------------------------------------------
@@ -14691,7 +15052,7 @@ const server = http.createServer(async(req, res) => {
   const url = new URL(req.url, 'http://dev-api');
 
   if (req.method === 'OPTIONS') {
-    res.writeHead(204, { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,POST,PUT,DELETE', 'access-control-allow-headers': 'content-type' });
+    res.writeHead(204, { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE', 'access-control-allow-headers': 'content-type' });
     res.end();
 
     return;
@@ -14974,7 +15335,9 @@ const server = http.createServer(async(req, res) => {
       const m = pattern.exec(url.pathname);
 
       if (m && req.method === method) {
-        const body = method === 'POST' || method === 'PUT' ? await readBody(req) : {};
+        // A PATCH carries a body as a PUT does, and so may a DELETE: taking a message back out of a
+        // conversation's queue names the message. A DELETE with none reads as {}.
+        const body = method === 'GET' ? {} : await readBody(req);
 
         // `req` last and unused by almost everything: only /whoami needs the request itself,
         // and threading it through is cheaper than a second dispatch for one route. The same

@@ -106,16 +106,16 @@ export default {
     menu() {
       const rows = {
         rename: {
-          id: 'rename', label: 'Rename', icon: 'icon-edit', what: 'Give this conversation a name',
+          id: 'rename', label: 'Rename', icon: 'icon-edit', what: 'Give this conversation a name', testid: 'dev-conversation-rename',
         },
         close: {
-          id: 'close', label: 'Close', icon: 'icon-close', what: 'End this conversation',
+          id: 'close', label: 'Close', icon: 'icon-close', what: 'End this conversation', testid: 'dev-conversation-close',
         },
         popout: {
-          id: 'popout', label: 'Open it larger', icon: 'icon-external-link', what: 'Show this conversation over the page',
+          id: 'popout', label: 'Open it larger', icon: 'icon-external-link', what: 'Show this conversation over the page', testid: 'dev-conversation-popout',
         },
         fork: {
-          id: 'fork', label: 'Fork from here', icon: 'icon-copy', what: 'A second conversation that starts with this one\'s history behind it',
+          id: 'fork', label: 'Fork from here', icon: 'icon-copy', what: 'A second conversation that starts with this one\'s history behind it', testid: 'dev-conversation-fork',
         },
       };
 
@@ -181,6 +181,8 @@ export default {
   <span
     class="conversation-tab"
     :class="{ 'conversation-tab--active': active }"
+    data-testid="dev-conversation-tab"
+    :data-conversation="conversation.id || null"
     @contextmenu.prevent.stop="openMenu"
     @mousedown.middle.prevent
     @auxclick.middle.stop.prevent="onMiddle"
@@ -195,6 +197,7 @@ export default {
       v-model="draft"
       class="conversation-tab__rename"
       type="text"
+      data-testid="dev-conversation-rename-input"
       :aria-label="`Rename ${ title }`"
       @click.stop
       @mousedown.stop
@@ -228,6 +231,7 @@ export default {
       <span
         class="conversation-tab__name"
         :title="title"
+        data-testid="dev-conversation-tab-name"
         @dblclick.stop.prevent="startRename"
       >{{ title }}</span>
 
@@ -249,6 +253,7 @@ export default {
             type="button"
             class="conversation-tab__caret"
             :class="{ 'conversation-tab__caret--open': open }"
+            data-testid="dev-conversation-tab-menu"
             :aria-label="`Actions for ${ title }`"
             :aria-expanded="open ? 'true' : 'false'"
             :disabled="busy"

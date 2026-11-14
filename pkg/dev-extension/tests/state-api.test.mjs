@@ -374,12 +374,13 @@ test('optionsScript is its two halves, which is what lets the service cache only
   assert.doesNotMatch(optionsStateScript(), /claude --help/);
 });
 
-test('every route has a fallback: the client only ever reads through podStateText', () => {
+test('every route is read through podStateText, and by exec only for a pane outside the agent pod', () => {
   const chat = fs.readFileSync(path.join(PKG, 'chat-conversation.ts'), 'utf8');
 
   for (const route of ['/options', '/commands', '/thinking', '/earlier']) {
     assert.ok(chat.includes(`\`${ route }?`), route);
   }
-  assert.match(chat, /async function runRead[\s\S]*?PodStateUnavailable[\s\S]*?return run\(script, timeoutMs\);/);
+  // No fallback since step A4b: a pane in the agent pod is agents-api's, through dev-api, or unread.
+  assert.match(chat, /async function runRead[^{]*\{\s+if \(!inAgentPod\.value\) \{\s+return run\(script, timeoutMs\);\s+\}\s+const out = await podStateText\(path\);/);
   assert.ok(commandsScript().endsWith('echo @@END'));
 });

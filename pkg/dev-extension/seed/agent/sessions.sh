@@ -777,6 +777,28 @@ case "$VERB" in
     echo @@END
     ;;
 
+  screen)
+    # What the conversation's pane is showing: its last N lines (4 to 400, 60 unless said), printable
+    # characters only, blank lines and trailing space dropped, then `@@END`. Only `@@NOPANE` when
+    # there is no pane, which is how "it shows nothing" is told from "it is not running". As the
+    # pane's user, whose tmux server it is; agents-api serves it as GET /conversations/screen.
+    [ -n "$ID" ] || { echo "screen needs a session id" >&2; exit 2; }
+
+    COUNT=${3:-60}
+    case "$COUNT" in
+      ''|*[!0-9]*) echo "not a number of lines: $COUNT" >&2; exit 2 ;;
+    esac
+    [ "$COUNT" -ge 4 ] || COUNT=4
+    [ "$COUNT" -le 400 ] || COUNT=400
+
+    if tmux has-session -t "mc-$ID" 2>/dev/null; then
+      tmux capture-pane -p -S "-$COUNT" -t "mc-$ID" 2>/dev/null | tr -cd '\11\12\15\40-\176' | sed -e 's/[[:space:]]*$//' | grep -v '^$' | tail -n "$COUNT"
+      echo @@END
+    else
+      echo @@NOPANE
+    fi
+    ;;
+
   rename)
     [ -n "$ID" ] || { echo "rename needs a session id" >&2; exit 2; }
     [ -d "$SESSIONS/$ID" ] || { echo "there is no conversation called $ID" >&2; exit 1; }
@@ -793,7 +815,7 @@ case "$VERB" in
     ;;
 
   *)
-    echo "unknown verb: $VERB (list [project], states [project], states-all, state ID, new [project] [location], end ID, ids, reap-clients, rest-idle, rename ID TITLE, queue ID, unqueue ID, stage ID, mark ID WHO, pane ID)" >&2
+    echo "unknown verb: $VERB (list [project], states [project], states-all, state ID, new [project] [location], end ID, ids, reap-clients, rest-idle, rename ID TITLE, queue ID, unqueue ID, stage ID, mark ID WHO, pane ID, screen ID [LINES])" >&2
     exit 2
     ;;
 esac

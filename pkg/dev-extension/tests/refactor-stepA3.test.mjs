@@ -458,11 +458,12 @@ test('nothing in the browser builds a pods-proxy URL, or starts or replaces the 
   assert.match(client, /^const PASS = `\$\{ AGENT_BASE \}\/api\/v1\/namespaces\/dev-system\/services\/http:dev-api:8080\/proxy\/agents-api`;$/m);
   assert.doesNotMatch(client, /podExec|REPLACE_GAP|RouteMissing|WrongVersion|tokenFor|restart/);
   assert.match(client, /^const WANT_VERSION = 3;$/m, 'the version did not move');
-  // Every caller asks without a pod, and still falls back to exec on the one error.
-  assert.match(read('agent.ts'), /return await podStateText\(over\);/);
-  assert.match(read('agent.ts'), /podStateText\('\/origins'\)\.catch\(async\(\) => \{/);
-  assert.match(read('conversations.ts'), /return await podStateText\(path\);/);
-  assert.match(read('chat-conversation.ts'), /const out = await podStateText\(`\/chat\?\$\{ new URLSearchParams/);
+  // Every caller asks without a pod. Since step A4b none falls back to exec on the one error: see
+  // refactor-stepA4b.test.mjs.
+  assert.match(read('agent.ts'), /return podStateText\(project \? `\/project-sessions\?project=/);
+  assert.match(read('agent.ts'), /\(await podStateText\('\/origins'\)\)/);
+  assert.match(read('conversations.ts'), /const out = await podStateText\(`\/report\?workdir=/);
+  assert.match(read('chat-conversation.ts'), /out = await podStateText\(`\/chat\?\$\{ new URLSearchParams/);
   assert.match(read('chat-conversation.ts'), /const out = await podStateText\(path\);/);
 });
 

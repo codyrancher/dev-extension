@@ -30,12 +30,12 @@ import {
 import type { SessionMode, ConversationOrigin, AgentActivity } from './agent';
 // One answer to every "which workspace is this id's" and "is this an id at all", shared with
 // agent.ts, the pod's sessions.sh and the in-cluster API. See conversation-id.mjs.
-import { conversationProject, conversationLabel, isConversationId } from './conversation-id.mjs';
+import {
+  conversationProject, conversationLabel, isConversationId, locationSlug,
+} from './conversation-id.mjs';
 import { paneSendScript, paneReadyScript } from './pane-send.mjs';
-// The two timer-driven reads, as scripts the pod's state service runs from the same module.
-import { reportScript } from './agent-reads.mjs';
-import { podStateText, PodStateUnavailable } from './pod-state';
-import { forkScript, forkTitle, FORK_UUID_RE } from './pane-fork.mjs';
+import { podStateText } from './pod-state';
+import { forkTitle } from './pane-fork.mjs';
 import { watch as watchPath, pushed } from './events';
 
 /** Where the agents extension's API is. The agents extension made the agent pod, so this is its cluster. */
@@ -44,9 +44,9 @@ const STUDIO_CLUSTER = 'local';
 /**
  * The base every exec into the agent pod must use. `podExecOnce` defaults to the module-global BASE,
  * which follows the last-opened workspace's cluster - so on a downstream workspace (BASE = that
- * cluster) an agent-pod exec would go to a cluster the pod is not in, and every conversation call
- * (list, states, start a pane, reconnect) would 404 there. The agent pod is always on STUDIO_CLUSTER,
- * so pin these to it and never to BASE. This is the same BASE-leak that bit the secret store; see api.ts.
+ * cluster) an agent-pod exec would go to a cluster the pod is not in. The agent pod is always on
+ * STUDIO_CLUSTER, so pin these to it and never to BASE. This is the same BASE-leak that bit the
+ * secret store; see api.ts. Since step A4b the only execs left here are typing into a pane (A5's).
  */
 const AGENT_BASE = clusterBase(STUDIO_CLUSTER);
 
@@ -196,30 +196,6 @@ export function snapshotFromAnswer(answer: Json): ConversationSnapshot | null {
   };
 }
 
-/**
- * A read of the agent pod: agents-api through dev-api where it can, the exec where it cannot.
- *
- * The same shape `sessionScript` keeps in agent.ts, for the reader here that runs on a timer.
- * `PodStateUnavailable` is the only thing `podStateText` throws and it means exactly "ask the old
- * way" - a dev-api or a service that is not answering, a route one of them does not have yet, a
- * service inside its cooldown. Anything else belongs to the caller. Step A4 takes the exec away.
- *
- * The script is a thunk because building it is not free and the HTTP path never needs it.
- */
-async function readAgent(pod: string, path: string, script: () => string): Promise<string> {
-  try {
-    return await podStateText(path);
-  } catch (e) {
-    if (!(e instanceof PodStateUnavailable)) {
-      throw e;
-    }
-  }
-
-  const api = await requireAgents();
-
-  return podExecOnce(api.agent.namespace, pod, api.agent.container, ['/bin/sh', '-c', script()], AGENT_BASE);
-}
-
 export async function conversationSnapshot(): Promise<ConversationSnapshot | null> {
   const answer = await devFetch(`${ DEV_API }/conversations`).catch(() => null);
 
@@ -229,6 +205,91 @@ export async function conversationSnapshot(): Promise<ConversationSnapshot | nul
 /** Look now, for a caller that has just changed something. One call, best effort. */
 export function refreshConversations(): Promise<void> {
   return devFetch(`${ DEV_API }/conversations/refresh`, { method: 'POST' }).then(() => undefined).catch(() => undefined);
+}
+
+// ── Changing a conversation ───────────────────────────────────────────────────────────────────
+//
+// dev-api's, since step A4b of the data-model refactor: making one, renaming it, ending it, queueing
+// a message for it, giving it context, starting its pane, forking it and reading what its pane shows
+// are each one call to dev-api, which makes them through agents-api - the same way its own workspace
+// service does. The page did each of them by exec in the agent pod until then, and the browser's
+// queue write replaced the queue file whole, which could erase a message dev-api had appended.
+
+/** How long a change may take before the page stops waiting: a pane start, or a workspace prepared first. */
+const CONVERSATION_CALL_MS = 120_000;
+
+/**
+ * One of dev-api's conversation routes: its answer, or a thrown error saying why not.
+ *
+ * Its own 404 ("No such path.", with no route behind it) is a dev-api from before these routes, for
+ * the minute a release takes to replace it; that is said as such, rather than as the conversation
+ * not being there.
+ */
+export async function conversationApi(path: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<Json> {
+  try {
+    return await devFetch(`${ DEV_API }${ path }`, { timeoutMs: CONVERSATION_CALL_MS, ...init });
+  } catch (e) {
+    const said = (e as Error)?.message || String(e);
+
+    throw new Error(said === 'No such path.' ? 'dev-api cannot do this yet: it is still being replaced with this release\'s. Try again in a minute.' : said);
+  }
+}
+
+/** A conversation's own path on dev-api, its id checked first: it is part of a URL. */
+export function conversationPath(id: string, rest = ''): string {
+  if (!isConversationId(id)) {
+    throw new Error(`"${ id }" is not a conversation id.`);
+  }
+
+  return `/conversations/${ encodeURIComponent(id) }${ rest }`;
+}
+
+/** What `createConversation` is asked for: see POST /conversations in dev-api's OpenAPI document. */
+export interface ConversationAsk {
+  /** The workspace it is in; none for the drawer's. */
+  workspace?: string;
+  title?: string;
+  /** Where it was started, which the id carries. */
+  from?: ConversationOrigin;
+  /** Given to the agent with the first thing said, and not drawn by the chat. */
+  context?: string;
+  /** Queued for its pane to open with. */
+  prompt?: string;
+  /** 'claude' or 'agy', for its pane; '' leaves it to the pane. */
+  cli?: string;
+  /** Who started a drawer conversation: the panel's are the ones it lists. */
+  by?: 'panel' | 'api';
+  /** Start its pane now, detached. */
+  start?: boolean;
+  /** With `start`: start a stopped workspace, and prepare it if its pod is up. */
+  prepare?: boolean;
+}
+
+/** A new conversation, made by dev-api in one call: `{ id, title, cli, started }`. */
+export async function createConversation(ask: ConversationAsk): Promise<{ id: string; title: string; cli: string; started: boolean; queued?: string }> {
+  const made = await conversationApi('/conversations', {
+    method:    'POST',
+    // Slugged here rather than sent as an object: the same string either way, and one shape on the wire.
+    body:      JSON.stringify({ ...ask, from: locationSlug(ask.from || '') }),
+    // Preparing a workspace can be a checkout and an install, which the prepare route waits ten minutes for.
+    timeoutMs: ask.prepare ? 600_000 : CONVERSATION_CALL_MS,
+  });
+
+  if (!isConversationId(String(made?.id || ''))) {
+    throw new Error(`dev-api answered "${ String(made?.id || '').slice(0, 80) }" when asked for a conversation.`);
+  }
+
+  return made;
+}
+
+/**
+ * Start a conversation's pane detached, so its agent runs - and reads what was queued for it - with
+ * nobody attached. dev-api starts it in the workspace's checkout with its commands tunnelled into the
+ * workspace's pod, or for the drawer's in the directory they share. `cli` is which program holds one
+ * that has never run; '' leaves it to the pane's own record.
+ */
+export async function startConversationPane(id: string, { cli = '' }: { cli?: string } = {}): Promise<void> {
+  await conversationApi(conversationPath(id, '/start'), { method: 'POST', body: JSON.stringify({ cli }) });
 }
 
 // ── What each conversation is doing ───────────────────────────────────────────────────────────
@@ -397,23 +458,18 @@ export interface AgentReport {
  * through an exec. Meta lines and subagents' side chains are skipped.
  */
 export async function latestAgentReport(workspace: string): Promise<AgentReport | null> {
-  const api = await requireAgents();
-  // Neither the pod lookup nor the exec is caught here any more. Both used to come back as
-  // `null`, which the callers cannot tell from "the agent has not said anything yet" - so a
-  // minute of the API being away read as the report not existing, and the section vanished
-  // under whoever was reading it. The one caller that wants absence still catches its own.
-  const pod = await api.agent.pod();
-
-  if (!pod) {
-    throw new Error('The agent pod is not there to read the report from.');
-  }
+  // Not caught here. A failure used to come back as `null`, which the callers cannot tell from
+  // "the agent has not said anything yet" - so a minute of the API being away read as the report
+  // not existing, and the section vanished under whoever was reading it. And not read by exec when
+  // dev-api cannot answer, since step A4b: what dev-api cannot say is unavailable, and the one
+  // caller that wants absence still catches its own.
   const workdir = workspaceWorkdir(workspace);
-  const out = await readAgent(pod, `/report?workdir=${ encodeURIComponent(workdir) }`, () => reportScript(workdir));
+  const out = await podStateText(`/report?workdir=${ encodeURIComponent(workdir) }`);
 
   // The script always says something - `null` when there is no transcript, `@@FILE` when there
-  // is. Nothing at all means the exec itself did not land.
+  // is. Nothing at all means the read did not run.
   if (!out.trim()) {
-    throw new Error('The agent pod did not answer the report read.');
+    throw new Error('agents-api did not answer the report read.');
   }
   const file = /@@FILE (\S+)/.exec(out)?.[1] || '';
   const json = out.slice(out.lastIndexOf('\n') + 1).trim();
@@ -505,7 +561,7 @@ export async function sendToPane(id: string, text: string, woken = false): Promi
   const workspace = conversationProject(id);
 
   if (said === 'NOPANE' && !woken && workspace) {
-    await startPaneDetached(workspace, id);
+    await startConversationPane(id);
     await podExecOnce(api.agent.namespace, pod, api.agent.container, ['/bin/sh', '-c', [
       `as_user() { if [ "$(id -u)" = 0 ]; then setpriv --reuid=1000 --regid=1000 --init-groups env HOME=${ AGENT_HOME } "$@"; else "$@"; fi; }`,
       ...paneReadyScript({ pane: `mc-${ id }`, as: 'as_user ' }),
@@ -524,77 +580,6 @@ const SEND_FAILURE: Record<string, string> = {
   NOTTYPED: 'The conversation never took the message: its prompt box is exactly as it was. It may have been compacting - try again, or open it and ask there.',
 };
 
-/** Where one conversation's transcript is, in the agent pod: from the id its pane recorded, or its state file. */
-export async function transcriptPathOf(workspace: string, id: string): Promise<string> {
-  const api = await requireAgents();
-  const pod = await api.agent.pod().catch(() => null);
-
-  // Checked, not trusted: the id goes into a shell command below.
-  if (!pod || !isConversationId(id)) {
-    return '';
-  }
-  const dir = `${ AGENT_HOME }/.claude/projects/${ workspaceWorkdir(workspace).replace(/\//g, '-') }`;
-  const script = [
-    `s=$(cat ${ AGENT_WORKSPACE }/sessions/${ id }.id 2>/dev/null | tr -d '\\n')`,
-    `[ -n "$s" ] || s=$(node -e 'try{process.stdout.write(String(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).sessionId||""))}catch(e){}' ${ AGENT_WORKSPACE }/sessions/${ id }.state.json 2>/dev/null)`,
-    `[ -n "$s" ] && [ -f "${ dir }/$s.jsonl" ] && echo "${ dir }/$s.jsonl"`,
-  ].join('\n');
-
-  return (await podExecOnce(api.agent.namespace, pod, api.agent.container, ['/bin/sh', '-c', script], AGENT_BASE).catch(() => '')).trim();
-}
-
-/**
- * Start a conversation, optionally with a name and the prompt it opens with.
- *
- * Registered with the agents extension, which is what hands out the id; the prompt is queued in
- * the workspace's pod, where the pane will run. A workspace whose pod is not up yet takes the
- * registration and rejects the prompt: callers that can wait (reviews.ts) queue it themselves
- * once the pod is there.
- *
- * `from` is where it was started - a path and a line, or a label - and the pod puts it in the
- * id, so the conversation says what it is about before anybody opens it. A caller with nowhere
- * in particular passes nothing and gets the short id it would have got before.
- */
-export async function startConversation(workspace: string, title = '', prompt = '', cli = '', from: ConversationOrigin = ''): Promise<ProjectConversation> {
-  const api = await requireAgents();
-  const before = new Set((await api.agent.projectSessions(workspace).catch(() => [])).map((s) => s.id));
-  let id: string;
-
-  try {
-    // The fourth argument is where this was started from, and it ends up in the id. An older
-    // agents bundle on the page ignores it and answers with the short form, which is the same
-    // id it would have given before - so a page that is half upgraded still works, it just
-    // makes conversations that cannot say where they came from.
-    id = await api.agent.startInProject(workspace, title, '', from);
-  } catch (e) {
-    // The registry's exec answers through a websocket the apiserver proxy sometimes closes
-    // before the final status frame, and the agents extension reports that as a failure even
-    // when the mkdir and the rename behind it went through. So before giving up, look: if
-    // exactly one conversation appeared, that is the one that was asked for.
-    const after = (await api.agent.projectSessions(workspace).catch(() => [])).filter((s) => !before.has(s.id));
-
-    if (after.length !== 1) {
-      throw e;
-    }
-    id = after[0].id;
-    if (title && after[0].title !== title) {
-      await api.agent.rename(id, title).catch(() => {});
-    }
-  }
-
-  // `agy` as the mode is shell.sh's shorthand for "the assistant, held with that CLI"; the
-  // pane then records it, so reopening this conversation later gets the same one without
-  // anything here having to remember. See seed/shell.sh.
-  const mode: SessionMode = cli === 'agy' ? 'agy' : 'claude';
-  const conversation = { id, title: title || conversationLabel(id), attach: attachment(workspace, id, (await workspacePod(workspace).catch(() => null)) || '', mode) };
-
-  if (prompt) {
-    await api.agent.queue(id, prompt);
-  }
-
-  return conversation;
-}
-
 export async function renameConversation(workspace: string, id: string, title: string): Promise<void> {
   await (await requireAgents()).agent.rename(id, title);
 }
@@ -602,19 +587,12 @@ export async function renameConversation(workspace: string, id: string, title: s
 /**
  * End it: the registry entry and the tmux session with claude in it, both in the agent pod.
  *
- * One call now that the pane lives there - the agents extension's `end` kills the session and
- * removes the conversation's directory together.
+ * One call to dev-api (endAgentSession in agent.ts), which has agents-api kill the session and
+ * remove the conversation's directory together.
  */
 export async function endConversation(workspace: string, id: string): Promise<void> {
   await (await requireAgents()).agent.end(id);
 }
-
-/** What each thing the fork script can end with means, said the way a tab shows it. */
-const FORK_FAILURE: Record<string, string> = {
-  NOID:         'That conversation has not said anything yet, so there is no history to fork. Ask it something first.',
-  NOTRANSCRIPT: 'Its transcript is not in the agent pod any more, so there is nothing to copy.',
-  NOCOPY:       'The transcript could not be copied in the agent pod.',
-};
 
 /**
  * Fork a conversation: a second one that opens with the first's history behind it.
@@ -624,95 +602,39 @@ const FORK_FAILURE: Record<string, string> = {
  * and the original stays exactly as it was. Nothing is sent into either of them - the fork comes
  * up at a prompt, with the turns above it, waiting.
  *
- * Three steps, in this order. The pod allocates the new id (`startConversation`, which is a
- * mkdir and therefore collision-free between two browser tabs). The transcript is copied under a
- * new uuid and claimed for the new pane - see pane-fork.mjs, which is also where the order is
- * explained. Only then is the pane started, because a pane started first would open a
- * conversation of its own and record that instead.
- *
- * A fork that cannot copy the history is not a fork, so the empty conversation the first step
- * made is ended rather than left behind as a tab nobody asked for.
+ * One call to dev-api since step A4b, which does the three steps in their order (see pane-fork.mjs):
+ * agents-api allocates the new id, copies the transcript under a new uuid and claims it for the new
+ * pane, and only then is the pane started. A fork that cannot copy the history is not a fork, and
+ * dev-api ends what it made for it. Which CLI holds the original is `listConversations`' `cli`, the
+ * pane's own record: a fork held with the other program would resume nothing.
  */
 export async function forkConversation(workspace: string, source: ProjectConversation, title = ''): Promise<ProjectConversation> {
-  const api = await requireAgents();
-  const pod = await api.agent.pod();
+  const forked = await conversationApi(conversationPath(source.id, '/fork'), {
+    method:    'POST',
+    body:      JSON.stringify({ title: title || forkTitle(source.title), cli: source.cli === 'agy' ? 'agy' : '' }),
+    // A transcript can be tens of megabytes, and dev-api waits for its copy.
+    timeoutMs: 180_000,
+  });
 
-  if (!pod) {
-    throw new Error('The agent pod is not running, so there is nothing to fork.');
-  }
-
-  // Checked, not trusted: the id goes into a shell command below.
-  if (!isConversationId(source.id)) {
-    throw new Error(`"${ source.id }" is not a conversation id.`);
-  }
-
-  // Which CLI holds it, from the pod's own record of the pane - the only thing that knows, and
-  // what `listConversations` carries through. A fork held with the wrong program resumes
-  // nothing: the two keep their histories in different places entirely.
-  const agy = source.cli === 'agy';
-  const uuid = globalThis.crypto?.randomUUID?.() || '';
-
-  if (!FORK_UUID_RE.test(uuid)) {
-    throw new Error('This browser would not make an id for the forked conversation.');
-  }
-
-  const forked = await startConversation(workspace, title || forkTitle(source.title), '', agy ? 'agy' : '', { label: 'fork' });
-  // The same transcript directory the chat view reads and transcriptPathOf answers with: claude
-  // keeps one file per conversation under a directory named for the working directory, agy a
-  // directory per conversation under its brain.
-  const script = forkScript({
-    sessions:   `${ AGENT_WORKSPACE }/sessions`,
-    source:     source.id,
-    target:     forked.id,
-    uuid,
-    projectDir: agy ? '' : `${ AGENT_HOME }/.claude/projects/${ workspaceWorkdir(workspace).replace(/\//g, '-') }`,
-    brain:      agy ? `${ AGENT_HOME }/.gemini/antigravity-cli/brain` : '',
-  }).join('\n');
-
-  const out = await podExecOnce(api.agent.namespace, pod, api.agent.container, ['/bin/sh', '-c', script], AGENT_BASE)
-    .catch((e: Error) => `EXEC ${ e?.message || e }`);
-  const said = out.trim().split('\n').pop() || '';
-
-  if (said !== 'FORKED') {
-    await endConversation(workspace, forked.id).catch(() => {});
-    throw new Error(FORK_FAILURE[said] || `${ source.id } could not be forked: ${ out.trim().slice(-200) || 'the agent pod did not answer' }`);
-  }
-
-  await startPaneDetached(workspace, forked.id, agy ? 'agy' : '');
-
-  return forked;
+  return conversationHandle(workspace, String(forked.id), forked.title || title || forkTitle(source.title), forked.cli || '');
 }
 
 /**
- * Queue a prompt for a conversation to open with, or say something into one that is running.
- *
- * The agents extension's, because the pane is in its pod: it writes the file the pane reads on
- * its first start and types into the tmux session when one is already running.
+ * Queue a prompt for a conversation to open with: read by its pane when it starts, after anything
+ * already waiting (queueSessionPrompt in agent.ts, through dev-api). A pane that is running already
+ * does not read its queue; `sendToPane` types into one.
  */
 export async function queuePrompt(attach: Attachment, prompt: string): Promise<void> {
   await (await requireAgents()).agent.queue(attach.id, prompt);
 }
 
 /**
- * Start a conversation's pane with nobody attached: shell.sh in `start` mode makes the tmux
- * session detached, and claude in it reads whatever was queued. Run from the agent pod the
- * way a terminal would, so an agent's run begins the moment it is asked for rather than the
- * next time somebody opens the tab.
+ * Start a conversation's pane with nobody attached, so an agent's run begins the moment it is asked
+ * for rather than the next time somebody opens the tab. dev-api's since step A4b (see
+ * startConversationPane); `workspace` is what the id already says, kept for the callers that pass it.
  */
 export async function startPaneDetached(workspace: string, id: string, cli = ''): Promise<void> {
-  const api = await requireAgents();
-  const pod = await api.agent.pod();
-
-  if (!pod) {
-    throw new Error('The agent pod is not running, so there is nothing to start the pane from.');
-  }
-  // The seventh argument is which CLI holds it. shell.sh reads the pane's own record when
-  // nothing says, and a conversation that has never run has no record - so a detached start is
-  // the one place the CLI has to be passed, or a fork of an Antigravity conversation comes back
-  // as claude. '' leaves shell.sh's own answer, which is every caller that had one already.
-  const argv = ['/bin/sh', '/seed/shell.sh', id, workspaceWorkdir(workspace), AGENT_HOME, 'start', workspaceShellWrapper(workspace), ...(cli ? [cli] : [])];
-
-  await podExecOnce(api.agent.namespace, pod, api.agent.container, argv, AGENT_BASE);
+  await startConversationPane(id, { cli });
 }
 
 // ── The agents extension's browser API ──────────────────────────────────────────────────────

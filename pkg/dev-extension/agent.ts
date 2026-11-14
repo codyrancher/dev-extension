@@ -15,27 +15,29 @@
 // Its terminal is PodTerminal, and its panes are shell.sh, tmux and a claude loop - the same
 // scripts Extension Studio's dev-server pods run, carried here in seed/ for this pod.
 import {
-  AGENT_NS, AGENT_ACCOUNT, AGENT_IMAGE, AGENT_BASE, AGENT_OBJECT, AGENT_CONTAINER, STUDIO_NS, STUDIO_AGENT_OBJECT, execUrl, podExecResult,
+  AGENT_NS, AGENT_ACCOUNT, AGENT_IMAGE, AGENT_BASE, AGENT_OBJECT, AGENT_CONTAINER, STUDIO_NS, STUDIO_AGENT_OBJECT, execUrl,
   namespaceBody, serviceAccountBody, clusterRoleBindingBody, AGENT_ROLE_BINDING,
 } from './pod';
-import { podStateText, PodStateUnavailable } from './pod-state';
-import { originsScript } from './agent-reads.mjs';
+import { podStateText } from './pod-state';
 import { runningPods } from './pod-memo.mjs';
 // What each conversation is doing, as dev-api's document says. agents-api works it out with the
-// one copy of the rules (agent-activity.mjs); nothing in the browser runs them any more.
-import { conversationStatesById } from './conversations';
+// one copy of the rules (agent-activity.mjs); nothing in the browser runs them any more. And how a
+// conversation is changed, which is dev-api's since step A4b: see `conversationApi` there.
+import {
+  conversationStatesById, conversationApi, conversationPath, createConversation,
+} from './conversations';
 // What an id is made of, and how to take one apart. Every shape question about an id is asked
 // there rather than spelled as a regex here, because the same question is asked in four other
 // places and they have to agree. See conversation-id.mjs.
 import {
-  locationSlug, isConversationId, isDrawerConversationId, isProjectConversationId, conversationOrdinal, conversationProject,
+  isDrawerConversationId, isProjectConversationId, conversationOrdinal, conversationProject,
 } from './conversation-id.mjs';
 import type { InstallStep } from './ensure';
 import { VERSION_ANNOTATION, contentVersion, ensureCurrent } from './ensure';
 import { AGENT_FILES } from './seed.generated';
-// One copy of how a conversation's history is copied, shared with the workspace pages. See
-// pane-fork.mjs for the order the three steps have to happen in.
-import { forkScript, forkTitle, FORK_UUID_RE } from './pane-fork.mjs';
+// What a fork is called, the one copy the workspace pages and dev-api use too. The copy itself is
+// agents-api's since step A4b; see pane-fork.mjs for the order its three steps have to happen in.
+import { forkTitle } from './pane-fork.mjs';
 import { MCP_GUIDANCE, mcpSeedFiles, withMcpBoot } from './agent-mcp';
 import { cardSeedFiles } from './agent-cards';
 import { devFetch } from './api';
@@ -557,7 +559,6 @@ export interface AgentSession {
   cli?: string;
 }
 
-/** One call to the pod's own account of its conversations. See pod/agent/sessions.sh. */
 /**
  * One line of `sessions.sh list` as a conversation: `id`, `title`, and optionally the CLI.
  *
@@ -578,83 +579,22 @@ function sessionLine(line: string): { id: string; title: string; cli: string } {
 }
 
 /**
- * The read verbs the pod will answer over HTTP, and the path each is served at.
+ * The conversations the pod holds, as `sessions.sh list` prints them: the drawer's, or one
+ * project's. agents-api's answer through dev-api (`/sessions`, `/project-sessions?project=`), or a
+ * thrown error that says it could not be had.
  *
- * Reads only, and only the ones asked for on a timer - which is the whole of the traffic worth
- * moving. A write still goes through exec, where it has an exit code and where a bug in the
- * service cannot cost anybody a conversation (step A4 moves the writes behind dev-api).
+ * `/project-sessions` rather than `/sessions?project=`, because a service too old to know about the
+ * parameter would answer the unscoped list with a 200 - one workspace asking and the whole pod
+ * answering - where it can only 404 an unknown path. See the route's own comment in
+ * seed/agent/state-api.mjs.
  *
- * `states` and `states-all` are not here any more, and not because they went back to exec: what a
- * conversation is doing is dev-api's document's to say (conversationStatesById), and this page no
- * longer reads the signals it is worked out from. The verbs that take a project are in SCOPED.
+ * Nothing is read by exec when dev-api cannot answer, since step A4b. `PodStateUnavailable` reaches
+ * the caller, which keeps the tabs it had and says the list is not current: a list that could not
+ * be read is not a list with nothing in it, and an exec beside every read was the browser reaching
+ * into the agent pod behind dev-api's back.
  */
-const OVER_HTTP: Record<string, string> = {
-  list: '/sessions',
-};
-
-/**
- * The two-word read verbs, each at the path that takes the project as a query parameter.
- *
- * `list <project>` was the last frequent read still going by exec: eight components ask for one
- * workspace's conversations and several of them are on timers. It is served at
- * `/project-sessions` rather than `/sessions?project=`, because a service too old to know about
- * the parameter would answer the unscoped list with a 200 - one workspace asking and the whole
- * pod answering. An older service cannot do anything with an unknown PATH except 404, which is
- * a thing the browser can act on. See the route's own comment in seed/agent/state-api.mjs.
- */
-const SCOPED: Record<string, string> = {
-  list: '/project-sessions',
-};
-
-/** The last reason the HTTP path was skipped, so the log says it once rather than every tick. */
-let lastFallback = '';
-
-async function sessionScript(args: string[], what: string): Promise<string> {
-  const pod = await agentPod();
-
-  if (!pod) {
-    throw new Error('The agent pod is not running yet, so there is nowhere to hold a conversation.');
-  }
-
-  /*
-   * Over HTTP where agents-api can answer, through dev-api, and exec where it cannot.
-   *
-   * One place decides, so every caller of `sessions.sh` gets it without knowing: the panel, the
-   * rail, the drawer. `PodStateUnavailable` is the only thing `podStateText` throws and it
-   * means exactly "ask the old way" - a dev-api or a service that is not answering, a route one
-   * of them does not have yet, an answer that has gone stale. Anything else is a real failure and
-   * belongs to the caller.
-   */
-  // `list <project>` is the two-word verb that moves: the service takes the project as a query
-  // parameter and runs the same scoped verb behind it. A service that predates that route answers
-  // 404, which `podStateText` records against the route alone.
-  const over = args.length === 1
-    ? OVER_HTTP[args[0]] || ''
-    : args.length === 2 && SCOPED[args[0]] ? `${ SCOPED[args[0]] }?project=${ encodeURIComponent(args[1]) }` : '';
-
-  if (over) {
-    try {
-      return await podStateText(over);
-    } catch (e) {
-      if (!(e instanceof PodStateUnavailable)) {
-        throw e;
-      }
-      if (lastFallback !== e.message) {
-        lastFallback = e.message;
-        console.debug(`[agent] reading ${ args.join(' ') } by exec: ${ e.message }`); // eslint-disable-line no-console
-      }
-    }
-  }
-
-  // Short, because a person is waiting for each of these with a panel open. None of them is
-  // more than a mkdir or a directory listing.
-  const result = await podExecResult(pod, ['/bin/sh', '/seed/sessions.sh', ...args], 15000, AGENT_CONTAINER);
-
-  if (result.code !== 0) {
-    throw new Error(`Could not ${ what }: ${ result.stderr.trim() || result.status || `exit ${ result.code }` }`);
-  }
-
-  return result.stdout;
+function sessionList(project = ''): Promise<string> {
+  return podStateText(project ? `/project-sessions?project=${ encodeURIComponent(project) }` : '/sessions');
 }
 
 /**
@@ -665,9 +605,9 @@ async function sessionScript(args: string[], what: string): Promise<string> {
  * or a different person's session all have to see the same list and the same names - and the
  * only place either exists is the pod.
  *
- * An empty list is the honest answer for a pod that has just started, so a pod that is not
- * running yet reports nothing rather than throwing: the terminal itself already says when there
- * is no pod, and the panel would otherwise show an error over a pod that is merely booting.
+ * It throws when the list cannot be read (sessionList), and every caller keeps what it had: the
+ * panel's tabs, a dot. An empty list used to stand in for that, which drew a drawer with every
+ * conversation gone while the pod was merely booting or dev-api was being replaced.
  */
 export async function agentSessions(): Promise<AgentSession[]> {
   // The list and the states together: the list is which tabs exist (every conversation, opened
@@ -676,7 +616,7 @@ export async function agentSessions(): Promise<AgentSession[]> {
   // document has no agent for - and no state at all while dev-api has never answered, which the
   // panel reads as "keep the dot it had" rather than as every agent having stopped.
   const [listing, states] = await Promise.all([
-    sessionScript(['list'], 'read the conversations in the agent pod').catch(() => ''),
+    sessionList(),
     conversationStatesById().catch(() => null),
   ]);
 
@@ -756,9 +696,6 @@ export async function projectConversations(): Promise<PodConversation[]> {
   return out;
 }
 
-/** Where a conversation's directory and the files beside it live in the pod. */
-const AGENT_SESSIONS = `${ AGENT_WORKSPACE }/sessions`;
-
 /**
  * Who started a conversation.
  *
@@ -784,37 +721,16 @@ export type SessionOrigin = 'panel' | 'api';
 export type ConversationOrigin = string | { path?: string; line?: number | null; label?: string };
 
 /**
- * Write who made a conversation, beside it in the pod.
+ * Every marker the pod holds, as id to who made it. A conversation with none is the panel's.
  *
- * In the pod rather than in localStorage, because the question is about the conversation and not
- * about this browser: a second tab, and a colleague, have to get the same answer. Best-effort by
- * design - a marker that could not be written leaves the conversation looking like the panel's,
- * which is what every conversation looked like before this existed.
+ * agents-api's `/origins` through dev-api, and nothing else: since step A4b a read dev-api cannot
+ * answer is not read by exec instead. It throws, and `panelSessions` with it, so the panel keeps
+ * the tabs it had rather than drawing every conversation the API started as one of its own.
  */
-async function markSessionOrigin(id: string, by: SessionOrigin): Promise<void> {
-  const pod = await agentPod();
-
-  if (!pod || !isSessionId(id)) {
-    return;
-  }
-  await podExecResult(pod, ['/bin/sh', '-c', `mkdir -p ${ AGENT_SESSIONS } && printf %s ${ by } > ${ AGENT_SESSIONS }/${ id }.by`], 15000, AGENT_CONTAINER);
-}
-
-/** Every marker the pod holds, as id to who made it. A conversation with none is the panel's. */
 async function sessionOrigins(): Promise<Map<string, SessionOrigin>> {
-  const pod = await agentPod();
   const out = new Map<string, SessionOrigin>();
 
-  if (!pod) {
-    return out;
-  }
-  const listing = await podStateText('/origins').catch(async() => {
-    const result = await podExecResult(pod, ['/bin/sh', '-c', originsScript()], 15000, AGENT_CONTAINER).catch(() => null);
-
-    return result?.stdout || '';
-  });
-
-  for (const line of listing.split('\n')) {
+  for (const line of (await podStateText('/origins')).split('\n')) {
     const [id, by] = line.replace(/\r$/, '').split('\t');
 
     if (id && by) {
@@ -835,7 +751,7 @@ async function sessionOrigins(): Promise<Map<string, SessionOrigin>> {
  * panel is where it was shown.
  */
 export async function panelSessions(): Promise<AgentSession[]> {
-  const [sessions, origins] = await Promise.all([agentSessions(), sessionOrigins().catch(() => new Map<string, SessionOrigin>())]);
+  const [sessions, origins] = await Promise.all([agentSessions(), sessionOrigins()]);
 
   return sessions.filter((session) => (origins.get(session.id) || 'panel') === 'panel');
 }
@@ -854,14 +770,17 @@ export async function panelSessions(): Promise<AgentSession[]> {
  * slugged location - and it ends up IN the name: `agent_pr-19630-review-4`. Nothing is invented
  * when there is none, because most of these come from a + button that is about nothing in
  * particular, and those keep the short `agent-<n>` they have always had.
+ *
+ * One call to dev-api (POST /conversations), which has agents-api make it and mark who started it,
+ * beside it in the pod: in the pod rather than in localStorage, because the question is about the
+ * conversation and not about this browser.
  */
 export async function startAgentSession(by: SessionOrigin = 'panel', from: ConversationOrigin = ''): Promise<string> {
-  const id = (await sessionScript(['new', '', locationSlug(from)], 'start a conversation')).trim();
+  const { id } = await createConversation({ from, by });
 
   if (!isDrawerConversationId(id)) {
-    throw new Error(`The agent pod answered "${ id }", which is not a conversation name.`);
+    throw new Error(`dev-api answered "${ id }", which is not one of the drawer's conversations.`);
   }
-  await markSessionOrigin(id, by).catch(() => {});
 
   return id;
 }
@@ -897,9 +816,10 @@ export function isProjectSession(project: string, id: string): boolean {
   return isProjectConversationId(project, id);
 }
 
+/** One project's conversations, oldest first. Throws when the list cannot be read: see sessionList. */
 export async function projectSessions(project: string): Promise<AgentSession[]> {
   const name = assertProject(project);
-  const listing = await sessionScript(['list', name], `read ${ name }'s conversations`).catch(() => '');
+  const listing = await sessionList(name);
 
   return listing.split('\n')
     .map((line) => line.replace(/\r$/, ''))
@@ -914,75 +834,35 @@ export async function projectSessions(project: string): Promise<AgentSession[]> 
  *
  * `from` is where it was started - see ConversationOrigin - and the pod puts it in the name:
  * `p-lte-pr-19630_shell-add-auth-dialog-vue-l193-2`. A caller with no location passes nothing
- * and gets `p-lte-pr-19630-2`, which is what every id looked like before.
+ * and gets `p-lte-pr-19630-2`, which is what every id looked like before. Made, named and given
+ * its prompt in one call to dev-api.
  */
 export async function startProjectSession(project: string, title = '', prompt = '', from: ConversationOrigin = ''): Promise<string> {
   const name = assertProject(project);
-  const id = (await sessionScript(['new', name, locationSlug(from)], `start a conversation in ${ name }`)).trim();
+  const { id } = await createConversation({
+    workspace: name, title: title.trim(), prompt: prompt.trim() ? prompt : '', from,
+  });
 
   if (!isProjectSession(name, id)) {
-    throw new Error(`The agent pod answered "${ id }", which is not a conversation name.`);
-  }
-
-  if (title.trim()) {
-    await sessionScript(['rename', id, title.trim()], `name ${ id }`);
-  }
-
-  if (prompt.trim()) {
-    await queueSessionPrompt(id, prompt);
+    throw new Error(`dev-api answered "${ id }", which is not one of ${ name }'s conversations.`);
   }
 
   return id;
 }
 
-/** Where a queued prompt waits: shell.sh reads `$(dirname home)/.queue/<session>` on a pane's first start. */
-const AGENT_QUEUE = `${ AGENT_WORKSPACE }/.queue`;
-
-/**
- * The guard on every id that is interpolated into a shell command below.
- *
- * It was a charset - `[a-z0-9-]` - and a charset had to be widened the moment ids could carry a
- * `_`. Widening a charset by hand is how the next thing gets let through, so this asks the
- * parser instead: the answer is yes only for a string that is a whole conversation id, old form
- * or new, which is a narrower thing than any charset.
- */
-function isSessionId(id: string): boolean {
-  return isConversationId(id);
-}
-
 /**
  * Queue what a conversation opens with.
  *
- * A file rather than keystrokes, because the thing that queues a prompt is a page and the thing
- * that runs it is a pane that may not exist yet: claude-session.sh hands the file to claude as
- * its opening message the first time the session starts (see MC_QUEUE in shell.sh). Base64
- * through the shell so a prompt with quotes, newlines and dollar signs in it arrives whole, and
- * owned by the pane's user, which is who reads it.
+ * A message waiting rather than keystrokes, because the thing that queues a prompt is a page and
+ * the thing that runs it is a pane that may not exist yet: claude-session.sh hands what is waiting
+ * to claude as its opening message the first time the session starts (see MC_QUEUE in shell.sh).
+ *
+ * Appended through dev-api (POST /conversations/{id}/queue), after anything already waiting, with
+ * a line between. This wrote the queue file whole by exec until step A4b, which erased a message
+ * dev-api had queued a moment before - an automation's, say - when the page queued its own.
  */
 export async function queueSessionPrompt(id: string, prompt: string): Promise<void> {
-  if (!isSessionId(id)) {
-    throw new Error(`"${ id }" is not a conversation id.`);
-  }
-
-  const pod = await agentPod();
-
-  if (!pod) {
-    throw new Error('The agent pod is not running yet, so there is nowhere to queue a prompt.');
-  }
-
-  const bytes = new TextEncoder().encode(prompt);
-  let binary = '';
-
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
-  }
-
-  const script = `mkdir -p ${ AGENT_QUEUE } && echo ${ btoa(binary) } | base64 -d > ${ AGENT_QUEUE }/${ id } && chown 1000:1000 ${ AGENT_QUEUE } ${ AGENT_QUEUE }/${ id } 2>/dev/null; echo queued`;
-  const result = await podExecResult(pod, ['/bin/sh', '-c', script], 15000, AGENT_CONTAINER);
-
-  if (!result.stdout.includes('queued')) {
-    throw new Error(`The prompt could not be written into the agent pod: ${ result.stderr.trim() || result.status || `exit ${ result.code }` }`);
-  }
+  await conversationApi(conversationPath(id, '/queue'), { method: 'POST', body: JSON.stringify({ text: prompt }) });
 }
 
 /**
@@ -994,49 +874,23 @@ export async function queueSessionPrompt(id: string, prompt: string): Promise<vo
  * came second. Now the context waits in `<sessions>/<id>.context.md` and chat-hook.mjs hands it
  * to claude with the next prompt as hook context (`additionalContext`), which claude reads and the
  * chat does not draw: the transcript records it as a `hook_additional_context` attachment. The
- * hook takes it once, so it rides on the first thing the person says and nothing after.
+ * hook takes it once, so it rides on the first thing the person says and nothing after. Written
+ * by agents-api, through dev-api (POST /conversations/{id}/context).
  */
 export async function stageSessionContext(id: string, context: string): Promise<void> {
-  if (!isSessionId(id)) {
-    throw new Error(`"${ id }" is not a conversation id.`);
-  }
-
-  const pod = await agentPod();
-
-  if (!pod) {
-    throw new Error('The agent pod is not running yet, so there is nowhere to put the context.');
-  }
-
-  const bytes = new TextEncoder().encode(context);
-  let binary = '';
-
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
-  }
-
-  const file = `${ AGENT_SESSIONS }/${ id }.context.md`;
-  const script = `mkdir -p ${ AGENT_SESSIONS } && echo ${ btoa(binary) } | base64 -d > ${ file } && chown 1000:1000 ${ file } 2>/dev/null; echo staged`;
-  const result = await podExecResult(pod, ['/bin/sh', '-c', script], 15000, AGENT_CONTAINER);
-
-  if (!result.stdout.includes('staged')) {
-    throw new Error(`The context could not be written into the agent pod: ${ result.stderr.trim() || result.status || `exit ${ result.code }` }`);
-  }
+  await conversationApi(conversationPath(id, '/context'), { method: 'POST', body: JSON.stringify({ text: context }) });
 }
 
 /**
- * The argv a pane runs for one conversation - the thing PodTerminal's `command` prop takes.
+ * What to exec for a conversation's pane - the thing PodTerminal's `command` prop takes.
  *
  * Spelled here once rather than by every extension that places a pane: shell.sh's arguments are
  * positional and all required, and a caller that copied them would be a caller that stopped
- * matching the first time they changed.
- */
-/**
- * What to exec for a conversation's pane.
- *
- * `mode` is how the pane runs - the assistant attached, a plain shell, or created detached -
- * and `agy` is the shorthand shell.sh accepts for the assistant held with Antigravity instead
- * of claude. The script takes the CLI as a sixth argument too, which is how a pane restored
- * after a pod restart comes back on the one it was opened with; see seed/shell.sh.
+ * matching the first time they changed. `mode` is how the pane runs - the assistant attached, a
+ * plain shell, or created detached - and `agy` is the shorthand shell.sh accepts for the assistant
+ * held with Antigravity instead of claude. The script takes the CLI as a sixth argument too, which
+ * is how a pane restored after a pod restart comes back on the one it was opened with; see
+ * seed/shell.sh.
  */
 export function sessionCommand(id: string, mode: SessionMode = 'claude'): string[] {
   return ['/bin/sh', '/seed/shell.sh', id, sharedWorkdir(), `${ AGENT_WORKSPACE }/.home`, mode];
@@ -1048,100 +902,38 @@ export type SessionMode = 'claude' | 'agy' | 'shell' | 'start';
 /**
  * What a conversation's pane is showing, stripped to printable text.
  *
- * Read off tmux in the pod as the pane's own user - a tmux server is per user. `running` is
- * false when nothing has attached to the conversation since the pod started, in which case
- * whatever was queued for it has not run yet.
+ * Read off tmux in the pod by agents-api, through dev-api (GET /conversations/{id}/screen), as the
+ * pane's own user - a tmux server is per user. `running` is false when there is no pane, in which
+ * case whatever was queued for it has not run yet. It throws when dev-api cannot say.
  */
 export async function sessionPane(id: string, lines = 60): Promise<{ text: string; running: boolean }> {
-  if (!isSessionId(id)) {
-    throw new Error(`"${ id }" is not a conversation id.`);
-  }
-
-  const pod = await agentPod();
-
-  if (!pod) {
-    return { text: '', running: false };
-  }
-
   const count = Math.max(4, Math.min(400, Math.floor(lines) || 60));
-  const script = [
-    `if tmux has-session -t mc-${ id } 2>/dev/null; then`,
-    `tmux capture-pane -p -S -${ count } -t mc-${ id } | tr -cd '\\11\\12\\15\\40-\\176' | sed -e 's/[[:space:]]*$//' | grep -v '^$' | tail -n ${ count };`,
-    'else echo BARN-NO-SESSION; fi',
-  ].join(' ');
-  const result = await podExecResult(pod, ['su', 'node', '-c', script], 15000, AGENT_CONTAINER);
-  const text = result.stdout || '';
+  const screen = await conversationApi(conversationPath(id, `/screen?lines=${ count }`), { timeoutMs: 20_000 });
 
-  return { running: !text.includes('BARN-NO-SESSION'), text: text.replace('BARN-NO-SESSION', '').trim() };
+  return { text: String(screen?.text || ''), running: !!screen?.running };
 }
-
-/** What each thing the fork script can end with means, said the way the strip shows it. */
-const FORK_FAILURE: Record<string, string> = {
-  NOID:         'That conversation has not said anything yet, so there is no history to fork. Ask it something first.',
-  NOTRANSCRIPT: 'Its transcript is not in the pod any more, so there is nothing to copy.',
-  NOCOPY:       'The transcript could not be copied in the pod.',
-};
 
 /**
  * Fork one of the drawer's conversations: a second one that opens with the first's turns behind it.
  *
  * The same three steps as a workspace's fork, against this pod's shared directory rather than a
- * checkout - the id from `sessions.sh new`, the transcript copied under a new uuid and claimed,
- * and only then the pane. See pane-fork.mjs, which holds the copy and the reason for the order,
- * and forkConversation in conversations.ts, which is the other caller.
+ * checkout, and the same one call to dev-api: the id allocated, the transcript copied under a new
+ * uuid and claimed, and only then the pane, on the CLI the original was held with. See
+ * pane-fork.mjs, which holds the copy and the reason for the order, and forkConversation in
+ * conversations.ts, which is the other caller.
  *
  * Nothing is sent into the fork. It comes up at a prompt with the history above it, which is
  * what makes it a place to take the conversation somewhere else from.
  */
 export async function forkAgentSession(source: AgentSession): Promise<string> {
-  const pod = await agentPod();
+  const forked = await conversationApi(conversationPath(source.id, '/fork'), {
+    method:    'POST',
+    body:      JSON.stringify({ title: forkTitle(source.title), cli: source.cli === 'agy' ? 'agy' : '', by: 'panel' }),
+    // A transcript can be tens of megabytes, and dev-api waits for its copy.
+    timeoutMs: 180_000,
+  });
 
-  if (!pod) {
-    throw new Error('The agent pod is not running, so there is nothing to fork.');
-  }
-
-  // Checked, not trusted: the id goes into a shell command below.
-  if (!isSessionId(source.id)) {
-    throw new Error(`"${ source.id }" is not a conversation id.`);
-  }
-
-  const uuid = globalThis.crypto?.randomUUID?.() || '';
-
-  if (!FORK_UUID_RE.test(uuid)) {
-    throw new Error('This browser would not make an id for the forked conversation.');
-  }
-
-  const agy = source.cli === 'agy';
-  const id = await startAgentSession('panel', { label: 'fork' });
-
-  await renameAgentSession(id, forkTitle(source.title)).catch(() => {});
-
-  const script = forkScript({
-    sessions:   AGENT_SESSIONS,
-    source:     source.id,
-    target:     id,
-    uuid,
-    projectDir: agy ? '' : `${ AGENT_WORKSPACE }/.home/.claude/projects/${ sharedWorkdir().replace(/\//g, '-') }`,
-    brain:      agy ? `${ AGENT_WORKSPACE }/.home/.gemini/antigravity-cli/brain` : '',
-  }).join('\n');
-
-  // Two minutes, the pod's own default: a transcript can be tens of megabytes and the copy
-  // streams it a line at a time.
-  const out = await podExecResult(pod, ['/bin/sh', '-c', script], 120000, AGENT_CONTAINER);
-  const said = (out.stdout || '').trim().split('\n').pop() || '';
-
-  if (said !== 'FORKED') {
-    // A fork with no history is not a fork, so the empty conversation above is not left behind
-    // as a tab nobody asked for.
-    await endAgentSession(id).catch(() => {});
-    throw new Error(FORK_FAILURE[said] || `${ source.id } could not be forked: ${ (out.stderr || out.stdout || '').trim().slice(-200) || 'the pod did not answer' }`);
-  }
-
-  // The pane, detached, on the CLI the original was held with - the sixth argument, because a
-  // conversation that has never run has no pane record for shell.sh to read it off.
-  await podExecResult(pod, ['/bin/sh', '/seed/shell.sh', id, sharedWorkdir(), `${ AGENT_WORKSPACE }/.home`, 'start', '', agy ? 'agy' : 'claude'], 120000, AGENT_CONTAINER);
-
-  return id;
+  return String(forked.id);
 }
 
 /**
@@ -1151,7 +943,7 @@ export async function forkAgentSession(source: AgentSession): Promise<string> {
  * would be this browser's name for it, and the person in the next tab would see the ordinal.
  */
 export async function renameAgentSession(id: string, title: string): Promise<void> {
-  await sessionScript(['rename', id, title], `rename ${ id }`);
+  await conversationApi(conversationPath(id), { method: 'PATCH', body: JSON.stringify({ title }) });
 }
 
 /**
@@ -1164,5 +956,5 @@ export async function renameAgentSession(id: string, title: string): Promise<voi
  * reloading the page - none of which touch the pod.
  */
 export async function endAgentSession(id: string): Promise<void> {
-  await sessionScript(['end', id], `end ${ id }`);
+  await conversationApi(conversationPath(id), { method: 'DELETE' });
 }

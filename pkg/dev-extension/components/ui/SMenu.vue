@@ -24,10 +24,11 @@ export default {
 
   props: {
     /**
-     * `{ id, label, icon?, mark?, note?, what?, danger?, disabled?, divider? }` per line. `icon`
-     * is an SIcon name or a font class (`icon-edit`); `mark` is a CLI's mark instead of an icon;
-     * `what` is the row's tooltip. A row with no id and no `divider` is dropped, so a list that
-     * failed to build draws as a shorter list rather than throwing.
+     * `{ id, label, icon?, mark?, note?, what?, danger?, disabled?, divider?, testid? }` per line.
+     * `icon` is an SIcon name or a font class (`icon-edit`); `mark` is a CLI's mark instead of an
+     * icon; `what` is the row's tooltip; `testid` its `data-testid`, for a test that drives the
+     * menu. A row with no id and no `divider` is dropped, so a list that failed to build draws as a
+     * shorter list rather than throwing.
      *
      * An item may also be a row of choices instead of a line of text:
      * `{ id, label?, choices: [{ id, icon, label }], value }` renders them as icon buttons
@@ -229,6 +230,7 @@ export default {
             }"
             :title="item.what || null"
             :disabled="item.disabled"
+            :data-testid="item.testid || null"
             @click.stop="choose(item)"
           >
             <CliMark

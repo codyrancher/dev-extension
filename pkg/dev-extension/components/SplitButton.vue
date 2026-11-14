@@ -51,6 +51,15 @@ export default {
       default: false,
     },
     /**
+     * The main press's `data-testid`, and the caret's with `-more` after it. A prop rather than an
+     * attribute on the component, which would land on the wrapper and leave a test to find the
+     * press inside it.
+     */
+    testid: {
+      type:    String,
+      default: '',
+    },
+    /**
      * A class for the main half.
      *
      * The host styles the button, not the wrapper: a host class with a width on it - the tab
@@ -147,6 +156,7 @@ export default {
       :disabled="disabled"
       :aria-label="label || chosen.label"
       :title="chosen.what || chosen.label"
+      :data-testid="testid || null"
       @click="pick(chosen.id)"
     >
       <slot>+</slot>
@@ -165,6 +175,7 @@ export default {
           :disabled="disabled"
           :aria-label="`${ label || 'More' }: other options`"
           :aria-expanded="open ? 'true' : 'false'"
+          :data-testid="testid ? `${ testid }-more` : null"
           aria-haspopup="menu"
           @click="toggle"
         >

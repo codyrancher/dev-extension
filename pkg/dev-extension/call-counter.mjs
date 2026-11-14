@@ -190,7 +190,9 @@ export function execCallKey(namespace, command) {
   const where = namespace === 'dev-agents' ? 'agents' : /^dev-.+-(dev-server|storybook|rancher|firefox|browser)$/.test(namespace || '') ? 'tool' : /^dev-/.test(namespace || '') ? 'workspace' : (namespace || 'unknown');
   const argv = Array.isArray(command) ? command.map(String) : [String(command || '')];
   const script = argv.length > 2 && /(^|\/)(ba)?sh$/.test(argv[0]) && argv[1] === '-c' ? argv[2] : argv.join(' ');
-  const named = /([\w.-]+\.(?:sh|mjs|js|py))(?:\s+([\w-]+))?/.exec(script);
+  // The extension ends at a word boundary: `p-ws-1.events.jsonl`, which the pane-send script names,
+  // is not a `.js` file, and read as one it made `p-ws-1.events.js` the key of every send.
+  const named = /([\w.-]+\.(?:sh|mjs|js|py))\b(?:\s+([\w-]+))?/.exec(script);
   // Past a leading `cd somewhere &&`, `exec`, VAR=value and redirections: what is run, not where.
   const words = script.trim()
     .replace(/^(\s*(cd\s+\S+|exec|[A-Z_][A-Z0-9_]*=\S*|\d*>\S+)\s*(&&|;|\|\|)?\s*)+/, '')

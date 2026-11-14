@@ -52,11 +52,11 @@ import { isProjectConversationId } from '../conversation-id.mjs';
 import { isDiscussion } from '../conversation-pick.mjs';
 import { closingRefs } from '../linked-refs.mjs';
 import {
-  listConversations, startPaneDetached, workspaceAgentStates, renameConversation, endConversation, forkConversation
+  listConversations, startPaneDetached, workspaceAgentStates, renameConversation, endConversation, forkConversation, createConversation
 } from '../conversations';
 import { putArtifact, saveArtifact, devServerState, stopDevServer } from '../workspace-tools';
 import {
-  requestWorkspace, prepareWorkspaceNow, workspaceSetups, setupActive, watchSetup, retrySetup
+  prepareWorkspaceNow, workspaceSetups, setupActive, watchSetup, retrySetup
 } from '../workspace-service';
 import { everyWhileShown } from '../read-pacing.mjs';
 import WorkspaceTools from './WorkspaceTools.vue';
@@ -3103,9 +3103,11 @@ export default {
     },
 
     /**
-     * A new, empty conversation from the strip's + button, started and shown: registered by dev-api,
-     * the workspace prepared (free when it already is), and the pane started for somebody to type in.
-     * `cli` is which program holds it, from the split button; empty is the default.
+     * A new, empty conversation from the strip's + button, started and shown, in one call to dev-api
+     * (POST /conversations): made by agents-api, the workspace prepared (free when it already is;
+     * a pod still installing is not waited for, and the pane starts regardless, as it always did),
+     * and the pane started for somebody to type in. `cli` is which program holds it, from the split
+     * button; empty is the default.
      */
     async newConversation(cli = '') {
       if (this.starting) {
@@ -3115,12 +3117,10 @@ export default {
       this.error = '';
       try {
         const holder = typeof cli === 'string' ? cli : '';
-        const answer = await requestWorkspace({ name: this.workspace.name, create: false, message: { prompt: '', find: 'none', cli: holder } });
-        const started = answer.conversation;
+        const started = await createConversation({
+          workspace: this.workspace.name, cli: holder, start: true, prepare: true,
+        });
 
-        // A pod still installing cannot be prepared yet; the pane starts regardless, as it did.
-        await prepareWorkspaceNow(this.workspace.name).catch((e) => console.debug(`[rail] prepare: ${ e?.message || e }`)); // eslint-disable-line no-console
-        await startPaneDetached(this.workspace.name, started.id, holder);
         await this.loadConversations();
         this.liveShown = started.id;
         this.currentConversation = started.id;
@@ -4218,6 +4218,7 @@ export default {
             <SplitButton
               class="workspace-rail__phone-new"
               label="New conversation"
+              testid="dev-conversation-new-phone"
               :value="defaultCli"
               :options="CLI_CHOICES"
               :disabled="starting"
@@ -4263,6 +4264,7 @@ export default {
               <SplitButton
                 class="workspace-rail__new-split"
                 label="New conversation"
+                testid="dev-conversation-new"
                 :value="defaultCli"
                 :options="CLI_CHOICES"
                 :disabled="starting"
@@ -4316,6 +4318,7 @@ export default {
           </div>
           <RcButton
             primary
+            data-testid="dev-conversation-new-first"
             :disabled="starting"
             @click="newConversation"
           >

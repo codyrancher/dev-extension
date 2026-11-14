@@ -16,18 +16,18 @@
  * callers behind one run of the script, so a dozen tabs asking at once cost one fork instead of
  * a dozen.
  *
- * ── The rule this file exists to keep ───────────────────────────────────────────────────────
+ * ── When it cannot answer ───────────────────────────────────────────────────────────────────
  *
- * Nothing here may make anything worse than exec. dev-api rolling on a release, a dev-api from
- * before the pass-through, an agents-api that is down or behind the seed, a route it does not
- * serve - every one of those has to end in the caller quietly using exec, the way it did before
- * any of this existed. So the only thing this ever throws is `PodStateUnavailable`, and the
- * callers treat that as "ask the pod the old way". Step A4 moves what the exec fallbacks are for
- * behind dev-api, and they go then.
+ * dev-api rolling on a release, a dev-api from before the pass-through, an agents-api that is down
+ * or behind the seed, a route it does not serve: each ends in `PodStateUnavailable`, the only thing
+ * this throws, with why. Until step A4b every caller took that as "ask the pod the old way" and ran
+ * the same read by exec. Since A4b none does: the caller keeps what it last had and says it is not
+ * current, or says the value is unavailable. A page reaching into the agent pod behind dev-api's
+ * back whenever dev-api is slow is what the partition is for ending, and it hid every outage.
  *
- * The circuit breaker is the other half of that rule. A service that cannot answer must be asked
- * rarely, not on every tick: without it, every read would pay a failed request *in front of* its
- * exec, and this would have doubled the cost of the thing it was written to reduce.
+ * The circuit breaker keeps a service that cannot answer from being asked on every tick. It is
+ * short now that nothing goes round it by exec: its cooldown is how long a page shows "not
+ * current" after a blip, rather than how long it pays an exec instead.
  */
 
 import { AGENT_BASE } from './pod';
@@ -48,13 +48,17 @@ const PASS = `${ AGENT_BASE }/api/v1/namespaces/dev-system/services/http:dev-api
  * agents-api sends it on every reply, in the `X-State-Api` header and in the body, and dev-api
  * passes the header through. An older service answering a newer page is the one failure that
  * cannot be seen from the outside - the reply parses and is wrong - so a mismatch means this is
- * not the service this page knows how to talk to. Replacing one that has fallen behind is dev-api's
- * now; until it has, this page uses exec.
+ * not the service this page knows how to talk to. Replacing one that has fallen behind is dev-api's;
+ * until it has, what this page reads of it is unavailable.
  */
 const WANT_VERSION = 3;
 
-/** How long a service that could not answer is left alone before it is tried again. */
-const COOLDOWN_MS = 60_000;
+/**
+ * How long a service that could not answer is left alone before it is tried again: long enough
+ * that a page polling every second and a half does not hammer a dev-api that is being replaced,
+ * short enough that a blip is not a minute of "not current" (it was 60 s while exec stood behind it).
+ */
+const COOLDOWN_MS = 10_000;
 /**
  * How long a route that came back 404 is left before it is asked for again.
  *
@@ -63,20 +67,19 @@ const COOLDOWN_MS = 60_000;
  * agents-api started before the seed had the route, and a dev-api from before the pass-through is
  * replaced on the next release.
  */
-const ROUTE_RETRY_MS = 60_000;
-/** A read that takes longer than this is not worth waiting for when exec is sitting right there. */
+const ROUTE_RETRY_MS = 15_000;
+/** A read that takes longer than this is not one a page can wait for. */
 const READ_TIMEOUT_MS = 10_000;
 /**
  * How old an answer may be before it is not worth having.
  *
  * The pod serves the last good value immediately and refreshes behind it, so a wedged script
  * gives a fast stale answer rather than a slow fresh one - which is what a caller wants, up to
- * a point. Past this the staleness is the news, and exec (which would actually block on the
- * same wedged script) is the more honest answer.
+ * a point. Past this the staleness is the news, and the caller says it rather than showing it.
  */
 const MAX_AGE_MS = 60_000;
 
-/** The one error this throws, and the signal to every caller to use exec. */
+/** The one error this throws: the value cannot be had through dev-api now, and why. */
 export class PodStateUnavailable extends Error {
   constructor(why: string) {
     super(why);
@@ -189,7 +192,7 @@ export async function podStateText(path: string): Promise<string> {
    * With a version it is agents-api saying it does not serve this route: a service started before
    * the seed had it, which dev-api replaces. Without one it is dev-api's own: a route it does not
    * pass through, or a dev-api from before the pass-through, for the minute a release takes.
-   * Either way everything else is served perfectly well, so this route goes to exec for a while
+   * Either way everything else is served perfectly well, so this route is left alone for a while
    * and the circuit stays closed. Taking a 404 as "nothing here" is how a whole page once went
    * back to exec for the life of the tab over one route a service was too old to have.
    */
@@ -237,7 +240,7 @@ function readAnswer(answer: Json): string {
   }
   if (!answer.ok) {
     // The service is up and saying it has nothing good - a script that has been failing for
-    // longer than it is willing to paper over. Exec will get the real error.
+    // longer than it is willing to paper over - and its error says why.
     throw new PodStateUnavailable(String(answer.error || 'agents-api has no answer'));
   }
 
@@ -264,8 +267,7 @@ function readAnswer(answer: Json): string {
  * anything: a read that the stream has an answer for returns without touching the network, and
  * a read it does not falls through to exactly the request it made before. A stream refused, a
  * proxy that will not hold the connection open, a stream that dies at three in the morning - all
- * of them land back on the request path that already works, which is the same rule the rest of
- * this file keeps about exec.
+ * of them land back on the request path that already works.
  *
  * The watch list builds itself from what the page actually reads. Nothing has to be declared,
  * and a page that stops reading something keeps watching it until the tab goes - which costs
@@ -344,7 +346,7 @@ async function open(): Promise<void> {
   }
   /*
    * Not while the circuit is open, and not before a read has been answered: a page whose every read
-   * is going to exec has nothing a stream could carry, and it is not the stream's place to find out
+   * is failing has nothing a stream could carry, and it is not the stream's place to find out
    * that the service is back. Looked at again later rather than returning for good: a plain return
    * left the stream dead for the life of the tab after any one blip, because nothing else reopens a
    * name already on the list. A read closes the circuit, and the stream follows it.
@@ -471,7 +473,7 @@ function retry(stop: AbortController): void {
  *
  * `age` is not checked the way a requested answer's is, and that is the one real difference.
  * A request's age says how long the pod has been unable to produce anything new, which past a
- * minute is worth going round by exec for. A pushed answer is old precisely because nothing has
+ * minute is worth saying rather than showing. A pushed answer is old precisely because nothing has
  * changed - the pod re-runs the script every couple of seconds and stays silent - so age here
  * means the opposite thing. What still has to hold is `ok`, which the pod turns off once a
  * script has been failing for longer than it is willing to paper over.

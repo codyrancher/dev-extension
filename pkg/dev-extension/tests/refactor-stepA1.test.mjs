@@ -742,7 +742,8 @@ test('the browser and dev-api want the same version, so neither replaces what th
 });
 
 test('the seed carries the new modules flat, and its service loads them without a top-level import', () => {
-  assert.match(source('../../scripts/gen-seed.mjs'), /const SHARED = \['chat-read\.mjs', 'agent-reads\.mjs', 'agent-conversations\.mjs', 'agent-activity\.mjs', 'conversation-id\.mjs'\];/);
+  // pane-fork.mjs joined them in step A4b, for agents-api's fork.
+  assert.match(source('../../scripts/gen-seed.mjs'), /const SHARED = \['chat-read\.mjs', 'agent-reads\.mjs', 'agent-conversations\.mjs', 'agent-activity\.mjs', 'conversation-id\.mjs', 'pane-fork\.mjs'\];/);
   const generated = source('seed.generated.ts');
 
   for (const name of ['state-api.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs']) {

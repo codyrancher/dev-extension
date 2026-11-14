@@ -51,6 +51,7 @@ import {
   commandsScript, earlierScript, optionsScript, thinkingScript
 } from './agent-reads.mjs';
 import { podStateText, PodStateUnavailable } from './pod-state';
+import { startConversationPane } from './conversations';
 import { paneSendScript, paneReadyScript } from './pane-send.mjs';
 import {
   parseMcpList, isSafeOptionValue, noOptions, parseOptions, type ChatOptions, type McpServer,
@@ -493,24 +494,6 @@ export type Conversation = ReturnType<typeof useConversation>;
  * below throws away the transcript that belonged to the old one.
  */
 export function useConversation(source: () => ConversationSource) {
-  /**
-   * Whether this conversation's reads go over HTTP.
-   *
-   * Per conversation rather than per page: one pane may be in another pod while the one beside
-   * it is in the agent pod.
-   *
-   * `off` is final, and it is set for one reason only: an answer that came back without this
-   * read's frames. That is a real disagreement about what a read looks like, and asking again
-   * would not change it.
-   *
-   * A pod that is simply unavailable is not that, and used to be treated as if it were - so a
-   * service that was starting, or a minute into a cooldown, took that conversation off HTTP for
-   * as long as the tab stayed open. pod-state.ts already holds the circuit breaker that stops
-   * a failing pod from being asked, and while it is open it refuses without making a request,
-   * so leaving the decision there costs nothing and lets a conversation come back.
-   */
-  let httpRead: 'unknown' | 'on' | 'off' = 'unknown';
-
   const from = computed(() => source());
   const enabled = computed(() => from.value.enabled !== false && !!(from.value.session || from.value.command?.length));
 
@@ -549,6 +532,15 @@ export function useConversation(source: () => ConversationSource) {
 
     return list.slice(0, dash + 1).filter((arg) => arg !== '-t' && arg !== '-i' && arg !== '-it' && arg !== '-ti');
   });
+
+  /**
+   * Whether the pane is one of the agent pod's own, which is every conversation this product
+   * opens: then agents-api reads it and dev-api starts it, and nothing here execs for either.
+   * A pane reached by a `kubectl exec` into somewhere else (`prefix`), or one the host found a pod
+   * for itself (`findPod`, the public terminal's way onto another pod), is in a pod no agents-api
+   * serves, and is still read and started by exec, as it always was.
+   */
+  const inAgentPod = computed(() => !prefix.value.length && !from.value.findPod);
 
   /* ── What it is ───────────────────────────────────────────────────────────────────────────── */
 
@@ -883,98 +875,61 @@ export function useConversation(source: () => ConversationSource) {
   }
 
   /**
-   * One read, over HTTP where the pod can serve it and by exec where it cannot.
+   * The chat's read: agents-api's, through dev-api (pod-state.ts), for a pane in the agent pod.
    *
    * This is the read that was costing: a live conversation polls every 1.5 seconds, so two of
    * them opened about eighty exec sockets a minute - a WebSocket handshake and a forked process
-   * each - to learn something that usually had not changed. The pod serves the same script now,
-   * over a plain GET, which dev-api passes through to it (pod-state.ts).
+   * each - to learn something that usually had not changed. The pod serves the same script
+   * (chat-read.mjs) over a plain GET, which dev-api passes through to it.
    *
-   * Two conditions, and both are about whether the pod that answers is the pod that has it.
-   * `prefix` is non-empty when the pane is reached by a `kubectl exec` into somewhere else, and
-   * `findPod` means this chat was pointed at a pod of its own - a workspace terminal. Neither
-   * is the agent pod, which is the only one running a state service, so both keep exec.
+   * And only that, since step A4b. When dev-api cannot answer, this throws, and the chat says so
+   * over what it last read rather than reading it another way: an exec beside every read was the
+   * page reaching into the agent pod behind dev-api's back, and it hid an outage that the page
+   * should show. An answer without this read's frames is refused the same way - the pod and this
+   * page disagree about what a read looks like, and nothing is taken from it.
    *
-   * ── Why there is no read-both-and-compare ──
-   *
-   * It was the obvious safety net and it does not work. Two reads taken a moment apart differ
-   * whenever the transcript grew between them, which is precisely what happens on the busy
-   * conversations most worth moving - so a byte comparison would have failed exactly where it
-   * was needed and passed where it did not matter.
-   *
-   * What makes this safe instead is that there is nothing to disagree about: both paths run the
-   * same script from the same module, as the same user, in the same pod. So the check that is
-   * worth making is whether the answer came back framed - `readFrames` finds this read's nonce
-   * or it does not - and an answer that did not is treated as no answer, once, after which this
-   * conversation goes back to exec and stays there.
+   * A pane outside the agent pod (`inAgentPod`) has no agents-api to ask, and is read by exec.
    */
   async function readChat(at: Parameters<typeof chatReadScript>[0] & { home: string }, nonce: string): Promise<string> {
-    const local = !prefix.value.length && !from.value.findPod;
+    if (!inAgentPod.value) {
+      return run(chatReadScript(at));
+    }
+    let out: string;
 
-    if (local && httpRead !== 'off') {
-      const pod = await locatePod();
-
-      if (pod) {
-        try {
-          const out = await podStateText(`/chat?${ new URLSearchParams({
-            id: at.id, off: String(at.off), sub: at.sub, soff: String(at.soff), n: nonce, proj: at.projKey, home: at.home, cli: at.cli,
-          }) }`);
-
-          // Framed, so the pod and this page agree about what a read looks like.
-          if (isFramed(out, nonce)) {
-            httpRead = 'on';
-
-            return out;
-          }
-          console.debug(`[chat] the pod answered without this read's frames; using exec for ${ at.id }`); // eslint-disable-line no-console
-          // Not framed: this pod and this page disagree about what a read looks like, which
-          // asking again will not settle.
-          httpRead = 'off';
-        } catch (e) {
-          if (!(e instanceof PodStateUnavailable)) {
-            throw e;
-          }
-          /*
-           * A dev-api or an agents-api that is not answering, a route one of them does not have
-           * yet, a service inside its cooldown: all of them mean "ask the old way" this time, and
-           * none of them is worth saying twice or holding against the next read. The breaker in
-           * pod-state.ts is what keeps a failing service from being asked - it throws without a
-           * request while it is open - so this is left `unknown` and tried again when it closes.
-           */
-        }
+    try {
+      out = await podStateText(`/chat?${ new URLSearchParams({
+        id: at.id, off: String(at.off), sub: at.sub, soff: String(at.soff), n: nonce, proj: at.projKey, home: at.home, cli: at.cli,
+      }) }`);
+    } catch (e) {
+      if (e instanceof PodStateUnavailable) {
+        throw new Error(`Not read just now - ${ e.message }. This is the conversation as it was last read.`);
       }
+      throw e;
+    }
+    if (!isFramed(out, nonce)) {
+      throw new Error('agents-api answered the chat\'s read without its frames, so nothing was taken from it.');
     }
 
-    return run(chatReadScript(at));
+    return out;
   }
 
   /**
-   * A read the pod's state service can answer, by exec when it cannot.
-   *
-   * The same two conditions as readChat: only the agent pod runs a service, so a pane reached any
-   * other way keeps exec. `isAnswer` is what proves the read actually ran, and anything else from
-   * the service goes to exec too rather than being shown as an empty answer.
+   * One of the chat's other reads - an earlier page, the menus' options, the commands - the same
+   * way: agents-api's answer through dev-api for a pane in the agent pod, or a thrown error that says
+   * why not; exec for a pane anywhere else. `isAnswer` is what proves the read actually ran, and an
+   * answer that is not one is refused rather than shown as an empty one.
    */
   async function runRead(path: string, script: string, isAnswer: (out: string) => boolean, timeoutMs?: number): Promise<string> {
-    if (!prefix.value.length && !from.value.findPod) {
-      const pod = await locatePod();
+    if (!inAgentPod.value) {
+      return run(script, timeoutMs);
+    }
+    const out = await podStateText(path);
 
-      if (pod) {
-        try {
-          const out = await podStateText(path);
-
-          if (isAnswer(out)) {
-            return out;
-          }
-        } catch (e) {
-          if (!(e instanceof PodStateUnavailable)) {
-            throw e;
-          }
-        }
-      }
+    if (!isAnswer(out)) {
+      throw new Error(`agents-api's answer to ${ path.split('?')[0] } was not one.`);
     }
 
-    return run(script, timeoutMs);
+    return out;
   }
 
   /** Keys into the pane: a name tmux knows (Enter, Escape) or a literal string. */
@@ -1027,19 +982,29 @@ export function useConversation(source: () => ConversationSource) {
     }
   }
 
-  /** Start the pane detached, so a conversation opened here first has somewhere to go. */
+  /**
+   * Start the pane detached, so a conversation opened here first has somewhere to go.
+   *
+   * dev-api starts one in the agent pod (startConversationPane), in its workspace's checkout with its
+   * commands tunnelled into the workspace's pod, which the exec this was until step A4b left out. A
+   * pane anywhere else is still started by exec in its own pod.
+   */
   async function start(): Promise<void> {
-    const list = shellAt.value >= 0 ? [...argv.value.slice(shellAt.value, shellAt.value + 4), 'start'] : null;
+    if (inAgentPod.value) {
+      await startConversationPane(paneId.value, { cli: cli.value === 'agy' ? 'agy' : '' });
+    } else {
+      const list = shellAt.value >= 0 ? [...argv.value.slice(shellAt.value, shellAt.value + 4), 'start'] : null;
 
-    if (!list) {
-      throw new Error('this pane cannot be started from here; open the terminal view');
-    }
-    const pod = await locatePod();
+      if (!list) {
+        throw new Error('this pane cannot be started from here; open the terminal view');
+      }
+      const pod = await locatePod();
 
-    if (!pod) {
-      throw new Error('no running pod');
+      if (!pod) {
+        throw new Error('no running pod');
+      }
+      await podExecOnce(pod, [...prefix.value, ...list], 30000, from.value.container, from.value.namespace);
     }
-    await podExecOnce(pod, [...prefix.value, ...list], 30000, from.value.container, from.value.namespace);
     await new Promise((resolve) => setTimeout(resolve, 1500));
   }
 
@@ -2029,7 +1994,12 @@ export function useConversation(source: () => ConversationSource) {
       commandsScript(),
       (text) => text.includes('@@END'),
       15000,
-    ).catch(() => '');
+    ).catch(() => null);
+
+    // Not read: the commands it had stay offered, rather than the menu emptying until the next read.
+    if (out === null) {
+      return;
+    }
     const seen = new Set<string>();
     const found: ChatCommand[] = [];
 

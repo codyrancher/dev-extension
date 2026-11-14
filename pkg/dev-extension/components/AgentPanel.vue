@@ -452,6 +452,12 @@ export default {
         });
 
         this.sessions = arrange(await panelSessions(), this.order);
+      } catch (e) {
+        // A list that could not be read is not a pod with no conversations: the tabs stay as they
+        // were, and the panel says why they may not be current.
+        this.error = `The conversations could not be read just now: ${ e?.message || e }`;
+
+        return;
       } finally {
         this.loading = false;
       }

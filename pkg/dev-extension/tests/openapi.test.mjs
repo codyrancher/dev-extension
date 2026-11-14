@@ -37,7 +37,7 @@ function documentedPaths() {
  * only about the table would call the second kind undocumented and be wrong about it.
  */
 function routePatterns() {
-  const table = [...source.matchAll(/\['(?:GET|POST|PUT|DELETE)', \/\^([^/]*(?:\\\/[^/]*)*)\/[a-z]*,/g)]
+  const table = [...source.matchAll(/\['(?:GET|POST|PUT|PATCH|DELETE)', \/\^([^/]*(?:\\\/[^/]*)*)\/[a-z]*,/g)]
     .map((m) => m[1]);
   const imperative = [...source.matchAll(/=\s*\/\^([^/]*(?:\\\/[^/]*)*)\/[a-z]*\.exec\(url\.pathname\)/g)]
     .map((m) => m[1]);
@@ -98,7 +98,7 @@ test('every documented path is served by a route', () => {
 
 /** The same routes, with the verb kept, for the check that reads in the other direction. */
 function routesWithVerbs() {
-  const table = [...source.matchAll(/\['(GET|POST|PUT|DELETE)', \/\^([^/]*(?:\\\/[^/]*)*)\/[a-z]*,/g)]
+  const table = [...source.matchAll(/\['(GET|POST|PUT|PATCH|DELETE)', \/\^([^/]*(?:\\\/[^/]*)*)\/[a-z]*,/g)]
     .map((m) => ({ verb: m[1], raw: m[2] }));
   const imperative = [...source.matchAll(/=\s*\/\^([^/]*(?:\\\/[^/]*)*)\/[a-z]*\.exec\(url\.pathname\)/g)]
     .map((m) => ({ verb: 'GET', raw: m[1] }));
@@ -135,7 +135,7 @@ test('every route the API serves is in the spec', () => {
 test('the spec names an operationId for every operation it documents', () => {
   const start = source.indexOf('const OPENAPI = {');
   const block = source.slice(start, source.indexOf('\n};', start));
-  const verbs = [...block.matchAll(/^\s{6}(get|post|put|delete):\s*\{/gm)].length;
+  const verbs = [...block.matchAll(/^\s{6}(get|post|put|patch|delete):\s*\{/gm)].length;
   const ids = [...block.matchAll(/operationId:/g)].length;
 
   // An operation with no id is one an agent cannot name when it asks for help with it.

@@ -231,6 +231,73 @@ export function messageRequest(m) {
   };
 }
 
+/** What a conversation may be held with: '' leaves it to the pane's own record, which says claude when it has none. */
+const CONVERSATION_CLIS = ['', 'claude', 'agy'];
+/** sessions.sh keeps the first 200 characters of a title, so a longer one is refused rather than cut where nobody sees. */
+export const CONVERSATION_TITLE_MAX = 200;
+
+/**
+ * One text field of a page's conversation request: a string, '' when it is absent, and a 400 rather
+ * than a quiet cut when it is longer than `max` - a message or a context cut short says something
+ * other than what was asked.
+ */
+export function conversationText(body, name, max = PROMPT_MAX) {
+  const value = body?.[name];
+
+  if (value == null) {
+    return '';
+  }
+  if (typeof value !== 'string') {
+    throw setupBad(`"${ name }" is a string.`);
+  }
+  if (value.length > max) {
+    throw setupBad(`"${ name }" is longer than ${ max } characters.`);
+  }
+
+  return value.replace(/\r\n/g, '\n');
+}
+
+/**
+ * A request to `POST /conversations`, checked and put in one shape, or a 400 saying what is wrong.
+ *
+ * The page's own way to make a conversation (refactor step A4b), beside `POST /workspaces`, which
+ * makes one as part of starting work in a workspace and routes it by title. This one routes nothing:
+ * it makes a new conversation, a workspace's (`workspace`) or the drawer's (none), with what the
+ * page's buttons give one - a title, where it was started, context the agent is given quietly, a
+ * first message - and, when asked, starts its pane (`start`), the workspace prepared first
+ * (`prepare`). `by` is who started a drawer conversation, which decides whether the drawer lists it.
+ */
+export function conversationRequest(body) {
+  const b = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+  const workspace = String(b.workspace ?? '').trim();
+
+  if (workspace && (workspace.length > 40 || !WORKSPACE_NAME.test(workspace))) {
+    throw setupBad(`"${ workspace.slice(0, 60) }" is not a workspace name.`);
+  }
+  const cli = b.cli == null ? '' : String(b.cli);
+
+  if (!CONVERSATION_CLIS.includes(cli)) {
+    throw setupBad('"cli" is "", "claude" or "agy".');
+  }
+  const by = b.by == null ? '' : String(b.by);
+
+  if (by && !['panel', 'api'].includes(by)) {
+    throw setupBad('"by" is "panel" or "api".');
+  }
+
+  return {
+    workspace,
+    title:   conversationText(b, 'title', CONVERSATION_TITLE_MAX).replace(/\s+/g, ' ').trim(),
+    from:    b.from && (typeof b.from === 'string' || typeof b.from === 'object') ? b.from : '',
+    context: conversationText(b, 'context'),
+    prompt:  conversationText(b, 'prompt'),
+    cli,
+    by,
+    start:   b.start === true,
+    prepare: b.prepare === true,
+  };
+}
+
 /**
  * The name a request ends up with, given the workspaces there are.
  *

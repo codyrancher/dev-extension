@@ -168,14 +168,13 @@ test('a rebuild is published whether or not the page is on show', () => {
 });
 
 test('the conversations strip\'s + has dev-api prepare the workspace before its pane starts', () => {
-  for (const [file, starts] of [['components/WorkspaceRail.vue', 'startPaneDetached(']]) {
-    const text = source(file);
-    const start = text.slice(text.indexOf('async newConversation('));
+  // One call since step A4b: dev-api makes it, prepares the workspace and then starts the pane
+  // (conversationCreate in dev-api/server.mjs, which refactor-stepA4b.test.mjs runs).
+  const text = source('components/WorkspaceRail.vue');
+  const start = text.slice(text.indexOf('async newConversation('), text.indexOf('async closeLive('));
 
-    assert.ok(start.indexOf('requestWorkspace(') > -1, file);
-    assert.ok(start.indexOf('prepareWorkspaceNow(this.workspace.name)') > start.indexOf('requestWorkspace('), file);
-    assert.ok(start.indexOf('prepareWorkspaceNow(this.workspace.name)') < start.indexOf(starts), file);
-  }
+  assert.match(start, /await createConversation\(\{\s+workspace: this\.workspace\.name, cli: holder, start: true, prepare: true,\s+\}\);/);
+  assert.doesNotMatch(start, /requestWorkspace\(|prepareWorkspaceNow\(|startPaneDetached\(/);
 });
 
 test('the Tools bar has one Static site share entry, which opens the list of everything shared', () => {
