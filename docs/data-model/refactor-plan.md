@@ -59,7 +59,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 4 | Delete dead and per-tab paths; memo pod names; trim the sweep; dev-terminal repair moved from step 11 | done | 0.3.758 |
 | 5 | `/vpn`, `/tools` and secrets pushed, with adaptive floors | done | 0.3.759 |
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
-| A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | doing (A1-A4, A5a done; A5b next) | 0.3.761-0.3.773 |
+| A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | doing (A1-A4, A5a, A5b done; A5c next) | 0.3.761-0.3.774 |
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | todo | |
 | C | ui-aggregator-api as an aggregated API that knows the caller | todo | |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
@@ -200,6 +200,16 @@ agents-api is started and supervised by dev-api (the lease holder) instead of by
   every pane, so a check that flips it reads it first and puts it back (one check left it flipped; put
   back by hand, `on`). Left for A5b: the terminal's exec socket; for later: the file explorer and
   thumbnails (`statPodPath`, `readPodFileBase64`), automation script runs, housekeeping verbs.
+- **A5b (0.3.774): a conversation's terminal through dev-api to a PTY in agents-api.** agents-api runs the
+  same attach command under `seed/agent/pty-relay.py` (python3's `pty`, resize by TIOCSWINSZ) and speaks
+  the exec's own channel framing; dev-api pipes the page's WebSocket to it as raw bytes. From the page on a
+  scratch workspace: typing, keystroke frame to the first frame back, median 7.7 ms, p90 11.6 ms, max 12.5
+  ms (before: 5.9, 8.5, 14.8); a narrower window sent `{"Width":111,"Height":40}` on channel 4; tmux's
+  copy mode scrolled back. agents-api refused 11 terminal opens during the rollout window ("does not serve
+  terminals yet ... trying again") until its supervised restart; the page retries for two minutes and never
+  falls back to exec. Every dev-api rollout and agents-api restart now drops open terminals once, and they
+  reconnect while visible. Follow-up: a terminal holds its socket even in chat view (as before); connect on
+  show instead.
 - **The A4a exec fallback is removed (0.3.771).** It covered the window between a new dev-api and
   agents-api serving the new routes; the window closed on this cluster with one supervised restart. A
   route agents-api does not serve is now the 503 that says so, after one restart, and nothing is exec'd.
