@@ -753,7 +753,8 @@ test('the seed carries the new modules flat, and its service loads them without 
   }
   const service = source('seed/agent/state-api.mjs');
 
-  assert.match(service, /await import\('\.\/agent-conversations\.mjs'\)/);
+  // Through the seed's mount (seedImport), since a relative import outlived its directory (2026-11-15).
+  assert.match(service, /seedImport\('agent-conversations\.mjs'/);
   assert.doesNotMatch(service, /^import .*agent-conversations/m);
 });
 

@@ -1204,7 +1204,7 @@ test('new routes, not a new version, and nothing the agent pod\'s template hashe
   for (const [name, file] of [['state-api.mjs', 'seed/agent/state-api.mjs'], ['sessions.sh', 'seed/agent/sessions.sh'], ['pane-fork.mjs', 'pane-fork.mjs']]) {
     assert.equal(files[name], read(file), `the seed carries this ${ name }`);
   }
-  assert.match(service, /await Promise\.all\(\[import\('\.\/pane-fork\.mjs'\), import\('\.\/conversation-id\.mjs'\)\]\)/, 'loaded when wanted, not at the top');
+  assert.match(service, /await Promise\.all\(\[seedImport\('pane-fork\.mjs'[^)]*\), seedImport\('conversation-id\.mjs'\)\]\)/, 'loaded when wanted, through the mount, not at the top');
   assert.match(read('agent.ts'), /const boot = \['boot\.sh', 'terminal-tools\.sh', 'tmux\.conf'\]/);
   assert.doesNotMatch(read('agent.ts'), /containerPort/);
 });

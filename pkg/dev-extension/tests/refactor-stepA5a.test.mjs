@@ -1288,7 +1288,7 @@ test('new routes, not a new version, the seed carries pane-send.mjs, and nothing
   for (const [name, file] of [['state-api.mjs', 'seed/agent/state-api.mjs'], ['pane-send.mjs', 'pane-send.mjs']]) {
     assert.equal(files[name], read(file), `the seed carries this ${ name }`);
   }
-  assert.match(service, /seedModules\.set\(name, import\(`\.\/\$\{ name \}`\)\.catch\(/, 'loaded when wanted, not at the top');
+  assert.match(service, /function seedModule\(name\) \{\s+return seedImport\(name, /, 'loaded when wanted, through the mount, not at the top');
   assert.doesNotMatch(service, /^import .*pane-send/m);
   assert.match(read('agent.ts'), /const boot = \['boot\.sh', 'terminal-tools\.sh', 'tmux\.conf'\]/);
   assert.doesNotMatch(read('agent.ts'), /containerPort/);

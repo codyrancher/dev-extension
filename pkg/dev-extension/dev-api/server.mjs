@@ -7327,6 +7327,12 @@ async function followAgents() {
   let retryMs = 0;
   let said = '';
 
+  // Asked once, and patiently: a process from before agents-api said which seed it runs (2026-11-15)
+  // answers 404, which is what has the supervisor replace it, as for any route it has outgrown. Not
+  // waited for: the listing below goes on meanwhile.
+  agentsApiClient.patiently('/seed', () => agentsApiClient.call('/seed'))
+    .catch((e) => console.error('[dev-api] agents-api\'s seed could not be asked for:', e.message || e));
+
   for (;;) {
     await listingTick().catch((e) => console.error('[dev-api] conversation listing failed:', e.message || e));
     if (noAgentPod) {

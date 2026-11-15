@@ -109,6 +109,11 @@ export function agentsApiPassRoute(pathname) {
  *
  * @returns {'use'|'start'|'restart'|'token'|'wait'}
  */
+/** Whether agents-api said its seed is older than the one mounted (its `X-State-Seed` header). */
+export function agentsApiSeedStale(seed) {
+  return /^stale /.test(String(seed || ''));
+}
+
 export function agentsApiDecision(answer, {
   want = AGENTS_API_VERSION, holder = true, now = Date.now(), retryAt = 0,
 } = {}) {
@@ -317,7 +322,7 @@ export function agentsApiSupervisor({
       const body = await resp.json().catch(() => null);
 
       return {
-        status: resp.status, version: Number(resp.headers.get('x-state-api')) || Number(body?.version) || 0, body,
+        status: resp.status, version: Number(resp.headers.get('x-state-api')) || Number(body?.version) || 0, body, seed: resp.headers.get('x-state-seed') || '',
       };
     } catch (e) {
       const cause = e?.cause || e;
@@ -335,6 +340,17 @@ export function agentsApiSupervisor({
     }
     if (answer.status) {
       held.answeredAt = now();
+    }
+    held.seed = answer.seed || held.seed || '';
+    /*
+     * A process running a seed the mount has moved on from: replaced, by the lease holder, in the
+     * background and within the backoff, so whatever it has not loaded yet comes from the seed that
+     * is there (agents-api's seedImport, and the stranded process of 2026-11-15). Only on the
+     * service's own word (`X-State-Seed: stale ...`): an answer that says nothing is not a reason.
+     */
+    if (agentsApiSeedStale(answer.seed) && answer.version === want && holder() && !held.running && now() >= held.retryAt) {
+      log(`it is running seed ${ String(answer.seed).split(' ')[1] || '?' } and ${ String(answer.seed).split(' ')[2] || 'another' } is mounted; running state-api.sh restart`);
+      supervise('restart', true);
     }
   }
 
@@ -622,10 +638,11 @@ export function agentsApiSupervisor({
       });
       const version = Number(resp.headers.get('x-state-api')) || 0;
       const type = resp.headers.get('content-type') || '';
+      const seed = resp.headers.get('x-state-seed') || '';
 
       if (stream) {
         return {
-          status: resp.status, version, type, body: resp.body,
+          status: resp.status, version, type, body: resp.body, seed,
         };
       }
 
@@ -640,7 +657,7 @@ export function agentsApiSupervisor({
       }
 
       return {
-        status: resp.status, version: version || said, type, text,
+        status: resp.status, version: version || said, type, text, seed,
       };
     } catch (e) {
       const cause = e?.cause || e;
@@ -766,7 +783,7 @@ export function agentsApiSupervisor({
         }
 
         return {
-          status: Number(/^HTTP\/1\.[01] (\d{3})/.exec(lines[0])?.[1]) || 0, version: Number(headers['x-state-api']) || 0, headers, rest: got.subarray(end + 4),
+          status: Number(/^HTTP\/1\.[01] (\d{3})/.exec(lines[0])?.[1]) || 0, version: Number(headers['x-state-api']) || 0, seed: headers['x-state-seed'] || '', headers, rest: got.subarray(end + 4),
         };
       };
       const take = (chunk) => {
@@ -937,6 +954,7 @@ export function agentsApiSupervisor({
       ok:          held.ok,
       version:     held.version,
       wantVersion: want,
+      seed:        held.seed || '',
       startedBy:   held.ours && held.pid === held.ours ? 'dev-api' : 'unknown',
       pid:         held.pid,
       holder:      !!holder(),

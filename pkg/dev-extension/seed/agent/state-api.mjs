@@ -50,6 +50,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
 /**
  * Bumped only when an answer's shape changes. A new route gets a new path and no bump.
@@ -66,6 +67,68 @@ const VERSION = 3;
 
 const PORT = Number(process.env.STATE_API_PORT || 8111);
 const SEED = process.env.STATE_API_SEED || '/seed';
+
+/*
+ * The seed this process loaded, and the one mounted now.
+ *
+ * The seed is a ConfigMap mount: every update is a new timestamped directory the kubelet swaps in
+ * behind `<seed>/..data`, deleting the one before. Node resolves this file to its real path, so a
+ * `import('./x.mjs')` named that timestamped directory, and once one update had landed after this
+ * process started, every module it had not loaded yet failed for the rest of its life - and the
+ * failure was remembered. On 2026-11-15 agents-api started 55 s after a release wrote the seed,
+ * before the kubelet had swapped it in; the swap then deleted the directory it was running from, and
+ * typing into any pane failed with "pane-send.mjs is not in its seed" while the file was right there.
+ *
+ * So modules are imported through the mount's own path, a failure is tried again after a while, and
+ * every answer says which seed this process loaded and whether the mount has moved on since
+ * (`X-State-Seed`): dev-api's supervisor replaces a process whose seed is stale.
+ */
+const SEED_DATA = `${ SEED }/..data`;
+
+function seedNow() {
+  try {
+    return fs.readlinkSync(SEED_DATA);
+  } catch {
+    return '';
+  }
+}
+const SEED_LOADED = seedNow();
+
+/** `X-State-Seed`: the seed directory this process loaded, or `stale <loaded> <mounted>` once the mount has moved on. */
+function seedHeader() {
+  const mounted = seedNow();
+
+  return SEED_LOADED && mounted && mounted !== SEED_LOADED ? `stale ${ SEED_LOADED } ${ mounted }` : (SEED_LOADED || 'unknown');
+}
+
+const SEED_IMPORT_RETRY_MS = 30_000;
+const seedImports = new Map();
+
+/**
+ * A seed module, or null. Through the mount (`<seed>/<name>`, keyed by the directory it came from),
+ * and a failure is said once and tried again after SEED_IMPORT_RETRY_MS rather than for ever never.
+ */
+function seedImport(name, what = '') {
+  const held = seedImports.get(name);
+
+  if (held && (held.ok || Date.now() - held.at < SEED_IMPORT_RETRY_MS)) {
+    return held.promise;
+  }
+  const entry = { at: Date.now(), ok: false, promise: null };
+
+  entry.promise = import(`${ pathToFileURL(`${ SEED }/${ name }`).href }?seed=${ encodeURIComponent(seedNow()) }`).then((lib) => {
+    entry.ok = true;
+
+    return lib;
+  }, (e) => {
+    say(`${ name } could not be loaded${ what ? `, so ${ what }` : '' }: ${ e?.message || e }; trying again in ${ SEED_IMPORT_RETRY_MS / 1000 }s`);
+
+    return null;
+  });
+  seedImports.set(name, entry);
+
+  return entry.promise;
+}
 /*
  * The token is minted in the pod, not shipped in the seed.
  *
@@ -577,34 +640,13 @@ async function runOnce(argv, timeoutMs = WAIT_MS) {
  * Loaded once and remembered, including the failure, so a seed that cannot serve chat says so
  * immediately on every later request rather than retrying an import that will not work.
  */
-let chatRead;
-
 async function chatReader() {
-  if (chatRead === undefined) {
-    try {
-      chatRead = (await import('./chat-read.mjs')).chatReadScript;
-    } catch (e) {
-      say(`chat-read.mjs could not be loaded, so /chat is not served: ${ e?.message || e }`);
-      chatRead = null;
-    }
-  }
-
-  return chatRead;
+  return (await seedImport('chat-read.mjs', '/chat is not served'))?.chatReadScript || null;
 }
 
 /** The same lazy, remembered import for the two reads that moved off exec. See chatReader. */
-let reads;
-async function agentReads() {
-  if (reads === undefined) {
-    try {
-      reads = await import('./agent-reads.mjs');
-    } catch (e) {
-      say(`agent-reads.mjs could not be loaded, so /queued and /report are not served: ${ e?.message || e }`);
-      reads = null;
-    }
-  }
-
-  return reads;
+function agentReads() {
+  return seedImport('agent-reads.mjs', '/queued and /report are not served');
 }
 
 function chatArgs(url) {
@@ -686,18 +728,8 @@ const IDENTITY_READS = 8;
 const SMALL_FILE_MAX = 4096;
 
 /** The same lazy, remembered import as chatReader: a seed without it costs this route and no other. */
-let conversationsLib;
-async function conversationReads() {
-  if (conversationsLib === undefined) {
-    try {
-      conversationsLib = await import('./agent-conversations.mjs');
-    } catch (e) {
-      say(`agent-conversations.mjs could not be loaded, so /conversations is not served: ${ e?.message || e }`);
-      conversationsLib = null;
-    }
-  }
-
-  return conversationsLib;
+function conversationReads() {
+  return seedImport('agent-conversations.mjs', '/conversations is not served');
 }
 
 /**
@@ -1285,6 +1317,11 @@ const ROUTES = [
     uptime:  Date.now() - startedAt,
     host:    os.hostname(),
     reads:   [...cache.keys()],
+  })],
+  // Which seed this process loaded and which is mounted now. A new path, so a process from before
+  // it answers 404 and dev-api's supervisor replaces it: how the one stranded on 2026-11-15 was.
+  ['/seed', async() => ({
+    version: VERSION, ok: true, loaded: SEED_LOADED, mounted: seedNow(), stale: seedHeader().startsWith('stale '),
   })],
   ['/sessions', async() => body(await settled('list', ['/bin/sh', `${ SEED }/sessions.sh`, 'list']))],
   ['/chat', async(url) => {
@@ -1930,20 +1967,10 @@ const WRITES = [
 ];
 
 /** pane-fork.mjs and the id grammar it is used with, loaded when first wanted. See chatReader. */
-let forkLib;
 async function paneForks() {
-  if (forkLib === undefined) {
-    try {
-      const [fork, ids] = await Promise.all([import('./pane-fork.mjs'), import('./conversation-id.mjs')]);
+  const [fork, ids] = await Promise.all([seedImport('pane-fork.mjs', '/conversations/fork is not served'), seedImport('conversation-id.mjs')]);
 
-      forkLib = { forkScript: fork.forkScript, conversationProject: ids.conversationProject };
-    } catch (e) {
-      say(`pane-fork.mjs could not be loaded, so /conversations/fork is not served: ${ e?.message || e }`);
-      forkLib = null;
-    }
-  }
-
-  return forkLib;
+  return fork && ids ? { forkScript: fork.forkScript, conversationProject: ids.conversationProject } : null;
 }
 
 /* ── A conversation's pane ──────────────────────────────────────────────────────────────────
@@ -1993,18 +2020,8 @@ function asPaneUser(argv) {
 }
 
 /** A module the seed carries beside this one, loaded when first wanted and remembered, failure included: see chatReader. */
-const seedModules = new Map();
-
 function seedModule(name) {
-  if (!seedModules.has(name)) {
-    seedModules.set(name, import(`./${ name }`).catch((e) => {
-      say(`${ name } could not be loaded, so the pane routes that need it are not served: ${ e?.message || e }`);
-
-      return null;
-    }));
-  }
-
-  return seedModules.get(name);
+  return seedImport(name, 'the pane routes that need it are not served');
 }
 
 /** A conversation's working directory as this process reaches it: its workspace's checkout, or the drawer's shared one. */
@@ -2345,6 +2362,7 @@ async function stream(req, res, url) {
     // The apiserver's proxy does not buffer, but anything else in the path might.
     'x-accel-buffering': 'no',
     'x-state-api':       String(VERSION),
+    'x-state-seed':      seedHeader(),
   });
   res.write(`: open\n\ndata: ${ JSON.stringify({ version: VERSION, watching: names }) }\n\n`);
 
@@ -2430,6 +2448,7 @@ async function conversationStream(req, res, url) {
     connection:          'keep-alive',
     'x-accel-buffering': 'no',
     'x-state-api':       String(VERSION),
+    'x-state-seed':      seedHeader(),
   });
   res.write(': open\n\n');
 
@@ -2689,7 +2708,7 @@ async function terminalUpgrade(req, socket, head) {
   const protocol = shared.terminalProtocols(req.headers['sec-websocket-protocol'])[0] || '';
 
   socket.write(frames.handshakeResponse(key, (input) => crypto.createHash('sha1').update(input).digest('base64'), {
-    'Sec-WebSocket-Protocol': protocol, 'X-State-Api': String(VERSION),
+    'Sec-WebSocket-Protocol': protocol, 'X-State-Api': String(VERSION), 'X-State-Seed': seedHeader(),
   }));
   answered = Date.now();
   openTerminal(socket, head, {
@@ -3040,7 +3059,7 @@ async function chatUpgrade(req, socket, head, url) {
   if (socket.destroyed) {
     return;
   }
-  socket.write(frames.handshakeResponse(key, (input) => crypto.createHash('sha1').update(input).digest('base64'), { 'X-State-Api': String(VERSION) }));
+  socket.write(frames.handshakeResponse(key, (input) => crypto.createHash('sha1').update(input).digest('base64'), { 'X-State-Api': String(VERSION), 'X-State-Seed': seedHeader() }));
   answered = Date.now();
   openChat(socket, head, {
     id, ask, frames, shared, lib, wire,
@@ -3410,6 +3429,7 @@ const server = http.createServer(async(req, res) => {
         'content-type':  'application/json',
         'cache-control': 'no-store',
         'x-state-api':   String(VERSION),
+        'x-state-seed':  seedHeader(),
       });
       res.end(text);
     } catch { /* the browser went away mid-answer */ }
