@@ -83,7 +83,16 @@ export function chatReadScript({ id, off, sub, soff, nonce, projKey, cli }) {
       'fi',
     ]),
     'echo "@@FILE-$N $FILE"',
-    'if [ -n "$FILE" ] && [ -f "$FILE" ]; then size=$(wc -c < "$FILE"); echo "@@SIZE-$N $size"; FROM=$OFF; if [ "$OFF" -eq 0 ] && [ "$size" -gt "$CAP" ]; then FROM=$((size - CAP)); fi; echo "@@FROM-$N $FROM"; if [ "$size" -gt "$FROM" ]; then echo "@@DATA-$N"; tail -c +$((FROM+1)) "$FILE"; echo; echo "@@ENDDATA-$N"; fi; fi',
+    /*
+     * The bytes from FROM to SIZE, and not one more: `head -c` stops where the size was taken.
+     *
+     * Without it the read ran to wherever the file had got by the time `tail` reached it, while
+     * the reader moved its offset to SIZE - so a line claude wrote between the two was taken now
+     * and again on the next read, and drawn twice. It took a write landing in the few milliseconds
+     * between `wc` and `tail` when the read was a poll; once agents-api reads the moment the file
+     * changes (step A5c's stream), the read and the write come together as a rule.
+     */
+    'if [ -n "$FILE" ] && [ -f "$FILE" ]; then size=$(wc -c < "$FILE"); echo "@@SIZE-$N $size"; FROM=$OFF; if [ "$OFF" -eq 0 ] && [ "$size" -gt "$CAP" ]; then FROM=$((size - CAP)); fi; echo "@@FROM-$N $FROM"; if [ "$size" -gt "$FROM" ]; then echo "@@DATA-$N"; tail -c +$((FROM+1)) "$FILE" | head -c $((size - FROM)); echo; echo "@@ENDDATA-$N"; fi; fi',
     /*
      * The chosen subagent's own transcript, capped the same way as the session's.
      *
@@ -97,7 +106,7 @@ export function chatReadScript({ id, off, sub, soff, nonce, projKey, cli }) {
     ] : [
       'if [ -n "$SUB" ] && [ -n "$FILE" ]; then SF="${FILE%.jsonl}/subagents/agent-$SUB.jsonl"; fi',
     ]),
-    'if [ -n "$SF" ] && [ -f "$SF" ]; then ssize=$(wc -c < "$SF"); echo "@@SSIZE-$N $ssize"; SFROM=$SOFF; if [ "$SOFF" -eq 0 ] && [ "$ssize" -gt "$CAP" ]; then SFROM=$((ssize - CAP)); fi; if [ "$ssize" -gt "$SFROM" ]; then echo "@@SDATA-$N"; tail -c +$((SFROM+1)) "$SF"; echo; echo "@@ENDSDATA-$N"; fi; fi',
+    'if [ -n "$SF" ] && [ -f "$SF" ]; then ssize=$(wc -c < "$SF"); echo "@@SSIZE-$N $ssize"; SFROM=$SOFF; if [ "$SOFF" -eq 0 ] && [ "$ssize" -gt "$CAP" ]; then SFROM=$((ssize - CAP)); fi; if [ "$ssize" -gt "$SFROM" ]; then echo "@@SDATA-$N"; tail -c +$((SFROM+1)) "$SF" | head -c $((ssize - SFROM)); echo; echo "@@ENDSDATA-$N"; fi; fi',
     /*
      * Every subagent's last line and when it was written, for the list of them.
      *
@@ -137,6 +146,30 @@ export function chatReadScript({ id, off, sub, soff, nonce, projKey, cli }) {
     ]),
     // The hook state file (seed/chat-hook.mjs): the last thing claude said it was doing.
     'echo "@@HOOK-$N"; cat "$(dirname "$HOME")/sessions/$ID.state.json" 2>/dev/null; echo; echo "@@ENDHOOK-$N"',
+    ...paneLines(cli),
+  ].join('\n');
+}
+
+/**
+ * The pane part of the read on its own: whether the CLI is running in it, and its last lines.
+ *
+ * agents-api's chat stream (step A5c) runs this on a tick to learn whether the pane has changed -
+ * a question drawn, a permission asked, the busy line moving - which no file it can watch says;
+ * and only when it has does it run the whole read above. The same lines as the end of that read,
+ * so what the stream compares is what the chat is sent.
+ *
+ * @param {object} at
+ * @param {string} at.id    The pane's id.
+ * @param {string} at.nonce This read's marker token.
+ * @param {string} at.cli   Which CLI holds the pane: `claude` or `agy`.
+ * @returns {string} A shell script whose stdout is `@@ALIVE` (when it is running) and `@@PANE`.
+ */
+export function chatPaneScript({ id, nonce, cli }) {
+  return [`ID=${ JSON.stringify(id) }; N=${ JSON.stringify(nonce) }`, ...paneLines(cli)].join('\n');
+}
+
+function paneLines(cli) {
+  return [
     /*
      * Whether the CLI is running in the pane at all. The pane's own command is the loop that
      * runs it (claude-session.sh, agy-session.sh), so the CLI is that loop's child - and a
@@ -149,5 +182,5 @@ export function chatReadScript({ id, off, sub, soff, nonce, projKey, cli }) {
     `if tmux has-session -t "mc-$ID" 2>/dev/null; then P=$(tmux display -p -t "mc-$ID" "#{pane_pid}" 2>/dev/null); [ -n "$P" ] && pgrep -P "$P" -x ${ cli } >/dev/null 2>&1 && echo "@@ALIVE-$N"; fi`,
     'echo "@@PANE-$N"',
     'if tmux has-session -t "mc-$ID" 2>/dev/null; then tmux capture-pane -p -t "mc-$ID" | tail -n 40; else echo "@@NOPANE-$N"; fi',
-  ].join('\n');
+  ];
 }

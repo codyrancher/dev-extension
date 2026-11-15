@@ -687,6 +687,7 @@ export default {
     :data-phase="state.phase"
     :data-hook="hook ? hook.event + (hook.notification ? ':' + hook.notification : '') : ''"
     :data-polled="polledAt"
+    :data-pushed="pushed ? 'yes' : 'no'"
     :data-entries="entries.length"
     :data-file="file"
     :class="[`mc-chat--${ look.size }`, `mc-chat--${ look.density }`, skin ? `mc-chat--skin-${ skin }` : '', { 'mc-chat--flat': !look.bubbles, 'mc-chat--no-times': !look.times }]"

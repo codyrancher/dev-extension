@@ -24,6 +24,7 @@ import { Readable } from 'node:stream';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { encodeFrame, closeFrame, decodeFrames, joinFrames, handshakeResponse, channelFrame, OP_TEXT, OP_PING, OP_PONG, OP_CLOSE } from './ws-frame.mjs';
 import { terminalProtocols, terminalAsk, terminalRefusal, TERMINAL_V4 } from '../terminal-socket.mjs';
+import { chatSocketAsk, chatSocketQuery, chatSocketRefusal } from '../chat-socket.mjs';
 import { newsOf } from './news.mjs';
 import {
   HUB_LINGER_MS, vpnWatchEvery, toolsWatchEvery, hubReadIn, heldFor, SECRET_STORES_HOLD_MS, RANCHER_MASTER_HOLD_MS,
@@ -3074,6 +3075,35 @@ const OPENAPI = {
           },
           { name: 'cols', in: 'query', required: false, schema: { type: 'integer' }, description: 'The size to start at, 80x24 when not given; a resize changes it.' },
           { name: 'rows', in: 'query', required: false, schema: { type: 'integer' } },
+        ],
+        responses: { 101: { description: 'The socket.' }, 426: { description: 'Not asked as a websocket.' } },
+      },
+    },
+    '/conversations/{id}/chat': {
+      parameters: [{
+        name: 'id', in: 'path', required: true, schema: { type: 'string' }, description: '`agent-<n>` or `p-<workspace>-<n>`, either of which may carry where it was started: `p-<workspace>_<where>-<n>`.',
+      }],
+      get: {
+        operationId: 'followConversationChat',
+        summary:     'Its chat, pushed on a websocket: the read `GET /agents-api/chat` answers, sent by agents-api whenever the transcript, the hook\'s state file or the pane changes.',
+        description: [
+          'JSON text frames. From the server: `{ kind: "read", n, text, off, soff, sub, asked }` (one read, `text`',
+          'framed with the nonce `n` as `/agents-api/chat`\'s is, asked from `off` and, for the subagent `sub`, `soff`),',
+          '`{ kind: "same", asked }`, `{ kind: "error", error, asked }`, `{ kind: "beat" }` (at least every 25 s), and',
+          '`{ kind: "refused", status, error, retryAfterSeconds }` before a refusal\'s close. From the client: `{ ask, sub }`',
+          'reads now, following `sub` (\'\' for the main conversation), and `{ ask, resync: { off, soff, sub } }` reads from',
+          'those offsets; each is answered by a frame whose `asked` is at least its `ask`. Each read is from where the last',
+          'one sent ended, and a client adds only a read whose `off` is where it is. A refusal opens the socket, sends',
+          '`refused` and closes with 4000 + the HTTP status (4429 too many chats in the agent pod, 4400 a bad ask) or',
+          '4503 when agents-api did not answer; 1012 is agents-api restarting. A plain GET is a 426.',
+        ].join('\n'),
+        parameters: [
+          { name: 'off', in: 'query', required: false, schema: { type: 'integer' }, description: 'Bytes of the transcript already held; 0 for the last megabyte.' },
+          { name: 'soff', in: 'query', required: false, schema: { type: 'integer' }, description: 'The same, for the subagent followed.' },
+          { name: 'sub', in: 'query', required: false, schema: { type: 'string' }, description: 'The subagent to follow, or none for the main conversation.' },
+          { name: 'proj', in: 'query', required: true, schema: { type: 'string' }, description: 'claude\'s directory name for the working directory.' },
+          { name: 'home', in: 'query', required: true, schema: { type: 'string' }, description: 'The pane\'s HOME.' },
+          { name: 'cli', in: 'query', required: false, schema: { type: 'string', enum: ['claude', 'agy'] } },
         ],
         responses: { 101: { description: 'The socket.' }, 426: { description: 'Not asked as a websocket.' } },
       },
@@ -6822,9 +6852,9 @@ async function agentPod() {
 const agentsApiClient = agentsApiSupervisor({
   url:    process.env.AGENTS_API_URL || AGENTS_API_URL,
   fetch:  (...args) => fetch(...args),
-  // A terminal's socket (serveTerminal), counted with the rest of what this process calls.
-  dial:   (options) => {
-    outboundCalls.count('ws:agents-api terminal');
+  // A terminal's socket (serveTerminal) or a chat's (serveChat), counted with the rest of what this process calls.
+  dial:   (options, kind = 'terminal') => {
+    outboundCalls.count(`ws:agents-api ${ kind }`);
 
     return net.connect(options);
   },
@@ -6865,6 +6895,7 @@ async function agentsApiStatus() {
   return {
     ...agentsApiClient.report(),
     terminals: { open: terminalsOpen.size, ...terminalTally },
+    chats:     { open: chatsOpen.size, ...chatTally },
     listing: {
       rev:           agentsHeld.rev,
       at:            agentsHeld.at,
@@ -7033,6 +7064,99 @@ function relayTerminal(id, page, upstream) {
 
   terminalsOpen.add(open);
   terminalTally.opened++;
+  upstream.setNoDelay(true);
+  upstream.on('error', () => {});
+  page.pipe(upstream);
+  upstream.pipe(page);
+  page.on('close', over(upstream));
+  upstream.on('close', over(page));
+}
+
+/*
+ * An open chat, pushed (refactor step A5c): `GET /conversations/{id}/chat` as a WebSocket, passed
+ * through to agents-api's `/conversations/chat`, which runs the chat's read when what it reads has
+ * changed and sends it (chat-socket.mjs says what goes over the socket). The page polled
+ * `/agents-api/chat` every 1.5 seconds until then, and this process relayed each poll: about forty
+ * requests a minute in from the page and forty out to agents-api, per open chat. Now each is one
+ * socket for as long as the chat is open and in front of somebody.
+ *
+ * Passed through as a terminal is (serveTerminal): the ask checked and rebuilt, the page's socket
+ * answered once agents-api has answered dev-api's, and then bytes piped both ways, never decoded
+ * here. A refusal is said rather than dropped - a `refused` frame and a close with a code - and the
+ * page reads the chat by asking (`/agents-api/chat`) until it opens the push again.
+ */
+const chatsOpen = new Set();
+const chatTally = { opened: 0, refused: 0, last: null };
+
+async function serveChat(req, socket, head, id, url) {
+  socket.setNoDelay(true);
+  socket.on('error', () => {});
+  const key = String(req.headers['sec-websocket-key'] || '');
+
+  if (!key || String(req.headers.upgrade || '').toLowerCase() !== 'websocket') {
+    socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+
+    return;
+  }
+  const ask = chatSocketAsk(url.searchParams);
+
+  if (ask.bad) {
+    refuseChat(socket, key, { status: 400, error: ask.bad });
+
+    return;
+  }
+  const up = await agentsApiClient.upgrade(`/conversations/chat?id=${ encodeURIComponent(id) }&${ chatSocketQuery(ask) }`, { kind: 'chat' });
+
+  // The page went while agents-api was being asked: nothing to pass through to.
+  if (socket.destroyed) {
+    up.socket?.destroy();
+
+    return;
+  }
+  if (up.status !== 101) {
+    refuseChat(socket, key, {
+      status: up.status, error: up.status ? up.error || agentsApiReason(up) : up.code || up.error || '', lacking: agentsApiLacking(up),
+    });
+
+    return;
+  }
+  socket.write(handshakeResponse(key, terminalAccept));
+  if (up.head?.length) {
+    socket.write(up.head);
+  }
+  if (head?.length) {
+    up.socket.write(head);
+  }
+  relayChat(id, socket, up.socket);
+}
+
+/** The page's upgrade answered, then why there is no push: a `refused` frame and a close with its code. */
+function refuseChat(socket, key, answer) {
+  const refusal = chatSocketRefusal(answer);
+
+  chatTally.refused++;
+  chatTally.last = { at: new Date().toISOString(), code: refusal.code, reason: refusal.reason };
+  try {
+    socket.write(handshakeResponse(key, terminalAccept));
+    socket.write(encodeFrame(OP_TEXT, JSON.stringify(refusal.frame)));
+    socket.end(closeFrame(refusal.code, refusal.reason));
+  } catch {
+    socket.destroy();
+  }
+  setTimeout(() => socket.destroy(), 2_000).unref?.();
+}
+
+/** The two sockets piped to each other until either closes, which ends the other. */
+function relayChat(id, page, upstream) {
+  const open = { id, at: Date.now() };
+  const over = (other) => () => {
+    chatsOpen.delete(open);
+    other.end();
+    setTimeout(() => other.destroy(), 2_000).unref?.();
+  };
+
+  chatsOpen.add(open);
+  chatTally.opened++;
   upstream.setNoDelay(true);
   upstream.on('error', () => {});
   page.pipe(upstream);
@@ -8167,6 +8291,10 @@ const routes = [
    */
   ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/terminal$/, async() => {
     throw failure(426, 'A conversation\'s terminal is a WebSocket: open it with an Upgrade. If one was sent, something between the page and dev-api dropped it.');
+  }],
+  // Its chat's push is one too (serveChat, step A5c); `/agents-api/chat` is the same read, asked for.
+  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/chat$/, async() => {
+    throw failure(426, 'A conversation\'s chat is pushed on a WebSocket: open it with an Upgrade, or read it with GET /agents-api/chat.');
   }],
   ['GET', /^\/templates$/, async() => ({ templates: await apps() })],
   // What a workspace is laid out from: the extension's own files, with the skills, rules and
@@ -15538,11 +15666,14 @@ server.on('upgrade', (req, socket, head) => {
 
   const wantsEvents = /^\/events\/?$/.exec(url.pathname);
   const wantsTerminal = /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/terminal$/.exec(url.pathname);
+  const wantsChat = /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/chat$/.exec(url.pathname);
 
   if (wantsEvents) {
     serveEvents(req, socket, head).catch(() => socket.destroy());
   } else if (wantsTerminal) {
     serveTerminal(req, socket, head, wantsTerminal[1], url).catch(() => socket.destroy());
+  } else if (wantsChat) {
+    serveChat(req, socket, head, wantsChat[1], url).catch(() => socket.destroy());
   } else {
     socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
   }

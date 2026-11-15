@@ -166,6 +166,32 @@ export function readFrames(out, nonce) {
 }
 
 /**
+ * Whether a read's bytes join what the view holds, and whether the view starts again first.
+ *
+ * Every read is a delta: the bytes from the offset the reader asked from (`off`) to the size the
+ * read found. A poll asks from the offset the view holds, so the two always agreed and this was
+ * one comparison inside the chat. A push does not ask (step A5c): agents-api follows the
+ * transcript from where it last sent, and the view checks each frame against what it holds. A
+ * frame from anywhere else - one already in flight when the view moved, or one from before a
+ * reconnect - is not added, which is what keeps a line from being drawn twice or a gap from
+ * opening, and the view asks to be read from its own offset again.
+ *
+ * `restart` is a different transcript (the id file moved to a new session: a `/clear`, a resume)
+ * or one shorter than the view holds: the view empties itself, and only a read from 0 can fill it.
+ * `size` null is a read that said nothing about the size, which a subagent's read does when its
+ * file is not there: that is not a shorter file.
+ *
+ * @param {{ file?: string, offset: number }} held What the view holds: which transcript, and how far in.
+ * @param {{ file?: string, size: number|null, off: number }} read What the read found, and where it was asked from.
+ * @returns {{ restart: boolean, use: boolean }}
+ */
+export function readSpan(held, read) {
+  const restart = (read.file ?? '') !== (held.file ?? '') || (read.size !== null && read.size < held.offset);
+
+  return { restart, use: Number(read.off) === (restart ? 0 : held.offset) };
+}
+
+/**
  * Each subagent's last line: `@@TAIL-<nonce> <id> <mtime> [name]` and then the line itself.
  *
  * Returned raw, because what is made of it - the tool summary, the first line, the 140 characters

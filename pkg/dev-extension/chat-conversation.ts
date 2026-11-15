@@ -20,6 +20,10 @@
 //   - the last lines of the pane itself, which is where a question with numbered answers, a
 //     permission prompt or the login flow shows up.
 //
+// For a pane in the agent pod both are pushed, since step A5c: agents-api reads them when they
+// change and sends the read down a socket (see "The push"), and the read by asking every 1.5
+// seconds is what the chat falls back on while there is no socket to be had.
+//
 // What it is *not* is a store. There is no `provide`/`inject` here and there is no module-level
 // singleton, deliberately: a UMD-loaded extension gets its own copy of vue, so an injection
 // that crosses the extension boundary resolves to `undefined` - it works on the dev server and
@@ -45,14 +49,21 @@ import {
 import {
   AGY_COMMANDS, AGY_CUSTOMIZE, agyPhase, agyTailText,
 } from './agent-clis.mjs';
-import { frameNonce, isFramed, readFrames, spliceEarlier } from './chat-frames.mjs';
+import {
+  frameNonce, isFramed, readFrames, readSpan, spliceEarlier,
+} from './chat-frames.mjs';
 import { chatReadScript } from './chat-read.mjs';
+import {
+  chatSocketQuery, chatSocketRetry, CHAT_SOCKET_OPEN_MS, CHAT_SOCKET_SILENCE_MS,
+} from './chat-socket.mjs';
+import { wasStable } from './events-retry.mjs';
 import {
   commandsScript, earlierScript, optionsScript, thinkingScript
 } from './agent-reads.mjs';
 import { podStateText, PodStateUnavailable } from './pod-state';
 import {
   startConversationPane, typeIntoConversation, pressConversationKeys, readConversationPlace, conversationReady, setConversationThinking, writeConversationImage,
+  conversationChatUrl,
 } from './conversations';
 import { paneSendScript, paneReadyScript } from './pane-send.mjs';
 import {
@@ -86,10 +97,10 @@ export interface ConversationSource {
   /**
    * Whether to read at all.
    *
-   * A poll is an exec into a pod every 1.5 seconds, and the Focus bar exists on the page from
-   * the moment it loads while the conversation behind it is not made until somebody opens or
-   * asks something. So a host says when it wants reading to start, and a host that does not
-   * care leaves this alone.
+   * Reading is a socket held open (the push, step A5c) or a read every 1.5 seconds, and the Focus
+   * bar exists on the page from the moment it loads while the conversation behind it is not made
+   * until somebody opens or asks something. So a host says when it wants reading to start, and a
+   * host that does not care leaves this alone.
    */
   enabled?: boolean;
 }
@@ -160,6 +171,8 @@ export interface ConversationDialog {
 }
 
 const POLL_MS = 1500;
+/** How long an ask over the push waits for its answer before the caller goes on without it. */
+const PUSH_ASK_MS = 10_000;
 const CHUNK = 3000;
 const THUMB_MAX = 400_000;
 const MIME: Record<string, string> = {
@@ -571,7 +584,10 @@ export function useConversation(source: () => ConversationSource) {
   const pane = ref<{ busy: boolean; idle: boolean; gone: boolean; dialog: ConversationDialog | null; status: string }>({
     busy: false, idle: false, dialog: null, gone: false, status: '',
   });
-  /** When the last poll came back, as ISO: a stalled poll is a view that stopped being true. */
+  /**
+   * When the view was last known to be current, as ISO: a read landing, or the tick of a push that
+   * is live. One that stops moving is a view that stopped being true.
+   */
   const polledAt = ref('');
   /**
    * Two counters a host watches instead of being told where to scroll.
@@ -586,6 +602,8 @@ export function useConversation(source: () => ConversationSource) {
   const restarted = ref(0);
   const error = ref('');
   const polling = ref(false);
+  /** The time the view's derivations were last made at: what "still writing" is asked against. */
+  const clock = ref(Date.now());
   let timer: ReturnType<typeof setInterval> | null = null;
 
   // Which conversation is shown: the main one, or one of the subagents it launched (by agent
@@ -684,7 +702,9 @@ export function useConversation(source: () => ConversationSource) {
 
   /** The subagents with what each last said, the ones still writing first. */
   const agentRows = computed<ChatAgentRow[]>(() => {
-    const now = Date.now() / 1000;
+    // The clock, not Date.now() alone: a pushed chat is not read again while nothing changes, so
+    // "still writing" has to be asked again as time passes (see retime), not only as reads land.
+    const now = clock.value / 1000;
 
     return agents.value.map((a) => {
       const tail = tails.value[a.id] || ({} as any);
@@ -1088,9 +1108,24 @@ export function useConversation(source: () => ConversationSource) {
     }
   }
 
-  /** Everything the transcript, the pane, the hook and the subagents say, in one round trip. */
+  /**
+   * Read it now: over the push when there is one (step A5c), which reads at once and answers when it
+   * has, or by asking. What a caller that has just done something calls to see what it did.
+   */
   async function poll(): Promise<void> {
-    if (!enabled.value || polling.value || (typeof document !== 'undefined' && document.hidden)) {
+    if (!enabled.value || !inView()) {
+      return;
+    }
+    if (socket && socket.readyState === 1) {
+      return askPush();
+    }
+
+    return readByAsking();
+  }
+
+  /** Everything the transcript, the pane, the hook and the subagents say, in one round trip. */
+  async function readByAsking(): Promise<void> {
+    if (!enabled.value || polling.value || !inView()) {
       return;
     }
     polling.value = true;
@@ -1122,7 +1157,8 @@ export function useConversation(source: () => ConversationSource) {
 
       const before = messages.value.length;
 
-      absorb(out, nonce);
+      // A read that does not join what is held - the view moved while it was out - is left for the next.
+      absorb(out, nonce, { off: at.off, soff: at.soff, sub: at.sub });
       // After absorb, which is what moves the transcript on: a queued message is retired by the
       // line claude has just written for it, and a picker is over once claude is writing into the
       // conversation again.
@@ -1143,13 +1179,25 @@ export function useConversation(source: () => ConversationSource) {
    * The taking-apart is chat-frames.mjs; what is left here is what the view does with each piece:
    * which of them means "a different conversation, start again", which of them moves the offset,
    * and which of them is only kept when the read actually carried it.
+   *
+   * `from` is where the read was asked from: the offset, the subagent and its offset. A read by
+   * asking is asked from what the view holds; a pushed one follows agents-api's offsets, and the
+   * bytes of one that does not join what the view holds are not added (readSpan), which is what
+   * keeps a line from being drawn twice or a gap from opening. That is the `false` this returns, and
+   * the push is then asked to read from the view's own offsets. The rest of a read - the pane, the
+   * hook, the subagents' last lines - is how things are now, and is taken either way.
    */
-  function absorb(out: string, nonce: string): void {
+  function absorb(out: string, nonce: string, from: { off: number; soff: number; sub: string }): boolean {
     const frame = readFrames(out, nonce);
     const size = frame.size;
+    const span = readSpan({ file: file.value, offset: offset.value }, { file: frame.file, size, off: from.off });
+    let joins = span.use;
 
-    if (frame.file !== file.value || size < offset.value) {
-      // A different transcript (the id file appeared, or the conversation restarted): start over.
+    clock.value = Date.now();
+    if (span.restart) {
+      // A different transcript (the id file appeared, or the conversation restarted): start over,
+      // with this read's bytes only if it was asked from the start - otherwise they are from the old
+      // file's offset, and the next read asks from 0.
       file.value = frame.file;
       offset.value = 0;
       historyStart.value = 0;
@@ -1161,19 +1209,15 @@ export function useConversation(source: () => ConversationSource) {
       picked.value = { model: null, effort: null };
       seekingModelIn = '';
       restarted.value++;
-      if (size && frame.data !== null) {
-        // The data in this answer is from OFF, which was for the old file; ask again from 0.
-        return;
-      }
     }
 
     // Where this read began is where the held history begins - but only on the read that began
     // it. Every read after that one is a delta from the end and says nothing about the front.
-    if (frame.from !== null && !offset.value) {
+    if (span.use && frame.from !== null && !offset.value) {
       historyStart.value = frame.from;
     }
 
-    if (frame.data !== null) {
+    if (span.use && frame.data !== null) {
       const text = remainder.value + frame.data;
       const parts = text.split('\n');
 
@@ -1195,20 +1239,30 @@ export function useConversation(source: () => ConversationSource) {
       grew.value++;
     }
 
-    if (view.value !== 'main' && frame.ssize && frame.ssize < sub.value.offset) {
-      sub.value = {
-        offset: 0, lines: [], remainder: '', messages: [],
-      };
-    } else if (view.value !== 'main' && frame.sdata !== null) {
-      const text = sub.value.remainder + frame.sdata;
-      const parts = text.split('\n');
-      const rest = parts.pop() || '';
-      const all = sub.value.lines.concat(parts.filter((l) => l.trim()));
+    if (view.value !== 'main' && from.sub !== view.value) {
+      // Read for another view, a moment ago: what it carries of a subagent is not this one's.
+      joins = false;
+    } else if (view.value !== 'main') {
+      // The same rule for the subagent's transcript, which has no file of its own to change to.
+      const subSpan = readSpan({ offset: sub.value.offset }, { size: frame.ssize || null, off: from.soff });
 
-      sub.value = {
-        offset: frame.ssize, lines: all, remainder: rest, messages: parseTranscript(all.concat(rest.trim() ? [rest] : [])),
-      };
-      grew.value++;
+      if (subSpan.restart) {
+        sub.value = {
+          offset: 0, lines: [], remainder: '', messages: [],
+        };
+      }
+      joins = joins && subSpan.use;
+      if (subSpan.use && frame.sdata !== null) {
+        const text = sub.value.remainder + frame.sdata;
+        const parts = text.split('\n');
+        const rest = parts.pop() || '';
+        const all = sub.value.lines.concat(parts.filter((l) => l.trim()));
+
+        sub.value = {
+          offset: frame.ssize, lines: all, remainder: rest, messages: parseTranscript(all.concat(rest.trim() ? [rest] : [])),
+        };
+        grew.value++;
+      }
     }
 
     if (frame.tails.length) {
@@ -1249,18 +1303,28 @@ export function useConversation(source: () => ConversationSource) {
     attached.value = frame.attached;
     alive.value = frame.alive;
     paneText.value = frame.pane;
-    /*
-     * What the CLI is doing.
-     *
-     * deriveState reads claude's transcript markers and the hook's state file, and agy writes
-     * neither - so every agy turn read as "idle": no busy indicator while it worked, and a
-     * queued message with nothing to retire it. agy's own steps say it plainly enough (see
-     * agyPhase), and they are overlaid afterwards rather than threaded through deriveState,
-     * which stays claude's and untouched. Only the working/idle half is overridden: whether
-     * there is a pane at all is the same question for both, and deriveState already answers it.
-     */
+    derive();
+    seekModel();
+
+    return joins;
+  }
+
+  /**
+   * What the CLI is doing, from what the view holds and the time.
+   *
+   * deriveState reads claude's transcript markers and the hook's state file, and agy writes
+   * neither - so every agy turn read as "idle": no busy indicator while it worked, and a
+   * queued message with nothing to retire it. agy's own steps say it plainly enough (see
+   * agyPhase), and they are overlaid afterwards rather than threaded through deriveState,
+   * which stays claude's and untouched. Only the working/idle half is overridden: whether
+   * there is a pane at all is the same question for both, and deriveState already answers it.
+   *
+   * Run as each read lands, and on the tick while the chat is pushed (retime): the busy line counts
+   * seconds, and a pushed chat is not read again while nothing but the time has changed.
+   */
+  function derive(): void {
     state.value = deriveState({
-      entries: entries.value, hook: hook.value, attached: attached.value, alive: alive.value, paneText: frame.pane, now: Date.now(),
+      entries: entries.value, hook: hook.value, attached: attached.value, alive: alive.value, paneText: paneText.value, now: Date.now(),
     });
 
     if (cli.value === 'agy') {
@@ -1274,9 +1338,8 @@ export function useConversation(source: () => ConversationSource) {
     if (!state.value.question && Object.keys(picks.value).length) {
       picks.value = {};
     }
-    pane.value = paneFromState(state.value, frame.pane, picks.value);
+    pane.value = paneFromState(state.value, paneText.value, picks.value);
     picked.value = settlePicked(picked.value, state.value);
-    seekModel();
   }
 
   /**
@@ -2226,6 +2289,300 @@ export function useConversation(source: () => ConversationSource) {
     return upload;
   }
 
+  /* ── The push ───────────────────────────────────────────────────────────────────────────── */
+
+  /*
+   * An open chat, pushed rather than asked for (step A5c of the data-model refactor).
+   *
+   * The chat read by asking every 1.5 seconds: `/agents-api/chat` through dev-api, about forty
+   * requests a minute per open chat, and dev-api made the same forty to agents-api, to learn in
+   * nearly all of them that nothing had changed - and a line claude wrote showed up to 1.5 seconds
+   * later. Now a chat in the agent pod opens one socket (`/conversations/{id}/chat` on dev-api,
+   * passed through to agents-api), and agents-api runs the same read when the transcript, the hook's
+   * file or the pane changes and sends it: an idle chat costs the socket and nothing else, and a new
+   * line is on its way within a few tens of milliseconds of being written.
+   *
+   * The view still holds the offsets. agents-api reads on from where it last sent and says where each
+   * read was asked from; one that does not join what is held is not added (absorb), and the push is
+   * asked to read from the view's offsets instead (`resync`). A socket that drops is opened again from
+   * the view's offsets, so nothing is missed and nothing is drawn twice.
+   *
+   * A hidden tab holds no socket and does no timed work: it closes the push and opens it again when
+   * it is shown, and the first read from the offsets it held catches it up. While there is no socket -
+   * a dev-api or an agents-api from before this, a rollout, a pod following its most chats - the chat
+   * reads by asking as it did, and opens the push again after a wait that doubles (chatSocketRetry).
+   */
+  const pushed = ref(false);
+  let socket: WebSocket | null = null;
+  /** The last ask sent over the push, and what waits on each one's answer. */
+  let asked = 0;
+  const answers = new Map<number, () => void>();
+  /** The resync in flight: frames that do not join, arriving behind it, ask once between them. */
+  let resyncing = 0;
+  let openedAt = 0;
+  let heardAt = 0;
+  let attempts = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The refusal heard before the last close, which says how long to wait before opening it again. */
+  let refused: any = null;
+  /** A conversation the push said no to for good (an ask it cannot take): read by asking while it is shown. */
+  let refusedFor = '';
+
+  function inView(): boolean {
+    return typeof document === 'undefined' || !document.hidden;
+  }
+
+  /** Whether this chat is to be pushed now: a pane agents-api reads, read at all, in front of somebody. */
+  function pushable(): boolean {
+    return inAgentPod.value && enabled.value && inView() && typeof WebSocket !== 'undefined' && refusedFor !== paneId.value;
+  }
+
+  /** Open the push from the offsets the view holds; nothing while one is open or waiting to be. */
+  function follow(): void {
+    if (socket || retryTimer || !pushable()) {
+      return;
+    }
+    const forPane = paneId.value;
+    let url: string;
+
+    try {
+      url = conversationChatUrl(forPane, chatSocketQuery({
+        off: offset.value, soff: sub.value.offset, sub: view.value === 'main' ? '' : view.value, proj: projectKey(workdir.value), home: paneHome.value, cli: cli.value,
+      }));
+    } catch {
+      // Not a conversation's id, so not a route of dev-api's: there is no push for it to have.
+      refusedFor = forPane;
+
+      return;
+    }
+    const ws = new WebSocket(url);
+
+    socket = ws;
+    openedAt = 0;
+    heardAt = Date.now();
+    refused = null;
+    ws.onmessage = (event: MessageEvent) => {
+      if (socket === ws && typeof event.data === 'string') {
+        heard(event.data);
+      }
+    };
+    ws.onerror = () => {
+      // `onclose` always follows, and is where this is dealt with.
+    };
+    ws.onclose = () => lost(ws, forPane);
+  }
+
+  /** Close the push on purpose: hidden, not read any more, another conversation, unmounted. */
+  function unfollow(): void {
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    const ws = socket;
+
+    socket = null;
+    pushed.value = false;
+    resyncing = 0;
+    settle(Infinity);
+    try {
+      ws?.close(1000, 'done');
+    } catch { /* already closed */ }
+  }
+
+  /** The push went without being asked to: open it again after a wait, reading by asking meanwhile. */
+  function lost(ws: WebSocket, forPane: string): void {
+    if (socket !== ws) {
+      return;
+    }
+    const was = pushed.value;
+
+    socket = null;
+    pushed.value = false;
+    resyncing = 0;
+    settle(Infinity);
+    if (forPane !== paneId.value || !pushable()) {
+      return;
+    }
+    // A socket that was up for a while starts the count again; one that never was, or dropped at once, adds to it.
+    attempts = was && wasStable(openedAt, Date.now()) ? 1 : attempts + 1;
+    const wait = chatSocketRetry({ attempt: attempts, refused });
+
+    if (wait < 0) {
+      refusedFor = forPane;
+
+      return;
+    }
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      follow();
+    }, wait);
+  }
+
+  /** One frame from the push. Anything but a refusal says the socket is there, and the first makes it live. */
+  function heard(text: string): void {
+    let frame: any;
+
+    heardAt = Date.now();
+    try {
+      frame = JSON.parse(text);
+    } catch {
+      return;
+    }
+    if (frame?.kind === 'refused') {
+      refused = frame;
+
+      return;
+    }
+    if (!pushed.value) {
+      pushed.value = true;
+      openedAt = Date.now();
+    }
+    if (frame?.kind === 'read') {
+      takePushed(frame);
+    } else if (frame?.kind === 'error') {
+      error.value = `Not read just now - ${ frame.error }. This is the conversation as it was last read.`;
+    } else if (frame?.kind === 'same') {
+      polledAt.value = new Date().toISOString();
+    }
+    // A beat says only that the socket is there, which `heardAt` has taken.
+    settle(Number(frame?.asked) || 0);
+  }
+
+  /** A pushed read folded in as an asked one is, and the push asked to read from here if it did not join. */
+  function takePushed(frame: any): void {
+    const nonce = String(frame.n || '');
+
+    if (typeof frame.text !== 'string' || !isFramed(frame.text, nonce)) {
+      error.value = 'agents-api pushed a read without its frames, so nothing was taken from it.';
+
+      return;
+    }
+    const before = messages.value.length;
+    const joins = absorb(frame.text, nonce, { off: Number(frame.off) || 0, soff: Number(frame.soff) || 0, sub: String(frame.sub || '') });
+
+    prunePending();
+    clearManager(messages.value.length > before);
+    error.value = '';
+    polledAt.value = new Date().toISOString();
+    if (!joins) {
+      resync();
+    }
+  }
+
+  /** One message to agents-api over the push; false when there is no socket to say it on. */
+  function tell(message: Record<string, unknown>): boolean {
+    try {
+      socket?.send(JSON.stringify(message));
+
+      return !!socket;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Read from the offsets the view holds: what to do when a read did not join them. Once until it is answered. */
+  function resync(): void {
+    if (resyncing || !socket || socket.readyState !== 1) {
+      return;
+    }
+    resyncing = ++asked;
+    tell({ ask: resyncing, resync: { off: offset.value, soff: sub.value.offset, sub: view.value === 'main' ? '' : view.value } });
+  }
+
+  /** Read now over the push, following the view's subagent, and resolve when the answer has landed. */
+  function askPush(): Promise<void> {
+    const n = ++asked;
+
+    return new Promise((resolve) => {
+      const late = setTimeout(() => {
+        answers.delete(n);
+        resolve();
+      }, PUSH_ASK_MS);
+
+      answers.set(n, () => {
+        clearTimeout(late);
+        resolve();
+      });
+      if (!tell({ ask: n, sub: view.value === 'main' ? '' : view.value })) {
+        settle(n);
+      }
+    });
+  }
+
+  /** Every ask up to `n` answered, and the resync with them. */
+  function settle(n: number): void {
+    for (const [at, done] of [...answers]) {
+      if (at <= n) {
+        answers.delete(at);
+        done();
+      }
+    }
+    if (resyncing && resyncing <= n) {
+      resyncing = 0;
+    }
+  }
+
+  /**
+   * What changes with the time and not the conversation - the busy line's seconds, a message not
+   * recorded after a while, which subagents are still writing - done on the tick for a pushed chat,
+   * which is not read again while nothing else changes. No request: what is held, derived again.
+   */
+  function retime(): void {
+    clock.value = Date.now();
+    derive();
+    prunePending();
+    polledAt.value = new Date().toISOString();
+  }
+
+  /**
+   * The beat, while the tab is shown: a pushed chat's clock, a push that has gone quiet given up on,
+   * and otherwise the read by asking that the chat falls back on - with the push opened again first
+   * whenever it can be.
+   */
+  function tick(): void {
+    if (!enabled.value || !inView()) {
+      return;
+    }
+    if (socket) {
+      const quiet = Date.now() - heardAt;
+
+      // Opened and never read, or silent past its beats: gone, however open it says it is.
+      if ((!pushed.value && quiet > CHAT_SOCKET_OPEN_MS) || quiet > CHAT_SOCKET_SILENCE_MS) {
+        const ws = socket;
+
+        lost(ws, paneId.value);
+        try {
+          ws.close(4000, 'silent');
+        } catch { /* already closed */ }
+      } else if (pushed.value) {
+        retime();
+      }
+
+      return;
+    }
+    follow();
+    if (!socket) {
+      readByAsking();
+    }
+  }
+
+  /** Start reading: the push where it can be had, else a read by asking, which the tick goes on with. */
+  function begin(): void {
+    follow();
+    if (!socket) {
+      readByAsking();
+    }
+  }
+
+  /** Hidden: no socket and nothing timed. Shown: the push again, whose first read catches the view up. */
+  function onVisibility(): void {
+    if (!inView()) {
+      unfollow();
+    } else if (enabled.value) {
+      begin();
+    }
+  }
+
   /* ── Lifecycle ────────────────────────────────────────────────────────────────────────────── */
 
   // Written on every change rather than at the point of sending: a message is also removed when
@@ -2265,8 +2622,12 @@ export function useConversation(source: () => ConversationSource) {
     media.value = null;
     error.value = '';
     restarted.value++;
+    // The push was this conversation's: closed, and the next one opened from nothing.
+    unfollow();
+    attempts = 0;
+    refusedFor = '';
     if (enabled.value) {
-      poll();
+      begin();
       readCommands();
       readOptions();
       readThinking();
@@ -2283,22 +2644,31 @@ export function useConversation(source: () => ConversationSource) {
    */
   watch(enabled, (on) => {
     if (!on) {
+      unfollow();
+
       return;
     }
-    poll();
+    begin();
     readCommands();
     readOptions();
     readThinking();
   }, { immediate: true });
 
   onMounted(() => {
-    timer = setInterval(() => poll(), POLL_MS);
+    timer = setInterval(tick, POLL_MS);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
   });
 
   onBeforeUnmount(() => {
     if (timer) {
       clearInterval(timer);
     }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onVisibility);
+    }
+    unfollow();
   });
 
   return {
@@ -2322,6 +2692,7 @@ export function useConversation(source: () => ConversationSource) {
     attached,
     alive,
     polledAt,
+    pushed,
     error,
     turns,
     view,

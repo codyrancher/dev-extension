@@ -29,6 +29,10 @@ function socketKind(url: string): string {
   if (/\/services\/https?:dev-api:\d+\/proxy\/conversations\/[^/?]+\/terminal\b/.test(url)) {
     return 'dev-api terminal';
   }
+  // An open chat's push, since step A5c: what was `dev-api:GET /agents-api/chat` forty times a minute.
+  if (/\/services\/https?:dev-api:\d+\/proxy\/conversations\/[^/?]+\/chat\b/.test(url)) {
+    return 'dev-api chat';
+  }
   if (/\/services\/https?:dev-api:\d+\/proxy/.test(url)) {
     return 'dev-api events';
   }

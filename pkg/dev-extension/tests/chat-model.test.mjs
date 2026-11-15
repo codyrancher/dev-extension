@@ -400,6 +400,8 @@ test('the composable\'s wiring: guards, retry and the walk back for a reply', ()
   assert.doesNotMatch(apply, /picked\.value = before/);
   assert.match(seek, /seekingModelIn === at/);
   assert.match(seek, /page < MODEL_SEEK_PAGES/);
-  assert.match(source, /settlePicked\(picked\.value, state\.value\);\s*seekModel\(\);/);
+  // Each read is folded (derive, which settles what was picked) and then the walk back is tried.
+  assert.match(source, /derive\(\);\s*seekModel\(\);/);
+  assert.match(body('function derive(): void {', '\n  }\n'), /picked\.value = settlePicked\(picked\.value, state\.value\);$/);
   assert.match(pane, /this\.options\.failed && !this\.options\.read[\s\S]{0,60}this\.readOptions\(\)/);
 });

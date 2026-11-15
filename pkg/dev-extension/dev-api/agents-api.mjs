@@ -13,7 +13,8 @@
 // as agents-api answered it.
 //
 // Since step A5b a page's terminal on a conversation reaches it through dev-api as well: `upgrade`
-// opens agents-api's terminal socket as dev-api, and server.mjs pipes it to the page's.
+// opens agents-api's terminal socket as dev-api, and server.mjs pipes it to the page's. Since step
+// A5c an open chat's push is the same: agents-api's chat socket, piped to the page's.
 //
 // Inlined into server.mjs by gen-dev-api.mjs, so every top-level name here is in the server's
 // scope: they all start with `agentsApi`/`AGENTS_API`. A Node module cannot be imported here for the
@@ -50,7 +51,7 @@ export const AGENTS_API_SILENT_MS = 60_000;
 /** More than any frame the service sends (the whole list, once): past it the stream is not its. */
 const AGENTS_API_FRAME_MAX = 8 * 1024 * 1024;
 
-/** How long a terminal's upgrade waits for agents-api's answer, which comes before anything is started. */
+/** How long a terminal's or a chat's upgrade waits for agents-api's answer, which comes before anything is started. */
 const AGENTS_API_UPGRADE_MS = 10_000;
 /** More than any refusal's headers and body: past it, what answered is not the service. */
 const AGENTS_API_UPGRADE_HEAD_MAX = 64 * 1024;
@@ -273,9 +274,9 @@ function agentsApiBase64(bytes) {
  *
  * @param {{ url?: string, want?: number, fetch: Function, exec: (verb: string) => Promise<{ out: string, pod?: string }>,
  *   holder?: () => boolean, log?: (line: string) => void, now?: () => number, readMs?: number,
- *   dial?: (options: { host: string, port: number }) => import('node:net').Socket }} deps
+ *   dial?: (options: { host: string, port: number }, kind: string) => import('node:net').Socket }} deps
  *   `exec` runs `sh /seed/state-api.sh <verb>` in the agent pod and hands back its stdout. `dial`
- *   opens a TCP socket (net.connect), for `upgrade`.
+ *   opens a TCP socket (net.connect), for `upgrade`, told which kind of socket it is for.
  */
 export function agentsApiSupervisor({
   url = AGENTS_API_URL, want = AGENTS_API_VERSION, fetch: fetchFn, exec, holder = () => true,
@@ -652,8 +653,9 @@ export function agentsApiSupervisor({
 
   /**
    * One of the service's WebSockets, opened as dev-api with the token added: since step A5b, a
-   * conversation's terminal, which dev-api pipes to the page's socket. `protocols` are the
-   * subprotocols to offer - the page's, so the service answers with the one the page will speak.
+   * conversation's terminal, and since A5c its chat's push, which dev-api pipes to the page's socket.
+   * `protocols` are the subprotocols to offer - the page's, so the service answers with the one the
+   * page will speak. `kind` is which of the two, for the log and for what `dial` counts.
    *
    * The answer is `{ status: 101, version, protocol, socket, head }`, the socket paused and `head`
    * whatever arrived behind the 101, for the caller to pipe without losing a byte. Or it is the
@@ -664,12 +666,12 @@ export function agentsApiSupervisor({
    * is started, asked for its token or replaced (the lease holder's, within the backoff), and asked
    * once more. Whatever that second answer is goes back for the caller to say to the page.
    */
-  async function upgrade(path, { protocols = [], timeoutMs = AGENTS_API_UPGRADE_MS } = {}) {
+  async function upgrade(path, { protocols = [], timeoutMs = AGENTS_API_UPGRADE_MS, kind = 'terminal' } = {}) {
     if (held.running) {
       await held.running;
     }
 
-    let answer = await upgradeOnce(path, protocols, timeoutMs);
+    let answer = await upgradeOnce(path, protocols, timeoutMs, kind);
 
     heard(answer);
     if (answer.status !== 101) {
@@ -679,10 +681,10 @@ export function agentsApiSupervisor({
 
       if (held.running || decision !== 'wait') {
         if (!held.running) {
-          log(`${ agentsApiReason(answer, want) } (a terminal); running state-api.sh ${ decision === 'token' ? 'status' : decision }`);
+          log(`${ agentsApiReason(answer, want) } (a ${ kind }); running state-api.sh ${ decision === 'token' ? 'status' : decision }`);
         }
         await (held.running || supervise(decision, agentsApiLacking(answer, want)));
-        answer = await upgradeOnce(path, protocols, timeoutMs);
+        answer = await upgradeOnce(path, protocols, timeoutMs, kind);
         heard(answer);
       }
     }
@@ -697,7 +699,7 @@ export function agentsApiSupervisor({
    * The upgrade itself: the request written by hand on a socket of `dial`'s, and the answer's
    * head read back. A 101 must carry the accept the key makes, or it is not this service's.
    */
-  async function upgradeOnce(path, protocols, timeoutMs) {
+  async function upgradeOnce(path, protocols, timeoutMs, kind) {
     if (!dial) {
       return {
         status: 0, version: 0, code: 'ENOCONNECT', error: 'this dev-api has no way to open a socket',
@@ -808,7 +810,7 @@ export function agentsApiSupervisor({
       }), timeoutMs);
 
       try {
-        socket = dial({ host: target.hostname, port: Number(target.port) || 80 });
+        socket = dial({ host: target.hostname, port: Number(target.port) || 80 }, kind);
       } catch (e) {
         done({
           status: 0, version: 0, code: String(e?.code || ''), error: String(e?.message || e),

@@ -269,6 +269,16 @@ export function conversationTerminalUrl(id: string, mode = 'claude', size: { col
   return `${ window.location.origin.replace(/^http/, 'ws') }${ DEV_API }${ conversationPath(id, '/terminal') }?${ query }`;
 }
 
+/**
+ * The WebSocket an open chat's push comes on (step A5c): dev-api's `/conversations/{id}/chat`, which
+ * dev-api passes through to agents-api, the way a terminal's is. `query` is the checked ask as it
+ * travels (chat-socket.mjs, chatSocketQuery): where the page has read each transcript to, and what
+ * the read needs to find it.
+ */
+export function conversationChatUrl(id: string, query: string): string {
+  return `${ window.location.origin.replace(/^http/, 'ws') }${ DEV_API }${ conversationPath(id, '/chat') }?${ query }`;
+}
+
 /** What `createConversation` is asked for: see POST /conversations in dev-api's OpenAPI document. */
 export interface ConversationAsk {
   /** The workspace it is in; none for the drawer's. */

@@ -30,9 +30,11 @@ const PKG = path.join(here, '..', 'pkg', 'dev-extension');
  * is typing into a pane and waiting for one to come up, which it runs since step A5a. Since step A5b
  * agents-api serves a conversation's terminal on a WebSocket: dev-api's framing (ws-frame.mjs, from
  * dev-api/, which /seed holds flat as `ws-frame.mjs`) and what the page, dev-api and agents-api agree
- * a terminal's socket says (terminal-socket.mjs).
+ * a terminal's socket says (terminal-socket.mjs). Since step A5c it pushes an open chat on one too:
+ * what that socket says (chat-socket.mjs), and the chat's frames taken apart (chat-frames.mjs), which
+ * it reads to follow the offsets and to send only a read that says something new.
  */
-const SHARED = ['chat-read.mjs', 'agent-reads.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs', 'terminal-socket.mjs', 'dev-api/ws-frame.mjs', 'pane-fork.mjs', 'pane-send.mjs'];
+const SHARED = ['chat-read.mjs', 'chat-frames.mjs', 'chat-socket.mjs', 'agent-reads.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs', 'terminal-socket.mjs', 'dev-api/ws-frame.mjs', 'pane-fork.mjs', 'pane-send.mjs'];
 const OUT = path.join(here, '..', 'pkg', 'dev-extension', 'seed.generated.ts');
 
 // shell.sh un-flattens skill directories with the separator this product's pods use. The token

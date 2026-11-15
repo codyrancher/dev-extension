@@ -773,7 +773,8 @@ test('dev-api: the route, documented, and a plain GET of it says it is a websock
   assert.match(slice('serveTerminal'), /socket\.setNoDelay\(true\);/);
   assert.match(slice('relayTerminal'), /upstream\.setNoDelay\(true\);/);
   // The socket counted with everything else dev-api calls, and the terminals in /system/agents-api.
-  assert.match(server, /dial: {3}\(options\) => \{\n\s+outboundCalls\.count\('ws:agents-api terminal'\);/);
+  // Since A5c dial is told which kind of socket it opens; a terminal's is still `ws:agents-api terminal`.
+  assert.match(server, /dial: {3}\(options, kind = 'terminal'\) => \{\n\s+outboundCalls\.count\(`ws:agents-api \$\{ kind \}`\);/);
   assert.match(slice('agentsApiStatus'), /terminals: \{ open: terminalsOpen\.size, \.\.\.terminalTally \}/);
 });
 

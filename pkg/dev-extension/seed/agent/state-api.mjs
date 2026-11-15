@@ -18,8 +18,10 @@
  * the token below and keeps this running. Since step A4 it also makes, names, ends and queues for
  * conversations when dev-api asks (`POST /conversations/<verb>`), which dev-api did by exec before;
  * since step A5a it types into their panes, presses their keys, starts them and writes their images,
- * which the page and dev-api did by exec (see "A conversation's pane"); and since step A5b it holds
- * their terminals, which were the page's exec WebSockets (see "A conversation's terminal").
+ * which the page and dev-api did by exec (see "A conversation's pane"); since step A5b it holds
+ * their terminals, which were the page's exec WebSockets (see "A conversation's terminal"); and since
+ * step A5c it pushes an open chat as it changes, which the page polled `/chat` for every 1.5 seconds
+ * (see "A conversation's chat, pushed").
  *
  * ── The one design decision worth arguing with ──────────────────────────────────────────────
  *
@@ -499,6 +501,10 @@ const SAFE_NAME = /^[A-Za-z0-9_-]{1,120}$/;
  * two offsets, a nonce, a directory name, a CLI name - so checking them is a matter of saying
  * what each may contain, which is a thing that can be read and verified. Nothing a caller sends
  * becomes a command.
+ *
+ * Since step A5c an open chat is pushed instead (`/conversations/chat`, "A conversation's chat,
+ * pushed" below), and this is the read a page falls back on when it cannot have the push: a
+ * dev-api or a service from before it, mid-rollout, or a pod already following its most chats.
  */
 /** A workspace checkout: `/workspaces/<name>/dashboard` and nothing with a way out of it. */
 const WORKDIR = /^\/workspaces\/[A-Za-z0-9_.-]{1,120}\/[A-Za-z0-9_.-]{1,60}$/;
@@ -2918,6 +2924,476 @@ function closeTerminals() {
   }
 }
 
+/* ── A conversation's chat, pushed ─────────────────────────────────────────────────────────
+ *
+ * Step A5c (docs/data-model/refactor-plan.md). An open chat was a poll: every 1.5 seconds the page
+ * asked `/chat` from the offset it held, through dev-api, and this ran the chat's read for each ask -
+ * about forty a minute per open chat, with nothing new in nearly all of them. Now the page opens a
+ * WebSocket that dev-api passes through to `GET /conversations/chat?id=&off=&soff=&sub=&proj=&home=&cli=`
+ * here, and this runs the same read (chat-read.mjs, as the pane's user, its hook section checked by
+ * chatOfGeneration as `/chat`'s is) when something it reads has changed, and sends it. What goes over
+ * the socket is chat-socket.mjs's to say.
+ *
+ * What says something changed:
+ *   - the transcript, the hook's state file and the id file that names the transcript, watched
+ *     (fs.watch): a line claude writes is read and on its way within CHAT_SETTLE_MS, where the poll
+ *     took up to its 1.5 seconds and then a round trip;
+ *   - a claude conversation's subagents' directory, watched the same way but read at most once a
+ *     tick: their last lines are a list, not the conversation;
+ *   - the same files' sizes and times every CHAT_TICK_MS, for a watch that missed or could not be made;
+ *   - the pane every CHAT_TICK_MS, by a script of its own (chatPaneScript), for what no file says: a
+ *     question drawn, a permission asked, the busy line moving;
+ *   - and the whole read at least every CHAT_FULL_MS, for whatever none of those saw.
+ * The whole read runs only then, or when the page asks, and is sent only when it says something the
+ * last one did not. The paths watched are the read's own (its `@@FILE`) and the sessions directory
+ * the read takes the hook's file from; one guessed wrong costs a trigger, which the ticks make up.
+ *
+ * The offsets are followed here: each read is from where the last one sent ended, and says where it
+ * was asked from, so the page adds only a read that joins what it holds (readSpan, chat-frames.mjs)
+ * and asks to be read from its own offset when one does not. A different transcript - the id file
+ * moved to a new session, after a `/clear` or a resume - or a shorter one is read again from 0
+ * before anything is sent, as the page would.
+ *
+ * Bounded, because each is a watch and a look on a tick in a pod somebody is working in: past
+ * CHAT_MAX a new one is refused with a 429, and that page reads by asking until there is room. Reads
+ * of one chat are at least CHAT_GAP_MS apart, or twice the last read's own time when that is
+ * longer, so a transcript written to without a pause costs a few reads a second and no more.
+ */
+const CHAT_MAX = Number(process.env.STATE_API_CHAT_MAX) || 32;
+/** How often the pane and the watched files' sizes are looked at: the poll this replaces read this often. */
+const CHAT_TICK_MS = Number(process.env.STATE_API_CHAT_TICK_MS) || 1_500;
+/** The whole read at least this often, whatever the rest says. */
+const CHAT_FULL_MS = Number(process.env.STATE_API_CHAT_FULL_MS) || 15_000;
+/** claude writes a turn's lines within milliseconds of each other, and they are read as one. */
+const CHAT_SETTLE_MS = 30;
+const CHAT_GAP_MS = 250;
+/** What the page sends is an ask of a few dozen bytes; past this it is not a chat's. */
+const CHAT_ASK_MAX = 64 * 1024;
+const CHAT_READ_MS = 25_000;
+const CHAT_PANE_MS = 10_000;
+/** Every chat followed now, for the bound, `/served` and a restart that has to close them. */
+const chats = new Set();
+
+/** A path's directory and its name: this file has no `path` module and needs no more of one than this. */
+function chatDir(file) {
+  return file.slice(0, file.lastIndexOf('/')) || '/';
+}
+
+function chatBase(file) {
+  return file.slice(file.lastIndexOf('/') + 1);
+}
+
+/** A read less what it adds: its new bytes, the line that says where it began, and its nonce. Equal for two reads that say the same. */
+function chatNews(wire, text, nonce) {
+  const m = wire.markers(nonce);
+  // The block, its markers and the line its closing marker ends: a read with the block and one without
+  // are then the same text around it.
+  const cut = (from, open, close) => {
+    const start = from.indexOf(`${ open }\n`);
+    const end = start < 0 ? -1 : from.indexOf(`\n${ close }`, start);
+    const after = end + close.length + 1;
+
+    return end < 0 ? from : `${ from.slice(0, start) }${ from.slice(from[after] === '\n' ? after + 1 : after) }`;
+  };
+
+  return cut(cut(text, m.data, m.endData), m.sdata, m.endSData).replace(new RegExp(`${ m.from } \\d+\\n?`), '').split(nonce).join('');
+}
+
+/** What the pane part of a read says: whether there is a pane, whether the CLI runs in it, and its lines. */
+function chatPaneOf(read) {
+  return JSON.stringify([read.attached, read.alive, read.pane]);
+}
+
+/**
+ * `GET /conversations/chat` asked as an upgrade: checked, counted and answered with the 101, or refused
+ * with a status dev-api turns into a close code the page reads (chat-socket.mjs, chatSocketRefusal).
+ */
+async function chatUpgrade(req, socket, head, url) {
+  if (!allowed(req)) {
+    return refuseUpgrade(socket, 401, 'No.');
+  }
+  asked++;
+  served['WS /conversations/chat'] = (served['WS /conversations/chat'] || 0) + 1;
+  const key = String(req.headers['sec-websocket-key'] || '');
+
+  if (!key || String(req.headers.upgrade || '').toLowerCase() !== 'websocket') {
+    return refuseUpgrade(socket, 400, 'This is a WebSocket: ask for it with an Upgrade.');
+  }
+  const id = url.searchParams.get('id') || '';
+
+  if (!CONVERSATION.test(id)) {
+    return refuseUpgrade(socket, 400, 'Bad id.');
+  }
+  const [frames, shared, lib, wire] = await Promise.all(['ws-frame.mjs', 'chat-socket.mjs', 'chat-read.mjs', 'chat-frames.mjs'].map(seedModule));
+
+  if (!frames || !shared || !lib?.chatPaneScript || !wire?.readFrames) {
+    return refuseUpgrade(socket, 501, 'This pod cannot push a chat: ws-frame.mjs, chat-socket.mjs, chat-read.mjs or chat-frames.mjs is missing from its seed or older than this service.');
+  }
+  const ask = shared.chatSocketAsk(url.searchParams);
+
+  if (ask.bad) {
+    return refuseUpgrade(socket, 400, ask.bad);
+  }
+  if (chats.size >= CHAT_MAX) {
+    return refuseUpgrade(socket, 429, `There are already ${ chats.size } chats followed in the agent pod, the most it holds: this one is read by asking until one closes.`);
+  }
+  if (socket.destroyed) {
+    return;
+  }
+  socket.write(frames.handshakeResponse(key, (input) => crypto.createHash('sha1').update(input).digest('base64'), { 'X-State-Api': String(VERSION) }));
+  answered = Date.now();
+  openChat(socket, head, {
+    id, ask, frames, shared, lib, wire,
+  });
+}
+
+/**
+ * One chat: read at once, then again whenever something it reads has changed or the page asks, each
+ * read sent when it says something new. See "A conversation's chat, pushed" for what is watched.
+ */
+function openChat(socket, head, {
+  id, ask, frames, shared, lib, wire,
+}) {
+  const { proj, home, cli } = ask;
+  // Where the read takes the hook's state file and the id file from: `$(dirname "$HOME")/sessions`.
+  const sessions = `${ chatDir(home) }/sessions`;
+  // Where the next read starts, which subagent it follows, and the transcript the last read found (null: not known).
+  const at = {
+    off: ask.off, soff: ask.soff, sub: ask.sub, file: null,
+  };
+  const chat = { id, alive: true, restart: null };
+  const asks = [];
+  const watchers = new Map();
+  // The last read sent, less its new bytes, and its pane: what an unchanged read and pane look like.
+  let news = null;
+  let pane = null;
+  // The watched files' sizes and times when the last read began, so a change during it is read again.
+  let stamp = '';
+  let fullAt = 0;
+  let readAt = 0;
+  let readMs = 0;
+  let sentAt = Date.now();
+  let failing = '';
+  let reading = false;
+  let looking = false;
+  let behind = false;
+  let dirty = false;
+  let timer = null;
+  let dueAt = 0;
+  const ticker = setInterval(() => {
+    look().catch(() => {});
+  }, CHAT_TICK_MS);
+
+  socket.setNoDelay(true);
+  chats.add(chat);
+
+  const gone = () => {
+    chat.alive = false;
+    chats.delete(chat);
+    clearInterval(ticker);
+    clearTimeout(timer);
+    for (const { watcher } of watchers.values()) {
+      try {
+        watcher.close();
+      } catch { /* already closed */ }
+    }
+    watchers.clear();
+  };
+  const shut = (code = 1000, reason = '') => {
+    if (!chat.alive) {
+      return;
+    }
+    gone();
+    try {
+      socket.end(frames.closeFrame(code, shared.chatSocketReason(reason)));
+    } catch { /* gone */ }
+    setTimeout(() => socket.destroy(), 2_000).unref?.();
+  };
+  const send = (value) => {
+    if (!chat.alive) {
+      return;
+    }
+    sentAt = Date.now();
+    answered = sentAt;
+    try {
+      // Held while the page is behind: the next read waits for the drain rather than piling up here.
+      if (!socket.write(frames.encodeFrame(frames.OP_TEXT, JSON.stringify(value))) && !behind) {
+        behind = true;
+        socket.once('drain', () => {
+          behind = false;
+          if (dirty) {
+            want(0, asks.length > 0);
+          }
+        });
+      }
+    } catch { /* gone: 'close' says so */ }
+  };
+
+  /** A read wanted within `soon`, or at once for an ask; later reads are spaced as the comment above says. */
+  function want(soon = CHAT_SETTLE_MS, urgent = false) {
+    dirty = true;
+    if (!chat.alive || reading || behind) {
+      return;
+    }
+    const due = urgent ? Date.now() : Math.max(Date.now() + soon, readAt + Math.max(CHAT_GAP_MS, 2 * readMs));
+
+    if (timer && dueAt <= due) {
+      return;
+    }
+    clearTimeout(timer);
+    dueAt = due;
+    timer = setTimeout(run, Math.max(0, due - Date.now()));
+  }
+
+  async function run() {
+    timer = null;
+    if (!chat.alive || reading || behind) {
+      return;
+    }
+    dirty = false;
+    reading = true;
+    const answering = asks.splice(0);
+    const began = Date.now();
+
+    try {
+      await readOnce(answering.length ? Math.max(...answering) : 0);
+    } catch (e) {
+      say(`chat ${ id }: ${ e?.stack || e }`);
+    } finally {
+      reading = false;
+      readAt = Date.now();
+      readMs = readAt - began;
+      if (dirty && chat.alive) {
+        want(0, asks.length > 0);
+      }
+    }
+  }
+
+  /** The subagent's transcript, where the read finds it, for the sizes the tick compares. */
+  const subFile = () => {
+    if (!at.sub) {
+      return '';
+    }
+    if (cli === 'agy') {
+      return `${ home }/.gemini/antigravity-cli/brain/${ at.sub }/.system_generated/logs/transcript.jsonl`;
+    }
+
+    return at.file ? `${ at.file.slice(0, -'.jsonl'.length) }/subagents/agent-${ at.sub }.jsonl` : '';
+  };
+  const stampNow = async() => (await Promise.all([at.file, `${ sessions }/${ id }.state.json`, `${ sessions }/${ id }.id`, subFile()].map((file) => (file
+    ? fs.promises.stat(file).then((s) => `${ s.size }:${ s.mtimeMs }`, () => '-')
+    : '')))).join('|');
+
+  const failed = (error, asked) => {
+    // Said once a spell, and to an ask: the page shows it over what it last had, and the tick reads again.
+    if (error !== failing || asked) {
+      send({ kind: 'error', error, asked });
+    }
+    failing = error;
+  };
+
+  async function readOnce(asked) {
+    for (let again = 0; again < 2; again++) {
+      const nonce = crypto.randomBytes(8).toString('hex');
+      const from = { off: at.off, soff: at.soff, sub: at.sub };
+      let text;
+
+      stamp = await stampNow();
+      fullAt = Date.now();
+      try {
+        const { out } = await runScript(asPane(home, lib.chatReadScript({
+          id, off: from.off, sub: from.sub, soff: from.soff, nonce, projKey: proj, cli,
+        })), CHAT_READ_MS);
+
+        text = await chatOfGeneration(id, nonce, out);
+      } catch (e) {
+        return failed(String(e?.message || e), asked);
+      }
+      if (!chat.alive) {
+        return;
+      }
+      if (!wire.isFramed(text, nonce)) {
+        return failed('The chat\'s read did not run to the end.', asked);
+      }
+      const read = wire.readFrames(text, nonce);
+      const moved = (at.file !== null && read.file !== at.file) || (!!read.file && read.size < from.off);
+      const subMoved = !!from.sub && read.ssize > 0 && read.ssize < from.soff;
+
+      if ((moved || subMoved) && !again) {
+        at.file = read.file;
+        at.off = moved ? 0 : at.off;
+        at.soff = subMoved ? 0 : at.soff;
+        continue;
+      }
+      const now = chatNews(wire, text, nonce);
+
+      failing = '';
+      pane = chatPaneOf(read);
+      if (read.data !== null || read.sdata !== null || now !== news) {
+        send({
+          kind: 'read', n: nonce, text, off: from.off, soff: from.soff, sub: from.sub, asked,
+        });
+      } else if (asked) {
+        send({ kind: 'same', asked });
+      }
+      news = now;
+      at.file = read.file;
+      // From the end of what was sent - unless the page moved this while it was being read (a resync).
+      if (read.data !== null && at.off === from.off) {
+        at.off = read.size;
+      }
+      if (from.sub && at.sub === from.sub && at.soff === from.soff && read.sdata !== null) {
+        at.soff = read.ssize;
+      }
+      watchFor();
+
+      return;
+    }
+  }
+
+  /** Watch what the last read found: the hook's and id files, the transcript (or where one will appear), its subagents. */
+  function watchFor() {
+    const wanted = new Map([[sessions, { match: (name) => name === `${ id }.state.json` || name === `${ id }.id`, soon: CHAT_SETTLE_MS }]]);
+
+    if (at.file) {
+      const base = chatBase(at.file);
+
+      wanted.set(chatDir(at.file), { match: (name) => name === base, soon: CHAT_SETTLE_MS });
+      if (cli === 'claude') {
+        wanted.set(`${ at.file.slice(0, -'.jsonl'.length) }/subagents`, { match: () => true, soon: CHAT_TICK_MS });
+      }
+    } else if (cli === 'claude') {
+      wanted.set(`${ home }/.claude/projects/${ proj }`, { match: (name) => name.endsWith('.jsonl'), soon: CHAT_SETTLE_MS });
+    }
+    for (const [dir, held] of [...watchers]) {
+      if (!wanted.has(dir)) {
+        try {
+          held.watcher.close();
+        } catch { /* already closed */ }
+        watchers.delete(dir);
+      }
+    }
+    for (const [dir, how] of wanted) {
+      const held = watchers.get(dir);
+
+      if (held) {
+        Object.assign(held, how);
+        continue;
+      }
+      try {
+        const watcher = fs.watch(dir, { persistent: false }, (event, name) => {
+          const now = watchers.get(dir);
+
+          if (now && (!name || now.match(String(name)))) {
+            want(now.soon);
+          }
+        });
+
+        watcher.on('error', () => {
+          try {
+            watcher.close();
+          } catch { /* already closed */ }
+          watchers.delete(dir);
+        });
+        watchers.set(dir, { watcher, ...how });
+      } catch { /* not there yet, or no watches left: the tick's sizes and the whole read cover it */ }
+    }
+  }
+
+  /** The tick: a beat when nothing has been sent for a while, then the sizes, then the pane. */
+  async function look() {
+    if (!chat.alive || reading || timer || looking) {
+      return;
+    }
+    if (Date.now() - sentAt >= shared.CHAT_SOCKET_BEAT_MS) {
+      send({ kind: 'beat' });
+    }
+    if (failing || Date.now() - fullAt >= CHAT_FULL_MS) {
+      return want(0);
+    }
+    looking = true;
+    try {
+      if (await stampNow() !== stamp) {
+        return want(0);
+      }
+      const nonce = crypto.randomBytes(8).toString('hex');
+      const { out } = await runScript(asPane(home, lib.chatPaneScript({ id, nonce, cli })), CHAT_PANE_MS);
+
+      if (chat.alive && wire.isFramed(out, nonce) && chatPaneOf(wire.readFrames(out, nonce)) !== pane) {
+        want(0);
+      }
+    } catch { /* a look that failed is not news: the whole read comes round within CHAT_FULL_MS */ } finally {
+      looking = false;
+    }
+  }
+
+  // What the page sends: asks, and the protocol's own frames.
+  let held = Buffer.alloc(0);
+  const joining = { opcode: 0, parts: [] };
+
+  socket.on('data', (chunk) => {
+    held = held.length ? Buffer.concat([held, chunk]) : chunk;
+    let decoded;
+
+    try {
+      if (held.length > CHAT_ASK_MAX) {
+        throw new Error('a message larger than a chat takes');
+      }
+      decoded = frames.decodeFrames(held);
+    } catch (e) {
+      return shut(1009, String(e?.message || e));
+    }
+    held = decoded.rest;
+    const { messages, control } = frames.joinFrames(decoded.frames, joining);
+
+    for (const frame of control) {
+      if (frame.opcode === frames.OP_PING) {
+        try {
+          socket.write(frames.encodeFrame(frames.OP_PONG, frame.payload));
+        } catch { /* gone */ }
+      } else if (frame.opcode === frames.OP_CLOSE) {
+        const code = frame.payload.length >= 2 ? frame.payload.readUInt16BE(0) : 1000;
+
+        return shut(code >= 1000 && code < 5000 && ![1004, 1005, 1006, 1015].includes(code) ? code : 1000);
+      }
+    }
+    for (const message of messages) {
+      const got = message.opcode === frames.OP_TEXT ? shared.chatSocketMessage(message.payload.toString('utf8')) : null;
+
+      if (!got) {
+        continue;
+      }
+      if (got.resync) {
+        Object.assign(at, got.resync, { file: null });
+        news = null;
+      } else if (got.sub !== null && got.sub !== at.sub) {
+        at.sub = got.sub;
+        at.soff = 0;
+        news = null;
+      }
+      asks.push(got.ask);
+      want(0, true);
+    }
+  });
+  socket.on('error', () => {});
+  // A peer that ends its side without a close frame has gone all the same (see openTerminal).
+  socket.on('end', () => shut(1001, 'the other end went'));
+  socket.on('close', gone);
+  chat.restart = () => shut(shared.CHAT_SOCKET_CLOSE_RESTART, 'agents-api is restarting');
+  if (head?.length) {
+    socket.unshift(head);
+  }
+  // The first read at once: the page has nothing from this socket until it lands.
+  want(0, true);
+}
+
+/** Every chat told the service is going, so the page opens it again on the next one. */
+function closeChats() {
+  for (const chat of [...chats]) {
+    chat.restart?.();
+  }
+}
+
 /* ── Serving ────────────────────────────────────────────────────────────────────────────────── */
 
 const server = http.createServer(async(req, res) => {
@@ -2962,6 +3438,8 @@ const server = http.createServer(async(req, res) => {
         served:  { ...served },
         // A count, like the rest: how many terminals are open in the pod and the most it holds.
         terminals: { open: terminals.size, max: TERMINAL_MAX },
+        // And how many chats are being pushed (step A5c), against theirs.
+        chats:     { open: chats.size, max: CHAT_MAX },
       });
 
       return;
@@ -3084,15 +3562,19 @@ const server = http.createServer(async(req, res) => {
  * other listen error is worth a word before going, because that one is not expected.
  */
 /*
- * A conversation's terminal, the one route served as an upgrade (see "A conversation's terminal").
- * Counted as asked when it arrives and answered when the 101 or the refusal is written, so an open
- * terminal is never a request the watchdog is waiting on.
+ * A conversation's terminal and its chat, the two routes served as an upgrade (see "A conversation's
+ * terminal" and "A conversation's chat, pushed"); any other path asked that way is terminalUpgrade's
+ * 404. Counted as asked when it arrives and answered when the 101 or the refusal is written, so an
+ * open socket is never a request the watchdog is waiting on.
  */
 server.on('upgrade', (req, socket, head) => {
   lastAsked = Date.now();
   socket.on('error', () => {});
-  terminalUpgrade(req, socket, head).catch((e) => {
-    say(`terminal: ${ e?.stack || e }`);
+  const url = new URL(req.url || '/', 'http://pod');
+  const chat = url.pathname.replace(/\/+$/, '') === '/conversations/chat' && req.method === 'GET';
+
+  (chat ? chatUpgrade(req, socket, head, url) : terminalUpgrade(req, socket, head)).catch((e) => {
+    say(`${ chat ? 'chat' : 'terminal' }: ${ e?.stack || e }`);
     refuseUpgrade(socket, 500, String(e?.message || e));
   });
 });
@@ -3121,6 +3603,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
   process.on(signal, () => {
     say(`${ signal }: closing`);
     closeTerminals();
+    closeChats();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5_000).unref?.();
   });

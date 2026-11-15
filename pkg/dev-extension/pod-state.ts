@@ -286,8 +286,9 @@ const FEED_RETRY_MAX_MS = 60_000;
  *
  * `/chat` is the deliberate absence. It is a cursor read - the browser tells the pod where it
  * got to and the answer depends on that - so it is not one answer that changes, it is a
- * different question every time. Pushing it would mean the pod tracking each watcher's offsets,
- * which is a different and much larger thing than this.
+ * different question every time. Pushing it means the pod tracking each watcher's offsets, which
+ * is a different and larger thing than this: the chat's own socket since step A5c
+ * (chat-socket.mjs), with `/chat` as what a chat reads while it has none.
  *
  * What each conversation is DOING is not here either: that is dev-api's `/conversations`, pushed
  * on the page's own socket, and this page no longer reads `/states` at all.
