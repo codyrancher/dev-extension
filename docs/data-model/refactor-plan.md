@@ -61,7 +61,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | done in shadow (B1-B4b live; B4c's events in shadow until the switch, judged after a week of real traffic, about 2026-11-22) | 0.3.779-0.3.785 |
-| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1-C4 done; C5 built, to verify) | 0.3.786- |
+| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1-C5 done; C6 next) | 0.3.786- |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
 | 10 | One Kubernetes informer in dev-api | todo | |
 | 11 | Retire the browser's reconcilers (installation stays) | todo | |
@@ -997,6 +997,24 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
     store's will not repeat, not to be recorded twice at the boundary.
 
 ## Step C: ui-aggregator-api
+
+### C5, verified (0.3.792)
+
+- All four of the page's streams opened through `streams/<kind>/proxy`, `__devCalls.streams()` recording
+  `path: 'ui-aggregator-api'` for each: the hub and the terminal and chat sockets 101, the agents' event
+  stream 200 with `X-State-Api: 3`. The aggregator logs one line per open with the person and the route,
+  never the ask, answered in 2-13 ms. The asks survived in the path (the terminal opened at 159x47; the
+  chat's `proj`, `home` and `cli` read back).
+- Typing echo in a throwaway conversation's terminal, through the aggregator: 20/20 echoes, median 7.3 ms,
+  p90 10.1 ms, max 12.9 ms (A5b, through dev-api alone: 7.7 and 11.6). The new hop costs nothing measurable.
+- The pushed chat through the aggregator: the user's line on the page 3 ms after send, claude's reply at
+  2.3 s; two idle minutes with the chat open made no `/agents-api/chat` polls.
+- Refusals: a plain GET of a socket's path 426, an unknown kind 404, another namespace 404, a POST 405.
+- SubjectAccessReviews for `get streams/proxy` named hub, chat, terminal and agents: a user with only the
+  authenticated groups refused all four, `user-r4mdd` allowed all four. `edit` carries the rule, `view` does
+  not. dev-api's gate refused nothing and failed nothing.
+- Still open: the workspace pod's own exec sockets (`pods/exec?container=work`, about four on a
+  conversation page) are not a stream of this step and stay on the apiserver's road.
 
 ### C4b, verified (0.3.791)
 
