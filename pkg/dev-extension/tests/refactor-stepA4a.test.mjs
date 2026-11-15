@@ -874,7 +874,7 @@ test('a write\'s own refusal comes back with its status and words, and the servi
  * The lifecycle helpers as they ship: agents-api's routes and nothing else. `inAgent` is here so
  * that an exec one of them made would be recorded rather than missing.
  */
-const HELPERS = ['agentsApi', 'agentsApiWrite', 'inAgent', 'newConversation', 'conversationsIn', 'paneOf', 'paneAlive', 'agentInPane', 'stageContext',
+const HELPERS = ['agentsApi', 'agentsApiWrite', 'inAgent', 'newConversation', 'conversationsIn', 'paneOf', 'paneAlive', 'stageContext',
   'queueFirstMessage', 'unqueueMessage', 'markOrigin', 'firstMessageState', 'heldConversations', 'endHeldConversation'];
 /** The nine that each call one of agents-api's routes, and the route. */
 const LIFECYCLE = [['newConversation', '/conversations/new'], ['conversationsIn', '/project-sessions/now'], ['paneOf', '/conversations/pane'],
@@ -902,7 +902,7 @@ function lifecycleRig() {
       throw new Error('exec');
     },
     runningAgentPod:  async() => ({ metadata: { namespace: 'dev-agents', name: 'agent-0' } }),
-    typeIntoPane:     async(pod, id, text) => {
+    typeIntoPane:     async(id, text) => {
       typed.push(`${ id } ${ text }`);
 
       return 'SENT';
@@ -920,7 +920,7 @@ function lifecycleRig() {
   const code = helperCode('wsConversation');
 
   return {
-    ...built(stubs, code, ['wsConversation', 'firstMessageState', 'heldConversations', 'endHeldConversation', 'agentInPane', 'unqueueMessage']),
+    ...built(stubs, code, ['wsConversation', 'firstMessageState', 'heldConversations', 'endHeldConversation', 'paneOf', 'unqueueMessage']),
     execs,
     typed,
   };
@@ -955,7 +955,7 @@ test('dev-api makes, names, queues and ends a conversation through agents-api, a
   fs.writeFileSync(path.join(up, 'p-ten_fix-1'), `${ agentPane(t, tmp) }\n`);
   await sleep(200);
   assert.equal(await rig.firstMessageState('p-ten_fix-1'), 'waiting');
-  assert.equal(await rig.agentInPane('p-ten_fix-1'), true);
+  assert.equal((await rig.paneOf('p-ten_fix-1')).agent, true);
 
   // Running now: typed into, not queued.
   assert.equal((await say({ title: 'Fix #10', prompt: 'Now.', open: 'send' })).delivery, 'typed');
@@ -1001,8 +1001,8 @@ function agentExecSites() {
   return sites;
 }
 
-test('dev-api execs none of a conversation\'s lifecycle; typing and starting a pane are A5\'s', () => {
-  for (const name of ['wsConversation', 'newConversation', 'conversationsIn', 'paneOf', 'paneAlive', 'agentInPane', 'stageContext', 'queueFirstMessage',
+test('dev-api execs none of a conversation\'s lifecycle, and since A5a neither its typing nor its pane', () => {
+  for (const name of ['wsConversation', 'newConversation', 'conversationsIn', 'paneOf', 'paneAlive', 'stageContext', 'queueFirstMessage',
     'unqueueMessage', 'markOrigin', 'firstMessageState', 'heldConversations', 'endHeldConversation']) {
     assert.doesNotMatch(slice(name), /podExec|inAgent\(|agentPodExec\(|'\/seed\/sessions\.sh'|\.queue\/|su node/, name);
   }
@@ -1014,24 +1014,21 @@ test('dev-api execs none of a conversation\'s lifecycle; typing and starting a p
   assert.doesNotMatch(server, /function agentSessions\(|function agentFile\(/);
   assert.doesNotMatch(server, /askAgentSessions\('(ids|end|new|rename|list)'/);
   assert.deepEqual([...server.matchAll(/askAgentSessions\('([a-z-]+)'/g)].map((m) => m[1]).sort(), ['reap-clients', 'sweep-images']);
-  // The automation's agent: made, named, queued and marked by agents-api; its pane started by exec.
+  // The automation's agent: made, named, queued, marked and its pane started by agents-api (A5a).
   const run = slice('startAutoRun');
   const agent = run.slice(run.indexOf('const prompt = fillTemplate('), run.indexOf("updateAutoRun(def.name, run.id, { state: 'running', note: '' });", run.indexOf('const prompt = fillTemplate(')));
 
   assert.match(agent, /newConversation\(\{ location: `auto-\$\{ def\.name \}`, title:/);
-  assert.match(agent, /await queueFirstMessage\(id, prompt\);\n\s+await markOrigin\(id, 'api'\);/);
-  assert.equal([...agent.matchAll(/podExec\(/g)].length, 1);
-  assert.match(agent, /'\/seed\/shell\.sh', id, '\/workspace\/conversations'/);
-  // What still execs in the agent pod, and nothing else: agents-api's own start, starting and typing
-  // into a pane (A5's), an automation's script, and housekeeping. None of it is a lifecycle verb.
+  assert.match(agent, /await queueFirstMessage\(id, prompt\);\n\s+await markOrigin\(id, 'api'\);\n\s+await conversationPaneStart\(id\);/);
+  assert.equal([...agent.matchAll(/podExec\(|inAgent\(|\/seed\/shell\.sh/g)].length, 0);
+  // What still execs in the agent pod, and nothing else: agents-api's own start, an automation's
+  // script, the tree removal, plan usage and housekeeping. None of it is a lifecycle verb, a pane
+  // started or a message typed: those are agents-api's routes since A5a (refactor-stepA5a.test.mjs).
   assert.deepEqual(agentExecSites(), {
     agentsApiClient:         ['state-api.sh'],
-    startAutoRun:            ['sh -c', 'shell.sh'],
+    startAutoRun:            ['sh -c'],
     stopAutoRun:             ['sh -c'],
     inAgent:                 ['argv'],
-    typeIntoPane:            ['sh -c'],
-    wsStartPane:             ['shell.sh'],
-    conversationPaneStart:   ['shell.sh'],
     removeTree:              ['sh -c'],
     askAgentSessions:        ['sessions.sh'],
     readPlanUsage:           ['plan-usage.mjs'],
@@ -1039,8 +1036,8 @@ test('dev-api execs none of a conversation\'s lifecycle; typing and starting a p
     reapTerminalClients:     ['sessions.sh reap-clients'],
     restIdle:                ['sessions.sh rest-idle'],
   });
-  assert.match(slice('typeIntoPane'), /inAgent\(pod, \['\/bin\/sh', '-c'/);
-  assert.match(slice('wsStartPane'), /inAgent\(pod, \['\/bin\/sh', '\/seed\/shell\.sh'/);
+  assert.match(slice('typeIntoPane'), /await agentsApiWrite\('\/conversations\/type', \{ id, text \}\)/);
+  assert.match(slice('wsStartPane'), /await agentsApiWrite\('\/conversations\/start', \{ id, cli \}, \{ timeoutMs: PANE_START_WAIT_MS \}\)/);
   // The setup's typed-in first message comes out of the queue through agents-api too.
   const steps = server.slice(server.indexOf('const WS_STEPS = {'), server.indexOf('\n};\n', server.indexOf('const WS_STEPS = {')));
 

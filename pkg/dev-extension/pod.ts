@@ -243,7 +243,8 @@ const IMAGE_CHUNK = 4 * 1024;
  * Write an image into a pod, where a pane can hand its path to claude.
  *
  * Chunked through printf, then decoded in the pod: an exec's command is URL arguments, and a
- * screenshot is bigger than a URL is allowed to be.
+ * screenshot is bigger than a URL is allowed to be. For a pod that is not the agent pod: the agent
+ * pod's panes take an image in one request through dev-api (writeConversationImage), since step A5a.
  */
 export async function writeImageToPod(target: PodTarget, path: string, data: ArrayBuffer, label = 'the pod'): Promise<void> {
   const bytes = new Uint8Array(data);
@@ -454,6 +455,67 @@ export function clusterRoleBindingBody(): Record<string, unknown> {
     roleRef:    { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: 'cluster-admin' },
     subjects:   [{ kind: 'ServiceAccount', name: AGENT_ACCOUNT, namespace: AGENT_NS }],
   };
+}
+
+/**
+ * The most one image may be, in bytes, when it goes to an agent-pod pane through dev-api: the page
+ * reaches dev-api through Rancher's proxy, which refuses a body over 1 MiB. See POST
+ * /conversations/{id}/image in dev-api's OpenAPI document.
+ */
+export const IMAGE_MAX = 1_000_000;
+
+/**
+ * An image as it will be sent: as it is, or (`converting`) a JPEG at most 1600 px on a side, and
+ * smaller again while it is over IMAGE_MAX, since one over it would be refused whole. The model
+ * reads a JPEG as well as a PNG. A conversion that fails, or that comes out bigger than the
+ * original, keeps the original: whether that fits is the write's to say.
+ */
+export async function fitImage(blob: Blob, converting: boolean): Promise<{ bytes: Uint8Array; extension: string }> {
+  const original = new Uint8Array(await blob.arrayBuffer());
+  const extension = (blob.type.split('/')[1] || 'png').replace(/[^a-z0-9]/g, '');
+
+  if (!converting) {
+    return { bytes: original, extension };
+  }
+  try {
+    const bitmap = await createImageBitmap(blob);
+
+    for (const side of [1600, 1200, 800]) {
+      const scale = Math.min(1, side / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement('canvas');
+
+      canvas.width = Math.round(bitmap.width * scale);
+      canvas.height = Math.round(bitmap.height * scale);
+      canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const jpeg = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+
+      if (!jpeg || jpeg.size >= original.length) {
+        break;
+      }
+      if (jpeg.size <= IMAGE_MAX || side === 800) {
+        return { bytes: new Uint8Array(await jpeg.arrayBuffer()), extension: 'jpg' };
+      }
+    }
+  } catch { /* keep the original */ }
+
+  return { bytes: original, extension };
+}
+
+/**
+ * Everything up to the `--` of a `kubectl exec` in a pane's argv, without the TTY flags: a pane in
+ * another pod, which is reached by that command. [] for one of the agent pod's own. The kubectl may
+ * be wrapped (a shell that sets PATH first, say); what marks it is `kubectl` followed by `exec`
+ * somewhere before the `--`.
+ */
+export function kubectlPrefix(argv: string[]): string[] {
+  const dash = argv.indexOf('--');
+  const k = argv.findIndex((arg, i) => arg === 'kubectl' && argv[i + 1] === 'exec');
+
+  if (k < 0 || dash < k) {
+    return [];
+  }
+
+  return argv.slice(0, dash + 1).filter((arg) => arg !== '-t' && arg !== '-i' && arg !== '-it' && arg !== '-ti');
 }
 
 /**

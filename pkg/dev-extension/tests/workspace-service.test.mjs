@@ -274,7 +274,7 @@ function conversationIn(existing = []) {
 
       return text;
     },
-    typeIntoPane:      async(pod, id, text) => {
+    typeIntoPane:      async(id, text) => {
       done.push(`type ${ id } ${ text }`);
 
       return list.find((c) => c.id === id)?.alive ? 'SENT' : 'NOPANE';
@@ -678,7 +678,7 @@ function delivering(states) {
     DELIVERY_WAIT_MS:  0,
     firstMessageState: async() => states.shift() || 'taken',
     wsStartPane:       async(ws, id) => done.push(`start ${ id }`),
-    typeIntoPane:      async(pod, id, text) => {
+    typeIntoPane:      async(id, text) => {
       done.push(`type ${ id } ${ text }`);
 
       return 'SENT';
@@ -929,7 +929,9 @@ test('ids read back off the shared disk are checked before they go near a shell,
   const load = slice('wsSetupLoad');
 
   assert.match(load, /CONVERSATION_ID\.test\(/);
-  assert.match(slice('typeIntoPane'), /agentInPane\(id\)[\s\S]*NOAGENT/);
+  // Never typed into a shell: agents-api's typing asks whether the agent is in the pane first (NOAGENT).
+  assert.match(slice('typeIntoPane'), /CONVERSATION_ID\.test\(id\)[\s\S]*agentsApiWrite\('\/conversations\/type'/);
+  assert.match(read('seed/agent/state-api.mjs'), /lib\.paneSendScript\(\{\n[^\n]+, agent: true,\n\s+\}\)/);
   assert.match(slice('wsStartPane'), /CONVERSATION_ID\.test\(id\)/);
 });
 

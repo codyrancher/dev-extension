@@ -16,7 +16,9 @@
  * `pods/<name>:<port>/proxy` subresource until step A3, and reaches it through dev-api now
  * (`GET /agents-api/<route>`, a read-only pass-through of the routes the page reads), which holds
  * the token below and keeps this running. Since step A4 it also makes, names, ends and queues for
- * conversations when dev-api asks (`POST /conversations/<verb>`), which dev-api did by exec before.
+ * conversations when dev-api asks (`POST /conversations/<verb>`), which dev-api did by exec before;
+ * since step A5a it types into their panes, presses their keys, starts them and writes their images,
+ * which the page and dev-api did by exec (see "A conversation's pane").
  *
  * ── The one design decision worth arguing with ──────────────────────────────────────────────
  *
@@ -1602,6 +1604,12 @@ const ROUTES = [
     };
   }],
   /*
+   * What the chat reads in a pane's place: the pane as it is, the MCP servers, the checkout's files,
+   * a command's description, or whether a pane just started can take a message (step A5a; see
+   * PANE_READS). Its own bound, the longest of those reads.
+   */
+  ['/conversations/read', (url) => paneRead(url), { timeoutMs: 60_000 }],
+  /*
    * `/project-sessions` from a run that began after this request: one workspace's conversations as
    * `sessions.sh list` names them, including one made a moment ago by the request before this one,
    * which the cached answer may not have yet. dev-api routes a message by these titles. Shares the
@@ -1673,14 +1681,20 @@ function oneWriter(id, fn) {
   return mine;
 }
 
-/** One sessions.sh verb as a write: `{ status, out }`, or `{ status, error }` for one that failed. */
-async function runWrite(args, input = undefined) {
+/**
+ * One run as a write: `{ status, out }`, or `{ status, error }` for one that failed, its exit code
+ * mapped as the section above says. `label` names it in an error that has nothing better to say.
+ */
+async function runMapped(argv, { label, timeoutMs = WRITE_TIMEOUT_MS, input } = {}) {
   let run;
 
   try {
-    run = await runScript(['/bin/sh', `${ SEED }/sessions.sh`, ...args], WRITE_TIMEOUT_MS, input);
+    run = await runScript(argv, timeoutMs, input);
   } catch (e) {
-    return { status: 500, error: String(e?.message || e) };
+    const why = String(e?.message || e);
+
+    // The message names the argv, which for a script of its own is the whole script.
+    return { status: 500, error: /did not finish/.test(why) ? `${ label } did not finish in ${ timeoutMs / 1000 }s.` : why.slice(-300) };
   }
   if (run.code === 0) {
     return { status: 200, out: run.out };
@@ -1688,8 +1702,13 @@ async function runWrite(args, input = undefined) {
 
   return {
     status: run.code === 2 ? 400 : run.code === 1 ? 409 : 500,
-    error:  run.err.trim().split('\n')[0].slice(0, 300) || `sessions.sh ${ args[0] } exited ${ run.code }`,
+    error:  run.err.trim().split('\n')[0].slice(0, 300) || `${ label } exited ${ run.code }`,
   };
+}
+
+/** One sessions.sh verb as a write. */
+function runWrite(args, input = undefined) {
+  return runMapped(['/bin/sh', `${ SEED }/sessions.sh`, ...args], { label: `sessions.sh ${ args[0] }`, input });
 }
 
 /** What a write was asked, checked: the field's text, or a 400 to answer with. */
@@ -1736,7 +1755,7 @@ function aboutOne(specs, verb, answer = () => ({})) {
     if (refusal) {
       return refusal;
     }
-    const done = await oneWriter(out.id, () => verb(out));
+    const done = await oneWriter(out.id, () => verb(out, input));
 
     return done.status === 200 ? { status: 200, id: out.id, ...answer(out, done) } : { ...done, id: out.id };
   };
@@ -1750,6 +1769,14 @@ const FORK_REFUSED = {
   NOTRANSCRIPT: 'Its transcript is not in the agent pod any more, so there is nothing to copy.',
 };
 const FORK_FAILED = { NOCOPY: 'The transcript could not be copied in the agent pod.' };
+/** How long `shell.sh start` may run: the bound dev-api gave the exec it replaces, less the answer's way back. */
+const PANE_START_MS = 50_000;
+/**
+ * The most one image may be, in bytes. The page sends it through Rancher's proxy to dev-api, and
+ * that proxy refuses a body over 1 MiB with a 500 (refactor-plan.md, "Found while verifying A3"),
+ * so this is what fits under it; the page makes a screenshot smaller than this before sending it.
+ */
+const IMAGE_MAX = 1_000_000;
 
 const WRITES = [
   /*
@@ -1883,6 +1910,16 @@ const WRITES = [
       };
     });
   }, { timeoutMs: FORK_TIMEOUT_MS + 5_000 }],
+  /*
+   * A conversation's pane (step A5a): a message typed into it, keys pressed in it, started
+   * detached, an image written where it can be attached, and the thinking setting it starts its
+   * next turn with. See "A conversation's pane" below.
+   */
+  ['/conversations/type', paneType],
+  ['/conversations/keys', paneKeys],
+  ['/conversations/start', paneStart, { timeoutMs: PANE_START_MS + 5_000 }],
+  ['/conversations/image', paneImage, { raw: IMAGE_MAX }],
+  ['/conversations/thinking', paneThinking],
 ];
 
 /** pane-fork.mjs and the id grammar it is used with, loaded when first wanted. See chatReader. */
@@ -1902,8 +1939,284 @@ async function paneForks() {
   return forkLib;
 }
 
-/** A request's body, up to `max` bytes; past that, a 413 once the rest has been drained. */
-function readBody(req, max = BODY_MAX) {
+/* ── A conversation's pane ──────────────────────────────────────────────────────────────────
+ *
+ * Typing into it, pressing its keys, starting it detached, writing an image where it can be
+ * attached, and the reads the chat makes in its place (step A5a, docs/data-model/refactor-plan.md).
+ * The page did each of these by exec until then - one WebSocket and one forked process per key
+ * press, and an image went in as a hundred `printf` chunks - and dev-api typed into a pane and
+ * started one the same way. Each is the same command here, run as the pane's user as the exec ran
+ * it, and the page and dev-api ask for it over HTTP.
+ *
+ * Typing is the one a person waits on, so it is one script run and nothing before it: whether the
+ * agent is in the pane at all is asked inside the send script (pane-send.mjs), where dev-api used
+ * to ask `/conversations/pane` first and then exec.
+ *
+ * Nothing a caller sends reaches a shell as text. An id is checked against CONVERSATION and the
+ * places are derived from it; keys, a message and an image travel as argv or stdin; a command's
+ * file is checked to be one before it is read.
+ */
+
+/** The pane's user: every pane runs as it, its tmux server is its, and so are the files a pane writes. */
+const PANE_UID = 1000;
+/** The panes' home as this process reaches it, which in the pod is the `/workspace/.home` each pane is given. */
+const PANE_HOME = `${ AGENT_ROOT }/.home`;
+/** Where a pasted image goes, one directory per conversation (pod.ts, imagePathFor), and that place as the pane names it. */
+const IMAGES_DIR = `${ AGENT_ROOT }/.images`;
+const PANE_IMAGES = '/workspace/.images';
+/** An image's file name: the page's timestamp and an extension, nothing that could leave the directory. */
+const IMAGE_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,100}\.[a-z0-9]{1,10}$/;
+/** Keys in one press: the chat sends a name or two (Escape, a digit and Enter); a list is not a message. */
+const KEYS_MAX = 16;
+const KEY_MAX = 256;
+/** A ready wait's longest, in seconds: under the time a proxy in front of the page holds a request. */
+const READY_WAIT_MAX_S = 30;
+/** Everyone's settings.json is one file: two changes to it at once are one writer's, whichever conversation asked. */
+const SETTINGS_WRITER = 'settings.json';
+
+/**
+ * An argv run as the pane's user with the pane's home and the pane's PATH, without a shell in
+ * between: setpriv, the way sessions.sh and shell.sh drop to that user, when this process is root,
+ * which in the pod it is. `su` is what the page's exec used, and costs a login it does not need.
+ */
+function asPaneUser(argv) {
+  const env = ['env', `HOME=${ PANE_HOME }`, `PATH=${ PANE_HOME }/.local/bin:${ process.env.PATH || '/usr/local/bin:/usr/bin:/bin' }`];
+
+  return process.getuid?.() === 0 ? ['setpriv', `--reuid=${ PANE_UID }`, `--regid=${ PANE_UID }`, '--init-groups', ...env, ...argv] : [...env, ...argv];
+}
+
+/** A module the seed carries beside this one, loaded when first wanted and remembered, failure included: see chatReader. */
+const seedModules = new Map();
+
+function seedModule(name) {
+  if (!seedModules.has(name)) {
+    seedModules.set(name, import(`./${ name }`).catch((e) => {
+      say(`${ name } could not be loaded, so the pane routes that need it are not served: ${ e?.message || e }`);
+
+      return null;
+    }));
+  }
+
+  return seedModules.get(name);
+}
+
+/** A conversation's working directory as this process reaches it: its workspace's checkout, or the drawer's shared one. */
+async function paneWorkdir(id) {
+  const project = (await seedModule('conversation-id.mjs'))?.conversationProject(id) ?? null;
+
+  return project === null ? '' : project ? `${ WORKSPACES }/${ project }/dashboard` : `${ AGENT_ROOT }/conversations`;
+}
+
+/**
+ * `POST /conversations/type` `{ id, text }`: the message pasted into the pane and entered, by
+ * pane-send.mjs's script, and the word it ended with as `said` - SENT, or NOAGENT, NOPANE,
+ * NOBUFFER, STUCK or NOTTYPED, which say why it is not with the agent. Each is a 200: the script
+ * ran and that is its answer. The text goes in on stdin, so a long one is never an argument, and
+ * the tmux buffer is the conversation's own, so two conversations typed into at once cannot paste
+ * each other's message.
+ */
+async function paneType(input) {
+  return aboutOne({ text: { max: TEXT_MAX } }, async({ id, text }) => {
+    const lib = await seedModule('pane-send.mjs');
+
+    if (!lib) {
+      return { status: 500, error: 'This pod cannot type into a pane: pane-send.mjs is not in its seed.' };
+    }
+    if (!text.trim()) {
+      return { status: 400, error: 'There is nothing to type.' };
+    }
+    const file = `/tmp/.say-${ crypto.randomBytes(6).toString('hex') }`;
+    // Enough of the first line to be this message and not other text on the screen; see pane-send.mjs.
+    const probe = (text.split('\n').find((l) => l.trim()) || text).trim().slice(0, 48);
+    const script = [
+      `cat > ${ file } || { rm -f ${ file }; echo NOBUFFER; exit 0; }`,
+      `printf '%s' ${ Buffer.from(probe, 'utf8').toString('base64') } | base64 -d > ${ file }.frag`,
+      ...lib.paneSendScript({
+        pane: `mc-${ id }`, file, frag: `${ file }.frag`, events: `${ SESSIONS_DIR }/${ id }.events.jsonl`, buffer: `say-${ id }`, agent: true,
+      }),
+    ].join('\n');
+    const done = await runMapped(asPaneUser(['/bin/sh', '-c', script]), { label: 'The send', input: text });
+    const said = done.status === 200 ? done.out.trim().split('\n').pop() || '' : '';
+
+    if (done.status === 200 && !lib.PANE_SEND_RESULTS.includes(said)) {
+      return { status: 500, error: `The send ended with "${ said.slice(0, 80) }", which is not one of its answers.` };
+    }
+
+    return done.status === 200 ? { status: 200, said } : done;
+  }, (asked, done) => ({ said: done.said }))(input);
+}
+
+/**
+ * `POST /conversations/keys` `{ id, keys }`: `tmux send-keys` into the pane, each key a name tmux
+ * knows (Escape, Enter, Left) or a literal string, as the chat's own wrapper sent them. 409 is no
+ * such pane.
+ */
+async function paneKeys(input) {
+  const keys = Array.isArray(input?.keys) ? input.keys : [];
+
+  if (!keys.length || keys.length > KEYS_MAX || keys.some((k) => typeof k !== 'string' || !k || k.length > KEY_MAX)) {
+    return { status: 400, error: `keys is a list of 1 to ${ KEYS_MAX } key names or strings, each up to ${ KEY_MAX } characters.` };
+  }
+
+  return aboutOne({}, ({ id }) => runMapped(asPaneUser(['tmux', 'send-keys', '-t', `mc-${ id }`, '--', ...keys]), { label: 'tmux send-keys' }), () => ({ sent: keys.length }))(input);
+}
+
+/**
+ * `POST /conversations/start` `{ id, cli }`: the pane started detached, by `shell.sh <id> <workdir>
+ * <home> start <tunnel> <cli>` as dev-api ran it by exec: a workspace's conversation in its
+ * checkout with its commands tunnelled into the workspace's pod (the dev-shell wrapper), the
+ * drawer's in the directory they share with no tunnel. `cli` is the program for one that has never
+ * run; none leaves it to the pane's own record. Idempotent, as shell.sh is: a running pane is left.
+ */
+async function paneStart(input) {
+  return aboutOne({ cli: { pattern: /^(claude|agy)$/, max: 8, required: false } }, async({ id, cli }) => {
+    const ids = await seedModule('conversation-id.mjs');
+
+    if (!ids) {
+      return { status: 500, error: 'This pod cannot start a pane: conversation-id.mjs is not in its seed.' };
+    }
+    const project = ids.conversationProject(id);
+    // The pane's own places, which is what shell.sh is given and records, whatever this process is pointed at.
+    const where = project
+      ? [`/workspaces/${ project }/dashboard`, '/workspace/.home', 'start', `/workspaces/${ project }/bin/dev-shell`]
+      : ['/workspace/conversations', '/workspace/.home', 'start', ...(cli ? [''] : [])];
+
+    return runMapped(['/bin/sh', `${ SEED }/shell.sh`, id, ...where, ...(cli ? [cli] : [])], { label: 'shell.sh start', timeoutMs: PANE_START_MS });
+  }, () => ({ started: true }))(input);
+}
+
+/**
+ * `POST /conversations/image?id=&name=` with the image's bytes as the body, up to IMAGE_MAX: written
+ * as `.images/<id>/<name>` by the pane's user, where `sessions.sh end` and `sweep-images` find it,
+ * and `path` is that file as the pane names it, for the message. A conversation that is not there
+ * has nowhere to put one (409).
+ */
+async function paneImage(input) {
+  return aboutOne({ name: { pattern: IMAGE_NAME, max: 120 } }, async({ id, name }, asked) => {
+    const bytes = asked.bytes;
+
+    if (!bytes?.length) {
+      return { status: 400, error: 'There is no image: send its bytes as the body.' };
+    }
+    if (!fs.existsSync(`${ SESSIONS_DIR }/${ id }`)) {
+      return { status: 409, error: `there is no conversation called ${ id }` };
+    }
+    // Written beside itself and moved into place, so a half-written file is never what a message names.
+    const done = await runMapped(asPaneUser(['/bin/sh', '-c', 'mkdir -p "$1" && cat > "$1/.$2.part" && mv -f "$1/.$2.part" "$1/$2" && wc -c < "$1/$2"', 'image', `${ IMAGES_DIR }/${ id }`, name]), {
+      label: 'The image write', input: bytes,
+    });
+
+    if (done.status === 200 && Number(done.out.trim()) !== bytes.length) {
+      return { status: 500, error: `The image landed as ${ done.out.trim() || 'nothing' } bytes of ${ bytes.length }.` };
+    }
+
+    return done;
+  }, ({ id, name }) => ({ path: `${ PANE_IMAGES }/${ id }/${ name }`, bytes: input.bytes.length }))(input);
+}
+
+/** What changes the thinking setting, as the chat's exec ran it, now with a file that is not there yet taken as empty. */
+const THINKING_WRITE = [
+  "const fs = require('fs');",
+  "const dir = process.env.HOME + '/.claude';",
+  "const f = dir + '/settings.json';",
+  'let s = {};',
+  "try { s = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') { console.error(f + ' could not be read: ' + e.message); process.exit(1); } }",
+  "s.alwaysThinkingEnabled = process.argv[1] === 'true';",
+  "try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(f, JSON.stringify(s, null, 2) + '\\n'); } catch (e) { console.error(f + ' could not be written: ' + e.message); process.exit(1); }",
+].join(' ');
+
+/**
+ * `POST /conversations/thinking` `{ id, on }`: whether claude thinks before answering, in the
+ * panes' own settings.json, the key /config's "Thinking mode" flips. It is every pane's setting, so
+ * the id says only who asked; claude reads it at the start of each turn.
+ */
+async function paneThinking(input) {
+  if (typeof input?.on !== 'boolean') {
+    return { status: 400, error: 'on is true or false.' };
+  }
+  const { out, refusal } = fields(input, { id: { pattern: CONVERSATION, max: 160 } });
+
+  if (refusal) {
+    return refusal;
+  }
+  const done = await oneWriter(SETTINGS_WRITER, () => runMapped(asPaneUser([process.execPath, '-e', THINKING_WRITE, String(input.on)]), { label: 'The settings write' }));
+
+  return done.status === 200 ? { status: 200, id: out.id, on: input.on } : { ...done, id: out.id };
+}
+
+/** A command's or skill's file the chat may read the top of: under a `.claude` the commands read finds, and nothing above it. */
+function commandFile(asked) {
+  const file = String(asked || '');
+  // The commands read runs beside the home, so a project's own `.claude` comes back relative to it.
+  const named = file.startsWith('/') ? file : `/workspace/${ file }`;
+
+  if (file.length > 400 || !/\.md$/.test(file) || file.split('/').includes('..') || !/^[A-Za-z0-9_.@+ /-]+$/.test(file)) {
+    return '';
+  }
+  if (!/^\/workspace\/(\.home\/)?\.claude\/(commands|skills)\//.test(named)) {
+    return '';
+  }
+
+  // As this process reaches the same file, which in the pod is the same path.
+  return `${ AGENT_ROOT }${ named.slice('/workspace'.length) }`;
+}
+
+/**
+ * What each of `GET /conversations/read`'s reads runs, as the pane's user, and how long it may take.
+ *
+ *   screen   the pane as it is, its last 60 lines (the chat reads a panel a command opened off it);
+ *            /conversations/screen takes out what is not ASCII, and the panel's edges are box drawing
+ *   mcp      `claude mcp list`, which health-checks every server, in the conversation's directory,
+ *            where its local-scope servers are kept; the page's exec asked from `/` and missed those
+ *   files    the checkout's files: what git tracks and has not been told to ignore, 4000 at most
+ *   command  the first 40 lines of a command's or skill's file, `?path=` as the commands read named it
+ *   ready    whether a pane just started can take a message: its footer drawn, `?wait=` seconds at most
+ */
+const PANE_READS = {
+  screen: async(id) => ({ ms: 10_000, argv: ['/bin/sh', '-c', 'tmux capture-pane -p -t "mc-$1" 2>/dev/null | tail -n 60', 'screen', id] }),
+  mcp:    async(id) => ({ ms: 50_000, argv: ['/bin/sh', '-c', 'cd "$1" 2>/dev/null || cd /; claude mcp list 2>&1', 'mcp', await paneWorkdir(id)] }),
+  files:  async(id) => ({
+    ms:   30_000,
+    argv: ['/bin/sh', '-c', 'cd "$1" && (git ls-files --cached --others --exclude-standard 2>/dev/null || find . -type f -not -path \'*/node_modules/*\' -not -path \'*/.git/*\' | sed \'s|^./||\') | head -n 4000', 'files', await paneWorkdir(id)],
+  }),
+  command: async(id, url) => {
+    const file = commandFile(url.searchParams.get('path'));
+
+    return file ? { ms: 10_000, argv: ['sed', '-n', '1,40p', '--', file] } : { error: 'That is not a command or skill file.' };
+  },
+  ready: async(id, url) => {
+    const lib = await seedModule('pane-send.mjs');
+    const wait = Math.min(READY_WAIT_MAX_S, Math.max(1, Math.trunc(Number(url.searchParams.get('wait'))) || READY_WAIT_MAX_S));
+
+    return lib ? { ms: wait * 1000 + 5_000, argv: ['/bin/sh', '-c', lib.paneReadyScript({ pane: `mc-${ id }`, tries: wait * 2 }).join('\n')] } : { error: 'This pod cannot wait for a pane: pane-send.mjs is not in its seed.' };
+  },
+};
+
+/** `GET /conversations/read?id=&what=`: one of PANE_READS, `{ id, what, text }`, and `ready` for a ready wait. Uncached. */
+async function paneRead(url) {
+  const id = url.searchParams.get('id') || '';
+  const what = url.searchParams.get('what') || '';
+
+  if (!CONVERSATION.test(id)) {
+    return refused('That is not a conversation id.');
+  }
+  if (!Object.hasOwn(PANE_READS, what)) {
+    return refused(`what is one of ${ Object.keys(PANE_READS).join(', ') }.`);
+  }
+  const asked = await PANE_READS[what](id, url);
+
+  if (asked.error || asked.argv.includes('')) {
+    return refused(asked.error || 'This pod cannot tell where that conversation runs.');
+  }
+  const run = await runOnce(asPaneUser(asked.argv), asked.ms);
+
+  return run.ok ? {
+    ...run, id, what, ...(what === 'ready' ? { ready: run.text.trim().split('\n').pop() === 'READY' } : {}),
+  } : run;
+}
+
+/** A request's body as bytes, up to `max`; past that, a 413 once the rest has been drained. */
+function readBytes(req, max = BODY_MAX) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
@@ -1914,7 +2227,7 @@ function readBody(req, max = BODY_MAX) {
         chunks.push(chunk);
       }
     });
-    req.on('end', () => (size > max ? reject(Object.assign(new Error(`The body is over ${ max } bytes.`), { status: 413 })) : resolve(Buffer.concat(chunks).toString('utf8'))));
+    req.on('end', () => (size > max ? reject(Object.assign(new Error(`The body is over ${ max } bytes.`), { status: 413 })) : resolve(Buffer.concat(chunks))));
     req.on('error', reject);
   });
 }
@@ -2308,7 +2621,10 @@ const server = http.createServer(async(req, res) => {
       let input;
 
       try {
-        input = JSON.parse(await readBody(req) || '{}');
+        // An image is its bytes, with what it is in the query: base64 in JSON would be a third larger.
+        input = write[2]?.raw
+          ? { ...Object.fromEntries(url.searchParams), bytes: await readBytes(req, write[2].raw) }
+          : JSON.parse((await readBytes(req)).toString('utf8') || '{}');
       } catch (e) {
         send(e?.status || 400, { version: VERSION, ok: false, error: e?.status ? e.message : 'The body is not JSON.' });
 
@@ -2368,6 +2684,10 @@ const server = http.createServer(async(req, res) => {
     }
     asked++;
     served[path] = (served[path] || 0) + 1;
+    // A read that may wait longer than the request timeout above (a pane coming up) moves it out.
+    if (route[2]?.timeoutMs) {
+      res.setTimeout?.(route[2].timeoutMs);
+    }
     send(200, await route[1](url));
   } catch (e) {
     /*

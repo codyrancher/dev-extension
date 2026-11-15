@@ -1030,6 +1030,7 @@ export default {
         <button
           type="button"
           class="mc-chat__link"
+          data-testid="chat-stop"
           @click="stop"
         >
           Stop
@@ -1290,6 +1291,7 @@ export default {
       <button
         type="button"
         class="mc-chat__menu-item"
+        data-testid="chat-attach"
         @click="$refs.filePick.click(); menu = ''"
       >
         <span class="mc-chat__menu-name">Attach file…</span>
@@ -1298,6 +1300,7 @@ export default {
       <button
         type="button"
         class="mc-chat__menu-item"
+        data-testid="chat-mention"
         @click="openFiles"
       >
         <span class="mc-chat__menu-name">Mention file from this project…</span>
@@ -1345,6 +1348,7 @@ export default {
       <button
         type="button"
         class="mc-chat__menu-item"
+        data-testid="chat-thinking"
         :disabled="thinking === null || optionBusy === 'thinking'"
         @click="toggleThinking"
       >
@@ -1579,6 +1583,7 @@ export default {
           type="button"
           class="mc-chat__navbtn"
           title="Send Escape to close it"
+          data-testid="chat-escape"
           @click="escapePane"
         >
           Escape
@@ -1657,6 +1662,7 @@ export default {
       <textarea
         ref="box"
         v-model="draft"
+        data-testid="chat-input"
         class="mc-chat__textarea"
         rows="1"
         :placeholder="working ? 'Queue the next message…' : `Message ${ agentName } — / for commands`"
@@ -1678,6 +1684,7 @@ export default {
           class="mc-chat__pill mc-chat__pill--icon"
           :class="{ 'mc-chat__pill--on': menu === 'actions' }"
           title="Attach, mention a file, clear, model, usage, appearance"
+          data-testid="chat-actions"
           @click="toggleMenu('actions')"
         >
           +
@@ -1687,6 +1694,7 @@ export default {
           type="file"
           multiple
           class="mc-chat__hidden"
+          data-testid="chat-attach-input"
           @change="attachPicked"
         >
         <!--
@@ -1751,6 +1759,7 @@ export default {
           type="button"
           class="mc-chat__pill mc-chat__pill--icon"
           title="Commands, MCP servers and settings"
+          data-testid="chat-commands"
           @click="openCommandMenu"
         >
           /
@@ -1758,6 +1767,7 @@ export default {
         <button
           type="button"
           class="mc-chat__send"
+          data-testid="chat-send"
           :disabled="!canSend"
           :title="canSend ? 'Send' : 'Nothing to send'"
           @click="send"

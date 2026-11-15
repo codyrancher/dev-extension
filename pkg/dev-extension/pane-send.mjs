@@ -1,9 +1,12 @@
 // Putting a prompt into a claude pane, and knowing whether it went in.
 //
-// One copy, because there were two and the second kept the bug the first had fixed. Both the
-// rail's actions (conversations.ts, sendToPane) and the chat's own composer (chat-conversation
-// .ts, say) paste into a tmux pane and press Enter, and both used to decide it had worked by
-// one question: is the message still in the composer? A no was read as "it was submitted".
+// One copy, because there were two and the second kept the bug the first had fixed. The rail's
+// actions (conversations.ts, sendToPane) and the chat's own composer (chat-conversation.ts, say)
+// both paste into a tmux pane and press Enter, and both used to decide it had worked by one
+// question: is the message still in the composer? A no was read as "it was submitted". Since
+// refactor step A5a the agent pod's panes are typed into by agents-api (`POST /conversations/type`
+// in seed/agent/state-api.mjs, which gen-seed.mjs copies this beside), for the page and dev-api
+// alike; the page runs it by exec only for a pane in another pod.
 //
 // A no also means "it was never there". Measured on pr-19714: the pane had just auto-compacted
 // while idle, the paste reached nothing, the composer stayed empty - and the very first look
@@ -30,10 +33,11 @@ const READY_TRIES = 120;
  * @param {string} o.events The pane's hook log, or '' when the host cannot name it.
  * @param {string} [o.buffer] The tmux buffer name to paste from.
  * @param {string} [o.as] A prefix that runs tmux as the pane's user ('' when already them).
+ * @param {boolean} [o.agent] Refuse a pane the agent is not running in: NOAGENT, nothing pasted.
  * @returns {string[]}
  */
 export function paneSendScript({
-  pane, file, frag, events, buffer = 'mc-send', as = '',
+  pane, file, frag, events, buffer = 'mc-send', as = '', agent = false,
 }) {
   const tmux = `${ as }tmux`;
   // Without a log to read, the two checks that need it are left out rather than faked: the
@@ -45,8 +49,22 @@ export function paneSendScript({
     ]
     : [];
 
+  /*
+   * The agent rather than the shell it drops to between runs, or when claude is not installed or
+   * keeps failing: a message pasted into that is run by bash. tmux says `bash` for every pane, so
+   * what is asked is whether the pane's process has a claude (or agy) child - the same question
+   * `sessions.sh pane` answers, asked here so that typing is one script and not a read before it.
+   */
+  const agentCheck = agent
+    ? [
+      `pid=$(${ tmux } display-message -p -t ${ pane } '#{pane_pid}' 2>/dev/null) || done_ NOPANE`,
+      `ps -o comm= --ppid "$pid" 2>/dev/null | grep -qE '^(claude|agy)([^A-Za-z0-9_]|$)' || done_ NOAGENT`,
+    ]
+    : [];
+
   return [
     `done_() { rm -f ${ file } ${ frag }; echo "$1"; exit 0; }`,
+    ...agentCheck,
     // How long the hook's log is before anything is pasted, so a line appended to it below is
     // this prompt being accepted and not one from a minute ago.
     events ? `before=$(wc -c < ${ events } 2>/dev/null || echo 0)` : 'before=0',
@@ -101,12 +119,13 @@ export function paneSendScript({
  * @param {object} o
  * @param {string} o.pane The tmux target, quoted as the host needs it.
  * @param {string} [o.as] A prefix that runs tmux as the pane's user.
+ * @param {number} [o.tries] Half-second looks before giving up, for a caller with less time.
  * @returns {string[]}
  */
-export function paneReadyScript({ pane, as = '' }) {
+export function paneReadyScript({ pane, as = '', tries = READY_TRIES }) {
   return [
     'n=0',
-    `while [ $n -lt ${ READY_TRIES } ]; do`,
+    `while [ $n -lt ${ Math.max(1, Math.trunc(Number(tries)) || READY_TRIES) } ]; do`,
     `  ${ as }tmux capture-pane -p -t ${ pane } 2>/dev/null | grep -q 'bypass permissions' && { echo READY; exit 0; }`,
     '  sleep 0.5',
     '  n=$((n+1))',
@@ -115,5 +134,5 @@ export function paneReadyScript({ pane, as = '' }) {
   ];
 }
 
-/** Every word the script can end with, and whether it means the prompt is with claude. */
-export const PANE_SEND_RESULTS = ['SENT', 'NOBUFFER', 'NOPANE', 'STUCK', 'NOTTYPED'];
+/** Every word the script can end with. Only SENT means the prompt is with the agent. */
+export const PANE_SEND_RESULTS = ['SENT', 'NOAGENT', 'NOBUFFER', 'NOPANE', 'STUCK', 'NOTTYPED'];

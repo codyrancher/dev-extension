@@ -20,12 +20,12 @@
 // pane is drawn with. Nothing here holds a credential or opens a socket of its own.
 
 import {
-  workspaceNamespace, workspacePod, WORKSPACE_CONTAINER, podExecOnce, clusterBase, devFetch
+  workspaceNamespace, workspacePod, WORKSPACE_CONTAINER, clusterBase, devFetch
 } from './api';
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 import {
-  workspaceWorkdir, workspaceShellWrapper, AGENT_HOME, AGENT_WORKSPACE
+  workspaceWorkdir, workspaceShellWrapper, AGENT_HOME
 } from './config/constants';
 import type { SessionMode, ConversationOrigin, AgentActivity } from './agent';
 // One answer to every "which workspace is this id's" and "is this an id at all", shared with
@@ -33,22 +33,12 @@ import type { SessionMode, ConversationOrigin, AgentActivity } from './agent';
 import {
   conversationProject, conversationLabel, isConversationId, locationSlug,
 } from './conversation-id.mjs';
-import { paneSendScript, paneReadyScript } from './pane-send.mjs';
 import { podStateText, forgetPushedLists } from './pod-state';
 import { forkTitle } from './pane-fork.mjs';
 import { watch as watchPath, pushed } from './events';
 
 /** Where the agents extension's API is. The agents extension made the agent pod, so this is its cluster. */
 const STUDIO_CLUSTER = 'local';
-
-/**
- * The base every exec into the agent pod must use. `podExecOnce` defaults to the module-global BASE,
- * which follows the last-opened workspace's cluster - so on a downstream workspace (BASE = that
- * cluster) an agent-pod exec would go to a cluster the pod is not in. The agent pod is always on
- * STUDIO_CLUSTER, so pin these to it and never to BASE. This is the same BASE-leak that bit the
- * secret store; see api.ts. Since step A4b the only execs left here are typing into a pane (A5's).
- */
-const AGENT_BASE = clusterBase(STUDIO_CLUSTER);
 
 /** How to open a terminal on one conversation, and what it is: the workspace and the id. */
 export interface Attachment {
@@ -217,6 +207,10 @@ export function refreshConversations(): Promise<void> {
 
 /** How long a change may take before the page stops waiting: a pane start, or a workspace prepared first. */
 const CONVERSATION_CALL_MS = 120_000;
+/** A pane's own write - typing, keys, an image - which a person is waiting on: agents-api's bound and dev-api's, with room. */
+const PANE_CALL_MS = 45_000;
+/** A read in a pane's place, the longest of which (`claude mcp list`, a ready wait) dev-api waits 65 s for. */
+const PANE_READ_CALL_MS = 70_000;
 
 /**
  * One of dev-api's conversation routes: its answer, or a thrown error saying why not.
@@ -490,18 +484,6 @@ export async function latestAgentReport(workspace: string): Promise<AgentReport 
   }
 }
 
-/** A string as base64, the way every script here hands text to the pod: bytes first, so UTF-8 survives. */
-function base64Of(text: string): string {
-  const bytes = new TextEncoder().encode(text);
-  let binary = '';
-
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
-  }
-
-  return btoa(binary);
-}
-
 /**
  * Type something into a conversation that is already running.
  *
@@ -510,55 +492,16 @@ function base64Of(text: string): string {
  * in the queue and the person watched an idle pane. This is the other half - the text pasted
  * into the pane's tmux and entered, which is what a person at the terminal does.
  *
- * Through a buffer rather than `send-keys` with the text on the command line: a prompt holds
- * quotes, newlines and dollars, and a buffer is the one path that carries them untouched.
- *
- * Then checked, which is the part that was missing. The script ended `echo SENT` on a line of
- * its own, so SENT was printed whether or not tmux had found the pane, whether or not the
- * paste landed and whether or not the Enter submitted anything - tmux says all three on
- * stderr, and the exec only reads stdout. Two live panes were found holding a prompt in the
- * composer that had never been entered, under a page that had said the agent was working on
- * it. So each tmux call now reports its own failure, and the Enter is pressed until the pane
- * shows the prompt gone from its composer: one press is not reliably taken, because a TUI that
- * has just been handed a bracketed paste is still reading it.
+ * And checked, because one Enter is not reliably taken: two live panes were found holding a
+ * prompt in the composer that had never been entered, under a page that had said the agent was
+ * working on it. The paste and the check are pane-send.mjs's, which agents-api runs since step
+ * A5a; this is one call to dev-api (typeIntoConversation), where it was an exec of the script.
  */
 export async function sendToPane(id: string, text: string, woken = false): Promise<void> {
-  const api = await requireAgents();
-  const pod = await api.agent.pod();
-
-  if (!pod) {
-    throw new Error('The agent pod is not running, so there is nothing to type into.');
-  }
-  if (!isConversationId(id)) {
-    throw new Error(`"${ id }" is not a conversation id.`);
-  }
   if (!text.trim()) {
     throw new Error('There is nothing to send.');
   }
-  const file = `/tmp/.say-${ Date.now().toString(36) }`;
-  const frag = `${ file }.frag`;
-  const events = `${ AGENT_WORKSPACE }/sessions/${ id }.events.jsonl`;
-  /*
-   * What to look for in the composer afterwards: enough of the first line to be this prompt and
-   * not some other text on the screen, and short enough that the composer's own wrapping cannot
-   * break it across two lines.
-   */
-  const probe = (text.split('\n').find((l) => l.trim()) || text).trim().slice(0, 48);
-  const script = [
-    `export PATH=${ AGENT_HOME }/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH`,
-    `echo ${ base64Of(text) } | base64 -d > ${ file }`,
-    `echo ${ base64Of(probe) } | base64 -d > ${ frag }`,
-    `chmod 666 ${ file } ${ frag } 2>/dev/null || true`,
-    // As the pane's user: the tmux server is theirs, and root's is a different one.
-    `as_user() { if [ "$(id -u)" = 0 ]; then setpriv --reuid=1000 --regid=1000 --init-groups env HOME=${ AGENT_HOME } "$@"; else env HOME=${ AGENT_HOME } "$@"; fi; }`,
-    // The send itself, which the chat's composer runs too: see pane-send.mjs, which carries the
-    // reasoning and the thing this used to get wrong.
-    ...paneSendScript({
-      pane: `mc-${ id }`, file, frag, events, as: 'as_user ',
-    }),
-  ].join('\n');
-  const out = await podExecOnce(api.agent.namespace, pod, api.agent.container, ['/bin/sh', '-c', script], AGENT_BASE);
-  const said = out.trim().split('\n').pop() || '';
+  const said = await typeIntoConversation(id, text);
 
   if (said === 'SENT') {
     return;
@@ -569,23 +512,92 @@ export async function sendToPane(id: string, text: string, woken = false): Promi
 
   if (said === 'NOPANE' && !woken && workspace) {
     await startConversationPane(id);
-    await podExecOnce(api.agent.namespace, pod, api.agent.container, ['/bin/sh', '-c', [
-      `as_user() { if [ "$(id -u)" = 0 ]; then setpriv --reuid=1000 --regid=1000 --init-groups env HOME=${ AGENT_HOME } "$@"; else "$@"; fi; }`,
-      ...paneReadyScript({ pane: `mc-${ id }`, as: 'as_user ' }),
-    ].join('\n')], AGENT_BASE);
+    await conversationReady(id);
 
     return sendToPane(id, text, true);
   }
-  throw new Error(SEND_FAILURE[said] || `The message could not be typed into ${ id }: ${ out.trim().slice(-200) || 'the pane did not answer' }`);
+  throw new Error(SEND_FAILURE[said] || `The message could not be typed into ${ id }: ${ said || 'the pane did not answer' }`);
 }
 
 /** What each thing the send script can end with means, said the way the rail shows it. */
 const SEND_FAILURE: Record<string, string> = {
+  NOAGENT:  'That conversation\'s pane is at a shell, not the agent, so nothing was typed into it. Open it to see why the agent stopped.',
   NOBUFFER: 'The agent pod would not take the message: tmux refused the buffer it is pasted from.',
   NOPANE:   'That conversation has no pane running to type into - reopen it and it will start again.',
   STUCK:    'The message reached the conversation but it would not take it: the text is sitting in its prompt box unsent. Open the conversation and press Enter.',
   NOTTYPED: 'The conversation never took the message: its prompt box is exactly as it was. It may have been compacting - try again, or open it and ask there.',
 };
+
+// ── A conversation's pane, through dev-api ────────────────────────────────────────────────────
+//
+// What the page did to an agent-pod pane by exec until step A5a - typing, keys, an image, the
+// chat's reads in its place and the thinking setting - as one dev-api call each, which agents-api
+// runs as the pane's user. A pane in another pod has no agents-api, and the chat still execs there.
+
+/**
+ * Type `text` into a conversation's running pane and enter it (dev-api's POST
+ * /conversations/{id}/type): the word pane-send.mjs's script ended with, SENT or why not. One
+ * request: nothing is read before it, here or in dev-api.
+ */
+export async function typeIntoConversation(id: string, text: string): Promise<string> {
+  const typed = await conversationApi(conversationPath(id, '/type'), { method: 'POST', body: JSON.stringify({ text }), timeoutMs: PANE_CALL_MS });
+
+  return String(typed?.said || '');
+}
+
+/** Keys pressed in a conversation's pane: names tmux knows (Escape, Enter, Left) or literal strings. */
+export async function pressConversationKeys(id: string, keys: string[]): Promise<void> {
+  await conversationApi(conversationPath(id, '/keys'), { method: 'POST', body: JSON.stringify({ keys }), timeoutMs: PANE_CALL_MS });
+}
+
+/** The reads dev-api makes in a pane's place: see GET /conversations/{id}/read in its OpenAPI document. */
+export type ConversationPlaceRead = 'screen' | 'mcp' | 'files' | 'command' | 'ready';
+
+/** One of them: its text, and for `ready` whether the pane can take a message. */
+export async function readConversationPlace(id: string, what: ConversationPlaceRead, extra: Record<string, string> = {}): Promise<{ text: string; ready: boolean }> {
+  const read = await conversationApi(conversationPath(id, `/read?${ new URLSearchParams({ what, ...extra }) }`), { timeoutMs: PANE_READ_CALL_MS });
+
+  return { text: String(read?.text || ''), ready: !!read?.ready };
+}
+
+/**
+ * Wait for a pane that was just started to be able to take a message: claude's footer drawn. A
+ * minute at most, as the exec waited, in asks short enough that no proxy in front of dev-api gives
+ * up on one. Running out is not an error: the send that follows says what really happened.
+ */
+export async function conversationReady(id: string): Promise<boolean> {
+  for (const until = Date.now() + 60_000; Date.now() < until;) {
+    const wait = Math.max(1, Math.min(30, Math.round((until - Date.now()) / 1000)));
+
+    if ((await readConversationPlace(id, 'ready', { wait: String(wait) })).ready) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/** Whether claude thinks before answering: every pane's settings.json, which each reads at its next turn. */
+export async function setConversationThinking(id: string, on: boolean): Promise<void> {
+  await conversationApi(conversationPath(id, '/thinking'), { method: 'POST', body: JSON.stringify({ on }), timeoutMs: PANE_CALL_MS });
+}
+
+/**
+ * An image written where a conversation's pane can attach it, as `<name>` in the conversation's own
+ * image directory: the path to put in the message, as the pane names it. Its bytes are the body, up
+ * to IMAGE_MAX (pod.ts); see POST /conversations/{id}/image.
+ */
+export async function writeConversationImage(id: string, name: string, bytes: Uint8Array): Promise<string> {
+  const written = await conversationApi(conversationPath(id, `/image?${ new URLSearchParams({ name }) }`), {
+    method: 'POST', body: bytes, headers: { 'Content-Type': 'application/octet-stream' }, timeoutMs: PANE_CALL_MS,
+  });
+
+  if (!String(written?.path || '').startsWith('/')) {
+    throw new Error('dev-api did not say where the image was written.');
+  }
+
+  return written.path;
+}
 
 export async function renameConversation(workspace: string, id: string, title: string): Promise<void> {
   await (await requireAgents()).agent.rename(id, title);

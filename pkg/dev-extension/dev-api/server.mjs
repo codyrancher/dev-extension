@@ -72,7 +72,6 @@ import {
   CONVERSATION_TITLE_MAX,
 } from './workspace-setup.mjs';
 import { forkTitle } from '../pane-fork.mjs';
-import { paneSendScript } from '../pane-send.mjs';
 import { withoutReviewAction } from '../automation-scripts.mjs';
 import { VPN_NAME, VPN_CONTROL_PORT, vpnObjects } from '../vpn-pod.mjs';
 import { TOOL_LIMITS, toolLimit, toolSlotRefusal } from '../tool-limits.mjs';
@@ -2974,6 +2973,80 @@ const OPENAPI = {
         summary:     'What its pane shows now, as printable text: the last `?lines=` lines (4 to 400, 60 by default).',
         description: 'Read off tmux in the agent pod by agents-api. `running: false` is a conversation with no pane, which shows nothing.',
         responses:   { 200: { description: '`{ id, running, text }`' }, 502: { description: 'The pane could not be read.' } },
+      },
+    },
+    '/conversations/{id}/type': {
+      parameters: [{
+        name: 'id', in: 'path', required: true, schema: { type: 'string' }, description: '`agent-<n>` or `p-<workspace>-<n>`, either of which may carry where it was started: `p-<workspace>_<where>-<n>`.',
+      }],
+      post: {
+        operationId: 'typeIntoConversation',
+        summary:     'Type `{ text }` into its running pane and enter it, as a person at the terminal would.',
+        description: [
+          'Pasted and entered by agents-api, which checks that it was taken. `said` is `SENT` when it was;',
+          'otherwise why not, and nothing was entered: `NOAGENT` (the pane is at a shell, not the agent),',
+          '`NOPANE` (not running: start it, or queue the message), `NOBUFFER`, `STUCK` (sitting in its',
+          'prompt box unsent) or `NOTTYPED` (never taken). Nothing is read first: a conversation waiting on',
+          'an answer takes this as its answer.',
+        ].join('\n'),
+        responses:   { 200: { description: '`{ id, said }`' }, 400: { description: 'No text.' }, 503: { description: 'agents-api could not be reached.' } },
+      },
+    },
+    '/conversations/{id}/keys': {
+      parameters: [{
+        name: 'id', in: 'path', required: true, schema: { type: 'string' }, description: '`agent-<n>` or `p-<workspace>-<n>`, either of which may carry where it was started: `p-<workspace>_<where>-<n>`.',
+      }],
+      post: {
+        operationId: 'pressConversationKeys',
+        summary:     'Press `{ keys }` in its pane: names tmux knows (`Escape`, `Enter`, `Left`) or literal strings, up to 16.',
+        responses:   { 200: { description: '`{ id, sent }`' }, 400: { description: 'Not a list of keys.' }, 409: { description: 'It has no pane running.' } },
+      },
+    },
+    '/conversations/{id}/image': {
+      parameters: [{
+        name: 'id', in: 'path', required: true, schema: { type: 'string' }, description: '`agent-<n>` or `p-<workspace>-<n>`, either of which may carry where it was started: `p-<workspace>_<where>-<n>`.',
+      }],
+      post: {
+        operationId: 'attachConversationImage',
+        summary:     'Write an image where its pane can attach it: the body is the image\'s bytes, `?name=` its file name.',
+        description: 'Up to 1,000,000 bytes, as `application/octet-stream`: the page reaches this through Rancher\'s proxy, which refuses a body over 1 MiB. Written as `.images/<id>/<name>` in the agent pod, which ending the conversation removes; `path` is that file as the pane names it, to put in the message. `name` is a file name with an extension and no directory.',
+        parameters:  [{
+          name: 'name', in: 'query', required: true, schema: { type: 'string' }, description: 'e.g. `2026-11-14T12-00-00-000Z.png`.',
+        }],
+        responses:   {
+          200: { description: '`{ id, path, bytes }`' }, 400: { description: 'No bytes, or not a file name.' }, 409: { description: 'There is no such conversation.' }, 413: { description: 'Over 1,000,000 bytes.' },
+        },
+      },
+    },
+    '/conversations/{id}/read': {
+      parameters: [{
+        name: 'id', in: 'path', required: true, schema: { type: 'string' }, description: '`agent-<n>` or `p-<workspace>-<n>`, either of which may carry where it was started: `p-<workspace>_<where>-<n>`.',
+      }],
+      get: {
+        operationId: 'readConversationPlace',
+        summary:     'One of the chat\'s reads in its pane\'s place, as the pane\'s user: `?what=` screen, mcp, files, command or ready.',
+        description: [
+          '`screen`: its pane as it is, the last 60 lines, box drawing and all. `mcp`: `claude mcp list` in its',
+          'directory (seconds: it checks each server). `files`: its checkout\'s files, 4000 at most. `command`:',
+          'the first 40 lines of a command\'s or skill\'s file, `&path=` as the commands read names it. `ready`:',
+          'whether a pane just started can take a message, waiting up to `&wait=` seconds (30 at most), with `ready`.',
+        ].join('\n'),
+        parameters: [
+          { name: 'what', in: 'query', required: true, schema: { type: 'string', enum: ['screen', 'mcp', 'files', 'command', 'ready'] } },
+          { name: 'path', in: 'query', required: false, schema: { type: 'string' } },
+          { name: 'wait', in: 'query', required: false, schema: { type: 'integer' } },
+        ],
+        responses: { 200: { description: '`{ id, what, text, ready? }`' }, 400: { description: 'Not one of the reads.' }, 502: { description: 'It could not be read.' } },
+      },
+    },
+    '/conversations/{id}/thinking': {
+      parameters: [{
+        name: 'id', in: 'path', required: true, schema: { type: 'string' }, description: '`agent-<n>` or `p-<workspace>-<n>`, either of which may carry where it was started: `p-<workspace>_<where>-<n>`.',
+      }],
+      post: {
+        operationId: 'setConversationThinking',
+        summary:     'Whether claude thinks before answering, `{ on }`: the panes\' settings.json, which every conversation reads at its next turn.',
+        responses:   { 200: { description: '`{ id, on }`' }, 400: { description: '`on` is not true or false.' } },
       },
     },
     '/focus': {
@@ -7932,6 +8005,15 @@ const routes = [
   ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/start$/, async(m, url, body) => conversationStart(m[1], body)],
   ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/fork$/, async(m, url, body) => conversationFork(m[1], body)],
   ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/screen$/, async(m, url) => conversationScreen(m[1], url.searchParams.get('lines'))],
+  /*
+   * A conversation's pane, as the page uses it (refactor step A5a): typed into, its keys pressed,
+   * the chat's reads in its place and the thinking setting, each one call through agents-api where
+   * the page exec'd. An image is the imperative route in the handler below, since its body is bytes.
+   */
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/type$/, async(m, url, body) => conversationType(m[1], body)],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/keys$/, async(m, url, body) => conversationKeys(m[1], body)],
+  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/read$/, async(m, url) => conversationRead(m[1], url)],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/thinking$/, async(m, url, body) => conversationThinking(m[1], body)],
   ['GET', /^\/templates$/, async() => ({ templates: await apps() })],
   // What a workspace is laid out from: the extension's own files, with the skills, rules and
   // CLAUDE.md from codyrancher/ai-skills-priv over them. Served because an exec command is URL
@@ -10974,14 +11056,13 @@ async function startAutoRun(def, run, event = null, context = null) {
 
     fs.writeFileSync(path.join(dir, 'prompt'), prompt);
     chownTree(dir, 1000, 1000);
-    // Made, named, given its prompt and marked as the API's by agents-api; starting its pane is
-    // still an exec (shell.sh, step A5's).
+    // Made, named, given its prompt, marked as the API's and its pane started, all by agents-api.
     const { id } = await newConversation({ location: `auto-${ def.name }`, title: `${ def.name } · ${ event ? event.subject : run.trigger }` });
 
     updateAutoRun(def.name, run.id, { conversation: id, note: 'starting the conversation' });
     await queueFirstMessage(id, prompt);
     await markOrigin(id, 'api');
-    await podExec(ns, name, AGENT_CONTAINER, ['/bin/sh', '/seed/shell.sh', id, '/workspace/conversations', '/workspace/.home', 'start'], 60_000);
+    await conversationPaneStart(id);
     updateAutoRun(def.name, run.id, { state: 'running', note: '' });
   } catch (e) {
     updateAutoRun(def.name, run.id, { state: 'failed', note: String(e?.message || e).slice(0, 300), endedAt: new Date().toISOString() });
@@ -12639,8 +12720,6 @@ const WS_SETUP_TICK_MS = 5_000;
 const WS_SETUP_CONCURRENCY = 4;
 /** A token a dashboard handed over is used for this long, then forgotten. */
 const WS_TOKEN_KEEP_MS = 10 * 60_000;
-/** The agent pod's own durable directory, where its queue and sessions are. */
-const AGENT_DIR = '/workspace';
 
 /**
  * What a conversation nothing has been said in is called: openConversation's name for the same thing.
@@ -12782,17 +12861,6 @@ function wsLocked(name, fn) {
 
 // -- The agent pod: conversations, their queues and their panes ------------------------------
 
-/** The running agent pod, for what is done in it by exec; it throws when there is none. */
-async function runningAgentPod() {
-  const pod = await agentPod();
-
-  if (!pod) {
-    throw new Error('The agent pod is not running, so there is nowhere to hold the conversation.');
-  }
-
-  return pod;
-}
-
 /*
  * A conversation's lifecycle is agents-api's (refactor step A4): it makes one, names it, ends it,
  * stages its context, queues its first message and marks who started it, and says whether its pane
@@ -12800,8 +12868,8 @@ async function runningAgentPod() {
  * Each runs the sessions.sh verb this file ran by exec, as the same user, and agents-api takes them
  * one at a time per conversation. A route the service does not serve is replaced once (the
  * supervised restart, agents-api.mjs) and is then a 503 that says so: none of these is done by exec
- * any more. What is still done here by exec is the pane itself - starting it (shell.sh) and typing
- * into it (pane-send.mjs) - which step A5 moves.
+ * any more, and since step A5a nor is the pane itself: starting it (shell.sh) and typing into it
+ * (pane-send.mjs) are agents-api's `POST /conversations/start` and `/conversations/type`.
  */
 
 /**
@@ -12918,7 +12986,7 @@ async function markOrigin(id, by) {
   }
 }
 
-/** What each end of pane-send.mjs's script means, said the way a page shows it. */
+/** What each end of pane-send.mjs's script means, said the way a page shows it. agents-api says the word. */
 const PANE_SEND_FAILURE = {
   NOAGENT:  'its pane is at a shell, not the agent, so nothing was typed into it',
   NOBUFFER: 'tmux refused the buffer the message is pasted from',
@@ -12928,51 +12996,37 @@ const PANE_SEND_FAILURE = {
 };
 
 /**
- * Whether the agent is running in the pane - not the shell it drops to when claude is not installed
- * yet, is interrupted, or keeps failing, and not the loop between two of its runs. A message typed
- * into any of those would be run by bash. agents-api asks whether the pane's process has a claude
- * (or agy) child (`sessions.sh pane`), since tmux's own `pane_current_command` says `bash` for
- * every pane.
+ * Type a message into a running pane, the way a person would: agents-api's `/conversations/type`,
+ * which runs pane-send.mjs's script and answers with its last word - SENT, or NOAGENT (the pane is at
+ * the shell the agent drops to, which would run the message), NOPANE, NOBUFFER, STUCK or NOTTYPED.
+ * One request: whether the agent is in the pane is asked inside that script, not by a read first.
  */
-async function agentInPane(id) {
-  if (!CONVERSATION_ID.test(id)) {
-    return false;
-  }
-
-  return (await paneOf(id)).agent;
-}
-
-/** Type a message into a running pane, the way a person would. The script's last word: SENT, NOPANE, … */
-async function typeIntoPane(pod, id, text) {
+async function typeIntoPane(id, text) {
   if (!CONVERSATION_ID.test(id)) {
     throw new Error(`"${ String(id).slice(0, 60) }" is not a conversation id.`);
   }
-  if (!(await agentInPane(id))) {
-    return 'NOAGENT';
-  }
-  const file = `/tmp/.say-${ Date.now().toString(36) }${ crypto.randomBytes(2).toString('hex') }`;
-  const probe = (text.split('\n').find((l) => l.trim()) || text).trim().slice(0, 48);
+  const typed = await agentsApiWrite('/conversations/type', { id, text });
 
-  return (await inAgent(pod, ['/bin/sh', '-c', [
-    `export PATH=${ AGENT_DIR }/.home/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH`,
-    `echo ${ Buffer.from(text, 'utf8').toString('base64') } | base64 -d > ${ file }`,
-    `echo ${ Buffer.from(probe, 'utf8').toString('base64') } | base64 -d > ${ file }.frag`,
-    `chmod 666 ${ file } ${ file }.frag 2>/dev/null || true`,
-    `as_user() { if [ "$(id -u)" = 0 ]; then setpriv --reuid=1000 --regid=1000 --init-groups env HOME=${ AGENT_DIR }/.home "$@"; else env HOME=${ AGENT_DIR }/.home "$@"; fi; }`,
-    ...paneSendScript({
-      pane: `mc-${ id }`, file, frag: `${ file }.frag`, events: `${ AGENT_DIR }/sessions/${ id }.events.jsonl`, as: 'as_user ',
-    }),
-  ].join('\n')], 120_000)).trim().split('\n').pop() || '';
+  return String(typed?.said || '');
 }
 
-/** A conversation's pane, started detached in the workspace's checkout: claude reads what is queued. */
+/**
+ * How long dev-api waits for a pane to start: agents-api's own bound on `shell.sh start` (50 s, the
+ * exec's 60 less the answer's way back) and its request timeout behind that.
+ */
+const PANE_START_WAIT_MS = 60_000;
+
+/**
+ * A conversation's pane, started detached in the workspace's checkout with its commands tunnelled
+ * into the workspace's pod: claude reads what is queued. agents-api's `/conversations/start`, which
+ * runs `shell.sh` with the arguments this exec'd it with; the places are derived from the id there,
+ * so the workspace is checked to be the id's here.
+ */
 async function wsStartPane(workspace, id, cli = '') {
-  if (!CONVERSATION_ID.test(id) || !['', 'agy'].includes(cli)) {
+  if (!CONVERSATION_ID.test(id) || !['', 'agy'].includes(cli) || conversationProject(id) !== workspace) {
     throw new Error(`"${ String(id).slice(0, 60) }" is not a conversation to start.`);
   }
-  const pod = await runningAgentPod();
-
-  await inAgent(pod, ['/bin/sh', '/seed/shell.sh', id, `/workspaces/${ workspace }/dashboard`, `${ AGENT_DIR }/.home`, 'start', `/workspaces/${ workspace }/bin/dev-shell`, ...(cli ? [cli] : [])], 60_000);
+  await agentsApiWrite('/conversations/start', { id, cli }, { timeoutMs: PANE_START_WAIT_MS });
 }
 
 /** Whether a queued first message has been read: taken, waiting (still queued) or nopane. */
@@ -13048,8 +13102,7 @@ async function wsConversation(workspace, message) {
       if (message.context) {
         await stageContext(chosen.id, message.context);
       }
-      // Typing is still an exec into the pod (step A5's), so the pod is looked up for it alone.
-      const said = await typeIntoPane(await runningAgentPod(), chosen.id, message.prompt);
+      const said = await typeIntoPane(chosen.id, message.prompt);
 
       if (said === 'SENT') {
         return { ...chosen, reused: true, delivery: 'typed' };
@@ -13097,8 +13150,7 @@ async function wsConversation(workspace, message) {
 // /conversations/{id}, and its queue, context, start, fork and screen). The page did each of these
 // by exec in the agent pod until A4b. Each is one of the helpers above, the ones dev-api's own
 // workspace service uses - agents-api's routes, and nothing else - so the page and dev-api change a
-// conversation the same way. Starting a pane is still an exec of shell.sh here, as it is for the
-// setup; step A5 moves the pane.
+// conversation the same way. Starting a pane joined them in step A5a.
 
 /** A fork's copy: a transcript can be tens of megabytes. Over agents-api's own bound for it, so its answer arrives. */
 const CONVERSATION_FORK_MS = 150_000;
@@ -13162,8 +13214,8 @@ async function conversationPaneStart(id, cli = '') {
   if (!CONVERSATION_ID.test(id) || !['', 'claude', 'agy'].includes(cli)) {
     throw new Error(`"${ String(id).slice(0, 60) }" is not a conversation to start.`);
   }
-  // shell.sh's sixth argument is the tunnel, which the drawer's conversations have none of.
-  await inAgent(await runningAgentPod(), ['/bin/sh', '/seed/shell.sh', id, `${ AGENT_DIR }/conversations`, `${ AGENT_DIR }/.home`, 'start', ...(cli ? ['', cli] : [])], 60_000);
+  // agents-api leaves shell.sh's tunnel argument empty for the drawer's, which have none.
+  await agentsApiWrite('/conversations/start', { id, cli }, { timeoutMs: PANE_START_WAIT_MS });
 }
 
 /**
@@ -13353,6 +13405,112 @@ async function conversationScreen(id, lines) {
   }
 
   return { id, running: !!answer.running, text: String(answer.text || '') };
+}
+
+// -- A conversation's pane, for the page (refactor step A5a) ---------------------------------
+//
+// Typing into it, pressing its keys, writing an image where it can be attached, the chat's reads
+// in its place and the thinking setting: what the page did by exec in the agent pod until A5a, each
+// now one request here and one to agents-api, which runs what the exec ran. Typing is the one a
+// person waits on, so its route reads nothing first - not the document, not the pane - and hands
+// the text straight on.
+
+/** `POST /conversations/{id}/type`: `{ text }` typed in and entered. `said` is SENT, or why not: see PANE_SEND_FAILURE. */
+async function conversationType(id, body) {
+  const text = conversationText(body, 'text');
+
+  if (!text.trim()) {
+    throw failure(400, 'There is nothing to type: send {"text": "..."}.');
+  }
+
+  return { id, said: await typeIntoPane(id, text) };
+}
+
+/** `POST /conversations/{id}/keys`: `{ keys }` pressed in its pane, each a name tmux knows (Escape, Enter) or a literal string. */
+async function conversationKeys(id, body) {
+  if (!Array.isArray(body?.keys)) {
+    throw failure(400, 'There are no keys: send {"keys": ["Escape"]}.');
+  }
+  const pressed = await agentsApiWrite('/conversations/keys', { id, keys: body.keys });
+
+  return { id, sent: Number(pressed?.sent) || 0 };
+}
+
+/** What `GET /conversations/{id}/read` passes on to agents-api (its PANE_READS), and the bound it waits for one. */
+const CONVERSATION_READS = ['screen', 'mcp', 'files', 'command', 'ready'];
+const CONVERSATION_READ_MS = 65_000;
+
+/**
+ * `GET /conversations/{id}/read?what=`: one of the chat's reads in its pane's place, `{ id, what,
+ * text }` - the pane as it is, the MCP servers, the checkout's files, a command's file (`&path=`),
+ * or whether a pane just started can take a message (`&wait=` seconds, with `ready`).
+ */
+async function conversationRead(id, url) {
+  const what = url.searchParams.get('what') || '';
+
+  if (!CONVERSATION_READS.includes(what)) {
+    throw failure(400, `"what" is one of ${ CONVERSATION_READS.join(', ') }.`);
+  }
+  const query = new URLSearchParams({ id, what });
+
+  for (const extra of ['path', 'wait']) {
+    if (url.searchParams.get(extra)) {
+      query.set(extra, url.searchParams.get(extra));
+    }
+  }
+  const answer = await agentsApi(`/conversations/read?${ query }`, { timeoutMs: CONVERSATION_READ_MS });
+
+  if (!answer?.ok) {
+    throw failure(502, `${ id }'s ${ what } could not be read: ${ answer?.error || 'agents-api did not say why' }.`);
+  }
+
+  return {
+    id, what, text: String(answer.text || ''), ...(what === 'ready' ? { ready: !!answer.ready } : {}),
+  };
+}
+
+/** `POST /conversations/{id}/thinking`: `{ on }`, whether claude thinks before answering. Every pane's setting, read at its next turn. */
+async function conversationThinking(id, body) {
+  if (typeof body?.on !== 'boolean') {
+    throw failure(400, '"on" is true or false.');
+  }
+  const set = await agentsApiWrite('/conversations/thinking', { id, on: body.on });
+
+  return { id, on: !!set?.on };
+}
+
+/**
+ * The most one image may be, in bytes: agents-api's IMAGE_MAX. The page reaches this through
+ * Rancher's proxy, which refuses a body over 1 MiB, so this is what fits under it, sent as bytes
+ * rather than as base64, which would cost a third of it.
+ */
+const CONVERSATION_IMAGE_MAX = 1_000_000;
+
+/** `POST /conversations/{id}/image?name=`: the image's bytes, written where its pane can attach it. `path` is for the message. */
+async function conversationImage(id, name, bytes) {
+  if (!bytes.length) {
+    throw failure(400, 'There is no image: send its bytes as the body.');
+  }
+  const written = await agentsApiWrite(`/conversations/image?${ new URLSearchParams({ id, name: String(name || '') }) }`, {}, { bytes });
+
+  return { id, path: String(written?.path || ''), bytes: Number(written?.bytes) || 0 };
+}
+
+/** A request's body as bytes, up to `max`; past that a 413 that says the limit, once the rest has been drained. */
+function readBytes(req, max) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size <= max) {
+        chunks.push(chunk);
+      }
+    });
+    req.on('end', () => (size > max ? reject(failure(413, `The body is over ${ max } bytes, the most one image may be.`)) : resolve(Buffer.concat(chunks))));
+    req.on('error', reject);
+  });
 }
 
 // -- The workspace's own objects -------------------------------------------------------------
@@ -13786,7 +13944,7 @@ const WS_STEPS = {
           await wsStartPane(record.name, c.id, c.cli);
         } else if (Date.now() >= until) {
           say(`${ name } started without reading its first message; typing it in`);
-          const said = await typeIntoPane(await runningAgentPod(), c.id, c.prompt || '');
+          const said = await typeIntoPane(c.id, c.prompt || '');
 
           if (said !== 'SENT') {
             throw new Error(`${ name } never took its first message, and typing it in failed: ${ PANE_SEND_FAILURE[said] || said || 'the pane did not answer' }.`);
@@ -15155,6 +15313,17 @@ const server = http.createServer(async(req, res) => {
     sendBytes(req, res, headers, size, (start, end) => fs.createReadStream(file, { start, end }).pipe(res));
 
     return;
+  }
+
+  // An image for a conversation's pane is its bytes, not JSON: see conversationImage.
+  const conversationImageTo = /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/image$/.exec(url.pathname);
+
+  if (conversationImageTo && req.method === 'POST') {
+    try {
+      return send(res, 200, await conversationImage(conversationImageTo[1], url.searchParams.get('name'), await readBytes(req, CONVERSATION_IMAGE_MAX)));
+    } catch (e) {
+      return send(res, e.status || 500, { error: e.message });
+    }
   }
 
   try {

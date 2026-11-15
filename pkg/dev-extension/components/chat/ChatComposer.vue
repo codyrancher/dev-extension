@@ -179,6 +179,7 @@ defineExpose({ focus, autoGrow });
       <textarea
         ref="box"
         class="box__field"
+        data-testid="chat-bar-input"
         rows="1"
         :value="modelValue"
         :placeholder="placeholder || (busy ? 'Queue the next message…' : 'Message Claude — / for commands')"
@@ -201,6 +202,7 @@ defineExpose({ focus, autoGrow });
       <button
         type="button"
         class="box__send"
+        data-testid="chat-bar-send"
         :disabled="!canSend"
         :title="canSend ? 'Send' : 'Nothing to send'"
         @click="send"

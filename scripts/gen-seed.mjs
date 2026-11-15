@@ -26,9 +26,10 @@ const PKG = path.join(here, '..', 'pkg', 'dev-extension');
  * Modules the browser and the pod both run, copied into /seed by this script. Three are agents-api's
  * `/conversations` (agent-conversations.mjs) and the two it imports: the one copy of the agent-state
  * rules and the conversation id's grammar, each with no imports of its own. pane-fork.mjs is a
- * fork's copy, which agents-api runs since step A4b (`POST /conversations/fork`).
+ * fork's copy, which agents-api runs since step A4b (`POST /conversations/fork`), and pane-send.mjs
+ * is typing into a pane and waiting for one to come up, which it runs since step A5a.
  */
-const SHARED = ['chat-read.mjs', 'agent-reads.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs', 'pane-fork.mjs'];
+const SHARED = ['chat-read.mjs', 'agent-reads.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs', 'pane-fork.mjs', 'pane-send.mjs'];
 const OUT = path.join(here, '..', 'pkg', 'dev-extension', 'seed.generated.ts');
 
 // shell.sh un-flattens skill directories with the separator this product's pods use. The token

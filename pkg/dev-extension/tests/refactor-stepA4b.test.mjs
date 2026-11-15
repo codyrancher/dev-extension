@@ -258,9 +258,19 @@ before(async() => {
   }
   fs.copyFileSync(path.join(PKG, 'seed/agent/state-api.mjs'), path.join(seed, 'state-api.mjs'));
   // What the seed carries beside it (gen-seed.mjs's SHARED), pane-fork.mjs among them since A4b.
-  for (const shared of ['agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs', 'agent-reads.mjs', 'chat-read.mjs', 'pane-fork.mjs']) {
+  for (const shared of ['agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs', 'agent-reads.mjs', 'chat-read.mjs', 'pane-fork.mjs', 'pane-send.mjs']) {
     fs.copyFileSync(path.join(PKG, shared), path.join(seed, shared));
   }
+  /*
+   * shell.sh, which agents-api starts a pane with since step A5a: what it was asked, one run a line,
+   * and a failure with a code and a word on stderr when `exit-shell` says so.
+   */
+  writeFile(path.join(seed, 'shell.sh'), [
+    '#!/bin/sh',
+    `C=${ ctl }`,
+    'if [ -f "$C/exit-shell" ]; then cat "$C/say-shell" >&2 2>/dev/null; exit "$(cat "$C/exit-shell")"; fi',
+    'printf \'%s\\n\' "$(printf \'%s\\t\' "$@")" >> "$C/shell.log"',
+  ].join('\n'), 0o755);
   writeFile(path.join(tmp, 'real-sessions.sh'), sessionsScript(w), 0o755);
   // The real script behind a wrapper that can make a verb fail, with a code and a word on stderr.
   writeFile(path.join(seed, 'sessions.sh'), [
@@ -392,7 +402,7 @@ test('a fork with nothing to copy is a 409 that says so; one elsewhere or onto i
   assert.deepEqual(await got({ id: fork, source, cli: 'gpt' }), [400, 'Bad cli.']);
   // Its own bound, past every other write's, and the request's with it.
   assert.match(service, /run = await runScript\(\['\/bin\/sh', '-c', script\], FORK_TIMEOUT_MS\);/);
-  assert.match(service, /\}, \{ timeoutMs: FORK_TIMEOUT_MS \+ 5_000 \}\],\n\];/);
+  assert.match(service, /\}, \{ timeoutMs: FORK_TIMEOUT_MS \+ 5_000 \}\],\n/);
   assert.match(service, /if \(write\[2\]\?\.timeoutMs\) \{\s+res\.setTimeout\?\.\(write\[2\]\.timeoutMs\);/);
 });
 
@@ -431,10 +441,23 @@ function readJson(req) {
   });
 }
 
+/** Every pane agents-api's shell.sh was asked to start, as the argv dev-api used to exec. */
+function shellRuns() {
+  const log = path.join(ctl, 'shell.log');
+
+  return fs.existsSync(log)
+    ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => ['/bin/sh', '/seed/shell.sh', ...l.split('\t').slice(0, -1)])
+    : [];
+}
+
+/** What the fake shell.sh says when it is told to fail. */
+const START_FAILURE = 'tmux would not start the pane';
+
 /**
  * dev-api's conversation routes over HTTP, dispatched as server.mjs dispatches (by method and
  * pattern, a body read for anything but a GET, a thrown status sent as it is), with what they call
- * out of server.mjs and the rest faked: the listing records each ring, an exec records its argv.
+ * out of server.mjs and the rest faked: the listing records each ring, an exec records its argv,
+ * and a pane started is the shell.sh run agents-api made for it.
  */
 async function devApiRig(t, { agentsUrl = `http://127.0.0.1:${ port }`, deleting = [], startFails = false, podUp = true } = {}) {
   const rings = [];
@@ -455,9 +478,6 @@ async function devApiRig(t, { agentsUrl = `http://127.0.0.1:${ port }`, deleting
     agentsApiClient: client,
     podExec:         async(ns, pod, container, argv) => {
       execs.push(argv);
-      if (startFails && argv.includes('/seed/shell.sh')) {
-        throw new Error('the exec could not reach the pod');
-      }
 
       return '';
     },
@@ -492,7 +512,7 @@ async function devApiRig(t, { agentsUrl = `http://127.0.0.1:${ port }`, deleting
     console:         { error: () => {}, log: () => {} },
   };
   const code = [
-    line('const CONVERSATION_ID ='), line('const CONVERSATION_FORK_MS ='),
+    line('const CONVERSATION_ID ='), line('const CONVERSATION_FORK_MS ='), line('const PANE_START_WAIT_MS ='),
     ...HELPERS.map(slice),
     `const routes = [\n${ routeTable() }];`,
   ].join('\n');
@@ -528,6 +548,13 @@ async function devApiRig(t, { agentsUrl = `http://127.0.0.1:${ port }`, deleting
     front.closeAllConnections?.();
     front.close();
   });
+  const startedBefore = shellRuns().length;
+
+  if (startFails) {
+    fs.writeFileSync(path.join(ctl, 'exit-shell'), '1');
+    fs.writeFileSync(path.join(ctl, 'say-shell'), `${ START_FAILURE }\n`);
+    t.after(() => fs.rmSync(path.join(ctl, 'exit-shell'), { force: true }));
+  }
 
   const ask = async(method, p, body) => {
     const resp = await fetch(`http://127.0.0.1:${ front.address().port }${ p }`, {
@@ -538,11 +565,11 @@ async function devApiRig(t, { agentsUrl = `http://127.0.0.1:${ port }`, deleting
   };
 
   return {
-    ask, rings, execs, prepared, woken, held, panes: () => execs.filter((a) => a.includes('/seed/shell.sh')),
+    ask, rings, execs, prepared, woken, held, panes: () => shellRuns().slice(startedBefore),
   };
 }
 
-/** The argv dev-api starts a pane with: shell.sh, detached. */
+/** The argv a pane is started with: shell.sh, detached, as agents-api runs it for dev-api since A5a. */
 const paneArgv = (id, workspace, ...rest) => (workspace
   ? ['/bin/sh', '/seed/shell.sh', id, `/workspaces/${ workspace }/dashboard`, '/workspace/.home', 'start', `/workspaces/${ workspace }/bin/dev-shell`, ...rest]
   : ['/bin/sh', '/seed/shell.sh', id, '/workspace/conversations', '/workspace/.home', 'start', ...rest]);
@@ -582,8 +609,8 @@ test('POST /conversations: made by agents-api, named, its context staged and its
   assert.match(drawer.answer.id, /^agent_pr-9-\d+$/);
   assert.equal(fs.readFileSync(inW(`sessions/${ drawer.answer.id }.by`), 'utf8'), 'api');
   assert.deepEqual(rig.panes().at(-1), paneArgv(drawer.answer.id, ''));
-  // Only the panes are execs: every write to a conversation went through agents-api.
-  assert.deepEqual(rig.execs.filter((a) => !a.includes('/seed/shell.sh')), [['state-api.sh', 'start']], 'the one start that learned the token');
+  // Nothing is an exec, the panes included since A5a: every write to a conversation went through agents-api.
+  assert.deepEqual(rig.execs, [['state-api.sh', 'start']], 'the one start that learned the token');
 });
 
 test('POST /conversations: a workspace whose pod is not up still gets its pane; one being deleted gets nothing', async(t) => {
@@ -634,7 +661,7 @@ test('POST /conversations: one whose pane did not start is kept, and the answer 
   const rig = await devApiRig(t, { startFails: true });
   const made = await rig.ask('POST', '/conversations', { workspace: 'pf', start: true });
 
-  assert.deepEqual(made, { status: 502, answer: { error: 'p-pf-1 was made, but its pane did not start: the exec could not reach the pod' } });
+  assert.deepEqual(made, { status: 502, answer: { error: `p-pf-1 was made, but its pane did not start: ${ START_FAILURE }` } });
   assert.ok(fs.existsSync(inW('sessions/p-pf-1')), 'there, with what it was given: opening it starts it');
   assert.deepEqual(rig.rings, [{ read: false, one: 'p-pf-1' }]);
 });
@@ -675,7 +702,7 @@ test('the queue is appended, never written whole: a message the page queues afte
   assert.deepEqual(await rig.ask('POST', '/conversations/p-qu-77/queue', { text: 'x' }), { status: 409, answer: { error: 'there is no conversation called p-qu-77' } });
 });
 
-test('POST /conversations/{id}/context and /start: staged through agents-api, and the pane started by dev-api', async(t) => {
+test('POST /conversations/{id}/context and /start: staged through agents-api, and the pane started by agents-api', async(t) => {
   const rig = await devApiRig(t);
   const { answer: { id } } = await rig.ask('POST', '/conversations', { workspace: 'st' });
 
@@ -698,12 +725,12 @@ test('a pane that will not start is the start\'s error, and a fork\'s: kept, wit
   const rig = await devApiRig(t, { startFails: true });
   const { answer: { id } } = await rig.ask('POST', '/conversations', { workspace: 'sf', title: 'Plan' });
 
-  assert.deepEqual(await rig.ask('POST', `/conversations/${ id }/start`, {}), { status: 502, answer: { error: `${ id }'s pane did not start: the exec could not reach the pod` } });
+  assert.deepEqual(await rig.ask('POST', `/conversations/${ id }/start`, {}), { status: 502, answer: { error: `${ id }'s pane did not start: ${ START_FAILURE }` } });
   withHistory(id, '81111111-2222-4333-8444-555555555555');
   const forked = await rig.ask('POST', `/conversations/${ id }/fork`, { title: 'Plan B' });
 
   assert.equal(forked.status, 502);
-  assert.match(forked.answer.error, /^p-sf_fork-2 has p-sf-1's history, but its pane did not start: the exec could not reach the pod$/);
+  assert.equal(forked.answer.error, `p-sf_fork-2 has p-sf-1's history, but its pane did not start: ${ START_FAILURE }`);
   assert.match(fs.readFileSync(inW('sessions/p-sf_fork-2.id'), 'utf8'), UUID, 'the fork is there, and opening it starts it');
 });
 
@@ -823,9 +850,10 @@ test('the routes are dev-api\'s own: dispatched with their bodies, documented, a
     'unqueueMessage', 'markOrigin', 'heldConversations', 'endHeldConversation']) {
     assert.doesNotMatch(slice(name), /podExec|inAgent\(|agentPodExec\(|agentsOrExec\(|ByExec\(|'\/seed\/sessions\.sh'/, name);
   }
-  // Starting a pane is still an exec of shell.sh, here as in the setup: step A5's.
+  // Starting a pane is agents-api's since step A5a, here as in the setup.
   assert.match(slice('conversationPaneStart'), /await wsStartPane\(workspace, id, cli === 'agy' \? 'agy' : ''\);/);
-  assert.match(slice('conversationPaneStart'), /await inAgent\(await runningAgentPod\(\), \['\/bin\/sh', '\/seed\/shell\.sh', id, `\$\{ AGENT_DIR \}\/conversations`/);
+  assert.match(slice('conversationPaneStart'), /await agentsApiWrite\('\/conversations\/start', \{ id, cli \}, \{ timeoutMs: PANE_START_WAIT_MS \}\);/);
+  assert.doesNotMatch(slice('conversationPaneStart') + slice('wsStartPane'), /podExec|inAgent\(|\/seed\/shell\.sh/);
   // The A4a block's exec fallback is gone, now that this has shipped and been verified (0.3.770).
   assert.doesNotMatch(server, /TRANSITIONAL|agentsOrExec|agentPodExec|ByExec\(|ExecScript\(/);
 });
@@ -1039,28 +1067,27 @@ function execSites() {
 /**
  * Every exec the page still makes, by where it is, and the step that owns it. Nothing here makes,
  * renames, ends, forks, starts, queues for, stages context for or marks a conversation in the agent
- * pod, or reads one of its panes; and no read of the agent pod falls back to one.
+ * pod, or reads one of its panes; and no read of the agent pod falls back to one. Since step A5a
+ * nothing types into an agent-pod pane, presses its keys or writes its images either
+ * (refactor-stepA5a.test.mjs says how each of the chat's sites below is a pane elsewhere's).
  */
 const ALLOWED = {
   // The exec primitives and the wrappers that are one, which every site below goes through.
   'pod.ts':                     { podExecResult: ['execUrl'], podExecOnce: ['podExecResult'], inPod: ['podExecOnce'] },
   'api.ts':                     { podExecOnce: ['podExecDetail'], inAgentPod: ['podExecOnce'] },
-  // A5: terminals and typing. The drawer's terminal URL, a pane's terminal, an image pasted into one,
-  // the rail's and Focus's typing, and the chat's own wrapper with what it types and runs in the
-  // pane's home (its keys, a message, the wait for a woken pane, what a picker answered, the MCP
-  // list, the thinking setting, a command's description, the checkout's files, a pasted image).
+  // A5b: the terminal itself. The drawer's terminal URL, and a pane's terminal.
   'agent.ts':                   { agentShellUrl: ['execUrl'] },
   'components/PodTerminal.vue': { connect: ['execUrl'] },
-  'conversations.ts':           { sendToPane: ['podExecOnce'] },
+  // A pane outside the agent pod (a `kubectl exec` command, or a pod the host found itself), which
+  // no agents-api serves: read, started, typed into, its keys pressed, its files found and an image
+  // written by exec in that pod, as always, through the chat's own wrapper, which refuses the agent pod.
   'chat-conversation.ts':       {
     run: ['podExecOnce'], keys: ['run'], say: ['run'], wake: ['run'], echoTerminal: ['run'], readMcp: ['run'], toggleThinking: ['run'], readAbout: ['run'],
-    readFiles: ['run'], attachImage: ['run'],
-    // A pane outside the agent pod (a `kubectl exec` command, or a pod the host found itself), which
-    // no agents-api serves: read, started and its files found by exec in that pod, as always.
-    readChat: ['run'], runRead: ['run'], start: ['podExecOnce'], mediaTarget: ['podExecOnce'],
+    readFiles: ['run'], attachImage: ['run'], readChat: ['run'], runRead: ['run'], start: ['podExecOnce'], mediaTarget: ['podExecOnce'],
   },
   // Not yet given a step: the file explorer's and the file viewer's listings and reads (also the
-  // chat's thumbnails), and the tools in a workspace's own pod.
+  // chat's thumbnails), and the tools in a workspace's own pod. And an image pasted into a terminal
+  // on a pod that is not the agent pod.
   'pod.ts ':                    { writeImageToPod: ['inPod'], statPodPath: ['inPod'], listPodEntries: ['inPod'], listPodDir: ['inPod'], readPodFileBase64: ['inPod'] },
   'workspace-tools.ts':         { ran: ['podExecDetail'] },
   // Step 11 and step 21: the node's housekeeping a tab does when dev-api is not doing it, and the
@@ -1070,7 +1097,7 @@ const ALLOWED = {
   },
 };
 
-test('what still execs in the browser is A5\'s, a pod that is not the agent pod\'s, or not the conversations\' at all', () => {
+test('what still execs in the browser is the terminal (A5b), a pod that is not the agent pod\'s, or not the conversations\' at all', () => {
   const expected = {};
 
   for (const [key, fns] of Object.entries(ALLOWED)) {
@@ -1168,7 +1195,7 @@ test('new routes, not a new version, and nothing the agent pod\'s template hashe
   assert.equal(AGENTS_API_VERSION, 3);
   assert.ok(service.includes("['/conversations/fork', async(input) => {"), 'agents-api writes /conversations/fork');
   assert.ok(service.includes("['/conversations/screen', async(url) => {"), 'agents-api reads /conversations/screen');
-  assert.match(read('../../scripts/gen-seed.mjs'), /'pane-fork\.mjs'\];/);
+  assert.match(read('../../scripts/gen-seed.mjs'), /'pane-fork\.mjs', 'pane-send\.mjs'\];/);
   const generated = read('seed.generated.ts');
   const files = Function(`return ${ generated.slice(generated.indexOf('{'), generated.lastIndexOf('}') + 1) }`)();
 

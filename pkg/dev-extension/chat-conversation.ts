@@ -51,13 +51,15 @@ import {
   commandsScript, earlierScript, optionsScript, thinkingScript
 } from './agent-reads.mjs';
 import { podStateText, PodStateUnavailable } from './pod-state';
-import { startConversationPane } from './conversations';
+import {
+  startConversationPane, typeIntoConversation, pressConversationKeys, readConversationPlace, conversationReady, setConversationThinking, writeConversationImage,
+} from './conversations';
 import { paneSendScript, paneReadyScript } from './pane-send.mjs';
 import {
   parseMcpList, isSafeOptionValue, noOptions, parseOptions, type ChatOptions, type McpServer,
 } from './chat-options';
 import {
-  podExecOnce, statPodPath, readPodFileBase64, imagePathFor, type PodTarget,
+  podExecOnce, statPodPath, readPodFileBase64, imagePathFor, kubectlPrefix, fitImage, type PodTarget,
 } from './pod';
 import { agentPod, sessionCommand } from './agent';
 import type { SessionMode } from './agent';
@@ -166,6 +168,7 @@ const MIME: Record<string, string> = {
 
 /** What the send script can end with, said the way the chat shows it. */
 const SAY_FAILURE: Record<string, string> = {
+  NOAGENT:  'this conversation\'s pane is at a shell, not the agent, so nothing was typed into it - open the terminal to see why the agent stopped',
   NOBUFFER: 'the agent pod would not take the message: tmux refused the buffer it is pasted from',
   NOPANE:   'this conversation has no pane running to type into - reopen it and it will start again',
   STUCK:    'the message reached the conversation but it would not take it: the text is sitting in its prompt box unsent',
@@ -516,26 +519,13 @@ export function useConversation(source: () => ConversationSource) {
   const workdir = computed(() => (shellAt.value >= 0 && argv.value[shellAt.value + 2]) || '/workspace/conversations');
   const paneHome = computed(() => (shellAt.value >= 0 && argv.value[shellAt.value + 3]) || from.value.home || '/workspace/.home');
 
-  /**
-   * Everything up to the `--` of a `kubectl exec`, without the TTY flags, when the pane is in
-   * another pod. The kubectl may be wrapped (a shell that sets PATH first, say); what marks it
-   * is `kubectl` followed by `exec` somewhere before the `--`.
-   */
-  const prefix = computed<string[]>(() => {
-    const list = argv.value;
-    const dash = list.indexOf('--');
-    const k = list.findIndex((arg, i) => arg === 'kubectl' && list[i + 1] === 'exec');
-
-    if (k < 0 || dash < k) {
-      return [];
-    }
-
-    return list.slice(0, dash + 1).filter((arg) => arg !== '-t' && arg !== '-i' && arg !== '-it' && arg !== '-ti');
-  });
+  /** Everything up to the `--` of a `kubectl exec`, when the pane is in another pod: see kubectlPrefix. */
+  const prefix = computed<string[]>(() => kubectlPrefix(argv.value));
 
   /**
    * Whether the pane is one of the agent pod's own, which is every conversation this product
-   * opens: then agents-api reads it and dev-api starts it, and nothing here execs for either.
+   * opens: then agents-api reads it, types into it, presses its keys and writes its images, dev-api
+   * starts it, and nothing here execs for any of it (`run` refuses to).
    * A pane reached by a `kubectl exec` into somewhere else (`prefix`), or one the host found a pod
    * for itself (`findPod`, the public terminal's way onto another pod), is in a pod no agents-api
    * serves, and is still read and started by exec, as it always was.
@@ -860,8 +850,14 @@ export function useConversation(source: () => ConversationSource) {
   /**
    * Run a script where the pane runs, as the pane's user, with its home. The script travels
    * base64 in one argument, so nothing in it is ever quoted for a shell.
+   *
+   * Only for a pane in another pod, since step A5a: the agent pod's are reached through dev-api, and
+   * an exec into it from here would be the page going round agents-api, which owns that pod.
    */
   async function run(script: string, timeoutMs = 20000): Promise<string> {
+    if (inAgentPod.value) {
+      throw new Error('the agent pod is reached through dev-api, not by exec');
+    }
     const pod = await locatePod();
 
     if (!pod) {
@@ -934,6 +930,11 @@ export function useConversation(source: () => ConversationSource) {
 
   /** Keys into the pane: a name tmux knows (Enter, Escape) or a literal string. */
   async function keys(...args: string[]): Promise<void> {
+    if (inAgentPod.value) {
+      await pressConversationKeys(paneId.value, args.map(String));
+
+      return;
+    }
     const quoted = args.map((a) => `'${ String(a).replace(/'/g, `'\\''`) }'`).join(' ');
 
     await run(`tmux send-keys -t "mc-${ paneId.value }" ${ quoted }`);
@@ -949,10 +950,20 @@ export function useConversation(source: () => ConversationSource) {
    * The check is pane-send.mjs's now, which is the same one the rail's actions run. It was a
    * second copy of it, and it kept the half of the bug the rail's copy had already had fixed:
    * "the message is not in the composer" was read as "it was submitted", and it also means
-   * "it never arrived".
+   * "it never arrived". For a pane in the agent pod agents-api runs it, and this is one call to
+   * dev-api with nothing read before it: the message is what a person is waiting on.
    */
   async function say(text: string): Promise<void> {
     if (!text.trim()) {
+      return;
+    }
+    if (inAgentPod.value) {
+      const said = await typeIntoConversation(paneId.value, text);
+
+      if (said !== 'SENT') {
+        throw new Error(SAY_FAILURE[said] || `the pane did not take the message${ said ? `: ${ said }` : '' }`);
+      }
+
       return;
     }
     // Enough of the first line to be this message and not some other text on the screen, and
@@ -1019,7 +1030,9 @@ export function useConversation(source: () => ConversationSource) {
     pasting.value = 'Waking this conversation…';
     try {
       await start();
-      if (cli.value !== 'agy') {
+      if (cli.value !== 'agy' && inAgentPod.value) {
+        await conversationReady(paneId.value);
+      } else if (cli.value !== 'agy') {
         await run(paneReadyScript({ pane: `"mc-${ paneId.value }"` }).join('\n'), 70000);
       }
       pasting.value = `Woke in ${ Math.round((Date.now() - began) / 1000) }s`;
@@ -1771,7 +1784,9 @@ export function useConversation(source: () => ConversationSource) {
   async function echoTerminal(command: string, before: string): Promise<void> {
     const seen = new Set(before.split('\n').map((l) => l.trim()));
     const capture = async () => {
-      const after = await run(`tmux capture-pane -p -t "mc-${ paneId.value }" | tail -n 60`);
+      const after = inAgentPod.value
+        ? (await readConversationPlace(paneId.value, 'screen')).text
+        : await run(`tmux capture-pane -p -t "mc-${ paneId.value }" | tail -n 60`);
 
       return after.split('\n')
         .map((l) => l.replace(/[│┃]/g, ' ').trimEnd())
@@ -1849,7 +1864,7 @@ export function useConversation(source: () => ConversationSource) {
 
     try {
       // `mcp list` health-checks every server, which is seconds rather than milliseconds.
-      const out = await run('claude mcp list 2>&1', 60000);
+      const out = inAgentPod.value ? (await readConversationPlace(paneId.value, 'mcp')).text : await run('claude mcp list 2>&1', 60000);
 
       mcp.value = {
         read: true, loading: false, servers: parseMcpList(out), error: '',
@@ -1956,7 +1971,11 @@ export function useConversation(source: () => ConversationSource) {
 
     optionBusy.value = 'thinking';
     try {
-      await run(`node -e "const f=process.env.HOME+'/.claude/settings.json';const fs=require('fs');const s=JSON.parse(fs.readFileSync(f,'utf8'));s.alwaysThinkingEnabled=${ next ? 'true' : 'false' };fs.writeFileSync(f,JSON.stringify(s,null,2)+'\\n')"`);
+      if (inAgentPod.value) {
+        await setConversationThinking(paneId.value, next);
+      } else {
+        await run(`node -e "const f=process.env.HOME+'/.claude/settings.json';const fs=require('fs');const s=JSON.parse(fs.readFileSync(f,'utf8'));s.alwaysThinkingEnabled=${ next ? 'true' : 'false' };fs.writeFileSync(f,JSON.stringify(s,null,2)+'\\n')"`);
+      }
       thinking.value = next;
     } catch (e: any) {
       error.value = e.message || String(e);
@@ -2025,7 +2044,9 @@ export function useConversation(source: () => ConversationSource) {
     if (!command.path) {
       return '';
     }
-    const about = await run(`sed -n '1,40p' ${ JSON.stringify(command.path) } 2>/dev/null`, 10000).catch(() => '');
+    const about = inAgentPod.value
+      ? await readConversationPlace(paneId.value, 'command', { path: command.path }).then((read) => read.text, () => '')
+      : await run(`sed -n '1,40p' ${ JSON.stringify(command.path) } 2>/dev/null`, 10000).catch(() => '');
 
     return (/^description:\s*(.+)$/m.exec(String(about))?.[1]
       || String(about).split('\n').map((l) => l.trim()).find((l) => l && !/^(---|#|name:|allowed-tools:)/.test(l))
@@ -2034,7 +2055,7 @@ export function useConversation(source: () => ConversationSource) {
 
   /** The checkout's files: what git tracks plus what it has not been told to ignore. */
   async function readFiles(): Promise<string[]> {
-    const out = await run(`cd ${ JSON.stringify(workdir.value) } && (git ls-files --cached --others --exclude-standard 2>/dev/null || find . -type f -not -path '*/node_modules/*' -not -path '*/.git/*' | sed 's|^./||') | head -n 4000`, 30000);
+    const out = inAgentPod.value ? (await readConversationPlace(paneId.value, 'files')).text : await run(`cd ${ JSON.stringify(workdir.value) } && (git ls-files --cached --others --exclude-standard 2>/dev/null || find . -type f -not -path '*/node_modules/*' -not -path '*/.git/*' | sed 's|^./||') | head -n 4000`, 30000);
 
     return out.split('\n').map((l) => l.trim()).filter(Boolean);
   }
@@ -2115,45 +2136,14 @@ export function useConversation(source: () => ConversationSource) {
   /* ── Attachments ──────────────────────────────────────────────────────────────────────────── */
 
   /**
-   * A screenshot as a JPEG when it is big: every chunk of it is an exec, and a 2 MB PNG of a
-   * dashboard is two hundred of them. The model reads a JPEG just as well.
-   */
-  async function shrink(blob: File, converting: boolean): Promise<{ bytes: Uint8Array; extension: string }> {
-    const original = new Uint8Array(await blob.arrayBuffer());
-    const extension = (blob.type.split('/')[1] || 'png').replace(/[^a-z0-9]/g, '');
-
-    // Whether to convert is the caller's decision now, not this one's: the caller has already
-    // named the file, and a function that decided the format after the name was chosen is a
-    // function that could rename it underneath somebody's message.
-    if (!converting) {
-      return { bytes: original, extension };
-    }
-    try {
-      const bitmap = await createImageBitmap(blob);
-      const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
-      const canvas = document.createElement('canvas');
-
-      canvas.width = Math.round(bitmap.width * scale);
-      canvas.height = Math.round(bitmap.height * scale);
-      canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const jpeg = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
-
-      if (jpeg && jpeg.size < original.length) {
-        return { bytes: new Uint8Array(await jpeg.arrayBuffer()), extension: 'jpg' };
-      }
-    } catch { /* keep the original */ }
-
-    return { bytes: original, extension };
-  }
-
-  /**
    * Attach an image: the path goes in the box now, the bytes go to the pod behind it.
    *
    * The path is decided here rather than after the upload, which is what makes this possible -
    * it is a timestamp and an extension, both known the moment the file arrives. So pasting a
    * screenshot puts `/workspace/.images/2026-…png ` in the box immediately and you carry on
-   * typing the sentence around it; a 2MB screenshot is two hundred execs and there is no reason
-   * to watch them.
+   * typing the sentence around it. A pane in the agent pod takes the bytes in one request through
+   * dev-api, up to IMAGE_MAX, which is why a big one is made a JPEG first (fitImage); a pane in
+   * another pod still takes them by exec, in chunks.
    *
    * The upload is registered in `uploads`, and `send()` waits on those and only those - so the
    * wait happens once, at the point it actually matters, and only if the upload has not finished
@@ -2166,8 +2156,8 @@ export function useConversation(source: () => ConversationSource) {
 
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const original = (blob.type.split('/')[1] || 'png').replace(/[^a-z0-9]/g, '');
-    // Naming the file before the bytes have been read means predicting what shrink will do with
-    // them, so the decision moves here and shrink is told rather than asked. Only the rare
+    // Naming the file before the bytes have been read means predicting what fitImage will do with
+    // them, so the decision moves here and fitImage is told rather than asked. Only the rare
     // failure below can make this wrong, and it repairs itself.
     const converting = blob.size >= 150_000 && typeof createImageBitmap === 'function';
     let path = imagePathFor(from.value.imageDir || '/workspace/.images', from.value.session, `${ stamp }.${ converting ? 'jpg' : original }`);
@@ -2177,7 +2167,7 @@ export function useConversation(source: () => ConversationSource) {
 
     const upload: Promise<void> = (async() => {
       try {
-        const { bytes, extension } = await shrink(blob, converting);
+        const { bytes, extension } = await fitImage(blob, converting);
 
         // The conversion was meant to happen and could not - a decoder that threw, or a JPEG
         // that came out bigger than the PNG. The name is already in somebody's message, so the
@@ -2188,6 +2178,19 @@ export function useConversation(source: () => ConversationSource) {
 
           draft.value = draft.value.split(path).join(corrected);
           path = corrected;
+        }
+        if (inAgentPod.value) {
+          pasting.value = 'Attaching the image';
+          const written = await writeConversationImage(paneId.value, path.split('/').pop() || '', bytes);
+
+          // Where agents-api put it is the conversation's own image directory, which is where the
+          // path in the box already says unless this pane was told of another: the box follows.
+          if (written !== path) {
+            draft.value = draft.value.split(path).join(written);
+            path = written;
+          }
+
+          return;
         }
         let binary = '';
 

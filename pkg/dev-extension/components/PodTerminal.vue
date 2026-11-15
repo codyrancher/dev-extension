@@ -22,8 +22,11 @@ import Socket, {
   EVENT_MESSAGE,
   EVENT_CONNECT_ERROR,
 } from '@shell/utils/socket';
-import { execUrl, writeImageToPod, imagePathFor, AGENT_NS, AGENT_CONTAINER } from '../pod';
+import {
+  execUrl, writeImageToPod, imagePathFor, kubectlPrefix, fitImage, IMAGE_MAX, AGENT_NS, AGENT_CONTAINER,
+} from '../pod';
 import { agentPod, sessionCommand } from '../agent';
+import { writeConversationImage } from '../conversations';
 import { readPrefs } from '../prefs';
 import ChatPane from './ChatPane.vue';
 
@@ -878,6 +881,22 @@ export default {
       this.viewerPath = path;
     },
 
+    /**
+     * The conversation this pane is, when it is one of the agent pod's own: then an image goes to it
+     * through dev-api (step A5a), and '' means a pane in another pod, which still takes one by exec.
+     * The same test the chat makes (chat-conversation.ts, inAgentPod).
+     */
+    agentConversation() {
+      const argv = this.command?.length ? this.command : sessionCommand(this.session, this.runs);
+      const at = argv.indexOf('/seed/shell.sh');
+
+      if (this.findPod || this.namespace !== AGENT_NS || kubectlPrefix(argv).length) {
+        return '';
+      }
+
+      return at >= 0 ? argv[at + 1] : this.session;
+    },
+
     async onImages(event, source) {
       const files = [...(source?.files || [])].filter((file) => file.type.startsWith('image/'));
 
@@ -887,6 +906,28 @@ export default {
 
       event.preventDefault();
       this.imageError = '';
+
+      const conversation = this.agentConversation();
+
+      if (conversation) {
+        for (const file of files) {
+          try {
+            this.pasting = true;
+            // One request, which a screenshot over the limit would have refused whole: made a JPEG first.
+            const { bytes, extension } = await fitImage(file, file.size > IMAGE_MAX && typeof createImageBitmap === 'function');
+            const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+            const path = await writeConversationImage(conversation, `${ stamp }.${ extension }`, bytes);
+
+            this.send(STDIN + base64Encode(`${ path } `));
+          } catch (e) {
+            this.imageError = e.message || String(e);
+          } finally {
+            this.pasting = false;
+          }
+        }
+
+        return;
+      }
 
       // The same pod the session is attached to, resolved the same way the socket resolves it,
       // so an image lands in the filesystem the shell on screen is actually looking at.

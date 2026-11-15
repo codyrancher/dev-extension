@@ -354,13 +354,16 @@ export function agentsApiSupervisor({
     return answer.body;
   }
 
-  /** The body of a usable answer to `path`, or a thrown 503 that says why. */
-  async function call(path, init = {}) {
+  /**
+   * The body of a usable answer to `path`, or a thrown 503 that says why. `init.timeoutMs` is for the
+   * one kind of read that waits on purpose (a pane coming up, `claude mcp list`'s health checks).
+   */
+  async function call(path, { timeoutMs = readMs, ...init } = {}) {
     if (held.running) {
       await held.running;
     }
 
-    let answer = await ask(path, init);
+    let answer = await ask(path, init, timeoutMs);
 
     heard(answer);
 
@@ -377,7 +380,7 @@ export function agentsApiSupervisor({
         log(`${ agentsApiReason(answer, want) }; running state-api.sh ${ decision === 'token' ? 'status' : decision }`);
       }
       await (held.running || supervise(decision));
-      answer = await ask(path, init);
+      answer = await ask(path, init, timeoutMs);
       heard(answer);
       // One exec per call at most: whatever this says, the next one waits for the backoff.
       if (agentsApiDecision(answer, { want, holder: holder(), retryAt: Infinity }) === 'use') {
@@ -402,14 +405,17 @@ export function agentsApiSupervisor({
    * have made a conversation, and making it again would make a second one; that comes back as a
    * 503 that says so. A refusal of the write's own - a bad id, no such conversation - comes back
    * with the status the service gave it and what the script said (`error.status`, `error.message`),
-   * and says nothing about whether the service is working.
+   * and says nothing about whether the service is working. `bytes` is sent as the body instead of
+   * `payload`, for an image, whose name and conversation are then in `path`'s query.
    */
-  async function write(path, payload = {}, { timeoutMs = AGENTS_API_WRITE_MS } = {}) {
+  async function write(path, payload = {}, { timeoutMs = AGENTS_API_WRITE_MS, bytes = null } = {}) {
     if (held.running) {
       await held.running;
     }
 
-    const init = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) };
+    const init = bytes
+      ? { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: bytes }
+      : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) };
     let answer = await ask(path, init, timeoutMs);
 
     heard(answer);
