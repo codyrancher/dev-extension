@@ -60,7 +60,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 5 | `/vpn`, `/tools` and secrets pushed, with adaptive floors | done | 0.3.759 |
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
-| B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | doing (B1 built, to verify live) | |
+| B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | doing (B1 done; B2 next) | 0.3.779- |
 | C | ui-aggregator-api as an aggregated API that knows the caller | todo | |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
 | 10 | One Kubernetes informer in dev-api | todo | |
@@ -275,6 +275,18 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
 | B2 | Jira and Confluence move. | dev-api's `jira:rest` and `confluence:rest` → 0. |
 | B3 | The agents' credential helper: git and gh get credentials from the service; the agent pod's account joins the allowlist; dev-api stops reading GH_TOKEN for a workspace's environment. | No GH_TOKEN in a new workspace's environment; `git fetch` and `gh pr view` work in it. |
 | B4 | Steps 15, 16 and 20: targeted reads, queues served from the store, the browser stops calling GitHub, store-backed events. | As written for those steps in `proposed-model.md` §6. |
+
+### B1, verified (0.3.779)
+
+- dev-api's `GET /system/calls`: no `github:*` key; `http:external-services-api.dev-system.svc` 10 a minute.
+  The service's own (through `GET /system/external-services-api`): `github:rest GET` 6.3, `github:graphql`
+  4.3, `github:304` 3, `k8s:create tokenreviews` 3 a minute. Reachable, its stream open, 53 wanted items.
+- The store's 20 s clock runs in its new home over all 54 items (ticks at 04:03:07 and 04:03:47); rate
+  left 4932 REST and 4806 GraphQL. The ~107 GitHub calls a minute counted in dev-api before were taken
+  while the owner's PR pages were open; this was 4 a.m. with none, so the two are not a like-for-like
+  saving. The store did not move in the 3 minutes watched (no activity on the watched repos then).
+- My Work, Focus and `lte-pr-19838` drew exactly what they drew before B1 (PR and issue links, the text,
+  the "1 failing" CI mark); no dev-api errors, no page exceptions.
 
 ### B1, as built
 
