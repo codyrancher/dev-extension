@@ -60,7 +60,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 5 | `/vpn`, `/tools` and secrets pushed, with adaptive floors | done | 0.3.759 |
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
-| B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | doing (B1 done; B2 built, to verify) | 0.3.779- |
+| B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | doing (B1, B2 done; B3 next) | 0.3.779- |
 | C | ui-aggregator-api as an aggregated API that knows the caller | todo | |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
 | 10 | One Kubernetes informer in dev-api | todo | |
@@ -275,6 +275,17 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
 | B2 | Jira and Confluence move. | dev-api's `jira:rest` and `confluence:rest` → 0, and the service's `jira:rest GET` (and `confluence:rest GET` after a search) carry them; My Work's Jira tab, a bug workspace's stage and its triage panel read as before (below). |
 | B3 | The agents' credential helper: git and gh get credentials from the service; the agent pod's account joins the allowlist; dev-api stops reading GH_TOKEN for a workspace's environment. | No GH_TOKEN in a new workspace's environment; `git fetch` and `gh pr view` work in it. |
 | B4 | Steps 15, 16 and 20: targeted reads, queues served from the store, the browser stops calling GitHub, store-backed events. | As written for those steps in `proposed-model.md` §6. |
+
+### B2, verified (0.3.781)
+
+- dev-api's `GET /system/calls`: no `jira:*`, `confluence:*` or `github:*` key; 18 calls a minute to the
+  service. The service on version 2 (`since: github 1, jira 2, confluence 2`), `jira:rest GET` 12 a minute
+  while My Work's Jira tab loaded.
+- My Work's Jira tab drew what it drew on 0.3.780: New Bugs 0, To Review 1, Waiting for Reporter 2, To Do
+  9, the same 28 Jira links, and now "Signed in to Jira as ..." too. A Confluence search for "fleet"
+  answered 200 with the same 1828 results and first title. No dev-api errors, no page exceptions.
+- Not checked: the Jira triage view (no `lte-sure-*` workspace exists). A gap: the Confluence search did
+  not show as `confluence:rest` in the service's counters; its client is not counted.
 
 ### B1, verified (0.3.779)
 
