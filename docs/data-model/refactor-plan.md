@@ -66,7 +66,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 10 | One Kubernetes informer in dev-api; step 9's leftovers out | done | 0.3.794 |
 | 11 | Retire the browser's reconcilers (installation stays) | done | 0.3.795 |
 | 12 | A real Lease object; writes forwarded to the holder | done | 0.3.796 |
-| 13 | Prefs `PATCH` (owner on writes skipped: one person per cluster) | built, to verify | |
+| 13 | Prefs `PATCH` (owner on writes skipped: one person per cluster) | done | 0.3.797 |
 | 14 | Review doc keyed by repo, atomic submit, composed frames | todo | |
 | 17 | Identity labels and backfill | todo | |
 | 21 | One artifact keeper, hygiene; a workspace's Rancher token deleted with it | todo | |
@@ -3629,6 +3629,19 @@ and the aggregator's budget argued again.
      its namespace gone.
 
 ## Step 13: preferences written by key (owner on writes skipped)
+
+### 13, verified (0.3.797)
+
+- On a probe document (`dev-prefs-local---user-step13-probe`, a name no principal maps to; deleted after):
+  two PATCHes on different keys at once both stored; two pins added at once both kept; ten at once all
+  stored, each in one try; a delete moved only its key; the answer equalled the stored document; a write
+  from outside landing between dev-api's read and write made the PATCH retry (tries 2) and both changes
+  stood; a bad op answered 400. C4a's PUT through the aggregator now answers 404 and is not forwarded.
+- Two headless tabs on 0.3.797, hub on the aggregator: tab A's rail marked a throwaway seen with exactly one
+  `PATCH /prefs/<owner>` (calls per save 1.00, no ConfigMap PUT or POST); tab B had the key 0.1 s later,
+  from the push, without a reload; after the key's delete (one op) tab B lost it, again without a reload.
+- The owner's document: 81 keys before and after, no value changed; the only key that moved during the
+  check was the throwaway's `seen.lte-step13-check`, written by tab A and deleted by the check.
 
 ### 13, as built
 
