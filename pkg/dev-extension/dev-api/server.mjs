@@ -15,6 +15,7 @@
 // request (see reviewPaths).
 import http from 'node:http';
 import net from 'node:net';
+import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -100,6 +101,13 @@ import { callerWritesFor, callerWriteName } from './caller-writes.mjs';
 import { stageWriterFor, stageWriteNewer, stageWriteRouteFor } from './stage-writes.mjs';
 import { informerFor, informerSoon } from './informer.mjs';
 import { automationWritesFor } from './automation-writes.mjs';
+import {
+  holderLeaseKeeper, holderLeaseOwnIp, HOLDER_LEASE_CALL_MS,
+} from './holder-lease.mjs';
+import {
+  writeForwardWanted, writeForwardHeaders, writeForwardAnswerHeaders, writeForwardBusy, writeForwardServed, writeForwardBody, writeForwardSend, writeForwardCounter,
+  WRITE_FORWARD_HOP, WRITE_FORWARD_FROM, WRITE_FORWARD_POD, WRITE_FORWARD_BUSY, WRITE_FORWARD_DRAIN_MS,
+} from './write-forward.mjs';
 import { secretFromList } from '../secret-stores.mjs';
 import {
   extServicesClient, extServicesRetry, EXT_SERVICES_AUDIENCE, EXT_SERVICES_TOKEN_SECONDS, EXT_SERVICES_URL,
@@ -554,7 +562,13 @@ async function callerOf(req) {
   if (req?.devCaller) {
     return nobody;
   }
-  const ip = String(req?.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+  let ip = String(req?.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+
+  // A write another dev-api process passed on (step 12) arrives from that process's pod; the address it
+  // first came from is in a header, believed only when the connection is a dev-api pod's own.
+  if (req?.headers?.[WRITE_FORWARD_HOP] && req.headers[WRITE_FORWARD_FROM] && await holderPeerAt(ip)) {
+    ip = String(req.headers[WRITE_FORWARD_FROM]).replace(/^::ffff:/, '');
+  }
 
   if (!ip || ip === '127.0.0.1' || ip === '::1') {
     return nobody;
@@ -2199,7 +2213,7 @@ const OPENAPI = {
   info:    {
     title:       'Dev extension API',
     version:     '1',
-    description: 'Workspaces, the harness my-work routes, and the Focus deck\'s cards. Served by the dev-api Deployment in dev-system.',
+    description: 'Workspaces, the harness my-work routes, and the Focus deck\'s cards. Served by the dev-api Deployment in dev-system. Writes are made by the process holding its lease and carry `servedBy`; for the seconds that changes hands (a release) a write may be answered 503 with `Retry-After` and `retryInMs`, and nothing was written: send it again.',
   },
   paths: {
     /*
@@ -2557,6 +2571,13 @@ const OPENAPI = {
           '`renders` (step 11) is the Installations rendered since the start: `counts` by result (`wrote` a',
           'Bundle, `stamped` only, `held` for a value nobody gives, `failed`), the latest twenty with the',
           'Installation and why (`setup` or `changed`), and what is `waiting` for its change to settle.',
+          '`lease` (step 12) is the `dev-system/dev-api-holder` Lease as this process sees it: whether it `holds`',
+          'it, the `holder` (pod, address), the Lease `object` (its holderIdentity, renewTime, leaseTransitions),',
+          'and since the start `took`, `lost` (`transitions` both), `acquired`, `renewed`, `takeovers`,',
+          '`renewFailures`, `conflicts` (409s), `released`, `olderHolder` (looks that found 0.3.795\'s',
+          '`lease.json` held), `lastError` and `lastLoss`. `forwarded` is the writes this process passed to the',
+          'holder, by route and the holder\'s status; `unreachable`, the ones answered 503 because no holder could',
+          'be reached, by route; `refused`, by route and why (`hop`: passed on already; `older-holder`).',
         ].join('\n'),
         parameters:  [{ name: 'minutes', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 30 } }],
         responses:   { 200: { description: 'The rates.' } },
@@ -5937,6 +5958,17 @@ function send(res, status, body) {
 }
 
 function readBody(req) {
+  // A write read to be passed on, then served here once this process took the lease (holderWrite).
+  if (req.devBody) {
+    return new Promise((resolve, reject) => {
+      try {
+        resolve(req.devBody.length ? JSON.parse(req.devBody.toString('utf8')) : {});
+      } catch {
+        reject(new Error('The body is not JSON.'));
+      }
+    });
+  }
+
   return new Promise((resolve, reject) => {
     let body = '';
 
@@ -7491,7 +7523,7 @@ const routes = [
   ['GET', /^\/system\/calls$/, async(m, url) => {
     const minutes = Number(url.searchParams.get('minutes')) || 5;
 
-    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report(), renders: renderReport() };
+    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report(), renders: renderReport(), lease: holderLease.report(), forwarded: writeForwards.report() };
   }],
   // Whether dev-api can reach agents-api, and what it last did to keep it running.
   ['GET', /^\/system\/agents-api$/, async() => agentsApiStatus()],
@@ -10493,16 +10525,16 @@ async function serveEvents(req, socket, head) {
 // misses nothing; its record and its output are on the same disk, under `runs/`.
 //
 // One process does the recording. The Deployment rolls with a surge, so for a few seconds of
-// every publish there are two, and two pollers would record everything twice: a lease file on the
-// shared disk says which one it is, and the other serves what is on the disk. The disk is the
-// truth; a process that takes the lease reads it before doing anything.
+// every publish there are two, and two pollers would record everything twice: the lease (a
+// Kubernetes Lease since step 12, holderLease below) says which one it is, and the other serves what
+// is on the disk and passes its writes to the holder. The disk is the truth; a process that takes the
+// lease reads it before doing anything.
 
 const AUTO_DIR = `${ WORKSPACES_ROOT }/.automations`;
 /** The same directory, as the agent pod mounts it: the paths a script and a prompt are given. */
 const AUTO_DIR_IN_AGENT = '/workspaces/.automations';
 const AUTO_EVENTS_KEEP = 2000;
 const AUTO_RUNS_KEEP = 100;
-const AUTO_LEASE_MS = 45_000;
 const AUTO_TICK_MS = 5_000;
 const AUTO_OUTPUT_MAX = 256 * 1024;
 const STAGES_MAP = 'dev-workspace-stages';
@@ -10529,12 +10561,16 @@ const auto = {
   polls:     1,
   // What fed the tick the stage store's watch. Nothing does since step 10 took the watch away (dev-api
   // writes the store and records each write's events as it makes it, stageWritten), so `live` stays
-  // false and the tick reads the store once a minute when nothing has: for another replica's write
-  // during a roll, which step 12's forwarding will take away. Kept in this shape because B4c pins the
-  // tick that reads it byte for byte until its switch.
+  // false and the tick reads the store once a minute when nothing has. Since step 12 another replica
+  // passes its stage writes to the holder, so that read is a backstop for a write the holder made in the
+  // instant it lost the lease. Kept in this shape because B4c pins the tick that reads it byte for byte
+  // until its switch.
   stageFeed: {
     live: false, error: '', pending: undefined, since: ''
   },
+  // The read of the stage store a process makes as it takes the lease (holderTook), which its own
+  // first stage write waits for (writeDerivedStages).
+  stagesCaught: null,
 };
 
 function freshAutoState() {
@@ -10642,58 +10678,195 @@ function autoSaveState() {
 }
 
 /**
- * Whether this process records. The lease is renewed every tick; one older than AUTO_LEASE_MS
- * belonged to a process that stopped. Two writing at the same instant are settled by reading it
- * back: whichever name is in the file has it.
+ * Whether this process records. Since step 12 the Lease's keeper says (holderLease below), on a clock of
+ * its own, and the automations tick only asks: a tick held up by a slow GitHub poll can no longer let the
+ * lease lapse under the process that is running it.
  */
 function autoLease() {
-  const file = autoPath('lease.json');
-  const held = autoReadJson(file, null);
-  const now = Date.now();
-
-  if (held && held.holder !== AUTO_HOST && now - (Date.parse(held.at) || 0) < AUTO_LEASE_MS) {
-    auto.holder = false;
-    listingDocHeld = false;
-
-    return false;
-  }
-  try {
-    autoWriteJson(file, { holder: AUTO_HOST, at: new Date(now).toISOString() });
-  } catch (e) {
-    console.error('[dev-api] automations: the lease could not be written:', e.message || e);
-    auto.holder = false;
-    listingDocHeld = false;
-
-    return false;
-  }
-  const mine = autoReadJson(file, null)?.holder === AUTO_HOST;
-
-  if (mine && !auto.holder) {
-    autoLoad();
-    loadWorkspaceStatuses();
-    console.log(`[dev-api] automations: recording events as ${ AUTO_HOST }`);
-  }
-  const took = mine && !auto.holder;
-
-  auto.holder = mine;
-  if (!mine) {
-    listingDocHeld = false;
-  } else if (took) {
-    // The conversation listing is the holder's too: one now, rather than at the floor's next minute.
-    listingTick().catch((e) => console.error('[dev-api] conversation listing failed:', e.message || e));
-    // And rendering: whatever moved while another process held the lease is rendered now.
-    rendersSoon();
-  }
-
-  return mine;
+  return auto.holder;
 }
 
-function releaseAutoLease() {
-  const file = autoPath('lease.json');
+// ── The lease holder, and writes made where it is (step 12) ────────────────────────────────────
+//
+// One process does what must happen once: records events and runs automations, derives statuses,
+// carries setups and removals, renders, stops idle workspaces, folds the conversation listing, rolls the
+// seed out, backs Strata up. Which one is a coordination.k8s.io Lease, `dev-system/dev-api-holder`
+// (holder-lease.mjs), in place of the `lease.json` that two processes in a roll could each read as
+// theirs. A write that lands on the other process is passed to the holder (write-forward.mjs,
+// holderWrite), so the single-writer rule holds through the overlap too.
 
-  if (autoReadJson(file, null)?.holder === AUTO_HOST) {
-    fs.rmSync(file, { force: true });
+/**
+ * The keeper: renewed every 15 s, valid 45 s, `<pod>@<pod IP>` as its holder. `lease.json` is read as
+ * 0.3.795's word and written as this process's for one release (holder-lease.mjs says why); a 0.3.795
+ * holder named there without an address is found by its pod.
+ */
+const holderLease = holderLeaseKeeper({
+  call: (method, apiPath, body) => k8s(apiPath, {
+    method, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(HOLDER_LEASE_CALL_MS),
+  }),
+  namespace: NAMESPACE,
+  pod:       AUTO_HOST,
+  ip:        holderLeaseOwnIp(os.networkInterfaces()),
+  legacy:    {
+    read:   () => autoReadJson(autoPath('lease.json'), null),
+    write:  (value) => autoWriteJson(autoPath('lease.json'), value),
+    remove: () => fs.rmSync(autoPath('lease.json'), { force: true }),
+  },
+  resolve: async(pod) => String((await k8s(`/api/v1/namespaces/${ NAMESPACE }/pods/${ encodeURIComponent(pod) }`, { signal: AbortSignal.timeout(HOLDER_LEASE_CALL_MS) }))?.status?.podIP || ''),
+  onTake:  holderTook,
+  onLose:  holderLost,
+  log:     (line) => console.log(`[dev-api] lease: ${ line }`),
+});
+
+/** This process has the lease: it reads what the last holder left on the disk, then starts the holder's work. */
+function holderTook() {
+  autoLoad();
+  loadWorkspaceStatuses();
+  console.log(`[dev-api] automations: recording events as ${ AUTO_HOST }`);
+  auto.holder = true;
+  // A stage the last holder wrote in the instant it lost the lease, and did not record, is recorded now,
+  // before this process's own first stage write diffs from the baseline it loaded: so the stage.changed
+  // events stay one chain across the hand-over. The ids are the store's, so one already recorded is not again.
+  auto.stagesCaught = readStagesMap()
+    .then((text) => (auto.holder ? takeStages(text) : undefined))
+    .catch((e) => console.error('[dev-api] automations: the stage store could not be read on taking the lease:', e.message || e));
+  // The conversation listing is the holder's too: one now, rather than at the floor's next minute.
+  listingTick().catch((e) => console.error('[dev-api] conversation listing failed:', e.message || e));
+  // And rendering: whatever moved while another process held the lease is rendered now.
+  rendersSoon();
+}
+
+/**
+ * This process no longer has the lease, and its holder-only work stops now rather than at each loop's
+ * next tick: every loop and write that is the holder's reads `auto.holder` first, the held conversation
+ * document is forgotten (a holder that gets the lease back reads it again), and the resource watches end.
+ */
+function holderLost(why) {
+  auto.holder = false;
+  listingDocHeld = false;
+  if (resourceWatch.loops.size) {
+    stopResourceWatches();
   }
+  console.log(`[dev-api] automations: no longer recording (${ why })`);
+}
+
+/** The keeper's clock: a renewal every 15 s while this process holds the Lease, a look every 5 s while it does not. */
+function holderLeaseClock() {
+  holderLease.attempt()
+    .catch((e) => console.error('[dev-api] lease: the look failed:', e.message || e))
+    .finally(() => setTimeout(holderLeaseClock, holderLease.nextMs()));
+}
+
+/** dev-api's own pods' addresses, believed for ten seconds: the one source a passed-on write's first address is taken from. */
+const holderPeers = new Map();
+
+async function holderPeerAt(ip) {
+  const held = holderPeers.get(ip);
+
+  if (held && Date.now() - held.at < 10_000) {
+    return held.peer;
+  }
+  const pods = await k8s(`/api/v1/namespaces/${ NAMESPACE }/pods?labelSelector=app%3Ddev-api&fieldSelector=status.podIP%3D${ encodeURIComponent(ip) }`).catch(() => null);
+  const peer = !!pods?.items?.length;
+
+  holderPeers.set(ip, { at: Date.now(), peer });
+
+  return peer;
+}
+
+/** Writes passed on, by route and the holder's status, and those refused: on /system/calls as `forwarded`. */
+const writeForwards = writeForwardCounter();
+
+/**
+ * A write the holder makes (writeForwardWanted), arriving at this process. False when this process holds
+ * the lease and serves it. Otherwise it is answered here and true: passed to the holder at the Lease's
+ * address with the caller's headers, method, path, query and body, and the holder's answer handed back;
+ * or a 503 that says when to send it again, with nothing written. A write passed on once is never passed
+ * on again. A holder that cannot be reached, or that has let go meanwhile, sends this process back to the
+ * Lease once: it may now hold it itself (the old holder let go for a stop) and then serves the write.
+ */
+async function holderWrite(req, res, url) {
+  let target = await holderLease.target();
+
+  if (target?.self) {
+    return false;
+  }
+  const route = `${ req.method } ${ shapeOf(url.pathname) }`;
+  const busy = (why, kind, holder) => {
+    const answer = writeForwardBusy(why, { kind, holder });
+
+    res.writeHead(answer.status, { 'content-type': 'application/json', 'access-control-allow-origin': '*', ...answer.headers });
+    res.end(JSON.stringify(answer.body));
+
+    return true;
+  };
+
+  if (req.headers[WRITE_FORWARD_HOP]) {
+    writeForwards.refused(route, 'hop');
+
+    return busy(`This dev-api process does not hold the lease, and ${ req.headers[WRITE_FORWARD_HOP] } passed this write on already.`, 'not-holder', target?.pod || '');
+  }
+  let body;
+
+  try {
+    body = await writeForwardBody(req);
+  } catch (e) {
+    send(res, e.code === 'TOO_LARGE' ? 413 : 400, { error: e.message || String(e) });
+
+    return true;
+  }
+  const tried = new Set();
+  let looked = false;
+
+  while (!target?.self) {
+    if (!target?.ip || tried.has(target.pod)) {
+      // Nobody to send it to, or only a process already tried: one fresh look at the Lease, then give up.
+      if (looked) {
+        break;
+      }
+      looked = true;
+      target = await holderLease.target({ fresh: true });
+      continue;
+    }
+    tried.add(target.pod);
+    if (target.legacy && !req.devCaller) {
+      writeForwards.refused(route, 'older-holder');
+
+      return busy(`The lease is held by ${ target.pod }, a dev-api from before step 12, which cannot be told where a write that is not a page's came from.`, 'older-holder', target.pod);
+    }
+    try {
+      const answer = await writeForwardSend({
+        request: http.request, ip: target.ip, port: PORT, method: req.method, path: `${ url.pathname }${ url.search }`,
+        headers: writeForwardHeaders(req.headers, { pod: AUTO_HOST, from: req.socket?.remoteAddress, length: body.length }), body,
+      });
+
+      if (answer.headers[WRITE_FORWARD_BUSY] !== 'not-holder') {
+        writeForwards.forwarded(route, answer.status, target.pod);
+        res.writeHead(answer.status, writeForwardAnswerHeaders(answer.headers, AUTO_HOST));
+        res.end(answer.body);
+
+        return true;
+      }
+    } catch (e) {
+      if (e.reached) {
+        writeForwards.forwarded(route, 502, target.pod);
+        send(res, 502, { error: `${ target.pod }, which holds the lease, was sent ${ route } and did not answer (${ e.message || e }); the change may or may not have been made, so it is not sent again.` });
+
+        return true;
+      }
+    }
+    // Not reached, or it let go meanwhile: the Lease again, which may now be this process's to take.
+    looked = true;
+    target = await holderLease.target({ fresh: true });
+  }
+  if (target?.self) {
+    req.devBody = body;
+
+    return false;
+  }
+  writeForwards.unreachable(route, target?.pod || '');
+
+  return busy(target ? `${ target.pod }, which holds the lease, could not be reached.` : 'No dev-api process holds the lease just now: it is changing hands.', 'unreachable', target?.pod || '');
 }
 
 function autoAppend(events) {
@@ -11534,7 +11707,6 @@ function automationEventsAnswer(url) {
   const limit = Math.max(1, Math.min(AUTO_EVENTS_KEEP, Number(url.searchParams.get('limit')) || 300));
   const full = url.searchParams.get('full') === '1';
   const events = auto.events.slice(-limit).reverse().map((e) => (full ? { ...e, muted: autoMuted(e) } : eventSummary(e)));
-  const lease = autoReadJson(autoPath('lease.json'), null);
 
   return {
     events,
@@ -11546,7 +11718,7 @@ function automationEventsAnswer(url) {
       workspace:  auto.state.status.workspace || {},
       kubernetes: auto.state.status.resources || { watches: [], unresolved: [] },
     },
-    recorder: lease?.holder || '',
+    recorder: holderLease.holderPod(),
   };
 }
 
@@ -12504,6 +12676,8 @@ const stageWrite = stageWriterFor({ k8s, namespace: NAMESPACE, map: STAGES_MAP }
  * not be written), for a page's write; the status tick ignores it.
  */
 async function writeDerivedStages(changes, seen) {
+  // Just after taking the lease, the store's last holder's writes are taken first (holderTook).
+  await auto.stagesCaught;
   const written = await stageWrite(changes, seen);
 
   if (!written) {
@@ -15767,6 +15941,8 @@ async function vpnLogin(req, body = {}) {
 const server = http.createServer(async(req, res) => {
   const url = new URL(req.url, 'http://dev-api');
 
+  // Which process answered, on every answer (step 12): two serve for the seconds of a roll.
+  res.setHeader(WRITE_FORWARD_POD, AUTO_HOST);
   if (req.method === 'OPTIONS') {
     res.writeHead(204, { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE', 'access-control-allow-headers': 'content-type' });
     res.end();
@@ -15790,6 +15966,12 @@ const server = http.createServer(async(req, res) => {
   // Every write a person made through the aggregator, with who (C4a); the records name them too.
   if (vouched.caller && req.method !== 'GET') {
     console.log(`[dev-api] ${ vouched.caller.username } via ${ vouched.caller.via }: ${ req.method } ${ url.pathname }`);
+  }
+
+  // A write the lease holder makes, on a process that does not hold it (step 12): passed to the holder,
+  // or refused with when to send it again (holderWrite). Before every route, the imperative ones too.
+  if (writeForwardWanted(req.method, url.pathname) && await holderWrite(req, res, url)) {
+    return;
   }
 
   // The event stream: a response that never ends, so it cannot go through `send`.
@@ -16090,7 +16272,10 @@ const server = http.createServer(async(req, res) => {
         // and threading it through is cheaper than a second dispatch for one route. The same
         // request is put in the async store so a credential fetched deep inside a handler can
         // be the caller's own - see callerRequest and ownerOfCaller.
-        return send(res, 200, await callerRequest.run(req, () => handler(m, url, body, req)));
+        const answer = await callerRequest.run(req, () => handler(m, url, body, req));
+
+        // A write the holder makes says which process made it, and whether it came passed on (step 12).
+        return send(res, 200, writeForwardWanted(method, url.pathname) ? writeForwardServed(answer, { pod: AUTO_HOST, holder: auto.holder, hop: req.headers[WRITE_FORWARD_HOP] }) : answer);
       }
     }
 
@@ -16371,11 +16556,14 @@ server.listen(PORT, () => {
   setTimeout(() => followAgents().catch((e) => console.error('[dev-api] agents-api\'s change stream stopped:', e.message || e)), 5_000);
   setInterval(listingFloor, AGENTS_LISTING_FLOOR_MS / 4);
 
+  // The lease (step 12): looked at first two seconds in, once the informer has its copies, then on the
+  // keeper's own clock - renewed every 15 s by the holder, looked at every 5 s by any other process.
+  setTimeout(holderLeaseClock, 2_000);
   // Automations: the events log and its runs. Ticked in every process; recorded by the one holding
-  // the lease, which it gives back on the way out so a rollout hands over in a tick rather than in
-  // AUTO_LEASE_MS.
+  // the lease, which it gives back on the way out so a rollout hands over in a look rather than in
+  // the Lease's 45 s.
   setTimeout(() => automationTick().catch(() => {}), 8_000);
-  // Workspace statuses: derived by the same process, after the automations tick has taken the lease.
+  // Workspace statuses: derived by the same process, once the lease is taken.
   setTimeout(() => workspaceStatusTick().catch(() => {}), 12_000);
   setInterval(() => workspaceStatusTick().catch((e) => console.error('[dev-api] workspace statuses tick failed:', e.message || e)), STATUS_TICK_MS);
   setInterval(() => automationTick().catch((e) => console.error('[dev-api] automations tick failed:', e.message || e)), AUTO_TICK_MS);
@@ -16398,12 +16586,14 @@ server.listen(PORT, () => {
   setInterval(kickSeedRollout, SEED_ROLLOUT_EVERY_MS);
   setTimeout(() => strataBackupTick().catch(() => {}), 5 * 60_000);
   setInterval(() => strataBackupTick().catch((e) => console.error('[dev-api] strata backup tick failed:', e.message || e)), STRATA_BACKUP_TICK_MS);
+  // A stop (every release rolls this pod): the holder's work ends and the Lease is let go at once, so the
+  // new pod takes it at its next look rather than 45 s later. Then this process keeps answering for
+  // WRITE_FORWARD_DRAIN_MS while its endpoint leaves the Service, as ui-aggregator-api does: a write that
+  // still lands here is passed to the new holder, or refused with when to send it again, never made here.
   process.once('SIGTERM', () => {
-    try {
-      releaseAutoLease();
-    } finally {
-      process.exit(0);
-    }
+    holderLease.release()
+      .catch((e) => console.error('[dev-api] lease: letting it go failed:', e.message || e))
+      .finally(() => setTimeout(() => process.exit(0), WRITE_FORWARD_DRAIN_MS));
   });
 
 });

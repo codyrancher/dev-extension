@@ -52,6 +52,7 @@ import { c5Share, C5_SCATTERED } from './c5-share.mjs';
 import { step9Share, STEP9_SCATTERED } from './step9-share.mjs';
 import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
 import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
+import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { EXT_OPENAPI } from '../ext-api/ext-openapi.mjs';
 import {
@@ -1213,7 +1214,7 @@ test('both size budgets hold, and the queue\'s code is in dev-api\'s bundle and 
   // Step B4c's events shadow came after, then C3's caller gate, C4a's callers' writes and C4b's
   // automation writes, and each is measured out as B4b measured its own (tests/b4c-share.mjs,
   // tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).
-  const b4c = b4cShare(devSource) + B4C_SCATTERED + c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED + c4bShare(devSource) + C4B_SCATTERED + c5Share(devSource) + C5_SCATTERED + step9Share(devSource) + STEP9_SCATTERED + step10Share(devSource) + STEP10_SCATTERED + step11Share(devSource) + STEP11_SCATTERED;
+  const b4c = b4cShare(devSource) + B4C_SCATTERED + c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED + c4bShare(devSource) + C4B_SCATTERED + c5Share(devSource) + C5_SCATTERED + step9Share(devSource) + STEP9_SCATTERED + step10Share(devSource) + STEP10_SCATTERED + step11Share(devSource) + STEP11_SCATTERED + step12Share(devSource) + STEP12_SCATTERED;
 
   assert.ok(devSource.length - share - b4c < B4A_DEV_API + B4B_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it B4b's pieces and ${ b4c } B4c's`);
   assert.doesNotMatch(devSource, /https:\/\/api\.github\.com/, 'dev-api still calls no GitHub itself');

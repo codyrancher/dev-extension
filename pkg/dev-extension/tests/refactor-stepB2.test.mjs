@@ -45,6 +45,7 @@ import { c5Share, C5_SCATTERED } from './c5-share.mjs';
 import { step9Share, STEP9_SCATTERED } from './step9-share.mjs';
 import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
 import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
+import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -903,7 +904,7 @@ test('both size budgets hold, and Jira and Confluence moved from one bundle to t
   // And step B4b added My Work's queues, B4c the events shadow, C3 the caller gate, C4a the callers'
   // writes and C4b the automation writes, measured out the same way (tests/b4b-share.mjs,
   // tests/b4c-share.mjs, tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).
-  const b4b = b4bShare(devSource) + B4B_SCATTERED + b4cShare(devSource) + B4C_SCATTERED + c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED + c4bShare(devSource) + C4B_SCATTERED + c5Share(devSource) + C5_SCATTERED + step9Share(devSource) + STEP9_SCATTERED + step10Share(devSource) + STEP10_SCATTERED + step11Share(devSource) + STEP11_SCATTERED;
+  const b4b = b4bShare(devSource) + B4B_SCATTERED + b4cShare(devSource) + B4C_SCATTERED + c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED + c4bShare(devSource) + C4B_SCATTERED + c5Share(devSource) + C5_SCATTERED + step9Share(devSource) + STEP9_SCATTERED + step10Share(devSource) + STEP10_SCATTERED + step11Share(devSource) + STEP11_SCATTERED + step12Share(devSource) + STEP12_SCATTERED;
 
   assert.ok(b3.length > 1000, 'the credential section is found');
   assert.ok(devSource.length - b3.length - b4b < 688_823, `dev-api ships at ${ devSource.length }, ${ b3.length } of it step B3's helper and ${ b4b } step B4b's queues`);

@@ -65,7 +65,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 9 | Stage single writer, plus the Jira bug stage | done | 0.3.793 |
 | 10 | One Kubernetes informer in dev-api; step 9's leftovers out | done | 0.3.794 |
 | 11 | Retire the browser's reconcilers (installation stays) | done | 0.3.795 |
-| 12 | A real Lease object; writes forwarded to the holder | todo | |
+| 12 | A real Lease object; writes forwarded to the holder | built, to verify | |
 | 13 | Prefs `PATCH` (owner on writes skipped: one person per cluster) | todo | |
 | 14 | Review doc keyed by repo, atomic submit, composed frames | todo | |
 | 17 | Identity labels and backfill | todo | |
@@ -3393,6 +3393,224 @@ and the aggregator's budget argued again.
   - **The window:** until step 4, a workspace made without a Rancher URL of its own would take the
     throwaway's, since a new workspace copies the newest one's. The script watches the Installations through
     the window and names any made in it.
+
+## Step 12: a real Lease; writes made where it is
+
+### 12, as built
+
+- **What was there (mapped on 0.3.795).**
+  - **The lease** was `lease.json` on the workspaces disk (`/dev-workspaces/.automations/lease.json`,
+    `{ holder: <pod name>, at }`). `autoLease`, called at the start of every `automationTick` (every 5 s), read it,
+    wrote this process's name when it was absent, its own or older than 45 s by its `at`, and read it back: the
+    name in the file held it. On SIGTERM `releaseAutoLease` removed it when it was this process's, and the
+    process exited at once. It carried no address. Two processes writing in the same tick could each read their
+    own name back (CO-13), and a tick held up by a slow GitHub poll held the renewal up with it.
+  - **Holder-only work** (each reads `auto.holder` first): the automations' recording and runs
+    (`automationTick`: the GitHub poll, schedules, resource watches, settling runs), the status tick
+    (`workspaceStatusTick`, `statusTickNow`, `storedStagesDoc`), stage events (`stageWritten`), who-wants-what to
+    the GitHub store (`githubWanted`), the conversation listing (`listingWork`, its held document) and agents-api's
+    supervision, the events shadow, setups (`wsSetupTick`, `wsSetupKick`), removals (`wsDeleteTick`), renders
+    (`renderCheck`), idle stops (`idleStopTick`), the seed rollout (`kickSeedRollout`), Strata's backup, and the
+    holder's half of `POST /automations/events/poll` and `POST /my-work/queue/refresh`.
+  - **Writes whose state was one process's** (served wherever they landed): `/github/write` (`myWorkWritten` puts
+    the change in that process's memory and pushes it from there), `POST /workspaces` and `DELETE /workspaces/<n>`
+    (`wsLocked`, `wsTeardowns`: per-process locks over setup and removal records), the stage route (a non-holder
+    wrote the store and recorded no event; the holder heard of it from its minute read), prefs (read-merge-write),
+    review comments and drafts (files read, merged, written), conversations (the listing a write rings is the
+    holder's; on another process the ring did nothing), the token claim (checked in memory, then saved),
+    presence (`wsIdle`, the holder's memory), `/vpn/*` (`vpnDocHeld`), `/automations/mutes|team` (`auto.state`,
+    which the holder writes from memory), runs and the poll, setups' retries and hand-overs, prepares (`wsLocked`),
+    Strata's SQLite file (one writer avoids SQLITE_BUSY between two processes).
+  - **The Deployment** (live, 2026-11-15): one replica, `RollingUpdate` with `maxSurge 1`, `maxUnavailable 0`;
+    readiness `GET /` every 10 s (timeout 1 s, 3 failures); no liveness, no preStop; grace 30 s; progress deadline
+    600 s; one node (`local-node`). A roll starts the new pod, routes to it once its first probe passes, then
+    SIGTERMs the old one. So the two serve together for a second or so, plus the moment the old pod's endpoint takes
+    to leave the Service, and the new process runs for seconds before that without the lease. Nothing in the
+    strategy can remove the overlap without a gap: readiness gated on holding the lease would deadlock the roll
+    (the old pod lets go only when it is stopped, which waits for the new one to be Ready), and `Recreate` is the
+    20 s of 503s `rollWorkspaceApi` exists to avoid. So the overlap is made safe instead, and the Deployment is
+    unchanged.
+- **The Lease** (`dev-api/holder-lease.mjs`, inlined; every name `holderLease*`/`HOLDER_LEASE_*`).
+  - `coordination.k8s.io/v1` Lease `dev-system/dev-api-holder`. `holderIdentity` is `<pod>@<pod IP>` (the IP from
+    `os.networkInterfaces()`, eth0 first, since the Deployment has no downward-API env and `ensure` never updates
+    it). `leaseDurationSeconds` 45, renewed every 15 s; a process without it looks every 5 s.
+  - **Acquire and renew by `resourceVersion`.** A missing Lease is POSTed (a second POST is a 409); a free or
+    expired one is PUT over the version read; the holder renews by PUT over the object it last wrote (one call, a
+    409 if anyone wrote since). Of two processes acting on one read, exactly one write lands. A take of another's
+    Lease raises `leaseTransitions` and sets `acquireTime`; a renewal moves `renewTime` alone.
+  - **Expiry by the reader's own clock** (client-go's rule): a Lease is live while its `resourceVersion` changed
+    less than 45 s ago as this process saw it. The holder's `renewTime` is never compared with another clock. A
+    process that starts and finds a dead holder waits 45 s from its own first look.
+  - **Losing it stops the holder's work at once.** A 409 on the renewal, another live name in it, a renewal or read
+    that fails (each call bounded at 5 s), or `lease.json` naming a fresh older process: the keeper calls `onLose`
+    before the look returns. `holderLost` sets `auto.holder` false, forgets the held conversation document and ends
+    the resource watches; every holder-only loop reads `auto.holder` first. So a holder that cannot renew stops at
+    most about 25 s after its last renewal, well inside the 45 s anyone else waits. A renewal that fails and the
+    next look that finds its own name still there takes it again (`took`, `lost` and `took` on the counters).
+  - **Taking it** (`holderTook`): the disk is read (`autoLoad`, `loadWorkspaceStatuses`), then `auto.holder`, a
+    listing and a render check as before, and now a read of the stage store (`auto.stagesCaught`, `takeStages`)
+    that this process's first stage write waits for (`writeDerivedStages`). A stage the last holder wrote in the
+    instant it lost the lease and did not record is recorded then, so `stage.changed` stays one chain across the
+    hand-over; the ids are the store's, so one already recorded is not again. The pinned `automationTick` would
+    have read the store within 5 s anyway, but after the new holder's own first write, which diffs from the old
+    baseline and loses both moves (the test shows it).
+  - **A stop lets go.** SIGTERM: `holderLease.release()` stops the holder's work, takes `lease.json` back if it is
+    this process's, waits out a look in flight, and PUTs the Lease with an empty holder (`leaseDurationSeconds` 1).
+    The new pod takes it at its next look (5 s) or at once when a write needs it. The process then keeps answering
+    for `WRITE_FORWARD_DRAIN_MS` (5 s), as ui-aggregator-api does, while its endpoint leaves the Service, and exits.
+    It never takes the lease again while stopping.
+  - **The clock** (`holderLeaseClock`) starts 2 s after listen and runs on its own `setTimeout`, so a slow GitHub
+    poll in `automationTick` can no longer delay a renewal. `autoLease()` is now `return auto.holder` (the tick B4c
+    pins asks it, unchanged).
+  - **0.3.795 beside it (TRANSITIONAL, this release only).** While `lease.json` names another process and is
+    younger than 45 s (0.3.795's own rule), a process here takes nothing and names that process as the holder; it
+    finds its address by a GET of its pod. A process here that holds the Lease writes `lease.json` with its own name
+    (and address) at every renewal and removes it on a stop, so a 0.3.795 process started beside it (a rollback)
+    takes nothing either. One that holds the Lease and finds a fresh `lease.json` of another's steps back and lets
+    the Lease go. The shadow's `recorder` (B4c pins `shadowAnswer`) keeps reading the file, which the mirror keeps
+    right for this release.
+- **Writes made where the lease is** (`dev-api/write-forward.mjs`, inlined; `writeForward*`/`WRITE_FORWARD_*`;
+  `holderWrite` in server.mjs).
+  - **Where:** in the handler, after the caller gate (a refused caller is never passed on) and before every route,
+    the imperative ones too. Reads (GET, HEAD, OPTIONS) and upgrades never reach it.
+  - **What is passed on:** every write but `WRITE_FORWARD_LOCAL`, so a new write route is the holder's unless it
+    is named there. The test's static list holds all 88 write routes of the table, each decided (85 passed on,
+    3 local), and the two served before it (a pane's image and `/jira/`, both local); it fails on a route added
+    without a line.
+  - **Left where they land, and why:** `POST /conversations/<id>/(type|keys|thinking|image)` (agents-api is their
+    one writer and takes them one at a time per conversation; dev-api holds nothing of them, and a keystroke
+    refused for a roll would be a keystroke lost), and any write under `/jira/` (external-services-api's
+    pass-through of Jira's own API; nothing of it is kept here).
+  - **Passed on:** everything else, among them `/github/write` and `/github/refresh`, `POST /workspaces` and its
+    delete, prepare, running, role, setup retry, the token hand-over and its claim, presence, status refresh,
+    address-feedback, the stage route, `PUT /prefs/<owner>`, review comments and reply drafts, review runs,
+    `/my-work/queue/refresh`, Jira triage, dependabot reviews, every conversation write but the four above (create,
+    rename, end, queue, unqueue, context, start, fork, refresh, ring), prompts, focus and its cards, skills,
+    `/automations/*` (mutes, team, poll, runs, definitions), `/agents/<n>/trigger`, `/vpn/*`, tools, rancher-master,
+    Strata.
+  - **How:** over the pod network to the Lease's address on 8080 (`agent: false`, connect within 3 s, an answer
+    within 11 minutes, the aggregator's own bound). The body is read first (up to 16 MiB, the aggregator's limit) so
+    the write can go elsewhere if it was never sent. The caller's headers go as they came (the aggregator's
+    `authorization` and `x-dev-caller`, which the holder's gate checks again, content type, range), less the
+    connection's; the method, path and query as they came. The holder's answer comes back as it is, its status and
+    headers, with `x-dev-api-via` naming the process that passed it on.
+  - **The hop marker** `x-dev-api-hop` names the passing process. A process without the lease that is handed a
+    write carrying it answers 503 (`x-dev-api-busy: not-holder`) and never passes it on again. The holder serves it.
+  - **`x-dev-api-from`** carries the address the write first came from, because the holder tells an agent's
+    workspace by its pod's address (`callerOf`). The holder believes it only when the connection is a dev-api
+    pod's own (`holderPeerAt`: a pod LIST in dev-system with `app=dev-api` and that IP, held 10 s).
+  - **Nobody to send it to:** the process looks at the Lease once more first. It may take the lease itself (the old
+    holder let go for a stop) and then makes the write here, with the body it read (`req.devBody`, which `readBody`
+    serves). Otherwise 503 with `Retry-After: 2`, `x-dev-api-busy: unreachable`, and `{ error, retryInMs: 2000,
+    holder, notWritten: true }`. Nothing is written locally. A holder reached that broke off is a 502 that says the
+    change may or may not have been made, and is not sent elsewhere.
+  - **The hand-over in a roll,** as the tests run it: the new process B passes writes to A; A is stopped and lets go;
+    a write B passes on comes back `not-holder`, B looks, takes the free Lease and makes it; a write still landing on
+    A while it drains goes to B.
+  - **Toward a 0.3.795 holder** (the upgrade's roll only): a page's write (the gate believed its caller) is passed
+    on; one known only by its address (an agent's, or the page's service-proxy fallback) is a 503
+    `older-holder`, since 0.3.795 cannot read `x-dev-api-from` and would read the passing pod as a workspace
+    "system".
+  - **Which process made a write:** every answer carries `x-dev-api-pod`; a write the holder makes answers with
+    `servedBy: { pod, holder, forwardedBy }` in its JSON (the aggregator passes bodies, not headers). The spec's
+    description says a write may be a 503 with `Retry-After` while the lease changes hands.
+- **RBAC** (api.ts, `ensureWorkspaceApi`): a Role `dev-system/dev-api` with `get` and `update` on
+  `coordination.k8s.io` `leases` named `dev-api-holder`, and `create` on `leases` (a create cannot be narrowed by
+  name: the apiserver authorizes it before the object has one), and a RoleBinding `dev-system/dev-api` to the
+  `dev-api` ServiceAccount. Written before the source ConfigMap and its roll, so the new pod finds them at its first
+  look. The ClusterRole is unchanged. Live, `edit` (bound to dev-api by `dev-api-edit`, so it can grant `edit` to a
+  workspace) already includes every verb on leases; the Role says what dev-api does, as step 10's watch rules do.
+  No Role named `dev-api` existed in dev-system (there are `claude-credentials`, `external-services-api`,
+  `ui-aggregator-api`).
+- **Counters** on `GET /system/calls`:
+  - `lease`: `holds`, `holder` (`pod`, `ip`, `legacy`), the Lease `object` (holderIdentity, renewTime,
+    leaseTransitions, resourceVersion), `observedAt`, `readAt`, and since the start `took`, `lost`, `transitions`
+    (both), `acquired`, `renewed`, `takeovers`, `renewFailures`, `conflicts`, `released`, `errors`, `olderHolder`,
+    `lastError`, `lastLoss`;
+  - `forwarded`: `forwarded` by route and the holder's status, `unreachable` (the 503s) by route, `refused` by route
+    and why (`hop`, `older-holder`), `totals`, `last`;
+  - the Lease calls themselves as `k8s:update leases` (about 4 a minute on the holder), `k8s:get leases` (a
+    non-holder's looks, about 12 a minute, only during a roll) and `k8s:create leases` (once ever).
+  - `/automations/events`' `recorder` is the keeper's holder.
+- **Sizes.** dev-api 842,305 bytes shipped (step 11: 821,071): step 12's whole pieces 20,493
+  (`tests/step12-share.mjs`: the keeper 9,302, the forwarding 5,922, server.mjs's instance, take, loss, clock, peer
+  check and `holderWrite` 5,269), +741 inside code that was there (the file lease's two functions out; the hook,
+  the stamp, the held body, the take's stage read, the counters and the spec words in). **298,205 as the PUT
+  carries it** (step 11: 289,921; budget 900,000). ui-aggregator-api unchanged (**91,358 as sent**, 642 left);
+  external-services-api unchanged. seed/agent/boot.sh, seed/terminal-tools.sh and seed/tmux.conf unchanged; no
+  `containerPort`; no API version changed.
+- **Rollout** (the first page load of step 12's release, as admin). The page writes the Role and RoleBinding, then
+  dev-api's source, rolls it, and the rest as before.
+  1. **The new pod beside 0.3.795.** It takes nothing while the old process renews `lease.json`. A page's write that
+     lands on it is passed to the old pod (found by its pod name); an agent's is a 503 `older-holder` for those
+     seconds. The old pod, stopped, removes the file and exits at once (its own code); the new one takes the Lease at
+     its next look (at most 5 s) or at the next write, and a write sent to the gone pod in between is refused 503 and
+     not made. It then reads the disk, the stage store and the listing as a new holder always did.
+  2. **The Lease is created** by that first take (no Lease exists in dev-system today), named `dev-api-holder`.
+  3. **A tab on 0.3.795** keeps writing through the aggregator as before; its writes are the holder's like any other.
+  4. **Every later roll** (step 12 to 12+): the new pod passes writes to the holder; the holder lets go on SIGTERM and
+     drains 5 s; the hand-over is a second or two, with at most a few 503s carrying `Retry-After`.
+- **Rolling back** to step 11: check out `ed177f66` (0.3.795's code and the plan), set the next unused version,
+  build, publish, install. The step 12 pod lets go of the Lease and removes `lease.json` on its stop; the 0.3.795 pod
+  takes the file at its next tick. While both run, the old pod reads the step 12 holder's mirrored `lease.json` and
+  takes nothing, and makes the writes that land on it locally, as before step 12. Leftovers, harmless: the Lease
+  (free, unread), the Role and RoleBinding (that page does not remove them), and no data changed shape.
+- **Left for the release after:** stop reading and writing `lease.json` (holder-lease.mjs's `legacy`, server.mjs's
+  three `autoPath('lease.json')` in the keeper's wiring), and the shadow's `recorder` to the keeper once B4c's pin
+  lifts (about 2026-11-22). `auto.stageFeed`'s minute read stays a backstop until B4c's switch frees
+  `automationTick`.
+- **Not covered.**
+  - A setup or removal already running on a process when it loses the lease runs to its end there (as before); the
+    new holder's tick skips a name only when it is running in that same process.
+  - A process blocked for 45 s (the event loop, not the network) could resume holder work it had started before the
+    new holder takes over; Leases have no fencing token to stop that, here or in client-go.
+- **Tests** (`tests/refactor-step12.test.mjs`, 23).
+  - **The keeper against a fake apiserver** (Leases with resourceVersions, a 409 for a stale PUT or a second POST,
+    404s, an injected clock): the identity, the pod's address, MicroTime; acquire (GET 404, POST), renew (one PUT),
+    loss on a conflict and the next look naming the new holder; two processes on one read, for a create and a take,
+    one landing; expiry 45 s after the taker last saw the Lease move, not 44, and a dead holder found at start waited
+    out from the first look whatever its renewTime; a stop letting go and the next process taking it a second
+    later, the stopping one reading only, a stop during a renewal in flight; a failed renewal stopping the holder and
+    the next look taking its own Lease back; 0.3.795's `lease.json` held, aged out or removed, the mirror, a rollback
+    stepping this process back.
+  - **server.mjs's own pieces, run for real:** `holderTook`, `holderLost`, `autoLease` and `idleStopTick` on a real
+    keeper (the disk before the work; loss stopping the loop and forgetting the document at once); the stage chain
+    across a hand-over (`holderTook`, `takeStages`, `writeDerivedStages`, `stageWritten`, `readStagesMap` over the
+    real stage writer: the missed write recorded first, and both moves lost without the take's read); `callerOf`
+    and `holderPeerAt` (the first address believed from a dev-api pod only).
+  - **Two in-process dev-api-like servers** on 127.0.0.1 and 127.0.0.2, each with its own keeper, the real caller gate
+    and server.mjs's `holderWrite`, `readBody`, `send` and claim route over one shared disk: a write through the
+    non-holder made by the holder with the method, path, query, body, headers and caller as sent (and `servedBy`,
+    `x-dev-api-pod`, `x-dev-api-via`); reads and pane writes local; a refused caller never passed on; the hop marker
+    (503, never passed on twice; the holder serves one passed once); an unreachable holder (503 with `Retry-After`,
+    `retryInMs`, nothing written, counted); a 0.3.795 holder (a page's write passed on, an agent's refused); the
+    hand-over in a roll; the token claim granted exactly once of eight tabs over both processes, the non-holder
+    reading no setup, and still the winner's after the hand-over.
+  - **Static:** the list of all 88 write routes of the table and which are passed on; the handler's order (the pod
+    header, the gate, the hook before every route), the stamp, the held body; every holder-only loop asking first;
+    the keeper's wiring, its clock and the SIGTERM; the RBAC; the sizes.
+  - **Changed where step 12 legitimately changed them:** step 10's (`holderLost` forgets the document, `holderTook`
+    lists), step 11's (`holderTook` renders; `/system/calls`' line), C3's (`/system/calls`' line), and the B1, B2,
+    B4b, B4c, C1, C2, C3, C4a, C4b, C5, step 9, step 10 and step 11 dev-api pins, which now measure step 12's share
+    out. **1587 tests** (step 11 left 1564).
+- **To verify,** after a page on step 12's release has loaded and the dev-system pods have settled:
+  `scratchpad/mob/step12.mjs`, run as `docker run --rm --network host -v <mob>:/m -v /tmp/claude-1000/rtok:/rtok:ro
+  node:24 node /m/step12.mjs [--read-only] [--minutes 4] [--pr 19185] [--keep]`.
+  1. **Read-only** (`--read-only` stops here): the version labels; the dev-api pods; the Lease (holder, renewTime
+     moving within 16 s, transitions); the Role, the RoleBinding, and no lease rule on the ClusterRole; `lease` and
+     `forwarded` on `/system/calls` and the lease calls a minute; the spec's 503 note.
+  2. **Before any write:** stops if an automation listens to `stage.changed`, if the throwaway's events would push the
+     owner's out of the automations log (about 60 a minute; 654 of 2000 kept today), or if `lte-pr-<n>` has a setup
+     record or an Installation.
+  3. **The throwaway** `lte-pr-19185` (a review of a pull request merged long ago), made with no message; its stage held
+     once a second, alternating `findings` and `submitted`, through the aggregator, for the minutes asked. **The owner
+     rolls dev-api once inside that window** (`rollout restart` or the next release). Per write: the status, the pod
+     that made it and whether it held the lease, whether it came passed on, a refusal's retry hint. The Lease is read
+     every 2 s.
+  4. **Then:** every write made by the holder or refused 503 with nothing written (none by a process without the
+     lease, no other status); the throwaway's `stage.changed` events one per write, one chain, no id twice; the Lease's
+     holder changed once (two holders in order, `leaseTransitions` one higher); the new pod's counters. Let go, deleted,
+     its namespace gone.
 
 ## Verification rules
 

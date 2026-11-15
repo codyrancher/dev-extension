@@ -38,6 +38,7 @@ import { notePageRead, notePageWrite } from './page-calls';
 import { AGENT_SEED } from './agent-seed.generated';
 import { numbersIn } from './artifact-subjects.mjs';
 import { browserFallbackDue } from './dev-api/housekeeping.mjs';
+import { HOLDER_LEASE_NAME } from './dev-api/holder-lease.mjs';
 import { note } from './dev-log.mjs';
 import { source } from './source-cache.mjs';
 import { runningPods, forgetPod } from './pod-memo.mjs';
@@ -2539,6 +2540,34 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
   // new source calls it for everything GitHub, so it is installed - and rolled when its source
   // changed - before dev-api is. dev-api waits out the seconds between the two (external-services.mjs).
   await ensureExternalServicesApi(cluster).catch(() => undefined);
+
+  /*
+   * Step 12: the Lease that says which dev-api process is the one writer, `dev-api-holder` in
+   * dev-system (dev-api/holder-lease.mjs). Read and renewed by name; created once, which a rule cannot
+   * name, since the apiserver authorizes a create before the object has a name. A Role in dev-system
+   * rather than a rule in the ClusterRole below, so the right reaches that one namespace. Written
+   * before the source and its roll, so the pod a release starts finds it on its first look. The
+   * `edit` binding below grants leases too, for another reason; this says what dev-api does, as the
+   * ClusterRole's watch rules do. The keys in the order the apiserver hands them back, as there.
+   */
+  await ensureApiRules('rbac.authorization.k8s.io.roles', `${ namespace }/${ API_NAME }`, {
+    apiVersion: 'rbac.authorization.k8s.io/v1',
+    kind:       'Role',
+    metadata:   { namespace, name: API_NAME, labels },
+    rules:      [
+      {
+        apiGroups: ['coordination.k8s.io'], resourceNames: [HOLDER_LEASE_NAME], resources: ['leases'], verbs: ['get', 'update']
+      },
+      { apiGroups: ['coordination.k8s.io'], resources: ['leases'], verbs: ['create'] },
+    ],
+  });
+  await ensureApi('rbac.authorization.k8s.io.rolebindings', namespace, API_NAME, {
+    apiVersion: 'rbac.authorization.k8s.io/v1',
+    kind:       'RoleBinding',
+    metadata:   { namespace, name: API_NAME, labels },
+    roleRef:    { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: API_NAME },
+    subjects:   [{ kind: 'ServiceAccount', name: API_NAME, namespace }],
+  });
 
   // The script, rewritten whenever it differs, so an edit in this repo reaches a service that
   // already exists. It carries no templates of its own any more: those are Apps Plus apps, which

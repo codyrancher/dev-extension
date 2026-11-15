@@ -36,6 +36,7 @@ import { informerSoon } from '../dev-api/informer.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { step11Share, STEP11_SCATTERED, STEP10_DEV_API } from './step11-share.mjs';
+import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -590,7 +591,8 @@ test('the wiring: Installation and App events and the lease ask for the check; t
   const watching = fnOf(server, 'function watchKubernetes() {');
 
   assert.match(watching, /kube\.add\('apps', \{ path: APPS, onChange: \(\) => rendersSoon\(\) \}\);/);
-  assert.match(fnOf(server, 'function autoLease() {'), /listingTick\(\)[^\n]*\n[^\n]*\n\s+rendersSoon\(\);/);
+  // Taking the lease asks for it: since step 12 in holderTook, which the Lease's keeper calls.
+  assert.match(fnOf(server, 'function holderTook() {'), /listingTick\(\)[^\n]*\n[^\n]*\n\s+rendersSoon\(\);/);
   assert.match(server, /async bundle\(record\) \{\n\s+await wsRenderBundle\(record\.name, \{ why: 'setup', force: true \}\);\n\s+\},/);
   assert.doesNotMatch(server, /if \(held\) \{\n\s+return;\n\s+\}\n\s+const app = await k8s\(`\$\{ APPS \}/, 'a render no longer stops at a Bundle that exists');
   assert.equal((server.match(/wsRenderBundle\(/g) || []).length, 3, 'defined, the setup\'s and the check\'s');
@@ -599,7 +601,8 @@ test('the wiring: Installation and App events and the lease ask for the check; t
   assert.match(api, /apiGroups: \['appsplus\.io'\], resources: \['apps'\], verbs: \['get', 'list', 'watch'\]/);
   assert.match(api, /apiGroups: \['fleet\.cattle\.io'\], resources: \['clusters'\], verbs: \['get', 'list'\]/);
   // Renders are on /system/calls, counted since the start so one can be counted exactly.
-  assert.match(server, /informer: kube\.report\(\), renders: renderReport\(\) \};/);
+  // Step 12 put the lease's and the forwarded writes' counters after it.
+  assert.match(server, /informer: kube\.report\(\), renders: renderReport\(\)(, lease: holderLease\.report\(\), forwarded: writeForwards\.report\(\))? \};/);
 });
 
 // ── The token claim ─────────────────────────────────────────────────────────────────────────────
@@ -1132,7 +1135,7 @@ test('the size budgets hold: dev-api as sent, grown by step 11\'s pieces; the ag
   const share = step11Share(devSource);
 
   assert.ok(share > 12_000 && share < 20_000, `step 11's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP11_SCATTERED <= STEP10_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 11's`);
+  assert.ok(devSource.length - share - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED <= STEP10_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 11's`);
   for (const name of ['function renderFingerprint(', 'function wsRenderBundle(', 'const renderCheck = singleFlight(', 'function idleStops(', 'async function idleStopTick(', 'function setupTokenClaim(']) {
     assert.ok(devSource.includes(name), name);
   }

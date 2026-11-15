@@ -31,6 +31,7 @@ import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { step10Share, STEP10_SCATTERED, STEP9_DEV_API } from './step10-share.mjs';
 import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
+import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -871,10 +872,9 @@ test('podTool answers a tool that is not running from the copy, and asks the api
 test('the conversation listing is lease-gated, and the holder reads its document once and then holds it', async() => {
   assert.match(fnOf(server, 'async function listingWork() {'), /if \(noAgentPod \|\| !auto\.holder\) \{\n\s+return;\n\s+\}/);
   assert.match(fnOf(server, 'async function absorb(records, pod, podStartedMs, started) {'), /const doc = await conversationDoc\(!listingDocHeld\);\n\n\s+listingDocHeld = true;/);
-  const lease = fnOf(server, 'function autoLease() {');
-
-  assert.equal((lease.match(/listingDocHeld = false;/g) || []).length, 3, 'every way the lease is lost forgets the held document');
-  assert.match(lease, /else if \(took\) \{[^}]*listingTick\(\)\.catch\(/, 'taking the lease lists at once');
+  // Since step 12 the Lease's keeper calls holderLost for every way the lease is lost, and holderTook on taking it.
+  assert.match(fnOf(server, 'function holderLost(why) {'), /listingDocHeld = false;/, 'every way the lease is lost forgets the held document');
+  assert.match(fnOf(server, 'function holderTook() {'), /auto\.holder = true;\n[\s\S]*\n\s+listingTick\(\)\.catch\(/, 'taking the lease lists at once');
 
   // conversationDoc as it ships, over a ConfigMap that counts its reads.
   const run = (state) => {
@@ -1043,7 +1043,7 @@ test('the size budgets hold: dev-api as sent, grown by step 10\'s pieces; the ag
   const share = step10Share(devSource);
 
   assert.ok(share > 12_000 && share < 22_000, `step 10's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED <= STEP9_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 10's`);
+  assert.ok(devSource.length - share - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED <= STEP9_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 10's`);
   for (const name of ['function informerFor(', 'function informerSoon(', 'function watchKubernetes(', 'function registrarDownstream(']) {
     assert.ok(devSource.includes(name), name);
   }
