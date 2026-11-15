@@ -36,6 +36,7 @@ import {
 import { podStateText, forgetPushedLists } from './pod-state';
 import { forkTitle } from './pane-fork.mjs';
 import { socketAskSegment } from './socket-ask.mjs';
+import { uiAggStreamUrl } from './ui-aggregator-stream.mjs';
 import { watch as watchPath, pushed } from './events';
 
 /** Where the agents extension's API is. The agents extension made the agent pod, so this is its cluster. */
@@ -259,8 +260,12 @@ export function conversationPath(id: string, rest = ''): string {
  *
  * Both go in the path (socketPath), not the query: the query of an upgrade does not reach dev-api
  * through the service proxy, and while they went in it every terminal opened as claude at 80x24.
+ *
+ * Since step C5 it opens through ui-aggregator-api (`streams/terminal/proxy`, the same route after
+ * it), which carries the person to dev-api; `road: 'dev-api'` is the service proxy, which PodTerminal
+ * takes only for an open that learned the aggregator is absent (ui-aggregator-stream.mjs).
  */
-export function conversationTerminalUrl(id: string, mode = 'claude', size: { cols?: number; rows?: number } = {}): string {
+export function conversationTerminalUrl(id: string, mode = 'claude', size: { cols?: number; rows?: number } = {}, road: 'ui-aggregator-api' | 'dev-api' = 'ui-aggregator-api'): string {
   const query = new URLSearchParams({ mode });
   const cols = Math.floor(Number(size.cols) || 0);
   const rows = Math.floor(Number(size.rows) || 0);
@@ -270,28 +275,31 @@ export function conversationTerminalUrl(id: string, mode = 'claude', size: { col
     query.set('rows', String(rows));
   }
 
-  return socketPath(id, '/terminal', query.toString());
+  return socketPath(id, '/terminal', query.toString(), road);
 }
 
 /**
  * A socket of a conversation's on dev-api, with what it is asked for as the path's last segment
  * (socket-ask.mjs) rather than as its query, which an upgrade loses on the way through Rancher's proxy
- * and the apiserver's service proxy. A socket added here asks the same way.
+ * and the apiserver's service proxy. A socket added here asks the same way. Since step C5 on `road`:
+ * ui-aggregator-api's `streams/<kind>/proxy`, named for the route's last word (`terminal`, `chat`), or
+ * dev-api's service proxy; the route after the base is the same on both.
  */
-function socketPath(id: string, route: string, query: string): string {
+function socketPath(id: string, route: string, query: string, road: 'ui-aggregator-api' | 'dev-api'): string {
   const ask = socketAskSegment(query);
 
-  return `${ window.location.origin.replace(/^http/, 'ws') }${ DEV_API }${ conversationPath(id, route) }${ ask ? `/${ ask }` : '' }`;
+  return uiAggStreamUrl(route.slice(1), `${ conversationPath(id, route) }${ ask ? `/${ ask }` : '' }`, road, window.location.origin.replace(/^http/, 'ws'));
 }
 
 /**
  * The WebSocket an open chat's push comes on (step A5c): dev-api's `/conversations/{id}/chat`, which
  * dev-api passes through to agents-api, the way a terminal's is. `query` is the checked ask as it
  * travels (chat-socket.mjs, chatSocketQuery): where the page has read each transcript to, and what
- * the read needs to find it. It goes in the path, as a terminal's does (socketPath).
+ * the read needs to find it. It goes in the path, as a terminal's does (socketPath), on `road` as a
+ * terminal's (step C5).
  */
-export function conversationChatUrl(id: string, query: string): string {
-  return socketPath(id, '/chat', query);
+export function conversationChatUrl(id: string, query: string, road: 'ui-aggregator-api' | 'dev-api' = 'ui-aggregator-api'): string {
+  return socketPath(id, '/chat', query, road);
 }
 
 /** What `createConversation` is asked for: see POST /conversations in dev-api's OpenAPI document. */

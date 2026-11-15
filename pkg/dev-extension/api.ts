@@ -24,7 +24,7 @@ import {
 } from './ui-aggregator-install.mjs';
 import {
   UI_AGG_NAME, UI_AGG_APISERVICE, UI_AGG_CALLERS, UI_AGG_GROUP, UI_AGG_SERVICE_PORT, UI_AGG_STATE_PATH, UI_AGG_SCALERS, UI_AGG_READERS, UI_AGG_WRITERS, UI_AGG_ANSWERED_BY,
-  UI_AGG_KUBE_WRITERS, UI_AGG_SECRET_STORES, UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_CLOUD_NAMESPACE,
+  UI_AGG_KUBE_WRITERS, UI_AGG_SECRET_STORES, UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_CLOUD_NAMESPACE, UI_AGG_STREAMERS,
 } from './ui-aggregator-api/names.mjs';
 import { UI_AGG_SERVER } from './ui-aggregator-api.generated';
 import {
@@ -2873,6 +2873,8 @@ export async function ensureUiAggregatorApi(): Promise<void> {
   await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, UI_AGG_WRITERS, objects.writersRole, 'rules', base);
   // C4b: who may make the page's Kubernetes writes through it, aggregated into edit and admin.
   await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, UI_AGG_KUBE_WRITERS, objects.kubeWritersRole, 'rules', base);
+  // C5: who may open the page's streams through it, aggregated into edit and admin, as services/proxy is.
+  await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, UI_AGG_STREAMERS, objects.streamsRole, 'rules', base);
   await ensure('apps.deployments', namespace, UI_AGG_NAME, objects.deployment, base);
   await ensureVersioned('services', namespace, UI_AGG_NAME, objects.service, 'service', base);
   await ensureUiAggregatorApiService(objects, base);

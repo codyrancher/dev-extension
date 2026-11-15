@@ -17,6 +17,17 @@
 // the discovery entries, the names and /status keeping a store's owner out of it (1.8 KB). Nothing
 // smaller would hold them: the bodies are built here field by field on purpose, which is what costs.
 // The 1.8 KB left is less than any of C4b's resources but the smallest, so C5 argues its own.
+//
+// 92 KB since step C5, which adds 13.1 KB and took the process to 91.3 KB: the page's four streams as one
+// pass-through. The stream module (6.1 KB: the four kinds and their routes, the path and the refusals
+// made before dev-api is asked, 1.9 KB; the upgrade's pipe, which writes dev-api's answer back as it came
+// and joins the two connections, 2.4 KB; the event stream passed on as it arrives, 1.4 KB), the client's
+// `open`, which carries the token and the caller on an upgrade or a GET and says which failures never
+// reached dev-api (3.8 KB, the same rules as a write's), the upgrade listener with its front-proxy check
+// shared with requests and the counting (1.6 KB), the plain-GET route (0.5 KB), and discovery, the names,
+// /status and JSON's escaping (1.1 KB). Nothing is decoded or re-encoded, so there is no WebSocket code
+// here at all; what costs is saying no before dev-api is asked, and saying which no it was, since the page
+// falls back on two of them and must not on the rest. 0.7 KB is left: the next step argues its own.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -30,7 +41,7 @@ const generated = fs.readFileSync(path.join(here, '..', 'ui-aggregator-api.gener
 const source = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
 
 /** What ui-aggregator-api may ship as, as the PUT carries it. */
-const UI_AGG_BUDGET = 80_000;
+const UI_AGG_BUDGET = 92_000;
 
 test('the shipped ui-aggregator-api, as the PUT carries it, is under its budget', () => {
   const asSent = JSON.stringify({ 'server.mjs': source, version: '0.0.0' }).length;

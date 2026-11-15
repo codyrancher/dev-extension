@@ -18,7 +18,16 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pod-state-'));
 fs.writeFileSync(path.join(dir, 'pod-stub.mjs'), `
 export const AGENT_BASE = '/k8s/clusters/local';
 `);
-fs.writeFileSync(path.join(dir, 'pod-state.ts'), fs.readFileSync(path.join(PKG, 'pod-state.ts'), 'utf8').replace(/from '\.\/pod'/, "from './pod-stub.mjs'"));
+// Since step C5 the stream opens through ui-aggregator-api first (the real road module, taken from the
+// package), and notes which road it took (a stub that keeps the notes).
+fs.writeFileSync(path.join(dir, 'page-calls-stub.mjs'), `
+export const streamNotes = [];
+export function notePageStream(note) { streamNotes.push(note); }
+`);
+fs.writeFileSync(path.join(dir, 'pod-state.ts'), fs.readFileSync(path.join(PKG, 'pod-state.ts'), 'utf8')
+  .replace(/from '\.\/pod'/, "from './pod-stub.mjs'")
+  .replace(/from '\.\/page-calls'/, "from './page-calls-stub.mjs'")
+  .replace(/from '\.\/ui-aggregator-stream\.mjs'/, `from '${ pathToFileURL(path.join(PKG, 'ui-aggregator-stream.mjs')).href }'`));
 
 const { podStateText, podFeedState, resetPodState, PodStateUnavailable, forgetPushedLists } = await import(pathToFileURL(path.join(dir, 'pod-state.ts')).href);
 
@@ -194,6 +203,9 @@ test('an answer that is not ok, or too old, is that read\'s exec and not the ser
   assert.equal(await podStateText('/sessions'), 'fine', 'neither opened the circuit');
 });
 
+// The network here has no ui-aggregator-api (its road answers an unmarked 404, the group not served), so
+// every open falls back to dev-api's road, which is what this test is about; C5's own test has the
+// aggregator's road (refactor-stepC5.test.mjs).
 test('the stream goes through dev-api too, follows a read, and comes back after a blip', async() => {
   fakeClock();
   network({ serves: ['/sessions'] });

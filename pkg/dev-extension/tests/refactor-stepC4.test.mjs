@@ -54,6 +54,7 @@ import { setupSummary } from '../dev-api/workspace-setup.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { c4Share, C4_SCATTERED, C3_DEV_API } from './c4-share.mjs';
 import { c4bShare, C4B_SCATTERED } from './c4b-share.mjs';
+import { c5Share, C5_SCATTERED } from './c5-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkg = path.join(here, '..');
@@ -1411,9 +1412,9 @@ test('the process writes to dev-api from the forwarding route alone, and the siz
   for (const name of ['function uiAggDevApiWrite(', 'function uiAggDevApiTarget(', 'function uiAggDevApiAllowed(', 'async function write(', 'async function forwardRoute(']) {
     assert.ok(shipped.includes(name), name);
   }
-  // ui-aggregator-api: 70 KB since C4a and 80 KB since C4b (tests/ui-aggregator-api-size.test.mjs says
+  // ui-aggregator-api: 70 KB since C4a, 80 KB since C4b and 92 KB since C5 (tests/ui-aggregator-api-size.test.mjs says
   // why); C3 left it at 53,216.
-  assert.ok(agg < 80_000 && agg > 60_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  assert.ok(agg < 92_000 && agg > 60_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   // dev-api: under its PUT budget, and grown by C4a's pieces alone (tests/c4-share.mjs).
   const devSource = devApiSource();
   const share = c4Share(devSource);
@@ -1421,7 +1422,7 @@ test('the process writes to dev-api from the forwarding route alone, and the siz
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   assert.ok(share > 4_000 && share < 8_000, `C4a's pieces of dev-api: ${ share } bytes`);
   // C4b's automation writes came after, measured out as this measures C4a's (tests/c4b-share.mjs).
-  assert.ok(devSource.length - share - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED <= C3_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C4a's`);
+  assert.ok(devSource.length - share - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED <= C3_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C4a's`);
   // external-services-api is as B4c left it.
   const ext = read('ext-api.generated.ts');
 

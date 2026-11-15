@@ -319,7 +319,11 @@ test('the browser\'s client, through the pass-through: the version first, and a 
 
   try {
     fs.writeFileSync(path.join(dir, 'pod-stub.mjs'), `export const AGENT_BASE = 'http://127.0.0.1:${ portOf(front) }/k8s/clusters/local';\n`);
-    fs.writeFileSync(path.join(dir, 'pod-state.ts'), read('pod-state.ts').replace(/from '\.\/pod'/, "from './pod-stub.mjs'"));
+    // Since C5 its stream tries ui-aggregator-api's road first (the real module), and notes the road it took (a stub).
+    fs.writeFileSync(path.join(dir, 'page-calls-stub.mjs'), 'export function notePageStream() {}\n');
+    fs.writeFileSync(path.join(dir, 'pod-state.ts'), read('pod-state.ts').replace(/from '\.\/pod'/, "from './pod-stub.mjs'")
+      .replace(/from '\.\/page-calls'/, "from './page-calls-stub.mjs'")
+      .replace(/from '\.\/ui-aggregator-stream\.mjs'/, `from '${ pathToFileURL(path.join(PKG, 'ui-aggregator-stream.mjs')).href }'`));
     const { podStateText, resetPodState, PodStateUnavailable } = await import(pathToFileURL(path.join(dir, 'pod-state.ts')).href);
 
     try {

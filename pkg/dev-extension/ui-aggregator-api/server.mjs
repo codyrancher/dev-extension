@@ -11,8 +11,9 @@
 //
 // Since C3, dev-api's interface is an HTTP client built here (dev-api.mjs: dev-api's Service, with a
 // token this pod mints for dev-api's audience through `kube`) and handed to uiAggregator beside it.
-// Building it calls nothing: dev-api is asked only when a read route is, so a dev-api that is down
-// never keeps this process from starting or from being Ready.
+// Building it calls nothing: dev-api is asked only when a route that needs it is (a read, a write, and
+// since C5 a stream), so a dev-api that is down never keeps this process from starting or from being
+// Ready.
 import fs from 'node:fs';
 import { uiAggregator } from './aggregator.mjs';
 import { uiAggDevApiClient } from './dev-api.mjs';

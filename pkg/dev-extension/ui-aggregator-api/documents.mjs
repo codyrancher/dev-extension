@@ -29,6 +29,7 @@ import {
   UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_GROUP_VERSION, UI_AGG_WHOAMI, UI_AGG_WHOAMI_KIND, UI_AGG_WORKSPACES, UI_AGG_WORKSPACE_KIND, UI_AGG_SCALE, UI_AGG_STATUSES, UI_AGG_STATUS_KIND,
   UI_AGG_DEVAPIS, UI_AGG_DEVAPI_KIND, UI_AGG_PROXY,
   UI_AGG_SECRET_STORES, UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_AGENT_CREDENTIALS, UI_AGG_RANCHER_CREDENTIALS, UI_AGG_INSTALLATIONS,
+  UI_AGG_STREAMS, UI_AGG_STREAM_KIND,
 } from './names.mjs';
 import { uiAggRefusalMessage } from './front-proxy.mjs';
 
@@ -82,6 +83,11 @@ export function uiAggGroupDocument() {
  * or `watch`, so none is anything the sweeping controllers ask for: the garbage collector and quota
  * need both, and the namespace controller, which picks what says `delete`, picks only namespaced
  * resources, and `installations` is cluster-scoped, as an Apps Plus Installation is.
+ *
+ * Since C5, `streams` and its `proxy` subresource (streams.mjs), listed as `devapis` and its proxy are:
+ * the parent with its kind and no verbs, the subresource with `get` alone, since a stream is opened
+ * with a GET (a WebSocket's upgrade or an event stream) and nothing else is served there. `get` on a
+ * subresource is nothing a sweeping controller asks for: they pick resources by list, watch and delete.
  */
 export function uiAggResourceList() {
   return {
@@ -124,6 +130,12 @@ export function uiAggResourceList() {
       },
       {
         name: UI_AGG_INSTALLATIONS, singularName: 'installation', namespaced: false, kind: 'Installation', verbs: ['delete'],
+      },
+      {
+        name: UI_AGG_STREAMS, singularName: 'stream', namespaced: true, kind: UI_AGG_STREAM_KIND, verbs: [],
+      },
+      {
+        name: `${ UI_AGG_STREAMS }/${ UI_AGG_PROXY }`, singularName: '', namespaced: true, kind: `${ UI_AGG_STREAM_KIND }ProxyOptions`, verbs: ['get'],
       },
     ],
   };

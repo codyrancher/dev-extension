@@ -3,7 +3,8 @@
  * minutes, `window.__devCalls.writes()` the latest changes and the path each took (step C2; since C4a
  * every write to dev-api, and the stage store's and preferences' writes), and
  * `window.__devCalls.reads()` the latest reads moved behind ui-aggregator-api and the path that
- * served each (step C3). The browser half of the data-model refactor's measure
+ * served each (step C3), and `window.__devCalls.streams()` the latest streams opened and the road each
+ * took (step C5). The browser half of the data-model refactor's measure
  * (docs/data-model/refactor-plan.md, step 0); dev-api's half is GET /system/calls.
  *
  * Counted where the requests leave the page rather than at each call site - fifteen-odd places
@@ -90,10 +91,45 @@ export function notePageRead(read: PageRead): void {
   counter.count(`read:${ read.resource } via ${ read.path }`);
 }
 
+/** One stream opened (or refused) and the road it took (ui-aggregator-stream.mjs). */
+export interface PageStream {
+  /** hub, chat, terminal or agents. */
+  stream: string;
+  path: 'ui-aggregator-api' | 'dev-api';
+  /** 101 for a socket that opened, an event stream's HTTP status, or what the road answered when it did not. */
+  status: number;
+  why: string;
+  at: string;
+}
+
+const streams: PageStream[] = [];
+
+/**
+ * Note a stream and the road it took, since step C5 moved the page's streams behind ui-aggregator-api
+ * with dev-api's service proxy as the fallback while it is absent: `window.__devCalls.streams()` lists
+ * the latest, so a check can tell the hub, a chat and a terminal opened through the aggregator. A socket
+ * is noted when it opens (101), and when its open is refused and the page has asked why (the status the
+ * road answered: a 404 or a 503 is the fallback's cue, `path: 'dev-api'`). Counted too, as
+ * `stream:<kind> via <path>`, beside the socket's own `socket:` count.
+ */
+export function notePageStream(stream: PageStream): void {
+  streams.push(stream);
+  if (streams.length > WRITES_KEPT) {
+    streams.shift();
+  }
+  counter.count(`stream:${ stream.stream } via ${ stream.path }`);
+}
+
 /** What kind of socket a URL opens. */
 function socketKind(url: string): string {
   if (/\/exec\?/.test(url)) {
     return 'exec';
+  }
+  // The page's streams through ui-aggregator-api, since step C5: `ui-aggregator-api hub`, `... chat`, `... terminal`.
+  const aggregated = /\/namespaces\/dev-system\/streams\/([a-z]+)\/proxy\//.exec(url);
+
+  if (aggregated) {
+    return `ui-aggregator-api ${ aggregated[1] }`;
   }
   // A conversation's terminal, through dev-api since step A5b: the exec it replaced counted as `exec`.
   if (/\/services\/https?:dev-api:\d+\/proxy\/conversations\/[^/?]+\/terminal\b/.test(url)) {
@@ -162,5 +198,5 @@ export function countPageCalls(): void {
     };
   }
 
-  w.__devCalls = { report: (minutes = 5) => counter.report(minutes), writes: () => writes.slice(), reads: () => reads.slice() };
+  w.__devCalls = { report: (minutes = 5) => counter.report(minutes), writes: () => writes.slice(), reads: () => reads.slice(), streams: () => streams.slice() };
 }

@@ -631,6 +631,12 @@ async function fakeAgents(t, answer) {
 
 /** How the page reaches dev-api: Rancher's proxy and then the apiserver's service proxy. */
 const PROXY = '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
+/**
+ * How it has reached a socket since step C5: through ui-aggregator-api's streams, the same route after
+ * `proxy`. The rig's front hands an upgrade under it on as the aggregator does (streams.mjs): the route
+ * after `proxy`, the ask still in its path; refactor-stepC5.test.mjs has the aggregator itself.
+ */
+const STREAMS = /^\/k8s\/clusters\/local\/apis\/ui\.dev-extension\.ourhome\.dev\/v1alpha1\/namespaces\/dev-system\/streams\/(?:chat|terminal)\/proxy(?=\/)/;
 
 /** conversations.ts's socket URL builders as they ship, for a page served from `origin`. */
 async function pageUrls(origin) {
@@ -639,6 +645,7 @@ async function pageUrls(origin) {
   return tsModule([
     `import { isConversationId } from '${ pathToFileURL(path.join(PKG, 'conversation-id.mjs')).href }';`,
     `import { socketAskSegment } from '${ pathToFileURL(path.join(PKG, 'socket-ask.mjs')).href }';`,
+    `import { uiAggStreamUrl } from '${ pathToFileURL(path.join(PKG, 'ui-aggregator-stream.mjs')).href }';`,
     `const window = { location: { origin: ${ JSON.stringify(origin) } } };`,
     'const clusterBase = (cluster: string) => `/k8s/clusters/${ cluster }`;',
     lineOf(conversations, 'const STUDIO_CLUSTER ='),
@@ -700,10 +707,12 @@ async function devApiRig(t, { url, onExec = () => {} }) {
   const terminalRoute = new RegExp(/const wantsTerminal = \/(.+)\/\.exec\(url\.pathname\);/.exec(server)[1]);
   const sockets = new Set();
   const rig = {
-    ...made, execs, client, route: true, upgrades: 0, proxied: 0,
+    ...made, execs, client, route: true, upgrades: 0, proxied: 0, aggregated: 0,
   };
+  // A plain GET of a socket's path under the aggregator is its 426 (the page's probe after a refused
+  // open, ui-aggregator-stream.mjs): the aggregator is there.
   const front = http.createServer((req, res) => {
-    res.writeHead(404);
+    res.writeHead(STREAMS.test(req.url) ? 426 : 404);
     res.end();
   });
 
@@ -713,6 +722,9 @@ async function devApiRig(t, { url, onExec = () => {} }) {
     if (asked.startsWith(PROXY)) {
       asked = asked.slice(PROXY.length).replace(/\?.*$/, '');
       rig.proxied++;
+    } else if (STREAMS.test(asked)) {
+      asked = asked.replace(STREAMS, '');
+      rig.aggregated++;
     }
     const at = new URL(asked, 'http://dev-api');
     const chat = chatRoute.exec(at.pathname);
@@ -818,7 +830,8 @@ test('rollout: an agents-api from before the route is replaced once, and its ref
 test('dev-api: through the proxy a chat\'s ask arrives in the path; a query still works straight to dev-api, and is what the proxy loses', async(t) => {
   const file = conversation('p-ws-8', 'uuid-h', [line(1)]);
   const rig = await devApiRig(t, { url: `http://127.0.0.1:${ port }` });
-  const page = chatClient(rig.page.conversationChatUrl('p-ws-8', chatAsk({ off: Buffer.byteLength(`${ line(1) }\n`) })), {});
+  // The service proxy's road (the fallback since C5), which is the one that loses a query.
+  const page = chatClient(rig.page.conversationChatUrl('p-ws-8', chatAsk({ off: Buffer.byteLength(`${ line(1) }\n`) }), 'dev-api'), {});
 
   await page.first((f) => f.kind === 'read', 'the first read');
   assert.equal(rig.proxied, 1, 'it came the page\'s way, and the query would have been dropped');
@@ -890,7 +903,10 @@ test('dev-api: a terminal\'s mode, cols and rows arrive through the path form, w
   };
 
   // The page's builder, under the proxy: the shell at the size it measured.
+  assert.equal(await open(rig.page.conversationTerminalUrl('p-ws-1', 'shell', { cols: 120, rows: 40 }, 'dev-api')), '/conversations/terminal?id=p-ws-1&mode=shell&cols=120&rows=40');
+  // And on the aggregator's road (C5's default), the same route after its base, the same ask.
   assert.equal(await open(rig.page.conversationTerminalUrl('p-ws-1', 'shell', { cols: 120, rows: 40 })), '/conversations/terminal?id=p-ws-1&mode=shell&cols=120&rows=40');
+  assert.equal(rig.aggregated, 1);
   assert.equal(rig.proxied, 1);
   // The query form through the proxy: what every terminal was until now - claude, at 80x24.
   const front = new URL(rig.url('/')).port;
@@ -898,20 +914,22 @@ test('dev-api: a terminal\'s mode, cols and rows arrive through the path form, w
   assert.equal(await open(`ws://127.0.0.1:${ front }${ PROXY }/conversations/p-ws-1/terminal?mode=shell&cols=120&rows=40`), '/conversations/terminal?id=p-ws-1&mode=claude&cols=80&rows=24');
   // Straight to dev-api, the query form is still read.
   assert.equal(await open(rig.url('/conversations/agent-4/terminal?mode=agy&cols=90&rows=30')), '/conversations/terminal?id=agent-4&mode=agy&cols=90&rows=30');
-  assert.equal(fake.asked.length, 3);
+  assert.equal(fake.asked.length, 4);
 });
 
 // ── The page ────────────────────────────────────────────────────────────────────────────────
 
-test('the page: the push\'s URL is dev-api\'s through the service proxy, with the ask in its path, and its call counter names the socket', async() => {
+test('the page: the push\'s URL is dev-api\'s route, through the aggregator or the service proxy, with the ask in its path, and its call counter names the socket', async() => {
   const mod = await pageUrls('https://rancher.example');
   const query = chatSocketQuery({
     off: 5, soff: 0, sub: '', proj: PROJ, home: '/workspace/.home', cli: 'claude',
   });
-  const url = mod.conversationChatUrl('p-ws-1', query);
+  const url = mod.conversationChatUrl('p-ws-1', query, 'dev-api');
 
   // The ask is the last segment, since an upgrade's query does not reach dev-api through the proxy.
   assert.equal(url, `wss://rancher.example${ PROXY }/conversations/p-ws-1/chat/${ socketAskSegment(query) }`);
+  // Since C5 the aggregator's road is the default, with the same route after its base.
+  assert.equal(mod.conversationChatUrl('p-ws-1', query), `wss://rancher.example/k8s/clusters/local/apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-system/streams/chat/proxy/conversations/p-ws-1/chat/${ socketAskSegment(query) }`);
   assert.doesNotMatch(url, /\?/);
   assert.equal(socketAskOf(url.split('/').pop()).toString(), query);
   assert.ok(url.length < 400, `${ url.length } characters`);
@@ -920,7 +938,9 @@ test('the page: the push\'s URL is dev-api\'s through the service proxy, with th
   const { socketKind } = await tsModule([`export ${ fnOf(read('page-calls.ts'), 'function socketKind(') }`]);
 
   assert.equal(socketKind(url), 'dev-api chat');
-  assert.equal(socketKind(mod.conversationTerminalUrl('p-ws-1', 'shell', { cols: 80, rows: 24 })), 'dev-api terminal');
+  assert.equal(socketKind(mod.conversationTerminalUrl('p-ws-1', 'shell', { cols: 80, rows: 24 }, 'dev-api')), 'dev-api terminal');
+  assert.equal(socketKind(mod.conversationChatUrl('p-ws-1', query)), 'ui-aggregator-api chat');
+  assert.equal(socketKind(mod.conversationTerminalUrl('p-ws-1', 'shell', { cols: 80, rows: 24 })), 'ui-aggregator-api terminal');
   assert.equal(socketKind(`wss://h${ PROXY }/conversations/p-ws-1/chat?${ query }`), 'dev-api chat', 'and the query form a page from before this sends');
   assert.equal(socketKind(`wss://h${ PROXY }/events`), 'dev-api events');
 });
@@ -946,17 +966,20 @@ async function pageRig({ devApi, id, hidden = false }) {
     return answer.text;
   };
   // The page's own builder, so the push goes the way it does live: under the proxy, which drops a query.
-  rig.chatUrl = (conversation, query) => {
+  rig.chatUrl = (conversation, query, road) => {
     rig.urls.push(query);
 
-    return devApi.page.conversationChatUrl(conversation, query);
+    return devApi.page.conversationChatUrl(conversation, query, road);
   };
+  rig.notes = [];
+  rig.front = devApi.url('').replace(/^ws/, 'http');
   const push = chatSource.slice(chatSource.indexOf('  const pushed = ref(false);'), chatSource.indexOf('  /* ── Lifecycle'));
   const at = (file) => pathToFileURL(path.join(PKG, file)).href;
   const mod = await tsModule([
     `import { readFrames, readSpan, isFramed, frameNonce } from '${ at('chat-frames.mjs') }';`,
     `import { chatSocketQuery, chatSocketRetry, CHAT_SOCKET_OPEN_MS, CHAT_SOCKET_SILENCE_MS } from '${ at('chat-socket.mjs') }';`,
     `import { wasStable } from '${ at('events-retry.mjs') }';`,
+    `import { uiAggStreamProbe as probe } from '${ at('ui-aggregator-stream.mjs') }';`,
     `import { deriveState, parseEntries, noModelEvidence } from '${ at('chat-state.mjs') }';`,
     `import { settlePicked } from '${ at('chat-model.mjs') }';`,
     `import { agyPhase, agyTailText } from '${ at('agent-clis.mjs') }';`,
@@ -982,7 +1005,9 @@ async function pageRig({ devApi, id, hidden = false }) {
     'const prunePending = () => {};',
     'const clearManager = () => {};',
     'const projectKey = () => rig.proj;',
-    'const conversationChatUrl = (conversation: string, query: string) => rig.chatUrl(conversation, query);',
+    'const conversationChatUrl = (conversation: string, query: string, road: string) => rig.chatUrl(conversation, query, road);',
+    'const uiAggStreamProbe = (url: string) => probe(url, { fetch: (at: string, init: any) => fetch(`${ rig.front }${ at }`, init) });',
+    'const notePageStream = (note: any) => rig.notes.push(note);',
     'const readChat = (at: any, nonce: string) => rig.readChat(at, nonce);',
     ...['  async function poll(', '  async function readByAsking(', '  function absorb(', '  function derive('].map((h) => innerFn(chatSource, h)),
     push,
@@ -1036,7 +1061,9 @@ test('the page: once subscribed an idle chat makes no requests at all, and a lin
   assert.equal(rig.asks.length, asks, 'no read by asking');
   assert.equal(asks, 0, 'not even the first: the push brought it');
   assert.equal(rig.urls.length, 1, 'one socket');
-  assert.equal(devApi.proxied, 1, 'opened the page\'s way, under the proxy that drops a query: its ask came in the path');
+  // Since C5 the page's way is ui-aggregator-api's road, the ask still in the path.
+  assert.equal(devApi.aggregated, 1, 'opened the page\'s way, through the aggregator: its ask came in the path');
+  assert.deepEqual(rig.notes.map((n) => [n.stream, n.path, n.status]), [['chat', 'ui-aggregator-api', 101]], 'and noted for window.__devCalls.streams()');
   assert.equal(devApi.chatTally.opened, 1, 'one through dev-api');
   assert.equal((after.served['/chat'] || 0) - (before.served['/chat'] || 0), 0, 'agents-api answered no /chat');
   assert.equal(after.served['WS /conversations/chat'] - (before.served['WS /conversations/chat'] || 0), 1);

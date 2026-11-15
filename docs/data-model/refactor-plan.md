@@ -61,7 +61,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | done in shadow (B1-B4b live; B4c's events in shadow until the switch, judged after a week of real traffic, about 2026-11-22) | 0.3.779-0.3.785 |
-| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1-C4 done; C5 next) | 0.3.786- |
+| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1-C4 done; C5 built, to verify) | 0.3.786- |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
 | 10 | One Kubernetes informer in dev-api | todo | |
 | 11 | Retire the browser's reconcilers (installation stays) | todo | |
@@ -2302,6 +2302,312 @@ which are streams and C5's.
     for the second (`patch secrets` in dev-system, `delete appinstances.appsplus.io`) `c4b-nobody` not
     allowed; the 403 passed through is the tests'. Never try an impersonated write to check it.
 
+### C5, as built
+
+- **What moved: all four of the page's streams, in one step.** The hub (dev-api's `/events` socket, every
+  page), an open chat's push (`/conversations/{id}/chat/<ask>`), a conversation's terminal
+  (`/conversations/{id}/terminal/<ask>`) and the agent pod's pushed reads (`/agents-api/stream?watch=...`,
+  pod-state.ts's event stream) now open through ui-aggregator-api, which carries the person to the same
+  dev-api routes; dev-api's service proxy is the fallback only for an open that learned the aggregator is
+  absent. Not split, though the plan allowed it: the process's side is one pass-through for every kind
+  (the terminal costs one allowlist entry there), and each page site is a small change with its own
+  fallback, so splitting would have bought a second roll of the aggregator for nothing. The order of value
+  and risk, which is the order the live check should go in: the hub (every page, and the poll floor
+  carries the page if it fails), the chat (it reads by asking meanwhile), the agents' stream (a cache
+  layer: a read it lacks falls through to a request), the terminal last (the one a person types into, and
+  the one with a latency budget). Not moved: the hub's event-stream transport (`/events/stream?sub=`),
+  which a page uses only when no socket opened on either road (a chain that carries no WebSocket, such as
+  a shared preview on an untrusted certificate), and so stays on dev-api's road where it is reached.
+- **Where.** In the process: `ui-aggregator-api/streams.mjs` (the kinds and their routes, the path, the
+  refusals, the upgrade's pipe, the event stream), `dev-api.mjs` (`open`: the token and the caller on an
+  upgrade or a GET), `aggregator.mjs` (`identify`, shared by requests and upgrades; the `upgrade`
+  listener; the plain-GET route; `/status`'s `streams`), `documents.mjs` (discovery), `names.mjs`. In
+  dev-api: `server.mjs` (`upgradeCaller`, the gate before every upgrade; `callerOf`, below). In the page:
+  `ui-aggregator-stream.mjs` (the roads, the question after a refused open), `events.ts` (the hub),
+  `conversations.ts` (the chat's and the terminal's URLs take a road), `chat-conversation.ts` (the chat),
+  `components/PodTerminal.vue` (the terminal), `pod-state.ts` (the agents' stream), `page-calls.ts`
+  (`window.__devCalls.streams()`), `ui-aggregator-install.mjs` and `api.ts` (the RBAC).
+- **The shape: `GET /apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-system/streams/<kind>/proxy<dev-api's route>`.**
+  The kinds, each with exactly one dev-api route (anything else is a 404 before dev-api is asked):
+
+  | Kind | dev-api route after `proxy` | Transport |
+  |---|---|---|
+  | `hub` | `/events` | WebSocket |
+  | `chat` | `/conversations/<id>/chat/<ask>` | WebSocket |
+  | `terminal` | `/conversations/<id>/terminal/<ask>` | WebSocket |
+  | `agents` | `/agents-api/stream` with its `?watch=` query | event stream (a plain GET) |
+
+  Chosen over connect subresources on existing resources, and over C4a's `devapis/<area>/proxy` with
+  GETs allowed, for three reasons:
+  1. **Authorized by kind.** The apiserver parses it as resource `streams`, name `<kind>`, subresource
+     `proxy`, verb `get` (an upgrade is a GET; requestinfo.go maps GET to `get`), in dev-system, and
+     authorizes the person for exactly that before forwarding. So a role can grant `hub` and `chat` by
+     `resourceNames` and not `terminal` (typing into an agent), which `services/proxy` never could, and
+     which `devapis/conversations/proxy` could not (chat and terminal share an area).
+  2. **Long-running.** kube-apiserver's `LongRunningFunc` is `BasicLongRunningRequestCheck(verbs watch,
+     proxy; subresources attach, exec, proxy, log, portforward)` (pkg/controlplane/apiserver/config.go,
+     1.36, read), so a `proxy` subresource gets no 60 s request timeout
+     (`WithTimeoutForNonLongRunningRequests` skips it), no max-in-flight seat and no API Priority and
+     Fairness seat (priority-and-fairness.go: "Skip tracking long running non-watch requests"), and is not
+     waited for at shutdown. Connect subresources named `chat` or `terminal` would be none of those, and
+     would be cut at 60 s; they would also need parents (`conversations`) this group does not have.
+  3. **The route is dev-api's, unchanged.** The page swaps the base of the URL and nothing else (the ask
+     stays in the path on both roads), and the process checks the route against one pattern per kind
+     rather than mapping it: the kind's name is in the path twice (`streams/terminal/proxy/conversations/
+     p-x-1/terminal/<ask>`), which is the price of authorizing by kind.
+- **What was relied on about kube-aggregator's upgrade handling** (read in Kubernetes v1.36.0's source,
+  2026-11-15): `handler_proxy.go` `ServeHTTP` builds the backend location from the request's path and
+  `req.URL.Query().Encode()` (so through the aggregator even an upgrade's query would survive; it is the
+  service proxy's `ProxyREST.Connect` whose location has no query, the 0.3.776 lesson, and the ask stays
+  in the path because the page uses one form on both roads), answers 503 "service unavailable" while
+  the APIService is not Available, and for an upgrade (`httpstream.IsUpgradeRequest`: any `Connection`
+  header containing `Upgrade`, so WebSocket and SPDY alike) sets the front proxy's headers on the request
+  ahead of time (`transport.SetAuthProxyHeaders`: `X-Remote-User`, a line per `X-Remote-Group` and per
+  `X-Remote-Extra-<key>` value), because the upgrade path dials directly and "does NOT use the
+  proxyRoundTripper". apimachinery's `upgradeaware.go` `tryUpgrade` then dials with the round tripper's
+  TLS config (`proxy.DialURL` takes `TLSClientConfig` from the transport: the front proxy's client
+  certificate, the APIService's caBundle, server name `<service>.<namespace>.svc`), writes the request,
+  reads the backend's response head, and: on 101 writes the raw bytes it read (head and anything after)
+  to the hijacked client connection and copies both ways with `io.Copy` and no deadline until either side
+  ends (no rate limit: `MaxBytesPerSec` 0); on a status of 400 or more echoes the backend's response to
+  the client (10 s deadline; so a refusal needs a `Content-Length`, which streams.mjs and dev-api's gate
+  send); on any other status, or a failed dial, answers through the aggregator's responder, which is
+  always 503. The pod-only websocket rule (`AuthorizePodWebsocketUpgradeCreatePermission`, `create` as
+  well as `get`) lives in the pod subresources' REST storage (pkg/registry/core/pod/rest/subresources.go)
+  and does not apply to an aggregated group, so a terminal is authorized as `get` alone, which is why its
+  role is not aggregated into `view`. Not read: Rancher's own proxy for `/k8s/clusters/local/apis/...`;
+  it carries upgrades on that prefix for the service proxy's sockets today, and the live check confirms it
+  for the group's path.
+- **Idle timeouts.** None of the aggregator's or the apiserver's apply to an upgraded connection: the
+  apiserver's server has `ReadHeaderTimeout` 32 s and `IdleTimeout` 90 s (secure_serving.go) and no read
+  or write timeout, and neither applies once the connection is hijacked; `tryUpgrade` copies with no
+  deadline. Node's `requestTimeout` and `headersTimeout` stop at the upgrade, `server.timeout` is 0, and
+  the process sets none of its own. What does apply is what applied to the service proxy's sockets
+  before: Rancher's proxy and its ingress, which the hub's pings and the chat's 25 s beats already keep
+  busy; a terminal that is silent for long is as it was. An event stream through the aggregator is a
+  long-running GET with the same treatment, and Go's reverse proxy flushes `text/event-stream` at once.
+- **The process's side** (`streams.mjs`). A WebSocket arrives as the listener's `upgrade` event on the same
+  TLS connection, so `identify` (the front proxy's certificate and headers, as for every request) runs
+  first: no certificate, another CA's or no user is a 401 on the socket. Then the path must be a stream's
+  (404), the namespace dev-system (404), the kind's one route (404), the method GET (405), and the upgrade
+  `websocket` (400; an event stream with an upgrade 400). A plain GET of a socket's path is a 426
+  ("UpgradeRequired") without asking dev-api: the page's question after a refused open (below). Only then
+  is dev-api asked, by `devApi.open` with the upgrade's own headers (`Sec-WebSocket-Key`, `-Version`,
+  `-Protocol`, `Connection: Upgrade`, `Upgrade: websocket`) and nothing else of the request, plus this
+  process's token for the audience `dev-api` and `x-dev-caller` built from the vouched identity (C3's
+  client; a forged `x-dev-caller` the page sends never reaches dev-api). On dev-api's 101 its answer goes
+  back as it came (status line and raw headers, so its `Sec-WebSocket-Accept` for the page's key and its
+  chosen protocol), then any bytes dev-api sent after it, then the two connections are piped (`pipe` both
+  ways, `setNoDelay(true)` on both), and either side closing ends the other (a 2 s grace, then destroy).
+  Nothing is decoded or re-encoded: there is no WebSocket code in the process at all. What else can come
+  back, said on the socket with a `Content-Length` and closed:
+  - **never reached a handler** - dev-api's gate refused the caller (`callerRefused`; a 401 also drops
+    the held token), no token could be minted, or no connection within 5 s: a 503 that says so;
+  - **dev-api's own answer** - a 404 from a dev-api without the route, say: passed on, marked
+    `answeredBy: "dev-api"`;
+  - **answered and not upgraded** (a 2xx to an upgrade): 502.
+
+  An event stream (`agents`) is the same request without the upgrade, with its query as it came; dev-api's
+  2xx goes on with its status, `content-type`, `cache-control: no-store`, `x-accel-buffering: no` and
+  `x-state-api` (the version pod-state.ts checks), then its body as it arrives; the page going (the
+  response's close) ends dev-api's. Every stream asked for is logged with who and its route without the
+  ask (`for user-r4mdd: terminal stream /conversations/p-x-1/terminal answered 101 in 9 ms`) and counted
+  in `/status`'s `streams`: `opened`, `open` (now), `byKind`, `byStatus` (101 for a pipe), `last`; who only
+  in the log.
+- **dev-api's side.** dev-api's routes were already pass-throughs (A5b, A5c) and are unchanged; what is new
+  is that every upgrade meets the gate every request has met since C3: `upgradeCaller` runs
+  `callerIdentity.check` before any route, believes the aggregator's person beside its reviewed token and
+  puts it on the request (`req.devCaller`), serves a socket that claims nobody as before (the fallback
+  road, an older tab, a direct caller), and answers a claim it cannot prove with the gate's status and
+  `{error, callerRefused: true}`, so the aggregator answers 503 and nothing was opened. Counted on
+  `/system/calls` `inbound` without the ask: `ui-aggregator-api:GET /events`, `ui-aggregator-api:GET
+  /conversations/{name}/chat`, `.../terminal` (and `direct:` and `refused:` the same way); a TokenReview at
+  most once a minute per token, as for requests. **Fixed on the way: `callerOf` took the aggregator for a
+  workspace.** It finds a caller's workspace from the connection's address, and the aggregator's pod is in
+  `dev-system`, which its `^dev-(.+)$` read as a workspace called `system`; so since C4a dev-api's
+  `POST /workspaces/{n}/rancher-token` ("only from a dashboard") refused every hand-over that came through
+  the aggregator with a 403, and the hub's owner was looked up by address on every socket. Now a request
+  the gate believed (`req.devCaller`) is a page's, nobody's workspace, before any lookup.
+- **The page** (`ui-aggregator-stream.mjs`). Both roads end in the same dev-api route:
+  `/k8s/clusters/local/apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-system/streams/<kind>/proxy<route>`
+  and `/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy<route>`. Every
+  open starts on the aggregator's. **A WebSocket cannot say why its handshake was refused** (the browser
+  shows a close, 1006, and nothing else), so after a socket through the aggregator closes without ever
+  opening, the page asks once, with a plain GET of the same path on its own origin: the aggregator answers
+  426, while an absent one is answered by the apiserver as the upgrade was (404 for a group not served or
+  an older aggregator pod that does not know `streams`; kube-aggregator's 503 while the APIService is not
+  Available). Only a 404 or a 503 that nobody marked (`answeredBy`) is absent, and only then does that
+  open go by dev-api's service proxy, at once; anything else (426, a 403 that is the person's, a network
+  error) keeps the stream on the aggregator's road and its own close handling runs. **Never mid-stream:**
+  a stream that opened and dropped (a dev-api roll, an aggregator roll) is opened again on the
+  aggregator's road, and a fallback lasts one open, so nothing is remembered: an absent aggregator costs a
+  refused handshake and one GET per open, a present one nothing.
+  - **The hub** (events.ts): absent, the socket by dev-api's road now; the person refused (403), the poll
+    floor and a later try on the same road, never the event stream (that would route around them);
+    anything else, the rule from before C5 ("a socket that never opened is a transport this chain does not
+    carry"), so the event stream on dev-api's road, as a page on an untrusted origin has always had.
+  - **The chat** (chat-conversation.ts): absent, the push by dev-api's road now; else its own backoff on
+    the aggregator's road, reading by asking meanwhile as before.
+  - **The terminal** (PodTerminal.vue): absent, the same terminal by dev-api's road now
+    (`afterAggregatorRefused`); else `afterTerminalClose`, its two minutes of asking again, on the
+    aggregator's road. Nothing is done if a person's reconnect opened another socket meanwhile.
+  - **The agents' stream** (pod-state.ts): a fetch, so its status is read directly and no second request
+    is needed: an unmarked 404 or 503 fetches dev-api's road instead; anything else is the stream's
+    answer (a marked 404 is shown as a failed stream and retried on the aggregator's road).
+  - **Which road served:** `window.__devCalls.streams()` (fifty kept): `{stream: 'hub'|'chat'|'terminal'|
+    'agents', path: 'ui-aggregator-api'|'dev-api', status, why, at}`, noted when a socket opens (status
+    101, `why` the reason for the fallback when it was taken), when the question after a refused open is
+    answered (its status: 426, 403, or the 404/503 that sent it to dev-api), and for each event stream (its
+    HTTP status). Counted as `stream:<kind> via <path>`, beside `socket:ui-aggregator-api hub` (and `chat`,
+    `terminal`) for the sockets and `k8s:get streams/proxy` for the event stream and the questions.
+- **Readiness.** Unchanged and never dev-api's: `/readyz`, the clock, the TLS sync and discovery call
+  nothing of dev-api, and the stream routes call it only when a stream opens. With dev-api gone: `/readyz`
+  200, discovery and whoami 200, a stream 503 (tested). A dev-api roll drops every piped stream (dev-api's
+  side closes, the pipe ends the page's), and the page reopens each on the aggregator's road as it did
+  through the service proxy; an aggregator roll drops them too (the old pod exits five seconds after it
+  stops being Ready), and they reopen through the new pod.
+- **Discovery** now has fourteen resources: `streams` (kind `Stream`, no verbs) and `streams/proxy` (kind
+  `StreamProxyOptions`, `get`). `get` on a subresource is nothing the namespace controller, the garbage
+  collector or quota pick (they choose by `delete`, `list`, `watch`), so discovery stays static and never
+  depends on dev-api.
+- **RBAC.** One new ClusterRole, `ui-aggregator-api-streams`: `get` on `streams/proxy`, bound to no one,
+  labelled `aggregate-to-edit` and `aggregate-to-admin`, not `view`. `edit` and `admin` already grant `get`
+  on `services/proxy`, the road these streams took before, and `streams` live in dev-system beside dev-api,
+  so whoever could open them through dev-api's service proxy (a RoleBinding to `edit` or `admin` in
+  dev-system, or a cluster-wide one) may open them through this, and nobody new; the owner holds
+  `cluster-admin`. Not `view`: a terminal types into an agent's pane and the apiserver can only ever check
+  a socket's `get`. C6 can split it by `resourceNames` (`hub`, `chat`, `agents` for readers; `terminal`
+  apart). Kept current with `ensureVersioned`, installed after C4b's role and before the Deployment. **No
+  new right for the process**: it opens dev-api's streams with the token it has minted for dev-api since
+  C3, and impersonates no one for them.
+- **Sizes.** ui-aggregator-api 88,413 bytes, **91,290 as the PUT carries it** (C4b: 75,737 and 78,205);
+  **the budget is raised from 80,000 to 92,000**, said in `tests/ui-aggregator-api-size.test.mjs`: the
+  stream module 6.1 KB (the kinds, the path and the refusals 1.9 KB, the upgrade's pipe 2.4 KB, the event
+  stream 1.4 KB), the client's `open` 3.8 KB, the upgrade listener with the shared front-proxy check and
+  the counts 1.6 KB, the plain-GET route 0.5 KB, discovery, names, `/status` and JSON's escaping 1.1 KB.
+  There is no WebSocket code in it (nothing is decoded); what costs is refusing before dev-api is asked
+  and saying which refusal it was, since the page falls back on two and must not on the rest. 0.7 KB is
+  left. dev-api 777,439 bytes (C4b: 776,615): 818 in C5's whole pieces (`tests/c5-share.mjs`: the gate on
+  upgrades, its call, the `callerOf` line) and 6 inside code that was there (the dispatcher's `async `);
+  274,453 as the PUT carries it (budget 900,000). external-services-api unchanged (143,846). `boot.sh`,
+  `terminal-tools.sh`, `tmux.conf` unchanged; no API version changed (the new resources are in
+  `v1alpha1`).
+- **Rollout** (the first page load of C5's release, as admin). The page writes dev-api's source and rolls
+  it, then the aggregator's source (rolled), the streams role (created, aggregated into `edit` and `admin`
+  within a second) and the APIService's stamp. Each window falls back or is the status quo, and the
+  APIService stays Available (discovery is static):
+  1. a C4b aggregator pod still serving: it does not know `streams` (an upgrade there is answered 404, or
+     its socket is dropped and kube-aggregator answers 503; its plain GET is the 404 "is not served"), so
+     each socket's question finds it absent and the socket opens by dev-api's road, noted `path:
+     'dev-api'`; the agents' stream reads the 404 directly and does the same;
+  2. a C5 aggregator with a C4b dev-api (dev-api rolls first, so only if its roll is the slower): a C4b
+     dev-api does not gate upgrades, so it serves the stream and records no caller;
+  3. a person who is not the owner, in the second before the controller aggregates the role into `edit`:
+     the question answers 403, which is theirs: the hub stays on its poll floor and tries again, a chat
+     reads by asking, a terminal says it cannot connect and asks again for two minutes; the owner's
+     `cluster-admin` is unaffected;
+  4. a tab on an older release opens every stream by the service proxy as before, counted `direct:` on
+     `/system/calls`;
+  5. every open stream drops once in each roll (dev-api's or the aggregator's) and reopens on the
+     aggregator's road.
+- **Rolling back** to C4b: check out `d767ec44` (the plan with C4b verified, release 0.3.791's code), set
+  the next unused version, build, publish, install. That page rewrites the aggregator's source (no
+  `streams`) and dev-api's (no gate on upgrades), and opens every stream by the service proxy. It does not
+  know `ui-aggregator-api-streams`: remove it by hand (`kubectl delete clusterrole
+  ui-aggregator-api-streams`; harmless if left, it grants a resource a C4b pod answers 404). Nothing C5
+  recorded outlives it. Removing the whole aggregator: as C1's list, with this ClusterRole added to step
+  5's.
+- **Not covered.** The hub's event-stream transport (above). A downstream cluster (the page's streams are
+  all on `local`). Rancher's proxy carrying an upgrade on the `/apis/<group>` path, and its idle limits,
+  are expected from the service proxy's sockets, not read; the live check confirms them. Latency is the
+  live check's: the new hop is the apiserver to the aggregator over TLS on the pod network and one more
+  pipe, expected to add a millisecond or two to A5b's 7.7 ms median, well inside the partition's 50 ms. A
+  `get` is all the apiserver can check for a terminal (above). The process's own idle sockets have no TCP
+  keepalive, as dev-api's relay has none.
+- **Tests** (`tests/refactor-stepC5.test.mjs`, 19). Discovery (the two, last; nothing a sweeping controller
+  asks for; over the wire with a dev-api that fails if asked). The path: each kind its one route, the ask
+  in the path and no query on a socket's, every page URL accepted by the process's checks, and fourteen
+  refusals before dev-api. **End to end over real TLS with Node's own WebSocket client**, through a fake
+  apiserver that forwards an upgrade as kube-aggregator 1.36 does (a direct TLS dial with the front proxy's
+  certificate, the person's headers set ahead, then the bytes piped) to the real aggregator and on to a
+  dev-api running the shipped `upgradeCaller` over the real gate: a terminal's text, every byte value as
+  binary, and a 70,000-byte frame come back exactly; the protocol negotiated by dev-api reaches the page;
+  dev-api sees its route with the ask, the token for its audience and the front proxy's person, not the
+  page's forged `x-dev-caller` or `Authorization`; the page's close reaches dev-api and dev-api's close
+  frame (code and reason) reaches the page; dev-api going away ends the page's socket (1006); a chat and
+  the hub the same way; logged with who and no ask, `/status` naming no one, `open` back to 0. No
+  certificate, another CA's or no user: 401 and dev-api never asked. dev-api's gate refusing: 503, not
+  marked, the token dropped. dev-api's own 404 marked; not upgraded 502; unreachable 503; a plain GET 426
+  and a POST 405 without dev-api. The agents' event stream through the same apiserver: its query arrives,
+  its first bytes before it ends, `x-state-api` passed on, and dev-api let go when the page aborts.
+  Readiness with dev-api gone. dev-api: the gate on upgrades (believed, nobody, refused and marked; counted
+  without the ask; one review held), the dispatcher's order, and `callerOf` for a vouched person. The page:
+  the roads; the question's verdicts (unmarked 404 and 503 absent; 426, 403, marked ones and network errors
+  not); **the hub run for real** (events.ts over stubs): opened on the aggregator's road and noted, a drop
+  reopened there with no question; absent, dev-api's road at once and the next open the aggregator's
+  again; present, the event stream; 403, neither; **the chat's push run for real** (its code over a fake
+  socket) the same; the terminal's `afterAggregatorRefused`; pod-state's stream on both roads and a marked
+  404 kept; `window.__devCalls.streams()` and the socket counts; the URL shapes the live scripts pick
+  sockets by. The RBAC body and install order, the process's rights unchanged, the one call site of
+  `open` per transport, the sizes. Changed where C5 legitimately changed them: A3's and pod-state's rigs
+  (pod-state imports the road module and notes), A5b's (the terminal URL's road, `connect` and its close),
+  A5c's (the rig's front now also plays the aggregator's road; the page's push opens there; the service
+  proxy's tests name that road), C3's (the resource list, `__devCalls`, the caller header's uses), C4b's
+  (its slice of discovery), the budget in C1-C4b, and the B1, B2, B4b, B4c, C1, C2, C3, C4a and C4b dev-api
+  pins, which now measure C5's share out. 1505 tests (C4b left 1486).
+- **To verify (read-only where possible),** after a page on C5's release has loaded and the dev-system
+  pods have settled. `$B` is `https://rancher.ourhome.dev/k8s/clusters/local`, `$G` is
+  `$B/apis/ui.dev-extension.ourhome.dev/v1alpha1`, and `-H "Authorization: Bearer $(cat rtok)"` is on each
+  curl (never print it).
+  - **The process and discovery:** `$B/api/v1/namespaces/dev-system/services/https:ui-aggregator-api:443/proxy/status`:
+    `release` C5's, `ready` true, `streams` present. `$G`: fourteen resources, `streams` with `[]` and
+    `streams/proxy` with `["get"]`; the APIService `Available`; `kubectl api-resources
+    --api-group=ui.dev-extension.ourhome.dev` exits 0 (the namespace-stall guard).
+  - **The RBAC:** `$B/apis/rbac.authorization.k8s.io/v1/clusterroles/ui-aggregator-api-streams` with the two
+    labels; `.../clusterroles/edit` and `admin` list `streams/proxy` with `get`, `view` does not.
+    SubjectAccessReviews for `{"group":"ui.dev-extension.ourhome.dev","resource":"streams","subresource":"proxy","verb":"get","namespace":"dev-system","name":"terminal"}`:
+    `user-r4mdd` with the authenticated groups allowed, `c5-nobody` not.
+  - **Without the page, harmless:** `curl -s $G/namespaces/dev-system/streams/hub/proxy/events` (a plain
+    GET) answers 426 `UpgradeRequired` and dev-api is not asked; `curl -s -N
+    "$G/namespaces/dev-system/streams/agents/proxy/agents-api/stream?watch=sessions"` streams `: open` and
+    `data:` lines (Ctrl-C to stop); the aggregator's log has `for user-r4mdd: agents stream
+    /agents-api/stream answered 200 in ... ms`.
+  - **The page, on a throwaway workspace `<ws>`:** in the visible tab's console,
+    `window.__devCalls.streams()` has `{stream: 'hub', path: 'ui-aggregator-api', status: 101, why: ''}`
+    and the same for `agents` with 200; open a conversation's chat: `chat` 101; switch it to the terminal:
+    `terminal` 101. None says `path: 'dev-api'`. `window.__devCalls.report(5).perMinute` has
+    `socket:ui-aggregator-api hub`, `... chat`, `... terminal`, `stream:<kind> via ui-aggregator-api`,
+    and no `socket:dev-api events|chat|terminal` (the fallback was not used). The socket URLs:
+    `wss://rancher.ourhome.dev/k8s/clusters/local/apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-system/streams/terminal/proxy/conversations/<id>/terminal/<ask>`,
+    `.../streams/chat/proxy/conversations/<id>/chat/<ask>`, `.../streams/hub/proxy/events`; the event
+    stream `.../streams/agents/proxy/agents-api/stream?watch=...`. `scratchpad/mob/typing.mjs` picks the
+    terminal by `terminal` in its URL and `stepA5c.mjs` the chat by `/chat\b` and decodes the ask from the
+    URL's end, so both pick these unchanged.
+  - **Typing latency** (`typing.mjs`): keystroke frame to first frame back within about 50 ms of A5b's
+    median 7.7 ms (p90 11.6 ms); a narrower window still sends channel 4. **The chat push**
+    (`stepA5c.mjs`): the user's line and claude's reply on the socket as before (578 ms and 2044 ms from
+    `POST .../type` in A5c), no `/agents-api/chat` reads while it is open.
+  - **The counters:** the aggregator's `/status` `streams`: `byKind` with `hub`, `agents`, `chat`,
+    `terminal`, `byStatus` `{"101": n, "200": m}` and, after the 426 check above, `"426": 1`; `open` the
+    sockets and event streams held now; `devApi.failed` not rising. Its log: one `for user-r4mdd: <kind>
+    stream <route> answered 101` per open. dev-api's
+    `$B/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy/system/calls?minutes=5`: `inbound`
+    has `ui-aggregator-api:GET /events`, `ui-aggregator-api:GET /conversations/{name}/chat`,
+    `ui-aggregator-api:GET /conversations/{name}/terminal` and `ui-aggregator-api:GET /agents-api/stream`,
+    no `direct:GET /events` from this tab, `callers.refused` 0, and `/system/agents-api`'s terminals and
+    chats opened as before.
+  - **Reconnects after a roll:** delete the aggregator's pod (or wait for the next release): the hub, an
+    open chat and a visible terminal reopen, and `streams()` notes each again on `ui-aggregator-api`.
+    The same after a dev-api roll.
+  - **The fallback** (optional live; the tests run it for every stream). CDP's `Fetch` domain does not
+    intercept a WebSocket handshake, so it takes two: refuse the socket (`Network.setBlockedURLs` with
+    `wss://*streams/chat/proxy*`; expected to block a WebSocket as DevTools' request blocking does, not
+    tried) and answer the page's question as an unavailable APIService would (`Fetch.enable` on
+    `https://*streams/chat/proxy*`, fulfilled 503 with a text body). Then opening a chat notes `{stream:
+    'chat', path: 'dev-api', status: 503, why: 'ui-aggregator-api answered 503'}` and then `dev-api` 101,
+    and the chat pushes as before. With only the socket blocked the question answers 426 (the aggregator
+    is there): no fallback, the chat reads by asking and tries the aggregator's road again.
+
 ### C4b, planned
 
 (Built: see "C4b, as built" above. What changed from this plan: the secret store is `secretstores`, one
@@ -2365,7 +2671,9 @@ and the aggregator's budget argued again.
   and the remaining Kubernetes writes the page makes through Steve outside the install step
   (Installations, Settings' Secrets, scaling, deletes) through the impersonating client. Step 11
   (retire the browser's reconcilers) follows.
-- **C5, streams.** The hub's pushes, the chat and the terminals become WebSocket upgrades to the
+- **C5, streams.** (Built: see "C5, as built" above. What changed from this proposal: all four of the
+  page's streams moved in one step, the agents' event stream with them; the shape is
+  `streams/<kind>/proxy<dev-api's route>`.) The hub's pushes, the chat and the terminals become WebSocket upgrades to the
   aggregator through Rancher's proxy and the apiserver (both pass upgrades; their asks stay in a
   base64url path segment, since an upgrade loses its query on that path), piped to dev-api's existing
   pass-throughs (A5b, A5c). Checks: A5b's typing latency, a chat's reply time, reconnecting after a roll

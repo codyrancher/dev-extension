@@ -43,6 +43,13 @@
 //     are cluster-scoped, so only a cluster-wide binding grants them, and the second check is Apps
 //     Plus's own (delete appinstances), which edit and admin do not carry. No new right for the process:
 //     these are made through C2's impersonation, which is unchanged;
+//   - since C5, a ClusterRole granting `get` on streams/proxy (the page's streams: a WebSocket's
+//     upgrade is a GET, and so is an event stream), bound to no one: aggregated into `edit` and
+//     `admin`, which already grant `get` on `services/proxy`, the road those streams took before, so
+//     whoever could open them through dev-api's service proxy in dev-system may open them through this,
+//     and nobody new. Not into `view`: a terminal types into an agent's pane, and the apiserver can only
+//     ever check a socket's `get`. No new right for the process: it opens them with the token it mints
+//     for dev-api since C3;
 //   - the Deployment: one replica, rolled with a surge so a serving pod is always there, Ready only
 //     while it serves TLS with a certificate the APIService trusts (its `/readyz`);
 //   - the Service in front of it;
@@ -58,6 +65,7 @@ import {
   UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_APISERVICE, UI_AGG_NAME, UI_AGG_SERVICE_PORT, UI_AGG_PORT, UI_AGG_TLS_SECRET, UI_AGG_WHOAMI, UI_AGG_CALLERS, UI_AGG_READY_PATH,
   UI_AGG_WORKSPACES, UI_AGG_SCALE, UI_AGG_SCALERS, UI_AGG_FORWARDED_EXTRAS, UI_AGG_STATUSES, UI_AGG_READERS, UI_AGG_DEVAPIS, UI_AGG_PROXY, UI_AGG_WRITERS,
   UI_AGG_KUBE_WRITERS, UI_AGG_SECRET_STORES, UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_AGENT_CREDENTIALS, UI_AGG_RANCHER_CREDENTIALS, UI_AGG_INSTALLATIONS,
+  UI_AGG_STREAMS, UI_AGG_STREAMERS,
 } from './ui-aggregator-api/names.mjs';
 
 /** The RoleBinding in kube-system that lets the process read the front proxy's settings. */
@@ -177,6 +185,15 @@ export function uiAggregatorObjects({ namespace }) {
         { apiGroups: [UI_AGG_GROUP], resources: [UI_AGG_RANCHER_CREDENTIALS], verbs: ['create'] },
         { apiGroups: [UI_AGG_GROUP], resources: [UI_AGG_INSTALLATIONS], verbs: ['delete'] },
       ],
+    },
+    streamsRole: {
+      apiVersion: `${ rbac }/v1`,
+      kind:       'ClusterRole',
+      metadata:   {
+        name:   UI_AGG_STREAMERS,
+        labels: { ...labels, 'rbac.authorization.k8s.io/aggregate-to-admin': 'true', 'rbac.authorization.k8s.io/aggregate-to-edit': 'true' },
+      },
+      rules: [{ apiGroups: [UI_AGG_GROUP], resources: [`${ UI_AGG_STREAMS }/${ UI_AGG_PROXY }`], verbs: ['get'] }],
     },
     deployment: {
       apiVersion: 'apps/v1',

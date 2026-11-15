@@ -22,6 +22,10 @@
 // until a release replaces it - and that is asked for again by itself (afterTerminalClose). Any
 // other pane (a pod the host finds itself, another namespace, a command that carries itself
 // elsewhere) is the exec subresource as before.
+//
+// Since step C5 that socket opens through ui-aggregator-api (`streams/terminal/proxy`, dev-api's same
+// route after it), which carries the person to dev-api, and by dev-api's service proxy only for an
+// open that learned the aggregator is absent (afterAggregatorRefused).
 import { allHash } from '@shell/utils/promise';
 import { base64Decode, base64Encode } from '@shell/utils/crypto';
 import Socket, {
@@ -38,6 +42,8 @@ import { agentPod, sessionCommand } from '../agent';
 import { writeConversationImage, conversationTerminalUrl } from '../conversations';
 import { isConversationId } from '../conversation-id.mjs';
 import { terminalRetry } from '../terminal-socket.mjs';
+import { uiAggStreamProbe } from '../ui-aggregator-stream.mjs';
+import { notePageStream } from '../page-calls';
 import { readPrefs } from '../prefs';
 import ChatPane from './ChatPane.vue';
 
@@ -301,6 +307,10 @@ export default {
       retries:      0,
       retryTimer:   null,
       retrying:     false,
+      // The road the next conversation's socket opens on (C5): ui-aggregator-api's unless the open
+      // before it learned it is absent, and why ('' for the aggregator's).
+      road:         'ui-aggregator-api',
+      roadWhy:      '',
       terminal:     null,
       fitAddon:     null,
       socket:       null,
@@ -652,9 +662,15 @@ export default {
      */
     connect(pod) {
       const target = this.terminalTarget();
-      const url = target ? conversationTerminalUrl(target.id, target.mode, this.terminalSize()) : this.podExecUrl(pod);
+      const road = this.road;
+      const because = this.roadWhy;
+      const url = target ? conversationTerminalUrl(target.id, target.mode, this.terminalSize(), road) : this.podExecUrl(pod);
       const socket = new Socket(url, false, 0, 'base64.channel.k8s.io');
+      let opened = false;
 
+      // A fallback lasts one open: the next one tries the aggregator again.
+      this.road = 'ui-aggregator-api';
+      this.roadWhy = '';
       this.heard = null;
 
       socket.addEventListener(EVENT_CONNECTING, () => {
@@ -663,6 +679,12 @@ export default {
       });
 
       socket.addEventListener(EVENT_CONNECTED, () => {
+        opened = true;
+        if (target) {
+          notePageStream({
+            stream: 'terminal', path: road, status: 101, why: because, at: new Date().toISOString(),
+          });
+        }
         this.state = 'open';
         this.fit();
         this.flush();
@@ -680,7 +702,11 @@ export default {
       socket.addEventListener(EVENT_DISCONNECTED, () => {
         this.state = 'closed';
         if (target && !socket.devLeaving) {
-          this.afterTerminalClose();
+          if (!opened && road === 'ui-aggregator-api') {
+            this.afterAggregatorRefused(socket, url, pod);
+          } else {
+            this.afterTerminalClose();
+          }
         }
       });
 
@@ -761,6 +787,33 @@ export default {
       const { cols = 0, rows = 0 } = this.terminal || {};
 
       return cols >= MIN_COLS && rows >= MIN_ROWS ? { cols, rows } : {};
+    },
+
+    /**
+     * A conversation's terminal through ui-aggregator-api closed without opening (C5). A socket cannot
+     * say why, so its path is asked once with a plain GET (ui-aggregator-stream.mjs): a 404 or a 503
+     * nobody marked is the aggregator absent, and the same terminal opens by dev-api's service proxy at
+     * once; anything else (the aggregator there, the person refused) is a close like any other, asked for
+     * again on the aggregator's road (afterTerminalClose). Nothing is done if another socket has been
+     * opened, or the pane has gone, meanwhile.
+     */
+    async afterAggregatorRefused(socket, url, pod) {
+      const why = await uiAggStreamProbe(url);
+
+      notePageStream({
+        stream: 'terminal', path: why.absent ? 'dev-api' : 'ui-aggregator-api', status: why.status, why: why.why, at: new Date().toISOString(),
+      });
+      if (this.unmounted || this.socket !== socket) {
+        return;
+      }
+      if (why.absent) {
+        this.road = 'dev-api';
+        this.roadWhy = why.why;
+        this.connect(pod);
+
+        return;
+      }
+      this.afterTerminalClose();
     },
 
     /**

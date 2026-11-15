@@ -57,6 +57,8 @@ import {
   chatSocketQuery, chatSocketRetry, CHAT_SOCKET_OPEN_MS, CHAT_SOCKET_SILENCE_MS,
 } from './chat-socket.mjs';
 import { wasStable } from './events-retry.mjs';
+import { uiAggStreamProbe } from './ui-aggregator-stream.mjs';
+import { notePageStream } from './page-calls';
 import {
   commandsScript, earlierScript, optionsScript, thinkingScript
 } from './agent-reads.mjs';
@@ -2311,6 +2313,12 @@ export function useConversation(source: () => ConversationSource) {
    * it is shown, and the first read from the offsets it held catches it up. While there is no socket -
    * a dev-api or an agents-api from before this, a rollout, a pod following its most chats - the chat
    * reads by asking as it did, and opens the push again after a wait that doubles (chatSocketRetry).
+   *
+   * Since step C5 the push opens through ui-aggregator-api (`streams/chat/proxy`, the same route after
+   * it), which carries the person to dev-api. A socket through it that closes without opening is
+   * followed by one GET of its path (ui-aggregator-stream.mjs); only a 404 or a 503 nobody marked, the
+   * aggregator absent, opens that push by dev-api's service proxy instead, at once. Every other open,
+   * and every push that opened and dropped, is on the aggregator's road.
    */
   const pushed = ref(false);
   let socket: WebSocket | null = null;
@@ -2327,6 +2335,17 @@ export function useConversation(source: () => ConversationSource) {
   let refused: any = null;
   /** A conversation the push said no to for good (an ask it cannot take): read by asking while it is shown. */
   let refusedFor = '';
+  /**
+   * The road the next push opens on (C5): ui-aggregator-api's, unless the open before learned it is
+   * absent, and why; and the open push's own road, address and whether it opened, for when it closes.
+   */
+  let road: 'ui-aggregator-api' | 'dev-api' = 'ui-aggregator-api';
+  let roadWhy = '';
+  let socketRoad: 'ui-aggregator-api' | 'dev-api' = road;
+  let socketUrl = '';
+  let socketOpened = false;
+  /** Asking why a push through the aggregator did not open: nothing else is opened meanwhile. */
+  let probing = false;
 
   function inView(): boolean {
     return typeof document === 'undefined' || !document.hidden;
@@ -2339,16 +2358,21 @@ export function useConversation(source: () => ConversationSource) {
 
   /** Open the push from the offsets the view holds; nothing while one is open or waiting to be. */
   function follow(): void {
-    if (socket || retryTimer || !pushable()) {
+    if (socket || retryTimer || probing || !pushable()) {
       return;
     }
     const forPane = paneId.value;
+    const on = road;
+    const because = roadWhy;
     let url: string;
 
+    // A fallback lasts one open: the next one tries the aggregator again.
+    road = 'ui-aggregator-api';
+    roadWhy = '';
     try {
       url = conversationChatUrl(forPane, chatSocketQuery({
         off: offset.value, soff: sub.value.offset, sub: view.value === 'main' ? '' : view.value, proj: projectKey(workdir.value), home: paneHome.value, cli: cli.value,
-      }));
+      }), on);
     } catch {
       // Not a conversation's id, so not a route of dev-api's: there is no push for it to have.
       refusedFor = forPane;
@@ -2358,9 +2382,20 @@ export function useConversation(source: () => ConversationSource) {
     const ws = new WebSocket(url);
 
     socket = ws;
+    socketRoad = on;
+    socketUrl = url;
+    socketOpened = false;
     openedAt = 0;
     heardAt = Date.now();
     refused = null;
+    ws.onopen = () => {
+      if (socket === ws) {
+        socketOpened = true;
+        notePageStream({
+          stream: 'chat', path: on, status: 101, why: because, at: new Date().toISOString(),
+        });
+      }
+    };
     ws.onmessage = (event: MessageEvent) => {
       if (socket === ws && typeof event.data === 'string') {
         heard(event.data);
@@ -2403,6 +2438,33 @@ export function useConversation(source: () => ConversationSource) {
     if (forPane !== paneId.value || !pushable()) {
       return;
     }
+    // Through the aggregator and never opened: ask why, and take dev-api's road now only if it is absent (C5).
+    if (!socketOpened && socketRoad === 'ui-aggregator-api') {
+      probing = true;
+      uiAggStreamProbe(socketUrl).then((why) => {
+        probing = false;
+        notePageStream({
+          stream: 'chat', path: why.absent ? 'dev-api' : 'ui-aggregator-api', status: why.status, why: why.why, at: new Date().toISOString(),
+        });
+        if (socket || retryTimer || forPane !== paneId.value || !pushable()) {
+          return;
+        }
+        if (why.absent) {
+          road = 'dev-api';
+          roadWhy = why.why;
+          follow();
+        } else {
+          again(forPane, false);
+        }
+      });
+
+      return;
+    }
+    again(forPane, was);
+  }
+
+  /** Open the push again after a wait, reading by asking meanwhile; never again for a refusal waiting cannot mend. */
+  function again(forPane: string, was: boolean): void {
     // A socket that was up for a while starts the count again; one that never was, or dropped at once, adds to it.
     attempts = was && wasStable(openedAt, Date.now()) ? 1 : attempts + 1;
     const wait = chatSocketRetry({ attempt: attempts, refused });

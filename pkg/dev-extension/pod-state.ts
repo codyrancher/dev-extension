@@ -31,6 +31,8 @@
  */
 
 import { AGENT_BASE } from './pod';
+import { uiAggStreamUrl, uiAggStreamAnswer } from './ui-aggregator-stream.mjs';
+import { notePageStream } from './page-calls';
 
 // The same local alias the other modules here use rather than a shared export.
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -272,6 +274,12 @@ function readAnswer(answer: Json): string {
  * The watch list builds itself from what the page actually reads. Nothing has to be declared,
  * and a page that stops reading something keeps watching it until the tab goes - which costs
  * one script run per tick in the pod and saves working out when a component is really finished.
+ *
+ * Since step C5 of the data-model refactor the stream opens through ui-aggregator-api
+ * (`streams/agents/proxy/agents-api/stream`, the same route and query after it), which carries the
+ * person to dev-api; dev-api's service proxy is used only when that answers 404 or 503 and nobody
+ * marked it, the aggregator absent (ui-aggregator-stream.mjs). An event stream is a fetch, so its
+ * answer is read directly: no second request is needed to learn why.
  */
 
 /** How long a reopen waits for other names to join it. */
@@ -371,11 +379,18 @@ async function open(): Promise<void> {
   feed.stop = stop;
 
   let resp;
+  const watching = `/stream?watch=${ encodeURIComponent(names.join(',')) }`;
+  const init = { headers: { accept: 'text/event-stream' }, signal: stop.signal };
 
   try {
-    resp = await fetch(`${ PASS }/stream?watch=${ encodeURIComponent(names.join(',')) }`, {
-      headers: { accept: 'text/event-stream' },
-      signal:  stop.signal,
+    resp = await fetch(uiAggStreamUrl('agents', `/agents-api${ watching }`), init);
+    const road = await uiAggStreamAnswer(resp);
+
+    if (road.absent) {
+      resp = await fetch(`${ PASS }${ watching }`, init);
+    }
+    notePageStream({
+      stream: 'agents', path: road.absent ? 'dev-api' : 'ui-aggregator-api', status: resp.status, why: resp.ok && !road.absent ? '' : road.why, at: new Date().toISOString(),
     });
   } catch {
     return retry(stop);

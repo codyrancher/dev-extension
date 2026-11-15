@@ -505,6 +505,12 @@ async function callerOf(req) {
   const nobody = {
     owner: '', repo: '', workspace: '', rancherUrl: '',
   };
+
+  // A person the aggregator vouched for is a page's caller (step C3's gate), never a workspace pod's:
+  // the address is the aggregator's pod, whose namespace (dev-system) would read as a workspace "system".
+  if (req?.devCaller) {
+    return nobody;
+  }
   const ip = String(req?.socket?.remoteAddress || '').replace(/^::ffff:/, '');
 
   if (!ip || ip === '127.0.0.1' || ip === '::1') {
@@ -6198,8 +6204,10 @@ async function serveAgentsApi(res, url) {
  * before this route (which the supervisor replaces once, as for any route it lacks).
  *
  * Who may open one is whoever reaches this service, the same audience as every other route here. The
- * exec it replaces asked the apiserver for `pods/exec` on the agent pod; step C, the aggregated API,
- * is where a caller's identity reaches dev-api and this can ask again.
+ * exec it replaces asked the apiserver for `pods/exec` on the agent pod. Since step C5 the page opens it
+ * through ui-aggregator-api, where the apiserver authorizes the person for `get streams/proxy` named
+ * `terminal` first, and the gate here checks the claim the aggregator carries (upgradeCaller); C6 is
+ * where a socket that claims nobody is refused.
  */
 const terminalsOpen = new Set();
 const terminalTally = { opened: 0, refused: 0, last: null };
@@ -15498,10 +15506,45 @@ const server = http.createServer(async(req, res) => {
  * But not its query: an upgrade's query string is dropped on that route, so a socket added here takes
  * what it is asked for in its path (socket-ask.mjs), as the terminal and the chat do - `/<ask>` after
  * the route, the query in base64url - and still reads a query, for a caller that reaches it directly.
+ *
+ * Since step C5 the page's sockets come through ui-aggregator-api instead (its streams.mjs pipes each to
+ * the same route here, the ask still in the path), with the service proxy as the fallback while the
+ * aggregator is absent; the gate below sees the person on the first and nobody on the second.
  */
-server.on('upgrade', (req, socket, head) => {
+/**
+ * Who is opening a socket, when it says (step C5): the gate every request meets (callerIdentity), since
+ * the page's streams now come through ui-aggregator-api with its token and the person. A claim the gate
+ * cannot prove is answered with why, marked as the gate's so the aggregator knows nothing was opened,
+ * and the socket goes no further; a socket that claims nobody is served as it always was. Counted with
+ * the other requests on /system/calls, without the ask in the path.
+ */
+async function upgradeCaller(req, socket, url) {
+  const vouched = await callerIdentity.check(req.headers);
+  const shape = `GET ${ shapeOf(url.pathname.replace(/\/(terminal|chat)\/[^/]+$/, '/$1')) }`;
+
+  if (!vouched.ok) {
+    const text = JSON.stringify({ error: vouched.reason, callerRefused: true });
+
+    inboundCalls.count(`refused:${ shape }`);
+    socket.end(`HTTP/1.1 ${ vouched.status } Refused\r\ncontent-type: application/json\r\ncontent-length: ${ Buffer.byteLength(text) }\r\nconnection: close\r\n\r\n${ text }`);
+
+    return false;
+  }
+  req.devCaller = vouched.caller;
+  inboundCalls.count(`${ vouched.caller?.via || 'direct' }:${ shape }`);
+
+  return true;
+}
+
+server.on('upgrade', async(req, socket, head) => {
   const url = new URL(req.url, 'http://dev-api');
 
+  // Unread until a route takes it (Node hands the socket over with nothing reading it), so nothing is
+  // missed while the gate asks; an error meanwhile is the caller gone.
+  socket.on('error', () => {});
+  if (!(await upgradeCaller(req, socket, url))) {
+    return;
+  }
   const wantsEvents = /^\/events\/?$/.exec(url.pathname);
   const wantsTerminal = /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/terminal(?:\/([A-Za-z0-9_-]+))?$/.exec(url.pathname);
   const wantsChat = /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/chat(?:\/([A-Za-z0-9_-]+))?$/.exec(url.pathname);

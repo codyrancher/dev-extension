@@ -782,11 +782,12 @@ test('dev-api: the route, documented, and a plain GET of it says it is a websock
 
 // ── The page ────────────────────────────────────────────────────────────────────────────────
 
-test('the page: a conversation\'s terminal URL is dev-api\'s, through the service proxy, with the mode and the size', async() => {
+test('the page: a conversation\'s terminal URL is dev-api\'s route, with the mode and the size, through the aggregator or the service proxy', async() => {
   const source = read('conversations.ts');
   const mod = await tsModule([
     `import { isConversationId } from '${ pathToFileURL(path.join(PKG, 'conversation-id.mjs')).href }';`,
     `import { socketAskSegment } from '${ pathToFileURL(path.join(PKG, 'socket-ask.mjs')).href }';`,
+    `import { uiAggStreamUrl } from '${ pathToFileURL(path.join(PKG, 'ui-aggregator-stream.mjs')).href }';`,
     'const window = { location: { origin: \'https://rancher.example\' } };',
     'const clusterBase = (cluster: string) => `/k8s/clusters/${ cluster }`;',
     lineOf(source, 'const STUDIO_CLUSTER ='),
@@ -796,6 +797,8 @@ test('the page: a conversation\'s terminal URL is dev-api\'s, through the servic
     fnOf(source, 'function socketPath('),
   ]);
   const base = 'wss://rancher.example/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
+  // Since step C5 the default road is ui-aggregator-api's, with dev-api's route after its base.
+  const aggregator = 'wss://rancher.example/k8s/clusters/local/apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-system/streams/terminal/proxy';
   // The mode and the size in the path's last segment, since an upgrade's query never reaches dev-api.
   const ask = (url) => {
     const [, at, segment] = /^(.*\/terminal)\/([A-Za-z0-9_-]+)$/.exec(url);
@@ -803,8 +806,9 @@ test('the page: a conversation\'s terminal URL is dev-api\'s, through the servic
     return [at, Object.fromEntries(socketAskOf(segment))];
   };
 
-  assert.deepEqual(ask(mod.conversationTerminalUrl('p-ws-1', 'claude', { cols: 120.6, rows: 40 })), [`${ base }/conversations/p-ws-1/terminal`, { mode: 'claude', cols: '120', rows: '40' }]);
-  assert.deepEqual(ask(mod.conversationTerminalUrl('agent_pr-9-3', 'shell')), [`${ base }/conversations/agent_pr-9-3/terminal`, { mode: 'shell' }], 'no size until there is one');
+  assert.deepEqual(ask(mod.conversationTerminalUrl('p-ws-1', 'claude', { cols: 120.6, rows: 40 }, 'dev-api')), [`${ base }/conversations/p-ws-1/terminal`, { mode: 'claude', cols: '120', rows: '40' }]);
+  assert.deepEqual(ask(mod.conversationTerminalUrl('agent_pr-9-3', 'shell', {}, 'dev-api')), [`${ base }/conversations/agent_pr-9-3/terminal`, { mode: 'shell' }], 'no size until there is one');
+  assert.deepEqual(ask(mod.conversationTerminalUrl('p-ws-1', 'claude', { cols: 120.6, rows: 40 })), [`${ aggregator }/conversations/p-ws-1/terminal`, { mode: 'claude', cols: '120', rows: '40' }]);
   assert.doesNotMatch(mod.conversationTerminalUrl('p-ws-1', 'shell'), /\?/, 'and no query');
   assert.throws(() => mod.conversationTerminalUrl('../x'), /is not a conversation id/);
   // What scratchpad/mob/typing.mjs looks for in a terminal socket's URL.
@@ -846,7 +850,7 @@ test('the page: which terminals go through dev-api, and which are still the exec
   // connect points at one or the other, and nothing after the URL differs.
   const connect = methodOf(terminalVue, '    connect(pod) {');
 
-  assert.match(connect, /const target = this\.terminalTarget\(\);\n\s+const url = target \? conversationTerminalUrl\(target\.id, target\.mode, this\.terminalSize\(\)\) : this\.podExecUrl\(pod\);\n\s+const socket = new Socket\(url, false, 0, 'base64\.channel\.k8s\.io'\);/);
+  assert.match(connect, /const target = this\.terminalTarget\(\);\n\s+const road = this\.road;\n\s+const because = this\.roadWhy;\n\s+const url = target \? conversationTerminalUrl\(target\.id, target\.mode, this\.terminalSize\(\), road\) : this\.podExecUrl\(pod\);\n\s+const socket = new Socket\(url, false, 0, 'base64\.channel\.k8s\.io'\);/);
   assert.doesNotMatch(connect, /execUrl\(/);
   assert.equal([...terminalVue.matchAll(/\bexecUrl\(/g)].length, 1, 'one exec URL in the component');
   assert.match(methodOf(terminalVue, '    podExecUrl(pod) {'), /return execUrl\(pod, argv, true, this\.container, this\.namespace\);/);
@@ -904,7 +908,8 @@ test('the page: a terminal that is not there yet is asked for again for two minu
   assert.equal(close(pane({ unmounted: true })).state, 'closed', 'and a pane that has gone asks for nothing');
 
   // A close from here is not one to answer; a person's reconnect starts a fresh spell.
-  assert.match(methodOf(terminalVue, '    connect(pod) {'), /if \(target && !socket\.devLeaving\) \{\n\s+this\.afterTerminalClose\(\);/);
+  // Since C5 a socket through the aggregator that never opened asks why first (refactor-stepC5.test.mjs).
+  assert.match(methodOf(terminalVue, '    connect(pod) {'), /if \(target && !socket\.devLeaving\) \{\n\s+if \(!opened && road === 'ui-aggregator-api'\) \{\n\s+this\.afterAggregatorRefused\(socket, url, pod\);\n\s+\} else \{\n\s+this\.afterTerminalClose\(\);/);
   const reconnect = methodOf(terminalVue, '    async reconnect() {');
 
   assert.match(reconnect, /if \(!this\.retrying\) \{\n\s+this\.retrySince = 0;\n\s+this\.retries = 0;\n\s+this\.notice = '';\n\s+\}/);

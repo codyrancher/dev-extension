@@ -42,6 +42,7 @@ import {
 } from '../dev-api/automation-writes.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { c4bShare, C4B_SCATTERED, C4A_DEV_API } from './c4b-share.mjs';
+import { c5Share, C5_SCATTERED } from './c5-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -330,7 +331,8 @@ test('discovery: the five writes, each with its one verb, after C4a\'s, and noth
   const list = uiAggResourceList();
   const byName = Object.fromEntries(list.resources.map((r) => [r.name, r]));
 
-  assert.deepEqual(list.resources.slice(6), [
+  // C5's streams follow (refactor-stepC5.test.mjs).
+  assert.deepEqual(list.resources.slice(6, 12), [
     {
       name: 'secretstores', singularName: 'secretstore', namespaced: true, kind: 'SecretStore', verbs: ['patch'],
     },
@@ -1065,7 +1067,7 @@ test('the RBAC: the five writes, each its one verb, aggregated into edit and adm
   assert.equal(UI_AGG_KUBE_WRITERS, 'ui-aggregator-api-kube-writers');
   assert.ok(!objects.kubeWritersRole.metadata.labels['rbac.authorization.k8s.io/aggregate-to-view'], 'view writes nothing');
   // Each resource in discovery is granted exactly the verbs it serves.
-  const served = Object.fromEntries(uiAggResourceList().resources.slice(6).filter((r) => r.verbs.length).map((r) => [r.name, r.verbs]));
+  const served = Object.fromEntries(uiAggResourceList().resources.slice(6, 12).filter((r) => r.verbs.length).map((r) => [r.name, r.verbs]));
   const granted = {};
 
   for (const rule of objects.kubeWritersRole.rules) {
@@ -1112,15 +1114,15 @@ test('the process makes C4b\'s calls through one function, entered only with a v
   // No new builtin, and the impersonation module as C2 left it.
   assert.equal((shipped.match(/process\.getBuiltinModule\(/g) || []).length, 4);
   assert.doesNotMatch(read('ui-aggregator-api/kube-writes.mjs'), /Impersonate-|getBuiltinModule/);
-  // ui-aggregator-api: 80 KB since C4b (tests/ui-aggregator-api-size.test.mjs says why); C4a left it at 63,363.
-  assert.ok(agg < 80_000 && agg > 70_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  // ui-aggregator-api: 80 KB since C4b and 92 KB since C5 (tests/ui-aggregator-api-size.test.mjs says why); C4a left it at 63,363.
+  assert.ok(agg < 92_000 && agg > 70_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   // dev-api: under its PUT budget, and grown by C4b's pieces alone (tests/c4b-share.mjs).
   const devSource = devApiSource();
   const share = c4bShare(devSource);
 
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   assert.ok(share > 3_500 && share < 6_500, `C4b's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - C4B_SCATTERED <= C4A_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C4b's`);
+  assert.ok(devSource.length - share - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED <= C4A_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C4b's`);
   // external-services-api is as B4c left it.
   const ext = read('ext-api.generated.ts');
 

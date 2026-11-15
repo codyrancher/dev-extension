@@ -31,15 +31,21 @@
 //     `forwarded`; as the reads, a dev-api that does not answer fails those writes alone;
 //   - since C4b, makes the page's remaining Kubernetes writes as the caller (kube-writes.mjs), each one
 //     resource and verb on one kind of object, entered as the scale's route is and logged and counted
-//     with it in `impersonated`.
+//     with it in `impersonated`;
+//   - since C5, opens the page's streams on dev-api with the caller and pipes them (streams.mjs): a
+//     WebSocket's upgrade, which arrives as the listener's `upgrade` event and is vouched for by the
+//     same front proxy check as a request, and an event stream, a GET whose answer runs on. Logged with
+//     who, and counted in `/status`'s `streams`; as the reads and writes, a dev-api that does not answer
+//     fails those streams alone, and readiness never asks it.
 //
 // node:https is taken with process.getBuiltinModule for the reason x509.mjs gives.
 
 import {
-  UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_APISERVICE, UI_AGG_NAME, UI_AGG_NAMESPACE, UI_AGG_PORT, UI_AGG_SERVICE_PORT, UI_AGG_TLS_SECRET, UI_AGG_READY_PATH, UI_AGG_STATE_PATH,
+  UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_GROUP_VERSION, UI_AGG_APISERVICE, UI_AGG_NAME, UI_AGG_NAMESPACE, UI_AGG_PORT, UI_AGG_SERVICE_PORT, UI_AGG_TLS_SECRET, UI_AGG_READY_PATH,
+  UI_AGG_STATE_PATH,
 } from './names.mjs';
 import {
-  UI_AGG_AUTH_NAMESPACE, UI_AGG_AUTH_CONFIGMAP, uiAggFrontProxyConfig, uiAggIdentity,
+  UI_AGG_AUTH_NAMESPACE, UI_AGG_AUTH_CONFIGMAP, uiAggFrontProxyConfig, uiAggIdentity, uiAggRefusalMessage,
 } from './front-proxy.mjs';
 import { uiAggAnswer, uiAggStatus } from './documents.mjs';
 import { uiAggCallerClient } from './impersonate.mjs';
@@ -47,6 +53,9 @@ import { uiAggScaleTarget, uiAggScale, UI_AGG_BODY_LIMIT } from './workspace-sca
 import { uiAggReadTarget, uiAggRead } from './workspace-reads.mjs';
 import { uiAggDevApiTarget, uiAggDevApiWrite } from './dev-api-writes.mjs';
 import { uiAggKubeTarget, uiAggKubeWrite, UI_AGG_KUBE_BODY_LIMIT } from './kube-writes.mjs';
+import {
+  uiAggStreamTarget, uiAggStreamShown, uiAggStreamUpgrade, uiAggStreamGet, uiAggSocketAnswer,
+} from './streams.mjs';
 import {
   uiAggDnsNames, uiAggFromSecret, uiAggSecretData, uiAggTlsPlan, uiAggIssue, uiAggCaBundle, uiAggSameBundle, uiAggBundleTrusts, uiAggCertFacts,
 } from './serving-cert.mjs';
@@ -113,7 +122,8 @@ function uiAggReadBody(req, limit) {
  * apiserver's URL, a function that reads the pod's token, and what node:https needs to trust the
  * apiserver beyond NODE_EXTRA_CA_CERTS (only the tests set it).
  *
- * `devApi` is dev-api's client (dev-api.mjs's `uiAggDevApiClient`), asked only by the read routes.
+ * `devApi` is dev-api's client (dev-api.mjs's `uiAggDevApiClient`), asked only by the routes that read,
+ * write or (since C5) open a stream through dev-api.
  * Without one those answer 503, as they do while dev-api is down.
  */
 export function uiAggregator({
@@ -149,6 +159,11 @@ export function uiAggregator({
     // Every request to devapis/proxy (C4a), forwarded to dev-api or refused before it: counts by status
     // and the last one's what and answer; who is in the log.
     forwarded:    { writes: 0, byStatus: {}, lastWrite: null },
+    // Every stream asked for (C5): by kind and by the status it was answered with (101 for a pipe),
+    // how many are open now, and the last one's kind and answer; who is in the log.
+    streams:      {
+      opened: 0, open: 0, byKind: {}, byStatus: {}, last: null,
+    },
   };
   let server = null;
   let running = null;
@@ -376,19 +391,11 @@ export function uiAggregator({
     }
   }
 
-  function handle(req, res) {
-    const url = new URL(req.url || '/', 'https://ui-aggregator-api');
-
-    // The two paths anyone may read: neither carries a secret, and the kubelet and the apiserver's
-    // service proxy present no client certificate.
-    if (req.method === 'GET' && url.pathname === UI_AGG_READY_PATH) {
-      const { ready, why } = readiness();
-
-      return reply(res, ready ? 200 : 503, { ready, why });
-    }
-    if (req.method === 'GET' && url.pathname === UI_AGG_STATE_PATH) {
-      return reply(res, 200, status());
-    }
+  /**
+   * Who is calling, as the front proxy's certificate and headers say (front-proxy.mjs), counted: the
+   * same check for a request and for a WebSocket's upgrade, which arrives on the same TLS connection.
+   */
+  function identify(req) {
     const peer = req.socket.getPeerCertificate?.() || {};
     const tls = {
       hasCertificate: Object.keys(peer).length > 0,
@@ -408,6 +415,71 @@ export function uiAggregator({
     } else {
       state.answered += 1;
     }
+
+    return identity;
+  }
+
+  /** One stream asked for, counted and logged with who (C5). */
+  function noteStream(identity, target, status, started) {
+    const counts = state.streams;
+
+    counts.opened += 1;
+    counts.byKind[target.kind] = (counts.byKind[target.kind] || 0) + 1;
+    counts.byStatus[status] = (counts.byStatus[status] || 0) + 1;
+    counts.last = { kind: target.kind, status, at: new Date(now()).toISOString() };
+    log(`for ${ identity.user.username }: ${ target.kind } stream ${ uiAggStreamShown(target) } answered ${ status } in ${ now() - started } ms`);
+  }
+
+  /**
+   * A WebSocket's upgrade: only a stream's path, for a caller the front proxy vouched for on this
+   * connection, piped to dev-api (streams.mjs). Anything else is answered on the socket and closed.
+   */
+  function upgrade(req, socket, head) {
+    socket.on('error', () => {});
+    const started = now();
+    const url = new URL(req.url || '/', 'https://ui-aggregator-api');
+    const identity = identify(req);
+    const target = identity.user ? uiAggStreamTarget(url.pathname) : null;
+
+    if (!identity.user) {
+      return uiAggSocketAnswer(socket, 401, uiAggStatus(401, 'Unauthorized', uiAggRefusalMessage(identity.refused)));
+    }
+    if (!target) {
+      return uiAggSocketAnswer(socket, 404, uiAggStatus(404, 'NotFound', `${ url.pathname } is not a stream of ${ UI_AGG_GROUP_VERSION }`));
+    }
+    uiAggStreamUpgrade({
+      req,
+      socket,
+      head,
+      target,
+      identity,
+      devApi,
+      onOpen: (closed) => {
+        state.streams.open += 1;
+        closed.then(() => {
+          state.streams.open -= 1;
+        });
+      },
+    }).then((status) => noteStream(identity, target, status, started), (e) => {
+      log(`a ${ target.kind } stream failed: ${ e?.message || e }`);
+      socket.destroy();
+    });
+  }
+
+  function handle(req, res) {
+    const url = new URL(req.url || '/', 'https://ui-aggregator-api');
+
+    // The two paths anyone may read: neither carries a secret, and the kubelet and the apiserver's
+    // service proxy present no client certificate.
+    if (req.method === 'GET' && url.pathname === UI_AGG_READY_PATH) {
+      const { ready, why } = readiness();
+
+      return reply(res, ready ? 200 : 503, { ready, why });
+    }
+    if (req.method === 'GET' && url.pathname === UI_AGG_STATE_PATH) {
+      return reply(res, 200, status());
+    }
+    const identity = identify(req);
     // The routes that act as the caller (this one, and C4b's writes below), entered only with an
     // identity the front proxy vouched for on this request; without one, their paths are a 401 below
     // like every other.
@@ -439,6 +511,21 @@ export function uiAggregator({
 
     if (change) {
       kubeWriteRoute(req, res, url, change, identity);
+
+      return;
+    }
+    // C5's streams by a plain GET: an event stream, or the page asking whether a socket's road is here.
+    const stream = identity.user ? uiAggStreamTarget(url.pathname) : null;
+
+    if (stream) {
+      const started = now();
+
+      uiAggStreamGet({
+        req, res, target: stream, search: url.search, identity, devApi,
+      }).then((code) => noteStream(identity, stream, code, started), (e) => {
+        log(`a ${ stream.kind } stream failed: ${ e?.message || e }`);
+        res.destroy();
+      });
 
       return;
     }
@@ -476,6 +563,7 @@ export function uiAggregator({
       });
     });
     created.on('error', (e) => log(`listener error: ${ e?.message || e }`));
+    created.on('upgrade', upgrade);
     server = created;
     state.applied = applied;
     state.servingSince = now();
@@ -559,6 +647,7 @@ export function uiAggregator({
       impersonated: state.impersonated,
       devApi:       devApi ? { ...devApi.report(), reads: state.devApiReads } : null,
       forwarded:    state.forwarded,
+      streams:      state.streams,
       lastRefusal:  state.lastRefusal,
       checkedAt:    state.checkedAt ? new Date(state.checkedAt).toISOString() : '',
       lastError:    state.lastError,

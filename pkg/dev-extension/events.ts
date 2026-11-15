@@ -28,13 +28,22 @@
  * Here the polling is the floor and the socket is what lifts the page off it: whenever the
  * socket is not up, every watch that was given a `fetch` is on its own timer, and the moment it
  * comes up they stop.
+ *
+ * Since step C5 of the data-model refactor the socket opens through ui-aggregator-api
+ * (`streams/hub/proxy/events`), which carries the person to dev-api's same `/events`, and through
+ * dev-api's service proxy only for an open that learned the aggregator is absent: a socket cannot say
+ * why its handshake was refused, so one through the aggregator that closes without opening is followed
+ * by one GET of its path (ui-aggregator-stream.mjs), and only a 404 or a 503 nobody marked sends that
+ * open the other way. The event stream, the transport for a chain that carries no socket at all, stays
+ * on the service proxy: it is reached only when no socket opened on either road.
  */
-import { countPageCall } from './page-calls';
+import { countPageCall, notePageStream } from './page-calls';
 import { shapeOf } from './call-counter.mjs';
 import {
   clusterBase, devFetch, readRegistrarDoc, readWorkspaceStatusDoc,
 } from './api';
 import { backoffMs, wasStable, subscription } from './events-retry.mjs';
+import { uiAggStreamUrl, uiAggStreamProbe } from './ui-aggregator-stream.mjs';
 import { newsOf } from './dev-api/news.mjs';
 import { note } from './dev-log.mjs';
 
@@ -95,6 +104,14 @@ let sent = '';
 let retry: ReturnType<typeof setTimeout> | null = null;
 let watchdog: ReturnType<typeof setInterval> | null = null;
 let pendingSub = false;
+/**
+ * Which road the socket opens on (C5): ui-aggregator-api's, every time, unless the open before this one
+ * learned it is absent; then dev-api's service proxy for this one open, and `roadWhy` says why.
+ */
+let road: 'ui-aggregator-api' | 'dev-api' = 'ui-aggregator-api';
+let roadWhy = '';
+/** Asking why a socket through the aggregator did not open: nothing else is opened meanwhile. */
+let probing = false;
 
 /** Whether the page is in front of someone. A hidden tab polls nothing; the socket stays. */
 function visible(): boolean {
@@ -280,6 +297,8 @@ function scheduleReconnect() {
 
 function dropped() {
   const everOpened = openedAt > 0;
+  const tried = road;
+  const triedUrl = transport === 'ws' ? endpoint() : '';
 
   up = false;
   socket = null;
@@ -288,6 +307,20 @@ function dropped() {
   if (watchdog) {
     clearInterval(watchdog);
     watchdog = null;
+  }
+  // A fallback lasts one open: the next one tries the aggregator again.
+  road = 'ui-aggregator-api';
+  roadWhy = '';
+
+  // A socket through the aggregator that never opened: ask why before deciding anything (C5). Not
+  // for one closed because nothing is watched any more (idle), which needs no answer.
+  if (!everOpened && transport === 'ws' && tried === 'ui-aggregator-api' && watches.size) {
+    openedAt = 0;
+    pollAll();
+    probing = true;
+    uiAggStreamProbe(triedUrl).then(notOpened);
+
+    return;
   }
 
   /*
@@ -309,7 +342,37 @@ function dropped() {
   scheduleReconnect();
 }
 
-/** Where dev-api is listening for each transport. */
+/**
+ * What the GET after a socket through the aggregator that never opened said (ui-aggregator-stream.mjs).
+ * Absent: the same socket by dev-api's service proxy, now. The person refused (403): theirs, not routed
+ * around; the poll floor carries the page and the socket is asked for again later. Anything else (426,
+ * the aggregator is there; a network error) is the rule from before C5: a socket that never opened is a
+ * transport this chain does not carry, so the event stream.
+ */
+function notOpened(why: { absent: boolean, status: number, why: string }) {
+  probing = false;
+  if (socket || stream || !watches.size) {
+    return;
+  }
+  notePageStream({
+    stream: 'hub', path: why.absent ? 'dev-api' : 'ui-aggregator-api', status: why.status, why: why.why, at: new Date().toISOString(),
+  });
+  if (why.absent) {
+    road = 'dev-api';
+    roadWhy = why.why;
+    connect();
+
+    return;
+  }
+  if (why.status !== 403) {
+    transport = 'sse';
+    note(`events: no websocket through ui-aggregator-api (${ why.why }), using the event stream`);
+    attempts = 0;
+  }
+  scheduleReconnect();
+}
+
+/** Where dev-api is listening for each transport, and for the socket, on which road (C5). */
 function endpoint(): string {
   if (transport === 'sse') {
     const paths = [...watches.keys()].map((path) => `sub=${ encodeURIComponent(path) }`).join('&');
@@ -319,7 +382,7 @@ function endpoint(): string {
 
   const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
 
-  return `${ scheme }://${ window.location.host }${ DEV_API }/events`;
+  return uiAggStreamUrl('hub', '/events', road, `${ scheme }://${ window.location.host }`);
 }
 
 /**
@@ -401,7 +464,7 @@ function connectStream() {
 }
 
 function connect() {
-  if (socket || stream || !watches.size || typeof window === 'undefined') {
+  if (socket || stream || probing || !watches.size || typeof window === 'undefined') {
     return;
   }
   if (transport === 'ws' && typeof WebSocket === 'undefined') {
@@ -425,7 +488,13 @@ function connect() {
     return;
   }
 
+  const on = road;
+  const because = roadWhy;
+
   socket.onopen = () => {
+    notePageStream({
+      stream: 'hub', path: on, status: 101, why: because, at: new Date().toISOString(),
+    });
     opened();
     sendSubscription();
   };

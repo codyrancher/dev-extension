@@ -33,6 +33,12 @@
 // rather than sending them again; reached and not answered is a 502 or a 504, which the page shows as
 // a change that may or may not have been made. node:http rather than fetch, because fetch gives up
 // waiting for an answer after five minutes and a workspace's prepare may take ten.
+//
+// Since C5 the client also opens dev-api's streams (`open`), for the page's sockets and event streams
+// (streams.mjs): the same token and caller, on a WebSocket's upgrade or a GET whose answer runs on. A
+// stream that never reached dev-api is a 503, as a write's is; dev-api's own refusal is marked as its
+// own. node:http again, because it hands over the upgraded socket as it is, which is what lets the
+// bytes be piped without being read.
 import { UI_AGG_NAME, UI_AGG_NAMESPACE, UI_AGG_ANSWERED_BY } from './names.mjs';
 import { uiAggVouched } from './front-proxy.mjs';
 import { uiAggStatus } from './documents.mjs';
@@ -261,10 +267,109 @@ export function uiAggDevApiClient({
     });
   }
 
+  /**
+   * One of dev-api's streams opened as `identity` (C5): a WebSocket's upgrade when `headers` carry one,
+   * else a plain GET whose answer runs on (an event stream). Never rejects; resolves one of:
+   *   - `{ status: 101, response, socket, head }`: dev-api took the upgrade, and `socket` is the pipe's
+   *     other end, `head` what dev-api sent after its answer;
+   *   - `{ status, response }`: an event stream's 2xx, whose body runs on;
+   *   - `{ status, body }`: no stream. dev-api's gate not taking the caller, no token, or no connection
+   *     within the read's timeout is a 503 (nothing ran); any other answer is dev-api's own, marked
+   *     UI_AGG_ANSWERED_BY so the page shows it rather than reading it as an absent aggregator.
+   */
+  async function open(identity, { path, headers = {} }) {
+    counts.calls += 1;
+    if (!uiAggVouched(identity)) {
+      counts.failed += 1;
+
+      return { status: 403, body: uiAggStatus(403, 'Forbidden', 'no caller the front proxy vouched for') };
+    }
+    let bearer;
+
+    try {
+      bearer = await token();
+    } catch (e) {
+      counts.failed += 1;
+      counts.lastError = `${ e?.message || e }, so no stream was opened`;
+
+      return { status: 503, body: uiAggStatus(503, 'ServiceUnavailable', counts.lastError) };
+    }
+
+    return new Promise((resolve) => {
+      let reached = false;
+      let done = false;
+      const settle = (answer, ok = true) => {
+        if (!done) {
+          done = true;
+          counts[ok ? 'ok' : 'failed'] += 1;
+          if (ok) {
+            counts.lastOkAt = new Date(now()).toISOString();
+          } else {
+            counts.lastError = answer.body.message;
+          }
+          resolve(answer);
+        }
+      };
+      const request = uiAggDevApiHttp.request(`${ url }${ path }`, {
+        method:  'GET',
+        agent:   false,
+        headers: { ...headers, authorization: `Bearer ${ bearer }`, [UI_AGG_CALLER_HEADER]: uiAggCallerHeader(identity) },
+      });
+      // As a write's: a dev-api pod that is gone can leave a connection hanging for minutes.
+      const connecting = setTimeout(() => !reached && request.destroy(Object.assign(new Error(`no connection within ${ timeoutMs } ms`), { code: 'ETIMEDOUT' })), timeoutMs);
+
+      request.on('socket', (socket) => {
+        // Nagle off: a keystroke is a few bytes, and must not wait for an acknowledgement to go.
+        socket.setNoDelay(true);
+        socket.once('connect', () => {
+          reached = true;
+          clearTimeout(connecting);
+        });
+      });
+      request.on('upgrade', (response, socket, head) => settle({
+        status: 101, response, socket, head,
+      }));
+      request.on('response', (response) => {
+        if (response.statusCode >= 200 && response.statusCode < 300) {
+          return settle({ status: response.statusCode, response });
+        }
+        const chunks = [];
+
+        response.on('data', (chunk) => chunks.push(chunk));
+        response.on('error', () => settle({ status: 502, body: uiAggStatus(502, 'InternalError', `dev-api's refusal of ${ path } broke off`) }, false));
+        response.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8').slice(0, 4000);
+          let body = null;
+
+          try {
+            body = JSON.parse(text);
+          } catch {
+            body = null;
+          }
+          if (body?.[UI_AGG_CALLER_REFUSED]) {
+            held = response.statusCode === 401 ? null : held;
+
+            return settle({ status: 503, body: uiAggStatus(503, 'ServiceUnavailable', `dev-api would not take the caller from ui-aggregator-api, so it opened no stream: ${ body.error || response.statusCode }`) }, false);
+          }
+          settle({ status: response.statusCode, body: { ...(body && typeof body === 'object' && !Array.isArray(body) ? body : { error: text || `HTTP ${ response.statusCode }` }), [UI_AGG_ANSWERED_BY]: 'dev-api' } });
+        });
+      });
+      request.on('error', (e) => {
+        clearTimeout(connecting);
+        settle(reached
+          ? { status: 502, body: uiAggStatus(502, 'InternalError', `dev-api was reached for ${ path } and broke off (${ e?.code || e?.message || e })`) }
+          : { status: 503, body: uiAggStatus(503, 'ServiceUnavailable', `dev-api could not be reached for ${ path } (${ e?.code || e?.message || e }), so no stream was opened`) }, false);
+      });
+      request.end();
+    });
+  }
+
   /** What `/status` says of dev-api: counts and the last failure, never a token or a caller. */
   function report() {
     return { ...counts, tokenHeld: !!held && held.until > now() };
   }
 
-  return { get, write, report };
+  return {
+    get, write, open, report,
+  };
 }

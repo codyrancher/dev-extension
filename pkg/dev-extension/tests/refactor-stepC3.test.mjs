@@ -48,6 +48,7 @@ import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { c3Share, C3_SCATTERED, C2_DEV_API } from './c3-share.mjs';
 import { c4Share, C4_SCATTERED } from './c4-share.mjs';
 import { c4bShare, C4B_SCATTERED } from './c4b-share.mjs';
+import { c5Share, C5_SCATTERED } from './c5-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -793,11 +794,12 @@ test('discovery is honest and static: workspaces and workspacestatuses say get a
   assert.deepEqual(byName.workspacestatuses, {
     name: 'workspacestatuses', singularName: 'workspacestatus', namespaced: true, kind: 'WorkspaceStatus', verbs: ['get', 'list'],
   });
-  // C4a's devapis and devapis/proxy after C3's (refactor-stepC4.test.mjs checks them), and C4b's writes
-  // after those (refactor-stepC4b.test.mjs).
+  // C4a's devapis and devapis/proxy after C3's (refactor-stepC4.test.mjs checks them), C4b's writes
+  // after those (refactor-stepC4b.test.mjs), and C5's streams last (refactor-stepC5.test.mjs).
   assert.deepEqual(list.resources.map((r) => r.name), [
     'whoami', 'workspaces', 'workspaces/scale', 'workspacestatuses', 'devapis', 'devapis/proxy',
     'secretstores', 'cloudcredentials', 'cloudcredentials/propagate', 'agentcredentials', 'ranchercredentials', 'installations',
+    'streams', 'streams/proxy',
   ]);
   // The namespace controller deletes what says delete; the garbage collector watches what says delete,
   // list and watch; quota what says create, list, watch and delete. None of this group's resources: the
@@ -929,7 +931,8 @@ test('the page\'s wiring: both reads through Rancher\'s proxy to the group, dev-
   // Which path served: window.__devCalls.reads(), and `read:<resource> via <path>` in the report.
   const calls = read('page-calls.ts');
 
-  assert.match(calls, /w\.__devCalls = \{ report: \(minutes = 5\) => counter\.report\(minutes\), writes: \(\) => writes\.slice\(\), reads: \(\) => reads\.slice\(\) \};/);
+  // Since C5 `streams()` beside them (refactor-stepC5.test.mjs).
+  assert.match(calls, /w\.__devCalls = \{ report: \(minutes = 5\) => counter\.report\(minutes\), writes: \(\) => writes\.slice\(\), reads: \(\) => reads\.slice\(\), streams: \(\) => streams\.slice\(\) \};/);
   assert.match(fnSlice(calls, 'export function notePageRead('), /counter\.count\(`read:\$\{ read\.resource \} via \$\{ read\.path \}`\);/);
   // The page's other reads of these two routes: none left but the fallback in api.ts and the frame's path.
   const pageFiles = [
@@ -1020,8 +1023,8 @@ test('the process asks dev-api from the read routes alone: never its readiness, 
   }
   // The token and the person are built in one place each; the process's apiserver client is unchanged.
   assert.equal((shipped.match(/serviceaccounts\/\$\{UI_AGG_NAME\}\/token|serviceaccounts\/\$\{ UI_AGG_NAME \}\/token/g) || []).length, 1);
-  // The constant and the header it is put in, for a read and, since C4a, for a write.
-  assert.equal((shipped.match(/x-dev-caller|UI_AGG_CALLER_HEADER\]/g) || []).length, 3, 'the constant and the headers it is put in');
+  // The constant and the header it is put in, for a read and, since C4a, for a write, and since C5 for a stream.
+  assert.equal((shipped.match(/x-dev-caller|UI_AGG_CALLER_HEADER\]/g) || []).length, 4, 'the constant and the headers it is put in');
   assert.match(read('ui-aggregator-api/server.mjs'), /devApi: {4}uiAggDevApiClient\(\{ kube \}\),/);
   assert.match(read('ui-aggregator-api/server.mjs'), /\.\.\.init,\n\s+headers: \{\n\s+authorization: {2}`Bearer \$\{ token\(\) \}`,/);
 });
@@ -1039,14 +1042,14 @@ test('the size budgets hold: ui-aggregator-api under its budget as the PUT carri
   const ext = JSON.stringify({ 'server.mjs': extSource, version: '0.0.0' }).length;
   const share = c3Share(devSource);
 
-  // 70 KB since C4a, 80 KB since C4b (tests/ui-aggregator-api-size.test.mjs says why).
-  assert.ok(agg < 80_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  // 70 KB since C4a, 80 KB since C4b, 92 KB since C5 (tests/ui-aggregator-api-size.test.mjs says why).
+  assert.ok(agg < 92_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   assert.ok(ext < 350_000, `external-services-api is ${ ext }`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   assert.ok(share > 3_000 && share < 7_000, `C3's pieces of dev-api: ${ share } bytes`);
   // C4a's callers' writes and C4b's automation writes came after, measured out as this measures C3's
   // (tests/c4-share.mjs, tests/c4b-share.mjs).
-  assert.ok(devSource.length - share - c4Share(devSource) - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED < C2_DEV_API + C3_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it C3's`);
+  assert.ok(devSource.length - share - c4Share(devSource) - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED < C2_DEV_API + C3_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it C3's`);
   assert.ok(extSource.length <= 143_846, 'external-services-api is as B4c left it');
   for (const name of ['function uiAggDevApiClient(', 'function uiAggCallerHeader(', 'async function uiAggRead(', 'function uiAggReadList(', 'function uiAggReadTarget(']) {
     assert.ok(aggSource.includes(name), name);

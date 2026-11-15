@@ -132,6 +132,23 @@ export const UI_AGG_CLOUD_NAMESPACE = 'cattle-global-data';
 export const UI_AGG_KUBE_WRITERS = 'ui-aggregator-api-kube-writers';
 
 /**
+ * Step C5's resource: the page's streams, as a `proxy` subresource of `streams` in dev-system
+ * (streams.mjs). The object's name is the kind of stream (`hub`, `chat`, `terminal`, `agents`), so a
+ * role can grant reading chats and not typing into terminals by name; what follows `proxy` is dev-api's
+ * own route for it, the ask still in its path. `proxy` because the apiserver treats a `proxy`
+ * subresource as long-running, so a stream open for hours is not cut off at its 60 s.
+ */
+export const UI_AGG_STREAMS = 'streams';
+export const UI_AGG_STREAM_KIND = 'Stream';
+
+/**
+ * The ClusterRole granting `get` on streams/proxy (a WebSocket's upgrade is a GET), aggregated into
+ * Kubernetes' `edit` and `admin`, which already grant `get` on `services/proxy`: whoever could open the
+ * same streams through dev-api's service proxy in dev-system may open them through this, and no one else.
+ */
+export const UI_AGG_STREAMERS = 'ui-aggregator-api-streams';
+
+/**
  * The extra keys the process may impersonate: what Rancher sends when it impersonates the logged-in
  * user to the local apiserver (read live in C1). The install grants exactly these, and the process
  * refuses an identity carrying any other rather than act as part of it.
