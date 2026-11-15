@@ -63,7 +63,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | done in shadow (B1-B4b live; B4c's events in shadow until the switch, judged after a week of real traffic, about 2026-11-22) | 0.3.779-0.3.785 |
 | C | ui-aggregator-api as an aggregated API that knows the caller | done (C1-C5; C6 skipped: one person per cluster) | 0.3.786-0.3.792 |
 | 9 | Stage single writer, plus the Jira bug stage | done | 0.3.793 |
-| 10 | One Kubernetes informer in dev-api; step 9's leftovers out | built, to verify | |
+| 10 | One Kubernetes informer in dev-api; step 9's leftovers out | done | 0.3.794 |
 | 11 | Retire the browser's reconcilers (installation stays) | todo | |
 | 12 | A real Lease object; writes forwarded to the holder | todo | |
 | 13 | Prefs `PATCH` (owner on writes skipped: one person per cluster) | todo | |
@@ -2870,6 +2870,23 @@ and the aggregator's budget argued again.
   workspace's stays, and its events in the log.
 
 ## Step 10: one Kubernetes informer in dev-api
+
+### 10, verified (0.3.794)
+
+- All eight kinds current, one LIST each and no relists or 410s; over the check, three or four reconnects
+  as watches reached their own timeouts, no drops and no errors. dev-api's ClusterRole carries `watch` on
+  the five resources; `/automations/defs` and `/registrar/downstream` answer; `PUT /workspaces/stages` is gone.
+- One tab held on a workspace page for 5 whole minutes: dev-api's Kubernetes calls **12.2/min** (before:
+  49.7 with no page, 75.7 with pages open). The Installation LIST **0/min**; configmap, namespace and
+  deployment LISTs 0. Two routes a little over their predictions: pod LISTs 1.8 (bar 1.5: the agent pod's
+  lookups) and configmap GETs 4.2 (bar 3).
+- Event-driven registrar: a throwaway's row appeared in `/registrar` and in the held tab's sidebar 0.6 s
+  after its create answered, and left `/registrar` 0.1 s after its delete answered.
+- `dev-terminal` repair: the throwaway's deleted ConfigMap was written back in 1.5 s (bar 15 s), with a
+  DELETED and an ADDED on the informer.
+- The agent pod runs exactly one registrar loop, the new copy, which retired boot.sh's. It makes no calls at
+  all because the pod has no `downstream-exec` credential, as the old loop did not either, so the agent-pod
+  saving in the plan does not apply on this cluster today.
 
 ### 10, as built
 
