@@ -3117,7 +3117,9 @@ and the aggregator's budget argued again.
 - Found: Rancher holds 210 tokens described "dev workspace ...". A workspace's minted token is never deleted
   with the workspace and has no expiry, before and after this step. Step 21 now deletes it with the
   workspace; the existing ones are the owner's to clear.
-- Still to see: dev-api's idle stop stopping `issue-18062` about 45 minutes after its last presence.
+- Idle stop: dev-api stopped `issue-18062` at 18:37:32 ("its agent has been idle for 45 minutes and no page
+  is showing it"), about 43 minutes after the last tab left its page; the Deployment's `replicas` was written
+  by dev-api alone.
 
 ### 11, as built
 
