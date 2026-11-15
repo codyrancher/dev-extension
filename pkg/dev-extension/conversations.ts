@@ -245,6 +245,30 @@ export function conversationPath(id: string, rest = ''): string {
   return `/conversations/${ encodeURIComponent(id) }${ rest }`;
 }
 
+/**
+ * The WebSocket a conversation's terminal opens (step A5b): dev-api's `/conversations/{id}/terminal`,
+ * through the same service proxy as every other dev-api call, which dev-api passes through to
+ * agents-api in the agent pod. Until then it was the apiserver's exec subresource into that pod,
+ * running shell.sh's argv. The socket speaks what that one spoke, so only this changed.
+ *
+ * `mode` is how the pane is attached (shell.sh's fourth argument: claude, agy or shell); the places
+ * are agents-api's to derive from the id, so no argv travels. `size` is the grid as the terminal has
+ * measured it, so tmux draws the pane at the right size from its first frame; left out until there
+ * is one, and the resize sent on connect puts it right.
+ */
+export function conversationTerminalUrl(id: string, mode = 'claude', size: { cols?: number; rows?: number } = {}): string {
+  const query = new URLSearchParams({ mode });
+  const cols = Math.floor(Number(size.cols) || 0);
+  const rows = Math.floor(Number(size.rows) || 0);
+
+  if (cols > 0 && rows > 0) {
+    query.set('cols', String(cols));
+    query.set('rows', String(rows));
+  }
+
+  return `${ window.location.origin.replace(/^http/, 'ws') }${ DEV_API }${ conversationPath(id, '/terminal') }?${ query }`;
+}
+
 /** What `createConversation` is asked for: see POST /conversations in dev-api's OpenAPI document. */
 export interface ConversationAsk {
   /** The workspace it is in; none for the drawer's. */

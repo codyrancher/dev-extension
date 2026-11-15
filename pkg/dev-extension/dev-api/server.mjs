@@ -22,7 +22,8 @@ import vm from 'node:vm';
 import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { encodeFrame, closeFrame, decodeFrames, joinFrames, handshakeResponse, OP_TEXT, OP_PING, OP_PONG, OP_CLOSE } from './ws-frame.mjs';
+import { encodeFrame, closeFrame, decodeFrames, joinFrames, handshakeResponse, channelFrame, OP_TEXT, OP_PING, OP_PONG, OP_CLOSE } from './ws-frame.mjs';
+import { terminalProtocols, terminalAsk, terminalRefusal, TERMINAL_V4 } from '../terminal-socket.mjs';
 import { newsOf } from './news.mjs';
 import {
   HUB_LINGER_MS, vpnWatchEvery, toolsWatchEvery, hubReadIn, heldFor, SECRET_STORES_HOLD_MS, RANCHER_MASTER_HOLD_MS,
@@ -61,7 +62,9 @@ import { locationSlug, conversationProject } from '../conversation-id.mjs';
 // How long after the agent container starts a missing pane is not news: the rules' own figure,
 // from the one copy of them, which agents-api runs to compute every conversation's state.
 import { POD_SETTLE_MS } from '../agent-activity.mjs';
-import { agentsApiSupervisor, agentsApiPassRoute, AGENTS_API_URL, AGENTS_API_PASS_READS, AGENTS_API_PASS_STREAMS } from './agents-api.mjs';
+import {
+  agentsApiSupervisor, agentsApiPassRoute, agentsApiReason, agentsApiLacking, AGENTS_API_URL, AGENTS_API_PASS_READS, AGENTS_API_PASS_STREAMS,
+} from './agents-api.mjs';
 import {
   AGENTS_LISTING_FLOOR_MS, agentsListingEmpty, agentsListingRow, agentsListingState, agentsListingApply, agentsListingDue, agentsListingRetry, agentsListingUnseen,
   agentsListingOne, agentsListingReborn,
@@ -3047,6 +3050,32 @@ const OPENAPI = {
         operationId: 'setConversationThinking',
         summary:     'Whether claude thinks before answering, `{ on }`: the panes\' settings.json, which every conversation reads at its next turn.',
         responses:   { 200: { description: '`{ id, on }`' }, 400: { description: '`on` is not true or false.' } },
+      },
+    },
+    '/conversations/{id}/terminal': {
+      parameters: [{
+        name: 'id', in: 'path', required: true, schema: { type: 'string' }, description: '`agent-<n>` or `p-<workspace>-<n>`, either of which may carry where it was started: `p-<workspace>_<where>-<n>`.',
+      }],
+      get: {
+        operationId: 'openConversationTerminal',
+        summary:     'Its terminal, on a websocket: the pane attached under a PTY in the agent pod, framed as the exec subresource frames a TTY.',
+        description: [
+          'Ask for subprotocol `base64.channel.k8s.io` (or `v4.channel.k8s.io`). Channel 0 is what is typed, 1 what is',
+          'printed, 4 a resize as `{"Width":120,"Height":40}`, and 3 a Kubernetes Status when it ends: `Success`, or a',
+          '`Failure` with the exit code in `details.causes`. Closing the socket ends the attached tmux client; the pane',
+          'goes on. A refusal opens the socket, sends a `Failure` on channel 3 and closes with 4000 + the HTTP status',
+          'agents-api refused with (4429 too many terminals, 4400 a bad ask, 4501 no PTY in the pod) or 4503 when it did',
+          'not answer; a Status with `details.retryAfterSeconds` is one to ask again after (agents-api down, or not',
+          'serving this yet). 1012 is agents-api restarting. A plain GET is a 426.',
+        ].join('\n'),
+        parameters: [
+          {
+            name: 'mode', in: 'query', required: false, schema: { type: 'string', enum: ['claude', 'agy', 'shell'] }, description: 'How the pane is attached: the agent (the default) or a plain shell.',
+          },
+          { name: 'cols', in: 'query', required: false, schema: { type: 'integer' }, description: 'The size to start at, 80x24 when not given; a resize changes it.' },
+          { name: 'rows', in: 'query', required: false, schema: { type: 'integer' } },
+        ],
+        responses: { 101: { description: 'The socket.' }, 426: { description: 'Not asked as a websocket.' } },
       },
     },
     '/focus': {
@@ -6793,6 +6822,12 @@ async function agentPod() {
 const agentsApiClient = agentsApiSupervisor({
   url:    process.env.AGENTS_API_URL || AGENTS_API_URL,
   fetch:  (...args) => fetch(...args),
+  // A terminal's socket (serveTerminal), counted with the rest of what this process calls.
+  dial:   (options) => {
+    outboundCalls.count('ws:agents-api terminal');
+
+    return net.connect(options);
+  },
   holder: () => auto.holder,
   log:    (line) => console.log(`[dev-api] agents-api: ${ line }`),
   exec:   async(verb) => {
@@ -6829,6 +6864,7 @@ async function agentsApiStatus() {
 
   return {
     ...agentsApiClient.report(),
+    terminals: { open: terminalsOpen.size, ...terminalTally },
     listing: {
       rev:           agentsHeld.rev,
       at:            agentsHeld.at,
@@ -6893,6 +6929,116 @@ async function serveAgentsApi(res, url) {
   // nginx buffers a proxied response by default, which would hold every frame back; see serveEventStream.
   res.writeHead(answer.status, { ...headers, connection: 'keep-alive', 'x-accel-buffering': 'no' });
   Readable.fromWeb(answer.body).on('error', () => res.destroy()).pipe(res);
+}
+
+/*
+ * A conversation's terminal (refactor step A5b): `GET /conversations/{id}/terminal` as a WebSocket,
+ * passed through to agents-api's `/conversations/terminal`, which attaches the conversation's pane
+ * under a PTY in the agent pod. The page opened the apiserver's exec subresource into that pod until
+ * then; now it opens this, through the same service proxy as every other dev-api route, and nothing
+ * of the agent pod is the page's to address.
+ *
+ * Bytes, not frames. Once both handshakes are done the two sockets are piped to each other as they
+ * are: the page's frames are masked, which is what agents-api expects of a client, and agents-api's
+ * are not, which is what the page expects of a server, so neither is decoded or re-encoded here, and
+ * a keystroke costs this process one read and one write. Nagle is off on both sides, and either side
+ * closing ends the other.
+ *
+ * A refusal is said rather than dropped: the page's upgrade is answered, a Status goes on channel 3,
+ * and the socket closes with a code and a reason (terminal-socket.mjs, terminalRefusal) - so the page
+ * can show why, and asks again by itself where waiting will mend it: agents-api down, or started
+ * before this route (which the supervisor replaces once, as for any route it lacks).
+ *
+ * Who may open one is whoever reaches this service, the same audience as every other route here. The
+ * exec it replaces asked the apiserver for `pods/exec` on the agent pod; step C, the aggregated API,
+ * is where a caller's identity reaches dev-api and this can ask again.
+ */
+const terminalsOpen = new Set();
+const terminalTally = { opened: 0, refused: 0, last: null };
+
+function terminalAccept(input) {
+  return crypto.createHash('sha1').update(input).digest('base64');
+}
+
+async function serveTerminal(req, socket, head, id, url) {
+  socket.setNoDelay(true);
+  socket.on('error', () => {});
+  const key = String(req.headers['sec-websocket-key'] || '');
+
+  if (!key || String(req.headers.upgrade || '').toLowerCase() !== 'websocket') {
+    socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+
+    return;
+  }
+  const protocols = terminalProtocols(req.headers['sec-websocket-protocol']);
+  const ask = terminalAsk(url.searchParams);
+
+  if (ask.bad) {
+    refuseTerminal(socket, key, protocols[0], { status: 400, error: ask.bad });
+
+    return;
+  }
+  const query = new URLSearchParams({
+    id, mode: ask.mode, cols: String(ask.cols), rows: String(ask.rows),
+  });
+  const up = await agentsApiClient.upgrade(`/conversations/terminal?${ query }`, { protocols });
+
+  // The page went while agents-api was being asked: nothing to pass through to.
+  if (socket.destroyed) {
+    up.socket?.destroy();
+
+    return;
+  }
+  if (up.status !== 101) {
+    refuseTerminal(socket, key, protocols[0], {
+      status: up.status, error: up.status ? up.error || agentsApiReason(up) : up.code || up.error || '', lacking: agentsApiLacking(up),
+    });
+
+    return;
+  }
+  socket.write(handshakeResponse(key, terminalAccept, { 'Sec-WebSocket-Protocol': up.protocol }));
+  if (up.head?.length) {
+    socket.write(up.head);
+  }
+  if (head?.length) {
+    up.socket.write(head);
+  }
+  relayTerminal(id, socket, up.socket);
+}
+
+/** The page's upgrade answered, then why there is no terminal: a Status on channel 3 and a close with its code. */
+function refuseTerminal(socket, key, protocol, answer) {
+  const refusal = terminalRefusal(answer);
+
+  terminalTally.refused++;
+  terminalTally.last = { at: new Date().toISOString(), code: refusal.code, reason: refusal.reason };
+  try {
+    socket.write(handshakeResponse(key, terminalAccept, { 'Sec-WebSocket-Protocol': protocol || '' }));
+    socket.write(channelFrame(protocol === TERMINAL_V4, 3, JSON.stringify(refusal.status)));
+    socket.end(closeFrame(refusal.code, refusal.reason));
+  } catch {
+    socket.destroy();
+  }
+  setTimeout(() => socket.destroy(), 2_000).unref?.();
+}
+
+/** The two sockets piped to each other until either closes, which ends the other. */
+function relayTerminal(id, page, upstream) {
+  const open = { id, at: Date.now() };
+  const over = (other) => () => {
+    terminalsOpen.delete(open);
+    other.end();
+    setTimeout(() => other.destroy(), 2_000).unref?.();
+  };
+
+  terminalsOpen.add(open);
+  terminalTally.opened++;
+  upstream.setNoDelay(true);
+  upstream.on('error', () => {});
+  page.pipe(upstream);
+  upstream.pipe(page);
+  page.on('close', over(upstream));
+  upstream.on('close', over(page));
 }
 
 /**
@@ -8014,6 +8160,14 @@ const routes = [
   ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/keys$/, async(m, url, body) => conversationKeys(m[1], body)],
   ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/read$/, async(m, url) => conversationRead(m[1], url)],
   ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/thinking$/, async(m, url, body) => conversationThinking(m[1], body)],
+  /*
+   * A conversation's terminal is a WebSocket (serveTerminal, step A5b), served from the upgrade. A
+   * plain GET of it is one whose Upgrade was dropped on the way, and says so where a browser's
+   * failed handshake shows the status.
+   */
+  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/terminal$/, async() => {
+    throw failure(426, 'A conversation\'s terminal is a WebSocket: open it with an Upgrade. If one was sent, something between the page and dev-api dropped it.');
+  }],
   ['GET', /^\/templates$/, async() => ({ templates: await apps() })],
   // What a workspace is laid out from: the extension's own files, with the skills, rules and
   // CLAUDE.md from codyrancher/ai-skills-priv over them. Served because an exec command is URL
@@ -15383,9 +15537,12 @@ server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url, 'http://dev-api');
 
   const wantsEvents = /^\/events\/?$/.exec(url.pathname);
+  const wantsTerminal = /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/terminal$/.exec(url.pathname);
 
   if (wantsEvents) {
     serveEvents(req, socket, head).catch(() => socket.destroy());
+  } else if (wantsTerminal) {
+    serveTerminal(req, socket, head, wantsTerminal[1], url).catch(() => socket.destroy());
   } else {
     socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
   }

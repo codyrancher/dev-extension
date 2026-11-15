@@ -1292,6 +1292,6 @@ test('new routes, not a new version, the seed carries pane-send.mjs, and nothing
   assert.doesNotMatch(service, /^import .*pane-send/m);
   assert.match(read('agent.ts'), /const boot = \['boot\.sh', 'terminal-tools\.sh', 'tmux\.conf'\]/);
   assert.doesNotMatch(read('agent.ts'), /containerPort/);
-  // The terminal itself is A5b's, and the chat's poll A5c's: neither moved here.
-  assert.match(fnOf(read('agent.ts'), 'export function agentShellUrl('), /execUrl\(/);
+  // The terminal itself moved in A5b (refactor-stepA5b.test.mjs), and the chat's poll is A5c's.
+  assert.doesNotMatch(read('agent.ts'), /agentShellUrl|execUrl/);
 });

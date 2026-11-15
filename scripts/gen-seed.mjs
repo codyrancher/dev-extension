@@ -27,9 +27,12 @@ const PKG = path.join(here, '..', 'pkg', 'dev-extension');
  * `/conversations` (agent-conversations.mjs) and the two it imports: the one copy of the agent-state
  * rules and the conversation id's grammar, each with no imports of its own. pane-fork.mjs is a
  * fork's copy, which agents-api runs since step A4b (`POST /conversations/fork`), and pane-send.mjs
- * is typing into a pane and waiting for one to come up, which it runs since step A5a.
+ * is typing into a pane and waiting for one to come up, which it runs since step A5a. Since step A5b
+ * agents-api serves a conversation's terminal on a WebSocket: dev-api's framing (ws-frame.mjs, from
+ * dev-api/, which /seed holds flat as `ws-frame.mjs`) and what the page, dev-api and agents-api agree
+ * a terminal's socket says (terminal-socket.mjs).
  */
-const SHARED = ['chat-read.mjs', 'agent-reads.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs', 'pane-fork.mjs', 'pane-send.mjs'];
+const SHARED = ['chat-read.mjs', 'agent-reads.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs', 'terminal-socket.mjs', 'dev-api/ws-frame.mjs', 'pane-fork.mjs', 'pane-send.mjs'];
 const OUT = path.join(here, '..', 'pkg', 'dev-extension', 'seed.generated.ts');
 
 // shell.sh un-flattens skill directories with the separator this product's pods use. The token

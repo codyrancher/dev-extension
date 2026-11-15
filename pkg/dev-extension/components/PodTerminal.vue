@@ -13,6 +13,15 @@
 // container shell speaks: each frame is a channel digit followed by base64.
 // Channel 0 is stdin, 1 stdout, 2 stderr, 3 error, and 4 carries a JSON
 // {Width, Height} on resize.
+//
+// Since step A5b of the data-model refactor, one of the agent pod's conversations is not an exec
+// any more: the socket goes to dev-api (`/conversations/{id}/terminal`), which passes it through
+// to agents-api in that pod, which attaches the pane under a PTY of its own and speaks the same
+// protocol back. So the only thing that differs is where `connect` points. What is new is that
+// such a socket can open and say it is not there yet - agents-api down, or not serving terminals
+// until a release replaces it - and that is asked for again by itself (afterTerminalClose). Any
+// other pane (a pod the host finds itself, another namespace, a command that carries itself
+// elsewhere) is the exec subresource as before.
 import { allHash } from '@shell/utils/promise';
 import { base64Decode, base64Encode } from '@shell/utils/crypto';
 import Socket, {
@@ -26,7 +35,9 @@ import {
   execUrl, writeImageToPod, imagePathFor, kubectlPrefix, fitImage, IMAGE_MAX, AGENT_NS, AGENT_CONTAINER,
 } from '../pod';
 import { agentPod, sessionCommand } from '../agent';
-import { writeConversationImage } from '../conversations';
+import { writeConversationImage, conversationTerminalUrl } from '../conversations';
+import { isConversationId } from '../conversation-id.mjs';
+import { terminalRetry } from '../terminal-socket.mjs';
 import { readPrefs } from '../prefs';
 import ChatPane from './ChatPane.vue';
 
@@ -280,6 +291,16 @@ export default {
       pasting:      false,
       imageError:   '',
       error:        '',
+      // A conversation's terminal that is being asked for again: what it last said, shown until it opens.
+      notice:       '',
+      // The last Status the socket sent on channel 3, which says how it ended (afterTerminalClose).
+      heard:        null,
+      // A spell of asking again: when it began, how many asks, the next one's timer, and whether
+      // the reconnect under way is one of them.
+      retrySince:   0,
+      retries:      0,
+      retryTimer:   null,
+      retrying:     false,
       terminal:     null,
       fitAddon:     null,
       socket:       null,
@@ -371,6 +392,7 @@ export default {
     document.removeEventListener('visibilitychange', this.onRefocus);
     this.$refs.xterm?.removeEventListener('focusin', this.onRefocus);
     clearTimeout(this.podPollTimer);
+    clearTimeout(this.retryTimer);
     clearInterval(this.dprTimer);
     this.resizeObserver?.disconnect();
     window.removeEventListener('pagehide', this.detachClient);
@@ -620,10 +642,20 @@ export default {
       }
     },
 
+    /**
+     * Open the terminal's socket.
+     *
+     * One of the agent pod's conversations goes through dev-api to agents-api (step A5b), so the page
+     * opens nothing into that pod. A pane anywhere else has no agents-api in front of it and is the
+     * exec subresource, as it always was (podExecUrl). Both speak `base64.channel.k8s.io`, so
+     * everything after the URL is the same.
+     */
     connect(pod) {
-      const argv = this.command?.length ? this.command : sessionCommand(this.session, this.runs);
-      const url = execUrl(pod, argv, true, this.container, this.namespace);
+      const target = this.terminalTarget();
+      const url = target ? conversationTerminalUrl(target.id, target.mode, this.terminalSize()) : this.podExecUrl(pod);
       const socket = new Socket(url, false, 0, 'base64.channel.k8s.io');
+
+      this.heard = null;
 
       socket.addEventListener(EVENT_CONNECTING, () => {
         this.state = 'connecting';
@@ -639,11 +671,17 @@ export default {
 
       socket.addEventListener(EVENT_CONNECT_ERROR, () => {
         this.state = 'closed';
-        this.error = 'Could not open a shell in the pod';
+        // dev-api's socket that did not open is asked for again, and says so (afterTerminalClose).
+        if (!target) {
+          this.error = 'Could not open a shell in the pod';
+        }
       });
 
       socket.addEventListener(EVENT_DISCONNECTED, () => {
         this.state = 'closed';
+        if (target && !socket.devLeaving) {
+          this.afterTerminalClose();
+        }
       });
 
       socket.addEventListener(EVENT_MESSAGE, (event) => {
@@ -653,6 +691,12 @@ export default {
 
         // stdout and stderr are both the pane; there is one TTY behind them.
         if (channel === STDOUT || channel === STDERR) {
+          // Output is a terminal that works: any spell of asking for it again is over.
+          if (this.retrySince || this.notice) {
+            this.retrySince = 0;
+            this.retries = 0;
+            this.notice = '';
+          }
           this.terminal?.write(message);
 
           return;
@@ -666,7 +710,12 @@ export default {
           try {
             const status = JSON.parse(message);
 
-            if (status.status !== 'Success') {
+            this.heard = status;
+            // One that says to wait (dev-api's terminal not there yet) is a notice while it is asked
+            // for again; any other failure is the error, as an exec's always was.
+            if (status.status !== 'Success' && status.details?.retryAfterSeconds) {
+              this.notice = status.message || '';
+            } else if (status.status !== 'Success') {
               this.error = status.message || 'The shell exited with an error';
             }
           } catch {
@@ -677,6 +726,86 @@ export default {
 
       this.socket = socket;
       socket.connect();
+    },
+
+    /**
+     * Which conversation's terminal this is and how it is attached, when dev-api can open it: one of
+     * the agent pod's conversations (agentConversation), attached by shell.sh as every caller attaches
+     * one, whose fourth argument is the mode. Null for anything else, which is an exec's.
+     */
+    terminalTarget() {
+      const id = this.agentConversation();
+      const argv = this.command?.length ? this.command : sessionCommand(this.session, this.runs);
+      const at = argv.indexOf('/seed/shell.sh');
+
+      if (!id || at < 0 || !isConversationId(id)) {
+        return null;
+      }
+
+      return { id, mode: argv[at + 4] || 'claude' };
+    },
+
+    /**
+     * The exec subresource, for a pane that is not one of the agent pod's conversations: a pod the
+     * host finds itself, another namespace, or a command that carries itself into another pod. No
+     * agents-api serves those, so they are opened where they run, as every pane was before step A5b.
+     */
+    podExecUrl(pod) {
+      const argv = this.command?.length ? this.command : sessionCommand(this.session, this.runs);
+
+      return execUrl(pod, argv, true, this.container, this.namespace);
+    },
+
+    /** The grid as measured, for the pane to be drawn at from its first frame; none before there is one. */
+    terminalSize() {
+      const { cols = 0, rows = 0 } = this.terminal || {};
+
+      return cols >= MIN_COLS && rows >= MIN_ROWS ? { cols, rows } : {};
+    },
+
+    /**
+     * A conversation's terminal closed, and nobody here closed it.
+     *
+     * Asked for again by itself while the Status it ended with says to wait, or when it ended with
+     * none - it never opened (a dev-api from before this route, or none answering) or it dropped on the
+     * way (dev-api replaced): tmux kept the pane, so opening it again only redraws it. For
+     * TERMINAL_RETRY_MS from the first refusal, then it says it gave up (terminal-socket.mjs,
+     * terminalRetry). Anything else - the shell ended, too many terminals, a pod with no PTY - is left
+     * closed with what it said, for a person to reconnect, as an exec's end always was. A tab nobody
+     * is looking at waits for somebody to come back to it (reconnectIfDropped), as before.
+     */
+    afterTerminalClose() {
+      if (this.unmounted) {
+        return;
+      }
+      const next = terminalRetry({
+        status: this.heard, since: this.retrySince, now: Date.now(), attempt: this.retries,
+      });
+
+      if (!next.retry) {
+        if (next.said) {
+          this.error = next.said;
+        }
+        this.notice = '';
+        this.retrySince = 0;
+        this.retries = 0;
+
+        return;
+      }
+      if (document.hidden) {
+        this.notice = '';
+
+        return;
+      }
+      this.retrySince = this.retrySince || Date.now();
+      this.retries += 1;
+      this.notice = next.said;
+      this.state = 'connecting';
+      clearTimeout(this.retryTimer);
+      this.retryTimer = setTimeout(() => {
+        this.retrying = true;
+        this.reconnect();
+      }, next.delayMs);
     },
 
     // Reconnecting is reattaching: tmux still has the session, so this picks up
@@ -698,7 +827,21 @@ export default {
     },
 
     async reconnect() {
-      await this.socket?.disconnect();
+      // A person's reconnect, or a tab come back to, starts a fresh spell of asking; the timer's goes on with one.
+      if (!this.retrying) {
+        this.retrySince = 0;
+        this.retries = 0;
+        this.notice = '';
+      }
+      this.retrying = false;
+      clearTimeout(this.retryTimer);
+      const leaving = this.socket;
+
+      // Closed from here: not a close to answer by asking again.
+      if (leaving) {
+        leaving.devLeaving = true;
+      }
+      await leaving?.disconnect();
       this.socket = null;
       this.terminal?.reset();
       this.connectWhenPodIsUp();
@@ -970,9 +1113,10 @@ export default {
     /**
      * Tell tmux this terminal is leaving, with its own detach keys.
      *
-     * Closing the socket does not do it: the kubelet leaves an exec's process running, so the client
-     * stays attached in the pod for good, one per page load. A tab that dies without getting here
-     * is what `sessions.sh reap-clients` is for.
+     * For an exec, closing the socket does not do it: the kubelet leaves an exec's process running, so
+     * the client stays attached in the pod for good, one per page load, and a tab that dies without
+     * getting here is what `sessions.sh reap-clients` is for. A conversation's terminal through dev-api
+     * (step A5b) is hung up on by agents-api when its socket closes; detaching first costs nothing.
      */
     detachClient() {
       if (this.state === 'open') {
@@ -1290,7 +1434,7 @@ export default {
       v-if="state !== 'open'"
       class="mc-terminal__status"
     >
-      <span>{{ error || statusText }}</span>
+      <span>{{ error || notice || statusText }}</span>
       <button
         v-if="state === 'closed'"
         type="button"

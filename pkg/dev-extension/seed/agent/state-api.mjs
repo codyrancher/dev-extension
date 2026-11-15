@@ -18,7 +18,8 @@
  * the token below and keeps this running. Since step A4 it also makes, names, ends and queues for
  * conversations when dev-api asks (`POST /conversations/<verb>`), which dev-api did by exec before;
  * since step A5a it types into their panes, presses their keys, starts them and writes their images,
- * which the page and dev-api did by exec (see "A conversation's pane").
+ * which the page and dev-api did by exec (see "A conversation's pane"); and since step A5b it holds
+ * their terminals, which were the page's exec WebSockets (see "A conversation's terminal").
  *
  * ── The one design decision worth arguing with ──────────────────────────────────────────────
  *
@@ -2546,6 +2547,377 @@ function watchdog() {
   timer.unref?.();
 }
 
+/* ── A conversation's terminal ──────────────────────────────────────────────────────────────
+ *
+ * Step A5b (docs/data-model/refactor-plan.md): the page's terminal on a conversation, which until
+ * then was the apiserver's exec subresource, opened from the browser into this pod. dev-api passes
+ * the page's WebSocket through to `GET /conversations/terminal?id=&mode=&cols=&rows=` here with its
+ * token, and this attaches the conversation's pane as that exec did - `shell.sh <id> <workdir> <home>
+ * <mode> [<tunnel>]`, run as root as the exec ran it, which drops to the pane's user itself - under a
+ * PTY of its own (pty-relay.py), and relays it.
+ *
+ * The socket speaks what the exec subresource spoke (terminal-socket.mjs), so the page's terminal
+ * changed only in where it connects: `base64.channel.k8s.io` or `v4.channel.k8s.io`, channel 0 what
+ * is typed, 1 what is printed, 3 a Status saying how it ended, 4 a resize as `{"Width","Height"}`.
+ * The places are derived from the id, as a pane start's are: nothing a caller sends becomes a command.
+ *
+ * What it adds is the end. The kubelet left an exec's process running after its socket closed, so a
+ * page that went without detaching left a tmux client here until `sessions.sh reap-clients` found it.
+ * A terminal here is hung up on when its socket closes: the relay closes the PTY, the client gets
+ * SIGHUP and goes, and the pane carries on in tmux as it always did.
+ *
+ * Bounded, because each one is a process in a pod somebody is working in - about 10 MB of python
+ * beside the tmux client - and past TERMINAL_MAX a new one is refused with a 429 that says so. And
+ * refused outright (501), rather than half working, in a pod with no python3 to make a PTY with.
+ */
+const TERMINAL_MAX = Number(process.env.STATE_API_TERMINAL_MAX) || 40;
+/** A ping this often, so no proxy on the way calls a quiet terminal idle. The browser answers it itself. */
+const TERMINAL_PING_MS = 30_000;
+/** What is held from the socket before a frame is whole. A paste is far under it; anything past it is not a terminal's. */
+const TERMINAL_FRAME_MAX = 4 * 1024 * 1024;
+/** How long a relay told to go has before it is killed: its own grace for the pane is two seconds. */
+const TERMINAL_KILL_MS = 5_000;
+const PTY_RELAY = `${ SEED }/pty-relay.py`;
+/** Every terminal open now, for the bound, `/served` and a restart that has to close them. */
+const terminals = new Set();
+let ptyChecked = { at: 0, why: '' };
+
+/**
+ * Why this pod cannot give a terminal a PTY, or '' when it can: the relay in the seed and a python3
+ * on the PATH. Remembered, and a failure asked about again after a minute, so a pod that gets one
+ * starts serving without a restart.
+ */
+function ptyMissing() {
+  if (ptyChecked.at && (!ptyChecked.why || Date.now() - ptyChecked.at < 60_000)) {
+    return ptyChecked.why;
+  }
+  const onPath = (name) => (process.env.PATH || '/usr/local/bin:/usr/bin:/bin').split(':').some((dir) => {
+    try {
+      fs.accessSync(`${ dir }/${ name }`, fs.constants.X_OK);
+
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  const why = !fs.existsSync(PTY_RELAY) ? `${ PTY_RELAY } is not in its seed` : !onPath('python3') ? 'there is no python3 on its PATH' : '';
+
+  if (why && why !== ptyChecked.why) {
+    say(`terminals are refused: ${ why }`);
+  }
+  ptyChecked = { at: Date.now(), why };
+
+  return why;
+}
+
+/** An upgrade refused as every answer here is: its status, a JSON error and this version, and the connection closed. */
+function refuseUpgrade(socket, status, error) {
+  const text = JSON.stringify({ version: VERSION, ok: false, error });
+
+  answered = Date.now();
+  try {
+    socket.end([
+      `HTTP/1.1 ${ status } ${ http.STATUS_CODES[status] || 'Refused' }`,
+      'content-type: application/json',
+      'cache-control: no-store',
+      `x-state-api: ${ VERSION }`,
+      `content-length: ${ Buffer.byteLength(text) }`,
+      'connection: close',
+      '',
+      text,
+    ].join('\r\n'));
+  } catch {
+    socket.destroy();
+  }
+}
+
+/**
+ * `GET /conversations/terminal` asked as an upgrade: checked, counted and answered with the 101, or
+ * refused with a status dev-api turns into a close code the page can show (terminal-socket.mjs,
+ * terminalRefusal). Any other path asked as an upgrade is the 404 every unknown path gets, with this
+ * version on it: that is how dev-api tells a service started before this route from one that is down.
+ */
+async function terminalUpgrade(req, socket, head) {
+  const url = new URL(req.url || '/', 'http://pod');
+  const path = url.pathname.replace(/\/+$/, '');
+
+  if (path !== '/conversations/terminal' || req.method !== 'GET') {
+    return refuseUpgrade(socket, 404, 'No such path.');
+  }
+  if (!allowed(req)) {
+    return refuseUpgrade(socket, 401, 'No.');
+  }
+  asked++;
+  served['WS /conversations/terminal'] = (served['WS /conversations/terminal'] || 0) + 1;
+  const key = String(req.headers['sec-websocket-key'] || '');
+
+  if (!key || String(req.headers.upgrade || '').toLowerCase() !== 'websocket') {
+    return refuseUpgrade(socket, 400, 'This is a WebSocket: ask for it with an Upgrade.');
+  }
+  const id = url.searchParams.get('id') || '';
+
+  if (!CONVERSATION.test(id)) {
+    return refuseUpgrade(socket, 400, 'Bad id.');
+  }
+  const [frames, shared, ids] = await Promise.all(['ws-frame.mjs', 'terminal-socket.mjs', 'conversation-id.mjs'].map(seedModule));
+
+  if (!frames || !shared || !ids) {
+    return refuseUpgrade(socket, 501, 'This pod cannot serve a terminal: ws-frame.mjs, terminal-socket.mjs or conversation-id.mjs is not in its seed.');
+  }
+  const ask = shared.terminalAsk(url.searchParams);
+
+  if (ask.bad) {
+    return refuseUpgrade(socket, 400, ask.bad);
+  }
+  if (terminals.size >= TERMINAL_MAX) {
+    return refuseUpgrade(socket, 429, `There are already ${ terminals.size } terminals open in the agent pod, the most it holds: close one and reconnect.`);
+  }
+  const missing = ptyMissing();
+
+  if (missing) {
+    return refuseUpgrade(socket, 501, `This agent pod cannot give a terminal a PTY: ${ missing }.`);
+  }
+  if (socket.destroyed) {
+    return;
+  }
+  const protocol = shared.terminalProtocols(req.headers['sec-websocket-protocol'])[0] || '';
+
+  socket.write(frames.handshakeResponse(key, (input) => crypto.createHash('sha1').update(input).digest('base64'), {
+    'Sec-WebSocket-Protocol': protocol, 'X-State-Api': String(VERSION),
+  }));
+  answered = Date.now();
+  openTerminal(socket, head, {
+    id, project: ids.conversationProject(id), ...ask, binary: protocol === shared.TERMINAL_V4, frames, shared,
+  });
+}
+
+/** A resize as the exec subresource sends it, `{"Width":120,"Height":40}`, as the relay takes it; '' for anything else. */
+function resizeLine(data) {
+  let size;
+
+  try {
+    size = JSON.parse(data.toString('utf8'));
+  } catch {
+    return '';
+  }
+  const ok = (n) => Number.isInteger(n) && n >= 1 && n <= 1000;
+
+  return ok(size?.Width) && ok(size?.Height) ? `${ size.Width } ${ size.Height }\n` : '';
+}
+
+/**
+ * One terminal: the pane attached under the relay, and the socket relayed both ways as it arrives.
+ * Nothing is held back: a keystroke is written to the relay in the frame it came in, and what the
+ * relay prints goes out in the chunk it was read in, so typing costs one hop more than the exec did.
+ */
+function openTerminal(socket, head, {
+  id, project, mode, cols, rows, binary, frames, shared,
+}) {
+  // The pane's own places, as a pane start gives them (paneStart): what shell.sh is given and records.
+  const places = project
+    ? [`/workspaces/${ project }/dashboard`, '/workspace/.home', mode, `/workspaces/${ project }/bin/dev-shell`]
+    : ['/workspace/conversations', '/workspace/.home', mode];
+  // The exec ran with the container's environment; this process's own settings are none of the pane's business.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('STATE_API_')));
+  const term = {
+    id, socket, alive: true, at: Date.now(), restart: null,
+  };
+  let child;
+
+  socket.setNoDelay(true);
+  terminals.add(term);
+  try {
+    /*
+     * A process group of its own (`detached`), so the relay goes when this process lets it go and not
+     * before. `state-api.sh stop` signals the supervisor's whole group; a relay in it would hang its pane
+     * up and exit before this had told the page the service is restarting, and the page would read
+     * that as the shell having ended. Out of the group it is let go by closeTerminals, or by its stdin
+     * closing if this process dies without getting there.
+     */
+    child = spawn('python3', ['-I', '-S', PTY_RELAY, String(cols), String(rows), '--', '/bin/sh', `${ SEED }/shell.sh`, id, ...places], {
+      stdio: ['pipe', 'pipe', 'pipe', 'pipe'], env: { ...env, TERM: 'xterm-256color' }, detached: true,
+    });
+  } catch (e) {
+    child = null;
+    say(`terminal ${ id }: the relay could not start: ${ e?.message || e }`);
+  }
+
+  const send = (frame) => {
+    if (!term.alive) {
+      return true;
+    }
+    try {
+      return socket.write(frame);
+    } catch {
+      return true;
+    }
+  };
+
+  /*
+   * The relay told to go: its stdin closed, which hangs the pane up (pty-relay.py), and killed if it
+   * has not gone in TERMINAL_KILL_MS. The pane itself is tmux's and carries on.
+   */
+  let going = false;
+  const letGo = () => {
+    if (going || !child || child.exitCode !== null || child.signalCode !== null) {
+      return;
+    }
+    going = true;
+    for (const pipe of [child.stdin, child.stdio[3]]) {
+      try {
+        pipe.end();
+      } catch { /* already closed */ }
+    }
+    const kill = setTimeout(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch { /* already gone */ }
+    }, TERMINAL_KILL_MS);
+
+    kill.unref?.();
+    child.once('exit', () => clearTimeout(kill));
+  };
+
+  // Said once: the Status (how it ended, or why it is being let go), then the close, then the relay let go.
+  const shut = (code, reason = '', status = null) => {
+    if (!term.alive) {
+      return;
+    }
+    if (status) {
+      send(frames.channelFrame(binary, 3, JSON.stringify(status)));
+    }
+    try {
+      socket.end(frames.closeFrame(code, shared.terminalReason(reason)));
+    } catch { /* gone */ }
+    term.alive = false;
+    terminals.delete(term);
+    clearInterval(ping);
+    letGo();
+    setTimeout(() => socket.destroy(), 2_000).unref?.();
+  };
+
+  // What a restart of this service says to the page: going, and to ask again in a second.
+  term.restart = () => shut(shared.TERMINAL_CLOSE_RESTART, 'agents-api is restarting', shared.terminalStatus({
+    message: 'The agent pod\'s terminal service is restarting; trying again.', reason: 'ServiceUnavailable', code: 503, retryAfterSeconds: 1,
+  }));
+  const ping = setInterval(() => send(frames.encodeFrame(frames.OP_PING)), TERMINAL_PING_MS);
+
+  ping.unref?.();
+
+  if (!child) {
+    shut(1011, 'The terminal could not start.', shared.terminalStatus({ message: 'The terminal could not start in the agent pod.' }));
+
+    return;
+  }
+
+  // What the relay prints, a frame per read; held at the relay while the socket is behind.
+  let behind = false;
+
+  child.stdout.on('data', (chunk) => {
+    if (!send(frames.channelFrame(binary, 1, chunk)) && !behind) {
+      behind = true;
+      child.stdout.pause();
+      socket.once('drain', () => {
+        behind = false;
+        child.stdout.resume();
+      });
+    }
+  });
+  // The relay's own complaints (it could not run the command, say), kept for the Status.
+  let complained = '';
+
+  child.stderr.on('data', (chunk) => {
+    complained = `${ complained }${ chunk }`.slice(-400);
+  });
+  child.on('error', (e) => {
+    say(`terminal ${ id }: ${ e?.message || e }`);
+    shut(1011, 'The terminal could not start.', shared.terminalStatus({ message: `The terminal could not start in the agent pod: ${ e?.message || e }` }));
+  });
+  for (const pipe of [child.stdin, child.stdio[3]]) {
+    pipe.on('error', () => {});
+  }
+  // `close`, not `exit`: by then everything it printed has been sent.
+  child.on('close', (code, signal) => {
+    const exit = code ?? (signal ? 128 + (os.constants.signals[signal] || 0) : 1);
+    const why = complained.trim().split('\n').pop() || '';
+
+    shut(shared.TERMINAL_CLOSE_ENDED, exit ? `exit ${ exit }` : '', exit === 0
+      ? shared.terminalStatus({ ok: true })
+      : shared.terminalStatus({ message: `command terminated with non-zero exit code: ${ exit }${ why ? ` (${ why })` : '' }`, exitCode: exit }));
+  });
+
+  // What the page sends: typing on channel 0, a resize on channel 4, and the protocol's own frames.
+  let held = Buffer.alloc(0);
+  let full = false;
+  const joining = { opcode: 0, parts: [] };
+
+  socket.on('data', (chunk) => {
+    held = held.length ? Buffer.concat([held, chunk]) : chunk;
+    let decoded;
+
+    try {
+      if (held.length > TERMINAL_FRAME_MAX) {
+        throw new Error('a frame larger than a terminal takes');
+      }
+      decoded = frames.decodeFrames(held);
+    } catch (e) {
+      return shut(1009, String(e?.message || e));
+    }
+    held = decoded.rest;
+    const { messages, control } = frames.joinFrames(decoded.frames, joining);
+
+    for (const frame of control) {
+      if (frame.opcode === frames.OP_PING) {
+        send(frames.encodeFrame(frames.OP_PONG, frame.payload));
+      } else if (frame.opcode === frames.OP_CLOSE) {
+        // Answered with the code it came with, as a close is, and the pane let go.
+        const asked = frame.payload.length >= 2 ? frame.payload.readUInt16BE(0) : 1000;
+
+        return shut(asked >= 1000 && asked < 5000 && ![1004, 1005, 1006, 1015].includes(asked) ? asked : 1000);
+      }
+    }
+    for (const message of messages) {
+      const got = frames.channelMessage(message.opcode, message.payload);
+
+      if (got?.channel === 0 && got.data.length && !child.stdin.write(got.data) && !full) {
+        // The pane is not taking it as fast as it comes: stop reading the socket until it has.
+        full = true;
+        socket.pause();
+        child.stdin.once('drain', () => {
+          full = false;
+          socket.resume();
+        });
+      } else if (got?.channel === 4) {
+        const line = resizeLine(got.data);
+
+        if (line) {
+          child.stdio[3].write(line);
+        }
+      }
+    }
+  });
+  socket.on('error', () => {});
+  // A peer that ends its side without a close frame has gone all the same. The server's sockets are
+  // half-open (http.Server), so without this the connection, the relay and the pane would wait for ever.
+  socket.on('end', () => shut(1001, 'the other end went'));
+  socket.on('close', () => {
+    term.alive = false;
+    terminals.delete(term);
+    clearInterval(ping);
+    letGo();
+  });
+  if (head?.length) {
+    socket.unshift(head);
+  }
+}
+
+/** Every open terminal told the service is going, so the page reopens it on the next one rather than calling it ended. */
+function closeTerminals() {
+  for (const term of [...terminals]) {
+    term.restart?.();
+  }
+}
+
 /* ── Serving ────────────────────────────────────────────────────────────────────────────────── */
 
 const server = http.createServer(async(req, res) => {
@@ -2588,6 +2960,8 @@ const server = http.createServer(async(req, res) => {
         ok:      true,
         uptime:  Date.now() - startedAt,
         served:  { ...served },
+        // A count, like the rest: how many terminals are open in the pod and the most it holds.
+        terminals: { open: terminals.size, max: TERMINAL_MAX },
       });
 
       return;
@@ -2709,6 +3083,20 @@ const server = http.createServer(async(req, res) => {
  * and leaves quietly: the first is already serving, which is what both of them wanted. Any
  * other listen error is worth a word before going, because that one is not expected.
  */
+/*
+ * A conversation's terminal, the one route served as an upgrade (see "A conversation's terminal").
+ * Counted as asked when it arrives and answered when the 101 or the refusal is written, so an open
+ * terminal is never a request the watchdog is waiting on.
+ */
+server.on('upgrade', (req, socket, head) => {
+  lastAsked = Date.now();
+  socket.on('error', () => {});
+  terminalUpgrade(req, socket, head).catch((e) => {
+    say(`terminal: ${ e?.stack || e }`);
+    refuseUpgrade(socket, 500, String(e?.message || e));
+  });
+});
+
 server.on('error', (e) => {
   if (e?.code === 'EADDRINUSE') {
     process.exit(0);
@@ -2732,6 +3120,7 @@ process.on('unhandledRejection', (e) => say(`unhandled rejection: ${ e?.stack ||
 for (const signal of ['SIGTERM', 'SIGINT']) {
   process.on(signal, () => {
     say(`${ signal }: closing`);
+    closeTerminals();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5_000).unref?.();
   });

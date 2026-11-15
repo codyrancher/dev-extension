@@ -12,8 +12,14 @@
 // proxy with a token and a start of its own: `relay` passes one of the reads named below through
 // as agents-api answered it.
 //
+// Since step A5b a page's terminal on a conversation reaches it through dev-api as well: `upgrade`
+// opens agents-api's terminal socket as dev-api, and server.mjs pipes it to the page's.
+//
 // Inlined into server.mjs by gen-dev-api.mjs, so every top-level name here is in the server's
-// scope: they all start with `agentsApi`/`AGENTS_API`.
+// scope: they all start with `agentsApi`/`AGENTS_API`. A Node module cannot be imported here for the
+// same reason (server.mjs has its own `net` and `crypto`), so a socket is opened with the `dial`
+// the server hands in, and the handshake's key is made with the global Web Crypto.
+import { WS_GUID } from './ws-frame.mjs';
 
 /** The Service: agent.ts, agentsApiServiceBody. */
 export const AGENTS_API_URL = 'http://agents-api.dev-agents.svc:8111';
@@ -43,6 +49,11 @@ export const AGENTS_API_WRITE_MS = 30_000;
 export const AGENTS_API_SILENT_MS = 60_000;
 /** More than any frame the service sends (the whole list, once): past it the stream is not its. */
 const AGENTS_API_FRAME_MAX = 8 * 1024 * 1024;
+
+/** How long a terminal's upgrade waits for agents-api's answer, which comes before anything is started. */
+const AGENTS_API_UPGRADE_MS = 10_000;
+/** More than any refusal's headers and body: past it, what answered is not the service. */
+const AGENTS_API_UPGRADE_HEAD_MAX = 64 * 1024;
 
 /** A name the Service cannot be found by: the install step has not made it, and an exec cannot. */
 const AGENTS_API_NO_SERVICE = new Set(['ENOTFOUND', 'EAI_AGAIN']);
@@ -250,17 +261,26 @@ export function agentsApiFrames(buffer) {
   return { frames, rest };
 }
 
+/** Bytes as base64, with what a browser has: the handshake's key and the answer it must come back with. */
+function agentsApiBase64(bytes) {
+  return btoa(String.fromCharCode(...new Uint8Array(bytes)));
+}
+
 /**
  * The client: `call(path)` answers the body of a usable reply or throws, supervising on the way;
- * `relay(path)` hands back the reply itself, for a page's read dev-api passes through.
+ * `relay(path)` hands back the reply itself, for a page's read dev-api passes through; `upgrade(path)`
+ * opens one of its WebSockets, for a page's terminal dev-api passes through.
  *
  * @param {{ url?: string, want?: number, fetch: Function, exec: (verb: string) => Promise<{ out: string, pod?: string }>,
- *   holder?: () => boolean, log?: (line: string) => void, now?: () => number, readMs?: number }} deps
- *   `exec` runs `sh /seed/state-api.sh <verb>` in the agent pod and hands back its stdout.
+ *   holder?: () => boolean, log?: (line: string) => void, now?: () => number, readMs?: number,
+ *   dial?: (options: { host: string, port: number }) => import('node:net').Socket }} deps
+ *   `exec` runs `sh /seed/state-api.sh <verb>` in the agent pod and hands back its stdout. `dial`
+ *   opens a TCP socket (net.connect), for `upgrade`.
  */
 export function agentsApiSupervisor({
   url = AGENTS_API_URL, want = AGENTS_API_VERSION, fetch: fetchFn, exec, holder = () => true,
   log = () => {}, now = () => Date.now(), readMs = AGENTS_API_READ_MS, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  dial = null,
 }) {
   const held = {
     token:      '',
@@ -631,6 +651,191 @@ export function agentsApiSupervisor({
   }
 
   /**
+   * One of the service's WebSockets, opened as dev-api with the token added: since step A5b, a
+   * conversation's terminal, which dev-api pipes to the page's socket. `protocols` are the
+   * subprotocols to offer - the page's, so the service answers with the one the page will speak.
+   *
+   * The answer is `{ status: 101, version, protocol, socket, head }`, the socket paused and `head`
+   * whatever arrived behind the 101, for the caller to pipe without losing a byte. Or it is the
+   * refusal, as `relay` gives one: `{ status, version, body, error }`, status 0 for nothing
+   * answering with the error's `code`. Never throws.
+   *
+   * Supervised as `relay` is: a service that is down, holds another token or does not serve the route
+   * is started, asked for its token or replaced (the lease holder's, within the backoff), and asked
+   * once more. Whatever that second answer is goes back for the caller to say to the page.
+   */
+  async function upgrade(path, { protocols = [], timeoutMs = AGENTS_API_UPGRADE_MS } = {}) {
+    if (held.running) {
+      await held.running;
+    }
+
+    let answer = await upgradeOnce(path, protocols, timeoutMs);
+
+    heard(answer);
+    if (answer.status !== 101) {
+      const decision = agentsApiDecision(answer, {
+        want, holder: holder(), now: now(), retryAt: held.retryAt,
+      });
+
+      if (held.running || decision !== 'wait') {
+        if (!held.running) {
+          log(`${ agentsApiReason(answer, want) } (a terminal); running state-api.sh ${ decision === 'token' ? 'status' : decision }`);
+        }
+        await (held.running || supervise(decision, agentsApiLacking(answer, want)));
+        answer = await upgradeOnce(path, protocols, timeoutMs);
+        heard(answer);
+      }
+    }
+    if (answer.status === 101) {
+      fine(answer);
+    }
+
+    return answer;
+  }
+
+  /**
+   * The upgrade itself: the request written by hand on a socket of `dial`'s, and the answer's
+   * head read back. A 101 must carry the accept the key makes, or it is not this service's.
+   */
+  async function upgradeOnce(path, protocols, timeoutMs) {
+    if (!dial) {
+      return {
+        status: 0, version: 0, code: 'ENOCONNECT', error: 'this dev-api has no way to open a socket',
+      };
+    }
+
+    const target = new URL(url);
+    const key = agentsApiBase64(globalThis.crypto.getRandomValues(new Uint8Array(16)));
+    const accept = agentsApiBase64(await globalThis.crypto.subtle.digest('SHA-1', new TextEncoder().encode(key + WS_GUID)));
+    const request = [
+      `GET ${ path } HTTP/1.1`,
+      `Host: ${ target.host }`,
+      'Upgrade: websocket',
+      'Connection: Upgrade',
+      `Sec-WebSocket-Key: ${ key }`,
+      'Sec-WebSocket-Version: 13',
+      ...(protocols.length ? [`Sec-WebSocket-Protocol: ${ protocols.join(', ') }`] : []),
+      ...(held.token ? [`X-State-Token: ${ held.token }`] : []),
+      '', '',
+    ].join('\r\n');
+
+    return new Promise((resolve) => {
+      let socket = null;
+      let got = Buffer.alloc(0);
+      let settled = false;
+      const done = (answer) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        socket?.removeListener('data', take);
+        if (answer.status !== 101) {
+          socket?.destroy();
+        }
+        resolve(answer);
+      };
+      const refusal = (head, rest) => {
+        let body = null;
+
+        try {
+          body = JSON.parse(rest.toString('utf8'));
+        } catch { /* not the service's JSON: the status and the version header still say enough */ }
+
+        return {
+          status: head.status, version: head.version || Number(body?.version) || 0, body, error: typeof body?.error === 'string' ? body.error : '',
+        };
+      };
+      const headOf = () => {
+        const end = got.indexOf('\r\n\r\n');
+
+        if (end < 0) {
+          return null;
+        }
+        const lines = got.subarray(0, end).toString('latin1').split('\r\n');
+        const headers = {};
+
+        for (const line of lines.slice(1)) {
+          const colon = line.indexOf(':');
+
+          if (colon > 0) {
+            headers[line.slice(0, colon).trim().toLowerCase()] = line.slice(colon + 1).trim();
+          }
+        }
+
+        return {
+          status: Number(/^HTTP\/1\.[01] (\d{3})/.exec(lines[0])?.[1]) || 0, version: Number(headers['x-state-api']) || 0, headers, rest: got.subarray(end + 4),
+        };
+      };
+      const take = (chunk) => {
+        got = Buffer.concat([got, chunk]);
+        const head = headOf();
+
+        if (!head) {
+          if (got.length > AGENTS_API_UPGRADE_HEAD_MAX) {
+            done({
+              status: 0, version: 0, code: 'EPROTO', error: 'what answered sent headers with no end',
+            });
+          }
+
+          return;
+        }
+        if (head.status === 101) {
+          if (head.headers['sec-websocket-accept'] !== accept) {
+            done({
+              status: 502, version: head.version, body: null, error: 'what answered the upgrade did not answer its key',
+            });
+
+            return;
+          }
+          socket.pause();
+          done({
+            status: 101, version: head.version, protocol: head.headers['sec-websocket-protocol'] || '', socket, head: head.rest,
+          });
+
+          return;
+        }
+        // A refusal, read to the end of the body it says it has (agents-api always says).
+        const length = Number(head.headers['content-length']);
+
+        if (Number.isFinite(length) && head.rest.length < length && got.length <= AGENTS_API_UPGRADE_HEAD_MAX) {
+          return;
+        }
+        done(refusal(head, head.rest));
+      };
+      const timer = setTimeout(() => done({
+        status: 0, version: 0, code: 'TimeoutError', error: `no answer in ${ timeoutMs / 1000 }s`,
+      }), timeoutMs);
+
+      try {
+        socket = dial({ host: target.hostname, port: Number(target.port) || 80 });
+      } catch (e) {
+        done({
+          status: 0, version: 0, code: String(e?.code || ''), error: String(e?.message || e),
+        });
+
+        return;
+      }
+      socket.on('data', take);
+      socket.on('error', (e) => done({
+        status: 0, version: 0, code: String(e?.code || ''), error: String(e?.message || e),
+      }));
+      // Closed after a refusal with no length: what arrived is the whole of it.
+      socket.on('close', () => {
+        const head = headOf();
+
+        done(head && head.status !== 101 ? refusal(head, head.rest) : {
+          status: 0, version: 0, code: 'ECONNRESET', error: 'it closed the connection without answering',
+        });
+      });
+      socket.on('connect', () => {
+        socket.setNoDelay?.(true);
+        socket.write(request);
+      });
+    });
+  }
+
+  /**
    * Follow one of the service's streams: `onFrame` with each frame, until the service closes it,
    * nothing arrives for `silentMs`, or `signal` aborts. Resolves with why it ended and never throws.
    *
@@ -751,6 +956,6 @@ export function agentsApiSupervisor({
   }
 
   return {
-    call, write, relay, follow, patiently, report, held,
+    call, write, relay, upgrade, follow, patiently, report, held,
   };
 }

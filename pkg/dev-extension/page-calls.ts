@@ -25,6 +25,10 @@ function socketKind(url: string): string {
   if (/\/exec\?/.test(url)) {
     return 'exec';
   }
+  // A conversation's terminal, through dev-api since step A5b: the exec it replaced counted as `exec`.
+  if (/\/services\/https?:dev-api:\d+\/proxy\/conversations\/[^/?]+\/terminal\b/.test(url)) {
+    return 'dev-api terminal';
+  }
   if (/\/services\/https?:dev-api:\d+\/proxy/.test(url)) {
     return 'dev-api events';
   }

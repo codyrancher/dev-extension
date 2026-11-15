@@ -8,14 +8,16 @@
 //
 // It is made the way the service is made: a ConfigMap holding the pod's source, a Deployment
 // running stock node over it, and both fingerprinted so a cluster running last month's copy is
-// replaced rather than left alone. Its terminals are the exec subresource, which addresses a pod;
-// the one thing served is the pod's state service on 8111 (seed/agent/state-api.mjs), which
-// dev-api reaches through the `agents-api` Service made here.
+// replaced rather than left alone. The one thing served is the pod's state service on 8111
+// (seed/agent/state-api.mjs), agents-api, which dev-api reaches through the `agents-api` Service
+// made here - and which since step A5b holds the conversations' terminals too, which were the exec
+// subresource opened from the page: a page's terminal is dev-api's `/conversations/{id}/terminal`
+// (conversationTerminalUrl in conversations.ts).
 //
 // Its terminal is PodTerminal, and its panes are shell.sh, tmux and a claude loop - the same
 // scripts Extension Studio's dev-server pods run, carried here in seed/ for this pod.
 import {
-  AGENT_NS, AGENT_ACCOUNT, AGENT_IMAGE, AGENT_BASE, AGENT_OBJECT, AGENT_CONTAINER, STUDIO_NS, STUDIO_AGENT_OBJECT, execUrl,
+  AGENT_NS, AGENT_ACCOUNT, AGENT_IMAGE, AGENT_BASE, AGENT_OBJECT, AGENT_CONTAINER, STUDIO_NS, STUDIO_AGENT_OBJECT,
   namespaceBody, serviceAccountBody, clusterRoleBindingBody, AGENT_ROLE_BINDING,
 } from './pod';
 import { podStateText } from './pod-state';
@@ -512,23 +514,6 @@ export async function agentPod(): Promise<string | null> {
  */
 function sharedWorkdir(): string {
   return `${ AGENT_WORKSPACE }/conversations`;
-}
-
-/**
- * WebSocket URL for one conversation in the agent pod.
- *
- * The same shell.sh an extension's terminal runs, given a directory of its own and this pod's
- * durable home. The arguments are positional (session, directory, home, mode) and none of them
- * can be skipped, which is why the third is spelled out rather than left to shell.sh's default -
- * that default is /app, and this pod has no /app.
- */
-export function agentShellUrl(pod: string, session: string, mode = 'claude'): string {
-  return execUrl(
-    pod,
-    ['/bin/sh', '/seed/shell.sh', session, sharedWorkdir(), `${ AGENT_WORKSPACE }/.home`, mode],
-    true,
-    AGENT_CONTAINER,
-  );
 }
 
 /**

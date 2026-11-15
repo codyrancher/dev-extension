@@ -1077,12 +1077,12 @@ const ALLOWED = {
   // The exec primitives and the wrappers that are one, which every site below goes through.
   'pod.ts':                     { podExecResult: ['execUrl'], podExecOnce: ['podExecResult'], inPod: ['podExecOnce'] },
   'api.ts':                     { podExecOnce: ['podExecDetail'], inAgentPod: ['podExecOnce'] },
-  // A5b: the terminal itself. The drawer's terminal URL, and a pane's terminal.
-  'agent.ts':                   { agentShellUrl: ['execUrl'] },
-  'components/PodTerminal.vue': { connect: ['execUrl'] },
   // A pane outside the agent pod (a `kubectl exec` command, or a pod the host found itself), which
   // no agents-api serves: read, started, typed into, its keys pressed, its files found and an image
   // written by exec in that pod, as always, through the chat's own wrapper, which refuses the agent pod.
+  // And since A5b its terminal: an agent-pod conversation's goes through dev-api to agents-api, and
+  // only a pane that is not one is opened by exec (refactor-stepA5b.test.mjs).
+  'components/PodTerminal.vue': { podExecUrl: ['execUrl'] },
   'chat-conversation.ts':       {
     run: ['podExecOnce'], keys: ['run'], say: ['run'], wake: ['run'], echoTerminal: ['run'], readMcp: ['run'], toggleThinking: ['run'], readAbout: ['run'],
     readFiles: ['run'], attachImage: ['run'], readChat: ['run'], runRead: ['run'], start: ['podExecOnce'], mediaTarget: ['podExecOnce'],
@@ -1099,7 +1099,7 @@ const ALLOWED = {
   },
 };
 
-test('what still execs in the browser is the terminal (A5b), a pod that is not the agent pod\'s, or not the conversations\' at all', () => {
+test('what still execs in the browser is a pod that is not the agent pod\'s, or not the conversations\' at all', () => {
   const expected = {};
 
   for (const [key, fns] of Object.entries(ALLOWED)) {

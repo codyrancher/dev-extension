@@ -187,16 +187,65 @@ export function joinFrames(frames, state) {
  * protocol's magic, SHA-1'd and base64'd. The hashing is the caller's, so this stays free of
  * `node:crypto` and testable as the string-shuffling it is.
  *
+ * `headers` are added as they are given. A client that asked for a subprotocol needs the one chosen
+ * named back (`Sec-WebSocket-Protocol`), or a browser drops the connection the moment it opens -
+ * which is how a terminal's socket has to be answered, since it asks for the exec subresource's.
+ *
  * @param {string} key - the client's `Sec-WebSocket-Key`
  * @param {(input: string) => string} sha1Base64
+ * @param {Record<string, string>} [headers]
  * @returns {string} the whole response, headers and the blank line that ends them
  */
-export function handshakeResponse(key, sha1Base64) {
+export function handshakeResponse(key, sha1Base64, headers = {}) {
   return [
     'HTTP/1.1 101 Switching Protocols',
     'Upgrade: websocket',
     'Connection: Upgrade',
     `Sec-WebSocket-Accept: ${ sha1Base64(key + WS_GUID) }`,
+    ...Object.entries(headers).filter(([, value]) => value !== '' && value !== undefined).map(([name, value]) => `${ name }: ${ value }`),
     '', '',
   ].join('\r\n');
+}
+
+/**
+ * One message of a Kubernetes channel protocol, as the exec subresource frames it: a channel (0 what
+ * is typed, 1 and 2 what is printed, 3 how the command ended, 4 a resize) and its bytes.
+ *
+ * Two framings of the same thing. `base64.channel.k8s.io`, which the page's terminal speaks, is a
+ * text frame of the channel's digit and the bytes in base64; `v4.channel.k8s.io` is a binary frame
+ * of the channel's number and the bytes as they are. `binary` says which.
+ *
+ * @param {boolean} binary
+ * @param {number} channel
+ * @param {Buffer|string} data
+ * @returns {Buffer} the frame, for the wire
+ */
+export function channelFrame(binary, channel, data) {
+  const bytes = Buffer.isBuffer(data) ? data : Buffer.from(String(data), 'utf8');
+
+  return binary
+    ? encodeFrame(OP_BINARY, Buffer.concat([Buffer.from([channel]), bytes]))
+    : encodeFrame(OP_TEXT, `${ channel }${ bytes.toString('base64') }`);
+}
+
+/**
+ * A whole message of a channel protocol taken apart, whichever framing it came in: a text frame is
+ * the base64 form, a binary one the plain one. Null for a message that is neither.
+ *
+ * @param {number} opcode
+ * @param {Buffer} payload
+ * @returns {{ channel: number, data: Buffer } | null}
+ */
+export function channelMessage(opcode, payload) {
+  if (!payload?.length) {
+    return null;
+  }
+  if (opcode === OP_BINARY) {
+    return { channel: payload[0], data: payload.subarray(1) };
+  }
+  if (opcode === OP_TEXT && payload[0] >= 0x30 && payload[0] <= 0x39) {
+    return { channel: payload[0] - 0x30, data: Buffer.from(payload.subarray(1).toString('latin1'), 'base64') };
+  }
+
+  return null;
 }
