@@ -61,7 +61,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | done in shadow (B1-B4b live; B4c's events in shadow until the switch, judged after a week of real traffic, about 2026-11-22) | 0.3.779-0.3.785 |
-| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1-C3 done; C4a built, to verify; C4b planned) | 0.3.786- |
+| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1-C4a done; C4b next) | 0.3.786- |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
 | 10 | One Kubernetes informer in dev-api | todo | |
 | 11 | Retire the browser's reconcilers (installation stays) | todo | |
@@ -997,6 +997,18 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
     store's will not repeat, not to be recorded twice at the boundary.
 
 ## Step C: ui-aggregator-api
+
+### C4a, verified (0.3.790)
+
+- Through `devapis/<area>/proxy` with the owner's token: a conversation-listing refresh 200; a GET 405 and a
+  route off the allowlist 404 (refused before dev-api). A throwaway workspace's create, prepare and delete all
+  answered 200; its setup recorded `by: "user-r4mdd"`; its namespace was gone 45 s after the delete.
+- The owner's own page writes already went this way: dev-api logged `user-r4mdd via ui-aggregator-api:` for
+  prefs saves and a prepare and status refresh of `lte-pr-19838`; the aggregator counted 14 forwarded writes
+  (12 answered 200, the two refusals above).
+- Not exercised: a write past the apiserver's 60 s request timeout (the prepare was already done, 80 ms). The
+  apiserver counts a `proxy` subresource as long-running, the same rule that let the services proxy carry
+  10-minute prepares before; a first-time prepare through the aggregator is the place to see it.
 
 ### C3, verified (0.3.789)
 
