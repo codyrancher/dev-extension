@@ -1045,8 +1045,9 @@ test('dev-api is still the one that links a fix to its pull request, and /ci pas
 
 test('no version moved: no answer changed shape; agents-api and the agent pod\'s hashed files are as they were', () => {
   // B4a moved no version: GitHub's answers kept their shapes and /github/status only gained fields.
-  // Step B4b moved it to 4 for an issue's board status, and only for that (EXT_SERVICES_SINCE).
-  assert.equal(EXT_HTTP_VERSION, 4);
+  // Step B4b moved it to 4 for an issue's board status, and only for that (EXT_SERVICES_SINCE), and
+  // B4c to 5 for the events shadow's read of the store (tests/refactor-stepB4c.test.mjs).
+  assert.ok(EXT_HTTP_VERSION >= 4);
   assert.equal(EXT_SERVICES_SINCE.issueStatus, 4);
   assert.equal(EXT_SERVICES_VERSION, EXT_HTTP_VERSION);
   assert.equal(GH_SERVICE_VERSION, 1, 'the stream\'s frames are as they were');

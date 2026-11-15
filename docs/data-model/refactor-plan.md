@@ -60,7 +60,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 5 | `/vpn`, `/tools` and secrets pushed, with adaptive floors | done | 0.3.759 |
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
-| B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | doing (B1-B4b done; B4c next) | 0.3.779- |
+| B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | doing (B1-B4b done; B4c built, in shadow) | 0.3.779- |
 | C | ui-aggregator-api as an aggregated API that knows the caller | todo | |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
 | 10 | One Kubernetes informer in dev-api | todo | |
@@ -275,7 +275,7 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
 | B1 | The service, its install, the token reader, the GitHub client and the GitHub store moved into it; dev-api calls it for every GitHub use and follows its change stream to push the same hub topics. | dev-api's `GET /system/calls` has no `github:*` key and external-services-api's (through dev-api's `GET /system/external-services-api`) has them; My Work, Focus and a workspace page show PR data as before; a GitHub change reaches a page through the hub (below). |
 | B2 | Jira and Confluence move. | dev-api's `jira:rest` and `confluence:rest` → 0, and the service's `jira:rest GET` (and `confluence:rest GET` after a search) carry them; My Work's Jira tab, a bug workspace's stage and its triage panel read as before (below). |
 | B3 | The agents' credential helper: git and gh get credentials from the service, asked as the workspace's own account (as built, not the agent pod's: below); dev-api stops reading GH_TOKEN for a new workspace's environment. | No GH_TOKEN in a new workspace's environment or files; `git ls-remote`, `git fetch`, `gh api user` and `gh pr list` work in it; an existing workspace unchanged (below). |
-| B4 | Steps 15, 16 and 20: targeted reads, queues served from the store, the browser stops calling GitHub, store-backed events. B4a is step 15, B4b step 16 (below); 20 follows. | As written for those steps in `proposed-model.md` §6; B4a's and B4b's, without writing to GitHub, below. |
+| B4 | Steps 15, 16 and 20: targeted reads, queues served from the store, the browser stops calling GitHub, store-backed events. B4a is step 15, B4b step 16, B4c step 20 in shadow (below); the switch to the store's events follows. | As written for those steps in `proposed-model.md` §6; B4a's and B4b's, without writing to GitHub, and B4c's shadow comparison, below. |
 
 ### B4b, verified (0.3.784)
 
@@ -802,6 +802,168 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
   - **Jira.** My Work's Jira tab draws the same categories, counts and links as before, and dev-api's
     `GET /system/external-services-api` counts its `jira:rest GET` about six a minute while the tab is
     open and none after leaving it.
+
+### B4c, as built (step 20 in shadow: the store's changes as events, beside the poll)
+
+- **What it is.** Step 20 makes the automations' GitHub events from the store's own changes (its old
+  detail against its new) instead of the events poll's second read of every moved item as GraphQL
+  nodes. B4c builds that generator and runs it in shadow: made by the lease holder from
+  external-services-api's change stream, written to its own log, never put to an automation, and
+  compared with what the poll recorded. The poll, `GITHUB_NODES_QUERY`, `state.json`'s
+  `github.items`, the queue's projection and everything that records or fires are as they were; the
+  switch (deleting the GraphQL diff, moving the queue) is a later step, taken after the shadow has
+  matched the owner's real traffic.
+- **Where.** dev-api: `dev-api/automation-shadow.mjs` (pure: `SHADOW_RULES`, `shadowSnapshot`,
+  `shadowItemEvents`, `shadowCompare`) and a section of `server.mjs`, "The events shadow (step B4c)"
+  (the log, the state, the frame follower, the reads, the tick, the route). external-services-api:
+  `isWanted` (`ext-api/github-store.mjs`), the watch half of `ghStoreWanted`, `ghStorePeek`, and one
+  guard in the feed tick (`ext-api/github-service.mjs`). `followGithub` hands each frame to
+  `shadowFrame` after `githubFrame`, which is unchanged.
+- **The store holds the watch set.** `isWanted` is true for an item with a role in `watch` (the
+  poll's roles, which dev-api already sent in `PUT /github/wanted`), so the store creates, reads and
+  keeps every item the poll watches, not only workspaces' and pages' (53 held at B4b; the poll
+  watched 139). dev-api now also sends each watch entry's `kind`, so the store does not spend a clock
+  query finding it out. Without a role the item is let go as before.
+- **The generator** is the poll's `itemEvents`, rule for rule, re-pointed at the store's detail: the
+  same names, subjects, keys' logic, new-item rules (`review-requested`, else `assigned`, else
+  `opened`; history is not news), cap and payload facts. What each rule reads:
+
+  | Event | From the store's detail |
+  |---|---|
+  | `*.assigned`, `*.unassigned` | `meta.assignees` |
+  | `pr.review-requested` | `meta.reviewers` (`requested_reviewers`: people, not teams, as `user-review-requested`) |
+  | `pr.opened` | `meta.author`, on an item new to the shadow |
+  | `*.closed`, `*.reopened`, `pr.merged` | `meta.state`, `meta.merged`, `meta.mergedAt`; an issue's `stateReason` |
+  | `pr.ready-for-review`, `pr.converted-to-draft` | `meta.draft` |
+  | `*.title-edited`, `*.body-edited` | `meta.title`, `meta.body` (by hash) |
+  | `*.labeled`, `*.unlabeled` | `meta.labels` |
+  | `pr.commented`, `issue.commented` | `discussion` (an issue's `comments`, its last 30, as the poll's window) |
+  | `pr.review-commented` | `reviewComments`, not pending |
+  | `*.comment-edited` | either list, by a body that changed (the store keeps no edit stamp) |
+  | `pr.reviewed` | `reviews` (author, state, submittedAt): APPROVED, CHANGES_REQUESTED, DISMISSED |
+  | `pr.pushed` | `meta.headSha`, `commits` (sha, message, login, date) |
+  | `pr.checks-passed`, `pr.checks-failed` | `meta.ci` as a rollup: failing wins, then pending, else success |
+
+  Comment urls are GitHub's anchors (`#issuecomment-<id>`, `#discussion_r<id>`); comment ids are
+  REST ids where the poll's are GraphQL node ids, and every shadow event's key is prefixed `shadow|`,
+  so no shadow id is ever a poll id. The person's own latest review's commit (for `myReview`,
+  `newCommits`, `commitsSince`, which review-new-commits reads) is not in the store's reviews, so it
+  is the head when the review was first seen if the head did not move in the same read, else the
+  newest commit made no later than the review.
+- **What stays on the poll, and why.** A **COMMENTED `pr.reviewed`**: the poll makes one only when the
+  review has a body (a reply in a thread is a COMMENTED review with none, and is its comment's
+  `pr.review-commented`), and the store keeps no review body. `SHADOW_RULES['pr.reviewed']` is `part`;
+  the comparison counts these as `expected` only-poll. APPROVED, CHANGES_REQUESTED (address-feedback's)
+  and DISMISSED come from the store. Every other name is `store`. Not a gap after all: the DD-6 risk
+  about `reviewThreads` resolution, since no event reads it (`GITHUB_NODES_QUERY` asks no
+  `isResolved`).
+- **What the store cannot see, by item or by field** (`SHADOW_RULES[name].note`, served with the
+  comparison): a pull request's lists are its first REST page, oldest first, so on one with more than
+  100 conversation or review comments a new one is not in the store (`shadow.capped` names those
+  items; an entry that slides into a full page is not announced); an edit moves no counter, so
+  `*.comment-edited` is seen when the item's comments are next read (its clock or feed, else the
+  hourly revalidation) where the poll's whole read every 15 minutes saw it; the checks rollup is
+  approximated from the latest run per check (a cancelled or action-required run is neither pending
+  nor failing to the store, where GitHub's rollup may call it a failure); payload only: no actor on
+  `pr.merged` (no `merged_by`), no `editedAt` on `*.body-edited` (its `at` is the item's `updatedAt`),
+  no review id, url or body on `pr.reviewed`.
+- **Coverage.** The shadow covers what the poll covers: items with a watch role or a workspace (an
+  item held only because a page looked is not read). A pull request the store did not hold before the
+  poll found it (a first review request on one nobody has a workspace for) is announced when the store
+  first reads it, so after the poll: about the wanted tick (15 s) plus the read. One the store already
+  held (a re-request, a push, a review on a watched one) is seen by its 20 s clock or 60 s feed, so
+  usually before the poll's 3 minutes.
+- **The baseline.** The first time the shadow runs (no `shadow-state.json`) everything held or watched
+  then is read quietly, as the poll's first round is, so the release that starts it is not a burst. A
+  later restart, a reconnect or a new lease holder reads only the items whose rev moved across the
+  gap, and forgets the ones the store let go (whose return is news again).
+- **Its files**, on the workspaces disk beside the poll's: `.automations/events-shadow.jsonl`, the
+  newest `AUTO_EVENTS_KEEP` (2000), appended and cut back as `events.jsonl` is, each event with
+  `seenAt` (when the shadow made it) and `via` (the store's reason: clock, feed, revalidate, write...);
+  `.automations/shadow-state.json`: the baseline, a snapshot per covered item (rev, gen, hashes of
+  bodies, review keys, commits, checks, roles), and `pollSeen`, when the holder saw each of the poll's
+  GitHub events land (its next 5 s look; 0 for one recorded before it was looking, whose `at` stands
+  in). Never evaluated: the section names nothing that evaluates, records into `events.jsonl` or starts
+  a run, and a test runs it against fakes that fail if it does.
+- **The comparison, `GET /automations/events/shadow`** (in dev-api's OpenAPI document). Pairs the
+  poll's GitHub events with the shadow's by name and subject, within `?tolerance=` seconds (900) of
+  when each side saw its change (the same `at` wins, so two comments on one item pair with their own),
+  over `?hours=` (24, at most 336) or `?since=`, never before the shadow's baseline. `report`:
+  `totals` (`poll`, `shadow`, `matched`, `onlyPoll`, `expected`, `onlyShadow`), `latency` in seconds
+  (count, min, median, p90, max, `shadowFirst`; the shadow's time less the poll's, so negative is the
+  shadow first), `byName` (the same per name, with its rule), `facts` (on each pair, agree or differ on
+  `roles.assignee|requested|reviewer|author`, `draft`, `state`, `newCommits`, `myReview.state`,
+  `review.state`: what the owner's automations' conditions read), the newest 30 of each side unmatched
+  (only-poll with why it was `expected`), and `unruled` (a name the poll made that no rule covers).
+  `shadow`: `recorder`, `baselined`, `since`, `login`, `items`, `capped`, `unread` (baseline items not
+  yet read), `kept`, `newest`, and the process's `queued`, `peeks`, `notHeld`, `errors`, `lastError`,
+  `waiting`. `rules`: SHADOW_RULES. `?events=n`: the newest n shadow events whole.
+- **Peek.** `GET /github/items/{o}/{r}/{n}?peek=1` answers what is held without reading GitHub or
+  holding the item longer (a page's read holds it 30 minutes), less the files' patches and the review
+  comments' hunks; 404 when nothing is held. external-services-api is version 5 for it
+  (`EXT_HTTP_VERSION`, `EXT_SERVICES_SINCE.githubPeek` 5): a B4b service would take the parameter for a
+  page's read and read GitHub. Its GitHub frames stay 1.
+- **The poll's wake-ups stay as they were.** A feed's `concerns` frame (which pulls the poll forward)
+  is sent only from a repository that has a workspace's or a page's item, the feeds read before B4c;
+  one read for the watch set alone wakes nothing. The switch removes this guard.
+- **Pinned unchanged** (`tests/refactor-stepB4c.test.mjs`, against 037c7ef8): the poll's output on the
+  fixtures (every GitHub name, through `githubRound`), `automation-events.mjs`, `automation-rules.mjs`,
+  `GITHUB_NODES_QUERY`, `pollGithubEvents`, `lightGithubRead`, `recordAutoEvents`, `autoAppend`,
+  `githubFrame` and the automations tick.
+- **Tests.** The same change for every one of the 30 GitHub names, rendered as the poll's nodes and as
+  the store's detail (built by the store's own `PART_FROM` and `assemblePull`, `tests/b4c-fixtures.mjs`),
+  gives the same names and subjects, and the same actors, times, comment urls and payload facts but for
+  the gaps above. A replay of the 432 GitHub events the cluster recorded from 2026-11-10 to 2026-11-14
+  (`tests/b4c-corpus.mjs`: name, subject, and whether the actor was the person, nothing else), each
+  synthesized from its name and run through both. Also: the baseline, a COMMENTED review, a full page,
+  `newCommits` after a push, the comparison, the section against fakes, the service's hold, peek and
+  wake-ups, the version, the route and the spec.
+- **Sizes.** dev-api 760,471 bytes (786,336 as the PUT carries it), up from 729,818 (754,659): B4c's
+  pieces are 30,323 (`tests/b4c-share.mjs`, which the B1, B2 and B4b size tests now measure out) and 330
+  scattered. external-services-api 143,846 (148,799), up from 142,248 (147,137). agents-api's VERSION,
+  `boot.sh`, `terminal-tools.sh` and `tmux.conf` unchanged.
+- **What it costs.** Once, at the release: every newly held watch item read whole (about 86 items: a
+  pull request about 9 REST calls, an issue one GraphQL), three at a time. From then on: the clock asks
+  for 139 items in two queries every 20 s where it asked one (about 3 more GraphQL a minute), a feed a
+  minute for each repository that only the watch set brings (mostly 304s), the open items' hourly
+  revalidation (conditional reads, mostly 304s, which do not count against the rate limit), and what
+  moves. In dev-api, one call to the service per moved item (`http:external-services-api...` in `GET
+  /system/calls`), and at the release one per held item. The poll still reads the same GitHub as before:
+  during the shadow a moved item is read twice, as it was before B4c.
+- **Rollout.** The page writes the service first, then dev-api. **The new service before the new
+  dev-api** (or beside a dev-api whose write failed): the old dev-api sends the watch without kinds, so
+  the store finds each kind with a clock query, and holds and reads the watch set all the same; nothing
+  is made in shadow. **The new dev-api before the new service:** every peek is the 503 "it speaks version
+  4, and the GitHub store's held items for the events shadow is served from version 5"; `shadow.waiting`
+  says so, the shadow asks again every 30 s and reads what it queued once the service is new (the
+  service's restart reopens the stream, whose `full` frame starts the baseline). The first baseline
+  needs the poll's own (`state.json`'s `baselined`) and a `full` frame; until then the shadow keeps
+  nothing. An older tab changes nothing: no page code changed.
+- **Rolling back** to B4b: B4b's service holds only workspaces' and pages' items again (it ignores the
+  kinds, and lets the watch-only items go once the half hour it keeps what it loads from disk is up),
+  and B4b's dev-api neither peeks nor writes the shadow's files. Delete `.automations/events-shadow.jsonl` and `.automations/shadow-state.json`
+  from the workspaces disk if wanted; nothing reads them.
+- **To verify (read-only), and when.** After the `dev-system` pods have settled:
+  - **After an hour:** `GET /automations/events/shadow?hours=1`: `shadow.baselined` true, `unread` 0 (every
+    watched item read once), `waiting` '', `errors` 0, `recorder` the lease holder, and `totals.onlyShadow`
+    near 0 (no burst from the baseline). `GET /github/status`: `items` about the poll's watched count
+    (139 at B4b) plus the workspaces', `waiting` empty. `GET /system/external-services-api?minutes=10`:
+    `github:graphql` up by about 3 a minute on B4a's idle 3.3, `github:rest GET` back near B4a's 3.7 once the
+    first reads are done.
+  - **After a day:** the first `byName` numbers; read every `onlyPoll` that is not `expected` and every
+    `onlyShadow` (each names its item and url), and the `capped` items.
+  - **After a working week (7 days), to decide the switch:** `?hours=168`. The corpus's rate was about 4
+    GitHub events an hour, so a week is about 650: about 50 `pr.review-requested`, 70 `pr.pushed`, 90
+    `pr.reviewed`, 12 `issue.assigned`. Safe to switch when, for each name an automation listens to
+    (`pr.review-requested`, `pr.pushed`, `pr.reviewed`, `pr.ready-for-review`, `issue.assigned`),
+    `matched` is at least 95% of `poll` less `expected` and every remaining only-poll and only-shadow is
+    explained by a note in `rules`; `facts` agree on at least 95% of pairs for `roles.requested`,
+    `roles.author`, `roles.reviewer`, `draft`, `newCommits`, `myReview.state` and `review.state`; and
+    `latency` is at most about +60 s for `pr.review-requested` and `issue.assigned` (the new-membership
+    path) and negative for the rest. The switch also needs, before it deletes the poll's diff: the
+    store's reviews to keep `body` and `commit_id` (the COMMENTED review and an exact `newCommits`),
+    the last page of a long list, the concerns guard removed, and the poll's own events' ids, which the
+    store's will not repeat, not to be recorded twice at the boundary.
 
 ## Verification rules
 

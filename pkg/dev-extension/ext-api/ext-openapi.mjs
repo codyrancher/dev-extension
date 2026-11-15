@@ -19,7 +19,7 @@ export const EXT_OPENAPI = {
   openapi: '3.0.3',
   info:    {
     title:       'external-services-api',
-    version:     '4',
+    version:     '5',
     description: [
       'Every outside service the Dev extension uses, and the tokens it uses them with. Since step B1 of the data-model',
       'refactor this is GitHub: the GitHub store, the writes a page makes, CI and Dependabot, and the narrow calls dev-api',
@@ -45,11 +45,11 @@ export const EXT_OPENAPI = {
     '/credentials/whoami': { get: { summary: 'Who this service takes a workspace\'s own account for, and whose GitHub login it would be given. No token.', responses: extOpenapiJson('{workspace, owner, login, hasToken}') } },
     '/github/stream': { get: { summary: 'The store\'s change stream, as server-sent events: a `full` frame, then `item`, `list` and `concerns` frames, each with `rev` and `gen`.', responses: { 200: { description: 'text/event-stream' } } } },
     '/github/items': { get: { summary: 'One line per held item.', responses: extOpenapiJson('{rev, items}') } },
-    '/github/items/{owner}/{name}/{num}': { get: { summary: 'One item whole, read now when it is not held. Being asked keeps it held for 30 minutes.', parameters: [...EXT_OPENAPI_ITEM, { name: 'kind', in: 'query', schema: { type: 'string', enum: ['pr', 'issue'] } }], responses: extOpenapiJson('{key, repo, number, kind, rev, gen, checkedAt, changedAt, error, detail}') } },
+    '/github/items/{owner}/{name}/{num}': { get: { summary: 'One item whole, read now when it is not held. Being asked keeps it held for 30 minutes. With `peek=1` (since version 5, for dev-api\'s events shadow): only what is held, with no read and no longer hold, less the files\' patches and the comments\' hunks; a 404 when nothing is held.', parameters: [...EXT_OPENAPI_ITEM, { name: 'kind', in: 'query', schema: { type: 'string', enum: ['pr', 'issue'] } }, { name: 'peek', in: 'query', schema: { type: 'string', enum: ['1'] } }], responses: extOpenapiJson('{key, repo, number, kind, rev, gen, checkedAt, changedAt, error, detail}') } },
     '/github/status': { get: { summary: 'What the store\'s loops are doing, and what each read was for and which parts it read.', responses: extOpenapiJson('{running, rev, items, reads, readsBy, partReads, clock, feeds, revalidate, rate, wanted, recent...}') } },
     '/github/write': { post: { summary: 'A page\'s change to GitHub, from the allowed list, put on the store at once; or `{action: \'mark-ready\'|\'set-issue-status\', item, wanted?}`.', responses: extOpenapiJson('{answer, item}') } },
     '/github/refresh': { post: { summary: 'Read these items again now: `{items: [{repo, number}]}`.', responses: extOpenapiJson('{items: [{key, rev, changed, error}]}') } },
-    '/github/wanted': { put: { summary: 'dev-api\'s word on who wants what: `{items: [{repo, number, kind, workspace}], watch: [{repo, number, roles}]}`.', responses: extOpenapiJson('{items, watch, held}') } },
+    '/github/wanted': { put: { summary: 'dev-api\'s word on who wants what: `{items: [{repo, number, kind, workspace}], watch: [{repo, number, kind?, roles}]}`. Since version 5 an item in `watch` with a role is held for that alone.', responses: extOpenapiJson('{items, watch, held}') } },
     '/github/mark': { post: { summary: 'Held items something else saw move, read again: `{items: [{repo, number}], why}`.', responses: extOpenapiJson('{marked}') } },
     '/github/viewer': { get: { summary: 'Whose token the caller\'s calls are made with.', responses: extOpenapiJson('{login}') } },
     '/github/rest': { post: { summary: 'One REST call: `{method, path, body?, accept?, timeoutMs?}`, answered whatever GitHub\'s status.', responses: extOpenapiJson('{status, etag, poll, body}') } },

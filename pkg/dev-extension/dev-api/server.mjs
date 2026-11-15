@@ -98,6 +98,9 @@ import {
   MY_WORK_SETS, myWorkShow, myWorkShowStale, myWorkQueue, myWorkReads, myWorkReadPath,
 } from './my-work-queue.mjs';
 import { jiraQueueRead } from '../jira-queue.mjs';
+import {
+  SHADOW_RULES, SHADOW_TOLERANCE_MS, shadowInScope, shadowInvolved, shadowItemEvents, shadowCompare,
+} from './automation-shadow.mjs';
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = 'https://kubernetes.default.svc';
@@ -3230,6 +3233,18 @@ const OPENAPI = {
         responses:   { 200: { description: '{ events, total, mutes, names, sources }' } },
       },
     },
+    '/automations/events/shadow': {
+      get: {
+        operationId: 'automationEventsShadow',
+        summary:     'The events shadow (refactor step B4c): the GitHub events the store\'s own changes say happened, made beside the poll\'s and never put to an automation, compared with the poll\'s.',
+        description: 'Events are paired by name and subject within `?tolerance=` seconds (900) of when each side saw its change; `?hours=` (24, at most 336) or `?since=` sets the window, which never starts before the shadow\'s baseline. `report`: `totals` (poll, shadow, matched, onlyPoll, expected - those the rules leave on the poll - and onlyShadow), `latency` in seconds (the shadow\'s less the poll\'s; negative is the shadow first), `byName`, `facts` (the payload fields automations read, compared on each pair) and the newest unmatched of each side. `shadow`: its baseline, items, counters and what it is waiting for; `rules`: per event whether the store makes all of it or part, and what it cannot see. `?events=n` adds the newest n shadow events.',
+        parameters:  [
+          { name: 'hours', in: 'query', schema: { type: 'integer' } }, { name: 'since', in: 'query', schema: { type: 'string' } },
+          { name: 'tolerance', in: 'query', schema: { type: 'integer' } }, { name: 'events', in: 'query', schema: { type: 'integer' } },
+        ],
+        responses:   { 200: { description: '{ shadow, rules, report, events }' } },
+      },
+    },
     '/automations/events/{eventId}': {
       parameters: [{
         name: 'eventId', in: 'path', required: true, schema: { type: 'string' },
@@ -4933,7 +4948,11 @@ async function followGithub() {
 
   for (;;) {
     const opened = Date.now();
-    const why = await extServices.follow('/github/stream', githubFrame);
+    // The events shadow (step B4c) takes each frame too, after the pages have been told.
+    const why = await extServices.follow('/github/stream', (frame) => {
+      githubFrame(frame);
+      shadowFrame(frame);
+    });
     const lasted = Date.now() - opened;
 
     retryMs = extServicesRetry(retryMs, lasted);
@@ -4990,7 +5009,10 @@ async function githubWanted() {
   }
   const watch = Object.values(auto.state?.github?.items || {})
     .filter((s) => s?.repo && Number(s?.number) > 0)
-    .map((s) => ({ repo: s.repo, number: Number(s.number), roles: s.roles || {} }));
+    // The kind since step B4c, when the store holds these too: it saves it a query to find out.
+    .map((s) => ({
+      repo: s.repo, number: Number(s.number), ...(s.kind ? { kind: s.kind } : {}), roles: s.roles || {},
+    }));
   const text = JSON.stringify({ items, watch });
 
   if (text === githubFollow.wantedText && Date.now() - githubFollow.wantedAt < GITHUB_WANTED_AGAIN_MS) {
@@ -7570,6 +7592,7 @@ const routes = [
    * refuses those names anyway.
    */
   ['GET', /^\/automations\/events$/, async(m, url) => automationEventsAnswer(url)],
+  ['GET', /^\/automations\/events\/shadow$/, async(m, url) => shadowAnswer(url)],
   ['GET', /^\/automations\/events\/([a-z]{2}-[0-9a-f]{12})$/, async(m) => {
     autoFresh();
     const event = auto.events.find((e) => e.id === m[1]);
@@ -11197,6 +11220,349 @@ function automationStatusAnswer() {
   }
 
   return { runs, attempts, team: auto.state.team || [] };
+}
+
+// ── The events shadow (step B4c) ──────────────────────────────────────────────────────────────
+//
+// Step 20 of the data-model refactor makes the automations' GitHub events from the store's own
+// changes rather than from the events poll's second read of every item that moved
+// (automation-shadow.mjs says how, rule by rule). The owner's automations run on those events, so
+// first they are made in shadow: by the lease holder, beside the poll, from external-services-api's
+// change stream, into `events-shadow.jsonl` next to `events.jsonl` and cut back the same way, and
+// never put to an automation - nothing here evaluates, records into the real log or starts a run.
+// GET /automations/events/shadow compares the two logs. The poll, its reads, its snapshot and what
+// it records and fires are as they were; the switch is a later step, taken once the comparison has
+// agreed on the owner's real traffic.
+//
+// The shadow keeps its own snapshot of each item it covers (`shadow-state.json`), as of its last
+// read, so a restart diffs what moved while it was down rather than nothing or everything; and the
+// time it saw each of the poll's events land, which is what the latency is measured against.
+
+/** How often the lease holder looks for what moved across a gap, and saves what it keeps. */
+const SHADOW_TICK_MS = 5_000;
+/** How many held items are read from the service at once. */
+const SHADOW_READS = 3;
+/** How long the shadow waits before asking again a service that is down or older than it. */
+const SHADOW_WAIT_MS = 30_000;
+
+const shadow = {
+  holder:    false,
+  state:     null,
+  events:    [],
+  ids:       new Set(),
+  appended:  0,
+  // Every held item's line, from the stream, in every process: a new lease holder knows what is held.
+  lines:     new Map(),
+  full:      false,
+  resync:    false,
+  queue:     new Set(),
+  waitUntil: 0,
+  waiting:   '',
+  noted:     false,
+  dirty:     false,
+  savedAt:   0,
+  peeks:     0,
+  notHeld:   0,
+  errors:    0,
+  lastError: '',
+};
+
+function shadowBlank(login = '') {
+  return {
+    version: 1, login, baselined: false, since: '', baseKeys: [], items: {}, pollSeen: {},
+  };
+}
+
+/** The shadow's log and state as the disk has them: the holder's at its start, anyone else's per read. */
+function shadowRead() {
+  let lines = [];
+
+  try {
+    lines = fs.readFileSync(autoPath('events-shadow.jsonl'), 'utf8').split('\n');
+  } catch { /* no log yet */ }
+  const events = [];
+
+  for (const line of lines.slice(-(AUTO_EVENTS_KEEP + 1))) {
+    try {
+      if (line) {
+        events.push(JSON.parse(line));
+      }
+    } catch { /* a line cut by a crash mid-append */ }
+  }
+  const held = autoReadJson(autoPath('shadow-state.json'), null);
+
+  return { events: events.slice(-AUTO_EVENTS_KEEP), state: held?.version === 1 ? { ...shadowBlank(), ...held } : shadowBlank() };
+}
+
+function shadowSave() {
+  try {
+    autoWriteJson(autoPath('shadow-state.json'), shadow.state);
+    shadow.dirty = false;
+    shadow.savedAt = Date.now();
+  } catch (e) {
+    shadow.lastError = `saving: ${ String(e?.message || e).slice(0, 300) }`;
+  }
+}
+
+/** The shadow's log, kept as events.jsonl is and apart from it: nothing written here is evaluated. */
+function shadowAppend(events) {
+  const fresh = events.filter((e) => !shadow.ids.has(e.id));
+
+  if (!fresh.length) {
+    return;
+  }
+  fs.mkdirSync(AUTO_DIR, { recursive: true });
+  fs.appendFileSync(autoPath('events-shadow.jsonl'), `${ fresh.map((e) => JSON.stringify(e)).join('\n') }\n`);
+  for (const e of fresh) {
+    shadow.events.push(e);
+    shadow.ids.add(e.id);
+  }
+  for (const gone of shadow.events.splice(0, Math.max(0, shadow.events.length - AUTO_EVENTS_KEEP))) {
+    shadow.ids.delete(gone.id);
+  }
+  shadow.appended += fresh.length;
+  if (shadow.appended > AUTO_EVENTS_KEEP / 2) {
+    const tmp = autoPath(`events-shadow.jsonl.${ process.pid }.tmp`);
+
+    fs.writeFileSync(tmp, `${ shadow.events.map((e) => JSON.stringify(e)).join('\n') }\n`);
+    fs.renameSync(tmp, autoPath('events-shadow.jsonl'));
+    shadow.appended = 0;
+  }
+}
+
+/**
+ * One frame of the store's change stream, as the shadow takes it: beside githubFrame, which is as it
+ * was. An item that moved is queued for a read; a gap (a new connection) or a moved list is looked
+ * over at the next tick.
+ */
+function shadowFrame(frame) {
+  try {
+    const keep = (line, why = '') => {
+      if (line?.key) {
+        shadow.lines.set(line.key, {
+          key: line.key, repo: line.repo, number: line.number, rev: line.rev, gen: line.gen, watch: line.watch || {}, workspaces: line.workspaces || [], why: why || shadow.lines.get(line.key)?.why || '',
+        });
+      }
+    };
+
+    if (frame?.kind === 'full') {
+      shadow.lines.clear();
+      (frame.items || []).forEach((line) => keep(line));
+      shadow.full = true;
+      shadow.resync = true;
+    } else if (frame?.kind === 'item' && frame.item?.key) {
+      keep(frame.item, frame.why);
+      if (frame.moved) {
+        shadow.queue.add(frame.item.key);
+      }
+    } else if (frame?.kind === 'list') {
+      (frame.items || []).forEach((line) => keep(line));
+      (frame.gone || []).forEach((key) => shadow.lines.delete(key));
+      shadow.resync = true;
+    }
+    if (shadow.holder && shadow.state?.baselined && shadow.queue.size) {
+      shadowDrain().catch(() => {});
+    }
+  } catch (e) {
+    shadow.lastError = `frame: ${ String(e?.message || e).slice(0, 300) }`;
+  }
+}
+
+/**
+ * When each of the poll's GitHub events landed in its log, as the holder saw it at its next look:
+ * the time the poll's side of the comparison is measured from. The first look in a process finds
+ * what an earlier one recorded at a time nobody noted; those keep 0, and their `at` stands in.
+ */
+function shadowNotePoll() {
+  const seen = shadow.state.pollSeen;
+  const now = Date.now();
+
+  for (let i = auto.events.length - 1; i >= 0; i--) {
+    const e = auto.events[i];
+
+    if (e.source !== 'github') {
+      continue;
+    }
+    if (e.id in seen) {
+      break;
+    }
+    seen[e.id] = shadow.noted ? now : 0;
+    shadow.dirty = true;
+  }
+  shadow.noted = true;
+  if (Object.keys(seen).length > AUTO_EVENTS_KEEP * 1.5) {
+    for (const id of Object.keys(seen).filter((k) => !auto.ids.has(k))) {
+      delete seen[id];
+    }
+  }
+}
+
+/** One held item read from the service and diffed against what the shadow kept of it. */
+async function shadowItem(key) {
+  const st = shadow.state;
+  const line = shadow.lines.get(key);
+  const before = st.items[key] || null;
+
+  // What the poll does not cover, the shadow does not either: no snapshot, no events.
+  if (!line || (!before && !shadowInScope(line))) {
+    return;
+  }
+  let answer;
+
+  try {
+    answer = await githubCall(`/github/items/${ line.repo }/${ line.number }?peek=1`, { owner: '', what: 'githubPeek' });
+    shadow.peeks++;
+    shadow.waiting = '';
+  } catch (e) {
+    if (e?.status === 404) {
+      shadow.notHeld++;
+    } else if (e?.unavailable) {
+      shadow.waiting = String(e.message || e).slice(0, 300);
+      shadow.waitUntil = Date.now() + SHADOW_WAIT_MS;
+      shadow.queue.add(key);
+    } else {
+      shadow.errors++;
+      shadow.lastError = `${ key }: ${ String(e?.message || e).slice(0, 300) }`;
+    }
+
+    return;
+  }
+  if (!answer?.detail || !['pr', 'issue'].includes(answer.kind)) {
+    return;
+  }
+  const now = new Date().toISOString();
+  const base = st.baseKeys.indexOf(key);
+  const { snapshot, events } = shadowItemEvents(before, { ...answer, line }, { me: st.login, now, quiet: !before && base >= 0 });
+
+  if (base >= 0) {
+    st.baseKeys.splice(base, 1);
+  }
+  if (shadowInvolved(snapshot, line)) {
+    st.items[key] = snapshot;
+  } else {
+    delete st.items[key];
+  }
+  shadow.dirty = true;
+  if (events.length) {
+    const dirs = workspaceDirs() || [];
+
+    shadowAppend(events.map((e) => ({
+      ...e, workspace: workspaceForItem(e.payload?.kind, e.payload?.repo, e.payload?.number, dirs, auto.state.stages || {}), seenAt: now, via: line.why,
+    })));
+  }
+}
+
+const shadowDrain = singleFlight(async() => {
+  while (auto.holder && shadow.holder && shadow.state?.baselined && shadow.queue.size && Date.now() >= shadow.waitUntil) {
+    const keys = [...shadow.queue].slice(0, SHADOW_READS);
+
+    keys.forEach((key) => shadow.queue.delete(key));
+    await Promise.all(keys.map((key) => shadowItem(key)));
+  }
+});
+
+/**
+ * The lease holder's pass. The first time ever, everything held or watched is the baseline - read
+ * quietly, as the poll's first round is - so the release that starts the shadow is not a burst of
+ * events. After a gap, what moved is read and what is no longer held is forgotten.
+ */
+const shadowTick = singleFlight(async() => {
+  if (!auto.holder) {
+    shadow.holder = false;
+
+    return;
+  }
+  if (!shadow.holder) {
+    const { events, state } = shadowRead();
+
+    Object.assign(shadow, {
+      holder: true, events, ids: new Set(events.map((e) => e.id)), state, appended: 0, resync: true, noted: false,
+    });
+  }
+  shadowNotePoll();
+  const login = String(auto.state?.github?.login || '');
+  const watched = Object.values(auto.state?.github?.items || {}).filter((s) => s?.repo && s.number).map((s) => `${ s.repo }#${ Number(s.number) }`);
+
+  if (shadow.full && login && auto.state.github.baselined) {
+    if (shadow.state.login && shadow.state.login.toLowerCase() !== login.toLowerCase()) {
+      // Another person's token, as the poll takes it: their work is a new baseline.
+      shadow.state = { ...shadowBlank(login), pollSeen: shadow.state.pollSeen };
+    }
+    const st = shadow.state;
+
+    if (!st.baselined) {
+      Object.assign(st, {
+        login, baselined: true, since: new Date().toISOString(), baseKeys: [...new Set([...shadow.lines.keys(), ...watched])],
+      });
+      shadow.resync = true;
+      shadow.dirty = true;
+    }
+    if (shadow.resync) {
+      shadow.resync = false;
+      for (const [key, line] of shadow.lines) {
+        const kept = st.items[key];
+
+        if (kept ? kept.rev !== line.rev || kept.gen !== line.gen : shadowInScope(line)) {
+          shadow.queue.add(key);
+        }
+      }
+      const still = new Set([...shadow.lines.keys(), ...watched]);
+
+      for (const key of Object.keys(st.items).filter((k) => !shadow.lines.has(k))) {
+        delete st.items[key];
+        shadow.dirty = true;
+      }
+      st.baseKeys = st.baseKeys.filter((key) => still.has(key));
+    }
+    await shadowDrain();
+  }
+  if (shadow.dirty && Date.now() - shadow.savedAt >= SHADOW_TICK_MS) {
+    shadowSave();
+  }
+});
+
+/**
+ * GET /automations/events/shadow: the shadow against the poll over a window (shadowCompare), with how
+ * the shadow is doing and its rules. `?hours=` (24, at most 336) back from now, or `?since=`; never
+ * before the shadow's baseline. `?tolerance=` in seconds (900). `?events=n` adds its newest n events.
+ */
+function shadowAnswer(url) {
+  autoFresh();
+  const { events, state } = shadow.holder && shadow.state ? shadow : shadowRead();
+  const now = Date.now();
+  const hours = Math.max(1, Math.min(24 * 14, Number(url.searchParams.get('hours')) || 24));
+  const since = Date.parse(state.since || '') || 0;
+  const from = Math.max(Date.parse(url.searchParams.get('since') || '') || now - hours * 3600_000, since);
+  const toleranceS = Math.max(30, Math.min(7200, Number(url.searchParams.get('tolerance')) || SHADOW_TOLERANCE_MS / 1000));
+  const items = Object.values(state.items || {});
+
+  return {
+    shadow: {
+      recorder:   autoReadJson(autoPath('lease.json'), null)?.holder || '',
+      baselined:  !!state.baselined,
+      since:      state.since || '',
+      login:      state.login || '',
+      items:      items.length,
+      // Lists at a page's length, whose newer entries the store does not read (SHADOW_PAGE).
+      capped:     items.filter((s) => s.talkFull || s.threadsFull || s.reviewsFull).map((s) => s.key),
+      unread:     (state.baseKeys || []).length,
+      kept:       events.length,
+      newest:     events[events.length - 1]?.seenAt || '',
+      // This process's own counters: the lease holder's are the ones that move.
+      holder:     shadow.holder,
+      queued:     shadow.queue.size,
+      peeks:      shadow.peeks,
+      notHeld:    shadow.notHeld,
+      errors:     shadow.errors,
+      lastError:  shadow.lastError,
+      waiting:    shadow.waiting,
+    },
+    rules:  SHADOW_RULES,
+    report: shadowCompare({
+      poll: auto.events, shadow: events, from, to: now, toleranceMs: toleranceS * 1000, seen: state.pollSeen || {},
+    }),
+    events: events.slice(-Math.max(0, Math.min(200, Number(url.searchParams.get('events')) || 0))).reverse(),
+  };
 }
 
 /** The tail of a run's output, and what it was given. */
@@ -15220,6 +15586,8 @@ server.listen(PORT, () => {
   setTimeout(() => workspaceStatusTick().catch(() => {}), 12_000);
   setInterval(() => workspaceStatusTick().catch((e) => console.error('[dev-api] workspace statuses tick failed:', e.message || e)), STATUS_TICK_MS);
   setInterval(() => automationTick().catch((e) => console.error('[dev-api] automations tick failed:', e.message || e)), AUTO_TICK_MS);
+  // The events shadow (step B4c): the store's changes as events, by the same lease holder, never fired.
+  setInterval(() => shadowTick().catch((e) => console.error('[dev-api] events shadow tick failed:', e.message || e)), SHADOW_TICK_MS);
   // The GitHub store is external-services-api's since step B1: every process follows its change
   // stream, to push what moved to the pages on its own hub, and the one holding the lease says who
   // wants what. See followGithub.

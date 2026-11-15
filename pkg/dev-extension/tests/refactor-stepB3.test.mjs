@@ -1156,8 +1156,9 @@ test('the version: the service says 3 or later and serves the credentials from 3
   // credentials are still served from 3, and nothing before them moved.
   assert.ok(EXT_HTTP_VERSION >= 3);
   assert.equal(EXT_SERVICES_VERSION, EXT_HTTP_VERSION);
-  assert.deepEqual({ ...EXT_SERVICES_SINCE, issueStatus: undefined }, {
-    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: undefined,
+  // B4b added the board status (4) and B4c the events shadow's read of the store (5): later steps'.
+  assert.deepEqual({ ...EXT_SERVICES_SINCE, issueStatus: undefined, githubPeek: undefined }, {
+    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: undefined, githubPeek: undefined,
   });
   assert.equal(EXT_OPENAPI.info.version, String(EXT_HTTP_VERSION));
   for (const [p, verb] of [[CRED_GIT_PATH, 'post'], [CRED_GH_PATH, 'get'], [CRED_WHOAMI_PATH, 'get'], ['/system/credentials', 'get']]) {

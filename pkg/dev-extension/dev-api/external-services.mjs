@@ -26,21 +26,23 @@ export const EXT_SERVICES_URL = 'http://external-services-api.dev-system.svc:808
  * The service this dev-api was built beside, as its `x-external-services-api` header says it: the
  * same number as EXT_HTTP_VERSION in ext-api/ext-http.mjs, and a test keeps it so.
  */
-export const EXT_SERVICES_VERSION = 4;
+export const EXT_SERVICES_VERSION = 5;
 /**
  * The oldest service that serves each outside source: GitHub since step B1 (1), Jira and Confluence
  * since B2 (2), the workspaces' credentials since B3 (3), of which dev-api only reads the counts, and
  * an issue's board status since B4b (4), the one GraphQL write a page makes (`/github/write`'s
- * `set-issue-status`). A call says which it is for (`what`, GitHub's when it does not), and a service
- * older than that is unavailable for that call alone - so a B1 service a rollout has not replaced yet
- * still answers dev-api's GitHub calls, and only Jira and Confluence wait for the new one.
+ * `set-issue-status`), and the store's held items read for the events shadow since B4c (5, `?peek=1`,
+ * which an older service would take for a page's read and answer by reading GitHub). A call says
+ * which it is for (`what`, GitHub's when it does not), and a service older than that is unavailable
+ * for that call alone - so a B1 service a rollout has not replaced yet still answers dev-api's GitHub
+ * calls, and only Jira and Confluence wait for the new one.
  */
 export const EXT_SERVICES_SINCE = {
-  github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: 4,
+  github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: 4, githubPeek: 5,
 };
 /** How each is named in a 503, so the page says which outside service could not be reached. */
 const EXT_SERVICES_NAMES = {
-  github: 'GitHub', jira: 'Jira', confluence: 'Confluence', credentials: 'the workspaces\' GitHub credentials', issueStatus: 'an issue\'s board status',
+  github: 'GitHub', jira: 'Jira', confluence: 'Confluence', credentials: 'the workspaces\' GitHub credentials', issueStatus: 'an issue\'s board status', githubPeek: 'the GitHub store\'s held items for the events shadow',
 };
 /** The audience dev-api mints its token for, and the service reviews it against. */
 export const EXT_SERVICES_AUDIENCE = 'external-services-api';

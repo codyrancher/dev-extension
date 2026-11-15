@@ -32,12 +32,14 @@ import {
  * say it. 1 was step B1's, GitHub alone; 2 is B2's, which added Jira and Confluence and changed
  * nothing of GitHub's; 3 is B3's, which added the workspaces' credential routes and changed nothing
  * else; 4 is B4b's, whose `/github/write` also sets an issue's board status (`set-issue-status`),
- * which a B3 service would refuse as a write it does not make. dev-api asks an answer for the version that serves what it is calling
+ * which a B3 service would refuse as a write it does not make; 5 is B4c's, which holds the items the
+ * events poll watches and answers `?peek=1` on an item, for dev-api's events shadow, where a B4b
+ * service would ignore the parameter and read GitHub for an item it does not hold. dev-api asks an answer for the version that serves what it is calling
  * (dev-api/external-services.mjs, EXT_SERVICES_SINCE), so a dev-api newer than this process is told
  * plainly that Jira is not here yet rather than handed a 404 that reads like Jira's own; a
  * workspace's helper reads the same header when it is refused, to say the service is older than it.
  */
-export const EXT_HTTP_VERSION = 4;
+export const EXT_HTTP_VERSION = 5;
 
 /** A person's name as a store's suffix, or a store's whole name: a DNS label, a little longer. */
 const EXT_HTTP_OWNER = /^[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?$/;
@@ -109,7 +111,9 @@ export function extHttpRoutes(service, auth, calls, jira, confluence, credential
     ['GET', re('\\/system\\/auth'), () => auth.report()],
     ['GET', re('\\/system\\/credentials'), () => credentials.report()],
     ['GET', re('\\/github\\/items'), () => service.list()],
-    ['GET', re(`\\/github\\/items\\/${ item }`), (m, url) => service.detail(`${ m[1] }/${ m[2] }`, Number(m[3]), ['pr', 'issue'].includes(url.searchParams.get('kind')) ? url.searchParams.get('kind') : '')],
+    ['GET', re(`\\/github\\/items\\/${ item }`), (m, url) => (url.searchParams.get('peek') === '1' ?
+      service.peek(`${ m[1] }/${ m[2] }`, Number(m[3])) :
+      service.detail(`${ m[1] }/${ m[2] }`, Number(m[3]), ['pr', 'issue'].includes(url.searchParams.get('kind')) ? url.searchParams.get('kind') : ''))],
     ['GET', re('\\/github\\/status'), () => service.status()],
     ['POST', re('\\/github\\/write'), (m, url, body) => service.write(body)],
     ['POST', re('\\/github\\/refresh'), async(m, url, body) => {

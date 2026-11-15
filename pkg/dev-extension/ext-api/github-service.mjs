@@ -1034,6 +1034,9 @@ export function githubService({
    * one entry per workspace and the item it is about, and `watch`, the poll's roles per item. Until it
    * has said anything - this process just started, or the dev-api beside it predates this service -
    * nothing is let go, as dev-api's own pass did when it could not list the Installations.
+   *
+   * Since step B4c an item the poll watches is held for that alone (isWanted), so the store reads
+   * what the poll reads and its changes can be diffed into the automations' events beside the poll's.
    */
   async function ghStoreWanted() {
     const asked = ghStore.wanted;
@@ -1067,6 +1070,17 @@ export function githubService({
       }
     }
     const watch = new Map(asked.watch.map((s) => [itemKey(s.repo, s.number), s.roles || {}]));
+
+    for (const s of asked.watch) {
+      if (Object.keys(ghWatchRoles(s.roles)).length) {
+        const item = ghStoreItem(s.repo, s.number);
+
+        // The poll knows what it is, which saves the store a clock query to find out.
+        if (!item.detail && !item.kind && s.kind) {
+          item.kind = s.kind;
+        }
+      }
+    }
     let moved = false;
     const touched = [];
     const gone = [];
@@ -1074,13 +1088,7 @@ export function githubService({
     for (const item of [...ghStore.items.values()]) {
       const workspaces = [...(wanted.get(item.key)?.workspaces || [])].sort();
       const w = watch.get(item.key) || {};
-      const roles = {
-        workspaces,
-        watch: Object.fromEntries(Object.entries({
-          assigned: !!w.assignee, requested: !!w.requested, reviewed: !!w.reviewer, authored: !!w.author,
-        }).filter(([, on]) => on)),
-        viewedUntil: item.roles.viewedUntil,
-      };
+      const roles = { workspaces, watch: ghWatchRoles(w), viewedUntil: item.roles.viewedUntil };
 
       if (JSON.stringify(roles) !== JSON.stringify(item.roles)) {
         item.roles = roles;
@@ -1102,6 +1110,13 @@ export function githubService({
     }
   }
 
+  /** The poll's roles in an item as the store's line names them: only those that are on. */
+  function ghWatchRoles(w) {
+    return Object.fromEntries(Object.entries({
+      assigned: !!w?.assignee, requested: !!w?.requested, reviewed: !!w?.reviewer, authored: !!w?.author,
+    }).filter(([, on]) => on));
+  }
+
   /**
    * PUT /github/wanted: dev-api's word on who wants what, taken whole and acted on at the next tick.
    * Entries that are not an `owner/name` and a number are dropped rather than refused, so one bad
@@ -1114,7 +1129,9 @@ export function githubService({
       }))
       .filter((w) => REPO_RE.test(w.repo) && w.number > 0 && w.workspace);
     const watch = (Array.isArray(body?.watch) ? body.watch : []).slice(0, GH_WANTED_MAX)
-      .map((s) => ({ repo: String(s?.repo || ''), number: Number(s?.number) || 0, roles: s?.roles && typeof s.roles === 'object' ? s.roles : {} }))
+      .map((s) => ({
+        repo: String(s?.repo || ''), number: Number(s?.number) || 0, kind: ['pr', 'issue'].includes(s?.kind) ? s.kind : '', roles: s?.roles && typeof s.roles === 'object' ? s.roles : {},
+      }))
       .filter((s) => REPO_RE.test(s.repo) && s.number > 0);
 
     ghStore.wanted = { at: Date.now(), items, watch };
@@ -1519,8 +1536,11 @@ export function githubService({
           }
         }
         // A review asked of the person, or something assigned to them: dev-api's events poll,
-        // which finds their work, looks now rather than in up to three minutes.
-        if (moves.concerns) {
+        // which finds their work, looks now rather than in up to three minutes. Only from a feed
+        // that was read before step B4c (a repository with a workspace's or a page's item): one
+        // read for the watch set alone would wake the poll more often, and B4c is a shadow, which
+        // must change neither when the poll looks nor, so, what it records.
+        if (moves.concerns && items.some((item) => item.roles.workspaces.length || item.roles.viewedUntil > now)) {
           ghStreamSend({ kind: 'concerns', repo });
         }
       } catch (e) {
@@ -1852,6 +1872,35 @@ export function githubService({
     };
   }
 
+  /**
+   * GET /github/items/{owner}/{name}/{num}?peek=1 (step B4c): what is held, as it is held, for
+   * dev-api's events shadow, which reads an item each time the stream says it moved. Unlike a page's
+   * read it neither reads GitHub nor keeps the item held longer, so the shadow changes nothing about
+   * what the store holds; it leaves out the files' patches and the comments' hunks, which no event
+   * reads and which are most of a pull request. A 404 when nothing is held.
+   */
+  function ghStorePeek(repo, number) {
+    ghStoreLoad();
+    const item = ghStore.items.get(itemKey(repo, number));
+
+    if (!item?.detail || !isWanted(item, Date.now())) {
+      throw failure(404, `${ itemKey(repo, number) } is not held.`);
+    }
+    const answer = ghStoreAnswer(item);
+
+    if (item.kind !== 'pr') {
+      return answer;
+    }
+    const d = item.detail;
+
+    return {
+      ...answer,
+      detail: {
+        ...d, files: [], reviewComments: (d.reviewComments || []).map((c) => ({ ...c, diffHunk: '' })),
+      },
+    };
+  }
+
   /** GET /github/items/{owner}/{name}/{num}: the whole of one item. */
   function ghStoreAnswer(item) {
     return {
@@ -2055,6 +2104,7 @@ export function githubService({
     token:      githubToken,
     list:       ghStoreList,
     detail:     async(repo, number, kind) => ghStoreAnswer(await ghStoreDetail(repo, number, kind)),
+    peek:       ghStorePeek,
     status:     ghStoreStatus,
     write:      ghWrite,
     refresh:    ghStoreRefresh,

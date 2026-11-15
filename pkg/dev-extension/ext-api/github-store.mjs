@@ -144,9 +144,14 @@ export function takeDetail(item, kind, detail, now) {
   return true;
 }
 
-/** Whether anybody still wants an item held: a workspace is about it, or a page asked lately. */
+/**
+ * Whether anybody still wants an item held: a workspace is about it, a page asked lately, or - since
+ * step B4c - the events poll watches the person's part in it (`watch`). The last is what lets the
+ * store's own changes be diffed into the automations' events (dev-api/automation-shadow.mjs): an item
+ * the store did not hold could not say what happened to it.
+ */
 export function isWanted(item, now) {
-  return item.roles.workspaces.length > 0 || item.roles.viewedUntil > now;
+  return item.roles.workspaces.length > 0 || item.roles.viewedUntil > now || Object.keys(item.roles.watch || {}).length > 0;
 }
 
 // ── Pull requests, from REST ─────────────────────────────────────────────────────────────────

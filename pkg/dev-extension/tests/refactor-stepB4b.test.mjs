@@ -44,6 +44,7 @@ import {
 } from '../ext-api/github-service.mjs';
 import { EXT_HTTP_VERSION } from '../ext-api/ext-http.mjs';
 import { b4bShare, B4B_SCATTERED, B4A_DEV_API } from './b4b-share.mjs';
+import { b4cShare, B4C_SCATTERED } from './b4c-share.mjs';
 import { EXT_OPENAPI } from '../ext-api/ext-openapi.mjs';
 import {
   extServicesClient, EXT_SERVICES_VERSION, EXT_SERVICES_SINCE,
@@ -880,12 +881,13 @@ test('dev-api asks version 4 for a board status: a B4a service is the 503 that s
 
   await assert.rejects(client.call('/github/write', { method: 'POST', body: { action: 'set-issue-status' }, what: 'issueStatus' }), (e) => e.status === 503 && e.unavailable && /it speaks version 3, and an issue's board status is served from version 4/.test(e.message));
   assert.deepEqual(await client.call('/github/write', { method: 'POST', body: { method: 'POST', path: '/repos/o/r/pulls/1/reviews' } }), { answer: { ok: true }, item: null });
-  assert.equal(EXT_HTTP_VERSION, 4);
+  // Step B4c moved the service to 5 for the events shadow's read of the store, and only for that.
+  assert.ok(EXT_HTTP_VERSION >= 4);
   assert.equal(EXT_SERVICES_VERSION, EXT_HTTP_VERSION);
-  assert.deepEqual(EXT_SERVICES_SINCE, {
-    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: 4,
+  assert.deepEqual({ ...EXT_SERVICES_SINCE, githubPeek: undefined }, {
+    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: 4, githubPeek: undefined,
   });
-  assert.equal(EXT_OPENAPI.info.version, '4');
+  assert.equal(EXT_OPENAPI.info.version, String(EXT_HTTP_VERSION));
   assert.match(EXT_OPENAPI.paths['/github/write'].post.summary, /set-issue-status/);
   assert.equal(GH_SERVICE_VERSION, 1, 'the stream\'s frames are as they were');
 });
@@ -1203,7 +1205,10 @@ test('both size budgets hold, and the queue\'s code is in dev-api\'s bundle and 
   const share = b4bShare(devSource);
 
   assert.ok(share > 25_000 && share < 40_000, `B4b's pieces: ${ share } bytes`);
-  assert.ok(devSource.length - share < B4A_DEV_API + B4B_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it B4b's pieces`);
+  // Step B4c's events shadow came after, and is measured out as B4b measured its own (tests/b4c-share.mjs).
+  const b4c = b4cShare(devSource) + B4C_SCATTERED;
+
+  assert.ok(devSource.length - share - b4c < B4A_DEV_API + B4B_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it B4b's pieces and ${ b4c } B4c's`);
   assert.doesNotMatch(devSource, /https:\/\/api\.github\.com/, 'dev-api still calls no GitHub itself');
   assert.doesNotMatch(read('github.ts'), /PR_FRAGMENT|STATUS_QUERY_FOR|SET_ISSUE_STATUS_MUTATION|latestContexts/, 'the page\'s queries are gone');
 });
