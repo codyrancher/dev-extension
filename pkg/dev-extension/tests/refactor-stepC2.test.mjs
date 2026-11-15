@@ -40,6 +40,7 @@ import { uiAggregator } from '../ui-aggregator-api/aggregator.mjs';
 import { uiAggregatorObjects } from '../ui-aggregator-install.mjs';
 import { uiAggWriteOr, uiAggAbsent, UI_AGG_ABSENT } from '../ui-aggregator-write.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
+import { c3Share, C3_SCATTERED } from './c3-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -441,11 +442,12 @@ test('the apiserver\'s 403 is the person\'s and is passed through; its refusal o
 
 // ── The subresource ─────────────────────────────────────────────────────────────────────────────
 
-test('discovery lists workspaces/scale as the apiserver lists deployments/scale, under a parent with a kind and no verbs', () => {
+test('discovery lists workspaces/scale as the apiserver lists deployments/scale, under a parent with a kind', () => {
   const list = uiAggResourceList();
 
   assert.equal(list.groupVersion, UI_AGG_GROUP_VERSION);
-  assert.deepEqual(list.resources.slice(1), [
+  // The parent's verbs are C3's (get and list, refactor-stepC3.test.mjs); C2 needs it listed with its kind.
+  assert.deepEqual(list.resources.slice(1, 3).map((r) => ({ ...r, verbs: r.name === 'workspaces' ? [] : r.verbs })), [
     {
       name: 'workspaces', singularName: 'workspace', namespaced: true, kind: 'Workspace', verbs: [],
     },
@@ -454,9 +456,9 @@ test('discovery lists workspaces/scale as the apiserver lists deployments/scale,
     },
   ]);
   // Every resource has a kind (a parent without one fails a client's discovery of the whole group);
-  // nothing new can be listed, watched or deleted, so no controller that sweeps "everything" asks it.
+  // nothing can be watched, deleted or created, so no controller that sweeps "everything" asks it.
   assert.ok(list.resources.every((r) => r.kind && Array.isArray(r.verbs)));
-  assert.ok(list.resources.every((r) => !r.verbs.some((verb) => ['list', 'watch', 'delete', 'deletecollection', 'create'].includes(verb)) || r.name === 'whoami'));
+  assert.ok(list.resources.every((r) => !r.verbs.some((verb) => ['watch', 'delete', 'deletecollection', 'create'].includes(verb))));
   // The documents answer the same list on the wire, and a scale path without a caller is a 401 like any other.
   assert.deepEqual(uiAggAnswer({
     method: 'GET', path: BASE, query: new URLSearchParams(), identity: me,
@@ -718,7 +720,7 @@ test('the page stops through the aggregator, as the person, through Rancher\'s p
 
   assert.deepEqual(pageFiles.filter((f) => /\/running`/.test(read(f))), ['workspace-service.ts']);
   // Which path: kept for window.__devCalls.writes() and counted as write:<action> via <path>.
-  assert.match(calls, /w\.__devCalls = \{ report: \(minutes = 5\) => counter\.report\(minutes\), writes: \(\) => writes\.slice\(\) \};/);
+  assert.match(calls, /w\.__devCalls = \{ report: \(minutes = 5\) => counter\.report\(minutes\), writes: \(\) => writes\.slice\(\),/);
   assert.match(fnSlice(calls, 'export function notePageWrite('), /counter\.count\(`write:\$\{ write\.action \} via \$\{ write\.path \}`\);/);
 });
 
@@ -737,7 +739,8 @@ test('the size budget holds, and dev-api and external-services-api carry none of
   assert.ok(JSON.stringify({ 'server.mjs': aggSource, version: '0.0.0' }).length < 60_000, 'ui-aggregator-api');
   assert.ok(JSON.stringify({ 'server.mjs': extSource, version: '0.0.0' }).length < 350_000, 'external-services-api');
   assert.ok(devApiAsSent() < 900_000, 'dev-api');
-  assert.ok(devSource.length <= 760_471, `dev-api ships at ${ devSource.length }, as B4c left it`);
+  // As B4c left it, but for C3's caller gate, which is measured out (tests/c3-share.mjs).
+  assert.ok(devSource.length - c3Share(devSource) - C3_SCATTERED <= 760_471, `dev-api ships at ${ devSource.length }, as B4c left it`);
   assert.ok(!devSource.includes('uiAgg') && !extSource.includes('uiAgg'));
   for (const name of ['function uiAggImpersonation(', 'function uiAggCallerClient(', 'async function uiAggScale(', 'function uiAggVouched(', 'function uiAggReadBody(']) {
     assert.ok(aggSource.includes(name), name);

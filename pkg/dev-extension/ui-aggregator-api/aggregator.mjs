@@ -7,8 +7,8 @@
 // and while any group's discovery fails the namespace controller finishes no namespace deletion on
 // the cluster. So its availability must not follow dev-api's crashes and releases, and the process is
 // kept small: it needs nothing of dev-api to say who is calling. It is handed `kube` (the apiserver
-// client) and `log`; C3 adds dev-api's interface as one more argument, an HTTP client built in
-// server.mjs, never a reach into dev-api's state.
+// client) and `log`, and since C3 `devApi`, dev-api's interface over HTTP (dev-api.mjs, built in
+// server.mjs), never a reach into dev-api's state. Only the routes that read dev-api ever call it.
 //
 // What it does:
 //   - reads the front proxy's CA and header names (front-proxy.mjs) and keeps its CA and serving
@@ -22,7 +22,10 @@
 //   - since C2, answers a workspace's scale (workspace-scale.mjs) by changing the workspace's Deployment
 //     as the caller (impersonate.mjs). That route is entered only with an identity the front proxy
 //     vouched for on this request, and every call made as someone is logged with who, what and the
-//     answer, and counted in `/status`'s `impersonated`.
+//     answer, and counted in `/status`'s `impersonated`;
+//   - since C3, answers the workspace list and the workspaces' statuses (workspace-reads.mjs) from
+//     dev-api, read over HTTP with this process's token and the caller (dev-api.mjs). A dev-api that
+//     does not answer is a 503 on those routes alone; readiness, discovery and the clock never ask it.
 //
 // node:https is taken with process.getBuiltinModule for the reason x509.mjs gives.
 
@@ -35,6 +38,7 @@ import {
 import { uiAggAnswer, uiAggStatus } from './documents.mjs';
 import { uiAggCallerClient } from './impersonate.mjs';
 import { uiAggScaleTarget, uiAggScale, UI_AGG_BODY_LIMIT } from './workspace-scale.mjs';
+import { uiAggReadTarget, uiAggRead } from './workspace-reads.mjs';
 import {
   uiAggDnsNames, uiAggFromSecret, uiAggSecretData, uiAggTlsPlan, uiAggIssue, uiAggCaBundle, uiAggSameBundle, uiAggBundleTrusts, uiAggCertFacts,
 } from './serving-cert.mjs';
@@ -100,10 +104,13 @@ function uiAggReadBody(req, limit) {
  * `apiserver`, `token` and `apiserverTls` are for the calls made as a caller (impersonate.mjs): the
  * apiserver's URL, a function that reads the pod's token, and what node:https needs to trust the
  * apiserver beyond NODE_EXTRA_CA_CERTS (only the tests set it).
+ *
+ * `devApi` is dev-api's client (dev-api.mjs's `uiAggDevApiClient`), asked only by the read routes.
+ * Without one those answer 503, as they do while dev-api is down.
  */
 export function uiAggregator({
   kube, log = () => {}, port = UI_AGG_PORT, host = '0.0.0.0', namespace = UI_AGG_NAMESPACE, version = '', now = () => Date.now(),
-  apiserver = 'https://kubernetes.default.svc', token = () => '', apiserverTls = {},
+  apiserver = 'https://kubernetes.default.svc', token = () => '', apiserverTls = {}, devApi = null,
 }) {
   const dnsNames = uiAggDnsNames(namespace);
   const secretPath = `/api/v1/namespaces/${ namespace }/secrets/${ UI_AGG_TLS_SECRET }`;
@@ -129,6 +136,8 @@ export function uiAggregator({
     impersonated: {
       writes: 0, reads: 0, byStatus: {}, refused: {}, lastWrite: null,
     },
+    // The reads answered from dev-api (C3), by status: a 503 here is dev-api not answering.
+    devApiReads:  {},
   };
   let server = null;
   let running = null;
@@ -293,6 +302,23 @@ export function uiAggregator({
     }
   }
 
+  /** A read of the workspace list or the statuses, answered from dev-api. Never rejects. */
+  async function readRoute(req, res, url, target, identity) {
+    try {
+      const answer = await uiAggRead({
+        method: req.method, target, query: url.searchParams, identity, devApi,
+      });
+
+      state.devApiReads[answer.status] = (state.devApiReads[answer.status] || 0) + 1;
+      reply(res, answer.status, answer.body);
+    } catch (e) {
+      log(`a read of ${ target.resource } failed: ${ e?.message || e }`);
+      if (!res.headersSent) {
+        reply(res, 500, uiAggStatus(500, 'InternalError', String(e?.message || e)));
+      }
+    }
+  }
+
   function handle(req, res) {
     const url = new URL(req.url || '/', 'https://ui-aggregator-api');
 
@@ -331,6 +357,14 @@ export function uiAggregator({
 
     if (target) {
       scaleRoute(req, res, url, target, identity);
+
+      return;
+    }
+    // The reads dev-api answers, entered the same way: only for someone the front proxy named.
+    const read = identity.user ? uiAggReadTarget(url.pathname) : null;
+
+    if (read) {
+      readRoute(req, res, url, read, identity);
 
       return;
     }
@@ -449,6 +483,7 @@ export function uiAggregator({
       answered:     state.answered,
       refused:      state.refused,
       impersonated: state.impersonated,
+      devApi:       devApi ? { ...devApi.report(), reads: state.devApiReads } : null,
       lastRefusal:  state.lastRefusal,
       checkedAt:    state.checkedAt ? new Date(state.checkedAt).toISOString() : '',
       lastError:    state.lastError,

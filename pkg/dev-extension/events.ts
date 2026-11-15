@@ -31,7 +31,9 @@
  */
 import { countPageCall } from './page-calls';
 import { shapeOf } from './call-counter.mjs';
-import { clusterBase, devFetch } from './api';
+import {
+  clusterBase, devFetch, readRegistrarDoc, readWorkspaceStatusDoc,
+} from './api';
 import { backoffMs, wasStable, subscription } from './events-retry.mjs';
 import { newsOf } from './dev-api/news.mjs';
 import { note } from './dev-log.mjs';
@@ -55,6 +57,17 @@ interface Watch {
   held?: boolean;
   timer: ReturnType<typeof setInterval> | null;
 }
+
+/**
+ * The paths a page reads through ui-aggregator-api since step C3, so their poll floor does too: the
+ * same document (dev-api's, as the frame carries it), read as the person, with dev-api's route as the
+ * fallback while the aggregator is not there to ask. The frames themselves stay on dev-api's socket
+ * until streams move (C5).
+ */
+const AGGREGATED_READS: Record<string, () => Promise<Json>> = {
+  '/registrar':         () => readRegistrarDoc(),
+  '/workspaces/status': () => readWorkspaceStatusDoc(),
+};
 
 /** dev-api, through the apiserver's service proxy - the one address the browser has for it. */
 const DEV_API = `${ clusterBase('local') }/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy`;
@@ -494,7 +507,7 @@ export function watch(path: string, onValue: Listener, opts: { every?: number; r
       path,
       every:     Math.max(1_000, opts.every || 10_000),
       listeners: new Set(),
-      read:      opts.read || (() => readPath(path)),
+      read:      opts.read || AGGREGATED_READS[path] || (() => readPath(path)),
       seen:      false,
       text:      '',
       timer:     null,

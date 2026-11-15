@@ -48,7 +48,8 @@ export const UI_AGG_WHOAMI_KIND = 'WhoAmI';
 export const UI_AGG_CALLERS = 'ui-aggregator-api-whoami';
 
 /**
- * Step C2's resource: a workspace, which serves only its scale subresource. A workspace called `x`
+ * Step C2's resource: a workspace, which served only its scale subresource until C3 made it readable
+ * (below). A workspace called `x`
  * lives in the namespace `dev-x`, and its Deployment has the namespace's name, which is how both the
  * page (api.ts, workspaceNamespace) and dev-api have always found it.
  */
@@ -64,6 +65,21 @@ export const UI_AGG_WORKSPACE_PREFIX = 'dev-';
  * own scale as the caller) agree about who that is.
  */
 export const UI_AGG_SCALERS = 'ui-aggregator-api-workspace-scale';
+
+/**
+ * Step C3's reads (workspace-reads.mjs): `workspaces` gains get and list, answered from dev-api's
+ * workspace list, and `workspacestatuses` is every workspace's status as dev-api derives it. Both in
+ * the workspace's own namespace, as the scale is.
+ */
+export const UI_AGG_STATUSES = 'workspacestatuses';
+export const UI_AGG_STATUS_KIND = 'WorkspaceStatus';
+
+/**
+ * The ClusterRole granting `get` and `list` on both, aggregated into Kubernetes' `view`, `edit` and
+ * `admin`, as every read-only resource the cluster ships is: whoever may read a workspace's namespace
+ * may read its row and status, and a cluster-wide `view` may list them all, which is what the page asks.
+ */
+export const UI_AGG_READERS = 'ui-aggregator-api-workspace-readers';
 
 /**
  * The extra keys the process may impersonate: what Rancher sends when it impersonates the logged-in

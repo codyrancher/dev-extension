@@ -25,6 +25,11 @@
 //     Deployments, so whoever holds either in a workspace's namespace may ask this API to scale it too,
 //     and passes the second check (the Deployment's scale, as them). The owner, a Rancher admin, holds
 //     cluster-admin on this cluster and so both rights already;
+//   - since C3, a rule in the Role to mint a token for its own account (`create` on
+//     `serviceaccounts/token`, by its own name): the token it sends dev-api, minted for dev-api's
+//     audience, which dev-api reviews to believe who the caller is (ui-aggregator-api/dev-api.mjs);
+//   - since C3, a ClusterRole granting `get` and `list` on workspaces and workspacestatuses, bound to no
+//     one: it is aggregated into `view`, `edit` and `admin`, as Kubernetes' own read-only resources are;
 //   - the Deployment: one replica, rolled with a surge so a serving pod is always there, Ready only
 //     while it serves TLS with a certificate the APIService trusts (its `/readyz`);
 //   - the Service in front of it;
@@ -38,7 +43,7 @@
 
 import {
   UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_APISERVICE, UI_AGG_NAME, UI_AGG_SERVICE_PORT, UI_AGG_PORT, UI_AGG_TLS_SECRET, UI_AGG_WHOAMI, UI_AGG_CALLERS, UI_AGG_READY_PATH,
-  UI_AGG_WORKSPACES, UI_AGG_SCALE, UI_AGG_SCALERS, UI_AGG_FORWARDED_EXTRAS,
+  UI_AGG_WORKSPACES, UI_AGG_SCALE, UI_AGG_SCALERS, UI_AGG_FORWARDED_EXTRAS, UI_AGG_STATUSES, UI_AGG_READERS,
 } from './ui-aggregator-api/names.mjs';
 
 /** The RoleBinding in kube-system that lets the process read the front proxy's settings. */
@@ -70,6 +75,10 @@ export function uiAggregatorObjects({ namespace }) {
         { apiGroups: [''], resources: ['secrets'], verbs: ['create'] },
         {
           apiGroups: [''], resources: ['secrets'], resourceNames: [UI_AGG_TLS_SECRET], verbs: ['get', 'update'],
+        },
+        // Its token for dev-api (C3), from its own account and no other.
+        {
+          apiGroups: [''], resources: ['serviceaccounts/token'], resourceNames: [name], verbs: ['create'],
         },
       ],
     },
@@ -120,6 +129,17 @@ export function uiAggregatorObjects({ namespace }) {
         labels: { ...labels, 'rbac.authorization.k8s.io/aggregate-to-admin': 'true', 'rbac.authorization.k8s.io/aggregate-to-edit': 'true' },
       },
       rules: [{ apiGroups: [UI_AGG_GROUP], resources: [`${ UI_AGG_WORKSPACES }/${ UI_AGG_SCALE }`], verbs: ['get', 'patch', 'update'] }],
+    },
+    readersRole: {
+      apiVersion: `${ rbac }/v1`,
+      kind:       'ClusterRole',
+      metadata:   {
+        name:   UI_AGG_READERS,
+        labels: {
+          ...labels, 'rbac.authorization.k8s.io/aggregate-to-admin': 'true', 'rbac.authorization.k8s.io/aggregate-to-edit': 'true', 'rbac.authorization.k8s.io/aggregate-to-view': 'true',
+        },
+      },
+      rules: [{ apiGroups: [UI_AGG_GROUP], resources: [UI_AGG_WORKSPACES, UI_AGG_STATUSES], verbs: ['get', 'list'] }],
     },
     deployment: {
       apiVersion: 'apps/v1',

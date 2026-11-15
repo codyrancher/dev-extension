@@ -23,9 +23,13 @@ import {
   uiAggregatorObjects, uiAggMerge, UI_AGG_OWNED, UI_AGG_AUTH_READER,
 } from './ui-aggregator-install.mjs';
 import {
-  UI_AGG_NAME, UI_AGG_APISERVICE, UI_AGG_CALLERS, UI_AGG_GROUP, UI_AGG_SERVICE_PORT, UI_AGG_STATE_PATH, UI_AGG_SCALERS,
+  UI_AGG_NAME, UI_AGG_APISERVICE, UI_AGG_CALLERS, UI_AGG_GROUP, UI_AGG_SERVICE_PORT, UI_AGG_STATE_PATH, UI_AGG_SCALERS, UI_AGG_READERS,
 } from './ui-aggregator-api/names.mjs';
 import { UI_AGG_SERVER } from './ui-aggregator-api.generated';
+import {
+  uiAggReadOr, uiAggRegistrarOf, uiAggStatusesOf, UI_AGG_WORKSPACES_PATH, UI_AGG_STATUSES_PATH,
+} from './ui-aggregator-read.mjs';
+import { notePageRead } from './page-calls';
 import { AGENT_SEED } from './agent-seed.generated';
 import { numbersIn } from './artifact-subjects.mjs';
 import { browserFallbackDue } from './dev-api/housekeeping.mjs';
@@ -942,6 +946,35 @@ export function registrarWhy(): string {
   return registrarState.failed ? registrarState.why : '';
 }
 
+/**
+ * One read of the workspace list, as dev-api's /registrar document: through ui-aggregator-api (step C3),
+ * which reads it from dev-api as the person, and through dev-api's service proxy only while the
+ * aggregator is not there to ask (ui-aggregator-read.mjs). `window.__devCalls.reads()` says which served.
+ * Also the poll floor of the `/registrar` watch (events.ts), so a page without its socket reads the same way.
+ */
+export function readRegistrarDoc(): Promise<Json> {
+  return uiAggReadOr({
+    resource:      'workspaces',
+    viaAggregator: async() => uiAggRegistrarOf(await devFetch(`${ clusterBase(DEFAULT_CLUSTER) }${ UI_AGG_WORKSPACES_PATH }`, { timeoutMs: 10_000 })),
+    viaFallback:   () => devFetch(`${ clusterBase(DEFAULT_CLUSTER) }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }${ PROXIED_API }/registrar`, { timeoutMs: 10_000 }),
+    note:          notePageRead,
+  });
+}
+
+/**
+ * One read of every workspace's status, as dev-api's /workspaces/status document, the same way: the
+ * aggregator's `workspacestatuses`, else dev-api's route. The rev, gen and error of each status, and the
+ * document's at, checkedAt, holder and error, are dev-api's, untouched.
+ */
+export function readWorkspaceStatusDoc(): Promise<Json> {
+  return uiAggReadOr({
+    resource:      'workspacestatuses',
+    viaAggregator: async() => uiAggStatusesOf(await devFetch(`${ clusterBase(DEFAULT_CLUSTER) }${ UI_AGG_STATUSES_PATH }`, { timeoutMs: 10_000 })),
+    viaFallback:   () => devFetch(`${ clusterBase(DEFAULT_CLUSTER) }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }${ PROXIED_API }/workspaces/status`),
+    note:          notePageRead,
+  });
+}
+
 /** The one read of /registrar in flight, shared by every caller that asks while it is out. */
 let registrarReading: Promise<Json | null> | null = null;
 
@@ -959,7 +992,9 @@ function readRegistrar(): Promise<Json | null> {
           await new Promise((done) => setTimeout(done, pause));
         }
         try {
-          const doc = await devFetch(`${ clusterBase(DEFAULT_CLUSTER) }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }${ PROXIED_API }/registrar`, { timeoutMs: 10_000 });
+          // Since C3 through ui-aggregator-api, with dev-api's route as the fallback; the failure that
+          // counts, and that the warning's tooltip says, is whichever path was tried last.
+          const doc = await readRegistrarDoc();
 
           if (doc && Array.isArray(doc.workspaces)) {
             return doc;
@@ -2604,6 +2639,9 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
       {
         apiGroups: [''], resourceNames: [API_NAME], resources: ['serviceaccounts/token'], verbs: ['create']
       },
+      // Since step C3, whose token comes beside an `x-dev-caller` header: a TokenReview, so the person
+      // is believed only from ui-aggregator-api's account (dev-api/caller-identity.mjs).
+      { apiGroups: ['authentication.k8s.io'], resources: ['tokenreviews'], verbs: ['create'] },
       // delete + patch: the teardown reconciler removes a `dev-<name>` namespace whose
       // Installation is gone, and strips a workspace label stranded on a shared namespace.
       { apiGroups: [''], resources: ['namespaces'], verbs: ['get', 'list', 'create', 'delete', 'patch'] },
@@ -2864,6 +2902,8 @@ export async function ensureUiAggregatorApi(): Promise<void> {
   await ensure('rbac.authorization.k8s.io.clusterrolebindings', null, UI_AGG_CALLERS, objects.callersBinding, base);
   // C2: who may ask for a workspace's scale, aggregated into admin and edit; bound to no one itself.
   await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, UI_AGG_SCALERS, objects.scalersRole, 'rules', base);
+  // C3: who may read the workspaces and their statuses, aggregated into view, edit and admin.
+  await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, UI_AGG_READERS, objects.readersRole, 'rules', base);
   await ensure('apps.deployments', namespace, UI_AGG_NAME, objects.deployment, base);
   await ensureVersioned('services', namespace, UI_AGG_NAME, objects.service, 'service', base);
   await ensureUiAggregatorApiService(objects, base);

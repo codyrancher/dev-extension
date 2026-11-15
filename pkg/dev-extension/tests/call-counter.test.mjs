@@ -93,7 +93,8 @@ test('dev-api counts every fetch, every exec and the hub, and serves them on GET
   assert.match(server, /outboundCalls\.count\(`hub:read \$\{ shapeOf\(watch\.path\) \}`\);/);
   assert.match(server, /outboundCalls\.count\(`hub:frame \$\{ shapeOf\(watch\.path\) \}`, watch\.subs\.size\);/);
   assert.match(server, /outboundCalls\.count\(`hub:publish \$\{ shapeOf\(watch\.path\) \}`\);/);
-  assert.match(server, /\['GET', \/\^\\\/system\\\/calls\$\/, async\(m, url\) => outboundCalls\.report\(/);
+  // Since step C3 the same route also says what this process answered, by who sent it (inbound).
+  assert.match(server, /\['GET', \/\^\\\/system\\\/calls\$\/, async\(m, url\) => \{\s+const minutes = [^\n]+\s+return \{ \.\.\.outboundCalls\.report\(minutes\), inbound: inboundCalls\.report\(minutes\),/);
   assert.match(server, /'\/system\/calls': \{/, 'and it is in the OpenAPI document');
 });
 

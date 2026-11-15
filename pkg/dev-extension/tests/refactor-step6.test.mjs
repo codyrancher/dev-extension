@@ -273,7 +273,8 @@ test('statuses: a workspace dev-api derives is never worked out by the tab in it
   assert.match(fnOf(statuses, 'async function readStale('), /if \(server !== false\) \{\s+names = names\.filter\(\(name\) => numbers\(name\)\.bug\);/);
   // No answer is not an older dev-api: asked again, and said meanwhile.
   assert.match(fnOf(statuses, 'function serverStatuses('), /if \(!answer\) \{\s+statusDoc\.failed = true;\s+serverAsked = null;/);
-  assert.match(statuses, /if \(server && statusDoc\.failed\) \{\s+void devApi\('\/workspaces\/status'\)\.then\(takeServer\)/);
+  // Since step C3 the read goes through ui-aggregator-api, with dev-api's route as its fallback.
+  assert.match(statuses, /if \(server && statusDoc\.failed\) \{\s+void readWorkspaceStatusDoc\(\)\.then\(takeServer\)/);
 });
 
 test('the rail says why and as of when, in a muted line under the stage', () => {

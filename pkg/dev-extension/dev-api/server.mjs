@@ -90,6 +90,7 @@ import {
 import { strataHtmlToMarkdown, strataMarkdownToHtml, strataNoteLines } from './strata-markdown.mjs';
 import { STAGING_CHARTS, IMAGE_REGISTRIES, RANCHER_REPO, stagingVersions, releasedVersions, imageExists, registryTags } from './rancher-images.mjs';
 import { callCounter, k8sCall, shapeOf, execCallKey } from '../call-counter.mjs';
+import { callerIdentityGate } from './caller-identity.mjs';
 import { secretFromList } from '../secret-stores.mjs';
 import {
   extServicesClient, extServicesRetry, EXT_SERVICES_AUDIENCE, EXT_SERVICES_TOKEN_SECONDS, EXT_SERVICES_URL,
@@ -430,6 +431,30 @@ async function writeDoc(name, key, value, labels = {}) {
  * pays for the lookup.
  */
 const callerRequest = new AsyncLocalStorage();
+
+/*
+ * The person behind a request, when it came through the aggregator (step C3): believed only beside a
+ * token of the aggregator's account minted for this service's audience, which the apiserver vouches
+ * for (caller-identity.mjs). A believed person is put on the request as `devCaller`, so a handler can
+ * read it from callerRequest's store; nothing acts on it until C4 and step 13 ("owner on writes").
+ * A request that claims nobody is served as before.
+ */
+const callerIdentity = callerIdentityGate({
+  hash:   (token) => crypto.createHash('sha256').update(token).digest('hex'),
+  review: async(token, audience) => (await k8s('/apis/authentication.k8s.io/v1/tokenreviews', {
+    method: 'POST',
+    body:   JSON.stringify({ apiVersion: 'authentication.k8s.io/v1', kind: 'TokenReview', spec: { token, audiences: [audience] } }),
+  })).status,
+});
+
+/*
+ * Every request this process answers, counted by who sent it and what it asked - `ui-aggregator-api:
+ * GET /registrar` for one the aggregator vouched for (the `via` of a believed caller), `direct:GET
+ * /registrar` for everything else, `refused:GET /registrar` for a claim the gate turned down - beside
+ * the outbound calls on /system/calls. Step C3's measure: the page's reads of the moved routes leave
+ * `direct` for the aggregator's.
+ */
+const inboundCalls = callCounter();
 
 /**
  * One key out of the per-person secret stores in dev-system.
@@ -2452,7 +2477,10 @@ const OPENAPI = {
           'sessions.sh new`, `hub:read /workspaces/status` - over the last `minutes` whole',
           'minutes (default 5, at most 30). `perMinute` is each kind\'s rate, `groups` the same summed by',
           'the part before the colon, `covered` how many minutes the figures are over. The measure the',
-          'data-model refactor checks each step against.',
+          'data-model refactor checks each step against. `inbound` is the same for the requests this',
+          'process answered, by who sent them: `ui-aggregator-api:` for a request the aggregator vouched',
+          'for with its token (step C3), `direct:` for every other, `refused:` for a caller claim it could',
+          'not prove. `callers` is that gate: whose claims are believed, how many were, the last refusal.',
         ].join('\n'),
         parameters:  [{ name: 'minutes', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 30 } }],
         responses:   { 200: { description: 'The rates.' } },
@@ -7290,7 +7318,11 @@ const routes = [
    * missing bar; it is not worth failing a page over, and `ok` says which happened.
    */
   // What this process has been calling, a minute at a time: see `outboundCalls`.
-  ['GET', /^\/system\/calls$/, async(m, url) => outboundCalls.report(Number(url.searchParams.get('minutes')) || 5)],
+  ['GET', /^\/system\/calls$/, async(m, url) => {
+    const minutes = Number(url.searchParams.get('minutes')) || 5;
+
+    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report() };
+  }],
   // Whether dev-api can reach agents-api, and what it last did to keep it running.
   ['GET', /^\/system\/agents-api$/, async() => agentsApiStatus()],
   ['GET', /^\/system\/external-services-api$/, async(m, url) => externalServicesStatus(url)],
@@ -15040,6 +15072,19 @@ const server = http.createServer(async(req, res) => {
 
     return;
   }
+
+  // Who is calling, when a request says (callerIdentity): a claim the gate cannot prove is answered
+  // with why and goes no further; a request that claims nobody is served as it always was.
+  const vouched = await callerIdentity.check(req.headers);
+  const shape = `${ req.method } ${ shapeOf(url.pathname) }`;
+
+  if (!vouched.ok) {
+    inboundCalls.count(`refused:${ shape }`);
+
+    return send(res, vouched.status, { error: vouched.reason });
+  }
+  req.devCaller = vouched.caller;
+  inboundCalls.count(`${ vouched.caller?.via || 'direct' }:${ shape }`);
 
   // The event stream: a response that never ends, so it cannot go through `send`.
   const eventStream = /^\/events\/stream\/?$/.exec(url.pathname);

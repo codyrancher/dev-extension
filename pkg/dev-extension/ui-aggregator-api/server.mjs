@@ -9,10 +9,13 @@
 // rolling update keeps the old pod serving until the new one is Ready, and the less there is here the
 // less there is to get wrong. Nothing of dev-api is needed to say who is calling.
 //
-// C3's seam: dev-api's interface will be an HTTP client built here (dev-api's Service, with a token
-// this pod mints for it) and handed to uiAggregator beside `kube`. Not built in C1.
+// Since C3, dev-api's interface is an HTTP client built here (dev-api.mjs: dev-api's Service, with a
+// token this pod mints for dev-api's audience through `kube`) and handed to uiAggregator beside it.
+// Building it calls nothing: dev-api is asked only when a read route is, so a dev-api that is down
+// never keeps this process from starting or from being Ready.
 import fs from 'node:fs';
 import { uiAggregator } from './aggregator.mjs';
+import { uiAggDevApiClient } from './dev-api.mjs';
 
 const ROOT = 'https://kubernetes.default.svc';
 const SA = '/var/run/secrets/kubernetes.io/serviceaccount';
@@ -63,7 +66,13 @@ function release() {
 }
 
 const service = uiAggregator({
-  kube, apiserver: ROOT, token, port: Number(process.env.PORT || 8443), version: release(), log: (line) => console.log(`[ui-aggregator-api] ${ line }`),
+  kube,
+  apiserver: ROOT,
+  token,
+  port:      Number(process.env.PORT || 8443),
+  version:   release(),
+  log:       (line) => console.log(`[ui-aggregator-api] ${ line }`),
+  devApi:    uiAggDevApiClient({ kube }),
 });
 
 /** Look now, then again when the service says: soon while it is not serving yet, else every ten minutes. */

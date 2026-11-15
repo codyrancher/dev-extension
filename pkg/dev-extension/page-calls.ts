@@ -1,8 +1,9 @@
 /**
  * What this page calls, counted by kind: `window.__devCalls.report(5)` gives the last five whole
- * minutes, and `window.__devCalls.writes()` the latest changes and the path each took (step C2). The
- * browser half of the data-model refactor's measure (docs/data-model/refactor-plan.md, step 0);
- * dev-api's half is GET /system/calls.
+ * minutes, `window.__devCalls.writes()` the latest changes and the path each took (step C2), and
+ * `window.__devCalls.reads()` the latest reads moved behind ui-aggregator-api and the path that
+ * served each (step C3). The browser half of the data-model refactor's measure
+ * (docs/data-model/refactor-plan.md, step 0); dev-api's half is GET /system/calls.
  *
  * Counted where the requests leave the page rather than at each call site - fifteen-odd places
  * fetch, and more open sockets - so nothing is missed and nothing has to remember to count. `fetch`
@@ -31,7 +32,7 @@ export interface PageWrite {
   at: string;
 }
 
-/** How many of the latest changes are kept: enough to read back the last few actions. */
+/** How many of the latest changes (and, since C3, reads) are kept: enough to read back the last few. */
 const WRITES_KEPT = 20;
 const writes: PageWrite[] = [];
 
@@ -47,6 +48,31 @@ export function notePageWrite(write: PageWrite): void {
     writes.shift();
   }
   counter.count(`write:${ write.action } via ${ write.path }`);
+}
+
+/** One read moved behind ui-aggregator-api, and which path served it (ui-aggregator-read.mjs). */
+export interface PageRead {
+  resource: string;
+  path: 'ui-aggregator-api' | 'dev-api';
+  status: number;
+  why: string;
+  at: string;
+}
+
+const reads: PageRead[] = [];
+
+/**
+ * Note a read and the path that served it, since step C3 moved the workspace list and the statuses
+ * behind ui-aggregator-api with dev-api's service proxy as the fallback: `window.__devCalls.reads()`
+ * lists the latest, so a check can tell the sidebar's rows came through the aggregator. Counted too,
+ * as `read:<resource> via <path>`, beside the request's own `k8s:list <resource>` or `dev-api:GET`.
+ */
+export function notePageRead(read: PageRead): void {
+  reads.push(read);
+  if (reads.length > WRITES_KEPT) {
+    reads.shift();
+  }
+  counter.count(`read:${ read.resource } via ${ read.path }`);
 }
 
 /** What kind of socket a URL opens. */
@@ -121,5 +147,5 @@ export function countPageCalls(): void {
     };
   }
 
-  w.__devCalls = { report: (minutes = 5) => counter.report(minutes), writes: () => writes.slice() };
+  w.__devCalls = { report: (minutes = 5) => counter.report(minutes), writes: () => writes.slice(), reads: () => reads.slice() };
 }

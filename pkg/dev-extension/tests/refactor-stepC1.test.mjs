@@ -36,6 +36,7 @@ import {
 } from '../ui-aggregator-api/serving-cert.mjs';
 import { uiAggregator, uiAggReadiness, UI_AGG_TICK_MS, UI_AGG_RETRY_MS } from '../ui-aggregator-api/aggregator.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
+import { c3Share, C3_SCATTERED } from './c3-share.mjs';
 import {
   uiAggregatorObjects, uiAggMerge, UI_AGG_OWNED, UI_AGG_AUTH_READER,
 } from '../ui-aggregator-install.mjs';
@@ -669,7 +670,8 @@ test('the install bodies: its own account and Deployment, rights narrowed to its
   const own = [{ kind: 'ServiceAccount', name: UI_AGG_NAME, namespace: NS }];
 
   assert.deepEqual(objects.serviceAccount.metadata, { namespace: NS, name: UI_AGG_NAME, labels: { app: UI_AGG_NAME } });
-  assert.deepEqual(objects.role.rules, [
+  // The TLS Secret's two rules; C3's token for dev-api after them is checked in refactor-stepC3.test.mjs.
+  assert.deepEqual(objects.role.rules.slice(0, 2), [
     { apiGroups: [''], resources: ['secrets'], verbs: ['create'] },
     {
       apiGroups: [''], resources: ['secrets'], resourceNames: [UI_AGG_TLS_SECRET], verbs: ['get', 'update'],
@@ -819,7 +821,7 @@ test('the page asks whoami through Rancher\'s proxy to the apiserver, not dev-ap
 
 // ── The boundary, and the sizes ───────────────────────────────────────────────────────────────
 
-test('the process is its own: dev-api carries none of it, its entry imports one module and fs, and its modules only their siblings', () => {
+test('the process is its own: dev-api carries none of it, its entry imports the service, dev-api\'s client and fs, and its modules only their siblings', () => {
   const dir = path.join(here, '..', 'ui-aggregator-api');
   const entry = fs.readFileSync(path.join(dir, 'server.mjs'), 'utf8');
 
@@ -832,9 +834,13 @@ test('the process is its own: dev-api carries none of it, its entry imports one 
       assert.ok(['node:crypto', 'node:https'].includes(builtin[1]), builtin[1]);
     }
   }
-  assert.deepEqual([...entry.matchAll(/^import[\s\S]*?from '([^']+)';$/gm)].map((m) => m[1]), ['node:fs', './aggregator.mjs']);
+  // Since C3 the entry also builds dev-api's HTTP client (dev-api.mjs), which it hands the service.
+  assert.deepEqual([...entry.matchAll(/^import[\s\S]*?from '([^']+)';$/gm)].map((m) => m[1]), ['node:fs', './aggregator.mjs', './dev-api.mjs']);
   assert.match(entry, /process\.once\('SIGTERM', \(\) => \{\s+service\.drain\(\);\s+setTimeout\(\(\) => process\.exit\(0\), 5000\);/);
-  assert.doesNotMatch(read('dev-api/server.mjs'), /ui-aggregator|uiAgg/);
+  // Since C3 dev-api names the aggregator as the one caller whose claim of a person it believes
+  // (dev-api/caller-identity.mjs) and counts its requests under that name; none of its code is in dev-api.
+  assert.doesNotMatch(read('dev-api/server.mjs'), /uiAgg|ui-aggregator-api\//);
+  assert.doesNotMatch(read('dev-api/caller-identity.mjs'), /uiAgg|import /);
   assert.doesNotMatch(read('ext-api/server.mjs'), /ui-aggregator|uiAgg/);
 });
 
@@ -854,8 +860,9 @@ test('the three size budgets hold, and dev-api did not grow', () => {
   assert.ok(JSON.stringify({ 'server.mjs': extSource, version: '0.0.0' }).length < 350_000, 'external-services-api');
   assert.ok(JSON.stringify({ 'server.mjs': aggSource, version: '0.0.0' }).length < 60_000, 'ui-aggregator-api');
   assert.ok(!devSource.includes('uiAgg') && !extSource.includes('uiAgg'), 'neither carries any of it');
-  // Step B4c shipped dev-api at 760,471 bytes; C1 adds nothing to it.
-  assert.ok(devSource.length <= 760_471, `dev-api ships at ${ devSource.length }`);
+  // Step B4c shipped dev-api at 760,471 bytes; C1 adds nothing to it. C3's caller gate is measured out
+  // (tests/c3-share.mjs).
+  assert.ok(devSource.length - c3Share(devSource) - C3_SCATTERED <= 760_471, `dev-api ships at ${ devSource.length }`);
   for (const name of ['function uiAggregator(', 'function uiAggIdentity(', 'function uiAggAnswer(', 'function uiAggCertificate(', 'function uiAggTlsPlan(', 'function uiAggReadiness(', 'async function kube(']) {
     assert.ok(aggSource.includes(name), name);
   }

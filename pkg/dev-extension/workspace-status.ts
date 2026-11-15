@@ -3,9 +3,10 @@
 //
 // Two sources, kept apart because they change differently. The agents' states are dev-api's
 // `/conversations` document, pushed on the page's socket as it changes (see The agents, below).
-// The work's state is dev-api's too for a review or a fix (`/workspaces/status`); a Jira bug's
-// is read here, a workspace at a time in the background, and the sidebar shows whatever was last
-// read and never waits on it.
+// The work's state is dev-api's too for a review or a fix (`/workspaces/status`, read through
+// ui-aggregator-api's `workspacestatuses` since step C3 and still pushed on dev-api's socket); a
+// Jira bug's is read here, a workspace at a time in the background, and the sidebar shows whatever
+// was last read and never waits on it.
 import { reactive } from 'vue';
 import { prDetail, DEFAULT_REPO, devApi } from './reviews';
 import { jiraDetail, JIRA_BASE } from './jira';
@@ -14,7 +15,7 @@ import { issueBody } from './github';
 import {
   onConversations, heardConversations, conversationsCurrent, conversationsHeard,
 } from './conversations';
-import { setWorkspaceRunning, installationRepos } from './api';
+import { setWorkspaceRunning, installationRepos, readWorkspaceStatusDoc } from './api';
 import { isLte, LTE_PREFIX, DEFAULT_APP } from './config/constants';
 import { listApps } from './apps';
 import { reconcileStage } from './stages';
@@ -574,11 +575,15 @@ function takeServer(answer: Json): void {
   }
 }
 
-/** Ask dev-api whether it derives statuses, and from then on hear them as they change. */
+/**
+ * Ask dev-api whether it derives statuses, and from then on hear them as they change. Read through
+ * ui-aggregator-api since step C3 (readWorkspaceStatusDoc, with dev-api's route as its fallback), and
+ * heard on dev-api's socket as before; a read that fails either way leaves what is held and says so.
+ */
 function serverStatuses(): Promise<void> {
   if (!serverAsked) {
     serverAsked = (async() => {
-      const answer = await devApi('/workspaces/status').catch(() => null);
+      const answer = await readWorkspaceStatusDoc().catch(() => null);
 
       // No answer is not a dev-api from before the route: asked again next time.
       if (!answer) {
@@ -923,7 +928,7 @@ export async function workspaceStatuses(workspaces: { name: string; cluster?: st
   void readStale(names);
   // A tab that found dev-api not answering asks again on this sweep, which is how its "as of" goes.
   if (server && statusDoc.failed) {
-    void devApi('/workspaces/status').then(takeServer).catch(() => {});
+    void readWorkspaceStatusDoc().then(takeServer).catch(() => {});
   }
 
   const out: Record<string, WorkspaceStatus> = {};

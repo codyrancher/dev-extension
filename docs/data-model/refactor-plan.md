@@ -61,7 +61,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | done in shadow (B1-B4b live; B4c's events in shadow until the switch, judged after a week of real traffic, about 2026-11-22) | 0.3.779-0.3.785 |
-| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1, C2 done; C3 next) | 0.3.786- |
+| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1, C2 done; C3 built, to verify) | 0.3.786- |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
 | 10 | One Kubernetes informer in dev-api | todo | |
 | 11 | Retire the browser's reconcilers (installation stays) | todo | |
@@ -1510,6 +1510,223 @@ it, and a process that does not come up is the stall above.
     changes nothing. Never try that with a PATCH: a dropped header would stop the workspace as the owner.
     The second check's 403 passed through the process is covered by the tests.
 
+### C3, as built
+
+- **What moved: the two most-read documents, as reads.** The workspace list (dev-api's `GET /registrar`)
+  and every workspace's status (`GET /workspaces/status`), each still answered by dev-api's code, now
+  read by the page through the aggregator: `listAllWorkspaces`'s read (`readRegistrar`, its retries and
+  shared flight unchanged), workspace-status.ts's two reads, and the poll floor of the hub's
+  `/registrar` and `/workspaces/status` watches (what a page without its socket reads). The pushed
+  frames stay on dev-api's `/events` socket (streams are C5); a status refresh, a `POST`, stays on
+  dev-api (writes are C4).
+- **Where.** In the process: `ui-aggregator-api/dev-api.mjs` (dev-api's interface over HTTP: the token,
+  the caller, the timeout), `ui-aggregator-api/workspace-reads.mjs` (the resources), `documents.mjs`
+  (discovery), `aggregator.mjs` (the route and its counts), `names.mjs`, and `server.mjs` (builds the
+  client, which calls nothing until a read route does). In dev-api: `dev-api/caller-identity.mjs` (the
+  gate) and `server.mjs` (the gate before every route, `req.devCaller`, the inbound counts on
+  `/system/calls`). In the page: `ui-aggregator-read.mjs` (the paths, the translation back to dev-api's
+  documents and the fallback, a plain module the tests run), `api.ts` (`readRegistrarDoc`,
+  `readWorkspaceStatusDoc`, the read inside `readRegistrar`, the RBAC), `events.ts` (the poll floor),
+  `workspace-status.ts`, `page-calls.ts` (`window.__devCalls.reads()`), `ui-aggregator-install.mjs`.
+- **Between the aggregator and dev-api: a ServiceAccount token for dev-api's audience, reviewed by dev-api.**
+  - Every call carries `Authorization: Bearer <token>`, minted by the aggregator for its own account
+    with the audience `dev-api` (TokenRequest, an hour long, minted again ten minutes before its end,
+    after dev-api refuses it with a 401, and one mint at a time), and `x-dev-caller`: base64url JSON of
+    `{ username, uid?, groups, extra }`, the user of the identity front-proxy.mjs vouched for on that
+    request and nothing else (the client refuses any other object, as impersonate.mjs does). A forged
+    `x-dev-caller`, `Authorization` or body sent to the aggregator never reaches dev-api: the header is
+    built from the vouched identity.
+  - dev-api's gate: no `x-dev-caller`, nothing is claimed and nothing checked, and the request is
+    served as every request was (the agents, the fallback route, a tab on an older release). With it,
+    the token must be one the apiserver vouches for in a TokenReview naming `dev-api`, of
+    `system:serviceaccount:dev-system:ui-aggregator-api` and no other account; then the person is
+    believed and put on the request (`req.devCaller`, `via: 'ui-aggregator-api'`), which a handler
+    reaches through `callerRequest`'s store. Nothing acts on it yet (C4 and step 13's "owner on
+    writes"). A claim without a token, with a token the apiserver does not vouch for, for another
+    audience, or of another account is refused (401, 401, 401, 403), and one that is not a person is a
+    400: never served as someone. The apiserver not answering the review is a 503, not remembered. A
+    passed review is held a minute and a refusal ten seconds, keyed by the token's hash; no token and no
+    person is in any report.
+  - **Why this and not mutual TLS.** It is what dev-api already does towards external-services-api
+    (`ext-api/caller-auth.mjs`), and it changes nothing about dev-api's listener: dev-api serves plain
+    HTTP on 8080 to the apiserver's service proxy, which presents no client certificate, so mutual TLS
+    would need a second listener, a CA dev-api trusts and certificates to rotate. A minted token names
+    the account rather than whoever holds a key, ends within the hour, and is refused by the apiserver
+    itself (its audience is `dev-api`), so dev-api never holds a credential that works against the
+    cluster. The cost: about one TokenReview a minute from dev-api while pages read, one mint every
+    fifty minutes from the aggregator.
+  - Through the service proxy a page cannot prove anything: the apiserver drops the page's
+    `Authorization` after authenticating it. So a person who reaches dev-api's service proxy can send
+    `x-dev-caller` and is refused; a request that claims nobody is still served to anyone who reaches
+    the port (C6 narrows that).
+- **The resources.** Both namespaced, in the workspace's own `dev-<name>` (as C2's `workspaces/scale`), so
+  a role in a workspace's namespace can grant reading it; the page lists across namespaces.
+  - `GET /apis/ui.dev-extension.ourhome.dev/v1alpha1/workspaces`: a `WorkspaceList`, `metadata` the
+    registrar's `rev`, `changedAt` and `checkedAt`, `items` one `Workspace` per row with `metadata.name`,
+    `metadata.namespace` (the row's `namespace`, else `dev-<name>`; every live row's is `dev-<name>`,
+    read on 2026-11-15), `metadata.creationTimestamp` from the row's `createdAt` when it has one, and
+    the registrar row whole as `status` (it is all observed; nothing here can be written).
+  - `GET .../workspacestatuses`: a `WorkspaceStatusList`, `metadata` the document's `at`, `checkedAt`,
+    `holder` and `error`, `items` one `WorkspaceStatus` per status with dev-api's status (its `rev`,
+    `gen` and `error`) whole as `status`.
+  - `GET .../namespaces/dev-<name>/workspaces` (and `workspacestatuses`) is that namespace's one;
+    `.../namespaces/dev-<name>/workspaces/<name>` is the object, or the apiserver's NotFound shape. No
+    `resourceVersion`: dev-api's `rev` starts again when it restarts (the live registrar said `rev` 1
+    after a restart), and a resourceVersion that can go backwards would mislead a client that keeps one.
+  - Refused before dev-api is asked: a write (405), a watch (405), a non-empty `labelSelector` or
+    `fieldSelector` (400, rather than an answer that ignored it), a name without a namespace (404).
+    `limit` and `continue` are ignored, which the API allows (the whole list, no `continue`).
+  - dev-api not answering (refused, unresolved, over the 5 s timeout, a non-2xx, not the document): a
+    503 Status saying why ("... is read from dev-api, which could not be read: fetch failed
+    (ECONNREFUSED)"), which the page takes as "fall back".
+- **Discovery, and who lists these.** `workspaces` (until now verbless) and `workspacestatuses` say `get`
+  and `list`, which is what they answer, and nothing else; the list is static, so it answers whatever
+  dev-api is doing. The controllers that sweep "everything" pick their resources by verbs: the
+  namespace controller deletes what says `delete`, the garbage collector watches what says `delete`,
+  `list` and `watch`, quota what says `create`, `list`, `watch` and `delete` (client-go's
+  `FilterSupportedVerbs`, as remembered from each controller), and Steve's cache and Rancher's counts
+  watch only what can be watched; none takes these. So a dev-api that is down fails a person's list
+  with a 503 and never a controller's, and namespace deletion, which stalls only on a group whose
+  discovery fails, is not affected at all. Read on 2026-11-15: nothing else on this cluster lists every
+  resource (no Velero, kube-state-metrics, Gatekeeper, Kyverno or rancher-backup). Cosmetic: Rancher's
+  "More Resources" may now show Workspace and WorkspaceStatus; a list there works, and a watch it opens
+  would be refused 405 (not checked).
+- **Readiness.** Unchanged and never dev-api's: `/readyz`, the clock (`tick`), the TLS sync and
+  discovery call nothing of dev-api, and building the client calls nothing. Tested with dev-api refused,
+  silent and refusing the token: the reads 503, `/readyz` 200, discovery and whoami 200.
+- **The page.** `readRegistrarDoc` and `readWorkspaceStatusDoc` (api.ts) read
+  `/k8s/clusters/local/apis/ui.dev-extension.ourhome.dev/v1alpha1/workspaces` (and `workspacestatuses`)
+  through Rancher's proxy, so the request carries the person, and translate the List back into
+  dev-api's own document, key for key, so everything that took a frame or a read takes it unchanged and
+  a poll compares equal to a pushed frame (`newsOf`). dev-api's service-proxy route is the fallback on a
+  404 (an old cluster; a C2 pod in a roll, which does not know the resources) or a 503 (the APIService
+  not available; dev-api not answering the aggregator; the aggregator's token or dev-api's review not
+  allowed yet in a rollout), and on nothing else: a 403 is the person's answer and is shown, and a
+  network error is not an absent aggregator. Which path served: `window.__devCalls.reads()` (the latest
+  twenty, `{resource, path: 'ui-aggregator-api' | 'dev-api', status, why, at}`), counted as
+  `read:workspaces via ui-aggregator-api` beside the request's own `k8s:list workspaces` (and
+  `read:workspacestatuses ...`, `k8s:list workspacestatuses`); the fallback is `dev-api:GET /registrar`
+  and `dev-api:GET /workspaces/{name}`. No memory of an absent aggregator: a read in a roll, or on a
+  cluster without it, costs two requests.
+- **"As of" and stale, as 0.3.777 left them.** Only the read inside `readRegistrar`'s loop changed; the
+  three tries (0, 1, 3 s), the shared flight, the 30 s reuse, the 20 s quiet window before the sidebar
+  says "As of", the ConfigMap fallback and the tooltip's reason (`registrarWhy`) are as they were. The
+  reason is whatever the last path tried threw: with dev-api down, the fallback's own message, as
+  before; with the person lacking the right, the apiserver's 403. The statuses: `statusDoc.failed` when
+  both paths fail, and the rail's "as of" from dev-api's `checkedAt`, as before.
+- **RBAC.**
+  - The process's Role gains `create` on `serviceaccounts/token` for `ui-aggregator-api` alone (its token
+    for dev-api). dev-api's ClusterRole gains `create` on `tokenreviews` (it had none: read on
+    2026-11-15).
+  - The new ClusterRole `ui-aggregator-api-workspace-readers` (`get`, `list` on `workspaces` and
+    `workspacestatuses`) is bound to no one and labelled `aggregate-to-view`, `-edit` and `-admin`, as
+    Kubernetes' own read-only resources are, so whoever may read a workspace's namespace may read its
+    row and status, and a cluster-wide `view` may list all of them. Kept current with `ensureVersioned`.
+    dev-api's own account gains it through its cluster-wide `edit` (harmless).
+  - **Who can.** The owner holds `cluster-admin`, so every check passes. A non-admin needs `list` on
+    `workspaces` and `workspacestatuses` in the group **cluster-wide**, since the page lists across
+    namespaces: a ClusterRoleBinding to `view` (or to `ui-aggregator-api-workspace-readers`). A
+    RoleBinding to `view`, `edit` or `admin` in `dev-<name>` gives that workspace's `get` and namespaced
+    `list`, which the page does not use. Before C3 the page needed `get` on `services/proxy` for dev-api
+    in dev-system (`edit` or `admin` there) and gave everything. Read on 2026-11-15: no person holds a
+    cluster-wide `view`, `edit` or `admin` here (only `dev-api-edit`, to dev-api's account), and Rancher's
+    project roles are not aggregated from them (C2). C6 installs per-person roles.
+- **dev-api's `/system/calls`** keeps its outbound figures as they were and adds `inbound` (every request
+  it answered, by sender: `ui-aggregator-api:GET /registrar` for one the gate believed, `direct:` for
+  every other, `refused:` for a claim it turned down) and `callers` (the gate: whose claims are
+  believed, `believed`, `refused`, `reviews`, `failed`, the last refusal). The aggregator's `/status`
+  has `devApi`: `calls`, `ok`, `failed`, `minted`, `tokenHeld`, `lastError`, `lastOkAt`, and `reads` by
+  status.
+- **Sizes.** ui-aggregator-api 51,471 bytes (53,216 as the PUT carries it; budget 60,000; C2 was 42,057
+  and 43,478): the client, the two resources and the route. dev-api 766,016 (C2 760,471): 5,067 the gate
+  and its wiring, measured out of the earlier pins by `tests/c3-share.mjs` as B4b and B4c measured
+  theirs, and 478 inside code that was there (`/system/calls` and its spec entry); 270,849 as the PUT
+  carries it (budget 900,000). external-services-api unchanged (143,846; 148,799). `boot.sh`,
+  `terminal-tools.sh`, `tmux.conf` unchanged; no API version changed.
+- **Rollout** (the first page load of C3's release, as admin). The page writes dev-api's source and rolls
+  it, then dev-api's ClusterRole; then the aggregator's source (rolled), its Role, the reader role and
+  the APIService's stamp. Each window falls back, and the APIService stays Available throughout (its
+  discovery is static):
+  1. the C2 aggregator pod still serving: the new resources are 404, so reads go to dev-api's route;
+  2. a C3 aggregator pod before its Role's token rule lands: the mint is refused, the read is 503, the
+     page falls back;
+  3. a C3 dev-api before its `tokenreviews` rule lands: its gate answers 503, the aggregator 503, the
+     page falls back;
+  4. a C2 dev-api still serving a C3 aggregator: it ignores the header and the token and answers (no
+     caller recorded);
+  5. a tab on an older release reads dev-api's route as before, counted `direct:`.
+- **Rolling back** to C2: check out `d61b08c8` (0.3.788), set the next unused version, build, publish,
+  install. That page rewrites the aggregator's source and its Role's rules (dropping the token rule) and
+  dev-api's ClusterRole (dropping `tokenreviews`), and reads dev-api's route; it does not know
+  `ui-aggregator-api-workspace-readers`: remove it by hand (`kubectl delete clusterrole
+  ui-aggregator-api-workspace-readers`; harmless if left, it grants resources a C2 pod answers 404).
+  Removing the whole aggregator: as C1's list, with this ClusterRole added to step 5's.
+- **Not covered.** The frames (C5) and the refresh `POST` (C4); every other read of dev-api's service
+  proxy; a downstream cluster's own aggregator; a watch, which these do not serve; Rancher's UI listing
+  them (above). A token the apiserver revokes stays believed for up to the minute a review is held. The
+  caller is recorded, not used. The controllers' verb filters are as remembered, not re-read in this pass.
+- **Tests** (`tests/refactor-stepC3.test.mjs`, 19). dev-api's gate: the aggregator's token believed, and
+  a claim with no token, a forged one, another audience's, another account's, or not a person refused;
+  a claim of nobody served; reviews held a minute, refusals ten seconds, an unanswered review not held.
+  The client: the TokenRequest's body, one mint for concurrent reads, kept until ten minutes before its
+  end, minted again after a 401, a mint refused, only a vouched identity sent. Over real TLS end to end
+  with a dev-api running the real gate: the person dev-api believed is the front proxy's, not a forged
+  header's; without the front proxy's certificate, with a forged one or no user, dev-api is never asked;
+  the same claim straight to dev-api is refused; an older dev-api still answers. dev-api refused, silent
+  (a 200 ms timeout) or unable to review: those routes 503, `/readyz` 200, discovery and whoami 200, the
+  clock asks nothing. The shapes against fixtures taken from the live documents' fields, and back into
+  dev-api's documents key for key (`newsOf` equal). Paths, namespaced gets, and every refusal before
+  dev-api. Discovery's verbs against the three controllers' filters, over the wire with a dev-api that
+  fails the test if asked. The page's fallback (404 and 503 fall back; 401, 403, 400, 5xx and network
+  errors do not; both failing throws the fallback's error) and its wiring, the "as of" code unchanged,
+  `reads()`. The RBAC, dev-api's wiring and counts, the process's one call to dev-api, the sizes. Changed
+  where C3 legitimately changed them: C1's (the Role's first two rules, the entry's imports, dev-api
+  naming the aggregator's account, the dev-api pin), C2's (the parent's verbs, `__devCalls`, the pin),
+  step 6's (the statuses' read), call-counter's (`/system/calls`), and the B1, B2, B4b and B4c pins,
+  which now measure C3's share out.
+- **To verify (read-only where possible),** after a page on C3's release has loaded and the dev-system
+  pods have settled. `$B` is `https://rancher.ourhome.dev/k8s/clusters/local` and `-H "Authorization:
+  Bearer $(cat rtok)"` is on each curl (never print it).
+  - **The process and discovery:** `$B/api/v1/namespaces/dev-system/services/https:ui-aggregator-api:443/proxy/status`:
+    `release` C3's, `ready` true, `devApi.lastError` empty. `$B/apis/ui.dev-extension.ourhome.dev/v1alpha1`:
+    four resources, `workspaces` and `workspacestatuses` with `["get","list"]`; the APIService
+    `Available` `True`; `kubectl api-resources --api-group=ui.dev-extension.ourhome.dev` lists both and
+    exits 0 (the namespace-stall guard).
+  - **The RBAC:** `.../clusterroles/view`, `edit` and `admin` list `workspaces` and `workspacestatuses`
+    with `get`, `list`; `.../clusterroles/dev-api` has `tokenreviews` `create`;
+    `.../namespaces/dev-system/roles/ui-aggregator-api` has the `serviceaccounts/token` rule.
+  - **The same answers both ways:** `$B/apis/ui.dev-extension.ourhome.dev/v1alpha1/workspaces` against
+    `$B/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy/registrar`: `items[].status` equal
+    to `workspaces` and `metadata.rev`/`changedAt` equal (read within one 15 s tick, or `checkedAt` may
+    move between them); `workspacestatuses`' `items` against `/workspaces/status`'s `statuses` the same
+    way. `.../namespaces/dev-<ws>/workspaces/<ws>` is that one row.
+  - **The sidebar's rows equal before and after:** on the release before (0.3.788), in the visible tab's
+    console, `copy(JSON.stringify([...document.querySelectorAll('.dev-sidebar__app .dev-list__row')].map((r) => [r.querySelector('.dev-list__name')?.textContent.trim(), r.querySelector('.dev-list__detail-text')?.textContent.trim() || ''])))`
+    and keep it; after C3's load and the 15 s tick, the same expression: equal but for statuses that
+    moved meanwhile (compare names first; a row's second line is a status that can move).
+  - **The page's path:** `window.__devCalls.reads()` ends with `{resource: 'workspaces', path:
+    'ui-aggregator-api', status: 200, why: ''}` and a `workspacestatuses` one the same;
+    `window.__devCalls.report(5).perMinute` has `read:workspaces via ui-aggregator-api`, `k8s:list
+    workspaces` and `k8s:list workspacestatuses`, and no `read:... via dev-api` and no `dev-api:GET
+    /registrar` (the routes moved: page `dev-api:*` for them goes to 0).
+  - **dev-api names the aggregator as the caller:** `$B/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy/system/calls?minutes=5`:
+    `inbound.perMinute` has `ui-aggregator-api:GET /registrar` and `ui-aggregator-api:GET
+    /workspaces/{name}`; `direct:GET /registrar` only from tabs on older releases; `callers.believed`
+    above 0 and `callers.refused` 0; outbound `k8s:create tokenreviews` about 1 a minute. The aggregator's
+    `/status` `devApi`: `ok` rising, `failed` 0, `minted` 1, `tokenHeld` true.
+  - **dev-api blocked for the tab** (DevTools, Network request blocking, pattern `*http:dev-api:8080*`,
+    which blocks its service proxy and its socket, not the aggregator): the sidebar stays current, its
+    rows read through the aggregator on the poll floor (`reads()` keeps saying `ui-aggregator-api`), no
+    "As of"; what still needs dev-api's route says so (the agents' dots: "agent state: dev-api is not
+    answering"). Blocking the aggregator instead (`*ui.dev-extension.ourhome.dev*`) is a network error,
+    which is not an absent aggregator, so there is no fallback: the rows stand for 20 s and then
+    "As of HH:MM: dev-api is not answering" with the tooltip "The last read of dev-api failed: Failed to
+    fetch". The fallback itself is exercised with a 503 rather than a block (Chrome's `Fetch.enable`
+    over CDP, fulfilling `*ui.dev-extension.ourhome.dev*` with 503): `reads()` says `path: 'dev-api'`,
+    `why` `ui-aggregator-api answered 503: ...`, and the rows are the same. dev-api really down is not
+    tried on the live cluster; the tests cover it (both paths fail, the sidebar says "As of" after 20 s
+    with the fallback's reason, as before).
+
 ### C2 onwards, proposed
 
 - **C2, writes as the caller.** (Built: see "C2, as built" above. What changed from this proposal:
@@ -1522,7 +1739,10 @@ it, and a process that does not come up is the stall above.
   (`setWorkspaceRunning`, a Deployment scale), as `POST /apis/<group>/<version>/namespaces/{ns}/workspaces/{name}/scale`
   or the like. Check: the Deployment's `managedFields` name the person; a user without `patch
   deployments/scale` there gets the apiserver's 403.
-- **C3, dev-api's interface over HTTP, and the page's reads.** The seam above: an HTTP client for
+- **C3, dev-api's interface over HTTP, and the page's reads.** (Built: see "C3, as built" above. What
+  changed from this proposal: `workspaces` became readable rather than a new resource for the list, and
+  dev-api believes the caller's header only when it is sent, so every other caller is served as before
+  until C6.) The seam above: an HTTP client for
   dev-api built in `server.mjs` (dev-api's Service, a token the pod mints for dev-api's audience, which
   dev-api reviews as external-services-api reviews dev-api's), with the caller's identity in a header
   dev-api trusts only from that account. The page's reads through dev-api's service proxy move to

@@ -1,7 +1,8 @@
 // What ui-aggregator-api answers, given who is asking: its discovery documents and whoami. Pure, so
 // the tests read the documents without a socket; aggregator.mjs writes them to the wire. A workspace's
 // scale (C2) is listed here and answered by workspace-scale.mjs, since answering it means a call to
-// the apiserver as the caller.
+// the apiserver as the caller; the workspaces and their statuses (C3) are listed here and answered by
+// workspace-reads.mjs, since answering them means a call to dev-api.
 //
 // Discovery, as the apiserver's aggregator reads it (kube-aggregator, handler_discovery.go and
 // remote_available_controller.go, read against Kubernetes master when this was written):
@@ -24,7 +25,7 @@
 // asks for one, so `kubectl get whoami` prints the caller rather than an error.
 
 import {
-  UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_GROUP_VERSION, UI_AGG_WHOAMI, UI_AGG_WHOAMI_KIND, UI_AGG_WORKSPACES, UI_AGG_WORKSPACE_KIND, UI_AGG_SCALE,
+  UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_GROUP_VERSION, UI_AGG_WHOAMI, UI_AGG_WHOAMI_KIND, UI_AGG_WORKSPACES, UI_AGG_WORKSPACE_KIND, UI_AGG_SCALE, UI_AGG_STATUSES, UI_AGG_STATUS_KIND,
 } from './names.mjs';
 import { uiAggRefusalMessage } from './front-proxy.mjs';
 
@@ -49,12 +50,19 @@ export function uiAggGroupDocument() {
  *
  * Since C2, `workspaces` and its `scale` subresource (workspace-scale.mjs). The subresource is listed
  * exactly as the apiserver lists `deployments/scale` (an autoscaling/v1 Scale; get, patch, update), so
- * client-go's scale client finds it. The parent is listed with its kind and no verbs: a subresource
- * whose parent is missing becomes, in the aggregated discovery document the apiserver builds from this
+ * client-go's scale client finds it. The parent must be listed with its kind: a subresource whose
+ * parent is missing becomes, in the aggregated discovery document the apiserver builds from this
  * list, a parent with no kind, which client-go reports as a failed group version, and a failed group
- * version is what stalls namespace deletion (the plan's Step C). No verbs keeps every controller that
- * lists, watches or deletes "everything" (the namespace controller, the garbage collector, quota) away
- * from it, since each asks only for resources with those verbs.
+ * version is what stalls namespace deletion (the plan's Step C).
+ *
+ * Since C3, `workspaces` and `workspacestatuses` say `get` and `list`, because they answer both
+ * (workspace-reads.mjs), and nothing else. The controllers that sweep "everything" choose what to
+ * sweep from these verbs, and none of them is invited: the namespace controller deletes only what
+ * says `delete`, the garbage collector watches only what says `delete`, `list` and `watch`, and quota
+ * only what says `create`, `list`, `watch` and `delete` (client-go's FilterSupportedVerbs, as each
+ * controller calls it). So a dev-api that is down fails a person's read with a 503 and never a
+ * controller's, and this list itself is static: it answers whatever dev-api is doing, so discovery,
+ * and with it namespace deletion, never depends on dev-api.
  */
 export function uiAggResourceList() {
   return {
@@ -66,10 +74,13 @@ export function uiAggResourceList() {
         name: UI_AGG_WHOAMI, singularName: UI_AGG_WHOAMI, namespaced: false, kind: UI_AGG_WHOAMI_KIND, verbs: ['get', 'list'],
       },
       {
-        name: UI_AGG_WORKSPACES, singularName: 'workspace', namespaced: true, kind: UI_AGG_WORKSPACE_KIND, verbs: [],
+        name: UI_AGG_WORKSPACES, singularName: 'workspace', namespaced: true, kind: UI_AGG_WORKSPACE_KIND, verbs: ['get', 'list'],
       },
       {
         name: `${ UI_AGG_WORKSPACES }/${ UI_AGG_SCALE }`, singularName: '', namespaced: true, group: 'autoscaling', version: 'v1', kind: 'Scale', verbs: ['get', 'patch', 'update'],
+      },
+      {
+        name: UI_AGG_STATUSES, singularName: 'workspacestatus', namespaced: true, kind: UI_AGG_STATUS_KIND, verbs: ['get', 'list'],
       },
     ],
   };
