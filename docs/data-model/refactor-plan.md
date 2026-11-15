@@ -61,7 +61,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | done in shadow (B1-B4b live; B4c's events in shadow until the switch, judged after a week of real traffic, about 2026-11-22) | 0.3.779-0.3.785 |
-| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1 built) | |
+| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1 done; C2 next) | 0.3.786- |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
 | 10 | One Kubernetes informer in dev-api | todo | |
 | 11 | Retire the browser's reconcilers (installation stays) | todo | |
@@ -978,6 +978,21 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
     store's will not repeat, not to be recorded twice at the boundary.
 
 ## Step C: ui-aggregator-api
+
+### C1, verified (0.3.786)
+
+- The aggregator's own Deployment Ready (1/1), serving release 0.3.786; the APIService
+  `v1alpha1.ui.dev-extension.ourhome.dev` Available (Passed), a caBundle, no `insecureSkipTLSVerify`.
+- `whoami` through Rancher with the owner's token: `user-r4mdd`, groups `system:authenticated` and
+  `system:cattle:authenticated`, extras `principalid` (`github_user://55104481`, `local://user-r4mdd`),
+  `requesthost`, `requesttokenid` and `username` (`codyrancher`, `admin`); `frontProxy: system:auth-proxy`.
+  Discovery lists `whoami`. Settings says "The cluster knows you as user-r4mdd (...)".
+- A forged `X-Remote-User` through the apiserver's service proxy: 401. The TLS Secret is `kubernetes.io/tls`
+  with its four keys.
+- A throwaway workspace's namespace deleted completely 45 s after the delete, with the APIService
+  registered (an unavailable APIService would stall every namespace deletion, the reason C1 is its own
+  process).
+
 
 ui-aggregator-api becomes the only thing the extension talks to for extension-specific actions: the
 mapping and glue the UI needs, and every change to a Kubernetes resource. It is a Kubernetes aggregated
