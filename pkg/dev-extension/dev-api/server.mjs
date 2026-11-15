@@ -46,7 +46,11 @@ import {
   workspaceAgents, workspaceNumbers, isFixWorkspace, reviewWork, fixWork, toDerived, reconcileRecord, displayOf, activityTimes, stageInputs, STAGE_TONE,
 } from '../stage-derive.mjs';
 import { jiraStageOf, TRIAGE_ACTIONS } from '../jira-steps.mjs';
-import { renderAppTemplates } from '../render-core.mjs';
+import { rendersInBrowser, RENDERED_FROM, RENDERED_INPUTS, RENDER_DEFINITION_STAMP, renderMissingValues } from '../render-core.mjs';
+import {
+  renderFingerprint, renderWanted, renderCandidates, renderSame, renderOwned, renderBundleBody, renderDue,
+} from './render-bundles.mjs';
+import { idleStops, IDLE_STOP_MS, IDLE_VIEW_MS } from './idle-stop.mjs';
 import { stampVersion } from '../versioned-store.mjs';
 import {
   seedMark, workspaceTree, rootScript, nodeScript, rootCommand, nodeCommand, baseScript, seedCheckScript, seedCurrent, seedScript, toolsCheckScript, toolsMissing, toolsScript,
@@ -73,7 +77,7 @@ import {
 import {
   SETUP_STEPS, WORKSPACE_NAME, DELIVERY_WAIT_MS, MESSAGE_TEMPLATES, setupRequest, resolveName, nameContext, newSetup, addConversation, setupToStart, setupToConfirm,
   setupAdvance, setupNoted, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, terminalsToRepair, conversationRequest, conversationText,
-  CONVERSATION_TITLE_MAX,
+  CONVERSATION_TITLE_MAX, SETUP_CLAIMANT, setupTokenClaim,
 } from './workspace-setup.mjs';
 import { forkTitle } from '../pane-fork.mjs';
 import { withoutReviewAction } from '../automation-scripts.mjs';
@@ -2382,6 +2386,21 @@ const OPENAPI = {
         responses:   { 200: { description: 'Taken; a waiting setup goes on.' } },
       },
     },
+    '/workspaces/{name}/rancher-token/claim': {
+      post: {
+        operationId: 'claimWorkspaceRancherToken',
+        summary:     'Claim the mint of the Rancher token a setup waits on, `{"by": "<tab>"}`: only the holder mints, so a wait costs one token.',
+        description: 'One claimant holds it until the token arrives or a minute passes; the holder asking again is told it holds it. Answers `{name, claimed, retryInMs, why}` with a 200 whoever wins. Refused from inside a workspace.',
+        responses:   { 200: { description: '{name, claimed, retryInMs, why}.' }, 400: { description: 'No `by`.' } },
+      },
+    },
+    '/workspaces/{name}/presence': {
+      post: {
+        operationId: 'sayWorkspaceShown',
+        summary:     'A page is showing this workspace: it is not stopped for idleness for the next twelve minutes.',
+        responses:   { 200: { description: '{name, forMs}.' } },
+      },
+    },
     '/workspaces/{name}/prepare': {
       post: {
         operationId: 'prepareWorkspace',
@@ -2535,6 +2554,9 @@ const OPENAPI = {
           '`informer` (step 10) is each watched kind\'s copy: whether it is `current` and its watch `open`, how',
           'many `items`, and since the start how many `lists` (`relists` of them), `gone` (410s), `watches`',
           'opened, `reconnects` (watches the apiserver ended), `drops`, `errors`, `events` and `bookmarks`.',
+          '`renders` (step 11) is the Installations rendered since the start: `counts` by result (`wrote` a',
+          'Bundle, `stamped` only, `held` for a value nobody gives, `failed`), the latest twenty with the',
+          'Installation and why (`setup` or `changed`), and what is `waiting` for its change to settle.',
         ].join('\n'),
         parameters:  [{ name: 'minutes', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 30 } }],
         responses:   { 200: { description: 'The rates.' } },
@@ -7464,11 +7486,12 @@ const routes = [
    * Zeroes rather than an error when a source cannot be read. A bar that cannot be drawn is a
    * missing bar; it is not worth failing a page over, and `ok` says which happened.
    */
-  // What this process has been calling, a minute at a time: see `outboundCalls`.
+  // What this process has been calling, a minute at a time: see `outboundCalls`. And since step 11 its
+  // renders, counted since the start rather than by the minute, so one render can be counted exactly.
   ['GET', /^\/system\/calls$/, async(m, url) => {
     const minutes = Number(url.searchParams.get('minutes')) || 5;
 
-    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report() };
+    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report(), renders: renderReport() };
   }],
   // Whether dev-api can reach agents-api, and what it last did to keep it running.
   ['GET', /^\/system\/agents-api$/, async() => agentsApiStatus()],
@@ -7981,6 +8004,38 @@ const routes = [
     }
 
     return { name: m[1], taken: true, setup: setupSummary(record) };
+  }],
+  /*
+   * Claim the mint of the Rancher token a setup is waiting on (step 11): `{"by": "<the tab>"}`. Every
+   * open tab hears the wait, and only the one holding the claim mints, so a wait costs one token
+   * however many tabs are open (workspace-setup.mjs, setupTokenClaim). A 200 either way, `{claimed,
+   * retryInMs, why}`: losing is an answer, not a failure, and a 404 is a dev-api from before the claim.
+   */
+  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/rancher-token\/claim$/, async(m, url, body, req) => {
+    if ((await callerOf(req).catch(() => ({}))).workspace) {
+      throw failure(403, 'A token is minted by a dashboard, not from inside a workspace.');
+    }
+    const by = String(body?.by || '');
+
+    if (!SETUP_CLAIMANT.test(by)) {
+      throw failure(400, 'Send {"by": "<the name this dashboard gives itself>"}.');
+    }
+    wsSetupLoad();
+    const record = wsSetup.records.get(m[1]);
+    const { changed, ...answer } = setupTokenClaim(record, by);
+
+    // On the shared disk, so another process in a roll sees the claim; the rev is not moved, as no page needs it.
+    if (changed) {
+      wsSetupSave(record);
+    }
+
+    return { name: m[1], ...answer };
+  }],
+  // A page is showing this workspace (step 11): it is not stopped for idleness while one says so (idle-stop.mjs).
+  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/presence$/, async(m) => {
+    wsIdle.viewed.set(m[1], Date.now());
+
+    return { name: m[1], forMs: IDLE_VIEW_MS };
   }],
   // Prepare a workspace for a page that is opening it; cheap when it already is. `?force=1` redoes it.
   ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/prepare$/, async(m, url) => workspacePrepare(m[1], url.searchParams.get('force') === '1')],
@@ -9566,6 +9621,8 @@ function instanceIdentity(inst) {
  * made again under its name - rather than on the status tick's next pass; and the registrar is rebuilt.
  */
 function instanceChanged(type, inst, prev) {
+  // Any of them may now differ from what it was rendered from (step 11): the check finds which.
+  rendersSoon();
   if (type === 'SYNCED') {
     instanceSeen.clear();
     for (const held of kube.list('instances') || []) {
@@ -9623,6 +9680,8 @@ function watchKubernetes() {
     onChange: (type, ns, prev) => toolsMoved(type === 'SYNCED' ? '' : ns?.metadata?.labels?.[LABEL_TOOL_OF] || prev?.metadata?.labels?.[LABEL_TOOL_OF] || ''),
   });
   kube.add('agentDefs', { path: `/api/v1/namespaces/${ NAMESPACE }/configmaps`, query: label('dev.rancher.io/kind=agent'), onChange: () => hubPublish((p) => p === '/automations/defs') });
+  // The Apps, since step 11: an App's definition changing is what renders its Installations again.
+  kube.add('apps', { path: APPS, onChange: () => rendersSoon() });
 }
 
 // ── Workspace media (Review tab) ──────────────────────────────────────────────
@@ -10622,6 +10681,8 @@ function autoLease() {
   } else if (took) {
     // The conversation listing is the holder's too: one now, rather than at the floor's next minute.
     listingTick().catch((e) => console.error('[dev-api] conversation listing failed:', e.message || e));
+    // And rendering: whatever moved while another process held the lease is rendered now.
+    rendersSoon();
   }
 
   return mine;
@@ -13087,8 +13148,9 @@ function stopResourceWatches() {
 //
 // The one thing only a dashboard has is a session to mint a Rancher token with. A workspace keeps a
 // token that works; a new one is given one of the person's own that already works, from another
-// of their workspaces; failing both, the setup waits (`needs: 'rancher-token'`) and the next
-// dashboard to see it mints one and hands it over (POST /workspaces/{name}/rancher-token).
+// of their workspaces; failing both, the setup waits (`needs: 'rancher-token'`), and the one dashboard
+// that claims the mint (POST /workspaces/{name}/rancher-token/claim, step 11) mints one and hands it
+// over (POST /workspaces/{name}/rancher-token).
 
 const WS_TERMINAL_MAP = 'dev-terminal';
 const WS_TERMINAL_FILES = ['shell.sh', 'terminal-tools.sh', 'claude-session.sh', 'claude-credentials.mjs', 'claude-defaults.mjs', 'tmux.conf', 'session-claude.md'];
@@ -13978,33 +14040,211 @@ async function wsMakeInstallation(name, asked, owner, instances) {
   return k8s(`${ INSTANCES }/${ name }`);
 }
 
-/** The Bundle the Apps Plus model writes on save: the App's templates, rendered for this Installation. */
-async function wsRenderBundle(name, instance) {
-  const fleet = (await k8s(FLEET_CLUSTERS).catch(() => null))?.items?.find((c) => c.metadata?.name === 'local')?.metadata?.namespace || 'fleet-local';
-  const bundle = `${ APPS_PLUS_PREFIX }${ name }`;
-  const held = await k8s(`/apis/fleet.cattle.io/v1alpha1/namespaces/${ fleet }/bundles/${ bundle }`).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
+// -- Rendering: dev-api is the one renderer of every Installation that does not provision a cluster --
+//
+// Step 11 (CO-11, DD-4b). dev-api rendered a workspace's Bundle once, when it made the workspace, and
+// every open tab rendered it again through the Apps Plus model, because nothing stamped what dev-api had
+// rendered from. Now a render stamps the Installation with the fingerprint of what it read
+// (RENDERED_INPUTS, render-bundles.mjs) and with the App definition it read (RENDERED_FROM, which every
+// release's browser compares), and the render check renders again exactly when that fingerprint moves:
+// an App's definition changed, or an Installation's spec did. It is driven by the informer's
+// Installation and App events and runs on the lease holder; nothing polls. The browser renders only the
+// Installations that provision a cluster (render-core.mjs, rendersInBrowser), as finishDeletes releases
+// by the same rule. A render writes only a Bundle that differs, so one whose Bundle a page's own save
+// or the share skill already wrote is a stamp and nothing more.
 
-  if (held) {
+/** How long a changed Installation is left before it is rendered: a page's save through the Apps Plus model, or the share skill, writes its own Bundle within it. */
+const RENDER_SETTLE_MS = 5_000;
+/** How long after a failed render it is tried again, when nothing about it has moved meanwhile. */
+const RENDER_RETRY_MS = 60_000;
+const FLEET_BUNDLES = (namespace) => `/apis/fleet.cattle.io/v1alpha1/namespaces/${ namespace }/bundles`;
+
+/** What has been rendered since the start, for GET /system/calls: counts by result, and the latest twenty. */
+const renderState = {
+  seen: new Map(), counts: {}, last: [], timer: null,
+};
+
+function renderNoted(name, why, result, detail = '') {
+  renderState.counts[result] = (renderState.counts[result] || 0) + 1;
+  renderState.last.push({
+    name, why, result, at: new Date().toISOString(), ...(detail ? { detail: String(detail).slice(0, 200) } : {}),
+  });
+  if (renderState.last.length > 20) {
+    renderState.last.shift();
+  }
+  outboundCalls.count(`render:${ why } ${ result }`);
+}
+
+/** Fleet's clusters, `name -> its workspace`; null when they cannot be read, and then only `local` is known (render-bundles.mjs). */
+async function renderFleet() {
+  const list = await k8s(FLEET_CLUSTERS).catch(() => null);
+
+  return list ? new Map((list.items || []).map((c) => [c.metadata?.name, c.metadata?.namespace])) : null;
+}
+
+/**
+ * Render one Installation into its Bundles, the ones the Apps Plus model would write, and stamp it.
+ * `why` is `setup` (the workspace's own setup, whose failures are final where nothing could change
+ * them) or `changed` (the render check). Unless `force`, an Installation whose stamp is its current
+ * fingerprint is left as it is. One at a time per Installation, and read fresh inside that turn, so the
+ * setup's render and the check's never write one Bundle twice. Answers `wrote` (a Bundle created,
+ * replaced or removed), `stamped` (the Bundles already said it), `current`, `browser` or `gone`.
+ */
+function wsRenderBundle(name, { why = 'setup', force = false, fleetOf } = {}) {
+  return wsLocked(`render:${ name }`, async() => {
+    const instance = await k8s(`${ INSTANCES }/${ name }`).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
+
+    if (!instance || instance.metadata?.deletionTimestamp) {
+      if (why === 'setup') {
+        throw finalFailure(`${ name } has no Installation any more: it was deleted.`);
+      }
+
+      return 'gone';
+    }
+    if (rendersInBrowser(instance)) {
+      return 'browser';
+    }
+    const app = await k8s(`${ APPS }/${ instance.spec?.app }`).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
+
+    if (!app) {
+      throw finalFailure(`There is no Apps Plus App called ${ instance.spec?.app } to render ${ name } from.`);
+    }
+    const missing = renderMissingValues(app, instance);
+
+    if (missing.length) {
+      throw finalFailure(`${ name } is not rendered: its App asks for ${ missing.join(', ') }, which neither the App nor the Installation gives.`);
+    }
+    const fp = renderFingerprint(app, instance);
+    const stamps = instance.metadata?.annotations || {};
+
+    if (!force && stamps[RENDERED_INPUTS] === fp) {
+      return 'current';
+    }
+    const fleet = fleetOf === undefined ? await renderFleet() : fleetOf;
+    const wanted = renderWanted(app, instance, fleet);
+    const bundleName = `${ APPS_PLUS_PREFIX }${ name }`;
+    let wrote = 0;
+
+    // The workspaces it targets first and the rest after, so a retarget makes the new Bundle before the
+    // old one goes, as the model's syncBundle writes and then prunes.
+    const candidates = renderCandidates(fleet);
+
+    for (const namespace of [...new Set([...wanted.map((w) => w.namespace), ...candidates])]) {
+      const url = `${ FLEET_BUNDLES(namespace) }/${ bundleName }`;
+      const want = wanted.find((w) => w.namespace === namespace);
+      let held = await k8s(url).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
+
+      if (want && !held) {
+        // Made meanwhile by whoever made the Installation: then it is compared like any other.
+        held = await k8s(FLEET_BUNDLES(namespace), { method: 'POST', body: JSON.stringify(renderBundleBody(bundleName, instance, namespace, want.spec)) })
+          .then(() => null, (e) => (e.status === 409 ? k8s(url) : Promise.reject(e)));
+        wrote += held ? 0 : 1;
+      }
+      if (want && held && !renderSame(held, want.spec)) {
+        await k8s(url, { method: 'PUT', body: JSON.stringify({ ...held, spec: { ...held.spec, ...want.spec } }) });
+        wrote++;
+      } else if (!want && held && !held.metadata?.deletionTimestamp && renderOwned(held, instance)) {
+        // A workspace it no longer targets, as the model's pruneBundles.
+        await k8s(url, { method: 'DELETE' }).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
+        wrote++;
+      }
+    }
+    const definition = app.metadata?.annotations?.[RENDER_DEFINITION_STAMP] || '';
+    const stamp = { [RENDERED_INPUTS]: fp, ...(definition ? { [RENDERED_FROM]: definition } : {}) };
+
+    if (Object.entries(stamp).some(([key, value]) => stamps[key] !== value)) {
+      await k8s(`${ INSTANCES }/${ name }`, { method: 'PATCH', body: JSON.stringify({ metadata: { annotations: stamp } }) });
+    }
+    const result = wrote ? 'wrote' : 'stamped';
+
+    renderNoted(name, why, result);
+    if (wrote) {
+      console.log(`[dev-api] rendered ${ name } (${ why }): ${ wrote } Bundle write${ wrote === 1 ? '' : 's' }`);
+    }
+
+    return result;
+  });
+}
+
+/**
+ * Every Installation dev-api renders whose fingerprint is not the one it carries, rendered once its
+ * change has settled (render-bundles.mjs, renderDue). From the informer's copies, so finding nothing to
+ * do costs nothing; the Apps LISTed only while their copy cannot be vouched for. The lease holder's: the
+ * one process that carries setups renders.
+ */
+const renderCheck = singleFlight(async() => {
+  if (!auto.holder) {
     return;
   }
-  const app = await k8s(`${ APPS }/${ instance.spec?.app }`).catch(() => null);
+  const instances = kube.list('instances');
+  const apps = kube.list('apps') || (await k8s(APPS).catch(() => null))?.items;
 
-  if (!app) {
-    throw finalFailure(`There is no Apps Plus App called ${ instance.spec?.app } to render ${ name } from.`);
+  if (!instances || !apps) {
+    return;
   }
-  await create(`/apis/fleet.cattle.io/v1alpha1/namespaces/${ fleet }/bundles`, {
-    apiVersion: 'fleet.cattle.io/v1alpha1',
-    kind:       'Bundle',
-    metadata:   {
-      name:            bundle,
-      namespace:       fleet,
-      labels:          { 'appsplus.io/instance': name },
-      ownerReferences: [{
-        apiVersion: 'appsplus.io/v1alpha1', kind: 'AppInstance', name, uid: instance.metadata.uid, blockOwnerDeletion: true,
-      }],
-    },
-    spec: { resources: renderAppTemplates(app, instance), targets: [{ clusterName: 'local' }], defaultNamespace: `dev-${ name }` },
-  });
+  const byName = new Map(apps.map((a) => [a.metadata?.name, a]));
+  const now = Date.now();
+  const names = new Set();
+  let next = Infinity;
+  let fleet;
+
+  for (const instance of instances) {
+    const name = instance.metadata?.name || '';
+    const app = byName.get(instance.spec?.app);
+
+    // No App is nothing to render from (the setup says so for its own); the page shows it as needing attention.
+    if (!name || !app || rendersInBrowser(instance) || instance.metadata?.deletionTimestamp) {
+      continue;
+    }
+    const fp = renderFingerprint(app, instance);
+
+    if (instance.metadata?.annotations?.[RENDERED_INPUTS] === fp) {
+      continue;
+    }
+    names.add(name);
+    const { seen, render } = renderDue(renderState.seen.get(name), fp, now, RENDER_SETTLE_MS);
+
+    renderState.seen.set(name, seen);
+    if (!render) {
+      next = Math.min(next, seen.due);
+      continue;
+    }
+    if (fleet === undefined) {
+      fleet = await renderFleet();
+    }
+    try {
+      await wsRenderBundle(name, { why: 'changed', fleetOf: fleet });
+      renderState.seen.delete(name);
+    } catch (e) {
+      // Held back for a value nobody gives waits for the next change; anything else is tried again later.
+      seen.due = e.final ? Infinity : Date.now() + RENDER_RETRY_MS;
+      next = Math.min(next, seen.due);
+      renderNoted(name, 'changed', e.final ? 'held' : 'failed', e.message || e);
+      console.error(`[dev-api] rendering ${ name }:`, e.message || e);
+    }
+  }
+  for (const name of [...renderState.seen.keys()]) {
+    if (!names.has(name)) {
+      renderState.seen.delete(name);
+    }
+  }
+  clearTimeout(renderState.timer);
+  if (next < Infinity) {
+    renderState.timer = setTimeout(() => rendersSoon(), Math.max(50, next - Date.now() + 50));
+    renderState.timer.unref?.();
+  }
+});
+
+/** The render check a moment after an Installation or an App moved: a burst of them is one check. */
+const rendersSoon = informerSoon(() => renderCheck().catch((e) => console.error('[dev-api] the render check failed:', e.message || e)), 1_000);
+
+/** What GET /system/calls says of the renders: counts by result since the start, the latest, and what is waiting to settle. */
+function renderReport() {
+  return {
+    counts:  { ...renderState.counts },
+    last:    renderState.last.slice(),
+    waiting: [...renderState.seen].map(([name, seen]) => ({ name, due: Number.isFinite(seen.due) ? new Date(seen.due).toISOString() : null })),
+  };
 }
 
 /**
@@ -14325,13 +14565,9 @@ async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } 
 // -- The steps ---------------------------------------------------------------------------------
 
 const WS_STEPS = {
+  // Forced: a setup checks the Bundle is there whatever the stamp says, and writes it only when it differs.
   async bundle(record) {
-    const instance = await k8s(`${ INSTANCES }/${ record.name }`).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
-
-    if (!instance || instance.metadata?.deletionTimestamp) {
-      throw finalFailure(`${ record.name } has no Installation any more: it was deleted.`);
-    }
-    await wsRenderBundle(record.name, instance);
+    await wsRenderBundle(record.name, { why: 'setup', force: true });
   },
 
   async namespace(record, say) {
@@ -14854,6 +15090,49 @@ async function workspaceRole(name, role) {
 }
 
 /** Start or stop a workspace: its pod. Starting writes the product's objects again, as setup does. */
+/** The idle clocks (idle-stop.mjs), kept by the lease holder: when each workspace was first seen idle, and when a page last said it was looking. */
+const wsIdle = { since: new Map(), viewed: new Map(), stopping: new Set() };
+
+/**
+ * Stop the workspaces nobody is using: once a minute, on the lease holder, what the sidebar's
+ * autoStopIdle did in every tab until step 11 (idle-stop.mjs says what is stopped and why).
+ */
+async function idleStopTick() {
+  if (!auto.holder) {
+    return;
+  }
+  const now = Date.now();
+
+  for (const [name, at] of wsIdle.viewed) {
+    if (now - at >= IDLE_VIEW_MS) {
+      wsIdle.viewed.delete(name);
+    }
+  }
+  const { workspaces } = await registrarAnswer();
+
+  // Only a workspace from before leasing runs anything to stop: with none, nothing is read.
+  if (!workspaces.some((w) => !String(w.name || '').startsWith(LTE_PREFIX))) {
+    wsIdle.since.clear();
+
+    return;
+  }
+  // Blind is not idle: with the listing stopped, failing or not yet run, every agent would read as `none`.
+  const fresh = freshness();
+
+  if (!fresh.watchedAt || fresh.stale || fresh.ok === false) {
+    return;
+  }
+  for (const name of idleStops(workspaces, await agentsByWorkspace(), {
+    now, since: wsIdle.since, viewed: wsIdle.viewed, stopping: wsIdle.stopping,
+  })) {
+    wsIdle.stopping.add(name);
+    workspaceRunning(name, false)
+      .then(() => console.log(`[dev-api] stopped ${ name }: its agent has been idle for ${ IDLE_STOP_MS / 60_000 } minutes and no page is showing it`))
+      .catch((e) => console.error(`[dev-api] stopping idle ${ name }:`, e.message || e))
+      .finally(() => wsIdle.stopping.delete(name));
+  }
+}
+
 async function workspaceRunning(name, running) {
   const namespace = `dev-${ name }`;
   const url = `/apis/apps/v1/namespaces/${ namespace }/deployments/${ namespace }`;
@@ -16080,6 +16359,9 @@ server.listen(PORT, () => {
 
   setTimeout(tools, 20_000);
   setInterval(tools, 60_000);
+
+  // Idle workspaces stopped, by the lease holder (step 11): once a minute is finer than the 45 it waits.
+  setInterval(() => idleStopTick().catch((e) => console.error('[dev-api] idle stop tick failed:', e.message || e)), 60_000);
 
   // The conversations in the agent pod: what finished, and what is asking, while no page was open.
   // agents-api's change stream, opened after a first read of its list, and the floor's read of the

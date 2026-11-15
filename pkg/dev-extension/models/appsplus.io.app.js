@@ -2,6 +2,7 @@ import SteveModel from '@shell/plugins/steve/steve-class';
 import {
   APP_INSTANCE, PRODUCT_NAME, BLANK_CLUSTER, CREATE_ROUTE, APP_QUERY, ADD_TO_APP_ACTION
 } from '../config/types';
+import { rendersInBrowser } from '../render-core.mjs';
 
 /**
  * An App is the definition - a set of YAML templates and the values they render with. It
@@ -76,9 +77,10 @@ export default class App extends SteveModel {
    *
    * A template is only a template until something renders it, so an edit that nobody pushed
    * would leave every instance running the previous version with no sign that they had drifted.
-   * Instances that can be rendered are redeployed here; instances that cannot are left exactly
-   * as they are - still running their last good render - and show a warning until someone
-   * supplies what the new template asks for.
+   * Instances that can be rendered are redeployed; instances that cannot are left exactly as they
+   * are - still running their last good render - and show a warning until someone supplies what the
+   * new template asks for. Since step 11 the ones that provision a cluster are redeployed here and
+   * dev-api redeploys the rest, on hearing the App change.
    */
   async save(opt) {
     const saved = await super.save(opt);
@@ -97,7 +99,10 @@ export default class App extends SteveModel {
       return;
     }
 
-    const mine = instances.filter((instance) => instance.spec?.app === this.metadata?.name);
+    // Only the ones the browser renders (render-core.mjs, rendersInBrowser). dev-api watches the Apps and
+    // renders every other Installation of this one again, once, a few seconds after this save (step
+    // 11): rendering them here as well was a second renderer of each, ensureDefaultApp's save included.
+    const mine = instances.filter((instance) => instance.spec?.app === this.metadata?.name && rendersInBrowser(instance));
 
     for (const instance of mine) {
       try {

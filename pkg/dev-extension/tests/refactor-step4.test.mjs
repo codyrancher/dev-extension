@@ -34,7 +34,8 @@ test('no run is ever a review, so the claim path that started them from a tab is
   assert.equal(actionOf({ action: 'script' }), 'script');
 
   for (const gone of ['claimableReviews', 'claimAutoRun', 'reportAutoRun', 'startWaitingReviews', 'startReviewHere', 'REVIEW_CLAIM_', '/automations/claims', '/claim', 'needsDashboard']) {
-    assert.ok(!server.includes(gone), `dev-api has no ${ gone }`);
+    // Step 11's claim on a Rancher token's mint is another claim, of a setup's wait and not of a run.
+    assert.ok(!server.replace(/\/rancher-token\/claim/g, '').replace(/rancher-token\\\/claim/g, '').includes(gone), `dev-api has no ${ gone }`);
   }
   const defs = source('agent-defs.ts');
 
@@ -507,39 +508,15 @@ for (const noRoute of [false, true]) test(`prefs are read once in five minutes, 
 
 // ── 7. Auto-stop, when there is nothing it could stop ────────────────────────────────────────
 
-/** workspace-status.ts's autoStopIdle, run for real (type stripping) over counted stand-ins. */
-async function autoStop() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-stop-'));
-  const fn = fnOf(source('workspace-status.ts'), 'export async function autoStopIdle(');
+// Since step 11 auto-stop is dev-api's, once, on the lease holder (dev-api/idle-stop.mjs, idleStopTick);
+// the page's autoStopIdle is gone. What this held it to holds there: with only leased workspaces
+// nothing is read, and a workspace from before leasing is still watched (tests/refactor-step11.test.mjs
+// runs both).
+test('auto-stop does nothing at all when every workspace is a leased one, and still looks at the others', () => {
+  assert.doesNotMatch(source('workspace-status.ts'), /autoStopIdle/);
+  const server = source('dev-api/server.mjs');
+  const tick = fnOf(server, 'async function idleStopTick() {');
 
-  fs.writeFileSync(path.join(dir, 'auto-stop.ts'), `
-type IdleWorkspace = { name: string; cluster?: string; preview?: boolean; state?: string; replicas?: number };
-const it = globalThis.autoStopRig;
-const isLte = (name: string) => name.startsWith('lte-');
-const IDLE_STOP_MS = 45 * 60_000;
-const idleSince = new Map<string, number>();
-const stopping = new Set<string>();
-const viewing = '';
-const agentOf = (name: string) => { it.reads++; return 'none'; };
-const agentsCurrent = () => true;
-const persistIdle = () => { it.writes++; };
-const setWorkspaceRunning = async(name: string) => { it.stopped.push(name); };
-${ fn }`);
-  globalThis.autoStopRig = { reads: 0, writes: 0, stopped: [] };
-  const mod = await import(pathToFileURL(path.join(dir, 'auto-stop.ts')).href);
-
-  fs.rmSync(dir, { recursive: true, force: true });
-
-  return { rig: globalThis.autoStopRig, autoStopIdle: mod.autoStopIdle };
-}
-
-test('auto-stop does nothing at all when every workspace is a leased one, and still looks at the others', async() => {
-  const { rig, autoStopIdle } = await autoStop();
-
-  await autoStopIdle([{ name: 'lte-pr-1', state: 'running' }, { name: 'lte-issue-2', state: 'running' }]);
-  assert.deepEqual({ reads: rig.reads, writes: rig.writes }, { reads: 0, writes: 0 }, 'no agent state read, nothing kept');
-
-  await autoStopIdle([{ name: 'lte-pr-1', state: 'running' }, { name: 'pr-3', state: 'running' }]);
-  assert.ok(rig.reads > 0 && rig.writes === 1, 'a workspace from before leasing is still watched for idleness');
-  assert.deepEqual(rig.stopped, [], 'and not stopped on its first idle sight');
+  assert.ok(tick.indexOf("if (!workspaces.some((w) => !String(w.name || '').startsWith(LTE_PREFIX))) {") < tick.indexOf('await agentsByWorkspace()'), 'nothing read with only leased workspaces');
+  assert.match(source('dev-api/idle-stop.mjs'), /const candidate = name && !name\.startsWith\(IDLE_LEASED\)/);
 });

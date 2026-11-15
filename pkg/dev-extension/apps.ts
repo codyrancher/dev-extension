@@ -38,6 +38,7 @@ import { devFetch, clusterBase, activeCluster, currentOwner, GITHUB_BROWSER_CDP 
 import { notePageWrite } from './page-calls';
 import { uiAggKubePath, uiAggKubeWriteOr } from './ui-aggregator-write.mjs';
 import { UI_AGG_INSTALLATIONS } from './ui-aggregator-api/names.mjs';
+import { rendersInBrowser, RENDERED_FROM, RENDER_DEFINITION_STAMP } from './render-core.mjs';
 
 /** The browser beside every workspace: the image the harness's browser sidecar and the dev-browser App use. */
 const BROWSER_IMAGE = 'lscr.io/linuxserver/chromium:latest';
@@ -213,16 +214,7 @@ export async function createWorkspaceInstance(store: Store, name: string, appId:
   await instance.save();
 }
 
-/**
- * Remove a workspace, and see its removal through.
- *
- * Apps Plus holds an Installation with a finalizer until its Bundle and everything the Bundle
- * made are gone, and the code that checks and then lets go is `releaseWhenEmpty()` - which
- * Apps Plus's own list page polls, and nothing else does. A delete asked for from here would
- * otherwise sit Terminating until somebody happened to open that page, so this polls it too,
- * for as long as a namespace full of pods reasonably takes to drain.
- */
-/** The finalizer Apps Plus tears an Installation down under. Its service takes it off again. */
+/** The finalizer Apps Plus tears an Installation down under. dev-api's finishDeletes takes it off again. */
 const CLEANUP_FINALIZER = 'appsplus.io/cleanup';
 
 /**
@@ -328,20 +320,12 @@ export async function deleteWorkspaceInstance(store: Store, name: string, missin
     }
   });
 
+  // Seen through: the Installation is gone once dev-api's finishDeletes has found its Bundles gone and
+  // let the finalizer go. Only waited for here. This page released it too, with the Apps Plus model's
+  // releaseWhenEmpty, until step 11 left releasing every Installation that provisions no cluster to
+  // dev-api alone: two parties driving one finalizer is a race neither needs.
   for (let attempt = 0; attempt < 40; attempt++) {
-    const current = await store.dispatch('management/find', { type: APP_INSTANCE, id: name, opt: { force: true } }).catch(() => null);
-
-    if (!current) {
-      return;
-    }
-
-    // `find` can hand back a generic Steve resource - the same "Apps Plus model not loaded"
-    // case the finalizer dance above is written for - and that resource has no
-    // `releaseWhenEmpty`, so calling it threw `releaseWhenEmpty is not a function` and aborted
-    // the whole delete. Guard it exactly as the render path does, and when it is missing fall
-    // through to the wait: dev-api removes the finalizer once the teardown is empty, and the
-    // `!current` return above is what ends the loop then.
-    if (typeof current.releaseWhenEmpty === 'function' && await current.releaseWhenEmpty().catch(() => false)) {
+    if (!await store.dispatch('management/find', { type: APP_INSTANCE, id: name, opt: { force: true } }).catch(() => null)) {
       return;
     }
 
@@ -350,28 +334,32 @@ export async function deleteWorkspaceInstance(store: Store, name: string, missin
 }
 
 /**
- * Render any workspace whose Bundle is missing.
+ * Render any Rancher whose Bundle is missing, or whose App has changed underneath it.
  *
- * The in-cluster workspace API can create an Installation but cannot run the model that renders
- * it, and neither can anything else that is not a browser with Apps Plus loaded. So this
- * browser does it on the workspace list's own poll: an Installation carrying this product's
- * label and no Bundle gets reconciled here. The same condition Apps Plus itself lives under -
- * somebody has the dashboard open - and nothing worse.
+ * The browser's own share of rendering since step 11: the Installations that provision a cluster
+ * (render-core.mjs, rendersInBrowser), which are the Ranchers the sidebar makes, because only the Apps
+ * Plus model writes a provisioning cluster and tears it down. Every other Installation - every
+ * workspace, preview and share - is dev-api's to render, when it is made and whenever its App or its
+ * spec changes; it stamps what it rendered from, and this sweep no longer renders those again in every
+ * open tab, which is how one Bundle had two renderers and a pod restarted in the middle of its setup.
  */
 export async function reconcileUnrendered(store: Store): Promise<void> {
   let instances: Json[] = [];
   let apps: Json[] = [];
 
   try {
-    // Workspaces, and the Ranchers the sidebar makes (ranchers.ts): both are this product's
-    // Installations, and a Rancher whose bundle was removed to re-render it from a changed App
-    // sat unrendered for good while only workspaces were looked at.
+    // The Ranchers the sidebar makes (ranchers.ts): a Rancher whose bundle was removed to re-render it
+    // from a changed App sat unrendered for good while only workspaces were looked at. The sweep's old
+    // scope, the product's own Installations, narrowed to the ones the browser still renders.
     //
     // The store's list, which it keeps current by watching: a forced LIST on every sweep, here and
     // in releaseTerminating, read again what the watch had already said.
     const all: Json[] = await store.dispatch('management/findAll', { type: APP_INSTANCE });
 
-    instances = (all || []).filter((instance: Json) => !!instance.metadata?.labels?.[LABEL_WORKSPACE] || instance.metadata?.labels?.['dev.rancher.io/kind'] === 'rancher');
+    instances = (all || []).filter((instance: Json) => rendersInBrowser(instance) && (!!instance.metadata?.labels?.[LABEL_WORKSPACE] || instance.metadata?.labels?.['dev.rancher.io/kind'] === 'rancher'));
+    if (!instances.length) {
+      return;
+    }
     apps = await store.dispatch('management/findAll', { type: APP }).catch(() => []) || [];
     await store.dispatch('management/findAll', { type: 'fleet.cattle.io.bundle' });
   } catch {
@@ -409,9 +397,10 @@ export async function reconcileUnrendered(store: Store): Promise<void> {
  *
  * The App carries a fingerprint of the definition it holds (DEFINITION_STAMP), and rendering is
  * the only thing that copies that definition into a Bundle. Recording it here is what lets the
- * next poll notice that the two have parted company.
+ * next poll notice that the two have parted company. render-core.mjs's, since dev-api stamps it
+ * too on what it renders (step 11).
  */
-export const RENDERED_FROM = 'dev.rancher.io/rendered-from';
+export { RENDERED_FROM };
 
 async function stampRendered(instance: Json, stamp: string): Promise<void> {
   if (!stamp || instance.metadata?.annotations?.[RENDERED_FROM] === stamp) {
@@ -451,6 +440,9 @@ async function stampRendered(instance: Json, stamp: string): Promise<void> {
  * in place; and a Deployment whose content has not changed is not restarted by re-applying it.
  * A definition edit that DOES change the Deployment will roll the instance's Rancher - which is
  * the honest cost of having changed it, and is the same cost every workspace already pays.
+ *
+ * Since step 11 only a Rancher comes here (reconcileUnrendered): dev-api renders every workspace
+ * again on the same kind of fingerprint, once per change, and no tab does.
  */
 async function rerenderIfStale(instance: Json, stamp: string): Promise<void> {
   const rendered = instance.metadata?.annotations?.[RENDERED_FROM] || '';
@@ -503,28 +495,21 @@ function fingerprintOf(stamp: string): string {
 }
 
 /**
- * Finish any deletion that was left half-done.
+ * Finish any deletion of a Rancher that was left half-done.
  *
- * Deleting an Installation is two steps, and only the first is Kubernetes': `remove()` puts the
- * `appsplus.io/cleanup` finalizer on and asks for the delete, and then something has to tear the
- * Bundles and the cluster down and take the finalizer off again. There is no controller for
- * that - `releaseWhenEmpty()` is a method on a model, so the only thing that can drive it is a
- * browser with Apps Plus loaded, which is the same bargain reconcileUnrendered above lives
- * under.
+ * Deleting an Installation is two steps, and only the first is Kubernetes': the cleanup finalizer
+ * goes on and the delete is asked for, and then something has to tear the Bundles and the cluster
+ * down and take the finalizer off again. For every Installation that provisions no cluster that is
+ * dev-api's finishDeletes. A Rancher's is left to the browser, because its teardown is the Apps Plus
+ * model's (`releaseWhenEmpty()` waits for the provisioned cluster to go too), and releasing it anywhere
+ * else would leave that cluster behind. Until step 11 this released every product Installation, in
+ * every tab, beside dev-api doing the same: two drivers of one finalizer.
  *
- * The problem was that the only driver was a 40-attempt loop inside the delete itself. Anything
- * that ended that loop early left the Installation Terminating for good: teardown taking longer
- * than the two minutes it waits, the tab being closed, a navigation away from the page, or any
- * throw on the way round. Nothing came back to it afterwards, so the row stayed in the sidebar
- * for ever and pressing delete again did nothing visible - the object was already deleting, and
- * `remove()` on it is a no-op.
- *
- * Measured on this cluster: a workspace released on the second pass - the first deleted its
- * Bundles and the second found nothing left and took the finalizer off. So the work itself is
- * seconds; what was missing was anybody to do it the second time.
- *
- * Driven from the sidebar's own poll, beside the reconcile, because a delete that needs one more
- * pass and a render that needs one are the same kind of unfinished business.
+ * The problem this was written for: the only driver was a 40-attempt loop inside the delete itself.
+ * Anything that ended that loop early left the Installation Terminating for good: teardown taking
+ * longer than the two minutes it waits, the tab being closed, a navigation away from the page, or any
+ * throw on the way round. So it is driven from the sidebar's own poll, beside the reconcile, because a
+ * delete that needs one more pass and a render that needs one are the same kind of unfinished business.
  */
 export async function releaseTerminating(store: Store): Promise<void> {
   let instances: Json[] = [];
@@ -534,8 +519,11 @@ export async function releaseTerminating(store: Store): Promise<void> {
     const all: Json[] = await store.dispatch('management/findAll', { type: APP_INSTANCE });
 
     instances = (all || []).filter((instance: Json) => (
-      !!instance.metadata?.deletionTimestamp && typeof instance.releaseWhenEmpty === 'function'
+      !!instance.metadata?.deletionTimestamp && rendersInBrowser(instance) && typeof instance.releaseWhenEmpty === 'function'
     ));
+    if (!instances.length) {
+      return;
+    }
     // The Bundles have to be loaded for the emptiness check to mean anything.
     await store.dispatch('management/findAll', { type: 'fleet.cattle.io.bundle' });
   } catch {
@@ -1735,7 +1723,7 @@ const LEGACY_FINGERPRINTS_V4: Record<string, string> = {
  * older tab is then wrong about the App for as long as it stays open, which is what it should
  * be - it is the one that is behind.
  */
-export const DEFINITION_STAMP = 'dev.rancher.io/definition-by';
+export const DEFINITION_STAMP = RENDER_DEFINITION_STAMP;
 
 function extensionVersion(): string {
   try {

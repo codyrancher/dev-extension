@@ -7,7 +7,9 @@
 // the YAML configures - a script in a ConfigMap, an nginx config - survives being rendered.
 
 import { DEFAULT_CLUSTER_VALUES } from './config/cluster-template';
-import { substituteValues, mergeAppValues, renderAppTemplates } from './render-core.mjs';
+import {
+  substituteValues, mergeAppValues, renderAppTemplates, renderMissingValues, RENDER_BUILT_INS,
+} from './render-core.mjs';
 
 export interface Template {
   name: string;
@@ -29,7 +31,7 @@ const VARIABLE = /\$\{([A-Za-z0-9_.-]+)\}/g;
  * `instance` is the old name for `install` and is last on purpose: it still resolves, so an app
  * written before the rename keeps working, but it is not offered anywhere.
  */
-export const BUILT_IN_VALUES = ['app', 'install', 'cluster', 'namespace', 'cloudCredential', 'instance'];
+export const BUILT_IN_VALUES: string[] = RENDER_BUILT_INS;
 
 /**
  * The built-ins worth telling somebody about, and what each one is.
@@ -169,6 +171,12 @@ export function requiredValues(app: any, includeCluster = false): string[] {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function missingValues(app: any, instance: any): string[] {
   const includeCluster = !!instance?.spec?.provisionCluster?.enabled;
+
+  // render-core.mjs's, for the Installations dev-api renders, so dev-api holds back exactly the ones
+  // this page shows as needing attention.
+  if (!includeCluster) {
+    return renderMissingValues(app, instance);
+  }
 
   return requiredValues(app, includeCluster)
     .filter((name) => !isSet(instance?.spec?.values, name));

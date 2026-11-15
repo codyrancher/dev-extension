@@ -46,6 +46,7 @@ import { c4bShare, C4B_SCATTERED } from './c4b-share.mjs';
 import { c5Share, C5_SCATTERED } from './c5-share.mjs';
 import { step9Share, STEP9_SCATTERED } from './step9-share.mjs';
 import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
+import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -725,7 +726,9 @@ test('the page stops through the aggregator, as the person, through Rancher\'s p
   // Every stop the page makes is that function: the list, the detail page's restart, the idle spin-down.
   assert.match(read('pages/Workspaces.vue'), /setWorkspaceRunning\(workspace\.name, false\)/);
   assert.match(read('pages/WorkspaceDetail.vue'), /await setWorkspaceRunning\(this\.name, false\);/);
-  assert.match(read('workspace-status.ts'), /setWorkspaceRunning\(w\.name, false, w\.cluster \|\| 'local'\)/);
+  // The idle stop was the third (workspace-status.ts, autoStopIdle) until step 11 moved it to dev-api,
+  // which stops a workspace nobody is using with its own account, as it ends a tool's lease.
+  assert.doesNotMatch(read('workspace-status.ts'), /setWorkspaceRunning\(/);
   // dev-api's /running route is reached from one place: the fallback (and the start) in workspace-service.ts.
   const pageFiles = [
     ...fs.readdirSync(path.join(here, '..')).filter((f) => /\.ts$/.test(f) && !f.endsWith('.generated.ts')),
@@ -757,7 +760,7 @@ test('the size budget holds, and dev-api and external-services-api carry none of
   assert.ok(devApiAsSent() < 900_000, 'dev-api');
   // As B4c left it, but for C3's caller gate, C4a's callers' writes and C4b's automation writes, which
   // are measured out (tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).
-  assert.ok(devSource.length - c3Share(devSource) - C3_SCATTERED - c4Share(devSource) - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED <= 760_471, `dev-api ships at ${ devSource.length }, as B4c left it`);
+  assert.ok(devSource.length - c3Share(devSource) - C3_SCATTERED - c4Share(devSource) - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED <= 760_471, `dev-api ships at ${ devSource.length }, as B4c left it`);
   assert.ok(!devSource.includes('uiAgg') && !extSource.includes('uiAgg'));
   for (const name of ['function uiAggImpersonation(', 'function uiAggCallerClient(', 'async function uiAggScale(', 'function uiAggVouched(', 'function uiAggReadBody(']) {
     assert.ok(aggSource.includes(name), name);

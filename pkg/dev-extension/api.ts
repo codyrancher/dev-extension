@@ -2579,8 +2579,9 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
     rules:      [
       // Templates are Apps Plus apps and a workspace is an Installation of one, so this is what
       // the API reads and writes. The objects an App renders are Fleet's to make, not the API's.
+      // `watch` since step 11: an App's definition changing is what renders its Installations again.
       {
-        apiGroups: ['appsplus.io'], resources: ['apps'], verbs: ['get', 'list']
+        apiGroups: ['appsplus.io'], resources: ['apps'], verbs: ['get', 'list', 'watch']
       },
       {
         // `patch` to take the cleanup finalizer off once an Installation's Bundles are gone
@@ -2660,14 +2661,20 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
       // The Fleet layer under a workspace. The teardown reconciler reads Bundles to tell a live
       // workspace from a torn-down one, and deletes a BundleDeployment orphaned by a UI delete -
       // the one that otherwise keeps reinstalling a workspace so it can never be deleted. And it
-      // writes one: a review an automation starts makes its workspace with nobody's dashboard open,
-      // so the Bundle the Apps Plus model would render on save is rendered by this API instead.
+      // writes them: since step 11 this API renders every Installation that does not provision a
+      // cluster, when it is made and whenever its App or its spec changes, so a review an automation
+      // starts with nobody's dashboard open is rendered, and no tab renders it a second time.
       {
         // `delete` for the same teardown: a deleted Installation's Bundles go first.
         apiGroups: ['fleet.cattle.io'], resources: ['bundles'], verbs: ['get', 'list', 'create', 'update', 'patch', 'delete']
       },
       {
         apiGroups: ['fleet.cattle.io'], resources: ['bundledeployments'], verbs: ['get', 'list', 'delete']
+      },
+      // Which Fleet workspace a cluster is in, since step 11: dev-api renders the shares and previews
+      // that target a downstream cluster, whose Bundles go in that cluster's workspace, not fleet-local.
+      {
+        apiGroups: ['fleet.cattle.io'], resources: ['clusters'], verbs: ['get', 'list']
       },
     ],
   });

@@ -437,6 +437,7 @@ export function setupAdvance(record, step, now = Date.now()) {
   record.retryAt = 0;
   record.error = '';
   record.needs = '';
+  setupClaimLet(record);
   const next = setupStepAfter(step);
 
   if (next) {
@@ -492,6 +493,10 @@ export function setupNoted(record, note, now = Date.now()) {
 export function setupFailed(record, error, now = Date.now(), { needs = '', final = false } = {}) {
   record.error = String(error?.message || error || 'it failed').replace(/\s+/g, ' ').trim().slice(0, 400);
   record.needs = needs;
+  // Waiting again for the same thing is the same wait, and keeps its claim; anything else ends it.
+  if (needs !== 'rancher-token') {
+    setupClaimLet(record);
+  }
   if (needs) {
     record.state = 'waiting';
     record.retryAt = now + SETUP_RETRY_MS[2];
@@ -516,10 +521,60 @@ export function setupResumed(record, now = Date.now()) {
   record.attempts = 0;
   record.retryAt = 0;
   record.needs = '';
+  setupClaimLet(record);
   record.finishedAt = null;
   record.note = STEP_NOTES[record.step] || record.note;
 
   return setupTouch(record, now);
+}
+
+/*
+ * Who mints the Rancher token a waiting setup needs (step 11, CO-11).
+ *
+ * Minting takes a signed-in session, so a setup that needs a token waits (`needs: 'rancher-token'`)
+ * and a dashboard mints one and hands it over. Every open tab hears the wait at once, and each used to
+ * mint its own non-expiring token: three tabs, three tokens, two of them never used. So a tab claims the
+ * mint first (`POST /workspaces/<name>/rancher-token/claim`) and mints only when it holds the claim.
+ * One claimant wins; the same claimant asking again is told it holds it, and nothing moves; a claim
+ * lapses after SETUP_TOKEN_CLAIM_MS, so a tab that closed or failed mid-mint leaves the next one to
+ * it. The claim belongs to the wait: the token arriving, a retry, a step finishing or a failure of
+ * another kind ends the wait and lets the claim go (setupClaimLet), so a later wait starts unclaimed.
+ */
+
+/** How long a claim stands without a token arriving: far longer than a mint and a hand-over take. */
+export const SETUP_TOKEN_CLAIM_MS = 60_000;
+
+/** A claimant, as a tab names itself: letters, digits, `-` and `_`. */
+export const SETUP_CLAIMANT = /^[A-Za-z0-9_-]{6,80}$/;
+
+/** No claim on the record any more. */
+export function setupClaimLet(record) {
+  delete record.claimedBy;
+  delete record.claimedAt;
+}
+
+/**
+ * Claim a waiting setup's token mint for `by`. Answers `{ claimed, retryInMs, why?, changed }`:
+ * `claimed` for the one claimant that holds it now, `retryInMs` how long until the claim lapses (when
+ * another holds it, how long to wait before asking again), and `changed` when the record took a new
+ * claim and must be kept. A setup that is not waiting on a token is claimed by nobody.
+ */
+export function setupTokenClaim(record, by, now = Date.now()) {
+  if (!record || record.state !== 'waiting' || record.needs !== 'rancher-token') {
+    return { claimed: false, retryInMs: 0, why: record ? 'it is not waiting for a Rancher token' : 'there is no setup', changed: false };
+  }
+  const left = record.claimedBy ? SETUP_TOKEN_CLAIM_MS - (now - (record.claimedAt || 0)) : 0;
+
+  if (left > 0 && record.claimedBy !== by) {
+    return { claimed: false, retryInMs: left, why: 'another dashboard is minting it', changed: false };
+  }
+  if (left > 0) {
+    return { claimed: true, retryInMs: left, changed: false };
+  }
+  record.claimedBy = by;
+  record.claimedAt = now;
+
+  return { claimed: true, retryInMs: SETUP_TOKEN_CLAIM_MS, changed: true };
 }
 
 /** Whether the runner should take this record now. */

@@ -203,18 +203,44 @@ export async function deleteWorkspaceVia(name: string, tree = true): Promise<Jso
   return call(`/workspaces/${ encodeURIComponent(name) }${ tree ? '?tree=1' : '' }`, { method: 'DELETE', timeoutMs: 300_000 });
 }
 
-const handedAt = new Map<string, number>();
+/** This page's name for itself when it claims a token's mint, so dev-api can tell one tab from another. */
+const TAB = `tab-${ Math.random().toString(36).slice(2, 10) }${ Date.now().toString(36) }`;
+
+/** How long after it has handed a workspace a token this tab leaves that workspace's waits alone, as before step 11. */
+const HANDED_KEEP_MS = 5 * 60_000;
+
+/** How long this tab waits before asking again about a wait it could not claim and was told nothing of. */
+const CLAIM_AGAIN_MS = 30_000;
+
+/** name -> when this tab may next ask about that workspace's token. */
+const tokenAskAt = new Map<string, number>();
 
 /**
  * A Rancher token for a setup waiting on one, minted with this page's session and handed to
- * dev-api - the one thing a setup cannot do for itself. Once per workspace every few minutes, so a
- * token that does not take is not minted again on every push.
+ * dev-api - the one thing a setup cannot do for itself.
+ *
+ * Every open tab hears the wait at once, and each used to mint its own non-expiring token. Since
+ * step 11 a tab claims the mint first (`POST /workspaces/<name>/rancher-token/claim`) and mints only
+ * when it holds the claim, so a wait costs one token however many tabs are open; a tab that loses asks
+ * again once the winner's claim would have lapsed, which is how a closed winner is replaced. A dev-api
+ * from before the claim answers its route with a 404, and then this tab mints as every tab did.
  */
 export async function handRancherToken(name: string): Promise<boolean> {
-  if (Date.now() - (handedAt.get(name) || 0) < 5 * 60_000) {
+  if (Date.now() < (tokenAskAt.get(name) || 0)) {
     return false;
   }
-  handedAt.set(name, Date.now());
+  tokenAskAt.set(name, Date.now() + CLAIM_AGAIN_MS);
+  const path = `/workspaces/${ encodeURIComponent(name) }/rancher-token`;
+  const claim: Json | null = await call(`${ path }/claim`, { method: 'POST', body: JSON.stringify({ by: TAB }) })
+    .catch((e: Json) => (e?.status === 404 ? { claimed: true } : null));
+
+  if (!claim?.claimed) {
+    // Lost to another tab, or nothing to claim: asked again once that claim would have lapsed.
+    tokenAskAt.set(name, Date.now() + Math.max(Number(claim?.retryInMs) || 0, CLAIM_AGAIN_MS) + 1000);
+
+    return false;
+  }
+  tokenAskAt.set(name, Date.now() + HANDED_KEEP_MS);
   const minted = await devFetch('/v3/tokens', {
     method: 'POST',
     body:   JSON.stringify({ type: 'token', description: `dev workspace ${ name }`, ttl: 0 }),
@@ -227,7 +253,17 @@ export async function handRancherToken(name: string): Promise<boolean> {
   // the workspace's own.
   const rancher = typeof window === 'undefined' ? '' : window.location.origin;
 
-  await call(`/workspaces/${ encodeURIComponent(name) }/rancher-token`, { method: 'POST', body: JSON.stringify({ token: minted.token, rancher }) });
+  await call(path, { method: 'POST', body: JSON.stringify({ token: minted.token, rancher }) });
 
   return true;
+}
+
+/**
+ * Say this page is showing a workspace, so dev-api does not stop it for idleness meanwhile (step 11:
+ * dev-api's idle stop, which replaced each sidebar's autoStopIdle). Only a workspace from before
+ * leasing is ever stopped, so only one of those is said; the workspace page says it every five
+ * minutes while it is shown, and dev-api believes it for twelve.
+ */
+export async function sayShowing(name: string): Promise<void> {
+  await call(`/workspaces/${ encodeURIComponent(name) }/presence`, { method: 'POST', body: '{}' });
 }

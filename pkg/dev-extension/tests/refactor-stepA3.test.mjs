@@ -633,8 +633,9 @@ async function statusRig() {
       'const conversationsCurrent = () => rig.current;',
       block('export const agentsDoc = reactive({', '\n});\n'),
       lineOf(text, 'let agentsTaken'),
-      ...['function takeAgents(', 'function agentsCurrent(', 'export function agentOf(', 'export function knownStatus(', 'export function statusNote('].map((h) => fnOf(text, h)),
-      'export { takeAgents, agentsCurrent };',
+      // Since step 11 without agentsCurrent, which went with autoStopIdle: dev-api stops idle workspaces.
+      ...['function takeAgents(', 'export function agentOf(', 'export function knownStatus(', 'export function statusNote('].map((h) => fnOf(text, h)),
+      'export { takeAgents };',
     ]),
   };
 }
@@ -645,19 +646,16 @@ test('the dot is the document\'s, the status\'s own agent stands only until ther
   mod.workspaceStatusStore.byName.a = { kind: 'review', agent: 'working', error: '', readAt: 0 };
   mod.workspaceStatusStore.byName.b = { kind: 'other', agent: 'idle', error: '', readAt: 0 };
   assert.equal(mod.agentOf('a'), 'working', 'the status tick\'s, before any document');
-  assert.equal(mod.agentsCurrent(), false, 'and nothing to act on yet');
 
   mod.takeAgents(doc([item('p-a-1', 'input'), item('p-a-2', 'working')]));
   assert.equal(mod.agentOf('a'), 'input');
   assert.equal(mod.knownStatus('a').agent, 'input', 'the row and the dot read the same');
   assert.equal(mod.agentOf('b'), 'none', 'not in the document is no agent, whatever an older status said');
-  assert.equal(mod.agentsCurrent(), true);
   assert.deepEqual(mod.statusNote(mod.knownStatus('b')), { error: '', asOf: '' });
 
   // dev-api's listing failing: kept, said, and not acted on.
   mod.takeAgents(doc([item('p-a-1', 'input')], { ok: false, detail: 'agents-api did not answer; keeping the last snapshot', watchedAt: '2026-11-14T11:58:00.000Z' }));
   assert.equal(mod.agentOf('a'), 'input');
-  assert.equal(mod.agentsCurrent(), false);
   assert.deepEqual(mod.statusNote(mod.knownStatus('b')), { error: 'agent state: agents-api did not answer; keeping the last snapshot', asOf: '2026-11-14T11:58:00.000Z' });
 
   mod.takeAgents(doc([item('p-a-1', 'idle')], { stale: true }));
@@ -668,19 +666,20 @@ test('the dot is the document\'s, the status\'s own agent stands only until ther
   mod.agentsDoc.failed = true;
   rig.current = false;
   assert.equal(mod.statusNote(mod.knownStatus('b')).error, 'agent state: dev-api is not answering');
-  assert.equal(mod.agentsCurrent(), false, 'blind is not idle: nothing is spun down on it');
 
   // The stage's own staleness still comes first, as step 6 had it.
   mod.statusDoc.failed = true;
   assert.equal(mod.statusNote(mod.knownStatus('a')).error, 'dev-api is not answering');
 });
 
-test('the sidebar, the rail and auto-stop take the document, and nothing polls the pod for state', () => {
+test('the sidebar and the rail take the document, auto-stop is dev-api\'s, and nothing polls the pod for state', () => {
   const statuses = read('workspace-status.ts');
 
   assert.match(fnOf(statuses, 'async function heardAgents('), /onConversations\(takeAgents\);[\s\S]*await heardConversations\(\);/);
   assert.match(fnOf(statuses, 'export async function workspaceStatuses('), /await heardAgents\(\);/);
-  assert.match(fnOf(statuses, 'export async function autoStopIdle('), /if \(!agentsCurrent\(\)\) \{\s+return;/);
+  // Since step 11 dev-api stops idle workspaces, and blind is still not idle: a listing not yet run,
+  // stopped or failing stops nothing (tests/refactor-step11.test.mjs runs it).
+  assert.match(fnOf(server, 'async function idleStopTick() {'), /if \(!fresh\.watchedAt \|\| fresh\.stale \|\| fresh\.ok === false\) \{\s+return;/);
   assert.match(fnOf(statuses, 'function fromServer('), /agent: {6}\(s\.agent \|\| 'none'\) as AgentState,/);
   // The drawer: what dev-api has not said is no state, which keeps the dot it had.
   const agent = read('agent.ts');

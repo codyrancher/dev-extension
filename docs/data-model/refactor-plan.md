@@ -64,7 +64,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | C | ui-aggregator-api as an aggregated API that knows the caller | done (C1-C5; C6 skipped: one person per cluster) | 0.3.786-0.3.792 |
 | 9 | Stage single writer, plus the Jira bug stage | done | 0.3.793 |
 | 10 | One Kubernetes informer in dev-api; step 9's leftovers out | done | 0.3.794 |
-| 11 | Retire the browser's reconcilers (installation stays) | todo | |
+| 11 | Retire the browser's reconcilers (installation stays) | built, to verify | |
 | 12 | A real Lease object; writes forwarded to the holder | todo | |
 | 13 | Prefs `PATCH` (owner on writes skipped: one person per cluster) | todo | |
 | 14 | Review doc keyed by repo, atomic submit, composed frames | todo | |
@@ -264,6 +264,7 @@ The owner asked for the remaining steps to be finished; where a step depends on 
 `proposed-model.md` §7, the conservative default is taken and noted here:
 1. One person per cluster (as the code describes itself): one watch set, one queue.
 2. Legacy (non-`lte-`) workspaces remain (`issue-18062`, `issue-19351`), so `autoStopIdle` stays for them.
+   Step 11 keeps them stopping: the rule moved to dev-api, told by a presence route (see "11, as built").
 3. The `dev-workspaces` registrar ConfigMap is kept.
 5. Writes are forwarded to the lease holder (step 12), rather than `Recreate` rollouts.
 6. Number-keyed review routes keep working; the skills in ai-skills-priv are not edited (saving a skill
@@ -3094,6 +3095,283 @@ and the aggregator's budget argued again.
   tab's sidebar; its own `dev-terminal` deleted and seconds until it is back (bar 15 s); its delete, its
   row and namespace gone; the informer's counters again. It never kills dev-api's pod or cuts its
   connections: recovery is the unit tests'.
+
+## Step 11: the browser's reconcilers retired (installation stays)
+
+### 11, as built
+
+- **What earlier steps had already done.** Step 4 took the page's `dev-terminal` and RBAC ensures (DD-4a),
+  the dead review-claim path (DD-4c), the per-tab skill rollout (DD-4d) and `/workspaces/coded` (DD-4e).
+  Step 10 put the Installations, the workspace namespaces, Deployments, pods and `dev-terminal` on dev-api's
+  informer, so `finishDeletes` runs on events and lists the Bundles only for a delete in flight. C4a sent the
+  token hand-over (`POST /workspaces/{n}/rancher-token`) through the aggregator, and C5 fixed `callerOf` for
+  aggregator callers. C4b moved the page's Installation deletes to the aggregator (`installations/<name>`, which
+  puts the cleanup finalizer on), and named `apps.ts:stampRendered` a `reconciler` site and the Apps Plus model
+  saves `apps-plus` sites.
+- **What was left (mapped on 0.3.794).**
+  - **Rendering.** `reconcileUnrendered` and `rerenderIfStale` (apps.ts) ran on every visible sidebar's sweep
+    over every workspace-labelled or Rancher Installation. They rendered one with no Bundle, and re-rendered
+    one whose `dev.rancher.io/rendered-from` differed from its App's `definition-by`. dev-api's `wsRenderBundle`
+    rendered a workspace once, at setup and only when its Bundle was missing, and never stamped. So the first
+    tab to sweep re-rendered every workspace dev-api had made: live, all 33 lte Installations carry the
+    browser's stamp `0.3.532|cd06f021`, and their Bundles stayed at generation 1 only because both renderers
+    produce the same output. The App model's `redeployInstances` re-rendered every Installation of an App on
+    any App save, including ensureDefaultApp's on a release that changed a definition.
+  - **Releasing.** `releaseTerminating` (the sidebar's sweep) and the Apps list page's 30 s sweep released
+    every terminating Installation beside dev-api's `finishDeletes`. `deleteWorkspaceInstance` (a preview's
+    delete) also had a release loop of its own.
+  - **Tokens.** `handRancherToken` ran per tab, each tab minting a non-expiring token per wait, with a 5-minute
+    dedupe inside the tab.
+  - **Idle stop.** `autoStopIdle` ran per tab, with its own clocks in sessionStorage and its own `viewing`.
+  - **What dev-api did of these:** the setup's one render, `finishDeletes` for every Installation that does not
+    provision a cluster, and the hand-over route. Nothing for idle workspaces.
+- **The split, checked today.**
+  - **The live Installations (read 2026-11-15):** 43 in all.
+    - Two provision a cluster: `color` and `otter` (rancher-single, `kind=rancher`). Every Rancher provisions one.
+    - 41 do not: 33 lte workspaces, 2 legacy rancher-dev workspaces, 2 previews, 4 shares and rancher-master. The
+      last seven target the downstream `otter`, whose Bundles are in `fleet-default`.
+  - **A read-only comparison:** each of those 41 Bundles against render-core's output, under the model's targets
+    rule. All 41 are equal (resources, targets and default namespace).
+  - **So the plan's split stands, with one widening.** dev-api renders every Installation that does not
+    provision a cluster, previews, shares and rancher-master included, not only lte workspaces. The App model's
+    save had re-rendered those in the browser, and nothing else would have once that stopped.
+  - **The rule is one predicate:** `rendersInBrowser` (render-core.mjs, shared) is
+    `spec.provisionCluster.enabled`. It is already the rule `finishDeletes` releases by.
+- **The fingerprint: two annotations, and why.**
+  - **`dev.rancher.io/rendered-from` keeps its meaning and its format:** the App's `definition-by`, exactly. A
+    render by dev-api writes it too.
+  - **The reason it cannot carry more:** every tab from before step 11 compares it with the App's stamp, and
+    renders again (through the model's save) and rewrites it whenever it is not that value exactly. A longer
+    value would have the old tab and dev-api rewriting each other on every sweep for as long as an old tab
+    stayed open.
+  - **`dev.rancher.io/rendered-inputs` is the new fingerprint** (render-bundles.mjs, `renderFingerprint`):
+    `<RENDER_VERSION>.<fnv(App name and spec)>.<fnv(Installation name and spec)>`, over canonical JSON (keys
+    sorted).
+  - **What it covers:** the renderer's version, the App's templates and default values, and the Installation's
+    App, namespace, targets and values.
+  - **What it leaves out:** labels, annotations (the stamps live there), status and versions, and Fleet's map of
+    clusters to workspaces, which is the environment, not an input.
+  - **`RENDER_VERSION`** is raised when render-core's output changes for the same inputs, which renders every
+    Installation once.
+- **dev-api's renderer** (server.mjs, `wsRenderBundle(name, { why, force, fleetOf })`).
+  - **One at a time per Installation** (`wsLocked('render:<name>')`), each turn reading the Installation fresh.
+    So the setup's render and the check's never write one Bundle twice.
+  - **Guards:**
+    - an Installation that is gone, or deleting, is a final failure for a setup and `gone` for the check;
+    - one that provisions a cluster is `browser`;
+    - no App, or a declared value nobody gives (`renderMissingValues`, which render.ts's `missingValues` now
+      asks too), is a final failure, held until the Installation or its App changes.
+  - **Unless `force`, a current stamp ends the turn.** The setup forces, so a retry still checks the Bundle is
+    there.
+  - **Fleet's clusters are read** (dev-api's ClusterRole gains `get` and `list` on `fleet.cattle.io` clusters).
+    When they cannot be read, only `local` is known, and a downstream target fails rather than guessing the
+    workspace and pruning the one that works.
+  - **The model's Bundles:** one per workspace, the wanted ones written first and then the rest pruned, as
+    `syncBundle` does. Only a Bundle labelled for the Installation, or owned by it, is pruned.
+  - **A Bundle is written only when it differs** (`renderSame`: name and content of each resource, the target
+    clusters, the default namespace; Fleet's own defaults kept on a `PUT`). A create's 409 is read and compared,
+    not overwritten.
+  - **Then the stamps:** one merge patch of the two annotations, when either moved.
+  - **Counted** on `/system/calls` as `renders` (`counts` by result since the start: `wrote`, `stamped`, `held`,
+    `failed`; the latest twenty; what is waiting to settle) and as `render:<why> <result>` per minute.
+- **The check** (`renderCheck`, debounced by `rendersSoon`, 1 s).
+  - **Where it runs:** on the lease holder, from the informer's copies, so finding nothing to do costs no call.
+    The Apps are a new informer kind; dev-api's ClusterRole gains `watch` on `apps`, and the Apps are LISTed
+    while their copy cannot be vouched for.
+  - **What asks for it:** every Installation event (`instanceChanged`, SYNCED included), every App event, and the
+    lease being taken. Nothing polls.
+  - **What it renders:** an Installation whose fingerprint is not the one it carries, once the change has
+    settled for 5 s (`renderDue`). A page saving through the Apps Plus model, or the share skill writing its own
+    Bundle, finishes within that, and the render finds nothing left to write.
+  - **After a failure:** tried again 60 s later. One held back for a missing value is not tried again until it
+    changes.
+- **The claim** (`POST /workspaces/{n}/rancher-token/claim`, `{"by": "<tab>"}`, workspace-setup.mjs
+  `setupTokenClaim`).
+  - **Only a setup waiting on a token is claimable.**
+  - **The first claimant holds the claim for 60 s,** recorded as `claimedBy` and `claimedAt` on the setup record
+    on the shared disk (the rev is not moved: no page needs it).
+  - **The holder asking again** is told it holds the claim, and nothing moves or extends.
+  - **Anyone else** gets `{claimed: false, retryInMs}`: always a 200, since losing is an answer.
+  - **A holder that goes away** loses the claim when it lapses.
+  - **The claim belongs to the wait.** The token arriving, a retry, the step finishing or a failure of another
+    kind lets it go (`setupClaimLet` in `setupResumed`, `setupAdvance` and `setupFailed`), so a later wait starts
+    unclaimed. The runner's own retry while waiting keeps it.
+  - **Refused from inside a workspace,** as the hand-over is. The hand-over itself is unchanged and needs no
+    claim, so an older tab's still lands.
+  - **The page** (`handRancherToken`): each tab names itself once and claims before minting. It mints only when
+    it holds the claim, and asks again only after the winner's claim would have lapsed (`retryInMs`). After its
+    hand-over it leaves that workspace alone for 5 minutes, as before.
+  - **An older dev-api:** its 404 for the route is taken as leave to mint as before.
+- **autoStopIdle: moved to dev-api, with a presence route** (open question 2's default: legacy workspaces
+  remain, and `issue-18062` is running today).
+  - **Why not simply retire it:** with one person per cluster, retiring it is not simpler. It would leave a
+    legacy dev server holding 2-3 GB indefinitely.
+  - **Why move it:** it was a per-tab reconciler with per-tab clocks, the very thing CO-11 names.
+  - **dev-api's `idleStopTick`:** once a minute, on the lease holder, with idle-stop.mjs's `idleStops` and the
+    page's rules.
+    - Only a local, running, non-preview, non-lte workspace is stopped.
+    - Never one whose agent is `working` or `input`.
+    - It is stopped after 45 minutes idle, through `workspaceRunning`: dev-api's own account, as it ends a
+      tool's lease.
+    - With only leased workspaces nothing is read.
+    - Blind is not idle: a listing not yet run, stopped or failing stops nothing.
+  - **The one fact only a page has, that it is showing the workspace:** WorkspaceDetail says
+    `POST /workspaces/{n}/presence` on mount and every 5 minutes while shown (`everyWhileShown`), for a non-lte
+    workspace only. dev-api believes it for 12 minutes, in memory.
+  - **Why the presence route, and not the hub's subscriptions:** a page's topics are not a contract. The
+    workspace page subscribes to `/registrar`, not to anything of its own.
+- **What the browser still reconciles, and why.**
+  - **The Ranchers** (Installations that provision a cluster): `reconcileUnrendered`, `rerenderIfStale` and
+    `stampRendered`, and `releaseTerminating` on the sidebar and on the Apps list page. Only the Apps Plus
+    model writes a provisioning cluster (`syncCluster`: the cluster document, the cloud credential resolved
+    through Norman). Its teardown waits for that cluster (`hasRemainingResources`). dev-api has none of that.
+    The sweep now returns before reading the Apps and the Bundles when there is no Rancher.
+  - **A person's own Apps Plus save:** a create, an edit, a retarget, Redeploy, or an App's save for its
+    provisioning Installations. That is C4b's `apps-plus`: an install and its render together. For an
+    Installation dev-api renders, dev-api then finds the Bundle already right and only stamps.
+  - **The token mint itself** (Norman, the person's session), and installation, by the owner's decision.
+- **The page.**
+  - `apps.ts`: the two sweeps narrowed to `rendersInBrowser`; the preview delete's release loop gone (it waits
+    for dev-api's release); `RENDERED_FROM` and `DEFINITION_STAMP` from render-core.
+  - `models/appsplus.io.app.js`: `redeployInstances` narrowed.
+  - `list/appsplus.io.app.vue`: its release narrowed.
+  - `workspace-service.ts`: the claim, and `sayShowing`.
+  - `workspace-status.ts`: `autoStopIdle`, `setViewing`, the idle clocks, their sessionStorage and
+    `agentsCurrent` deleted.
+  - `components/DevSidebar.vue`: no idle stop.
+  - `pages/WorkspaceDetail.vue`: presence in place of `setViewing`.
+  - `render.ts`: the shared missing-values rule.
+  - Outside tests and generated files, the page lost 227 lines and gained 160, most of them comments saying who
+    renders. In code lines (no comments or blanks): 89 out, 55 in. The plan's "about 170" assumed the sweeps
+    would go entirely; they stay for the Ranchers.
+- **The aggregator.** One allowlist entry grows two alternatives:
+  `POST /workspaces/:w/(setup/retry|prepare|running|rancher-token(/claim)?|presence|status/refresh)`.
+  - **Size:** 18 bytes of source, 88,478 bytes in all, **91,358 as the PUT carries it** (step 10: 91,340). The
+    budget of 92,000 is unchanged; 642 bytes are left.
+- **RBAC** (api.ts, dev-api's ClusterRole): `watch` on `appsplus.io` `apps`, and a new rule `get` and `list`
+  on `fleet.cattle.io` `clusters`. Live today the role has neither, and `edit`, `view` and `admin` grant no
+  Fleet clusters.
+- **dev-api sizes.**
+  - **Shipped:** 821,071 (step 10: 805,710). Step 11's whole pieces are 16,191 (`tests/step11-share.mjs`:
+    render-core's rule, render-bundles.mjs, idle-stop.mjs, the claim, the renderer and its check, the idle clock,
+    the two routes and their specs). Inside code that was there it is -830: the old `wsRenderBundle` out (about
+    1,550), and the wiring, the claim's let-gos and the spec words in.
+  - **As the PUT carries it: 289,921** (step 10: 284,241; budget 900,000).
+  - **external-services-api is unchanged.** `seed/agent/boot.sh`, `seed/terminal-tools.sh` and
+    `seed/tmux.conf` are unchanged. No `containerPort`, and no API version changed.
+- **Rollout** (the first page load of step 11's release, as admin). The page writes dev-api and rolls it, then
+  the aggregator, then the ClusterRole. Each window falls back to what was there before:
+  1. **A new dev-api before its role has landed** (seconds):
+     - the App watch is refused and backs off, and the check LISTs the Apps instead;
+     - Fleet's clusters cannot be read, so the seven Installations on `otter` are noted `failed` and tried again
+       a minute later, with nothing written;
+     - every local one renders.
+  2. **The first check after the lease is taken: the migration.** Every one of the 41 Installations lacks
+    `rendered-inputs`, so each gets one pass. Each is expected to be `stamped` (by the comparison above): 41
+    annotation patches, no Bundle written, no pod restarted.
+  3. **A tab still on 0.3.794:**
+     - its sweep compares `rendered-from` with the App's stamp, which dev-api writes exactly, so it renders
+       nothing;
+     - its own Apps Plus saves render as before, and dev-api then stamps;
+     - it still releases terminating Installations beside dev-api, as before;
+     - it mints without a claim, so a wait during the roll can still cost one token per old tab;
+     - it still stops idle legacy workspaces itself, which is idempotent with dev-api's stop. It sends no
+       presence, so dev-api may stop the legacy workspace it shows, as another tab could before.
+  4. **A new page against the old dev-api** (the seconds of the roll):
+     - the claim's 404 makes the tab mint as before;
+     - the presence's failure is ignored;
+     - the page re-renders no workspace, and the new dev-api renders whatever moved once it is up.
+  5. **An old aggregator pod:** the two new routes are not on its allowlist, so its unmarked 404 sends them by
+     dev-api's service proxy.
+- **Rolling back** to step 10: check out `cc4cb82f` (0.3.794's code and the plan), set the next unused
+  version, build, publish, install.
+  - **Rendering and releasing:** that dev-api renders only at setup, and that page renders and releases in every
+    tab again. `rendered-from` equals the App's stamp everywhere, so nothing is re-rendered for it.
+  - **Leftovers, all harmless:** `rendered-inputs` stays on the Installations, unread; setup records may keep
+    `claimedBy` and `claimedAt`, unread; the ClusterRole is written back without the two rules by that page's
+    `ensureRules`.
+  - **Idle stop** returns to the tabs.
+- **Not covered.**
+  - **A workspace's Rancher token is not revoked when the workspace is deleted.** Nothing in dev-api or the page
+    does it, before or after this step, and the token lives on with `ttl: 0`. The live check deletes the one it
+    makes.
+  - **Two dev-api processes in a roll can each hand out a claim,** since the claim is checked in one process and
+    only read back from the shared disk by the other. Step 12's forwarding closes that.
+  - **A cluster moving between Fleet workspaces** is not a render input (it is not in the fingerprint), so it is
+    rendered again only with the next change.
+- **Tests** (`tests/refactor-step11.test.mjs`, 22).
+  - **The fingerprint:** what moves it (each App and Installation input, a value no template uses) and what does
+    not (stamps, labels, status, versions, key order); who renders.
+  - **The Bundles wanted:** by workspace, the model's fallback, an unreadable Fleet as a refusal, the
+    candidates, the comparison ignoring Fleet's defaults, ownership, the body, the settle, the missing-values
+    rule.
+  - **server.mjs's own renderer and check, run for real** over an in-memory cluster with the informer's events:
+    - a setup renders and stamps, and the check after it finds nothing;
+    - a change to one Installation's input is rendered exactly once after it settles, a burst of events is one
+      render, the other workspace is not even read, and labels or annotations render nothing;
+    - an unreferenced value is a stamp and no Bundle write;
+    - an App change renders each of its Installations once, and no other App's or Rancher's;
+    - a Bundle another writer already wrote is a stamp, and a create's 409 is compared, not overwritten;
+    - the setup and the check racing write one Bundle once;
+    - a retarget creates the new Bundle and prunes the old; an unreadable Fleet writes nothing and retries;
+    - a missing value is held until it changes;
+    - only the lease holder renders.
+  - **The wiring and the RBAC.**
+  - **The claim:**
+    - of three claimants exactly one wins; the winner's repeat changes nothing; a lapse after 60 s hands the
+      claim to the next claimant;
+    - the claim belongs to the wait;
+    - the route, run for real: of five concurrent tabs one is told to mint, the claim is saved once, and a
+      claim from inside a workspace or without a name is refused;
+    - three tabs, each its own module of the real `handRancherToken`, against one dev-api: exactly one
+      `/v3/tokens` and one hand-over, and nothing more on later pushes;
+    - a winner that hangs mid-mint holds the wait for a minute, then another tab mints;
+    - an older dev-api leaves each tab minting.
+  - **The page's two sweeps, run for real:** only the Ranchers rendered and released, and with no Rancher only
+    the Installations read. A static scan finds every `.reconcile()` and `.releaseWhenEmpty()` in the page
+    either narrowed or a person's own save; the preview delete has no release.
+  - **The idle stop:** the rules; dev-api's clock run for real (holder only, blind is not idle, nothing read
+    with only leased workspaces, a presence holds); the presence route; the page's wiring.
+  - **The allowlist, and the sizes.**
+  - **Changed where step 11 legitimately changed them:**
+    - step 4's (auto-stop and the review `/claim` checks);
+    - A3's (`agentsCurrent` went with auto-stop; the blind-is-not-idle check is now dev-api's);
+    - C2's (the idle stop is no longer a page stop);
+    - C3's (`/system/calls` has `renders`);
+    - C4a's (two page writes, `sayShowing`'s site, the `reconciler` and `apps-plus` reasons);
+    - step 10's (the Apps kind in the rig, the watched list, the RBAC, nine `kube.add`, the aggregator pin);
+    - the B1, B2, B4b, B4c, C1, C2, C3, C4a, C4b, C5, step 9 and step 10 dev-api pins, which now measure step 11's
+      share out (`tests/step11-share.mjs`).
+  - **1564 tests** (step 10 left 1542).
+- **To verify,** after a page on step 11's release has loaded and the dev-system pods have settled:
+  `scratchpad/mob/step11.mjs`, run as `docker run --rm --network host -v <mob>:/m -v
+  /tmp/claude-1000/rtok:/rtok:ro node:24 node /m/step11.mjs [--keep]`.
+  1. **Read-only:**
+     - the version labels;
+     - `renders` on `/system/calls` (the migration expected all `stamped`) and the informer's `apps`;
+     - the two routes in `/openapi.json`;
+     - the ClusterRole's two rules;
+     - which Installations carry `rendered-inputs`, with no Rancher among them.
+  2. **Three headless tabs on My Work,** the drawer shut. Each counts, from before the page loads, the tokens
+     it mints (names only), its claims' answers, its hand-overs and any write it makes to a Bundle or an
+     AppInstance.
+  3. **The throwaway `lte-step11-check`,** made with no message and with `rancherUrl`
+     `https://step11-no-rancher.invalid`, so that no existing token answers and its setup waits. The script
+     stops before any write if the name has a setup record or an Installation. It shows:
+     - exactly one tab winning the claim;
+     - exactly one `/v3/tokens`, against Rancher's token list read before and after (names and owners only);
+     - one hand-over, and the setup done.
+  4. **Its own render input changed:** its `rancherUrl` put back to the newest workspace's. It shows:
+     - one `changed wrote` in `renders` for it, and its Bundle's generation one higher;
+     - no write to a Bundle or an AppInstance from any tab;
+     - nothing more over 90 s.
+     It never changes an App.
+  5. **Its delete.** Then the one token it can prove the throwaway minted (named by the winning tab, described
+     `dev workspace lte-step11-check`, this user's, made after the script started, not in the earlier list) is
+     deleted. Nothing else is.
+  - **The window:** until step 4, a workspace made without a Rancher URL of its own would take the
+    throwaway's, since a new workspace copies the newest one's. The script watches the Installations through
+    the window and names any made in it.
 
 ## Verification rules
 

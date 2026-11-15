@@ -23,11 +23,16 @@ import {
   getWorkspace, takeRegistrar, setWorkspaceRunning, workspacePod, workspaceLogTail, setCluster, activeCluster, workspaceFromInstance, missingCluster
 } from '../api';
 import { rememberWorkspace } from '../recent';
-import { LABEL_CLUSTER, LABEL_ROLE } from '../config/constants';
-import { setViewing, noteRole } from '../workspace-status';
+import { LABEL_CLUSTER, LABEL_ROLE, isLte } from '../config/constants';
+import { noteRole } from '../workspace-status';
+import { sayShowing } from '../workspace-service';
 import { watch } from '../events';
+import { everyWhileShown } from '../read-pacing.mjs';
 
 const REFRESH_MS = 5000;
+
+/** How often this page tells dev-api it is showing a workspace from before leasing: dev-api believes it for twelve minutes. */
+const SHOWING_MS = 5 * 60_000;
 
 export default {
   name: 'DevWorkspaceDetail',
@@ -155,9 +160,16 @@ export default {
 
   mounted() {
     rememberWorkspace(this.name);
-    // Held out of the background spin-down while this page is open: the one workspace being
-    // watched is the one a stop would be felt on. See setViewing / autoStopIdle.
-    setViewing(this.name);
+    // Held out of the spin-down while this page is shown: the one workspace being watched is the one
+    // a stop would be felt on. dev-api stops idle workspaces since step 11 (dev-api/idle-stop.mjs) and
+    // is told here, every few minutes while the tab is seen; only a workspace from before leasing is
+    // ever stopped, so only one of those is said.
+    if (!isLte(this.name)) {
+      const showing = () => sayShowing(this.name).catch(() => {});
+
+      showing();
+      this.stopShowing = everyWhileShown(showing, SHOWING_MS);
+    }
     /*
      * Where the rest of the product was pointed before this page moved it.
      *
@@ -191,7 +203,7 @@ export default {
     clearTimeout(this.startPoll);
     this.startPoll = null;
     this.stopRegistrar?.();
-    setViewing('');
+    this.stopShowing?.();
     /*
      * Put it back, but only if this page is still the one that moved it.
      *
@@ -361,7 +373,7 @@ export default {
         this.pointedAtCluster = this.workspace.cluster;
       }
 
-      // Opening a stopped workspace starts it: the spin-down (autoStopIdle) leaves idle ones
+      // Opening a stopped workspace starts it: the spin-down (dev-api's idle stop) leaves idle ones
       // stopped, and this is the "spin up" half - a workspace is here because someone came to
       // use it. Once per open; the next poll reads it as `starting`.
       if (!this.autoStarted && this.workspace?.state === 'stopped') {

@@ -48,11 +48,13 @@ const UI_AGG_ROUTE_PARTS = {
  * (`PUT|DELETE /automations/<name>`), which dev-api now writes instead of the page through Steve. Since
  * step 9 a workspace's stage held by hand (`PUT /workspaces/<name>/stage`) in place of the page's merge
  * of the whole stage store (`PUT /workspaces/stages`), which a page on an older release still sends:
- * not forwarded, its 404 sends it by dev-api's service proxy, where the route stays one release.
+ * not forwarded, its 404 sends it by dev-api's service proxy, where the route stays one release. Since
+ * step 11 a tab's claim on a setup's Rancher token mint and a workspace page's word that it is showing
+ * the workspace, which retired the browser's per-tab token mints and idle stops.
  */
 export const UI_AGG_DEV_API_WRITES = [
   'POST /conversations', 'POST /conversations/refresh', 'PATCH|DELETE /conversations/:c', 'POST /conversations/:c/(start|type|keys|thinking|image|fork|queue|context)',
-  'POST /workspaces', 'DELETE /workspaces/:w', 'PUT /workspaces/:w/(role|stage)', 'POST /workspaces/:w/(setup/retry|prepare|running|rancher-token|status/refresh)',
+  'POST /workspaces', 'DELETE /workspaces/:w', 'PUT /workspaces/:w/(role|stage)', 'POST /workspaces/:w/(setup/retry|prepare|running|rancher-token(/claim)?|presence|status/refresh)',
   'POST /my-work/pr/:n/(comments|review-run|upload)', 'PUT|DELETE /my-work/pr/:n/(comments|reply-drafts)/:n', 'POST /my-work/queue/refresh', 'PUT|DELETE /my-work/dependabot/reviews/:n',
   'POST /my-work/jira/:k/(apply|attach|recommendation/dismiss|run/:a)', 'PUT /my-work/jira/:k/recommendation',
   'POST /github/(write|refresh)',

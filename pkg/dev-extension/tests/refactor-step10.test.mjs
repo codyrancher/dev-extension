@@ -30,6 +30,7 @@ import { callerWritesFor } from '../dev-api/caller-writes.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { step10Share, STEP10_SCATTERED, STEP9_DEV_API } from './step10-share.mjs';
+import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -558,13 +559,15 @@ async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {
     terminals:   api.kind('/api/v1/configmaps', { field: 'metadata.name=dev-terminal' }, local.map((n) => objects.find((o) => o.instance.metadata.name === n).terminal)),
     tools:       api.kind('/api/v1/namespaces', { label: TOOL }, tools.map(([ws, kind]) => named(`${ ws }-${ kind }`, { labels: { [TOOL]: kind, [TOOL_OF]: ws } }))),
     defs:        api.kind('/api/v1/namespaces/dev-system/configmaps', { label: 'dev.rancher.io/kind=agent' }, defs.map((d) => ({ metadata: { name: `dev-agent-${ d.name }`, namespace: 'dev-system' }, data: { 'agent.json': JSON.stringify(d) } }))),
+    // Since step 11 the Apps too, whose changes render their Installations again (tests/refactor-step11.test.mjs).
+    apps:        api.kind('/apis/appsplus.io/v1alpha1/apps', {}, []),
     // The teardown's own LISTs, which stay (a minute apart): the Fleet layer and the bindings.
     bundles:     api.kind('/apis/fleet.cattle.io/v1alpha1/bundles', {}, []),
     bds:         api.kind('/apis/fleet.cattle.io/v1alpha1/bundledeployments', {}, []),
     bindings:    api.kind('/apis/rbac.authorization.k8s.io/v1/namespaces/dev-system/rolebindings', {}, []),
   };
   const said = {
-    moved: [], kicks: 0, published: [], written: [], finished: [], tools: [],
+    moved: [], kicks: 0, published: [], written: [], finished: [], tools: [], renders: 0,
   };
   const k8s = async(p, init = {}) => {
     const r = await fetch(`${ api.url }${ p }`, { method: init.method || 'GET', body: init.body });
@@ -584,6 +587,11 @@ async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {
     singleFlight,
     terminalsToRepair,
     INSTANCES,
+    APPS:               '/apis/appsplus.io/v1alpha1/apps',
+    // Step 11's render check, which these events ask for; run for real in tests/refactor-step11.test.mjs.
+    rendersSoon:        () => {
+      said.renders++;
+    },
     BUNDLES:            '/apis/fleet.cattle.io/v1alpha1/bundles',
     BUNDLE_DEPLOYMENTS: '/apis/fleet.cattle.io/v1alpha1/bundledeployments',
     APPS_PLUS_PREFIX:   'apps-plus-',
@@ -651,8 +659,8 @@ async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {
   const built = new Function(...names, code)(...names.map((n) => deps[n]));
 
   built.watchKubernetes();
-  await until(() => ['instances', 'wsNamespaces', 'wsDeployments', 'wsPods', 'downstream', 'terminals', 'toolNamespaces', 'agentDefs'].every((k) => kube.current(k)) &&
-    Object.values(kinds).slice(0, 8).every((k) => api.watching(k) === 1), 4_000, 'every kind listed and watched');
+  await until(() => ['instances', 'wsNamespaces', 'wsDeployments', 'wsPods', 'downstream', 'terminals', 'toolNamespaces', 'agentDefs', 'apps'].every((k) => kube.current(k)) &&
+    Object.values(kinds).slice(0, 9).every((k) => api.watching(k) === 1), 4_000, 'every kind listed and watched');
 
   return {
     ...built, api, kinds, kube, said, objects, deps, stop: async() => {
@@ -665,7 +673,7 @@ async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {
 /** The LISTs in `log` (GETs that are not watches and not of one object by name). */
 const listsIn = (log) => log.filter((l) => l.method === 'GET' && !l.watch).map((l) => `${ l.path }${ l.query }`);
 
-test('dev-api watches the eight kinds the loops read, each with its own selector', async() => {
+test('dev-api watches the eight kinds the loops read, each with its own selector, and since step 11 the Apps', async() => {
   const r = await rig();
 
   try {
@@ -680,6 +688,7 @@ test('dev-api watches the eight kinds the loops read, each with its own selector
       '/api/v1/pods?labelSelector=dev.rancher.io%2Fworkspace',
       '/apis/apps/v1/deployments?labelSelector=dev.rancher.io%2Fworkspace',
       INSTANCES,
+      '/apis/appsplus.io/v1alpha1/apps',
     ].sort());
     // And the selectors are the ones the LISTs they replace used.
     assert.match(server, /kube\.add\('instances', \{ path: INSTANCES, onChange: instanceChanged \}\);/);
@@ -1008,14 +1017,16 @@ test('dev-api\'s ClusterRole may watch exactly what it watches', () => {
   // Nothing it does not watch.
   const watching = rules.filter((r) => r.verbs.includes('watch')).flatMap((r) => r.resources);
 
-  assert.deepEqual([...new Set(watching)].sort(), ['appinstances', 'configmaps', 'deployments', 'namespaces', 'pods', 'pods/log'].sort());
+  assert.deepEqual([...new Set(watching)].sort(), ['appinstances', 'apps', 'configmaps', 'deployments', 'namespaces', 'pods', 'pods/log'].sort());
   // Every kind watchKubernetes adds is one of those.
   const wiring = fnOf(server, 'function watchKubernetes() {');
 
-  for (const p of [/path: +INSTANCES/, /path: +'\/api\/v1\/namespaces'/, /path: +'\/apis\/apps\/v1\/deployments'/, /path: +'\/api\/v1\/pods'/, /path: +'\/api\/v1\/configmaps'/, /configmaps`/]) {
+  for (const p of [/path: +INSTANCES/, /path: +'\/api\/v1\/namespaces'/, /path: +'\/apis\/apps\/v1\/deployments'/, /path: +'\/api\/v1\/pods'/, /path: +'\/api\/v1\/configmaps'/, /configmaps`/, /path: APPS/]) {
     assert.match(wiring, p);
   }
-  assert.equal((wiring.match(/kube\.add\(/g) || []).length, 8);
+  // Eight since step 10, and the Apps since step 11.
+  assert.equal((wiring.match(/kube\.add\(/g) || []).length, 9);
+  assert.ok(can('appsplus.io', 'apps', 'watch'), 'watch apps (step 11)');
 });
 
 // ── Sizes ──────────────────────────────────────────────────────────────────────────────────────
@@ -1025,13 +1036,14 @@ test('the size budgets hold: dev-api as sent, grown by step 10\'s pieces; the ag
   const shipped = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
   const agg = JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length;
 
-  assert.ok(agg <= 91_340, `ui-aggregator-api is ${ agg } bytes as the PUT carries it: step 10 does not change it`);
+  // Step 10 did not change it; step 11 adds two alternatives to one allowlist entry (its own test says so).
+  assert.ok(agg <= 91_340 + 40, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   const devSource = devApiSource();
   const share = step10Share(devSource);
 
   assert.ok(share > 12_000 && share < 22_000, `step 10's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP10_SCATTERED <= STEP9_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 10's`);
+  assert.ok(devSource.length - share - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED <= STEP9_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 10's`);
   for (const name of ['function informerFor(', 'function informerSoon(', 'function watchKubernetes(', 'function registrarDownstream(']) {
     assert.ok(devSource.includes(name), name);
   }

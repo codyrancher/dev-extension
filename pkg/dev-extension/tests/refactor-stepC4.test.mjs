@@ -58,6 +58,7 @@ import { c4bShare, C4B_SCATTERED } from './c4b-share.mjs';
 import { c5Share, C5_SCATTERED } from './c5-share.mjs';
 import { step9Share, STEP9_SCATTERED } from './step9-share.mjs';
 import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
+import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkg = path.join(here, '..');
@@ -369,6 +370,8 @@ const PAGE_DEV_API_WRITES = [
   ['POST', '/conversations/agent-3/image'], ['POST', '/conversations/agent-3/fork'], ['POST', '/conversations/agent-3/queue'], ['POST', '/conversations/agent-3/context'],
   ['POST', '/workspaces'], ['PUT', '/workspaces/lte-c4/stage'], ['DELETE', '/workspaces/lte-c4'], ['PUT', '/workspaces/lte-c4/role'], ['POST', '/workspaces/lte-c4/setup/retry'],
   ['POST', '/workspaces/lte-c4/prepare'], ['POST', '/workspaces/lte-c4/running'], ['POST', '/workspaces/lte-c4/rancher-token'], ['POST', '/workspaces/lte-c4/status/refresh'],
+  // Since step 11: a tab's claim on a token's mint, and a workspace page saying it is shown.
+  ['POST', '/workspaces/lte-c4/rancher-token/claim'], ['POST', '/workspaces/issue-c4/presence'],
   ['POST', '/my-work/pr/19838/comments'], ['PUT', '/my-work/pr/19838/comments/4'], ['DELETE', '/my-work/pr/19838/comments/4'], ['POST', '/my-work/pr/19838/review-run'],
   ['POST', '/my-work/pr/19838/upload'], ['PUT', '/my-work/pr/19838/reply-drafts/9'], ['DELETE', '/my-work/pr/19838/reply-drafts/9'], ['POST', '/my-work/queue/refresh'],
   ['PUT', '/my-work/dependabot/reviews/1201'], ['DELETE', '/my-work/dependabot/reviews/1201'], ['POST', '/my-work/jira/SURE-1234/apply'], ['POST', '/my-work/jira/SURE-1234/attach'],
@@ -1054,8 +1057,8 @@ function pageWriteSites() {
 const EXCEPTIONS = {
   'norman':       'Rancher\'s token API, minted with the person\'s session: the partition\'s one exception',
   'fallback':     'the write as the page made it before C4a or C4b, taken only while the aggregator (or dev-api\'s route for it) is not there to ask',
-  'reconciler':   'the browser\'s reconcilers, which step 11 retires',
-  'apps-plus':    'an Apps Plus store model\'s save, which is an install and its render together (the model\'s reconcile writes the Fleet Bundle, and for a Rancher the provisioning Cluster) of an App\'s arbitrary manifests or an Installation\'s arbitrary values: no narrow body exists, and it moves when step 11 takes rendering out of the browser',
+  'reconciler':   'the browser\'s reconcilers of the Installations that provision a cluster (every Rancher), which step 11 left to the browser because only the Apps Plus model writes a provisioning cluster and tears it down; dev-api renders and releases every other',
+  'apps-plus':    'an Apps Plus store model\'s save, which is an install and its render together (the model\'s reconcile writes the Fleet Bundle, and for a Rancher the provisioning Cluster) of an App\'s arbitrary manifests or an Installation\'s arbitrary values: no narrow body exists. Since step 11 dev-api renders every Installation that provisions no cluster again on its own events, so such a save\'s render is a person\'s own, which dev-api then finds already made and only stamps',
   'downstream':   'a write on a downstream cluster, which the local aggregator cannot reach',
   'trusted-code': 'a Job with a host mount of the node\'s workspaces, tuned with the build: as an aggregator resource its pod template would join the cluster\'s trust base and every tuning would roll the process, for a write Rancher already makes as the person',
 };
@@ -1200,6 +1203,7 @@ const SITES = {
   'workspace-service.ts:prepareWorkspaceNow':         ['dev-api'],
   'workspace-service.ts:requestWorkspace':            ['dev-api'],
   'workspace-service.ts:retrySetup':                  ['dev-api'],
+  'workspace-service.ts:sayShowing':                  ['dev-api'],
   'workspace-service.ts:setWorkspaceRoleVia':         ['dev-api'],
   'workspace-service.ts:setWorkspaceRunningVia':      ['dev-api'],
   'workspace-status.ts:serverRefresh':                ['dev-api'],
@@ -1290,8 +1294,8 @@ test('every write site in the page is the install step\'s, the aggregator\'s, or
     'credential.ts:writeSecret', 'ranchers.ts:deleteRancherInstance', 'ranchers.ts:storeAgentBearer', 'ui-aggregator.ts:scaleWorkspace',
   ]);
   // Every route a dev-api site writes is one the aggregator forwards (the samples above stand for them);
-  // C4b added an automation's save and removal.
-  assert.equal(PAGE_DEV_API_WRITES.length, 74);
+  // C4b added an automation's save and removal, step 11 a token's claim and a workspace page's presence.
+  assert.equal(PAGE_DEV_API_WRITES.length, 76);
 });
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────
@@ -1348,7 +1352,7 @@ test('the process writes to dev-api from the forwarding route alone, and the siz
   // Step 10 took the stage store's route, its spec and its half of the module out of C4a's pieces.
   assert.ok(share > 3_000 && share < 8_000, `C4a's pieces of dev-api: ${ share } bytes`);
   // C4b's automation writes came after, measured out as this measures C4a's (tests/c4b-share.mjs).
-  assert.ok(devSource.length - share - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED <= C3_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C4a's`);
+  assert.ok(devSource.length - share - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED <= C3_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C4a's`);
   // external-services-api is as B4c left it.
   const ext = read('ext-api.generated.ts');
 

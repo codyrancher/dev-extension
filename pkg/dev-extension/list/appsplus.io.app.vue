@@ -6,6 +6,7 @@ import ActionMenu from '@shell/components/ActionMenuShell.vue';
 import {
   APP, APP_INSTANCE, FLEET_BUNDLE, PROVISIONING_CLUSTER
 } from '../config/types';
+import { rendersInBrowser } from '../render-core.mjs';
 
 /**
  * The Apps and Instances list: apps as group headings, their instances as the rows.
@@ -153,14 +154,14 @@ export default {
   },
 
   /**
-   * Finish other people's deletes.
+   * Finish other people's deletes of the Installations that provision a cluster.
    *
    * An installation carries a finalizer so that deleting it leaves a Terminating row rather
-   * than an empty space while its cluster is still being torn down, and with no controller
-   * behind these CRDs something in the browser has to take that finalizer off again. This page
-   * is that something: it runs the check for every terminating row, so whoever has Apps and
-   * Installations open finishes the job - including for a delete somebody else started, and for
-   * one whose tab was closed halfway through.
+   * than an empty space while its cluster is still being torn down, and the cluster's teardown is
+   * the Apps Plus model's, so something in the browser has to take that finalizer off again. This
+   * page is one such thing: it runs the check for every terminating row that provisions a cluster,
+   * so whoever has Apps and Installations open finishes the job - including for a delete somebody
+   * else started, and for one whose tab was closed halfway through. dev-api releases the rest.
    *
    * On a timer as well as on mount because what it waits for is not this page's data: a cluster
    * finishes tearing down in Rancher, and nothing about that arrives here as an update to a row
@@ -181,14 +182,18 @@ export default {
 
   methods: {
     /**
-     * Ask each terminating installation whether it may go yet.
+     * Ask each terminating installation that provisions a cluster whether it may go yet.
+     *
+     * Only those since step 11: every other Installation is released by dev-api's finishDeletes,
+     * whether or not this page is open, and releasing it here too was a second driver of one
+     * finalizer (render-core.mjs, rendersInBrowser, is the one rule for who renders and releases).
      *
      * Sequential rather than parallel: each one asks Rancher for its cluster and its Bundles,
      * and a list with several mid-delete would otherwise open a burst of forced reads for no
      * gain - nobody is waiting on the second one finishing a moment sooner.
      */
     async releaseTerminating() {
-      for (const instance of this.instances.filter((row) => row.isTerminating)) {
+      for (const instance of this.instances.filter((row) => row.isTerminating && rendersInBrowser(row))) {
         await instance.releaseWhenEmpty().catch(() => false);
       }
     },

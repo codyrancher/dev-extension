@@ -29,7 +29,7 @@ import {
 } from '../ranchers';
 import { watchSetups, handRancherToken } from '../workspace-service';
 import {
-  workspaceStatuses, agentLabel, statusLine, stageName, attentionTone, attentionReason, autoStopIdle, workspaceTitle, knownStatus, unread, loadSeen, attentionRank
+  workspaceStatuses, agentLabel, statusLine, stageName, attentionTone, attentionReason, workspaceTitle, knownStatus, unread, loadSeen, attentionRank
 } from '../workspace-status';
 import { ensureCertControllers } from '../certs';
 import DevList from './DevList.vue';
@@ -491,8 +491,9 @@ export default {
     /*
      * Workspace setups. dev-api makes workspaces and starts their conversations itself; the one
      * thing it cannot do is mint a Rancher token, which takes a signed-in session. A setup that
-     * needs one waits (`needs: 'rancher-token'`), and any page of the product mints it one and
-     * hands it over - which is all a page does for a workspace's setup now.
+     * needs one waits (`needs: 'rancher-token'`), and the one page that claims the mint mints it
+     * one and hands it over (step 11: one token per wait, however many tabs) - which is all a page
+     * does for a workspace's setup now.
      */
     this.stopSetups = watchSetups((setups) => {
       for (const setup of setups.filter((s) => s.state === 'waiting' && s.needs === 'rancher-token')) {
@@ -595,12 +596,13 @@ export default {
         // And kept for the next cold load, which is the whole point of writing it down.
         rememberCache();
 
-        // A workspace made by the in-cluster API is an Installation nobody has rendered yet.
-        // This browser is the one that can; see apps.ts.
+        // A Rancher whose Bundle is missing or rendered from an App that has moved on: the one kind of
+        // Installation this browser still renders (step 11; dev-api renders every workspace, and
+        // stops the idle ones). See apps.ts.
         reconcileUnrendered(this.$store).catch(() => {});
-        // And finish any delete that was left half-done: see releaseTerminating. Without this
-        // an Installation whose teardown outlasted the delete's own loop stayed Terminating for
-        // ever, and its row stayed in this list with pressing delete again doing nothing.
+        // And finish a Rancher's delete that was left half-done: see releaseTerminating. Without
+        // this one whose teardown outlasted the delete's own loop stayed Terminating for ever, and
+        // its row stayed in this list with pressing delete again doing nothing.
         releaseTerminating(this.$store).catch(() => {});
         // The node's tidying is dev-api's, on its own clock. This only notices a dev-api that is
         // not doing it, and does not open a socket on a refresh otherwise: see the function.
@@ -609,10 +611,6 @@ export default {
         // written when a workspace is created there, so without this a downstream cluster runs
         // whatever server it was first given. See refreshWorkspaceApis.
         refreshWorkspaceApis(workspaces.map((w) => w.cluster || 'local')).catch(() => {});
-
-        // Spin down dev servers no agent is in and nobody is looking at, so an idle workspace
-        // stops holding a couple of gigabytes; opening one starts it again. See autoStopIdle.
-        autoStopIdle(workspaces).catch(() => {});
 
         // The App every Rancher gets. From here rather than only from the product's init,
         // because at init Apps Plus's own types are not in the store yet - its bundle loads
