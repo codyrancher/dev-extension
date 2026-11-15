@@ -48,7 +48,7 @@ import { uiAggregatorObjects } from '../ui-aggregator-install.mjs';
 import { uiAggDevApiUrl, uiAggDevApiWriteOr, uiAggDevApiAbsent } from '../ui-aggregator-write.mjs';
 import { callerIdentityGate } from '../dev-api/caller-identity.mjs';
 import {
-  callerWriteName, callerWriteStamp, callerWriteStages, callerWritePrefs, callerWritesFor, CALLER_WRITE_PREFS_BY,
+  callerWriteName, callerWriteStamp, callerWritePrefs, callerWritesFor, CALLER_WRITE_PREFS_BY,
 } from '../dev-api/caller-writes.mjs';
 import { setupSummary } from '../dev-api/workspace-setup.mjs';
 import { stageWriteRouteFor } from '../dev-api/stage-writes.mjs';
@@ -57,6 +57,7 @@ import { c4Share, C4_SCATTERED, C3_DEV_API } from './c4-share.mjs';
 import { c4bShare, C4B_SCATTERED } from './c4b-share.mjs';
 import { c5Share, C5_SCATTERED } from './c5-share.mjs';
 import { step9Share, STEP9_SCATTERED } from './step9-share.mjs';
+import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkg = path.join(here, '..');
@@ -216,19 +217,19 @@ function configMaps(conflicts = 0) {
 
 /**
  * dev-api's port: the real gate (caller-identity.mjs) in front of everything, its refusal marked as
- * server.mjs marks it, `devCaller` on the request, and C4a's two routes from the real caller-writes.mjs
- * over a stage store and a ConfigMap store in memory; any other write is echoed. `answer(req, res,
- * body)` replaces the routes for a test that wants dev-api to say something else.
+ * server.mjs marks it, `devCaller` on the request, C4a's prefs route from the real caller-writes.mjs
+ * over a ConfigMap store in memory (its stage store route went in step 10), and step 9's stage hold
+ * over a stage store in memory; any other write is echoed. `answer(req, res, body)` replaces the
+ * routes for a test that wants dev-api to say something else.
  */
 async function fakeDevApi({ gate = callerIdentityGate({ review: reviewFake(), hash: (t) => `h:${ t }` }), answer = null } = {}) {
   const seen = [];
   const stages = {};
   const maps = configMaps();
   const writes = callerWritesFor({
-    k8s:         maps.k8s,
-    namespace:   NS,
-    failure:     (status, message) => Object.assign(new Error(message), { status }),
-    writeStages: async(records) => Object.assign(stages, records),
+    k8s:       maps.k8s,
+    namespace: NS,
+    failure:   (status, message) => Object.assign(new Error(message), { status }),
   });
   // Step 9's write of a stage held by hand, from the real stage-writes.mjs over the same store.
   const choose = stageWriteRouteFor({
@@ -266,9 +267,6 @@ async function fakeDevApi({ gate = callerIdentityGate({ review: reviewFake(), ha
     const json = () => JSON.parse(body.toString('utf8') || '{}');
 
     try {
-      if (req.method === 'PUT' && url.pathname === '/workspaces/stages') {
-        return reply(200, await writes.stages(json(), req));
-      }
       const stage = /^\/workspaces\/([a-z0-9][a-z0-9-]{0,120})\/stage$/.exec(url.pathname);
 
       if (req.method === 'PUT' && stage) {
@@ -685,30 +683,15 @@ test('dev-api records the caller where each write is recorded, and never a `by` 
   assert.equal(callerWriteName({}), '');
   assert.deepEqual(callerWriteStamp({ stage: 'review', by: 'someone-else' }, 'user-r4mdd'), { stage: 'review', by: 'user-r4mdd' });
   assert.deepEqual(callerWriteStamp({ stage: 'review', by: 'someone-else' }, ''), { stage: 'review' }, 'nobody known: no name at all');
-  // The stage records: a workspace's name and a stage each, stamped.
-  for (const body of [null, {}, { records: [] }, { records: {} }, { records: { 'Not A Name': { stage: 'code' } } }, { records: { 'lte-c4': { manual: true } } }]) {
-    assert.ok(callerWriteStages(body, 'u').error, JSON.stringify(body));
-  }
-  assert.deepEqual(callerWriteStages({ records: { 'lte-c4': { stage: 'review', manual: true, by: 'x' } } }, 'user-r4mdd'), { records: { 'lte-c4': { stage: 'review', manual: true, by: 'user-r4mdd' } } });
+  // The stage records' merge (callerWriteStages, PUT /workspaces/stages) went in step 10, a release
+  // after step 9's PUT /workspaces/<name>/stage took its place; only the prefs route is left here.
   const failure = (status, message) => Object.assign(new Error(message), { status });
-  const stored = {};
-  const routes = callerWritesFor({
-    k8s: async() => assert.fail('no apiserver for stages'), namespace: NS, failure, writeStages: async(records) => Object.assign(stored, records),
-  });
 
-  assert.deepEqual(await routes.stages({ records: { 'lte-c4': { stage: 'code' } } }, { devCaller: { username: 'user-r4mdd' } }), { stages: { 'lte-c4': { stage: 'code', by: 'user-r4mdd' } } });
-  const unwritten = callerWritesFor({
-    k8s: null, namespace: NS, failure, writeStages: async() => undefined,
-  });
-
-  await assert.rejects(unwritten.stages({ records: { 'lte-c4': { stage: 'code' } } }, {}), (e) => e.status === 409, 'a store that was not written is said');
-  await assert.rejects(routes.stages({ records: 'x' }, {}), (e) => e.status === 400);
+  assert.deepEqual(Object.keys(callerWritesFor({ k8s: null, namespace: NS, failure })), ['prefs']);
 
   // A person's preferences: made with its labels when missing, merged by field, the writer annotated.
   const maps = configMaps();
-  const prefs = callerWritesFor({
-    k8s: maps.k8s, namespace: NS, failure, writeStages: null,
-  });
+  const prefs = callerWritesFor({ k8s: maps.k8s, namespace: NS, failure });
   const at = `/api/v1/namespaces/${ NS }/configmaps/dev-prefs-me`;
 
   assert.deepEqual(await prefs.prefs('me', { cli: 'agy' }, { devCaller: { username: 'user-r4mdd' } }), { prefs: { cli: 'agy' } });
@@ -721,15 +704,11 @@ test('dev-api records the caller where each write is recorded, and never a `by` 
   await assert.rejects(prefs.prefs('me', ['x'], {}), (e) => e.status === 400);
   // Two tabs at once: read, merge and write again on a 409, three times at most.
   const busy = configMaps(2);
-  const retried = callerWritesFor({
-    k8s: busy.k8s, namespace: NS, failure, writeStages: null,
-  });
+  const retried = callerWritesFor({ k8s: busy.k8s, namespace: NS, failure });
 
   assert.deepEqual(await retried.prefs('me', { cli: '' }, {}), { prefs: { cli: '' } });
   assert.equal(busy.calls.filter((c) => c.startsWith('GET')).length, 3);
-  await assert.rejects(callerWritesFor({
-    k8s: configMaps(3).k8s, namespace: NS, failure, writeStages: null,
-  }).prefs('me', {}, {}), (e) => e.status === 409);
+  await assert.rejects(callerWritesFor({ k8s: configMaps(3).k8s, namespace: NS, failure }).prefs('me', {}, {}), (e) => e.status === 409);
   assert.deepEqual(callerWritePrefs({ data: { 'prefs.json': 'not json' }, metadata: { name: 'dev-prefs-me' } }, { cli: 'agy' }, { who: '' }).prefs, { cli: 'agy' }, 'a stored text that does not parse is no preferences, as the page read it');
 
   // End to end: through the aggregator the person is recorded; by dev-api's service proxy, nobody.
@@ -752,10 +731,10 @@ test('dev-api records the caller where each write is recorded, and never a `by` 
 
     assert.deepEqual(saved.body, { prefs: { cli: 'agy' } });
     assert.equal(devApi.maps.objects.get(at).metadata.annotations[CALLER_WRITE_PREFS_BY], 'user-r4mdd');
-    const direct = await fetch(`${ devApi.url }/workspaces/stages`, { method: 'PUT', body: JSON.stringify({ records: { 'lte-c5': { stage: 'code', by: 'someone-else' } } }) });
+    const direct = await fetch(`${ devApi.url }/prefs/me`, { method: 'PUT', body: JSON.stringify({ cli: 'claude' }) });
 
     assert.equal(direct.status, 200);
-    assert.equal(devApi.stages['lte-c5'].by, undefined, 'a write that claims nobody records nobody');
+    assert.equal(devApi.maps.objects.get(at).metadata.annotations[CALLER_WRITE_PREFS_BY], undefined, 'a write that claims nobody records nobody');
   } finally {
     await agg.stop();
     await devApi.close();
@@ -776,17 +755,18 @@ test('dev-api\'s wiring: the gate\'s refusal marked, every believed write logged
   // A comment submitted with a review, and the review's run.
   assert.match(server, /\['PUT', \/\^\\\/my-work\\\/pr\\\/\(\\d\+\)\\\/comments\\\/\(\\d\+\)\$\/, async\(m, url, body, req\) => \{[\s\S]*?const by = body\.submitted_at \? callerWriteName\(req\) : '';\n\n\s+if \(by\) \{\n\s+existing\.submitted_by = by;\n\s+\} else \{\n\s+delete existing\.submitted_by;/);
   assert.match(server, /\['POST', \/\^\\\/my-work\\\/pr\\\/\(\\d\+\)\\\/review-run\$\/, async\(m, url, body, req\) => \{[\s\S]*?\.\.\.\(callerWriteName\(req\) \? \{ by: callerWriteName\(req\) \} : \{\}\),\n\s+\};\n\n\s+await writeReview\(num, 'run\.json', run\);/);
-  // The two routes, the stage writer answering what it wrote, and the spec that documents them. Step 9
-  // keeps the store's merge one release, for a page on an older release.
-  assert.match(server, /\['PUT', \/\^\\\/workspaces\\\/stages\$\/, async\(m, url, body, req\) => callerWrites\.stages\(body, req\)\],\n\s+\['PUT', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/, async\(m, url, body, req\) => callerWrites\.prefs\(m\[1\], body, req\)\],/);
-  assert.match(server, /const callerWrites = callerWritesFor\(\{\n\s+k8s, namespace: NAMESPACE, failure, writeStages: \(records\) => writeDerivedStages\(records\),\n\}\);\n\nconst routes = \[/);
+  // The prefs route and the spec that documents it. The stage store's merge beside it stayed a release
+  // after step 9 for a page on an older release, and went in step 10.
+  assert.match(server, /\['PUT', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/, async\(m, url, body, req\) => callerWrites\.prefs\(m\[1\], body, req\)\],/);
+  assert.doesNotMatch(server, /\/\^\\\/workspaces\\\/stages\$\/|callerWrites\.stages|'\/workspaces\/stages': \{/);
+  assert.match(server, /const callerWrites = callerWritesFor\(\{ k8s, namespace: NAMESPACE, failure \}\);\n\nconst routes = \[/);
   assert.match(fnSlice(server, 'async function writeDerivedStages('), /wsStatus\.stored = written\.merged;[\s\S]*return written\.merged;/);
-  assert.match(server, /'\/workspaces\/stages': \{\n\s+put: \{\n\s+operationId: 'writeStages',/);
   assert.match(server, /'\/prefs\/\{owner\}': \{\n\s+put: \{\n\s+operationId: 'writePrefs',/);
   // Shipped: the module inlined, and the aggregator's code still none of dev-api's.
   const shipped = devApiSource();
 
-  for (const name of ['function callerWritesFor(', 'function callerWriteStages(', 'function callerWritePrefs(', "const CALLER_WRITE_PREFS_BY = 'dev.rancher.io/written-by';"]) {
+  assert.ok(!shipped.includes('function callerWriteStages('));
+  for (const name of ['function callerWritesFor(', 'function callerWritePrefs(', "const CALLER_WRITE_PREFS_BY = 'dev.rancher.io/written-by';"]) {
     assert.ok(shipped.includes(name), name);
   }
   assert.ok(!shipped.includes('uiAgg'));
@@ -1365,9 +1345,10 @@ test('the process writes to dev-api from the forwarding route alone, and the siz
   const share = c4Share(devSource);
 
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
-  assert.ok(share > 4_000 && share < 8_000, `C4a's pieces of dev-api: ${ share } bytes`);
+  // Step 10 took the stage store's route, its spec and its half of the module out of C4a's pieces.
+  assert.ok(share > 3_000 && share < 8_000, `C4a's pieces of dev-api: ${ share } bytes`);
   // C4b's automation writes came after, measured out as this measures C4a's (tests/c4b-share.mjs).
-  assert.ok(devSource.length - share - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED <= C3_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C4a's`);
+  assert.ok(devSource.length - share - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED <= C3_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C4a's`);
   // external-services-api is as B4c left it.
   const ext = read('ext-api.generated.ts');
 

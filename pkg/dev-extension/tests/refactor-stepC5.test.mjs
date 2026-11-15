@@ -56,6 +56,7 @@ import { chatSocketQuery } from '../chat-socket.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { c5Share, C5_SCATTERED, C4B_DEV_API } from './c5-share.mjs';
 import { step9Share, STEP9_SCATTERED } from './step9-share.mjs';
+import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -1349,7 +1350,7 @@ test('the process opens dev-api\'s streams from the stream routes alone, through
   const share = c5Share(devSource);
 
   assert.ok(share > 600 && share < 1_200, `C5's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED <= C4B_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C5's`);
+  assert.ok(devSource.length - share - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED <= C4B_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C5's`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   // external-services-api carries none of it.
   const ext = read('ext-api.generated.ts');

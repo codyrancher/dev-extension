@@ -94,6 +94,7 @@ import { callCounter, k8sCall, shapeOf, execCallKey } from '../call-counter.mjs'
 import { callerIdentityGate } from './caller-identity.mjs';
 import { callerWritesFor, callerWriteName } from './caller-writes.mjs';
 import { stageWriterFor, stageWriteNewer, stageWriteRouteFor } from './stage-writes.mjs';
+import { informerFor, informerSoon } from './informer.mjs';
 import { automationWritesFor } from './automation-writes.mjs';
 import { secretFromList } from '../secret-stores.mjs';
 import {
@@ -238,6 +239,27 @@ async function k8s(path, init = {}) {
   return body;
 }
 
+/*
+ * The Kubernetes objects dev-api reads on a clock, listed once and watched (dev-api/informer.mjs,
+ * step 10): the Installations, the workspace-labelled namespaces, Deployments and pods, the tool
+ * namespaces, every `dev-terminal` ConfigMap, the automation definitions and the downstream state the
+ * agent pod reports. Every process watches, as each serves its pages from its own memory; what is
+ * watched and what each change sets off is in watchKubernetes. Its counters are on /system/calls.
+ */
+const kube = informerFor({
+  fetch:   (input, init) => fetch(input, init),
+  root:    ROOT,
+  headers: { authorization: `Bearer ${ TOKEN }` },
+  log:     (line) => console.log(`[dev-api] informer: ${ line }`),
+});
+
+/** A watched kind as a List, `{ items }`, or null when the informer cannot vouch for its copy and the caller should LIST. */
+function kubeList(kind) {
+  const items = kube.list(kind);
+
+  return items ? { items } : null;
+}
+
 /**
  * The Apps Plus installations, or null when there are none to be had.
  *
@@ -248,11 +270,26 @@ async function k8s(path, init = {}) {
  *
  * A 404 is not doubt, it is an answer: there are no installations here and there never will be.
  * It is said once per reconciler and then not asked again.
+ *
+ * Since step 10 the answer is the informer's copy whenever it can vouch for it (kubeList), so the
+ * loops that ask on a clock no longer reach the apiserver; the LIST below is for a copy that cannot,
+ * which is the moment after a start and a watch that has been down for a minute.
  */
 const noInstallations = new Set();
 
 async function installations(who) {
   if (noInstallations.has(who)) {
+    return null;
+  }
+  const held = kubeList('instances');
+
+  if (held) {
+    return held;
+  }
+  if (kube.absent('instances')) {
+    noInstallations.add(who);
+    console.log(`[dev-api] ${ who }: this cluster has no Apps Plus installations type, so there is nothing to reconcile; not asking again.`);
+
     return null;
   }
 
@@ -2227,6 +2264,14 @@ const OPENAPI = {
         responses: { 200: { description: 'The list, with when it changed and when it was checked.' } },
       },
     },
+    '/registrar/downstream': {
+      get: {
+        operationId: 'readDownstreamWorkspaces',
+        summary:     'The workspaces whose Installation puts them on a cluster other than `local`: `{workspaces: [{name, cluster}]}`.',
+        description: 'From the Installations this service watches (step 10), for the agent pod\'s registrar-state.sh, which reports their Deployments\' state into the registrar and skips its loop when there are none. A share or a preview is left out. 503 while the watch cannot vouch for its copy; the script then lists the Installations itself.',
+        responses:   { 200: { description: 'The workspaces.' }, 503: { description: 'Not watching the Installations just now.' } },
+      },
+    },
     '/workspaces': {
       get: {
         operationId: 'listWorkspaces',
@@ -2368,14 +2413,6 @@ const OPENAPI = {
         },
       },
     },
-    '/workspaces/stages': {
-      put: {
-        operationId: 'writeStages',
-        summary:     'Stage records merged into the stage store by workspace: `{"records": {"<name>": {...}}}`.',
-        description: 'The page\'s writes of the store from C4a to step 9, kept one release for a page on an older release (through dev-api\'s service proxy: ui-aggregator-api no longer forwards it); a page now writes PUT /workspaces/{name}/stage. Each record carries who wrote it as `by`, when ui-aggregator-api named them; a `by` the request carries is dropped.',
-        responses:   { 200: { description: '{stages}: the store as written.' }, 400: { description: 'A name or a record that is not one.' }, 409: { description: 'Not written.' } },
-      },
-    },
     '/workspaces/{name}': {
       delete: {
         operationId: 'deleteWorkspace',
@@ -2495,6 +2532,9 @@ const OPENAPI = {
           'process answered, by who sent them: `ui-aggregator-api:` for a request the aggregator vouched',
           'for with its token (step C3), `direct:` for every other, `refused:` for a caller claim it could',
           'not prove. `callers` is that gate: whose claims are believed, how many were, the last refusal.',
+          '`informer` (step 10) is each watched kind\'s copy: whether it is `current` and its watch `open`, how',
+          'many `items`, and since the start how many `lists` (`relists` of them), `gone` (410s), `watches`',
+          'opened, `reconnects` (watches the apiserver ended), `drops`, `errors`, `events` and `bookmarks`.',
         ].join('\n'),
         parameters:  [{ name: 'minutes', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 30 } }],
         responses:   { 200: { description: 'The rates.' } },
@@ -3356,6 +3396,14 @@ const OPENAPI = {
         operationId: 'setAutomationMutes',
         summary:     'The workspaces whose events are muted: still recorded, hidden by default, and they start no automation.',
         responses:   { 200: { description: '{ mutes }' } },
+      },
+    },
+    '/automations/defs': {
+      get: {
+        operationId: 'automationDefinitions',
+        summary:     'The automations\' definitions this service runs, `{defs}`, from its watch of their ConfigMaps.',
+        description: 'Each is the `agent.json` of a `dev-agent-<name>` ConfigMap labelled `dev.rancher.io/kind=agent`, as saved by PUT /automations/{name}. Watchable on the event socket: pushed when one is saved or removed.',
+        responses:   { 200: { description: '{ defs }' } },
       },
     },
     '/automations/status': {
@@ -5447,10 +5495,18 @@ async function rancherMasterTool(workspace) {
   };
 }
 
-/** What a pod-backed tool is doing, and where it answers. */
-async function podTool(workspace, kind) {
+/**
+ * What a pod-backed tool is doing, and where it answers.
+ *
+ * Its namespace from the informer's copy of the tool namespaces, so a workspace's `/tools` read costs
+ * nothing for the tools it is not running, which is most of them: that was a namespace GET per kind
+ * per read. `fresh` - a start or a renew, answering about a namespace it has just written - asks the
+ * apiserver, since the watch may not have brought it yet; the informer's event then publishes /tools.
+ */
+async function podTool(workspace, kind, fresh = false) {
   const namespace = toolNs(workspace, kind);
-  const ns = await k8s(`/api/v1/namespaces/${ namespace }`).catch((e) => {
+  const held = fresh ? undefined : kube.get('toolNamespaces', namespace);
+  const ns = held !== undefined ? held : await k8s(`/api/v1/namespaces/${ namespace }`).catch((e) => {
     if (e.status === 404) {
       return null;
     }
@@ -5730,7 +5786,7 @@ async function renderTool(workspace, kind, app, owner, body) {
 
   console.log(`[dev-api] started the ${ kind } tool for ${ workspace }, leased for ${ lease.minutes } minutes`);
 
-  return { ...(await podTool(workspace, kind)), ...lease };
+  return { ...(await podTool(workspace, kind, true)), ...lease };
 }
 
 async function renewTool(workspace, kind, minutes) {
@@ -5749,7 +5805,7 @@ async function renewTool(workspace, kind, minutes) {
   });
   toolsMoved(workspace);
 
-  return { ...(await podTool(workspace, kind)), ...lease };
+  return { ...(await podTool(workspace, kind, true)), ...lease };
 }
 
 async function stopTool(workspace, kind) {
@@ -5792,7 +5848,7 @@ async function reapTools() {
 
   const live = new Set((instances.items || []).map((i) => i.metadata?.name).filter(Boolean));
 
-  const namespaces = await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`).catch(() => null);
+  const namespaces = kubeList('toolNamespaces') || await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`).catch(() => null);
   const now = Date.now();
 
   for (const ns of namespaces?.items || []) {
@@ -5965,13 +6021,22 @@ let tickingAgain = null;
 let noAgentPod = false;
 /** A short memo, so a dozen browser tabs polling do not each cost an apiserver read. */
 let memo = { at: 0, doc: null };
+/**
+ * Whether the memo is this process's own document: set by the first listing it folds while holding
+ * the lease, which reads the ConfigMap once, and cleared when the lease goes. While it is set the
+ * process is the document's one writer (listingTick is lease-gated since step 10), so the memo is
+ * the document and nothing reads it back.
+ */
+let listingDocHeld = false;
 
 const freshDoc = () => ({
   v: 1, epoch: `${ Date.now().toString(36) }${ Math.random().toString(36).slice(2, 6) }`, at: '', pod: '', items: {},
 });
 
 /**
- * The document, read rather than cached between ticks.
+ * The document, read rather than cached between ticks - by a process that is not its writer. Since
+ * step 10 only the lease holder folds the listing (listingWork), and it keeps the document in memory
+ * once it has read it (listingDocHeld); what follows is why the fold stays idempotent all the same.
  *
  * Two watchers exist for a few seconds of every publish: the dev-api Deployment has replicas 1 and
  * no `strategy`, so Kubernetes defaults to RollingUpdate with maxSurge 1, and `ensure` in api.ts is
@@ -5989,7 +6054,7 @@ const freshDoc = () => ({
  * seconds) once every page watched it (step A3): twelve GETs a minute to learn nothing.
  */
 async function conversationDoc(force = false) {
-  if (!force && memo.doc && Date.now() - memo.at < AGENTS_LISTING_FLOOR_MS) {
+  if (!force && memo.doc && ((listingDocHeld && auto.holder) || Date.now() - memo.at < AGENTS_LISTING_FLOOR_MS)) {
     return memo.doc;
   }
   const held = await readDoc(CONVERSATIONS_DOC, CONVERSATIONS_KEY).catch(() => null);
@@ -6103,8 +6168,8 @@ function agentsApi(path, init) {
  * a minute old, and what the listing holds of its list.
  *
  * Nothing else looks after the service: the listing reads `/conversations` at least every minute in
- * every process (see `listingTick`), and that read starts the service, replaces it or learns its
- * token as it needs to - which only the lease holder may do.
+ * the process holding the lease (see `listingTick`), and that read starts the service, replaces it or
+ * learns its token as it needs to; any other call learns the token when it is refused one.
  */
 async function agentsApiStatus() {
   const answered = Date.parse(agentsApiClient.report().answeredAt) || 0;
@@ -6425,7 +6490,14 @@ async function agentsOne(id) {
 }
 
 async function listingWork() {
-  if (noAgentPod) {
+  /*
+   * Lease-gated (step 10): the listing folds into a document with one writer, the process holding
+   * the automations lease, which reads it once and then keeps it in memory. Two processes listing
+   * during a roll each re-read and merge-patched the whole document on every listing to stay
+   * idempotent; another process answers /conversations from the ConfigMap the holder writes, and
+   * keeps what agents-api's stream says meanwhile, for when the lease comes to it.
+   */
+  if (noAgentPod || !auto.holder) {
     return;
   }
   const started = Date.now();
@@ -6634,7 +6706,10 @@ function foldOne(before, seen, state, now) {
  * among them has ended - its directory gone, as `sessions.sh end` leaves it - and so is `gone`.
  */
 async function absorb(records, pod, podStartedMs, started) {
-  const doc = await conversationDoc(true);
+  // Read from the ConfigMap the first time this process folds as the holder, and from memory after.
+  const doc = await conversationDoc(!listingDocHeld);
+
+  listingDocHeld = true;
   const nowMs = Date.now();
   const now = new Date(nowMs).toISOString();
   const items = { ...(doc.items || {}) };
@@ -7340,13 +7415,10 @@ const automationWrites = automationWritesFor({
 });
 
 /*
- * The routes C4a adds for the page's writes that used to go through Steve: the stage store, merged by
- * workspace with writeDerivedStages as dev-api's own derivations are, and a person's preferences;
- * each records who wrote it (caller-writes.mjs).
+ * The route C4a adds for a person's preferences, which the page used to write through Steve; it
+ * records who wrote them (caller-writes.mjs).
  */
-const callerWrites = callerWritesFor({
-  k8s, namespace: NAMESPACE, failure, writeStages: (records) => writeDerivedStages(records),
-});
+const callerWrites = callerWritesFor({ k8s, namespace: NAMESPACE, failure });
 
 const routes = [
   /*
@@ -7396,7 +7468,7 @@ const routes = [
   ['GET', /^\/system\/calls$/, async(m, url) => {
     const minutes = Number(url.searchParams.get('minutes')) || 5;
 
-    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report() };
+    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report() };
   }],
   // Whether dev-api can reach agents-api, and what it last did to keep it running.
   ['GET', /^\/system\/agents-api$/, async() => agentsApiStatus()],
@@ -7772,6 +7844,9 @@ const routes = [
     return { team };
   }],
   ['GET', /^\/automations\/status$/, async() => automationStatusAnswer()],
+  // The definitions dev-api runs, from the informer's copy and pushed when one is saved or removed:
+  // what the Automations page listed through Steve every 15 s.
+  ['GET', /^\/automations\/defs$/, async() => ({ defs: await automationDefs() })],
   // Every workspace's status - stage, what it needs, title, links, the agent - as dev-api derives
   // it (the Workspace statuses section). The dashboard reads this instead of GitHub.
   ['GET', /^\/workspaces\/status$/, async() => {
@@ -7807,6 +7882,10 @@ const routes = [
    * of its own to drift.
    */
   ['GET', /^\/registrar$/, async() => registrarAnswer()],
+  // The workspaces on another cluster, for the agent pod's registrar-state.sh, which reported them by
+  // LISTing every Installation itself every 15 s. A 503 while the informer cannot vouch for its copy:
+  // the script then lists them itself, as before.
+  ['GET', /^\/registrar\/downstream$/, async() => registrarDownstream()],
   // What a page reads before it considers doing this work itself. See housekeeping.mjs.
   ['GET', /^\/housekeeping$/, async() => ({
     housekeeping: !noInstallations.has(HOUSEKEEPER) && sweepsAreWorking(lastHousekeeping) && await canWriteWorkspaces(),
@@ -7814,7 +7893,9 @@ const routes = [
     last:         lastHousekeeping,
   })],
   ['GET', /^\/workspaces$/, async() => {
-    const list = await k8s(`${ INSTANCES }?labelSelector=${ LABEL_WORKSPACE }`);
+    // The informer's Installations that carry the label, as the LIST with that selector answered.
+    const held = kube.list('instances')?.filter((i) => i.metadata?.labels?.[LABEL_WORKSPACE]);
+    const list = held ? { items: held } : await k8s(`${ INSTANCES }?labelSelector=${ LABEL_WORKSPACE }`);
 
     return {
       workspaces: (list.items || []).map((instance) => ({
@@ -7841,10 +7922,9 @@ const routes = [
    * queued; the setup that carries the rest is `GET /workspaces/{name}/setup`, pushed as it moves.
    */
   ['POST', /^\/workspaces$/, async(m, url, body, req) => workspaceRequest(body, req, { wait: Number(url.searchParams.get('wait')) || 0 })],
-  // C4a: the page's stage store and a person's preferences, written here with who wrote them
-  // (caller-writes.mjs) rather than by the page through Steve, which it still does while these are absent.
-  // Kept one release, for a page on an older release: a page now holds a stage with PUT /workspaces/<name>/stage.
-  ['PUT', /^\/workspaces\/stages$/, async(m, url, body, req) => callerWrites.stages(body, req)],
+  // C4a: a person's preferences, written here with who wrote them (caller-writes.mjs) rather than by
+  // the page through Steve. The stage store's route beside it went in step 10, a release after step 9
+  // gave the page PUT /workspaces/<name>/stage.
   ['PUT', /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})$/, async(m, url, body, req) => callerWrites.prefs(m[1], body, req)],
   // A stage held by hand, or let go: the one write of a manual stage since step 9 (stage-writes.mjs).
   ['PUT', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,120})\/stage$/, async(m, url, body, req) => stageChoose(m[1], body, req)],
@@ -7921,7 +8001,7 @@ const routes = [
   // What a leased workspace attaches when it needs it. Reachable by an agent from inside the
   // cluster (`$CLAUDE_HARNESS_API/tools/...`, which is what `bin/tools` calls) and by the page.
   ['GET', /^\/tools$/, async() => {
-    const namespaces = await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`).catch(() => ({ items: [] }));
+    const namespaces = kubeList('toolNamespaces') || await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`).catch(() => ({ items: [] }));
     const tools = [];
 
     for (const ns of namespaces.items || []) {
@@ -8850,7 +8930,7 @@ async function reconcileTeardown() {
 
   // 2) Namespaces still labelled for a workspace whose Installation is gone and which has no
   //    BundleDeployment to recreate it - a true remnant nothing will bring back.
-  const namespaces = await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_WORKSPACE) }`).catch(() => null);
+  const namespaces = kubeList('wsNamespaces') || await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_WORKSPACE) }`).catch(() => null);
 
   for (const ns of namespaces?.items || []) {
     const name = ns.metadata?.labels?.[LABEL_WORKSPACE];
@@ -8903,7 +8983,8 @@ async function reconcileTeardown() {
   //    installation nothing else owns, which is what fills the Apps list with dead rows. Remove
   //    any whose workspace installation is gone; deleting the installation takes its Bundle and
   //    namespace with it, and steps 1-3 above collect whatever Fleet leaves behind.
-  for (const inst of (await k8s(INSTANCES).catch(() => ({ items: [] }))).items || []) {
+  // The same Installations as above: it was a second LIST of them, a moment after the first.
+  for (const inst of instances.items || []) {
     if (inst.spec?.app !== PREVIEW_APP) {
       continue;
     }
@@ -9188,11 +9269,12 @@ async function keepRegistrar(workspaces) {
 
 async function reconcileRegistrar(instances) {
   // Local objects only; a downstream workspace's Deployment/pod live on its own cluster and are
-  // reported into DOWNSTREAM_STATE by the agent pod instead (it alone can reach them).
+  // reported into DOWNSTREAM_STATE by the agent pod instead (it alone can reach them). The
+  // informer's copies, each LISTed instead only when that copy cannot be vouched for.
   const [deps, pods, nss] = await Promise.all([
-    k8s(`/apis/apps/v1/deployments?labelSelector=${ encodeURIComponent(LABEL_WORKSPACE) }`).catch(() => null),
-    k8s(`/api/v1/pods?labelSelector=${ encodeURIComponent(LABEL_WORKSPACE) }`).catch(() => null),
-    k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_WORKSPACE) }`).catch(() => null),
+    kubeList('wsDeployments') || k8s(`/apis/apps/v1/deployments?labelSelector=${ encodeURIComponent(LABEL_WORKSPACE) }`).catch(() => null),
+    kubeList('wsPods') || k8s(`/api/v1/pods?labelSelector=${ encodeURIComponent(LABEL_WORKSPACE) }`).catch(() => null),
+    kubeList('wsNamespaces') || k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_WORKSPACE) }`).catch(() => null),
   ]);
 
   // These three reads DECIDE each local workspace's state. If any failed, a workspace whose objects
@@ -9208,7 +9290,7 @@ async function reconcileRegistrar(instances) {
   const depBy = byWorkspace(deps);
   const podBy = byWorkspace(pods);
   const nsBy = byWorkspace(nss);
-  const downstream = (await readDoc(DOWNSTREAM_STATE, 'state.json').catch(() => null)) || {};
+  const downstream = (await downstreamState().catch(() => null)) || {};
   const workspaces = [];
 
   /*
@@ -9303,20 +9385,64 @@ async function reconcileRegistrar(instances) {
   await keepRegistrar(workspaces);
 }
 
+/**
+ * Every workspace an Installation puts on a cluster other than `local`, `{ workspaces: [{ name,
+ * cluster }] }`: what registrar-state.sh reads its downstream Deployments for. The names and the rule
+ * are the script's own (a workspace label and a cluster label, a share or a preview left out).
+ */
+function registrarDownstream() {
+  const held = kube.list('instances');
+
+  if (!held) {
+    throw failure(503, 'dev-api is not watching the Installations just now; list them instead.');
+  }
+  const workspaces = [];
+
+  for (const inst of held) {
+    const name = inst.metadata?.labels?.[LABEL_WORKSPACE] || '';
+    const cluster = inst.metadata?.labels?.[LABEL_CLUSTER] || '';
+
+    if (name && cluster && cluster !== 'local' && !/^(preview|storybook)-/.test(name)) {
+      workspaces.push({ name, cluster });
+    }
+  }
+
+  return { workspaces: workspaces.sort((a, b) => a.name.localeCompare(b.name)) };
+}
+
+/** What the agent pod last reported of the downstream workspaces: the watched ConfigMap, else read. */
+async function downstreamState() {
+  const held = kube.list('downstream');
+
+  if (held) {
+    try {
+      return JSON.parse(held[0]?.data?.['state.json'] || '{}') || {};
+    } catch {
+      return {};
+    }
+  }
+
+  return readDoc(DOWNSTREAM_STATE, 'state.json');
+}
+
 /*
  * A workspace's terminal scripts, put back where its namespace lost them (terminalsToRepair).
  *
  * wsFinishNamespace writes them on every setup and every start; this is for a namespace that lost
- * them in between, which a re-render onto a changed App does. One cluster-wide LIST of `dev-terminal`
- * ConfigMaps per reconcile, against the namespaces the registrar has just listed. It was every tab's
- * sweep that checked, with a GET per workspace.
+ * them in between, which a re-render onto a changed App does, or a person deleting the ConfigMap. Run
+ * a few seconds after the informer sees a `dev-terminal` deleted, and on the registrar's clock against
+ * the namespaces it has just read, both from the informer's copies (a LIST only when it cannot vouch
+ * for them). It was every tab's sweep that checked, with a GET per workspace, then a LIST a reconcile.
  */
 const TERMINAL_REPAIR_GAP_MS = 10 * 60_000;
-/** namespace -> when it was last repaired, so one that cannot be is not tried on every tick. */
+/**
+ * namespace -> when it was last repaired, so one that cannot be is not tried on every tick. Cleared
+ * when the informer sees the ConfigMap arrive, so a repair that worked does not hold back the next.
+ */
 const terminalRepairs = new Map();
 
 const repairTerminals = singleFlight(async(namespaces) => {
-  const terminals = await k8s(`/api/v1/configmaps?fieldSelector=${ encodeURIComponent(`metadata.name=${ WS_TERMINAL_MAP }`) }`).catch(() => null);
+  const terminals = kubeList('terminals') || await k8s(`/api/v1/configmaps?fieldSelector=${ encodeURIComponent(`metadata.name=${ WS_TERMINAL_MAP }`) }`).catch(() => null);
 
   // A list that did not arrive says nothing is missing, not that everything is.
   if (!terminals) {
@@ -9397,16 +9523,106 @@ async function finishDeletes(instances, bundles) {
 
 // The fast loop: finish deletes and refresh the registrar. Separate from reconcileTeardown so the
 // nav stays fresh and deletes finish promptly without running the heavier orphan sweep as often.
+// Since step 10 it reads the informer's copies, runs on its clock for the disk (a tree has no watch)
+// and a few hundred milliseconds after any watched change (registrarSoon), and lists the Bundles only
+// when an Installation is waiting on them: that LIST was four a minute for a delete a day.
 async function reconcileWorkspaces() {
   const instances = await installations('reconcileWorkspaces');
 
   if (!instances) {
     return;
   }
-  const bundles = await k8s(BUNDLES).catch(() => null);
+  const finishing = (instances.items || []).some((i) => i.metadata?.deletionTimestamp && (i.metadata.finalizers || []).includes(CLEANUP_FINALIZER) && !i.spec?.provisionCluster?.enabled);
+  const bundles = finishing ? await k8s(BUNDLES).catch(() => null) : { items: [] };
 
   await finishDeletes(instances, bundles).catch((e) => console.error('[dev-api] finishDeletes failed:', e.message || e));
   await reconcileRegistrar(instances).catch((e) => console.error('[dev-api] reconcileRegistrar failed:', e.message || e));
+}
+
+/** The registrar rebuilt from the informer's copies a moment after a watched change: a burst of them is one rebuild. */
+const registrarSoon = informerSoon(() => reconcileWorkspaces().catch((e) => console.error('[dev-api] reconcileWorkspaces failed:', e.message || e)), 500);
+
+/** A lost `dev-terminal` put back a few seconds after the watch saw it go: long enough for its namespace's own deletion to show. */
+const terminalsSoon = informerSoon(async() => {
+  const namespaces = kube.list('wsNamespaces');
+
+  if (namespaces) {
+    await repairTerminals(namespaces).catch((e) => console.error('[dev-api] repairing terminal scripts failed:', e.message || e));
+  }
+}, 3_000);
+
+/** Each workspace's Installation as its status depends on it, to tell a change that matters from a status write. */
+const instanceSeen = new Map();
+
+function instanceIdentity(inst) {
+  const labels = inst?.metadata?.labels || {};
+
+  return [labels[LABEL_ROLE] || '', String(inst?.spec?.values?.repo || ''), inst?.metadata?.uid || '', inst?.metadata?.deletionTimestamp ? 'removing' : ''].join('|');
+}
+
+/**
+ * An Installation moved. Its workspace's status is derived again now (workspaceMoved, and the tick
+ * kicked) when what the status reads of it changed - made, removed, another repository, another role,
+ * made again under its name - rather than on the status tick's next pass; and the registrar is rebuilt.
+ */
+function instanceChanged(type, inst, prev) {
+  if (type === 'SYNCED') {
+    instanceSeen.clear();
+    for (const held of kube.list('instances') || []) {
+      if (held.metadata?.labels?.[LABEL_WORKSPACE]) {
+        instanceSeen.set(held.metadata.labels[LABEL_WORKSPACE], instanceIdentity(held));
+      }
+    }
+    registrarSoon();
+
+    return;
+  }
+  const name = inst?.metadata?.labels?.[LABEL_WORKSPACE] || prev?.metadata?.labels?.[LABEL_WORKSPACE] || '';
+  const identity = type === 'DELETED' ? '' : instanceIdentity(inst);
+
+  if (name && instanceSeen.get(name) !== identity) {
+    if (identity) {
+      instanceSeen.set(name, identity);
+    } else {
+      instanceSeen.delete(name);
+    }
+    workspaceMoved(name);
+    kickStatusTick();
+  }
+  registrarSoon();
+}
+
+/**
+ * What dev-api watches, and what each change sets off. Started once, at listen; each kind is listed,
+ * then watched for as long as the process runs (informer.mjs). Every reader of these kinds reads the
+ * copies (kubeList) and LISTs only when a copy cannot be vouched for.
+ */
+function watchKubernetes() {
+  const label = (key) => `labelSelector=${ encodeURIComponent(key) }`;
+  const named = (name) => `fieldSelector=${ encodeURIComponent(`metadata.name=${ name }`) }`;
+
+  kube.add('instances', { path: INSTANCES, onChange: instanceChanged });
+  kube.add('wsNamespaces', { path: '/api/v1/namespaces', query: label(LABEL_WORKSPACE), onChange: () => registrarSoon() });
+  kube.add('wsDeployments', { path: '/apis/apps/v1/deployments', query: label(LABEL_WORKSPACE), onChange: () => registrarSoon() });
+  kube.add('wsPods', { path: '/api/v1/pods', query: label(LABEL_WORKSPACE), onChange: () => registrarSoon() });
+  kube.add('downstream', { path: `/api/v1/namespaces/${ NAMESPACE }/configmaps`, query: named(DOWNSTREAM_STATE), onChange: () => registrarSoon() });
+  kube.add('terminals', {
+    path:     '/api/v1/configmaps',
+    query:    named(WS_TERMINAL_MAP),
+    onChange: (type, cm) => {
+      if (type === 'ADDED') {
+        terminalRepairs.delete(cm?.metadata?.namespace);
+      } else if (type === 'DELETED') {
+        terminalsSoon();
+      }
+    },
+  });
+  kube.add('toolNamespaces', {
+    path:     '/api/v1/namespaces',
+    query:    label(LABEL_TOOL),
+    onChange: (type, ns, prev) => toolsMoved(type === 'SYNCED' ? '' : ns?.metadata?.labels?.[LABEL_TOOL_OF] || prev?.metadata?.labels?.[LABEL_TOOL_OF] || ''),
+  });
+  kube.add('agentDefs', { path: `/api/v1/namespaces/${ NAMESPACE }/configmaps`, query: label('dev.rancher.io/kind=agent'), onChange: () => hubPublish((p) => p === '/automations/defs') });
 }
 
 // ── Workspace media (Review tab) ──────────────────────────────────────────────
@@ -9704,6 +9920,8 @@ const WATCHABLE = [
   // The Automations page. In memory or a small file each, so a few seconds costs nothing.
   [/^\/automations\/events$/, 3_000],
   [/^\/automations\/status$/, 3_000],
+  // Pushed by the informer when a definition is saved or removed; the minute is only the floor.
+  [/^\/automations\/defs$/, 60_000],
   // The VPN: whether it is up, and whether something is waiting for the person to log in.
   // Published by its routes (vpnChanged); read often only while the pod is moving through a login.
   [/^\/vpn$/, (status) => vpnWatchEvery(status, vpnLoggingIn > 0)],
@@ -10204,7 +10422,7 @@ async function serveEvents(req, socket, head) {
 // The Automations page has two halves and this is both of their back ends.
 //
 // **Events.** Two sources, recorded here whether or not anybody has a page open: a workspace's
-// stage moving (a Kubernetes watch on the store the dashboards write it into) and the GitHub
+// stage moving (recorded as this process writes the store, stageWritten) and the GitHub
 // issues and pull requests the token's owner is assigned (a poll every three minutes - GitHub has
 // no push channel for that; see automation-events.mjs). Each is a diff against what was kept
 // last time, written to `events.jsonl` on the workspaces disk, the newest AUTO_EVENTS_KEEP of them.
@@ -10242,7 +10460,7 @@ const auto = {
   events:    [],
   ids:       new Set(),
   state:     null,
-  defs:      { at: 0, list: [] },
+  defs:      { at: 0, list: [], version: -1 },
   cronSlot:  '',
   stagesAt:  0,
   polling:   false,
@@ -10250,6 +10468,11 @@ const auto = {
   pollFrom:  0,
   // From one, so a restart - every publish is one - reads what moved rather than everything.
   polls:     1,
+  // What fed the tick the stage store's watch. Nothing does since step 10 took the watch away (dev-api
+  // writes the store and records each write's events as it makes it, stageWritten), so `live` stays
+  // false and the tick reads the store once a minute when nothing has: for another replica's write
+  // during a roll, which step 12's forwarding will take away. Kept in this shape because B4c pins the
+  // tick that reads it byte for byte until its switch.
   stageFeed: {
     live: false, error: '', pending: undefined, since: ''
   },
@@ -10371,6 +10594,7 @@ function autoLease() {
 
   if (held && held.holder !== AUTO_HOST && now - (Date.parse(held.at) || 0) < AUTO_LEASE_MS) {
     auto.holder = false;
+    listingDocHeld = false;
 
     return false;
   }
@@ -10379,6 +10603,7 @@ function autoLease() {
   } catch (e) {
     console.error('[dev-api] automations: the lease could not be written:', e.message || e);
     auto.holder = false;
+    listingDocHeld = false;
 
     return false;
   }
@@ -10389,7 +10614,15 @@ function autoLease() {
     loadWorkspaceStatuses();
     console.log(`[dev-api] automations: recording events as ${ AUTO_HOST }`);
   }
+  const took = mine && !auto.holder;
+
   auto.holder = mine;
+  if (!mine) {
+    listingDocHeld = false;
+  } else if (took) {
+    // The conversation listing is the holder's too: one now, rather than at the floor's next minute.
+    listingTick().catch((e) => console.error('[dev-api] conversation listing failed:', e.message || e));
+  }
 
   return mine;
 }
@@ -10436,12 +10669,21 @@ function autoAppend(events) {
 
 const autoMuted = (event) => !!event.workspace && auto.state.mutes.includes(event.workspace);
 
-/** The definitions, as agent-defs.ts writes them. Ten seconds old at most. */
+/**
+ * The definitions, as agent-defs.ts writes them: the informer's copy of their ConfigMaps, parsed again
+ * only when it has moved (its version); a LIST, ten seconds old at most, while it cannot vouch for it.
+ */
 async function automationDefs(force = false) {
-  if (!force && Date.now() - auto.defs.at < 10_000) {
+  const held = kube.list('agentDefs');
+  const version = kube.version('agentDefs');
+
+  if (held && auto.defs.version === version && auto.defs.at) {
     return auto.defs.list;
   }
-  const list = await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps?labelSelector=dev.rancher.io%2Fkind%3Dagent`);
+  if (!held && !force && Date.now() - auto.defs.at < 10_000) {
+    return auto.defs.list;
+  }
+  const list = held ? { items: held } : await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps?labelSelector=dev.rancher.io%2Fkind%3Dagent`);
   const defs = (list.items || []).map((cm) => {
     try {
       const def = JSON.parse(cm.data?.['agent.json'] || '');
@@ -10452,7 +10694,7 @@ async function automationDefs(force = false) {
     }
   }).filter(Boolean);
 
-  auto.defs = { at: Date.now(), list: defs };
+  auto.defs = { at: Date.now(), list: defs, version: held ? version : -1 };
 
   return defs;
 }
@@ -11147,82 +11389,6 @@ async function readStagesMap() {
       return '{}';
     }
     throw e;
-  }
-}
-
-/**
- * The stage store, watched. Every process watches - it is one long request - and the one
- * recording takes what arrives on its next tick, which this brings forward. A watch the apiserver
- * ends (it ends them all eventually) is reopened from a fresh read.
- *
- * Since step 9 dev-api is the store's one writer and the process that records events records its
- * own writes' as it makes them (stageWritten), so this sees nothing new in those. It stays for one
- * release for the writes that are not that process's: a page on an older release writing the store
- * through Steve, and a second replica's PUT /workspaces/<name>/stage during a roll.
- */
-async function watchStageStore() {
-  let wait = 1_000;
-
-  for (;;) {
-    try {
-      // The LIST's version, not the ConfigMap's own. A ConfigMap nobody has written for a while has
-      // a version older than the apiserver's watch window, and a watch from it fails at once with
-      // "too old resource version" - which is how this sat at once a minute instead of live. The
-      // list's version is now, whatever the item's is.
-      const list = await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps?fieldSelector=metadata.name%3D${ STAGES_MAP }`);
-      const cm = (list.items || [])[0] || null;
-      const rv = list.metadata?.resourceVersion || '';
-
-      auto.stageFeed.pending = cm?.data?.['stages.json'] ?? '{}';
-      setTimeout(() => automationTick().catch(() => {}), 0);
-      const response = await fetch(`${ ROOT }/api/v1/namespaces/${ NAMESPACE }/configmaps?watch=1&fieldSelector=metadata.name%3D${ STAGES_MAP }&timeoutSeconds=900${ rv ? `&resourceVersion=${ rv }` : '' }`, { headers: { authorization: `Bearer ${ TOKEN }` } });
-
-      if (!response.ok || !response.body) {
-        throw new Error(`the watch answered ${ response.status }`);
-      }
-      auto.stageFeed = {
-        ...auto.stageFeed, live: true, error: '', since: new Date().toISOString()
-      };
-      wait = 1_000;
-      const decoder = new TextDecoder();
-      const reader = response.body.getReader();
-      let buffer = '';
-
-      for (;;) {
-        const { done, value } = await reader.read();
-
-        if (done) {
-          break;
-        }
-        buffer += decoder.decode(value, { stream: true });
-        let nl;
-
-        while ((nl = buffer.indexOf('\n')) >= 0) {
-          const line = buffer.slice(0, nl);
-
-          buffer = buffer.slice(nl + 1);
-          let change = null;
-
-          try {
-            change = JSON.parse(line);
-          } catch {
-            continue;
-          }
-          if (change.type === 'ERROR') {
-            throw new Error(change.object?.message || 'the watch expired');
-          }
-          if (change.object?.kind === 'ConfigMap' && change.type !== 'DELETED') {
-            auto.stageFeed.pending = change.object.data?.['stages.json'] ?? '{}';
-            setTimeout(() => automationTick().catch(() => {}), 0);
-          }
-        }
-      }
-    } catch (e) {
-      auto.stageFeed.error = String(e?.message || e).slice(0, 200);
-      wait = Math.min(30_000, wait * 2);
-    }
-    auto.stageFeed.live = false;
-    await new Promise((resolve) => setTimeout(resolve, wait));
   }
 }
 
@@ -12291,9 +12457,10 @@ async function writeDerivedStages(changes, seen) {
 /**
  * A write of the store this process made, told to the automations as it is made (step 9): the
  * `stage.changed` events since the stages they last took, a manual choice's as much as a derived
- * one's. The diff is the watch's (stageEvents over the same baseline), so the ids are the ones the
- * watch would make and the watch finds nothing new when the write reaches it. Only the process that
- * records events does this; another one's write reaches that process through the watch.
+ * one's. The diff is takeStages' (stageEvents over the same baseline), so the ids are the ones a read
+ * of the store would make, and a read finds nothing new when it reaches the write. Only the process
+ * that records events does this; another one's write reaches that process through its read once a
+ * minute (automationTick), now the store's watch has gone (step 10).
  */
 async function stageWritten(merged) {
   if (!auto.holder || !auto.state) {
@@ -15884,6 +16051,9 @@ function scheduleHousekeeping(delay) {
 server.listen(PORT, () => {
   console.log(`[dev-api] listening on :${ PORT }`);
 
+  // The objects the loops below read, listed and then watched (step 10): started first, so the first
+  // ticks find a copy to read rather than each LISTing for themselves.
+  watchKubernetes();
   scheduleHousekeeping(firstSweepDelay());
   setInterval(() => restIdle().catch((e) => console.error('[dev-api] closing idle conversations failed:', e.message || e)), REST_EVERY_MS);
 
@@ -15896,6 +16066,8 @@ server.listen(PORT, () => {
 
   // The fast loop: project the registrar the sidebar reads and finish deletes, more often than the
   // heavier orphan sweep above so the nav stays fresh and a delete completes within a few seconds.
+  // Since step 10 a watched change rebuilds the registrar at once (registrarSoon) and this reads the
+  // informer's copies; its clock is for the disk, where a tree comes and goes with no event.
   const fast = () => reconcileWorkspaces().catch((e) => console.error('[dev-api] reconcileWorkspaces tick failed:', e.message || e));
 
   setTimeout(fast, 3_000);
@@ -15917,10 +16089,9 @@ server.listen(PORT, () => {
   setTimeout(() => followAgents().catch((e) => console.error('[dev-api] agents-api\'s change stream stopped:', e.message || e)), 5_000);
   setInterval(listingFloor, AGENTS_LISTING_FLOOR_MS / 4);
 
-  // Automations: the events log and its runs. Watched and ticked in every process; recorded by
-  // the one holding the lease, which it gives back on the way out so a rollout hands over in a
-  // tick rather than in AUTO_LEASE_MS.
-  watchStageStore();
+  // Automations: the events log and its runs. Ticked in every process; recorded by the one holding
+  // the lease, which it gives back on the way out so a rollout hands over in a tick rather than in
+  // AUTO_LEASE_MS.
   setTimeout(() => automationTick().catch(() => {}), 8_000);
   // Workspace statuses: derived by the same process, after the automations tick has taken the lease.
   setTimeout(() => workspaceStatusTick().catch(() => {}), 12_000);

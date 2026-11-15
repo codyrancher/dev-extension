@@ -125,6 +125,18 @@ case "${1:-start}" in
     ;;
 esac
 
+# The downstream registrar loop (registrar-state.sh), started when none is running. boot.sh starts it
+# once, at the pod's start; a seed that lands in a pod already up reaches this script first, because
+# dev-api's supervisor restarts this service when the seed moves, so this is where a copy from before
+# the loop could replace itself (step 10) is taken over. The loop itself replaces any other copy. In a
+# subshell and backgrounded: it is never a reason for this script to fail or to wait.
+(
+  reg=$(cat /tmp/.registrar-state.pid 2>/dev/null || true)
+  if [ -f "$SEED/registrar-state.sh" ] && ! { [ -n "$reg" ] && grep -q registrar-state "/proc/$reg/cmdline" 2>/dev/null; }; then
+    setsid /bin/sh "$SEED/registrar-state.sh" >> /workspace/.registrar.log 2>&1 &
+  fi
+) || true
+
 # Already supervised: say so and leave. Two tabs racing to start this is the normal case, not
 # an error, and the second one has nothing to do.
 if held; then

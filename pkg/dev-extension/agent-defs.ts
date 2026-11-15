@@ -188,9 +188,10 @@ export function skillOf(prompt: string): string {
 /**
  * Words the API's own paths use under /automations, which no automation can be called. `team` since
  * C4b: dev-api's `PUT /automations/team` is the team, so a definition called that could never be
- * saved through `PUT /automations/<name>`, and dev-api refuses it.
+ * saved through `PUT /automations/<name>`, and dev-api refuses it. `defs` since step 10, which is the
+ * list of them (`GET /automations/defs`).
  */
-const RESERVED = new Set(['events', 'status', 'runs', 'mutes', 'team']);
+const RESERVED = new Set(['events', 'status', 'runs', 'mutes', 'team', 'defs']);
 
 export function validName(name: string): boolean {
   return /^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$/.test(name) && !RESERVED.has(name);
@@ -198,22 +199,44 @@ export function validName(name: string): boolean {
 
 // ── Definitions ─────────────────────────────────────────────────────────────────────────────
 
+/** A saved definition as the page reads it: its triggers in today's shape, and no review action. */
+function defOf(def: Json): AgentDef | null {
+  if (!def?.name) {
+    return null;
+  }
+  def.triggers = triggersOf(def);
+
+  // One saved when a review was an action of its own reads as the script that does it now.
+  return withoutReviewAction(def);
+}
+
 function parseDef(cm: Json): AgentDef | null {
   try {
-    const def = JSON.parse(cm?.data?.['agent.json'] || '');
-
-    if (!def?.name) {
-      return null;
-    }
-    def.triggers = triggersOf(def);
-
-    // One saved when a review was an action of its own reads as the script that does it now.
-    return withoutReviewAction(def);
+    return defOf(JSON.parse(cm?.data?.['agent.json'] || ''));
   } catch {
     return null;
   }
 }
 
+/**
+ * The definitions dev-api runs, as a topic since step 10: pushed when one is saved or removed, from
+ * dev-api's watch of their ConfigMaps. It replaced the Automations page's Steve list every 15 s.
+ */
+export const DEFS_PATH = '/automations/defs';
+
+/** The topic's answer, `{ defs }`, as the page lists definitions; null when it is not one. */
+export function defsOf(answer: Json): AgentDef[] | null {
+  if (!Array.isArray(answer?.defs)) {
+    return null;
+  }
+
+  return (answer.defs as Json[])
+    .map((def) => defOf({ ...def }))
+    .filter((d): d is AgentDef => !!d)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Every definition, read through Steve: the page's first read, and its read after a save or a removal. */
 export async function listAgents(): Promise<AgentDef[]> {
   const cms = await devFetch(`${ BASE }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }?labelSelector=${ KIND_LABEL }%3Dagent`).catch(() => null);
 

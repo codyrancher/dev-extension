@@ -30,6 +30,7 @@ import { uiAggStatusesOf } from '../ui-aggregator-read.mjs';
 import { UI_AGG_STATUSES } from '../ui-aggregator-api/names.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { step9Share, STEP9_SCATTERED, C5_DEV_API } from './step9-share.mjs';
+import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -422,10 +423,11 @@ test('the writer and the events are wired where the tick and the route write', (
   assert.match(server, /const stageChoose = stageWriteRouteFor\(\{\n\s+inputs: stageChoiceInputs,\n\s+write: {2}\(records\) => writeDerivedStages\(records\),\n\s+tick: {3}statusTickNow,/);
   assert.match(server, /\['PUT', \/\^\\\/workspaces\\\/\(\[a-z0-9\]\[a-z0-9-\]\{0,120\}\)\\\/stage\$\/, async\(m, url, body, req\) => stageChoose\(m\[1\], body, req\)\],/);
   assert.match(server, /'\/workspaces\/\{name\}\/stage': \{\n\s+put: \{\n\s+operationId: 'holdWorkspaceStage',/);
-  // The tick hands its write `seen`, the store as it read it; the watch stays one release, guarded.
+  // The tick hands its write `seen`, the store as it read it; the store's watch stayed one release and
+  // went in step 10, leaving the tick's read once a minute, which takeStages guards the same way.
   assert.match(server, /await writeDerivedStages\(changes, stored\)\.catch\(/);
   assert.match(fnOf(server, 'async function takeStages('), /const after = stageWriteNewer\(wsStatus\.stored, read\);/);
-  assert.match(server, /\n {2}watchStageStore\(\);\n/);
+  assert.doesNotMatch(server, /watchStageStore/);
   // The route's inputs are the ones the status was derived from, and the tick it runs reads nothing again.
   const inputs = fnOf(server, 'async function stageChoiceInputs(');
 
@@ -696,7 +698,7 @@ test('the size budgets hold: the aggregator as the PUT carries it, dev-api as se
   const share = step9Share(devSource);
 
   assert.ok(share > 12_000 && share < 20_000, `step 9's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP9_SCATTERED <= C5_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 9's`);
+  assert.ok(devSource.length - share - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED <= C5_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 9's`);
   for (const name of ['function stageWriteMerge(', 'function stageWriterFor(', 'function stageWriteRouteFor(', 'function basisOf(', 'function jiraStageOf(', 'function deriveBugStatus(']) {
     assert.ok(devSource.includes(name), name);
   }

@@ -141,6 +141,8 @@ function listing({ api, pod = { metadata: { name: 'agent-abc' } }, items = {}, c
     },
     agentPod:            async() => pod,
     conversationDoc:     async() => doc,
+    // Since step 10 only the process holding the automations lease lists: this one does.
+    auto:                { holder: true },
     writeConversations:  async(next, changed) => {
       if (changed) {
         writes.push(next);
@@ -172,7 +174,7 @@ function listing({ api, pod = { metadata: { name: 'agent-abc' } }, items = {}, c
   };
   const code = [
     line('let agentsHeld ='), line('let listingReadAt ='), line('const listingWants ='), line('let agentPodSeen ='),
-    line('let watch ='), line('let ticking ='), line('let tickingAgain ='), line('let noAgentPod ='),
+    line('let watch ='), line('let ticking ='), line('let tickingAgain ='), line('let noAgentPod ='), line('let listingDocHeld ='),
     line('const STALE_MS ='), line('const GONE_TTL_MS ='), line('const ITEM_CAP ='), line('const SETTLED ='),
     slice('listingTick'), slice('agentsOne'), slice('listingWork'), slice('listingFailed'), slice('agentPodNamed'), slice('agentsFrame'),
     slice('foldOne'), slice('absorb'), slice('once'), slice('note'), slice('freshness'),

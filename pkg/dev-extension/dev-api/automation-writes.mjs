@@ -19,10 +19,10 @@ export const AUTOMATION_WRITE_BY = 'dev.rancher.io/written-by';
 /**
  * An automation's name, as agent-defs.ts allows it, and not a word dev-api's own routes under
  * /automations use: `PUT /automations/team` is the team, so a definition called that could not be
- * reached by its own route.
+ * reached by its own route; `defs` since step 10, which is the list of them.
  */
 const AUTOMATION_WRITE_NAME = /^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$/;
-const AUTOMATION_WRITE_RESERVED = ['events', 'status', 'runs', 'mutes', 'team'];
+const AUTOMATION_WRITE_RESERVED = ['events', 'status', 'runs', 'mutes', 'team', 'defs'];
 
 /** Whether `name` may be an automation's. */
 export function automationWriteNameOk(name) {

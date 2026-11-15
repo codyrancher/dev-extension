@@ -19,7 +19,13 @@ test('a pushed frame in a hidden tab is kept, not acted on, and handed over newe
 });
 
 test('the timers that ran in every tab run only while the tab is seen', () => {
-  for (const file of ['components/DevSidebar.vue', 'components/WorkspaceRail.vue', 'pages/MyWork.vue', 'components/WorkspacePreview.vue', 'components/automations/AutomationsTab.vue']) {
+  // AutomationsTab's 15 s list went in step 10: it watches dev-api's /automations/defs, which events.ts
+  // holds while the tab is hidden like every other frame.
+  const automations = source('components/automations/AutomationsTab.vue');
+
+  assert.doesNotMatch(automations, /setInterval\(|everyWhileShown\(/, 'AutomationsTab has no timer of its own');
+  assert.match(automations, /watch\(DEFS_PATH, /);
+  for (const file of ['components/DevSidebar.vue', 'components/WorkspaceRail.vue', 'pages/MyWork.vue', 'components/WorkspacePreview.vue']) {
     const text = source(file);
 
     assert.doesNotMatch(text, /setInterval\(/, `${ file } has no ungated interval`);

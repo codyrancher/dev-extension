@@ -51,6 +51,7 @@ import { c4Share, C4_SCATTERED } from './c4-share.mjs';
 import { c4bShare, C4B_SCATTERED } from './c4b-share.mjs';
 import { c5Share, C5_SCATTERED } from './c5-share.mjs';
 import { step9Share, STEP9_SCATTERED } from './step9-share.mjs';
+import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -793,7 +794,7 @@ test('both size budgets hold, and B4c\'s pieces are what dev-api grew by', () =>
   assert.ok(share > 20_000 && share < 34_000, `B4c's pieces: ${ share } bytes`);
   // Step C3's caller gate, C4a's callers' writes and C4b's automation writes came after, measured out as
   // this measures B4c's (tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).
-  const c3 = c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED + c4bShare(devSource) + C4B_SCATTERED + c5Share(devSource) + C5_SCATTERED + step9Share(devSource) + STEP9_SCATTERED;
+  const c3 = c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED + c4bShare(devSource) + C4B_SCATTERED + c5Share(devSource) + C5_SCATTERED + step9Share(devSource) + STEP9_SCATTERED + step10Share(devSource) + STEP10_SCATTERED;
 
   assert.ok(devSource.length - share - c3 < B4B_DEV_API + B4C_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it B4c's pieces and ${ c3 } C3's`);
 });

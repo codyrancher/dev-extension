@@ -712,5 +712,7 @@ test('the conversations document is served from memory between listings, which r
 
   assert.match(body('conversationDoc'), /Date\.now\(\) - memo\.at < AGENTS_LISTING_FLOOR_MS/, 'as long as the listing floor, not two seconds');
   assert.match(body('writeConversations'), /^[^]*?memo = \{ at: Date\.now\(\), doc \};[^]*?if \(!changed\)/, 'every write, changed or not, sets the memo first');
-  assert.match(body('absorb'), /conversationDoc\(true\)/, 'every listing reads it through');
+  // Since step 10 the listing is the lease holder's alone, so it reads the document through once and
+  // then holds it (refactor-step10.test.mjs); before, every listing read it through.
+  assert.match(body('absorb'), /conversationDoc\(!listingDocHeld\)/, 'the first listing as the holder reads it through');
 });

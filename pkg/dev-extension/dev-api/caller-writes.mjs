@@ -11,17 +11,14 @@
 // no caller and records none: an absent `by` means "not known", never "nobody", and a `by` the request
 // itself carries is dropped, so the only way a name gets into a record is through the gate.
 //
-// Also here, the two routes C4a adds for writes the page used to make through Steve: the stage store
-// and a person's preferences. Each does what the page did - merge by workspace, merge by top-level
-// field - and adds only the writer; step 9 (one writer for stages) and step 13 (PATCH for prefs) are
-// still to come and change neither. Inlined into server.mjs by scripts/gen-dev-api.mjs, so every
-// top-level name starts with `callerWrite`/`CALLER_WRITE`.
+// Also here, the route C4a adds for a write the page used to make through Steve: a person's
+// preferences, merged by top-level field as the page merged them, with only the writer added; step 13
+// (PATCH for prefs) is still to come. Its twin for the stage store went in step 10, a release after
+// step 9 made dev-api the store's one writer. Inlined into server.mjs by scripts/gen-dev-api.mjs, so
+// every top-level name starts with `callerWrite`/`CALLER_WRITE`.
 
 /** The annotation a person's preferences ConfigMap names its last writer in. */
 export const CALLER_WRITE_PREFS_BY = 'dev.rancher.io/written-by';
-
-/** A workspace's name, as dev-api's widest workspace route takes it. */
-const CALLER_WRITE_WORKSPACE = /^[a-z0-9][a-z0-9-]{0,120}$/;
 
 /** The person behind a request, as dev-api's gate believed them; '' when nobody was claimed. */
 export function callerWriteName(req) {
@@ -35,31 +32,6 @@ export function callerWriteStamp(record, who, key = 'by') {
   delete rest[key];
 
   return who ? { ...rest, [key]: who } : rest;
-}
-
-/**
- * The stage records a page sends (`{ records: { <workspace>: <record> } }`), each stamped with who sent
- * them, or `{ error }`: a workspace's name for each key and a record that says a stage.
- */
-export function callerWriteStages(body, who) {
-  const records = body?.records;
-
-  if (!records || typeof records !== 'object' || Array.isArray(records) || !Object.keys(records).length) {
-    return { error: 'records is required: { <workspace>: <stage record> }' };
-  }
-  const stamped = {};
-
-  for (const [name, record] of Object.entries(records)) {
-    if (!CALLER_WRITE_WORKSPACE.test(name)) {
-      return { error: `${ name } is not a workspace's name` };
-    }
-    if (!record || typeof record !== 'object' || Array.isArray(record) || typeof record.stage !== 'string' || !record.stage) {
-      return { error: `the record for ${ name } says no stage` };
-    }
-    stamped[name] = callerWriteStamp(record, who);
-  }
-
-  return { records: stamped };
 }
 
 /**
@@ -93,31 +65,12 @@ export function callerWritePrefs(existing, changes, {
 }
 
 /**
- * The two routes, given server.mjs's apiserver client (`k8s(path, init)`, throwing an Error with the
- * status), its namespace, its `failure(status, message)` and the stage store's writer
- * (`writeStages(records)`: the merged store, or nothing when it could not be written).
+ * The route, given server.mjs's apiserver client (`k8s(path, init)`, throwing an Error with the
+ * status), its namespace and its `failure(status, message)`.
  *
- *   PUT /workspaces/stages   `{ records }`: merged into the stage store; answers `{ stages }`
  *   PUT /prefs/<owner>       the fields that change: merged into dev-prefs-<owner>; answers `{ prefs }`
  */
-export function callerWritesFor({
-  k8s, namespace, failure, writeStages,
-}) {
-  async function stages(body, req) {
-    const asked = callerWriteStages(body, callerWriteName(req));
-
-    if (asked.error) {
-      throw failure(400, asked.error);
-    }
-    const merged = await writeStages(asked.records);
-
-    if (!merged) {
-      throw failure(409, 'the stage store was not written: it does not parse, or it changed under three writes in a row');
-    }
-
-    return { stages: merged };
-  }
-
+export function callerWritesFor({ k8s, namespace, failure }) {
   async function prefs(owner, changes, req) {
     if (!changes || typeof changes !== 'object' || Array.isArray(changes)) {
       throw failure(400, 'the body is the preferences that change: { <field>: <value> }');
@@ -145,5 +98,5 @@ export function callerWritesFor({
     throw failure(409, `${ name } changed under three writes in a row`);
   }
 
-  return { stages, prefs };
+  return { prefs };
 }

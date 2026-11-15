@@ -8,6 +8,10 @@
 // What C4a changed inside code that was already there - the gate's refusal marked, `by` on the setup
 // record and its summary, the review run and a submitted comment, the stage writer answering what it
 // wrote, and the handlers that now take the request - is C4_SCATTERED. Not a test file itself.
+//
+// Step 10 took out the stage store's route (PUT /workspaces/stages), its spec entry and its half of
+// the module, a release after step 9 replaced it; this measures what C4a left, so the pins that take
+// C4a's share out still hold dev-api to what they held it to.
 
 /** The bytes C4a added inside code that was already there, measured when it was built: 421. */
 export const C4_SCATTERED = 600;
@@ -42,12 +46,11 @@ export function c4Share(src) {
 
     return to - at;
   };
-  const stagesRoute = "[ 'PUT', /^\\/workspaces\\/stages$/";
+  const prefsRoute = "[ 'PUT', /^\\/prefs\\/(";
 
   return piece('const CALLER_WRITE_PREFS_BY = ', end('function callerWritesFor(')) +
-    piece("'/workspaces/stages': {", before("'/workspaces/stages': {", "'/workspaces/{name}': {")) +
     piece("'/prefs/{owner}': {", before("'/prefs/{owner}': {", "'/focus': {")) +
     piece('const callerWrites = callerWritesFor({', after('const callerWrites = callerWritesFor({', '});\n')) +
-    piece(stagesRoute, after(stagesRoute, 'callerWrites.prefs(m[1], body, req) ], ')) +
+    piece(prefsRoute, after(prefsRoute, 'callerWrites.prefs(m[1], body, req) ], ')) +
     piece("if (vouched.caller && req.method !== 'GET') {", after("if (vouched.caller && req.method !== 'GET') {", '}\n'));
 }

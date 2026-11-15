@@ -250,7 +250,7 @@ function repairer(list) {
   const finished = [];
   const start = server.indexOf('const TERMINAL_REPAIR_GAP_MS');
   const code = server.slice(start, server.indexOf('\n});\n', start) + 5);
-  const make = new Function('k8s', 'terminalsToRepair', 'singleFlight', 'LABEL_WORKSPACE', 'wsDeletingNames', 'wsFinishNamespace', 'WS_TERMINAL_MAP', `${ code }\nreturn repairTerminals;`);
+  const make = new Function('k8s', 'kubeList', 'terminalsToRepair', 'singleFlight', 'LABEL_WORKSPACE', 'wsDeletingNames', 'wsFinishNamespace', 'WS_TERMINAL_MAP', `${ code }\nreturn repairTerminals;`);
 
   return {
     calls,
@@ -264,6 +264,8 @@ function repairer(list) {
 
         return { items: list };
       },
+      // No informer copy to read (step 10's own test reads one): the LIST it falls back to.
+      () => null,
       terminalsToRepair,
       singleFlight,
       LABEL,

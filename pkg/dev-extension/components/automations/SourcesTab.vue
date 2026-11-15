@@ -233,7 +233,7 @@ export default {
         <span class="source__who">{{ stages.live ? 'live' : 'read every minute' }}</span>
       </template>
       <p class="source__what">
-        The in-cluster API works out every workspace's stage itself - from the pull request, which it reads again when GitHub says it moved, and the agent's state - and stores it. The store is watched, so a stage moving is an event the moment it is stored, whether or not a dashboard is open.
+        The in-cluster API works out every workspace's stage itself - from the pull request, which it reads again when GitHub says it moved, and the agent's state - and stores it. It is the store's one writer, so a stage moving is an event the moment it writes it, whether or not a dashboard is open; the store is read back once a minute only for a write another copy of the API made while two were running.
       </p>
       <Facts layout="tiles">
         <div v-if="stages.since">

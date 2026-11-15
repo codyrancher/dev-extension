@@ -5,11 +5,11 @@
  * rest: every run, and every event that reached it without running it, with the list or the
  * constraint that stopped it.
  *
- * Definitions are read from their ConfigMaps (agent-defs.ts); runs and attempts are dev-api's,
- * watched (`/automations/status`), so a run an event, a schedule or another dashboard starts shows
- * up here as it happens.
+ * Definitions are read from their ConfigMaps once (agent-defs.ts) and then watched as dev-api's
+ * `/automations/defs` (step 10), which it pushes when one is saved or removed; runs and attempts are
+ * dev-api's, watched (`/automations/status`), so a run an event, a schedule or another dashboard
+ * starts shows up here as it happens.
  */
-import { everyWhileShown } from '../../read-pacing.mjs';
 import { Banner } from '@components/Banner';
 import { RcButton } from '@components/RcButton';
 import DevDialog from '../DevDialog.vue';
@@ -23,7 +23,7 @@ import '../../design/studio';
 import { NarrowMixin } from '../../design/narrow';
 import { narrowed } from '../../issue-table';
 import {
-  listAgents, listRuns, runAutomation, deleteAgent, saveAgent, skillOf, triggersOf
+  listAgents, listRuns, runAutomation, deleteAgent, saveAgent, skillOf, triggersOf, DEFS_PATH, defsOf
 } from '../../agent-defs';
 import { watch } from '../../events';
 import { STATUS_PATH, duration, stamp } from '../../automations';
@@ -95,7 +95,7 @@ export default {
       status:   { runs: {}, attempts: {} },
       error:    '',
       loaded:   false,
-      timer:    null,
+      stopDefs: null,
       unwatch:  null,
       /** The automation whose runs are open: its definition, every run once read, its attempts. */
       open:     null,
@@ -177,15 +177,22 @@ export default {
   },
 
   mounted() {
-    // Only while the tab is seen (everyWhileShown).
-    this.timer = everyWhileShown(() => this.refresh(), 15000);
+    // Pushed by dev-api when a definition is saved or removed; it was a Steve list every 15 s.
+    this.stopDefs = watch(DEFS_PATH, (value) => {
+      const defs = defsOf(value);
+
+      if (defs) {
+        this.agents = defs;
+        this.loaded = true;
+      }
+    }, { every: 60000 });
     this.unwatch = watch(STATUS_PATH, (value) => {
       this.status = value || { runs: {}, attempts: {} };
     }, { every: 5000 });
   },
 
   beforeUnmount() {
-    this.timer?.();
+    this.stopDefs?.();
     this.unwatch?.();
   },
 

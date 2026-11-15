@@ -1094,6 +1094,8 @@ function listingRig({ api, items = {}, gap = () => null }) {
     },
     agentPod:           async() => ({ metadata: { name: 'agent-abc' } }),
     conversationDoc:    async() => doc,
+    // Since step 10 only the process holding the automations lease lists: this one does.
+    auto:               { holder: true },
     writeConversations: async(next, changed) => {
       if (changed) {
         doc = next;
@@ -1126,7 +1128,7 @@ function listingRig({ api, items = {}, gap = () => null }) {
   };
   const code = [
     line('let agentsHeld ='), line('let listingReadAt ='), line('const listingWants ='), line('let agentPodSeen ='),
-    line('let watch ='), line('let ticking ='), line('let tickingAgain ='), line('let noAgentPod ='),
+    line('let watch ='), line('let ticking ='), line('let tickingAgain ='), line('let noAgentPod ='), line('let listingDocHeld ='),
     line('const GONE_TTL_MS ='), line('const ITEM_CAP ='), line('const SETTLED ='),
     ...['listingTick', 'agentsOne', 'listingWork', 'listingFailed', 'agentPodNamed', 'agentsFrame', 'foldOne', 'absorb', 'once', 'note'].map(slice),
   ].join('\n');

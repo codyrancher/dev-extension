@@ -63,7 +63,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | done in shadow (B1-B4b live; B4c's events in shadow until the switch, judged after a week of real traffic, about 2026-11-22) | 0.3.779-0.3.785 |
 | C | ui-aggregator-api as an aggregated API that knows the caller | done (C1-C5; C6 skipped: one person per cluster) | 0.3.786-0.3.792 |
 | 9 | Stage single writer, plus the Jira bug stage | done | 0.3.793 |
-| 10 | One Kubernetes informer in dev-api | todo | |
+| 10 | One Kubernetes informer in dev-api; step 9's leftovers out | built, to verify | |
 | 11 | Retire the browser's reconcilers (installation stays) | todo | |
 | 12 | A real Lease object; writes forwarded to the holder | todo | |
 | 13 | Prefs `PATCH` (owner on writes skipped: one person per cluster) | todo | |
@@ -2868,6 +2868,215 @@ and the aggregator's budget argued again.
   rail "Stage set by hand."; let go - back to the derived stage at once; no other record moved but by the
   tick; deleted, its namespace gone. It leaves the throwaway's record in the store, as every deleted
   workspace's stays, and its events in the log.
+
+## Step 10: one Kubernetes informer in dev-api
+
+### 10, as built
+
+- **What was there.** Six clocks in dev-api listed the same objects (measured read-only on 0.3.793, a
+  quiet 30 minutes, 16:08-16:38Z, no page open): the Installations 14.7 times a minute (the registrar's
+  15 s reconcile, the status tick and `githubWanted` at 15 s each, the teardown twice a minute, the tool
+  sweep), the workspace-labelled namespaces 5.8, pods 4.2, Deployments 3.9, the Bundles 4.8, every
+  `dev-terminal` ConfigMap and the automation definitions 8.0 between them, the downstream state
+  ConfigMap about 4 GETs; 49.7 apiserver calls a minute in all. With pages open and a workspace made and
+  removed (15:59-16:06Z) it was 75.7, adding a namespace GET per tool kind per `/tools` read (6.4). In
+  the agent pod `registrar-state.sh` listed every Installation and `kubectl apply`d the downstream
+  ConfigMap every 15 s, with a fresh `lastSeen` that made each pass a write. Already done before this
+  step: the browser's `dev-terminal` ensures went in step 4 (api.ts has none; `tests/refactor-step4`
+  says so), and dev-api repaired a missing one by a LIST on every 15 s reconcile. There was no
+  `/automations/defs`; AutomationsTab listed the definitions through Steve every 15 s. The watches dev-api
+  already ran: the stage store's (step 9's leftover) and the automations' resource triggers, which are
+  the person's own definitions and stay theirs.
+- **The informer** (`dev-api/informer.mjs`, inlined; every name `informer*`/`INFORMER_*`). Per kind: a
+  LIST, kept by namespace/name with `managedFields` dropped, and the List's resourceVersion (never an
+  item's: the reason `watchStageStore` once sat at a minute); then a WATCH from it with
+  `allowWatchBookmarks`, `timeoutSeconds` picked at random in 300-600 (client-go's spread, so the kinds
+  do not reconnect together). A watch the apiserver ends is watched again at once from the last version
+  seen (an event's or a bookmark's), with no LIST; a connection that drops is resumed the same way after
+  a second. A 410, as the open's status or as an ERROR event ("too old resource version"), drops the
+  version and LISTs again, and what moved across the gap is handed on as ADDED/MODIFIED/DELETED events
+  of its own (`informerDiff`), so a reader that acts on events misses nothing. Errors wait 1 s doubling to
+  30 s, back to nothing after a watch that brought something or lasted 5 s; a watch refused three times
+  running drops its version for a fresh LIST; a watch still open 30 s past its own timeout is given up
+  as a dead connection and resumed (a node or proxy that vanished without a FIN). A 404 on the LIST is
+  "no such type here" (a downstream cluster's Apps Plus), said once and not asked again, as
+  `installations()` always did. A kind's copy is *current* when it has been listed and its watch is open,
+  or was within the last 60 s; `list`/`get` answer null/undefined otherwise, and **every reader then
+  LISTs as before**, which is also what happens for the seconds after a start and while RBAC is behind
+  (see the rollout). Counters per kind (`lists`, `relists`, `gone` = 410s, `watches`, `reconnects`,
+  `drops`, `errors`, `events`, `bookmarks`, `current`, `open`, `items`) are on `GET /system/calls` as
+  `informer`, beside the call rates. `informerSoon` is the debounce the events use: asks within its wait
+  are one run, an ask during a run is one more after it.
+- **Every process watches; not lease-gated.** Each dev-api process serves its pages from its own memory
+  (`/registrar`, `/tools`, `/workspaces`), and the registrar, teardown and tool sweep already ran in
+  every process; gating the watch would have had a non-holder LIST again or serve stale. Two processes
+  exist only for the seconds of a roll, and eight watches each is cheap. Only the conversation listing
+  moved to the lease (below).
+- **What is watched** (`watchKubernetes`, at listen): `instances` (the AppInstances), `wsNamespaces`,
+  `wsDeployments`, `wsPods` (`labelSelector=dev.rancher.io/workspace`, as the LISTs had it),
+  `toolNamespaces` (`dev.rancher.io/tool`), `terminals` (`fieldSelector=metadata.name=dev-terminal`,
+  cluster-wide), `agentDefs` (dev-system ConfigMaps `dev.rancher.io/kind=agent`), and `downstream`
+  (the `dev-workspaces-downstream` ConfigMap), which the registrar reads and which, read by GET every
+  15 s, had to become an event source once the registrar was one.
+- **Who reads the copies** (`kubeList(kind)`, else the old LIST): `installations()` itself, so the
+  registrar's reconcile, the status tick and `githubWanted` (`workspacesForStatus`), the teardown, the
+  tool sweep, `POST /workspaces`' name check, housekeeping and `GET /workspaces`; `reconcileRegistrar`'s
+  Deployments, pods and namespaces; the teardown's namespaces (and its preview pass now uses the
+  Installations it already has, not a second LIST); `reapTools` and `GET /tools`; `repairTerminals`;
+  `automationDefs` (parsed again only when the copy's version moved); `downstreamState`. `podTool`
+  answers a tool namespace from the copy, so a workspace's `/tools` read costs nothing for the tools it
+  is not running, and asks the apiserver (`fresh`) only when a start or a renew has just written it.
+  `reconcileWorkspaces` lists the Bundles only when an Installation is waiting on them (deleting, with
+  the cleanup finalizer, not provisioning a cluster): it was four LISTs a minute for a delete a day.
+- **What events set off.** An Installation added, removed or changed in what its status reads (role,
+  repository, uid, deletion; not Apps Plus's status writes) calls `workspaceMoved` and kicks the status
+  tick; any change to an Installation, a workspace namespace, Deployment, pod or the downstream state
+  rebuilds the registrar 0.5 s later (`registrarSoon`), which writes and publishes `/registrar` when the
+  list changed (`keepRegistrar`, step 3). The registrar is event-driven: its 15 s clock stays for the
+  disk (a tree comes and goes with no event) and reads only the copies. A `dev-terminal` DELETED runs the
+  repair 3 s later (`terminalsSoon`: long enough for its namespace's own deletion to show, so a removed
+  workspace is not repaired), and an ADDED clears that namespace's repair mark, so the 10-minute gap now
+  holds back only a namespace whose repair did not produce one. A tool namespace moving publishes its
+  workspace's `/tools`; a definition saved or removed publishes `/automations/defs`.
+- **Left alone, and why.** On-demand reads that decide a write: `toolHolders` (the slot count on a
+  start, where a copy a few milliseconds behind could let a fourth tool in), `startTool`'s Installation
+  GET, `workspaceDelete`'s and `wsTeardown`'s polls, `wsPodReady`'s and `wsFinishNamespace`'s waits (a
+  setup's), `toolLogs`. The agent pod's own lookups (`agentPod`, `dev-agents` pods `app=agent`): not a
+  workspace kind, and a LIST per container start and per housekeeping exec. The teardown's Bundle,
+  BundleDeployment and RoleBinding LISTs, once a minute each. The automations' resource-trigger
+  watches (the person's definitions, with their own list+watch). In the agent pod, `mount-downstream.sh`
+  and `tunnel-browser.sh` still list every Installation every 20 s (3 a minute each): the same change as
+  `registrar-state.sh`'s would take them off the apiserver, but they are not in step 10 and run until
+  the agent pod restarts.
+- **`/automations/defs`.** `GET /automations/defs` `{ defs }` is `automationDefs()` (what dev-api runs),
+  a WATCHABLE topic with a 60 s floor, pushed by the informer. AutomationsTab reads Steve once on load
+  and after its own save or delete (as before), and watches the topic instead of its 15 s
+  `everyWhileShown` list (`DEFS_PATH`, `defsOf` in agent-defs.ts). `defs` joins the reserved names in
+  agent-defs.ts and automation-writes.mjs, so no automation can be called that. No aggregator change:
+  the topic rides the hub socket the aggregator already passes through, and the read is dev-api's own.
+- **The agent pod.** `GET /registrar/downstream` answers `{ workspaces: [{ name, cluster }] }` from the
+  copy: every Installation with a workspace label on a cluster other than `local`, previews and
+  storybooks left out (the script's own rule), or a 503 while the copy cannot be vouched for.
+  `registrar-state.sh` asks it (`curl -m 10` to `dev-api.dev-system.svc:8080`) and LISTs the
+  Installations itself only when that fails (an older dev-api, a 503); with nothing downstream it skips
+  the rest of the pass, with no node pass and no apply. It applies the ConfigMap only when a workspace's
+  state, detail, replicas or ready changed, or every 10 minutes, since nothing reads `lastSeen`. Two
+  workspaces are downstream today (`c-m-j28g6bbz`), so the loop runs, without its LIST and its apply:
+  about 12 local apiserver calls a minute fewer (the LIST 4, the apply's GET and PATCH 8); its
+  downstream Deployment GETs through Rancher, 4 a minute a workspace, are unchanged. **Getting the new
+  loop into a running pod without rolling it** (boot.sh, terminal-tools.sh and tmux.conf are untouched,
+  so the pod does not roll): the script now keeps a pidfile, takes over from any other copy of itself on
+  start (`pgrep -f '^(/bin/)?sh /seed/registrar-state\.sh'`, which is how boot.sh and the adopter start
+  it), and re-execs itself when its mounted file changes. The copy running today predates all of that,
+  so `state-api.sh`'s start, which dev-api's supervisor runs whenever the seed moves (agents-api reports
+  a stale seed and is restarted), starts the loop when no live pidfile names one, in the background and
+  never failing the start. That is the one change to state-api.sh.
+- **The listing is the lease holder's.** `listingWork` returns at once on a process that does not hold
+  the automations lease; the holder reads the `dev-conversations` document once (`listingDocHeld`) and
+  then folds into and serves from memory, writing the ConfigMap only on change as before. Taking the
+  lease runs a listing at once; losing it forgets the held document, so a process that gets it back reads
+  again. Another process still follows agents-api's stream into `agentsHeld` and answers
+  `/conversations` from the ConfigMap (its 60 s memo). This takes the per-listing GET (every stream
+  frame that moved, every doorbell, the minute's floor) and the status tick's minute read off the holder.
+- **Step 9's leftovers.** `PUT /workspaces/stages`, its OpenAPI entry, `callerWriteStages` and the
+  `stages` route in caller-writes.mjs are gone; `callerWritesFor` serves prefs alone. `watchStageStore`
+  is gone and not started. `stage.changed` comes from `writeDerivedStages` and `stageWritten` as in step
+  9, with the same ids. `auto.stageFeed` stays, unfed (`live: false`), because B4c pins `automationTick`
+  byte for byte until its switch (about 2026-11-22): with nothing feeding it the tick's existing branch
+  reads the store once a minute when nothing has read or written it (`stageWritten` moves the same
+  clock), which is now the backstop for the one write this process does not make, another replica's
+  `PUT /workspaces/<name>/stage` during a roll, until step 12's forwarding. Sources tab: the text says
+  the API is the store's one writer; the badge reads "read every minute" from `live: false`.
+- **RBAC** (api.ts, dev-api's ClusterRole): `watch` added to `appinstances`, `namespaces`, `configmaps`,
+  `pods` (its rule also names `pods/log`, where the verb means nothing) and `apps/deployments`. Live
+  today the role has no `watch` at all. The core kinds were already watchable through the `dev-api-edit`
+  binding to `edit` (which aggregates `view`), but that binding exists so dev-api can grant `edit` to a
+  workspace, so the role now says what dev-api does; `appinstances` was watchable through nothing.
+  Nothing else changed; no Role or other install module names dev-api.
+- **Sizes.** dev-api 805,710 bytes shipped (step 9: 791,996): step 10's whole pieces 16,345 (the
+  informer, the wiring, the two routes and their specs), -320 inside code that was there
+  (`STEP10_SCATTERED` held at -100), and -2,311 of C4a's pieces taken out (its share is 3,319 now);
+  **284,241 as the PUT carries it** (step 9: 279,841; budget 900,000). ui-aggregator-api unchanged:
+  88,460 bytes, **91,340 as the PUT carries it** (budget 92,000). external-services-api unchanged.
+- **Predicted calls** (dev-api, a minute; "quiet" and "busy" are today's two windows above):
+
+  | Route | quiet | busy | after |
+  |---|---|---|---|
+  | `k8s:list appinstances` | 14.7 | 16.3 | ~0 (a LIST only at a start or a 410) |
+  | `k8s:list configmaps` | 8.0 | 8.6 | 0 (Focus card lists on demand) |
+  | `k8s:list namespaces` | 5.8 | 6.4 | 0 (a tool start's slot count on demand) |
+  | `k8s:list pods` | 4.2 | 8.6 | ~0.2 quiet; the busy window's 4.6 of setup pod waits stay |
+  | `k8s:list deployments` | 3.9 | 4.3 | 0 |
+  | `k8s:list bundles` | 4.8 | 5.3 | 1 (the teardown), more only while a delete is in flight |
+  | `k8s:get configmaps` | 6.1 | 9.4 | ~1-2: the downstream GET 4 and the conversation reads gone; the stage store's minute read, at most 1, back |
+  | `k8s:get namespaces` | 0 | 6.4 | ~0 from `/tools`; setups' and deletes' polls stay |
+  | `k8s:list bundledeployments`, `rolebindings` | 1, 1 | 1, 1 | 1, 1 |
+  | `k8s:watch *` | 0.2 | - | ~1.1 (eight watches, each reconnected every 5-10 min; the stage watch's 0.2 gone) |
+  | **k8s, all** | **49.7** | **75.7** | **~5 quiet: about -45** |
+
+  The agent pod: about -12 local apiserver calls a minute (above), once the new loop runs in it. The
+  Installation LIST: about 0 a minute in dev-api (bar: at most about 1).
+- **One release, not split.** The informer is one module and each kind is a line in `watchKubernetes`;
+  every reader falls back to its old LIST when a copy cannot be vouched for, so a kind that will not
+  watch costs what it cost before rather than breaking a reader. That made a 10a/10b split buy no
+  safety the fallback does not already give.
+- **Rollout** (the first page load of step 10's release, as admin). The page writes dev-api's ConfigMap
+  and rolls it, then ensures its ClusterRole, so the new dev-api may start a few seconds before its role
+  has `watch` on `appinstances`. Its Installation watch is then refused (403) and backs off; its LIST
+  works, so the copy is current for a minute and then not, and the readers LIST as before until the
+  role lands and a retry (at most 30 s apart) opens the watch. The role has no version guard, but a tab
+  still on 0.3.793 rewrites it only on a downstream cluster (`refreshWorkspaceApis`, from its sidebar),
+  where the Installations type is absent and the core kinds are watchable through `edit`; on `local` the
+  role is written by a page load, and a load is the new release. The agent seed is rewritten in the same
+  load; agents-api reports its seed stale and dev-api's supervisor restarts it, which starts the new
+  `registrar-state.sh`, which retires the old loop. A tab on 0.3.793 keeps its 15 s Steve list on the
+  Automations page (it never had the topic); a new tab against the old dev-api for the seconds of the
+  roll gets no `/automations/defs` frames and keeps its first Steve read. A page or a client still
+  sending `PUT /workspaces/stages` gets a 404 from dev-api (the aggregator already refused it).
+- **Rolling back** to step 9: check out `2a57a41e` (0.3.793's code with the plan), set the next unused
+  version, build, publish, install. That dev-api lists on its clocks again and watches the stage store;
+  its ensureRules writes the ClusterRole back without the `watch` verbs; the agent seed goes back, and
+  the step 10 `registrar-state.sh` (which re-execs itself when its mounted file changes) becomes the old
+  script on the next seed swap, listing again; the old state-api.sh has no adopter, which nothing then
+  needs. No data moved: no ConfigMap or file changed shape, and `/automations/defs` and
+  `/registrar/downstream` simply 404.
+- **Tests** (`tests/refactor-step10.test.mjs`, 23), against a fake apiserver serving a LIST and then a
+  WATCH as chunked JSON lines: the pieces (key, backoff, lines, diff, what a 410 says); a kind listed
+  once then watched, every event moving the copy, the selector, the List's version, bookmarks allowed,
+  `managedFields` dropped; a dropped watch resumed from its last version with the gap's event replayed,
+  a watch the apiserver ends watched again, a bookmark moving the version; a hung watch given up past
+  its timeout and resumed; a 410 on the open and as an ERROR event, each relisted with the gap told as
+  events; LIST failures waiting 40/80/160 ms, three refused watches dropping to a fresh LIST; a 404 said
+  once and never asked again, a copy stale after the watch is down; `informerSoon`. **server.mjs's own
+  readers and wiring run against the same fake through a real informer**: the eight kinds and their
+  selectors; every loop (`reconcileWorkspaces` twice, `reapTools`, `reconcileTeardown`,
+  `workspacesForStatus`, `automationDefs` plain and forced, `installations`, `registrarDownstream`)
+  making no LIST of a watched kind, only the teardown's three; the Bundle LIST appearing for a delete in
+  flight; the fallback LIST when the copy cannot be vouched for, and the static check that every
+  periodic reader goes to the copy first; an Installation added, given a role and removed calling
+  `workspaceMoved`, kicking the tick and writing and publishing `/registrar`, a status write not moving
+  it, all with no LIST; a deleted `dev-terminal` written back, one in a terminating namespace not, the
+  mark cleared on ADDED; `/tools` and `/automations/defs` published; `podTool` from the copy and
+  `fresh`; the listing's lease gate and `conversationDoc` held and re-read; the routes, the topic, the
+  reserved name and the page's watch; `registrar-state.sh` and the adopter; step 9's leftovers gone; the
+  RBAC rules (watch on exactly the five); the sizes. Changed where step 10 legitimately changed them:
+  step 2's (AutomationsTab has no timer now), step 4's repairer (its `kubeList`), step 9's wiring (no
+  stage watch), A2's and A4a's listing rigs (the holder lists), A3's (the document held), C3's
+  `/system/calls` line, C4a's (no stage route; its share and its bound), C4b's reserved names, and the
+  B1, B2, B4b, B4c, C1, C2, C3, C4a, C4b, C5 and step 9 dev-api pins, which now measure step 10's share
+  out (`tests/step10-share.mjs`). 1542 tests (step 9 left 1519).
+- **To verify,** after a page on step 10's release has loaded and the dev-system pods have settled:
+  `scratchpad/mob/step10.mjs` (`docker run --rm --network host -v <mob>:/m -v
+  /tmp/claude-1000/rtok:/rtok:ro node:24 node /m/step10.mjs [--hold 6] [--page <workspace>] [--keep]`).
+  Read-only first: the version labels, every kind current on `/system/calls`' `informer`, the routes in
+  `/openapi.json`, `/automations/defs`, `/registrar/downstream`, the live ClusterRole's watch verbs. Then
+  one tab held on a running workspace's page for six minutes and `/system/calls`' rates against the
+  table above, with the Installation LIST rate and `direct:GET /registrar/downstream` (about 4 a minute
+  once the agent pod runs the new loop). Then the throwaway `lte-step10-check` (no message; it stops if
+  the name has a setup record or an Installation): seconds to its row in `/registrar` and in the held
+  tab's sidebar; its own `dev-terminal` deleted and seconds until it is back (bar 15 s); its delete, its
+  row and namespace gone; the informer's counters again. It never kills dev-api's pod or cuts its
+  connections: recovery is the unit tests'.
 
 ## Verification rules
 

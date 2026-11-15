@@ -2585,15 +2585,20 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
       {
         // `patch` to take the cleanup finalizer off once an Installation's Bundles are gone
         // (finishDeletes in server.mjs). apps-plus-api did that until Extension Studio went; it
-        // ran on Studio's cluster-admin account, so nobody noticed this role could not.
-        apiGroups: ['appsplus.io'], resources: ['appinstances'], verbs: ['get', 'list', 'create', 'delete', 'patch']
+        // ran on Studio's cluster-admin account, so nobody noticed this role could not. `watch`
+        // since step 10: the Installations are listed once and watched (dev-api/informer.mjs), and
+        // this is the one watched kind no other binding of dev-api's grants.
+        apiGroups: ['appsplus.io'], resources: ['appinstances'], verbs: ['get', 'list', 'watch', 'create', 'delete', 'patch']
       },
       // The review store: a ConfigMap per pull request in dev-system, which the API reads and
       // writes for the agents and the browser both. And the GitHub token, which is in the
       // per-person secret store beside it: the API acts on GitHub as the one person this
-      // Rancher's harness belongs to.
+      // Rancher's harness belongs to. `watch` (step 10) for the `dev-terminal` ConfigMaps, the
+      // automation definitions and the downstream state, which it watches rather than lists. The
+      // `edit` binding below grants the same for namespaced objects, but for a different reason; this
+      // role says what dev-api does, so a change to that binding cannot quietly stop a watch.
       {
-        apiGroups: [''], resources: ['configmaps'], verbs: ['get', 'list', 'create', 'update', 'patch', 'delete']
+        apiGroups: [''], resources: ['configmaps'], verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
       },
       { apiGroups: [''], resources: ['secrets'], verbs: ['get', 'list'] },
       // Its token for external-services-api, which it calls for everything GitHub since step B1:
@@ -2608,8 +2613,11 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
       // is believed only from ui-aggregator-api's account (dev-api/caller-identity.mjs).
       { apiGroups: ['authentication.k8s.io'], resources: ['tokenreviews'], verbs: ['create'] },
       // delete + patch: the teardown reconciler removes a `dev-<name>` namespace whose
-      // Installation is gone, and strips a workspace label stranded on a shared namespace.
-      { apiGroups: [''], resources: ['namespaces'], verbs: ['get', 'list', 'create', 'delete', 'patch'] },
+      // Installation is gone, and strips a workspace label stranded on a shared namespace. `watch`
+      // for the workspace and tool namespaces (step 10).
+      {
+        apiGroups: [''], resources: ['namespaces'], verbs: ['get', 'list', 'watch', 'create', 'delete', 'patch']
+      },
       {
         apiGroups: [''], resources: ['serviceaccounts', 'configmaps', 'secrets'], verbs: ['get', 'create']
       },
@@ -2621,7 +2629,8 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
       {
         apiGroups: [''], resources: ['services'], verbs: ['get', 'list', 'create', 'patch']
       },
-      { apiGroups: [''], resources: ['pods', 'pods/log'], verbs: ['get', 'list'] },
+      // `watch` for the workspace pods the registrar reads (step 10).
+      { apiGroups: [''], resources: ['pods', 'pods/log'], verbs: ['get', 'list', 'watch'] },
       /*
        * One exec, into one pod: `sessions.sh states-all` in the agent pod, on the watcher's timer.
        * It is the only thing this service needs that cannot be answered from the apiserver or from
@@ -2639,8 +2648,9 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
        * from a caller. Nothing must ever make that untrue.
        */
       { apiGroups: [''], resources: ['pods/exec'], verbs: ['create', 'get'] },
+      // `watch` for the workspace Deployments the registrar reads (step 10).
       {
-        apiGroups: ['apps'], resources: ['deployments'], verbs: ['get', 'list', 'create', 'patch']
+        apiGroups: ['apps'], resources: ['deployments'], verbs: ['get', 'list', 'watch', 'create', 'patch']
       },
       // list + delete: the teardown reconciler finds and removes the credentials binding a
       // deleted workspace leaves in dev-system.
