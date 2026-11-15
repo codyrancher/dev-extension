@@ -61,7 +61,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | done in shadow (B1-B4b live; B4c's events in shadow until the switch, judged after a week of real traffic, about 2026-11-22) | 0.3.779-0.3.785 |
-| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1 done; C2 built, to verify live) | 0.3.786- |
+| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1, C2 done; C3 next) | 0.3.786- |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
 | 10 | One Kubernetes informer in dev-api | todo | |
 | 11 | Retire the browser's reconcilers (installation stays) | todo | |
@@ -997,6 +997,22 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
     store's will not repeat, not to be recorded twice at the boundary.
 
 ## Step C: ui-aggregator-api
+
+### C2, verified (0.3.788)
+
+- Discovery: `whoami[get,list]`, `workspaces[]` (a kind, no verbs), `workspaces/scale[get,patch,update]`; the
+  APIService Available, `/apis` discovery 200.
+- On a throwaway workspace, through Rancher with the owner's token (the request the page makes): reading
+  `workspaces/<ws>/scale` answered the Scale (replicas 1); a merge patch to replicas 0 answered 200 and the
+  Deployment went to 0. The aggregator logged `as user-r4mdd: PATCH .../deployments/dev-lte-c2-check/scale
+  (patch replicas 0) answered 200 in 14 ms` and counted 1 impersonated write and 1 read, nothing refused.
+- Proof the write was the caller's: a SubjectAccessReview says the aggregator's own account may patch
+  neither `deployments/scale` nor `workspaces/scale`, so the 200 was authorized as the impersonated user.
+  SubjectAccessReviews also say `user-r4mdd` may patch both and a user with only the authenticated groups
+  may patch neither.
+- Not a witness: the scale write left no `managedFields` entry for any manager on these Fleet-applied
+  Deployments (k3s 1.36 lists only `fleetagent` and `k3s`), so who made a write is read from the
+  aggregator's log, not from the object.
 
 ### C1, verified (0.3.786)
 
