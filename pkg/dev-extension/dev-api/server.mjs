@@ -25,6 +25,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { encodeFrame, closeFrame, decodeFrames, joinFrames, handshakeResponse, channelFrame, OP_TEXT, OP_PING, OP_PONG, OP_CLOSE } from './ws-frame.mjs';
 import { terminalProtocols, terminalAsk, terminalRefusal, TERMINAL_V4 } from '../terminal-socket.mjs';
 import { chatSocketAsk, chatSocketQuery, chatSocketRefusal } from '../chat-socket.mjs';
+import { socketAskParams } from '../socket-ask.mjs';
 import { newsOf } from './news.mjs';
 import {
   HUB_LINGER_MS, vpnWatchEvery, toolsWatchEvery, hubReadIn, heldFor, SECRET_STORES_HOLD_MS, RANCHER_MASTER_HOLD_MS,
@@ -3067,7 +3068,9 @@ const OPENAPI = {
           'goes on. A refusal opens the socket, sends a `Failure` on channel 3 and closes with 4000 + the HTTP status',
           'agents-api refused with (4429 too many terminals, 4400 a bad ask, 4501 no PTY in the pod) or 4503 when it did',
           'not answer; a Status with `details.retryAfterSeconds` is one to ask again after (agents-api down, or not',
-          'serving this yet). 1012 is agents-api restarting. A plain GET is a 426.',
+          'serving this yet). 1012 is agents-api restarting. A plain GET is a 426. Through the apiserver\'s service proxy',
+          'an upgrade\'s query is dropped, so the query below goes in the path instead, base64url and unpadded, as',
+          '`/conversations/{id}/terminal/<ask>`; the query is read when there is no such segment.',
         ].join('\n'),
         parameters: [
           {
@@ -3095,7 +3098,9 @@ const OPENAPI = {
           'those offsets; each is answered by a frame whose `asked` is at least its `ask`. Each read is from where the last',
           'one sent ended, and a client adds only a read whose `off` is where it is. A refusal opens the socket, sends',
           '`refused` and closes with 4000 + the HTTP status (4429 too many chats in the agent pod, 4400 a bad ask) or',
-          '4503 when agents-api did not answer; 1012 is agents-api restarting. A plain GET is a 426.',
+          '4503 when agents-api did not answer; 1012 is agents-api restarting. A plain GET is a 426. Through the',
+          'apiserver\'s service proxy an upgrade\'s query is dropped, so the query below goes in the path instead,',
+          'base64url and unpadded, as `/conversations/{id}/chat/<ask>`; the query is read when there is no such segment.',
         ].join('\n'),
         parameters: [
           { name: 'off', in: 'query', required: false, schema: { type: 'integer' }, description: 'Bytes of the transcript already held; 0 for the last megabyte.' },
@@ -6991,7 +6996,7 @@ function terminalAccept(input) {
   return crypto.createHash('sha1').update(input).digest('base64');
 }
 
-async function serveTerminal(req, socket, head, id, url) {
+async function serveTerminal(req, socket, head, id, url, segment = '') {
   socket.setNoDelay(true);
   socket.on('error', () => {});
   const key = String(req.headers['sec-websocket-key'] || '');
@@ -7002,7 +7007,9 @@ async function serveTerminal(req, socket, head, id, url) {
     return;
   }
   const protocols = terminalProtocols(req.headers['sec-websocket-protocol']);
-  const ask = terminalAsk(url.searchParams);
+  // The ask is the path's last segment when the page sent it (socket-ask.mjs): an upgrade's query does not reach here through the proxy.
+  const params = socketAskParams(url, segment);
+  const ask = params ? terminalAsk(params) : { bad: 'The ask in the path is not one.' };
 
   if (ask.bad) {
     refuseTerminal(socket, key, protocols[0], { status: 400, error: ask.bad });
@@ -7088,7 +7095,7 @@ function relayTerminal(id, page, upstream) {
 const chatsOpen = new Set();
 const chatTally = { opened: 0, refused: 0, last: null };
 
-async function serveChat(req, socket, head, id, url) {
+async function serveChat(req, socket, head, id, url, segment = '') {
   socket.setNoDelay(true);
   socket.on('error', () => {});
   const key = String(req.headers['sec-websocket-key'] || '');
@@ -7098,7 +7105,9 @@ async function serveChat(req, socket, head, id, url) {
 
     return;
   }
-  const ask = chatSocketAsk(url.searchParams);
+  // As a terminal's: the ask is the path's last segment, or the query of a caller that reached this directly.
+  const params = socketAskParams(url, segment);
+  const ask = params ? chatSocketAsk(params) : { bad: 'The ask in the path is not one.' };
 
   if (ask.bad) {
     refuseChat(socket, key, { status: 400, error: ask.bad });
@@ -8289,11 +8298,11 @@ const routes = [
    * plain GET of it is one whose Upgrade was dropped on the way, and says so where a browser's
    * failed handshake shows the status.
    */
-  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/terminal$/, async() => {
+  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/terminal(?:\/[A-Za-z0-9_-]+)?$/, async() => {
     throw failure(426, 'A conversation\'s terminal is a WebSocket: open it with an Upgrade. If one was sent, something between the page and dev-api dropped it.');
   }],
   // Its chat's push is one too (serveChat, step A5c); `/agents-api/chat` is the same read, asked for.
-  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/chat$/, async() => {
+  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/chat(?:\/[A-Za-z0-9_-]+)?$/, async() => {
     throw failure(426, 'A conversation\'s chat is pushed on a WebSocket: open it with an Upgrade, or read it with GET /agents-api/chat.');
   }],
   ['GET', /^\/templates$/, async() => ({ templates: await apps() })],
@@ -15660,20 +15669,24 @@ const server = http.createServer(async(req, res) => {
  * Not a second listener: it has to come through the same address the page already reaches this
  * service on - the apiserver's proxy for that Service - because that is the only route the
  * browser has, and the proxy carries an upgrade through to whatever is behind it.
+ *
+ * But not its query: an upgrade's query string is dropped on that route, so a socket added here takes
+ * what it is asked for in its path (socket-ask.mjs), as the terminal and the chat do - `/<ask>` after
+ * the route, the query in base64url - and still reads a query, for a caller that reaches it directly.
  */
 server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url, 'http://dev-api');
 
   const wantsEvents = /^\/events\/?$/.exec(url.pathname);
-  const wantsTerminal = /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/terminal$/.exec(url.pathname);
-  const wantsChat = /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/chat$/.exec(url.pathname);
+  const wantsTerminal = /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/terminal(?:\/([A-Za-z0-9_-]+))?$/.exec(url.pathname);
+  const wantsChat = /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/chat(?:\/([A-Za-z0-9_-]+))?$/.exec(url.pathname);
 
   if (wantsEvents) {
     serveEvents(req, socket, head).catch(() => socket.destroy());
   } else if (wantsTerminal) {
-    serveTerminal(req, socket, head, wantsTerminal[1], url).catch(() => socket.destroy());
+    serveTerminal(req, socket, head, wantsTerminal[1], url, wantsTerminal[2]).catch(() => socket.destroy());
   } else if (wantsChat) {
-    serveChat(req, socket, head, wantsChat[1], url).catch(() => socket.destroy());
+    serveChat(req, socket, head, wantsChat[1], url, wantsChat[2]).catch(() => socket.destroy());
   } else {
     socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
   }

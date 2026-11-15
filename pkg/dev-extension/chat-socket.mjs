@@ -6,7 +6,9 @@
 // a minute each way per open chat, nearly all of them answered with nothing new. Now the page opens
 // `/conversations/{id}/chat` on dev-api, dev-api passes the socket through to agents-api's
 // `/conversations/chat` as it does a terminal's, and agents-api runs the same read when something it
-// reads has changed and sends it. An idle open chat is a socket and nothing else.
+// reads has changed and sends it. An idle open chat is a socket and nothing else. What the page asks
+// for travels in the path to dev-api (socket-ask.mjs), since an upgrade's query does not get through
+// the service proxy, and as a query from dev-api to agents-api.
 //
 // What goes over it, as JSON text frames:
 //
@@ -50,7 +52,8 @@ export const CHAT_SOCKET_RETRY_LONGEST_MS = 60_000;
 /**
  * What a chat's socket is asked for, checked: where each transcript has been read to, which subagent
  * is being followed, and what the read needs to find the transcript (chat-read.mjs). `params` is the
- * request's URLSearchParams. The id is the path's or agents-api's own parameter, checked by each.
+ * ask's URLSearchParams: the path's last segment on dev-api (socket-ask.mjs), the query on agents-api.
+ * The id is the path's or agents-api's own parameter, checked by each.
  *
  * @param {URLSearchParams} params
  * @returns {{ off: number, soff: number, sub: string, proj: string, home: string, cli: string } | { bad: string }}

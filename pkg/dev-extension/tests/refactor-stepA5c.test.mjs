@@ -25,13 +25,21 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { agentsApiSupervisor, agentsApiReason, agentsApiLacking, AGENTS_API_VERSION } from '../dev-api/agents-api.mjs';
-import { encodeFrame, closeFrame, handshakeResponse, decodeFrames, joinFrames, OP_TEXT } from '../dev-api/ws-frame.mjs';
+import {
+  encodeFrame, closeFrame, handshakeResponse, decodeFrames, joinFrames, channelFrame, OP_TEXT,
+} from '../dev-api/ws-frame.mjs';
 import {
   chatSocketAsk, chatSocketQuery, chatSocketMessage, chatSocketRefusal, chatSocketRetry, chatSocketReason,
   CHAT_SOCKET_RETRY_LONGEST_MS,
 } from '../chat-socket.mjs';
 import { readFrames, readSpan, markers } from '../chat-frames.mjs';
 import { chatReadScript, chatPaneScript } from '../chat-read.mjs';
+import {
+  socketAskSegment, socketAskOf, socketAskParams, SOCKET_ASK_MAX,
+} from '../socket-ask.mjs';
+import {
+  terminalProtocols, terminalAsk, terminalRefusal, TERMINAL_V4, TERMINAL_BASE64,
+} from '../terminal-socket.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -185,6 +193,28 @@ test('chat-socket.mjs: the ask, its query, the page\'s messages, the refusals an
   assert.equal(chatSocketRetry({ attempt: 1, refused: chatSocketRefusal({ status: 404, lacking: true }).frame, random: 0 }), 5000);
   assert.equal(chatSocketRetry({ attempt: 1, refused: chatSocketRefusal({ status: 429 }).frame, random: 1 }), CHAT_SOCKET_RETRY_LONGEST_MS);
   assert.equal(chatSocketRetry({ attempt: 1, refused: chatSocketRefusal({ status: 400, error: 'Bad sub.' }).frame }), -1);
+});
+
+test('socket-ask.mjs: a socket\'s ask as its path\'s last segment, read back exactly, and nothing else taken for one', () => {
+  const query = chatSocketQuery({
+    off: 1234, soff: 0, sub: 'a1b2', proj: PROJ, home: '/workspace/.home', cli: 'agy',
+  });
+  const segment = socketAskSegment(query);
+
+  assert.match(segment, /^[A-Za-z0-9_-]+$/, 'base64url: nothing a path or a proxy would rewrite');
+  assert.equal(socketAskOf(segment).toString(), query);
+  assert.deepEqual(chatSocketAsk(socketAskOf(segment)), chatSocketAsk(new URLSearchParams(query)), 'checked exactly as the query was');
+  assert.equal(socketAskSegment(''), '');
+  assert.throws(() => socketAskSegment('mode=é'), /ASCII/);
+  for (const bad of ['', 'Y', 'YR', 'a+b', 'a/b', 'YQ==', 'A'.repeat(SOCKET_ASK_MAX + 4), Buffer.from('mode=\u007f').toString('base64url'), Buffer.from('mode=\u0001').toString('base64url')]) {
+    assert.equal(socketAskOf(bad), null, JSON.stringify(bad.slice(0, 40)));
+  }
+  // The path's segment when there is one, the request's own query when there is not.
+  const url = new URL(`http://dev-api/conversations/p-ws-1/chat?${ query }`);
+
+  assert.equal(socketAskParams(url, ''), url.searchParams);
+  assert.equal(socketAskParams(url, segment).toString(), query);
+  assert.equal(socketAskParams(url, 'YR'), null);
 });
 
 test('readSpan: a read joins only at the offset held, and a different or shorter transcript starts again from 0', () => {
@@ -599,10 +629,33 @@ async function fakeAgents(t, answer) {
   return fake;
 }
 
+/** How the page reaches dev-api: Rancher's proxy and then the apiserver's service proxy. */
+const PROXY = '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
+
+/** conversations.ts's socket URL builders as they ship, for a page served from `origin`. */
+async function pageUrls(origin) {
+  const conversations = read('conversations.ts');
+
+  return tsModule([
+    `import { isConversationId } from '${ pathToFileURL(path.join(PKG, 'conversation-id.mjs')).href }';`,
+    `import { socketAskSegment } from '${ pathToFileURL(path.join(PKG, 'socket-ask.mjs')).href }';`,
+    `const window = { location: { origin: ${ JSON.stringify(origin) } } };`,
+    'const clusterBase = (cluster: string) => `/k8s/clusters/${ cluster }`;',
+    lineOf(conversations, 'const STUDIO_CLUSTER ='),
+    lineOf(conversations, 'const DEV_API ='),
+    `export ${ fnOf(conversations, 'function conversationPath(') }`,
+    fnOf(conversations, 'export function conversationTerminalUrl('),
+    fnOf(conversations, 'export function conversationChatUrl('),
+    fnOf(conversations, 'function socketPath('),
+  ]);
+}
+
 /**
- * dev-api's chat functions as they ship, behind a front server that dispatches upgrades with
- * server.mjs's own pattern, over a supervised client of `url`. `route: false` is a dev-api from before
- * this step, which answers the upgrade with a 404; `drop()` cuts every socket it is passing through.
+ * dev-api's chat and terminal functions as they ship, behind a front server that dispatches upgrades
+ * with server.mjs's own patterns, over a supervised client of `url`. An upgrade that comes the page's
+ * way, under PROXY, is handed on as the service proxy hands it on: the prefix off, and the query lost
+ * with it. `route: false` is a dev-api from before this step, which answers the upgrade with a 404;
+ * `drop()` cuts every socket it is passing through; `page` is the page's own URL builders, aimed here.
  */
 async function devApiRig(t, { url, onExec = () => {} }) {
   const execs = [];
@@ -621,16 +674,33 @@ async function devApiRig(t, { url, onExec = () => {} }) {
 
   client.held.token = TOKEN;
   const code = [
-    lineOf(server, 'const chatsOpen ='), lineOf(server, 'const chatTally ='),
-    ...['terminalAccept', 'serveChat', 'refuseChat', 'relayChat'].map(slice),
+    lineOf(server, 'const chatsOpen ='), lineOf(server, 'const chatTally ='), lineOf(server, 'const terminalsOpen ='), lineOf(server, 'const terminalTally ='),
+    ...['terminalAccept', 'serveChat', 'refuseChat', 'relayChat', 'serveTerminal', 'refuseTerminal', 'relayTerminal'].map(slice),
   ].join('\n');
   const made = built({
-    agentsApiClient: client, chatSocketAsk, chatSocketQuery, chatSocketRefusal, handshakeResponse, encodeFrame, closeFrame, OP_TEXT, agentsApiReason, agentsApiLacking, crypto,
-  }, code, ['serveChat', 'chatsOpen', 'chatTally']);
-  const pattern = new RegExp(/const wantsChat = \/(.+)\/\.exec\(url\.pathname\);/.exec(server)[1]);
+    agentsApiClient: client,
+    chatSocketAsk,
+    chatSocketQuery,
+    chatSocketRefusal,
+    terminalProtocols,
+    terminalAsk,
+    terminalRefusal,
+    TERMINAL_V4,
+    channelFrame,
+    socketAskParams,
+    handshakeResponse,
+    encodeFrame,
+    closeFrame,
+    OP_TEXT,
+    agentsApiReason,
+    agentsApiLacking,
+    crypto,
+  }, code, ['serveChat', 'serveTerminal', 'chatsOpen', 'chatTally']);
+  const chatRoute = new RegExp(/const wantsChat = \/(.+)\/\.exec\(url\.pathname\);/.exec(server)[1]);
+  const terminalRoute = new RegExp(/const wantsTerminal = \/(.+)\/\.exec\(url\.pathname\);/.exec(server)[1]);
   const sockets = new Set();
   const rig = {
-    ...made, execs, client, route: true, upgrades: 0,
+    ...made, execs, client, route: true, upgrades: 0, proxied: 0,
   };
   const front = http.createServer((req, res) => {
     res.writeHead(404);
@@ -638,14 +708,23 @@ async function devApiRig(t, { url, onExec = () => {} }) {
   });
 
   front.on('upgrade', (req, socket, head) => {
-    const at = new URL(req.url, 'http://dev-api');
-    const wants = pattern.exec(at.pathname);
+    let asked = req.url;
+
+    if (asked.startsWith(PROXY)) {
+      asked = asked.slice(PROXY.length).replace(/\?.*$/, '');
+      rig.proxied++;
+    }
+    const at = new URL(asked, 'http://dev-api');
+    const chat = chatRoute.exec(at.pathname);
+    const terminal = terminalRoute.exec(at.pathname);
 
     rig.upgrades++;
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
-    if (wants && rig.route) {
-      made.serveChat(req, socket, head, wants[1], at).catch(() => socket.destroy());
+    if (chat && rig.route) {
+      made.serveChat(req, socket, head, chat[1], at, chat[2]).catch(() => socket.destroy());
+    } else if (terminal && rig.route) {
+      made.serveTerminal(req, socket, head, terminal[1], at, terminal[2]).catch(() => socket.destroy());
     } else {
       socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
     }
@@ -659,6 +738,7 @@ async function devApiRig(t, { url, onExec = () => {} }) {
     front.close();
   });
   rig.url = (p) => `ws://127.0.0.1:${ front.address().port }${ p }`;
+  rig.page = await pageUrls(`http://127.0.0.1:${ front.address().port }`);
   rig.drop = () => {
     for (const socket of sockets) {
       socket.destroy();
@@ -668,9 +748,11 @@ async function devApiRig(t, { url, onExec = () => {} }) {
   return rig;
 }
 
-const devChatUrl = (rig, id, over = {}) => rig.url(`/conversations/${ id }/chat?${ chatSocketQuery({
+const chatAsk = (over = {}) => chatSocketQuery({
   off: 0, soff: 0, sub: '', proj: PROJ, home, cli: 'claude', ...over,
-}) }`);
+});
+/** A chat's socket asked for with a query, straight to dev-api: a direct caller's, which dev-api still reads. */
+const devChatUrl = (rig, id, over = {}) => rig.url(`/conversations/${ id }/chat?${ chatAsk(over) }`);
 
 test('dev-api: the push passed through to agents-api as it is, the ask rebuilt and the token added, both ways', async(t) => {
   const file = conversation('p-ws-6', 'uuid-f', [line(1)]);
@@ -733,32 +815,114 @@ test('rollout: an agents-api from before the route is replaced once, and its ref
   again.ws.close();
 });
 
+test('dev-api: through the proxy a chat\'s ask arrives in the path; a query still works straight to dev-api, and is what the proxy loses', async(t) => {
+  const file = conversation('p-ws-8', 'uuid-h', [line(1)]);
+  const rig = await devApiRig(t, { url: `http://127.0.0.1:${ port }` });
+  const page = chatClient(rig.page.conversationChatUrl('p-ws-8', chatAsk({ off: Buffer.byteLength(`${ line(1) }\n`) })), {});
+
+  await page.first((f) => f.kind === 'read', 'the first read');
+  assert.equal(rig.proxied, 1, 'it came the page\'s way, and the query would have been dropped');
+  assert.equal(page.frames[0].off, Buffer.byteLength(`${ line(1) }\n`), 'from the offset in the path');
+  fs.appendFileSync(file, `${ line(2) }\n`);
+  assert.equal(framesOf(await page.next((f) => f.kind === 'read', 'line 2')).data, `${ line(2) }\n`);
+  page.ws.close();
+
+  // Straight to dev-api, the query form is read as it always was.
+  const direct = chatClient(devChatUrl(rig, 'p-ws-8'), {});
+
+  assert.equal(framesOf(await direct.first((f) => f.kind === 'read', 'the read')).data, `${ line(1) }\n${ line(2) }\n`);
+  direct.ws.close();
+
+  // What 0.3.775's page met: the query form through the proxy arrives with no query at all.
+  const old = chatClient(`ws://127.0.0.1:${ new URL(rig.url('/')).port }${ PROXY }/conversations/p-ws-8/chat?${ chatAsk() }`, {});
+
+  await until(() => old.closed, 'the refusal');
+  assert.deepEqual([old.closed.code, old.frames[0].error], [4400, 'Bad proj.']);
+
+  // A last segment that is not an ask is a bad ask, said as one.
+  const bad = chatClient(rig.url('/conversations/p-ws-8/chat/YR'), {});
+
+  await until(() => bad.closed, 'the refusal');
+  assert.deepEqual([bad.closed.code, bad.frames[0].error], [4400, 'The ask in the path is not one.']);
+});
+
+/** agents-api's terminal as dev-api meets it: every upgrade it is asked for, recorded, and answered with a 101. */
+async function fakeTerminals(t) {
+  const fake = { asked: [], sockets: [] };
+  const sha1 = (s) => crypto.createHash('sha1').update(s).digest('base64');
+  const s = http.createServer((req, res) => {
+    res.writeHead(404);
+    res.end();
+  });
+
+  s.on('upgrade', (req, socket) => {
+    fake.asked.push(req.url);
+    fake.sockets.push(socket);
+    socket.on('error', () => {});
+    socket.write(handshakeResponse(req.headers['sec-websocket-key'], sha1, { 'Sec-WebSocket-Protocol': terminalProtocols(req.headers['sec-websocket-protocol'])[0], 'X-State-Api': '3' }));
+  });
+  await new Promise((resolve) => s.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    for (const socket of fake.sockets) {
+      socket.destroy();
+    }
+    s.closeAllConnections?.();
+    s.close();
+  });
+  fake.url = `http://127.0.0.1:${ s.address().port }`;
+
+  return fake;
+}
+
+test('dev-api: a terminal\'s mode, cols and rows arrive through the path form, where the query form lost them', async(t) => {
+  const fake = await fakeTerminals(t);
+  const rig = await devApiRig(t, { url: fake.url });
+  const open = async(url) => {
+    const ws = new WebSocket(url, { protocols: [TERMINAL_BASE64] });
+
+    await new Promise((resolve, reject) => {
+      ws.onopen = resolve;
+      ws.onerror = reject;
+    });
+    ws.close();
+
+    return fake.asked.at(-1);
+  };
+
+  // The page's builder, under the proxy: the shell at the size it measured.
+  assert.equal(await open(rig.page.conversationTerminalUrl('p-ws-1', 'shell', { cols: 120, rows: 40 })), '/conversations/terminal?id=p-ws-1&mode=shell&cols=120&rows=40');
+  assert.equal(rig.proxied, 1);
+  // The query form through the proxy: what every terminal was until now - claude, at 80x24.
+  const front = new URL(rig.url('/')).port;
+
+  assert.equal(await open(`ws://127.0.0.1:${ front }${ PROXY }/conversations/p-ws-1/terminal?mode=shell&cols=120&rows=40`), '/conversations/terminal?id=p-ws-1&mode=claude&cols=80&rows=24');
+  // Straight to dev-api, the query form is still read.
+  assert.equal(await open(rig.url('/conversations/agent-4/terminal?mode=agy&cols=90&rows=30')), '/conversations/terminal?id=agent-4&mode=agy&cols=90&rows=30');
+  assert.equal(fake.asked.length, 3);
+});
+
 // ── The page ────────────────────────────────────────────────────────────────────────────────
 
-test('the page: the push\'s URL is dev-api\'s through the service proxy, and its call counter names the socket', async() => {
-  const conversations = read('conversations.ts');
-  const mod = await tsModule([
-    `import { isConversationId } from '${ pathToFileURL(path.join(PKG, 'conversation-id.mjs')).href }';`,
-    'const window = { location: { origin: \'https://rancher.example\' } };',
-    'const clusterBase = (cluster: string) => `/k8s/clusters/${ cluster }`;',
-    lineOf(conversations, 'const STUDIO_CLUSTER ='),
-    lineOf(conversations, 'const DEV_API ='),
-    `export ${ fnOf(conversations, 'function conversationPath(') }`,
-    fnOf(conversations, 'export function conversationChatUrl('),
-  ]);
+test('the page: the push\'s URL is dev-api\'s through the service proxy, with the ask in its path, and its call counter names the socket', async() => {
+  const mod = await pageUrls('https://rancher.example');
   const query = chatSocketQuery({
     off: 5, soff: 0, sub: '', proj: PROJ, home: '/workspace/.home', cli: 'claude',
   });
+  const url = mod.conversationChatUrl('p-ws-1', query);
 
-  assert.equal(mod.conversationChatUrl('p-ws-1', query), `wss://rancher.example/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy/conversations/p-ws-1/chat?${ query }`);
+  // The ask is the last segment, since an upgrade's query does not reach dev-api through the proxy.
+  assert.equal(url, `wss://rancher.example${ PROXY }/conversations/p-ws-1/chat/${ socketAskSegment(query) }`);
+  assert.doesNotMatch(url, /\?/);
+  assert.equal(socketAskOf(url.split('/').pop()).toString(), query);
+  assert.ok(url.length < 400, `${ url.length } characters`);
   assert.throws(() => mod.conversationChatUrl('../x', query), /is not a conversation id/);
 
   const { socketKind } = await tsModule([`export ${ fnOf(read('page-calls.ts'), 'function socketKind(') }`]);
-  const proxy = '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
 
-  assert.equal(socketKind(`wss://h${ proxy }/conversations/p-ws-1/chat?${ query }`), 'dev-api chat');
-  assert.equal(socketKind(`wss://h${ proxy }/conversations/p-ws-1/terminal?mode=claude`), 'dev-api terminal');
-  assert.equal(socketKind(`wss://h${ proxy }/events`), 'dev-api events');
+  assert.equal(socketKind(url), 'dev-api chat');
+  assert.equal(socketKind(mod.conversationTerminalUrl('p-ws-1', 'shell', { cols: 80, rows: 24 })), 'dev-api terminal');
+  assert.equal(socketKind(`wss://h${ PROXY }/conversations/p-ws-1/chat?${ query }`), 'dev-api chat', 'and the query form a page from before this sends');
+  assert.equal(socketKind(`wss://h${ PROXY }/events`), 'dev-api events');
 });
 
 /**
@@ -781,10 +945,11 @@ async function pageRig({ devApi, id, hidden = false }) {
 
     return answer.text;
   };
+  // The page's own builder, so the push goes the way it does live: under the proxy, which drops a query.
   rig.chatUrl = (conversation, query) => {
     rig.urls.push(query);
 
-    return devChatUrl(devApi, conversation, {}).replace(/\?.*$/, `?${ query }`);
+    return devApi.page.conversationChatUrl(conversation, query);
   };
   const push = chatSource.slice(chatSource.indexOf('  const pushed = ref(false);'), chatSource.indexOf('  /* ── Lifecycle'));
   const at = (file) => pathToFileURL(path.join(PKG, file)).href;
@@ -871,6 +1036,7 @@ test('the page: once subscribed an idle chat makes no requests at all, and a lin
   assert.equal(rig.asks.length, asks, 'no read by asking');
   assert.equal(asks, 0, 'not even the first: the push brought it');
   assert.equal(rig.urls.length, 1, 'one socket');
+  assert.equal(devApi.proxied, 1, 'opened the page\'s way, under the proxy that drops a query: its ask came in the path');
   assert.equal(devApi.chatTally.opened, 1, 'one through dev-api');
   assert.equal((after.served['/chat'] || 0) - (before.served['/chat'] || 0), 0, 'agents-api answered no /chat');
   assert.equal(after.served['WS /conversations/chat'] - (before.served['WS /conversations/chat'] || 0), 1);
@@ -998,10 +1164,15 @@ test('the page: the chat\'s lifecycle closes the push when it stops reading, and
 // ── dev-api's route and the rollout ─────────────────────────────────────────────────────────
 
 test('dev-api: the route, documented, a plain GET of it a 426, counted, and in /system/agents-api', () => {
-  assert.match(server, /const wantsChat = \/\^\\\/conversations\\\/\(agent\(\?:_\[a-z0-9-\]\+\)\?-\\d\+\|p-\[a-z0-9-\]\+\(\?:_\[a-z0-9-\]\+\)\?-\\d\+\)\\\/chat\$\/\.exec\(url\.pathname\);/);
-  assert.match(server, /\} else if \(wantsChat\) \{\n\s+serveChat\(req, socket, head, wantsChat\[1\], url\)/);
+  assert.match(server, /const wantsChat = \/\^\\\/conversations\\\/\(agent\(\?:_\[a-z0-9-\]\+\)\?-\\d\+\|p-\[a-z0-9-\]\+\(\?:_\[a-z0-9-\]\+\)\?-\\d\+\)\\\/chat\(\?:\\\/\(\[A-Za-z0-9_-\]\+\)\)\?\$\/\.exec\(url\.pathname\);/);
+  assert.match(server, /\} else if \(wantsChat\) \{\n\s+serveChat\(req, socket, head, wantsChat\[1\], url, wantsChat\[2\]\)/);
+  // Where the next socket would be added, the warning that its query will not arrive.
+  assert.match(server, /But not its query: an upgrade's query string is dropped on that route, so a socket added here takes\n \* what it is asked for in its path \(socket-ask\.mjs\)/);
+  for (const name of ['serveChat', 'serveTerminal']) {
+    assert.match(slice(name), /const params = socketAskParams\(url, segment\);/, name);
+  }
   assert.match(server, /'\/conversations\/\{id\}\/chat': \{[\s\S]*?operationId: 'followConversationChat'/);
-  assert.match(server, /\['GET', \/\^\\\/conversations\\\/\(agent[^\n]*\\\/chat\$\/, async\(\) => \{\n\s+throw failure\(426, /);
+  assert.match(server, /\['GET', \/\^\\\/conversations\\\/\(agent[^\n]*\\\/chat\(\?:\\\/\[A-Za-z0-9_-\]\+\)\?\$\/, async\(\) => \{\n\s+throw failure\(426, /);
   assert.match(slice('serveChat'), /agentsApiClient\.upgrade\(`\/conversations\/chat\?id=\$\{ encodeURIComponent\(id\) \}&\$\{ chatSocketQuery\(ask\) \}`, \{ kind: 'chat' \}\)/);
   assert.match(slice('relayChat'), /page\.pipe\(upstream\);\n\s+upstream\.pipe\(page\);/);
   for (const name of ['serveChat', 'refuseChat', 'relayChat']) {

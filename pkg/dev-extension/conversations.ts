@@ -35,6 +35,7 @@ import {
 } from './conversation-id.mjs';
 import { podStateText, forgetPushedLists } from './pod-state';
 import { forkTitle } from './pane-fork.mjs';
+import { socketAskSegment } from './socket-ask.mjs';
 import { watch as watchPath, pushed } from './events';
 
 /** Where the agents extension's API is. The agents extension made the agent pod, so this is its cluster. */
@@ -255,6 +256,9 @@ export function conversationPath(id: string, rest = ''): string {
  * are agents-api's to derive from the id, so no argv travels. `size` is the grid as the terminal has
  * measured it, so tmux draws the pane at the right size from its first frame; left out until there
  * is one, and the resize sent on connect puts it right.
+ *
+ * Both go in the path (socketPath), not the query: the query of an upgrade does not reach dev-api
+ * through the service proxy, and while they went in it every terminal opened as claude at 80x24.
  */
 export function conversationTerminalUrl(id: string, mode = 'claude', size: { cols?: number; rows?: number } = {}): string {
   const query = new URLSearchParams({ mode });
@@ -266,17 +270,28 @@ export function conversationTerminalUrl(id: string, mode = 'claude', size: { col
     query.set('rows', String(rows));
   }
 
-  return `${ window.location.origin.replace(/^http/, 'ws') }${ DEV_API }${ conversationPath(id, '/terminal') }?${ query }`;
+  return socketPath(id, '/terminal', query.toString());
+}
+
+/**
+ * A socket of a conversation's on dev-api, with what it is asked for as the path's last segment
+ * (socket-ask.mjs) rather than as its query, which an upgrade loses on the way through Rancher's proxy
+ * and the apiserver's service proxy. A socket added here asks the same way.
+ */
+function socketPath(id: string, route: string, query: string): string {
+  const ask = socketAskSegment(query);
+
+  return `${ window.location.origin.replace(/^http/, 'ws') }${ DEV_API }${ conversationPath(id, route) }${ ask ? `/${ ask }` : '' }`;
 }
 
 /**
  * The WebSocket an open chat's push comes on (step A5c): dev-api's `/conversations/{id}/chat`, which
  * dev-api passes through to agents-api, the way a terminal's is. `query` is the checked ask as it
  * travels (chat-socket.mjs, chatSocketQuery): where the page has read each transcript to, and what
- * the read needs to find it.
+ * the read needs to find it. It goes in the path, as a terminal's does (socketPath).
  */
 export function conversationChatUrl(id: string, query: string): string {
-  return `${ window.location.origin.replace(/^http/, 'ws') }${ DEV_API }${ conversationPath(id, '/chat') }?${ query }`;
+  return socketPath(id, '/chat', query);
 }
 
 /** What `createConversation` is asked for: see POST /conversations in dev-api's OpenAPI document. */

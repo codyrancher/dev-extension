@@ -33,6 +33,7 @@ import {
   terminalProtocols, terminalAsk, terminalStatus, terminalRefusal, terminalRetry, terminalReason,
   TERMINAL_RETRY_MS, TERMINAL_BASE64, TERMINAL_V4, TERMINAL_NOT_YET,
 } from '../terminal-socket.mjs';
+import { socketAskParams, socketAskOf } from '../socket-ask.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -605,7 +606,7 @@ async function devApiRig(t, { url, token = TOKEN, onExec = () => {} }) {
     ...['terminalAccept', 'serveTerminal', 'refuseTerminal', 'relayTerminal'].map(slice),
   ].join('\n');
   const made = built({
-    agentsApiClient: client, terminalProtocols, terminalAsk, terminalRefusal, TERMINAL_V4, handshakeResponse, channelFrame, closeFrame, agentsApiReason, agentsApiLacking, crypto,
+    agentsApiClient: client, terminalProtocols, terminalAsk, terminalRefusal, TERMINAL_V4, handshakeResponse, channelFrame, closeFrame, agentsApiReason, agentsApiLacking, crypto, socketAskParams,
   }, code, ['serveTerminal', 'terminalsOpen', 'terminalTally']);
   const pattern = new RegExp(/const wantsTerminal = \/(.+)\/\.exec\(url\.pathname\);/.exec(server)[1]);
   const front = http.createServer((req, res) => {
@@ -761,10 +762,11 @@ test('dev-api: without the token yet, it learns it once and the terminal goes th
 });
 
 test('dev-api: the route, documented, and a plain GET of it says it is a websocket', () => {
-  assert.match(server, /const wantsTerminal = \/\^\\\/conversations\\\/\(agent\(\?:_\[a-z0-9-\]\+\)\?-\\d\+\|p-\[a-z0-9-\]\+\(\?:_\[a-z0-9-\]\+\)\?-\\d\+\)\\\/terminal\$\/\.exec\(url\.pathname\);/);
-  assert.match(server, /\} else if \(wantsTerminal\) \{\n\s+serveTerminal\(req, socket, head, wantsTerminal\[1\], url\)/);
+  // Since A5c's fix the ask may be the path's last segment (socket-ask.mjs, refactor-stepA5c.test.mjs).
+  assert.match(server, /const wantsTerminal = \/\^\\\/conversations\\\/\(agent\(\?:_\[a-z0-9-\]\+\)\?-\\d\+\|p-\[a-z0-9-\]\+\(\?:_\[a-z0-9-\]\+\)\?-\\d\+\)\\\/terminal\(\?:\\\/\(\[A-Za-z0-9_-\]\+\)\)\?\$\/\.exec\(url\.pathname\);/);
+  assert.match(server, /\} else if \(wantsTerminal\) \{\n\s+serveTerminal\(req, socket, head, wantsTerminal\[1\], url, wantsTerminal\[2\]\)/);
   assert.match(server, /'\/conversations\/\{id\}\/terminal': \{[\s\S]*?operationId: 'openConversationTerminal'/);
-  assert.match(server, /\['GET', \/\^\\\/conversations\\\/\(agent[^\n]*\\\/terminal\$\/, async\(\) => \{\n\s+throw failure\(426, /);
+  assert.match(server, /\['GET', \/\^\\\/conversations\\\/\(agent[^\n]*\\\/terminal\(\?:\\\/\[A-Za-z0-9_-\]\+\)\?\$\/, async\(\) => \{\n\s+throw failure\(426, /);
   // Bytes, not frames: piped, and no exec into the agent pod for any of it.
   assert.match(slice('relayTerminal'), /page\.pipe\(upstream\);\n\s+upstream\.pipe\(page\);/);
   for (const name of ['serveTerminal', 'refuseTerminal', 'relayTerminal']) {
@@ -784,17 +786,26 @@ test('the page: a conversation\'s terminal URL is dev-api\'s, through the servic
   const source = read('conversations.ts');
   const mod = await tsModule([
     `import { isConversationId } from '${ pathToFileURL(path.join(PKG, 'conversation-id.mjs')).href }';`,
+    `import { socketAskSegment } from '${ pathToFileURL(path.join(PKG, 'socket-ask.mjs')).href }';`,
     'const window = { location: { origin: \'https://rancher.example\' } };',
     'const clusterBase = (cluster: string) => `/k8s/clusters/${ cluster }`;',
     lineOf(source, 'const STUDIO_CLUSTER ='),
     lineOf(source, 'const DEV_API ='),
     `export ${ fnOf(source, 'function conversationPath(') }`,
     fnOf(source, 'export function conversationTerminalUrl('),
+    fnOf(source, 'function socketPath('),
   ]);
   const base = 'wss://rancher.example/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
+  // The mode and the size in the path's last segment, since an upgrade's query never reaches dev-api.
+  const ask = (url) => {
+    const [, at, segment] = /^(.*\/terminal)\/([A-Za-z0-9_-]+)$/.exec(url);
 
-  assert.equal(mod.conversationTerminalUrl('p-ws-1', 'claude', { cols: 120.6, rows: 40 }), `${ base }/conversations/p-ws-1/terminal?mode=claude&cols=120&rows=40`);
-  assert.equal(mod.conversationTerminalUrl('agent_pr-9-3', 'shell'), `${ base }/conversations/agent_pr-9-3/terminal?mode=shell`, 'no size until there is one');
+    return [at, Object.fromEntries(socketAskOf(segment))];
+  };
+
+  assert.deepEqual(ask(mod.conversationTerminalUrl('p-ws-1', 'claude', { cols: 120.6, rows: 40 })), [`${ base }/conversations/p-ws-1/terminal`, { mode: 'claude', cols: '120', rows: '40' }]);
+  assert.deepEqual(ask(mod.conversationTerminalUrl('agent_pr-9-3', 'shell')), [`${ base }/conversations/agent_pr-9-3/terminal`, { mode: 'shell' }], 'no size until there is one');
+  assert.doesNotMatch(mod.conversationTerminalUrl('p-ws-1', 'shell'), /\?/, 'and no query');
   assert.throws(() => mod.conversationTerminalUrl('../x'), /is not a conversation id/);
   // What scratchpad/mob/typing.mjs looks for in a terminal socket's URL.
   assert.match(mod.conversationTerminalUrl('p-ws-1'), /\/terminal|\/pty|shell/);

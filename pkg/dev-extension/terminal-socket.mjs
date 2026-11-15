@@ -65,8 +65,10 @@ export function terminalProtocols(header) {
 
 /**
  * What a terminal is asked for, checked: how the pane is attached and the size to start it at.
- * `params` is the request's URLSearchParams. A size that is not given is 80x24; the page sends the
- * one it measured, so the pane is drawn right from the first frame rather than after a resize.
+ * `params` is the ask's URLSearchParams: on dev-api the path's last segment (socket-ask.mjs), since an
+ * upgrade's query does not get through the service proxy, and on agents-api the query dev-api sends.
+ * A size that is not given is 80x24; the page sends the one it measured, so the pane is drawn right
+ * from the first frame rather than after a resize.
  *
  * @param {URLSearchParams} params
  * @returns {{ mode: string, cols: number, rows: number } | { bad: string }}
