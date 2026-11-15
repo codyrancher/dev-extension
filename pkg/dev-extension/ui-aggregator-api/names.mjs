@@ -101,6 +101,37 @@ export const UI_AGG_PROXY = 'proxy';
 export const UI_AGG_WRITERS = 'ui-aggregator-api-devapis-writers';
 
 /**
+ * Step C4b's resources (kube-writes.mjs): the page's remaining Kubernetes writes, each made as the caller
+ * on one kind of object with a body this process builds from a few named fields. Each lives where the
+ * object behind it lives, so a role in that namespace grants it, as one grants the object itself:
+ *   - `secretstores/<owner>` in dev-system (patch): a person's secret store, `dev-secrets-<owner>`;
+ *   - `cloudcredentials/<id>/propagate` in cattle-global-data (patch): whether a cloud credential is
+ *     copied into the Rancher instances made from now on, one annotation on Rancher's own Secret;
+ *   - `agentcredentials/agent-credential` in dev-agents (update): the Rancher token the agent pod's panes
+ *     act with;
+ *   - `ranchercredentials` in dev-agents (create): a Rancher instance's agent credential, `rancher-<name>`;
+ *   - `installations/<name>`, cluster-scoped as an Apps Plus Installation is (delete): removing one this
+ *     product made.
+ */
+export const UI_AGG_SECRET_STORES = 'secretstores';
+export const UI_AGG_CLOUD_CREDENTIALS = 'cloudcredentials';
+export const UI_AGG_PROPAGATE = 'propagate';
+export const UI_AGG_AGENT_CREDENTIALS = 'agentcredentials';
+export const UI_AGG_RANCHER_CREDENTIALS = 'ranchercredentials';
+export const UI_AGG_INSTALLATIONS = 'installations';
+
+/** The namespaces those objects are in, beside dev-system: the agent pod's, and Rancher's cloud credentials'. */
+export const UI_AGG_AGENTS_NAMESPACE = 'dev-agents';
+export const UI_AGG_CLOUD_NAMESPACE = 'cattle-global-data';
+
+/**
+ * The one ClusterRole granting the five, each with the one verb it serves, aggregated into Kubernetes'
+ * `edit` and `admin`, which already grant that verb on the Secrets behind four of them: whoever may
+ * change those Secrets in a namespace may ask this API to, and passes the second check as themselves.
+ */
+export const UI_AGG_KUBE_WRITERS = 'ui-aggregator-api-kube-writers';
+
+/**
  * The extra keys the process may impersonate: what Rancher sends when it impersonates the logged-in
  * user to the local apiserver (read live in C1). The install grants exactly these, and the process
  * refuses an identity carrying any other rather than act as part of it.
@@ -111,6 +142,7 @@ export const UI_AGG_FORWARDED_EXTRAS = ['principalid', 'requesthost', 'requestto
  * The field the aggregator adds to a failure dev-api itself answered (C4a). The page falls back to
  * dev-api's service proxy on a 404 or a 503 only when the write never reached dev-api; a 404 or a 503
  * carrying this is dev-api's own answer, and sending the write again by another road could make it
- * twice.
+ * twice. Since C4b also on a failure the apiserver answered for a write made as the caller (`apiserver`):
+ * a 404 there is the object being gone, not the aggregator being absent, so the page shows it.
  */
 export const UI_AGG_ANSWERED_BY = 'answeredBy';

@@ -35,6 +35,9 @@ import { note } from './dev-log.mjs';
 // The same-origin fetch and cluster path every other Rancher call in this product goes through.
 // Imported rather than reinvented so the CSRF header and the error shape stay in one place.
 import { devFetch, clusterBase, activeCluster, currentOwner, GITHUB_BROWSER_CDP } from './api';
+import { notePageWrite } from './page-calls';
+import { uiAggKubePath, uiAggKubeWriteOr } from './ui-aggregator-write.mjs';
+import { UI_AGG_INSTALLATIONS } from './ui-aggregator-api/names.mjs';
 
 /** The browser beside every workspace: the image the harness's browser sidecar and the dev-browser App use. */
 const BROWSER_IMAGE = 'lscr.io/linuxserver/chromium:latest';
@@ -223,10 +226,29 @@ export async function createWorkspaceInstance(store: Store, name: string, appId:
 const CLEANUP_FINALIZER = 'appsplus.io/cleanup';
 
 /**
+ * Remove an Installation this product made, as the person, through ui-aggregator-api (step C4b):
+ * `installations/<name>`, which the aggregator makes into the cleanup finalizer (when it is missing)
+ * and the delete of that one AppInstance, and only of one carrying the product's labels for itself.
+ * `viaSteve` is the delete as it was made before, used only while the aggregator is not there to ask;
+ * a 403 is shown, and an Installation that is already gone is the apiserver's 404, shown too.
+ */
+export function removeInstallation(name: string, viaSteve: () => Promise<unknown>): Promise<unknown> {
+  return uiAggKubeWriteOr({
+    action:        `delete ${ UI_AGG_INSTALLATIONS }`,
+    name,
+    viaAggregator: () => devFetch(`${ clusterBase('local') }${ uiAggKubePath(UI_AGG_INSTALLATIONS, { name }) }`, { method: 'DELETE' }),
+    viaSteve,
+    note:          notePageWrite,
+  });
+}
+
+/**
  * Put the cleanup finalizer on an Installation, whatever model the store handed back.
  *
  * Straight at the CRD through Rancher's proxy, as a JSON patch, because a merge patch cannot
  * add to a list without replacing it and this must not drop a finalizer somebody else owns.
+ * Since C4b only on the road through Steve, which the aggregator's absence takes: the aggregator
+ * puts the finalizer on itself.
  */
 async function ensureCleanupFinalizer(name: string): Promise<void> {
   const url = `${ clusterBase(activeCluster()) }/apis/appsplus.io/v1alpha1/appinstances/${ name }`;
@@ -251,8 +273,10 @@ async function ensureCleanupFinalizer(name: string): Promise<void> {
  * label for workspaceInstance to find it by.
  */
 export async function deleteInstance(name: string): Promise<void> {
-  await ensureCleanupFinalizer(name).catch(() => null);
-  await devFetch(`${ clusterBase(activeCluster()) }/apis/appsplus.io/v1alpha1/appinstances/${ name }`, { method: 'DELETE' }).catch((e: Json) => {
+  await removeInstallation(name, async() => {
+    await ensureCleanupFinalizer(name).catch(() => null);
+    await devFetch(`${ clusterBase(activeCluster()) }/apis/appsplus.io/v1alpha1/appinstances/${ name }`, { method: 'DELETE' });
+  }).catch((e: Json) => {
     // devFetch throws a plain Error; a 404 is the one answer that means it is already done.
     if (!/not ?found|404/i.test(String(e?.message || e))) {
       throw e;
@@ -274,34 +298,35 @@ export async function deleteWorkspaceInstance(store: Store, name: string, missin
     throw new Error(`Nothing was deleted: this dashboard cannot find an Installation called "${ name }" any more. Reload the page and try again.`);
   }
 
-  // Ask for the delete in a way that does not depend on Apps Plus's own model being loaded.
-  //
-  // `instance.remove()` is that model's method: it adds the `appsplus.io/cleanup` finalizer and
-  // then deletes, which is what makes the teardown happen in order. But `appsPlusAvailable`
-  // above only checks that the CRD *schemas* exist - which they do whether or not that
-  // extension's bundle ever loaded - so `findAll` can hand back a generic Steve resource whose
-  // `remove` is the base class's plain DELETE. On a workspace that path leaves no finalizer and
-  // no deletionTimestamp, which is exactly the state repeatedly reported here: the row does not
-  // go, nothing is recorded against the object, and no error is raised because nothing failed.
-  //
-  // So the finalizer is put on directly first, and only then is the delete asked for. Two plain
-  // requests this extension can make on its own; `apps-plus-api` does the teardown afterwards
-  // and takes the finalizer off. If the real model is loaded this is what it would have done
-  // anyway, and adding a finalizer that is already there is a no-op.
-  await ensureCleanupFinalizer(name).catch(() => null);
+  // Since C4b through ui-aggregator-api (removeInstallation), which puts the cleanup finalizer on and
+  // then deletes, as the person. What follows is the road through Steve, taken only while the
+  // aggregator is not there to ask, and why it is shaped as it is.
+  await removeInstallation(name, async() => {
+    // Ask for the delete in a way that does not depend on Apps Plus's own model being loaded.
+    //
+    // `instance.remove()` is that model's method: it adds the `appsplus.io/cleanup` finalizer and
+    // then deletes, which is what makes the teardown happen in order. But `appsPlusAvailable`
+    // above only checks that the CRD *schemas* exist - which they do whether or not that
+    // extension's bundle ever loaded - so `findAll` can hand back a generic Steve resource whose
+    // `remove` is the base class's plain DELETE. On a workspace that path leaves no finalizer and
+    // no deletionTimestamp, which is exactly the state repeatedly reported here: the row does not
+    // go, nothing is recorded against the object, and no error is raised because nothing failed.
+    //
+    // So the finalizer is put on directly first, and only then is the delete asked for. Two plain
+    // requests this extension can make on its own; dev-api does the teardown afterwards and takes
+    // the finalizer off (finishDeletes). If the real model is loaded this is what it would have
+    // done anyway, and adding a finalizer that is already there is a no-op.
+    await ensureCleanupFinalizer(name).catch(() => null);
 
-  // The DELETE itself, as a plain request.
-  //
-  // It used to be `instance.remove()`, the store model's own method - which broke the moment
-  // the Installation started being read straight from the API instead of through the store
-  // (a plain object has no `remove`, and every delete failed with "a.remove is not a
-  // function"). The comment above already argued for not depending on that model; this is the
-  // rest of that argument. apps-plus-api does the teardown and takes the finalizer off.
-  if (typeof instance.remove === 'function') {
-    await instance.remove();
-  } else {
-    await devFetch(`${ clusterBase(activeCluster()) }/apis/appsplus.io/v1alpha1/appinstances/${ name }`, { method: 'DELETE' });
-  }
+    // The DELETE itself. A plain object read straight from the API has no `remove` (every delete
+    // failed with "a.remove is not a function" when that changed), so the store model's method is
+    // used only when there is one.
+    if (typeof instance.remove === 'function') {
+      await instance.remove();
+    } else {
+      await devFetch(`${ clusterBase(activeCluster()) }/apis/appsplus.io/v1alpha1/appinstances/${ name }`, { method: 'DELETE' });
+    }
+  });
 
   for (let attempt = 0; attempt < 40; attempt++) {
     const current = await store.dispatch('management/find', { type: APP_INSTANCE, id: name, opt: { force: true } }).catch(() => null);
@@ -314,8 +339,8 @@ export async function deleteWorkspaceInstance(store: Store, name: string, missin
     // case the finalizer dance above is written for - and that resource has no
     // `releaseWhenEmpty`, so calling it threw `releaseWhenEmpty is not a function` and aborted
     // the whole delete. Guard it exactly as the render path does, and when it is missing fall
-    // through to the wait: apps-plus-api removes the finalizer once the teardown is empty, and
-    // the `!current` return above is what ends the loop then.
+    // through to the wait: dev-api removes the finalizer once the teardown is empty, and the
+    // `!current` return above is what ends the loop then.
     if (typeof current.releaseWhenEmpty === 'function' && await current.releaseWhenEmpty().catch(() => false)) {
       return;
     }

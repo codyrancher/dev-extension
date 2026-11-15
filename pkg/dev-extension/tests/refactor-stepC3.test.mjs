@@ -47,6 +47,7 @@ import { newsOf } from '../dev-api/news.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { c3Share, C3_SCATTERED, C2_DEV_API } from './c3-share.mjs';
 import { c4Share, C4_SCATTERED } from './c4-share.mjs';
+import { c4bShare, C4B_SCATTERED } from './c4b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -792,12 +793,19 @@ test('discovery is honest and static: workspaces and workspacestatuses say get a
   assert.deepEqual(byName.workspacestatuses, {
     name: 'workspacestatuses', singularName: 'workspacestatus', namespaced: true, kind: 'WorkspaceStatus', verbs: ['get', 'list'],
   });
-  // C4a's devapis and devapis/proxy after C3's (refactor-stepC4.test.mjs checks them).
-  assert.deepEqual(list.resources.map((r) => r.name), ['whoami', 'workspaces', 'workspaces/scale', 'workspacestatuses', 'devapis', 'devapis/proxy']);
+  // C4a's devapis and devapis/proxy after C3's (refactor-stepC4.test.mjs checks them), and C4b's writes
+  // after those (refactor-stepC4b.test.mjs).
+  assert.deepEqual(list.resources.map((r) => r.name), [
+    'whoami', 'workspaces', 'workspaces/scale', 'workspacestatuses', 'devapis', 'devapis/proxy',
+    'secretstores', 'cloudcredentials', 'cloudcredentials/propagate', 'agentcredentials', 'ranchercredentials', 'installations',
+  ]);
   // The namespace controller deletes what says delete; the garbage collector watches what says delete,
   // list and watch; quota what says create, list, watch and delete. None of this group's resources: the
-  // one that says delete since C4a is a subresource, which discovery's preferred resources leave out.
-  assert.deepEqual(sweptBy(['delete']), ['devapis/proxy']);
+  // one that says delete since C4a is a subresource, which discovery's preferred resources leave out, and
+  // C4b's is cluster-scoped, which the namespace controller does not look at, and says neither list nor
+  // watch.
+  assert.deepEqual(sweptBy(['delete']), ['devapis/proxy', 'installations']);
+  assert.equal(uiAggResourceList().resources.find((r) => r.name === 'installations').namespaced, false);
   assert.deepEqual(sweptBy(['delete', 'list', 'watch']), []);
   assert.deepEqual(sweptBy(['create', 'list', 'watch', 'delete']), []);
   assert.deepEqual(sweptBy(['list', 'watch']), [], 'nor a cache that informs on everything it can watch (Steve\'s, Rancher\'s counts)');
@@ -1031,13 +1039,14 @@ test('the size budgets hold: ui-aggregator-api under its budget as the PUT carri
   const ext = JSON.stringify({ 'server.mjs': extSource, version: '0.0.0' }).length;
   const share = c3Share(devSource);
 
-  // 70 KB since C4a (tests/ui-aggregator-api-size.test.mjs says why).
-  assert.ok(agg < 70_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  // 70 KB since C4a, 80 KB since C4b (tests/ui-aggregator-api-size.test.mjs says why).
+  assert.ok(agg < 80_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   assert.ok(ext < 350_000, `external-services-api is ${ ext }`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   assert.ok(share > 3_000 && share < 7_000, `C3's pieces of dev-api: ${ share } bytes`);
-  // C4a's callers' writes came after, measured out as this measures C3's (tests/c4-share.mjs).
-  assert.ok(devSource.length - share - c4Share(devSource) - C4_SCATTERED < C2_DEV_API + C3_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it C3's`);
+  // C4a's callers' writes and C4b's automation writes came after, measured out as this measures C3's
+  // (tests/c4-share.mjs, tests/c4b-share.mjs).
+  assert.ok(devSource.length - share - c4Share(devSource) - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED < C2_DEV_API + C3_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it C3's`);
   assert.ok(extSource.length <= 143_846, 'external-services-api is as B4c left it');
   for (const name of ['function uiAggDevApiClient(', 'function uiAggCallerHeader(', 'async function uiAggRead(', 'function uiAggReadList(', 'function uiAggReadTarget(']) {
     assert.ok(aggSource.includes(name), name);

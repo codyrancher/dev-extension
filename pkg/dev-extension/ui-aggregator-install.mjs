@@ -35,6 +35,14 @@
 //     grant those verbs on `services/proxy`, so whoever could write through dev-api's service proxy in
 //     dev-system may write through this, and nobody new. No new right for the process: it forwards with
 //     the token it mints for dev-api since C3, and impersonates no one for these;
+//   - since C4b, a ClusterRole granting each of the five writes made as the caller its one verb (patch
+//     on secretstores and cloudcredentials/propagate, update on agentcredentials, create on
+//     ranchercredentials, delete on installations), bound to no one: aggregated into `edit` and `admin`,
+//     which grant those verbs on the Secrets behind the first four, so whoever may change those Secrets
+//     in their namespace may ask this API to, and passes the second check as themselves. installations
+//     are cluster-scoped, so only a cluster-wide binding grants them, and the second check is Apps
+//     Plus's own (delete appinstances), which edit and admin do not carry. No new right for the process:
+//     these are made through C2's impersonation, which is unchanged;
 //   - the Deployment: one replica, rolled with a surge so a serving pod is always there, Ready only
 //     while it serves TLS with a certificate the APIService trusts (its `/readyz`);
 //   - the Service in front of it;
@@ -49,6 +57,7 @@
 import {
   UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_APISERVICE, UI_AGG_NAME, UI_AGG_SERVICE_PORT, UI_AGG_PORT, UI_AGG_TLS_SECRET, UI_AGG_WHOAMI, UI_AGG_CALLERS, UI_AGG_READY_PATH,
   UI_AGG_WORKSPACES, UI_AGG_SCALE, UI_AGG_SCALERS, UI_AGG_FORWARDED_EXTRAS, UI_AGG_STATUSES, UI_AGG_READERS, UI_AGG_DEVAPIS, UI_AGG_PROXY, UI_AGG_WRITERS,
+  UI_AGG_KUBE_WRITERS, UI_AGG_SECRET_STORES, UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_AGENT_CREDENTIALS, UI_AGG_RANCHER_CREDENTIALS, UI_AGG_INSTALLATIONS,
 } from './ui-aggregator-api/names.mjs';
 
 /** The RoleBinding in kube-system that lets the process read the front proxy's settings. */
@@ -154,6 +163,20 @@ export function uiAggregatorObjects({ namespace }) {
         labels: { ...labels, 'rbac.authorization.k8s.io/aggregate-to-admin': 'true', 'rbac.authorization.k8s.io/aggregate-to-edit': 'true' },
       },
       rules: [{ apiGroups: [UI_AGG_GROUP], resources: [`${ UI_AGG_DEVAPIS }/${ UI_AGG_PROXY }`], verbs: ['create', 'update', 'patch', 'delete'] }],
+    },
+    kubeWritersRole: {
+      apiVersion: `${ rbac }/v1`,
+      kind:       'ClusterRole',
+      metadata:   {
+        name:   UI_AGG_KUBE_WRITERS,
+        labels: { ...labels, 'rbac.authorization.k8s.io/aggregate-to-admin': 'true', 'rbac.authorization.k8s.io/aggregate-to-edit': 'true' },
+      },
+      rules: [
+        { apiGroups: [UI_AGG_GROUP], resources: [UI_AGG_SECRET_STORES, `${ UI_AGG_CLOUD_CREDENTIALS }/${ UI_AGG_PROPAGATE }`], verbs: ['patch'] },
+        { apiGroups: [UI_AGG_GROUP], resources: [UI_AGG_AGENT_CREDENTIALS], verbs: ['update'] },
+        { apiGroups: [UI_AGG_GROUP], resources: [UI_AGG_RANCHER_CREDENTIALS], verbs: ['create'] },
+        { apiGroups: [UI_AGG_GROUP], resources: [UI_AGG_INSTALLATIONS], verbs: ['delete'] },
+      ],
     },
     deployment: {
       apiVersion: 'apps/v1',

@@ -61,7 +61,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | done in shadow (B1-B4b live; B4c's events in shadow until the switch, judged after a week of real traffic, about 2026-11-22) | 0.3.779-0.3.785 |
-| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1-C4a done; C4b next) | 0.3.786- |
+| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1-C4a done; C4b built, to verify) | 0.3.786- |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
 | 10 | One Kubernetes informer in dev-api | todo | |
 | 11 | Retire the browser's reconcilers (installation stays) | todo | |
@@ -1068,7 +1068,7 @@ it, and a process that does not come up is the stall above.
 | C2 | Writes as the caller: an impersonating Kubernetes client in the process, and the first page write moved behind it. | The written object's `managedFields` (and the apiserver's audit, if on) name the Rancher user; a person without the right gets the apiserver's 403 through the page. |
 | C3 | dev-api's interface over HTTP from the aggregator, and the page's dev-api reads behind the aggregator. | Page `dev-api:*` calls through the service proxy → 0 for the moved routes; the same answers through `/apis/<group>/<version>/...`. |
 | C4a | The page's writes to dev-api: every one through the aggregator with the caller (a `devapis/proxy` subresource with an allowlist), recorded by dev-api where the write is recorded; the stage store and preferences move from Steve to dev-api routes. | No page write through dev-api's service proxy but the fallback; the caller in the stage record, the preferences, the setup and the review; a static test of every write site. |
-| C4b | The page's remaining Kubernetes writes outside installation and step 11's reconcilers, impersonated through the aggregator, each an allowlisted resource and verb (planned below). | No page write through Steve but the install step's and step 11's reconcilers. |
+| C4b | The page's remaining Kubernetes writes outside installation and step 11's reconcilers, impersonated through the aggregator, each an allowlisted resource and verb (as built below: five moved, automations to dev-api, the rest named exceptions). | No page write through Steve but the install step's, the named exceptions and the fallbacks; each moved write's 403 shown; the budget argued. |
 | C5 | Streams: the hub's pushes, the chat and the terminals as WebSocket pass-throughs through the aggregator. | Typing latency within about 50 ms of A5b's (median 7.7 ms); a chat and the sidebar update as before; reconnects after a roll of either. |
 | C6 | Narrow the audience: dev-api's page routes refuse callers that are not in-cluster services; per-person RBAC for the group's resources. | A direct read of a chat through dev-api's service proxy is refused (the A3 note); a Rancher user without the role gets 403. |
 
@@ -1892,7 +1892,7 @@ it, and a process that does not come up is the stall above.
 | credential.ts `mintToken`, `revokeOthers`; previews.ts `mintShareToken` | `POST /v3/token(s)`, `DELETE /v3/tokens/{id}` | Norman | stay: Rancher's token API, minted with the person's session |
 | api.ts `ensure`, `ensureRules`, `ensureVersioned`, `ensureSourceConfigMap`, `rollDeployment`, `reconcileApiMounts`, `ensureGithubBrowser`; apps-plus.ts `ensureAppsPlusCrds`; apps.ts `ensureDefaultApp`; certs.ts `ensureCertController`, `ensureOn`; pod.ts `createIfAbsent`; ensure.ts `replaceIfStale`; agent.ts `retireStudioAgent`, `carryCredentialOver` | Steve and raw-Kubernetes creates, updates, patches and deletes of the services' and agent pod's objects, RBAC, CRDs, the APIService, the default Apps, a cluster's certificate controller | Steve, Kubernetes | stay: the install step (the owner's decision) |
 | apps.ts `stampRendered` (reconcileUnrendered); ranchers.ts `ensureRancherHosts`; models/appsplus.io.appinstance.js `writeBundle`, `pruneBundles`, `applyClusterDocument` | AppInstance annotation and values saves; Fleet Bundle creates, updates and deletes; cluster documents | Steve | stay for now: the browser's reconcilers, which step 11 retires |
-| everything in "C4b, planned" below | Secrets, ConfigMaps, AppInstances, Apps, Jobs, pods | Steve, Kubernetes | C4b |
+| everything in "C4b, planned" below | Secrets, ConfigMaps, AppInstances, Apps, Jobs, pods | Steve, Kubernetes | C4b (see "C4b, as built" for where each went) |
 
 Not in the table: the page's exec sockets (`create pods/exec`, a terminal's and the workspace tools'),
 which are streams and C5's.
@@ -2031,7 +2031,271 @@ which are streams and C5's.
     record that stands has no `by` (the service proxy carries no one). A block (a network error) is not
     an absent aggregator: the write fails and says so.
 
+### C4b, as built
+
+- **What C4b buys, and what it costs.** These writes were already made as the person: Rancher
+  impersonates the logged-in user for Steve. So moving them buys one road for the page's writes and a
+  narrower surface, not identity. What it costs is trust: the aggregator's account can impersonate anyone
+  (C2), so every write it learns is code in the cluster's trust base. Each write was therefore moved
+  only where it fits one narrow resource (one resource, one verb, one kind of object, a body built here
+  from a few named fields, the namespace and the name checked, no general proxy, no new impersonation
+  right), routed to dev-api where it is the extension's own record, and otherwise left with its reason.
+- **The decisions** (every write "C4b, planned" listed):
+
+| Site | Was | Decision | Now |
+|---|---|---|---|
+| api.ts `saveSecrets` (Settings) | Steve `PUT`/`POST` `dev-system/dev-secrets-<owner>` (read, merge, write the whole Secret) | **moved** | `PATCH secretstores/<owner>` in dev-system, merge patch `{data: {<key>: <base64> \| null}}`; the aggregator merge-patches `dev-secrets-<owner>`'s data and labels, creating it with the set keys on a 404; **only when `<owner>` is one of the caller's own principals** (the forwarded `principalid` extras, named by the page's rule, now shared as `ui-aggregator-api/owner-name.mjs`) |
+| api.ts `migrateGithubToken` | Steve `DELETE dev-system/github-token` (BASE) | **retired** | the one-off migration is gone with its read; the legacy Secret was folded in long ago (read on 2026-11-15: 404) |
+| api.ts `setCloudCredentialPropagate` (Settings) | Steve `PUT` of the whole cloud credential Secret, data included, to change one annotation | **moved** | `PATCH cloudcredentials/<id>/propagate` in cattle-global-data, `{spec: {propagate}}`; the aggregator merge-patches the one annotation (`'true'` or null) on `cc-<...>` and nothing else |
+| credential.ts `writeSecret`, `replaceSecret` (every agent panel open) | Steve `GET`, then `POST` or `PUT` `dev-agents/agent-credential` | **moved** | `PUT agentcredentials/agent-credential` in dev-agents, `{spec: {token, user, tokenId}}`; the aggregator writes the whole Secret from the three values (unconditional replace, the later tab winning as before; made on a 404, replaced again on a 409) |
+| ranchers.ts `storeAgentBearer` | Steve `POST dev-agents/rancher-<name>` (best effort) | **moved** | `POST ranchercredentials` in dev-agents, `{metadata: {name}, spec: {token}}`; the aggregator creates `rancher-<name>` from the name and the token; an existing one is the apiserver's 409, as before |
+| apps.ts `deleteWorkspaceInstance`, `deleteInstance`, `ensureCleanupFinalizer` (a share's removal, rancher-master's); ranchers.ts `deleteRancherInstance` | the finalizer as a JSON patch, then `DELETE` the AppInstance (or the store model's `remove()`) | **moved** | `DELETE installations/<name>` (cluster-scoped, as an AppInstance is), through `removeInstallation`; the aggregator reads it, refuses one that does not carry the product's mark for itself, adds `appsplus.io/cleanup` with a JSON patch that tests the resourceVersion, then deletes; the page's wait for the teardown is unchanged |
+| agent-defs.ts `saveAgent`, `deleteAgent` (Automations) | Steve `PUT`/`POST`/`DELETE` `dev-agent-<name>` (and `-runs-`, `-watch-`) | **dev-api** | `PUT`/`DELETE /automations/<name>` through `devapis/automations/proxy`: dev-api writes the definition as the page did, names the writer in `dev.rancher.io/written-by`, removes what was kept beside it and the runs, and forgets its 10 s cache of definitions; Steve only on dev-api's 404 (an older dev-api) or 503 |
+| apps.ts `createWorkspaceInstance` (a share); ranchers.ts `createRancherInstance`; rancher-master.ts `installRancherMaster` (its AppInstance); previews.ts `retargetPreview`; components/BuilderPanel.vue `createApp`, `save`; models `appsplus.io.app.js` and `appsplus.io.appinstance.js` `save` | the Apps Plus store models' `save()` | **exception: `apps-plus`** | stay |
+| rancher-master.ts `controlRancherMaster`; previews.ts `rebuildPreview` | a ConfigMap `control`, and the share's pods deleted, on the cluster the tool runs on | **exception: `downstream`** | stay |
+| workspace-tools.ts `startBuilder` | the builder Job deleted and created in `dev-<ws>` | **exception: `trusted-code`** | stays |
+
+- **The exceptions, and why** (the static test's `EXCEPTIONS` holds each reason beside its kind):
+  - **`apps-plus`**: an Apps Plus store model's `save()` is an install and its render together: the
+    model's `reconcile()` writes the Fleet Bundle in the browser (and for a Rancher instance the
+    provisioning Cluster), because Apps Plus has no controller. Moving the AppInstance create alone would
+    split one install in two and leave the render where it is; and the object is an App's arbitrary
+    manifests or an Installation's arbitrary `values` (for a Rancher instance its admin password, its
+    agent token, the GitHub client secret and the chosen cloud credentials), so there is no narrow body
+    to build: it would be a general proxy for Apps Plus. This is "it is really installation" and "a
+    reconciler step 11 retires": it moves when step 11 takes rendering out of the browser. The share's
+    retarget is the same save (a `values.rancherUrl` change re-rendered), and so are the Builder's and
+    Rancher's own edit forms for the product's CRDs, which are Rancher resource forms as for any resource.
+  - **`downstream`**: `controlRancherMaster` writes the `control` ConfigMap on the sidebar Rancher's
+    cluster that rancher-master runs on, and `rebuildPreview` deletes a share's pods on the cluster the
+    share is hosted on, which is a sidebar Rancher's whenever one is up (`preferredShareHost`). The local
+    aggregator cannot reach a downstream cluster; moving the local case alone would make two roads for one
+    action.
+  - **`trusted-code`**: the builder is a Job with a hostPath mount of the node's
+    `/var/lib/rancher/dev-workspaces`, run as uid 1000, and its spec is tuned with the build (12Gi, the
+    8 GB heap, the shared caches). As an aggregator resource its pod template would live in the process
+    whose code is the cluster's trust base, every tuning of the build would roll that process (whose
+    failure to come up stalls namespace deletion), and its `base` and `ref` arguments would reach a build
+    script; all for a write Rancher already makes as the person. A dev-api route instead would need
+    `create jobs` for dev-api's own account in every workspace namespace, which is a wider right than the
+    person's write it replaces.
+  - Unchanged from C4a: `norman` (Rancher's token API with the person's session), `reconciler` (step 11's),
+    `install` (the owner's decision) and `fallback` (below).
+- **Where.** In the process: `ui-aggregator-api/kube-writes.mjs` (the five resources, their shared checks
+  and the one function every call goes through), `owner-name.mjs` (the owner rule, moved out of api.ts so
+  the page and the process share it), `documents.mjs` (discovery), `aggregator.mjs` (the route; `/status`
+  keeps a store's owner out of `lastWrite`), `names.mjs`, and `dev-api-writes.mjs` (the two automation
+  routes on the allowlist). In dev-api: `dev-api/automation-writes.mjs` and `server.mjs` (the routes, their
+  spec entry, the wiring, `dropAutoRuns` shared with `DELETE /automations/<name>/runs`). In the page:
+  `ui-aggregator-write.mjs` (`uiAggKubePath`, `uiAggKubeAbsent`, `uiAggKubeWriteOr`), `api.ts`
+  (`saveSecrets`, `setCloudCredentialPropagate`, the RBAC, `sanitiseOwner` from the shared rule; the
+  migration removed), `credential.ts`, `ranchers.ts`, `apps.ts` (`removeInstallation`), `agent-defs.ts`
+  (`team` reserved, as dev-api's `PUT /automations/team` is the team), `pages/Settings.vue` (no
+  migration), `page-calls.ts`, `ui-aggregator-install.mjs`.
+- **The resources and their guards.** Paths are `/apis/ui.dev-extension.ourhome.dev/v1alpha1/...`:
+
+| Resource | Where | Verb (HTTP) | Body read | Name checked | Call(s) made as the caller |
+|---|---|---|---|---|---|
+| `secretstores/<owner>` | dev-system | patch (`PATCH`, merge patch) | `data`: keys `[-._a-zA-Z0-9]`, values base64 or null | one of the caller's `principalid` extras, named by `uiAggOwnerName`, else 403 | merge patch `dev-secrets-<owner>` (`{metadata: {labels}, data}`); on 404 `POST` it with the set keys; on that 409 the merge again |
+| `cloudcredentials/<id>/propagate` (parent `cloudcredentials`, no verbs) | cattle-global-data | patch (`PATCH`, merge patch) | `spec.propagate`, a boolean | `cc-[a-z0-9]+` | merge patch of the one annotation on `cattle-global-data/<id>` |
+| `agentcredentials/agent-credential` | dev-agents | update (`PUT`, JSON) | `spec.token` (printable, at most 512), `spec.user`, `spec.tokenId` (names) | `agent-credential` only | `PUT dev-agents/agent-credential` whole; on 404 `POST`; on that 409 the `PUT` again |
+| `ranchercredentials` | dev-agents | create (`POST` to the collection, JSON) | `metadata.name` (a Rancher's name), `spec.token` (16-128 letters and digits) | the name's shape | `POST dev-agents/rancher-<name>` with `token: dev-agent:<token>` |
+| `installations/<name>` | cluster-scoped | delete (`DELETE`) | none | an RFC 1123 label; the object must carry `dev.rancher.io/workspace: <name>`, `dev.rancher.io/app: <name>` or `dev.rancher.io/kind: rancher`, else 403 | `GET` the AppInstance; JSON patch `[test resourceVersion, add finalizers + appsplus.io/cleanup]` when it is missing and the object is not going; `DELETE` |
+
+  Shared by all five (`uiAggKubeWrite`): the route is entered only with an identity the front proxy
+  vouched for on this request (as C2's scale's); the namespace is the resource's own (400 otherwise); one
+  method each, and a create on the collection, everything else on one object (405); of the query only
+  `dryRun=All`, passed to every write call (400 for any other dry run); the content type (merge patch for
+  a `PATCH`, JSON for a `PUT` or `POST`, else 415); a JSON object, at most 1 MiB (400, 413). Every call is
+  made through impersonate.mjs's client (`asCaller`, unchanged), from the one function `as` inside
+  `uiAggKubeWrite`, with `fieldManager=ui-aggregator-api:<username>` on a `PATCH`, `PUT` or `POST`; the
+  five functions are handed `as` and never the client. **A refusal made here is never a 404 or a 503**,
+  since the page takes those two as "the aggregator is not there" and would route around it. **A failure
+  the apiserver answered is marked `answeredBy: "apiserver"`** (the field C4a added for dev-api's
+  answers), so its 404 (the credential or the Installation is gone) is shown rather than read as an
+  absent aggregator; the process's own refusals, its 503 (it may not impersonate yet) and its 502s are
+  not marked. A success answers `{kind, apiVersion, metadata: {name, namespace}}` (and `dryRun: true`),
+  never the object: the Secrets behind four of these hold credentials. Calls are logged with who and what
+  (`as user-r4mdd: PATCH /api/v1/namespaces/dev-system/secrets/dev-secrets-local---user-r4mdd (2 keys)
+  answered 200 in 12 ms`), never a value, and counted in `/status`'s `impersonated`, whose `lastWrite`
+  shows a store as `dev-secrets-<owner>`, since `/status` names no one.
+- **The page.** Each moved write goes through `uiAggKubeWriteOr`: the aggregator through Rancher's proxy
+  (`/k8s/clusters/local/apis/...`, so the request carries the person), and the old Steve write as
+  `viaSteve` only on a 404 or a 503 **that the apiserver did not answer for the object** (the group not
+  served, an older aggregator pod in a roll, the APIService unavailable, the process not yet allowed to
+  impersonate). A 403 is the person's and is shown; so is the apiserver's marked 404, a 409, a 422 and a
+  network error. `window.__devCalls.writes()` notes each: `{action: 'patch secretstores', name:
+  'local---user-r4mdd', path: 'ui-aggregator-api' | 'steve', status, why, at}` (`patch
+  cloudcredentials/propagate`, `update agentcredentials`, `create ranchercredentials`, `delete
+  installations`), and the report counts `write:<action> via <path>`. The automation definitions use the
+  C4a road (devFetch to dev-api, through `devapis`), with Steve on dev-api's 404 or 503, noted `PUT
+  /automations/{name}` or `DELETE /automations/{name}` via `steve`. A write through Steve leaves the
+  `written-by` annotation as it was, as C4a's preferences do.
+- **Behaviour that changed, on purpose.** A secret store is written only for the person whose principal
+  names it: a page that could not read `/v3/users?me=true` used to write `dev-secrets-anonymous`, and now
+  gets a 403. Settings no longer reads the legacy `github-token` Secret. The cloud credential's data no
+  longer travels to the browser and back to change its flag. An automation's definition takes effect on
+  dev-api's next event rather than within its 10 s cache.
+- **RBAC.** One new ClusterRole, `ui-aggregator-api-kube-writers`, bound to no one, labelled
+  `aggregate-to-edit` and `aggregate-to-admin` (not `view`): `patch` on `secretstores` and
+  `cloudcredentials/propagate`, `update` on `agentcredentials`, `create` on `ranchercredentials`, `delete`
+  on `installations`, each exactly the verb it serves. `edit` and `admin` grant the same verbs on the
+  Secrets behind the first four, so whoever may change those Secrets in their namespace may ask the
+  aggregator to, and passes the second check as themselves. `installations` is cluster-scoped, so only a
+  cluster-wide `edit` or `admin` (or `cluster-admin`) grants it, and the second check is Apps Plus's
+  `delete appinstances`, which `edit` and `admin` do not carry: today only cluster admins pass both.
+  Rancher's per-credential roles (the `cc-...` Roles it makes for a cloud credential's creator) are not
+  aggregated from `edit`, so a non-admin credential owner needs the propagate right granted (C6). The
+  owner holds `cluster-admin`. Kept current with `ensureVersioned`, installed after C4a's writers role
+  and before the Deployment. **No new right for the process and no widened impersonation**: its
+  ClusterRole and Role are as C3 left them, and every call goes through C2's client.
+- **Discovery** now has twelve resources. None of C4b's says `list` or `watch` (which the garbage
+  collector and quota need), and the one that says `delete`, `installations`, is cluster-scoped, which the
+  namespace controller does not look at (it deletes namespaced resources); `ranchercredentials` says
+  `create` and nothing else. So, as before, nothing that sweeps "everything" asks the aggregator, and
+  discovery stays static: it never depends on dev-api.
+- **Sizes.** ui-aggregator-api 75,737 bytes, **78,205 as the PUT carries it** (C4a: 61,359 and 63,363);
+  **the budget is raised from 70,000 to 80,000**, said in `tests/ui-aggregator-api-size.test.mjs`: the
+  five resources 6.2 KB (0.65 KB for the annotation to 1.9 KB for the secret store with its owner check
+  and create), the shared checks with the one call function, the table and the path 5.3 KB, the route
+  0.9 KB, the owner rule 0.7 KB, discovery, names and the `/status` redaction 1.8 KB. 1.8 KB is left, less
+  than any C4b resource but the smallest, so C5 argues its own. dev-api 776,615 bytes (C4a: 771,885):
+  4,962 in C4b's whole pieces (`tests/c4b-share.mjs`), and the rest 232 bytes smaller (the runs' route
+  now calls the shared drop); 274,229 as the PUT carries it (budget 900,000). external-services-api
+  unchanged (143,846). `boot.sh`, `terminal-tools.sh`, `tmux.conf` unchanged; no API version changed (the
+  new resources are in `v1alpha1`).
+- **Rollout** (the first page load of C4b's release, as admin). The page writes dev-api's source and rolls
+  it, then the aggregator's source (rolled), the roles (the kube-writers role created and aggregated into
+  `edit` and `admin` within a second) and the APIService's stamp. Each window falls back or is the status
+  quo, and the APIService stays Available (discovery is static):
+  1. a C4a aggregator pod still serving: the five paths are its 404 (unmarked), so each write goes
+     through Steve as before and is noted `via steve`; the automation routes are off its allowlist, a
+     404, so devFetch sends them by dev-api's service proxy, where a C4b dev-api writes them (no caller,
+     no `written-by`) and a C4a dev-api's 404 sends them through Steve;
+  2. a C4b aggregator before the role lands: the owner's `cluster-admin` passes; a person who is not the
+     owner gets the apiserver's 403 for the first check, shown, for about a second;
+  3. a C4b dev-api behind a C4a page (an older tab): the old tab writes as before; the new routes are
+     simply unused;
+  4. the same page in a C4b roll whose new aggregator pod is not Ready yet: the old pod answers, (1).
+- **Rolling back** to C4a: check out `45ae2b5d` (the plan with C4a verified, release 0.3.790's code), set
+  the next unused version, build, publish, install. That page rewrites the aggregator's source (no C4b
+  resources, so they are 404 to any C4b tab, which then writes through Steve) and dev-api's (no
+  automation routes), and writes as C4a did; it brings the token migration back, which finds nothing.
+  It does not know `ui-aggregator-api-kube-writers`: remove it by hand (`kubectl delete clusterrole
+  ui-aggregator-api-kube-writers`; harmless if left, it grants resources a C4a pod answers 404). What C4b
+  recorded stays and is harmless: the `written-by` annotation on automation ConfigMaps, and the field
+  manager `ui-aggregator-api:<user>` in the written Secrets' managedFields. Removing the whole aggregator:
+  as C1's list, with this ClusterRole added to step 5's.
+- **Not covered.** A downstream cluster (the three exceptions above). The session's (rather than the
+  token's) principal extras were read in C1 as the same Rancher user's principals; the dry run below
+  checks the owner rule against a browser session too. Rancher's per-credential roles for non-admins
+  (C6). The aggregated discovery document and `kubectl api-resources` with twelve resources were checked
+  against the rules in documents.mjs, not against a live apiserver: the live check below does.
+- **Tests** (`tests/refactor-stepC4b.test.mjs`, 20). Discovery: the five, their one verb each, nothing a
+  sweeping controller asks for. The path: each resource where its object lives, and nothing else. The
+  guard over real TLS with a fake apiserver: a write with forged `Impersonate-*` and `Authorization`
+  headers, a body naming another store, namespace, type and labels, and a query with its own field
+  manager reaches the apiserver as exactly the merge patch built here, as the front proxy's person, with
+  the pod's token, logged with who and no value, `/status` naming no one; no certificate, another CA's
+  or no user is a 401 and nothing sent; another person's store a 403 and nothing sent; a service account
+  or `system:masters` refused by the client; a body over 1 MiB a 413. An identity not vouched for (a
+  copy, a spread, a literal) refused by the real client for each resource, nothing sent. Every write's
+  shared checks (namespace, method, collection or object, dry run, content type, object), none a 404 or a
+  503 and none sending anything. Each resource's narrowing: the store's owner (both principals pass;
+  four near-misses do not), its keys and values, the merge body, the create on 404 and the merge on its
+  409; the credential's name, its boolean and the one annotation; the agent credential's name and fields,
+  the whole body, replace, create, replace again; the Rancher credential's name, token and body, its 409
+  marked; the Installation's labels (three marks pass, four near-misses do not), the finalizer added with
+  the resourceVersion test, skipped when there or when going, a lost race not deleting, the 404 marked, a
+  dry run dry on every write. What comes back marked and not. The page: the paths, the road (404 and 503
+  unmarked fall back to Steve and say so; marked ones, 401, 403, 400, 409, 422, 502 and a network error
+  do not), each module's wiring and its note; the automations through dev-api with the Steve fallback,
+  `team` reserved, the allowlist. dev-api: a definition saved as the page did with `createdAt` kept and the
+  writer named or removed, three 409s, bad names and bodies; removed with what was kept beside it and the
+  runs, a missing ConfigMap fine, a failure keeping the runs; the routes after `mutes` and `team`, the
+  spec, the shared drop, the module inlined. The owner rule's vectors. The RBAC body (granted equals
+  served) and the process's rights unchanged. The one call function, the size budgets. **The static test
+  of every write site** (`tests/refactor-stepC4.test.mjs`) now has no `c4b` entry: every site is
+  `install`, `aggregator` (checked to build an aggregator path, and nothing through Steve when that is all
+  it does), `dev-api`, or a named exception (`norman`, `fallback`, `reconciler`, `apps-plus`,
+  `downstream`, `trusted-code`, each with its reason in `EXCEPTIONS`), and a fallback that is a function
+  of its own is checked to be called only as the road through Steve. Changed where C4b legitimately
+  changed them: C1's (the modules that name the group, the budget), C2's (the client now also called from
+  `uiAggKubeWrite`; a top-level resource may be created or, cluster-scoped, deleted; the budget), C3's
+  (the resource list, what says delete, the budget), C4a's (the sites, 74 page routes to dev-api, the
+  budget, the dev-api pin), B4b's (no migration: no token read outside Settings), and the B1, B2, B4b,
+  B4c, C1, C2, C3 and C4a dev-api pins, which now measure C4b's share out. 1486 tests (C4a left 1466).
+- **To verify, after a page on C4b's release has loaded and the dev-system pods have settled.** `$B` is
+  `https://rancher.ourhome.dev/k8s/clusters/local`, `$G` is `$B/apis/ui.dev-extension.ourhome.dev/v1alpha1`,
+  and `-H "Authorization: Bearer $(cat rtok)"` is on each curl (never print it). No step writes the
+  owner's secrets or credentials: those are checked with `?dryRun=All`, which the aggregator passes to
+  every call it makes, so the apiserver authorizes, admits and validates the write as the person and
+  stores nothing.
+  - **The process and discovery:** `$B/api/v1/namespaces/dev-system/services/https:ui-aggregator-api:443/proxy/status`:
+    `release` C4b's, `ready` true. `$G`: twelve resources, the five with the verbs above and
+    `cloudcredentials` with `[]`. The APIService `Available`; `kubectl api-resources
+    --api-group=ui.dev-extension.ourhome.dev` exits 0 and lists them; the aggregated document (`$B/apis`
+    with `Accept: application/json;g=apidiscovery.k8s.io;v=v2;as=APIGroupDiscoveryList`) has the group not
+    stale (the namespace-stall guard).
+  - **The RBAC:** `$B/apis/rbac.authorization.k8s.io/v1/clusterroles/ui-aggregator-api-kube-writers`
+    with the two labels; `.../clusterroles/edit` and `admin` list the five with their verbs, `view` none.
+    SubjectAccessReviews (a POST that stores nothing) for each, e.g. `{"group":"ui.dev-extension.ourhome.dev","resource":"secretstores","verb":"patch","namespace":"dev-system","name":"local---user-r4mdd"}`
+    and `{"group":"ui.dev-extension.ourhome.dev","resource":"installations","verb":"delete","name":"x"}`:
+    `user-r4mdd` with the authenticated groups allowed, `c4b-nobody` with them not. `$B/apis/rbac.authorization.k8s.io/v1/clusterroles/ui-aggregator-api`
+    is as C2 left it (the two `impersonate` rules, nothing new).
+  - **The secret store, dry run only:** `curl -s -X PATCH -H 'Content-Type: application/merge-patch+json' -d '{"data":{"C4B_DRY_RUN":"eA=="}}' "$G/namespaces/dev-system/secretstores/local---user-r4mdd?dryRun=All"`
+    answers `{"kind":"SecretStore",...,"metadata":{"name":"local---user-r4mdd","namespace":"dev-system"},"dryRun":true}`
+    and no value; the store's keys afterwards (`... /api/v1/namespaces/dev-system/secrets/dev-secrets-local---user-r4mdd | jq '.data | keys'`,
+    keys only) have no `C4B_DRY_RUN`; the aggregator's log has `as user-r4mdd: PATCH /api/v1/namespaces/dev-system/secrets/dev-secrets-local---user-r4mdd (1 keys (dry run)) answered 200`.
+    The same to `.../secretstores/github-user---55104481?dryRun=All` (the other principal) answers 200;
+    to `.../secretstores/someone-else?dryRun=All` a 403 "a secret store is written only by its own
+    person", and the log has no call for it. The browser session's principals: the same dry run from
+    the visible tab's console (`fetch` with `method: 'PATCH'`, the merge-patch content type and the
+    `X-Api-Csrf` header from the `CSRF` cookie) answers 200, so the page's own saves will pass the owner
+    check. Settings' secret fields are not saved for the check.
+  - **The cloud credential:** pick one `cc-...` from `$B/api/v1/namespaces/cattle-global-data/secrets`
+    (names and the `dev.rancher.io/propagate-to-instances` annotation only); a dry run `PATCH
+    $G/namespaces/cattle-global-data/cloudcredentials/<id>/propagate?dryRun=All` with
+    `{"spec":{"propagate":<its current value>}}` answers 200; then the same without `dryRun`, a no-op
+    re-save of the value it has (both credentials here, `cc-48v8m` and `cc-5snk6`, were `true` on
+    2026-11-15): 200, the annotation as it was, and the Secret's `resourceVersion` expected unchanged
+    (the apiserver does not persist an update that changes nothing; expected, not read). A `cc-` that is
+    not there: 404 with `answeredBy: "apiserver"`.
+  - **The agent credentials, dry run only:** `PUT $G/namespaces/dev-agents/agentcredentials/agent-credential?dryRun=All`
+    with `{"spec":{"token":"dry-run:not-a-token","user":"user-r4mdd","tokenId":"token-dry"}}` answers
+    200 and the Secret's `resourceVersion` is unchanged; `POST $G/namespaces/dev-agents/ranchercredentials?dryRun=All`
+    with `{"metadata":{"name":"c4b-dry"},"spec":{"token":"<54 hex digits>"}}` answers 201 and
+    `dev-agents/rancher-c4b-dry` does not exist. The real write happens the next time an agent panel opens
+    in the normal way: `window.__devCalls.writes()` then has `{action: 'update agentcredentials', name:
+    'agent-credential', path: 'ui-aggregator-api', status: 200}`.
+  - **An Installation:** a dry run `DELETE $G/installations/rancher-master?dryRun=All` (or any share's
+    name) answers 200 with `dryRun: true`, and the AppInstance is untouched (no `deletionTimestamp`, the
+    same `resourceVersion`); `DELETE $G/installations/<an AppInstance without the product's labels>?dryRun=All`
+    is a 403 "removes only the Installations this product makes"; `DELETE $G/installations/c4b-none` a
+    404 with `answeredBy: "apiserver"`. For a real one, on a throwaway workspace `<ws>`: Share it on
+    "This Rancher", then Remove the share: `writes()` has `{action: 'delete installations', name:
+    'preview-<ws>', path: 'ui-aggregator-api', status: 200}`, the log has the finalizer patch (when it was
+    missing) and the delete as `user-r4mdd`, and `dev-preview-<ws>` is gone as before.
+  - **An automation, throwaway:** on Automations, make `c4b-check` (manual, disabled), save it, then
+    delete it. `writes()` has `PUT /automations/{name}` and `DELETE /automations/{name}` via
+    `ui-aggregator-api`; between the two, `$B/api/v1/namespaces/dev-system/configmaps/dev-agent-c4b-check`
+    has the annotation `dev.rancher.io/written-by: user-r4mdd`, and dev-api's log has `[dev-api]
+    user-r4mdd via ui-aggregator-api: PUT /automations/c4b-check`; after, the ConfigMap is gone.
+  - **The fallback**, with a 503 rather than a block (Chrome's `Fetch.enable` over CDP fulfilling
+    `*ui.dev-extension.ourhome.dev*installations*` with 503 and a text body, as kube-aggregator answers
+    for an unavailable APIService): the throwaway share's Remove notes `path: 'steve'`, `why`
+    `ui-aggregator-api answered 503: ...`, and is made through Steve as before C4b.
+  - **A person without the right gets a 403**: the SubjectAccessReviews above for the first check, and
+    for the second (`patch secrets` in dev-system, `delete appinstances.appsplus.io`) `c4b-nobody` not
+    allowed; the 403 passed through is the tests'. Never try an impersonated write to check it.
+
 ### C4b, planned
+
+(Built: see "C4b, as built" above. What changed from this plan: the secret store is `secretstores`, one
+`patch`, and checks its owner; the agent credentials are `agentcredentials` (`update`) and
+`ranchercredentials` (`create`); `installations` only deletes; the token migration is retired; the
+AppInstance and App saves, the share's rebuild and retarget, rancher-master's control and the builder Job
+are named exceptions.)
 
 The page's Kubernetes writes outside installation and step 11's reconcilers. Each is already made as
 the person (Steve, through Rancher's impersonation of the logged-in user), so C4b is about one road and

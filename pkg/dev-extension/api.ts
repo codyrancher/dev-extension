@@ -24,12 +24,16 @@ import {
 } from './ui-aggregator-install.mjs';
 import {
   UI_AGG_NAME, UI_AGG_APISERVICE, UI_AGG_CALLERS, UI_AGG_GROUP, UI_AGG_SERVICE_PORT, UI_AGG_STATE_PATH, UI_AGG_SCALERS, UI_AGG_READERS, UI_AGG_WRITERS, UI_AGG_ANSWERED_BY,
+  UI_AGG_KUBE_WRITERS, UI_AGG_SECRET_STORES, UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_CLOUD_NAMESPACE,
 } from './ui-aggregator-api/names.mjs';
 import { UI_AGG_SERVER } from './ui-aggregator-api.generated';
 import {
   uiAggReadOr, uiAggRegistrarOf, uiAggStatusesOf, UI_AGG_WORKSPACES_PATH, UI_AGG_STATUSES_PATH,
 } from './ui-aggregator-read.mjs';
-import { uiAggDevApiUrl, uiAggDevApiWriteOr } from './ui-aggregator-write.mjs';
+import {
+  uiAggDevApiUrl, uiAggDevApiWriteOr, uiAggKubePath, uiAggKubeWriteOr,
+} from './ui-aggregator-write.mjs';
+import { uiAggOwnerName } from './ui-aggregator-api/owner-name.mjs';
 import { notePageRead, notePageWrite } from './page-calls';
 import { AGENT_SEED } from './agent-seed.generated';
 import { numbersIn } from './artifact-subjects.mjs';
@@ -1642,8 +1646,6 @@ export async function workspaceService(name: string): Promise<DevService | null>
 export const DEV_SYSTEM_NAMESPACE = 'dev-system';
 export const CREDENTIALS_SECRET = 'claude-credentials';
 export const CREDENTIALS_KEY = 'credentials.json';
-/** The hand-made Secret the store replaced. Only the migration that folds it in still names it. */
-export const GITHUB_SECRET = 'github-token';
 
 /**
  * The shared GitHub browser's CDP endpoint, in cluster.
@@ -1930,8 +1932,9 @@ export async function ensureDevRbac(): Promise<void> {
   });
 
   // Nothing ensures the old `github-token` Secret any more. It is what the store replaced, and
-  // an extension that recreated it on load would put an empty one back the moment the migration
-  // deleted it, leaving two places a GitHub token could live for ever.
+  // an extension that recreated it on load would put an empty one back, leaving two places a GitHub
+  // token could live for ever. The migration that folded it into the store is gone since C4b: the
+  // cluster's copy was folded in and deleted long before (read on 2026-11-15: 404).
 
   await ensure('rbac.authorization.k8s.io.roles', DEV_SYSTEM_NAMESPACE, CREDENTIALS_SECRET, {
     apiVersion: 'rbac.authorization.k8s.io/v1',
@@ -2034,8 +2037,8 @@ function decodeSecret(value: string): string {
 
 // The GitHub token is not read by any page but Settings since step B4b of the data-model refactor:
 // every GitHub read and write is dev-api's, made by external-services-api, which holds the token.
-// Settings reads it to show it (secretValue) and folds the old `github-token` Secret into the store
-// (migrateGithubToken); tests/refactor-stepB4b.test.mjs fails on a read anywhere else.
+// Settings reads it to show it (secretValue); tests/refactor-stepB4b.test.mjs fails on a read anywhere
+// else. Since C4b nothing else does: the migration that read the old `github-token` Secret is gone.
 
 /** What the shared claude login is, without the tokens: enough to say whose it is. */
 export interface ClaudeIdentity {
@@ -2063,58 +2066,11 @@ const SECRET_OWNER_LABEL = 'dev.rancher.io/owner';
 let secretOwner = '';
 
 /**
- * A principal id, as something a Secret can actually be named after.
- *
- * A Secret name is an RFC 1123 subdomain: lowercase letters, digits, dashes and dots, starting
- * and ending on a letter or a digit. Underscore is not in that set, and it is not a theoretical
- * omission: every principal that is not a local user has one. `github_user://12345678` became
- * `dev-secrets-github_user---12345678`, which the apiserver rejects, so the save failed and every
- * key in Settings read "Not set" for anyone who had signed in through an auth provider. Which is
- * exactly the person the Keycloak and OpenLDAP sidecars exist for.
- *
- * The trim is after the truncation as well as before it, because a principal cut at forty
- * characters can land on a dash or a dot, and a name that ends in one is rejected too.
+ * A principal id, as something a Secret can actually be named after: the rule is
+ * ui-aggregator-api/owner-name.mjs's, since C4b, so the page and ui-aggregator-api (which writes a
+ * person's store only for the person whose principal names it) cannot come to disagree about it.
  */
-function sanitiseOwner(value: string): string {
-  const cleaned = (value || 'anonymous')
-    .toLowerCase()
-    .replace(/[^a-z0-9.-]/g, '-');
-  const trim = (text: string) => text.replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '');
-
-  if (cleaned.length <= MAX_OWNER_LENGTH) {
-    return trim(cleaned) || 'anonymous';
-  }
-
-  // Long principals keep a fingerprint of the whole thing rather than only their first forty
-  // characters. Active Directory principals are a distinguished name, so two people in the same
-  // organisational unit agree for far longer than that: truncated, they become one Secret, and
-  // the second person to save silently overwrites the first person's tokens and then reads them.
-  // On exactly the providers the auth sidecars exist to make usable.
-  const stem = cleaned.slice(0, MAX_OWNER_LENGTH - 9);
-
-  return `${ trim(stem) }-${ fingerprint(value) }`;
-}
-
-/** Kubernetes' name limit is 63; this leaves room for the `dev-secrets-` the store prefixes. */
-const MAX_OWNER_LENGTH = 40;
-
-/**
- * A short, stable fingerprint of a string, as lowercase base 36.
- *
- * FNV-1a, because it needs to be synchronous (SubtleCrypto is not) and it is disambiguating
- * names rather than protecting anything. Eight characters of it is enough that two principals
- * sharing a forty character prefix do not also share this.
- */
-function fingerprint(value: string): string {
-  let hash = 0x811c9dc5;
-
-  for (let i = 0; i < value.length; i++) {
-    hash ^= value.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-
-  return hash.toString(36).padStart(7, '0').slice(0, 8);
-}
+const sanitiseOwner = uiAggOwnerName;
 
 /** Who is asking, from Rancher's own answer, cached for the life of the page. */
 export async function currentOwner(): Promise<string> {
@@ -2207,6 +2163,11 @@ export async function secretValue(key: string): Promise<string> {
  * A key whose field was left alone is not in `changes` and is not touched, which is what stops
  * opening Settings and saving from blanking a value nobody could see. A key set to '' is a
  * deliberate clear.
+ *
+ * Since C4b through ui-aggregator-api, as the person: a merge patch of the keys that change (null
+ * clears one) to their own store, `secretstores/<owner>`, which the aggregator makes into a merge patch
+ * of `dev-secrets-<owner>` only when <owner> is one of the person's own principals. Through Steve as
+ * before (saveSecretsViaSteve) only while the aggregator is not there to ask; a 403 is shown.
  */
 export async function saveSecrets(changes: Record<string, string>): Promise<void> {
   if (!Object.keys(changes).length) {
@@ -2217,9 +2178,28 @@ export async function saveSecrets(changes: Record<string, string>): Promise<void
   // replaced. Cleared before the write as well as after, so a read that races it still misses.
   forgetSecretStore();
 
-  const name = await secretStoreName();
+  const owner = await currentOwner();
+  const data = Object.fromEntries(Object.entries(changes).map(([key, value]) => [key, value === '' ? null : encodeSecret(value)]));
+
   // The local cluster, never BASE - the store is one per-user Secret on this Rancher's own
   // cluster; writing it wherever BASE happened to point would strand it. Matches readSecretStore.
+  await uiAggKubeWriteOr({
+    action:        `patch ${ UI_AGG_SECRET_STORES }`,
+    name:          owner,
+    viaAggregator: () => devFetch(`${ clusterBase(DEFAULT_CLUSTER) }${ uiAggKubePath(UI_AGG_SECRET_STORES, { namespace: DEV_SYSTEM_NAMESPACE, name: owner }) }`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/merge-patch+json' }, body: JSON.stringify({ data }),
+    }),
+    viaSteve: () => saveSecretsViaSteve(changes),
+    note:     notePageWrite,
+  });
+
+  // Again, because a read that started during the write above would have cached what it replaced.
+  forgetSecretStore();
+}
+
+/** The store written through Steve, as before C4b: read, merge the keys that changed, replace or create. */
+async function saveSecretsViaSteve(changes: Record<string, string>): Promise<void> {
+  const name = await secretStoreName();
   const base = clusterBase(DEFAULT_CLUSTER);
   const url = `${ base }/v1/secrets/${ DEV_SYSTEM_NAMESPACE }/${ name }`;
   const existing = await devFetch(url).catch(() => null);
@@ -2250,41 +2230,6 @@ export async function saveSecrets(changes: Record<string, string>): Promise<void
   } else {
     await devFetch(`${ base }/v1/secrets`, { method: 'POST', body: JSON.stringify(body) });
   }
-
-  // Again, because a read that started during the write above would have cached what it replaced.
-  forgetSecretStore();
-}
-
-/**
- * Fold the hand-made github-token Secret into the store, once.
- *
- * It was injected by hand before there was a store. Moving it means there is one place a secret
- * lives rather than two, and the one-off is deleted so nothing reads the stale copy later.
- */
-export async function migrateGithubToken(): Promise<void> {
-  const legacy = await devFetch(`${ BASE }/v1/secrets/${ DEV_SYSTEM_NAMESPACE }/${ GITHUB_SECRET }`).catch(() => null);
-  const token = legacy?.data?.token ? decodeSecret(legacy.data.token) : '';
-
-  if (!token) {
-    return;
-  }
-
-  const already = await secretValue('GH_TOKEN');
-
-  if (already && already !== token) {
-    // Two different tokens, and nothing here knows which one is wanted. Both are left where they
-    // are: deleting the legacy one would destroy the only copy of a credential this code did not
-    // put anywhere, on the strength of a guess.
-    return;
-  }
-
-  if (!already) {
-    await saveSecrets({ GH_TOKEN: token });
-  }
-
-  // Only now, when the value is certainly in the store, so a failed save cannot take the original
-  // with it.
-  await devFetch(`${ BASE }/v1/secrets/${ DEV_SYSTEM_NAMESPACE }/${ GITHUB_SECRET }`, { method: 'DELETE' }).catch(() => null);
 }
 
 /**
@@ -2926,6 +2871,8 @@ export async function ensureUiAggregatorApi(): Promise<void> {
   await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, UI_AGG_READERS, objects.readersRole, 'rules', base);
   // C4a: who may write to dev-api through it, aggregated into edit and admin, as services/proxy is.
   await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, UI_AGG_WRITERS, objects.writersRole, 'rules', base);
+  // C4b: who may make the page's Kubernetes writes through it, aggregated into edit and admin.
+  await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, UI_AGG_KUBE_WRITERS, objects.kubeWritersRole, 'rules', base);
   await ensure('apps.deployments', namespace, UI_AGG_NAME, objects.deployment, base);
   await ensureVersioned('services', namespace, UI_AGG_NAME, objects.service, 'service', base);
   await ensureUiAggregatorApiService(objects, base);
@@ -3428,8 +3375,28 @@ export async function listCloudCredentials(): Promise<CloudCredential[]> {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Turn on or off whether one credential is copied into newly provisioned instances. */
+/**
+ * Turn on or off whether one credential is copied into newly provisioned instances.
+ *
+ * Since C4b through ui-aggregator-api, as the person: `cloudcredentials/<id>/propagate`, which the
+ * aggregator makes into a merge patch of the one annotation on Rancher's Secret, so the page no longer
+ * sends the credential's data back to change it. Through Steve as before only while the aggregator is
+ * not there to ask; a 403 is shown, and a credential that is gone is the apiserver's 404, shown too.
+ */
 export async function setCloudCredentialPropagate(id: string, on: boolean): Promise<void> {
+  await uiAggKubeWriteOr({
+    action:        `patch ${ UI_AGG_CLOUD_CREDENTIALS }/${ UI_AGG_PROPAGATE }`,
+    name:          id,
+    viaAggregator: () => devFetch(`${ clusterBase('local') }${ uiAggKubePath(UI_AGG_CLOUD_CREDENTIALS, { namespace: UI_AGG_CLOUD_NAMESPACE, name: id, sub: UI_AGG_PROPAGATE }) }`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/merge-patch+json' }, body: JSON.stringify({ spec: { propagate: on } }),
+    }),
+    viaSteve: () => setCloudCredentialPropagateViaSteve(id, on),
+    note:     notePageWrite,
+  });
+}
+
+/** The annotation written through Steve, as before C4b: the whole Secret read and put back with it. */
+async function setCloudCredentialPropagateViaSteve(id: string, on: boolean): Promise<void> {
   const url = `${ clusterBase('local') }/v1/secrets/${ CLOUD_CRED_NS }/${ id }`;
   const existing = await devFetch(url).catch(() => null);
 

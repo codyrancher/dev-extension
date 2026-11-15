@@ -15,6 +15,12 @@
 // dev-api. A 404 or a 503 that dev-api itself answered is marked so by the aggregator
 // (UI_AGG_ANSWERED_BY) and is shown like any answer: dev-api has run the route, and sending it again by
 // the other road could make the change twice.
+//
+// Since C4b, the page's remaining Kubernetes writes go the same way (`uiAggKubeWriteOr`): to one of the
+// aggregator's resources, made there as the person, and through Steve as before only while the
+// aggregator is not there to ask. A 404 or a 503 the apiserver answered for the object itself is marked
+// so by the aggregator (`answeredBy: 'apiserver'`): the object is gone, or the apiserver could not make
+// the change, and the same write through Steve would meet the same answer, so it is shown.
 
 import {
   UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_NAMESPACE, UI_AGG_DEVAPIS, UI_AGG_PROXY, UI_AGG_ANSWERED_BY,
@@ -40,7 +46,7 @@ export function uiAggDevApiAbsent(error) {
  * status, why, at }`, where `why` says why the fallback was taken.
  */
 async function uiAggTry({
-  action, name, viaAggregator, viaFallback, note = () => {}, now = () => Date.now(), absent = uiAggAbsent,
+  action, name, viaAggregator, viaFallback, note = () => {}, now = () => Date.now(), absent = uiAggAbsent, fallbackPath = 'dev-api',
 }) {
   const at = () => new Date(now()).toISOString();
   let answer;
@@ -57,10 +63,10 @@ async function uiAggTry({
       throw e;
     }
     note({
-      action, name, path: 'dev-api', status, why: `ui-aggregator-api answered ${ status }: ${ String(e?.message || e) }`, at: at(),
+      action, name, path: fallbackPath, status, why: `ui-aggregator-api answered ${ status }: ${ String(e?.message || e) }`, at: at(),
     });
 
-    return { via: 'dev-api', answer: await viaFallback() };
+    return { via: fallbackPath, answer: await viaFallback() };
   }
   note({
     action, name, path: 'ui-aggregator-api', status: 200, why: '', at: at(),
@@ -127,5 +133,46 @@ export async function uiAggDevApiWriteOr({
 }) {
   return (await uiAggTry({
     action: `${ method } ${ shapeOf(route) }`, name: route, viaAggregator, viaFallback, note, now, absent: uiAggDevApiAbsent,
+  })).answer;
+}
+
+/**
+ * One of C4b's resources under the cluster's apiserver (ui-aggregator-api/kube-writes.mjs): in
+ * `namespace`, or cluster-scoped without one; an object by `name`, or the collection a create goes to
+ * without one; and a subresource after it.
+ *
+ * @param {string} resource
+ * @param {{ namespace?: string, name?: string, sub?: string }} [where]
+ * @returns {string}
+ */
+export function uiAggKubePath(resource, { namespace = '', name = '', sub = '' } = {}) {
+  return `/apis/${ UI_AGG_GROUP }/${ UI_AGG_VERSION }${ namespace ? `/namespaces/${ namespace }` : '' }/${ resource }${ name ? `/${ encodeURIComponent(name) }` : '' }${ sub ? `/${ sub }` : '' }`;
+}
+
+/** Whether a failed write made as the person (C4b) never got the apiserver's answer: absent, and not marked as the apiserver's own. */
+export function uiAggKubeAbsent(error) {
+  return uiAggAbsent(error) && !error?.[UI_AGG_ANSWERED_BY];
+}
+
+/**
+ * Make one of the page's Kubernetes writes: through ui-aggregator-api as the person (`viaAggregator`),
+ * and through Steve as before (`viaSteve`) only while the aggregator is not there to ask. Answers what
+ * the path that made it answered, and throws what it threw: a 403 is the person's, and is shown. Each
+ * attempt is noted as `{ action: '<verb> <resource>', name, path: 'ui-aggregator-api' | 'steve', status,
+ * why, at }`.
+ *
+ * @param {{
+ *   action: string, name: string,
+ *   viaAggregator: () => Promise<any>, viaSteve: () => Promise<any>,
+ *   note?: (write: { action: string, name: string, path: 'ui-aggregator-api' | 'steve', status: number, why: string, at: string }) => void,
+ *   now?: () => number,
+ * }} options
+ * @returns {Promise<any>}
+ */
+export async function uiAggKubeWriteOr({
+  action, name, viaAggregator, viaSteve, note = () => {}, now = () => Date.now(),
+}) {
+  return (await uiAggTry({
+    action, name, viaAggregator, viaFallback: viaSteve, note, now, absent: uiAggKubeAbsent, fallbackPath: 'steve',
   })).answer;
 }

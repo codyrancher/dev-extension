@@ -42,6 +42,7 @@ import { uiAggWriteOr, uiAggAbsent, UI_AGG_ABSENT } from '../ui-aggregator-write
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { c3Share, C3_SCATTERED } from './c3-share.mjs';
 import { c4Share, C4_SCATTERED } from './c4-share.mjs';
+import { c4bShare, C4B_SCATTERED } from './c4b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -461,7 +462,10 @@ test('discovery lists workspaces/scale as the apiserver lists deployments/scale,
   // Since C4a a subresource may be created and deleted (devapis/proxy, the page's writes to dev-api):
   // the sweeping controllers skip subresources, and it says neither list, watch nor deletecollection.
   assert.ok(list.resources.every((r) => r.kind && Array.isArray(r.verbs)));
-  assert.ok(list.resources.filter((r) => !r.name.includes('/')).every((r) => !r.verbs.some((verb) => ['watch', 'delete', 'deletecollection', 'create'].includes(verb))));
+  // Since C4b a resource may be created (ranchercredentials) or deleted (installations, cluster-scoped,
+  // where the namespace controller does not look): none says list or watch, which the garbage collector
+  // and quota need, and none that is namespaced says delete.
+  assert.ok(list.resources.filter((r) => !r.name.includes('/')).every((r) => !r.verbs.some((verb) => ['watch', 'deletecollection'].includes(verb)) && !(r.namespaced && r.verbs.includes('delete')) && !(r.verbs.includes('list') && r.verbs.some((verb) => ['create', 'delete'].includes(verb)))));
   assert.ok(list.resources.every((r) => !r.verbs.some((verb) => ['watch', 'deletecollection'].includes(verb)) && !(r.name.includes('/') && r.verbs.includes('list'))));
   // The documents answer the same list on the wire, and a scale path without a caller is a 401 like any other.
   assert.deepEqual(uiAggAnswer({
@@ -621,8 +625,11 @@ test('the process acts as someone in one place: headers built only in uiAggImper
 
     assert.ok(at > shipped.indexOf(builder) && at < shipped.indexOf(builder) + builder.length, `an Impersonate- header outside uiAggImpersonation: ${ shipped.slice(at - 60, at + 40) }`);
   }
-  assert.equal((shipped.match(/await asCaller\(identity,/g) || []).length, 2);
+  // Two in the scale's route, and since C4b one more: the one function every write of C4b's makes its
+  // calls through (kube-writes.mjs, uiAggKubeWrite), entered the same way (tests/refactor-stepC4b.test.mjs).
+  assert.equal((shipped.match(/await asCaller\(identity,/g) || []).length, 3);
   assert.equal((route.match(/await asCaller\(identity,/g) || []).length, 2, 'both in the scale\'s route');
+  assert.equal((fnSlice(shipped, 'async function uiAggKubeWrite(').match(/await asCaller\(identity,/g) || []).length, 1, 'and C4b\'s one');
   // The route is entered only when the front proxy named someone; the client checks the identity again.
   const aggregator = read('ui-aggregator-api/aggregator.mjs');
 
@@ -740,13 +747,13 @@ test('the size budget holds, and dev-api and external-services-api carry none of
   const extSource = shipped('ext-api.generated.ts', 'EXT_API_SERVER');
   const devSource = devApiSource();
 
-  // 70 KB since C4a (tests/ui-aggregator-api-size.test.mjs says why).
-  assert.ok(JSON.stringify({ 'server.mjs': aggSource, version: '0.0.0' }).length < 70_000, 'ui-aggregator-api');
+  // 70 KB since C4a, 80 KB since C4b (tests/ui-aggregator-api-size.test.mjs says why).
+  assert.ok(JSON.stringify({ 'server.mjs': aggSource, version: '0.0.0' }).length < 80_000, 'ui-aggregator-api');
   assert.ok(JSON.stringify({ 'server.mjs': extSource, version: '0.0.0' }).length < 350_000, 'external-services-api');
   assert.ok(devApiAsSent() < 900_000, 'dev-api');
-  // As B4c left it, but for C3's caller gate and C4a's callers' writes, which are measured out
-  // (tests/c3-share.mjs, tests/c4-share.mjs).
-  assert.ok(devSource.length - c3Share(devSource) - C3_SCATTERED - c4Share(devSource) - C4_SCATTERED <= 760_471, `dev-api ships at ${ devSource.length }, as B4c left it`);
+  // As B4c left it, but for C3's caller gate, C4a's callers' writes and C4b's automation writes, which
+  // are measured out (tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).
+  assert.ok(devSource.length - c3Share(devSource) - C3_SCATTERED - c4Share(devSource) - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED <= 760_471, `dev-api ships at ${ devSource.length }, as B4c left it`);
   assert.ok(!devSource.includes('uiAgg') && !extSource.includes('uiAgg'));
   for (const name of ['function uiAggImpersonation(', 'function uiAggCallerClient(', 'async function uiAggScale(', 'function uiAggVouched(', 'function uiAggReadBody(']) {
     assert.ok(aggSource.includes(name), name);

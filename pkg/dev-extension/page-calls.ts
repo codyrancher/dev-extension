@@ -29,6 +29,10 @@ export function countPageCall(key: string, n = 1): void {
  * route's shape (a start is POST /workspaces/{name}/running) and `name` the route itself. `path` is
  * the road it took: `ui-aggregator-api`, `dev-api` (its service proxy, the fallback), or `steve` for
  * the stage store and preferences written as before C4a, while dev-api's routes for them are absent.
+ * Since C4b also each Kubernetes write the aggregator makes as the person (`action` its verb and
+ * resource, `patch secretstores`, `name` the object), `steve` when it was made as before because the
+ * aggregator was not there to ask; and an automation's definition (`PUT /automations/{name}`), `steve`
+ * while dev-api's route for it is absent.
  */
 export interface PageWrite {
   action: string;

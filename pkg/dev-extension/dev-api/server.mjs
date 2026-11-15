@@ -92,6 +92,7 @@ import { STAGING_CHARTS, IMAGE_REGISTRIES, RANCHER_REPO, stagingVersions, releas
 import { callCounter, k8sCall, shapeOf, execCallKey } from '../call-counter.mjs';
 import { callerIdentityGate } from './caller-identity.mjs';
 import { callerWritesFor, callerWriteName } from './caller-writes.mjs';
+import { automationWritesFor } from './automation-writes.mjs';
 import { secretFromList } from '../secret-stores.mjs';
 import {
   extServicesClient, extServicesRetry, EXT_SERVICES_AUDIENCE, EXT_SERVICES_TOKEN_SECONDS, EXT_SERVICES_URL,
@@ -3512,6 +3513,22 @@ const OPENAPI = {
         operationId: 'strataSearch',
         summary:     'Notes with every word of q in the title, text or a label name; labels filters with + (and), , (or), -Name (not), *none (unlabelled).',
         responses:   { 200: { description: '[note]' } },
+      },
+    },
+    '/automations/{name}': {
+      parameters: [{
+        name: 'name', in: 'path', required: true, schema: { type: 'string' },
+      }],
+      put: {
+        operationId: 'saveAutomation',
+        summary:     'Save an automation\'s definition (dev-agent-<name>): the body is the definition, kept as sent with createdAt kept and updatedAt now.',
+        description: 'The page\'s writes since C4b. The last writer ui-aggregator-api named is kept in the ConfigMap\'s dev.rancher.io/written-by annotation.',
+        responses:   { 200: { description: '{ automation }: as saved.' } },
+      },
+      delete: {
+        operationId: 'deleteAutomation',
+        summary:     'Remove an automation: its definition, what was kept beside it, and its runs.',
+        responses:   { 200: { description: '{ ok }' } },
       },
     },
     '/automations/{name}/runs': {
@@ -7290,6 +7307,32 @@ async function strataBackupAnswer() {
   };
 }
 
+/** Forget an automation's runs and their output on the disk: its route, and its removal (C4b). */
+function dropAutoRuns(name) {
+  for (const run of autoRuns(name)) {
+    if (RUN_ID_RE.test(run.id || '')) {
+      fs.rmSync(autoPath('runs', run.id), { recursive: true, force: true });
+    }
+  }
+  fs.rmSync(autoPath('runs', `${ name }.json`), { force: true });
+}
+
+/*
+ * The routes C4b adds for an automation's definition, which the page used to write through Steve:
+ * saved and removed here, naming who wrote it (automation-writes.mjs), and the definitions held here
+ * forgotten so the change counts from the next event.
+ */
+const automationWrites = automationWritesFor({
+  k8s,
+  namespace:  NAMESPACE,
+  failure,
+  callerName: callerWriteName,
+  dropRuns:   dropAutoRuns,
+  forget:     () => {
+    auto.defs.at = 0;
+  },
+});
+
 /*
  * The routes C4a adds for the page's writes that used to go through Steve: the stage store, merged by
  * workspace with writeDerivedStages as dev-api's own derivations are, and a person's preferences;
@@ -7741,15 +7784,14 @@ const routes = [
   }],
   ['POST', /^\/automations\/([a-z0-9-]+)\/run$/, async(m, url, body) => requestAutoRun(m[1], body || {})],
   ['DELETE', /^\/automations\/([a-z0-9-]+)\/runs$/, async(m) => {
-    for (const run of autoRuns(m[1])) {
-      if (RUN_ID_RE.test(run.id || '')) {
-        fs.rmSync(autoPath('runs', run.id), { recursive: true, force: true });
-      }
-    }
-    fs.rmSync(autoPath('runs', `${ m[1] }.json`), { force: true });
+    dropAutoRuns(m[1]);
 
     return { ok: true };
   }],
+  // An automation's definition, written by dev-api since C4b (automation-writes.mjs). After the
+  // routes above, so /automations/mutes and /automations/team stay theirs.
+  ['PUT', /^\/automations\/([a-z0-9-]+)$/, async(m, url, body, req) => automationWrites.save(m[1], body, req)],
+  ['DELETE', /^\/automations\/([a-z0-9-]+)$/, async(m) => automationWrites.remove(m[1])],
   /*
    * The workspace projection this process writes, served rather than read from its ConfigMap.
    *

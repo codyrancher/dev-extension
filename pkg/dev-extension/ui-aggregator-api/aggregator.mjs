@@ -28,7 +28,10 @@
 //     does not answer is a 503 on those routes alone; readiness, discovery and the clock never ask it;
 //   - since C4a, forwards the page's writes to dev-api (dev-api-writes.mjs) with the caller, so dev-api
 //     knows who made each one. Logged with who, what and the answer, and counted in `/status`'s
-//     `forwarded`; as the reads, a dev-api that does not answer fails those writes alone.
+//     `forwarded`; as the reads, a dev-api that does not answer fails those writes alone;
+//   - since C4b, makes the page's remaining Kubernetes writes as the caller (kube-writes.mjs), each one
+//     resource and verb on one kind of object, entered as the scale's route is and logged and counted
+//     with it in `impersonated`.
 //
 // node:https is taken with process.getBuiltinModule for the reason x509.mjs gives.
 
@@ -43,6 +46,7 @@ import { uiAggCallerClient } from './impersonate.mjs';
 import { uiAggScaleTarget, uiAggScale, UI_AGG_BODY_LIMIT } from './workspace-scale.mjs';
 import { uiAggReadTarget, uiAggRead } from './workspace-reads.mjs';
 import { uiAggDevApiTarget, uiAggDevApiWrite } from './dev-api-writes.mjs';
+import { uiAggKubeTarget, uiAggKubeWrite, UI_AGG_KUBE_BODY_LIMIT } from './kube-writes.mjs';
 import {
   uiAggDnsNames, uiAggFromSecret, uiAggSecretData, uiAggTlsPlan, uiAggIssue, uiAggCaBundle, uiAggSameBundle, uiAggBundleTrusts, uiAggCertFacts,
 } from './serving-cert.mjs';
@@ -280,7 +284,8 @@ export function uiAggregator({
       return;
     }
     counts.writes += 1;
-    counts.lastWrite = { what, status, at: new Date(now()).toISOString() };
+    // A person's secret store (C4b) is named for them, and /status names no one: the name is in the log.
+    counts.lastWrite = { what: what.replace(/\/dev-secrets-[^/?\s]+/, '/dev-secrets-<owner>'), status, at: new Date(now()).toISOString() };
     log(`as ${ who }: ${ what } answered ${ status } in ${ ms } ms`);
   }
 
@@ -303,6 +308,27 @@ export function uiAggregator({
       reply(res, answer.status, answer.body);
     } catch (e) {
       log(`a workspace's scale failed: ${ e?.message || e }`);
+      if (!res.headersSent) {
+        reply(res, 500, uiAggStatus(500, 'InternalError', String(e?.message || e)));
+      }
+    }
+  }
+
+  /** One of C4b's writes, made as a caller the front proxy vouched for. Never rejects. */
+  async function kubeWriteRoute(req, res, url, target, identity) {
+    try {
+      const text = req.method === 'DELETE' ? '' : await uiAggReadBody(req, UI_AGG_KUBE_BODY_LIMIT);
+
+      if (text === null) {
+        return reply(res, 413, uiAggStatus(413, 'RequestEntityTooLarge', `${ target.resource } takes a body of at most ${ UI_AGG_KUBE_BODY_LIMIT } bytes`));
+      }
+      const answer = await uiAggKubeWrite({
+        method: req.method, target, query: url.searchParams, contentType: req.headers['content-type'], text, identity, asCaller,
+      });
+
+      reply(res, answer.status, answer.body);
+    } catch (e) {
+      log(`a write of ${ target.resource } failed: ${ e?.message || e }`);
       if (!res.headersSent) {
         reply(res, 500, uiAggStatus(500, 'InternalError', String(e?.message || e)));
       }
@@ -382,8 +408,9 @@ export function uiAggregator({
     } else {
       state.answered += 1;
     }
-    // The one route that acts as the caller, entered only with an identity the front proxy vouched
-    // for on this request; without one, the scale's path is a 401 below like every other.
+    // The routes that act as the caller (this one, and C4b's writes below), entered only with an
+    // identity the front proxy vouched for on this request; without one, their paths are a 401 below
+    // like every other.
     const target = identity.user ? uiAggScaleTarget(url.pathname) : null;
 
     if (target) {
@@ -404,6 +431,14 @@ export function uiAggregator({
 
     if (write) {
       forwardRoute(req, res, url, write, identity);
+
+      return;
+    }
+    // C4b's writes made as the caller, entered the same way.
+    const change = identity.user ? uiAggKubeTarget(url.pathname) : null;
+
+    if (change) {
+      kubeWriteRoute(req, res, url, change, identity);
 
       return;
     }

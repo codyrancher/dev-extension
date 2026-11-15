@@ -13,6 +13,10 @@ import { readPrefs, savePrefs } from './prefs';
 import { rancherVersions, RancherVersion } from './github';
 import { DEFAULT_RANCHER_VERSION, rancherSingleApp } from './apps-rancher';
 import { INSTANCE_ADMINS_CONFIGMAP, instanceAdminValues } from './instance-admins.mjs';
+import { removeInstallation } from './apps';
+import { notePageWrite } from './page-calls';
+import { uiAggKubePath, uiAggKubeWriteOr } from './ui-aggregator-write.mjs';
+import { UI_AGG_RANCHER_CREDENTIALS } from './ui-aggregator-api/names.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -492,8 +496,25 @@ function agentBearer(): string {
  *
  * Best effort on purpose: an instance whose credential could not be stored is still an instance,
  * and the person who could not write a Secret into dev-agents is not the person this is for.
+ *
+ * Since C4b through ui-aggregator-api, as the person: `ranchercredentials`, which the aggregator makes
+ * into the Secret `rancher-<name>` from the name and the token alone. Through Steve as before only
+ * while the aggregator is not there to ask.
  */
 async function storeAgentBearer(name: string, token: string): Promise<void> {
+  await uiAggKubeWriteOr({
+    action:        `create ${ UI_AGG_RANCHER_CREDENTIALS }`,
+    name,
+    viaAggregator: () => devFetch(`${ AGENT_BASE }${ uiAggKubePath(UI_AGG_RANCHER_CREDENTIALS, { namespace: AGENT_NS }) }`, {
+      method: 'POST', body: JSON.stringify({ metadata: { name }, spec: { token } }),
+    }),
+    viaSteve: () => storeAgentBearerViaSteve(name, token),
+    note:     notePageWrite,
+  }).catch(() => null);
+}
+
+/** The same through Steve, as before C4b. */
+async function storeAgentBearerViaSteve(name: string, token: string): Promise<void> {
   const url = `${ AGENT_BASE }/v1/secrets`;
   const body = {
     apiVersion: 'v1',
@@ -507,7 +528,7 @@ async function storeAgentBearer(name: string, token: string): Promise<void> {
     stringData: { token: `dev-agent:${ token }` },
   };
 
-  await devFetch(url, { method: 'POST', body: JSON.stringify(body) }).catch(() => null);
+  await devFetch(url, { method: 'POST', body: JSON.stringify(body) });
 }
 
 async function managedValues(): Promise<Record<string, string>> {
@@ -713,7 +734,9 @@ export async function deleteRancherInstance(store: Store, name: string): Promise
   if (!instance) {
     throw new Error(`There is no Rancher called ${ name } here.`);
   }
-  await instance.remove();
+  // Through ui-aggregator-api as the person since C4b (apps.ts, removeInstallation); the store model's
+  // own delete only while the aggregator is not there to ask.
+  await removeInstallation(name, () => instance.remove());
 }
 
 /** The starred Rancher's URL, or '' for this one. */

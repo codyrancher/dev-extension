@@ -44,7 +44,8 @@ const UI_AGG_ROUTE_PARTS = {
 /**
  * Every write the page makes to dev-api, as `METHOD[|METHOD] /path`, and no other. The page's static
  * test (tests/refactor-stepC4.test.mjs) holds each of the page's write sites to an entry here, and each
- * entry to a route dev-api serves.
+ * entry to a route dev-api serves. Since C4b also an automation's definition, saved and removed
+ * (`PUT|DELETE /automations/<name>`), which dev-api now writes instead of the page through Steve.
  */
 export const UI_AGG_DEV_API_WRITES = [
   'POST /conversations', 'POST /conversations/refresh', 'PATCH|DELETE /conversations/:c', 'POST /conversations/:c/(start|type|keys|thinking|image|fork|queue|context)',
@@ -52,7 +53,7 @@ export const UI_AGG_DEV_API_WRITES = [
   'POST /my-work/pr/:n/(comments|review-run|upload)', 'PUT|DELETE /my-work/pr/:n/(comments|reply-drafts)/:n', 'POST /my-work/queue/refresh', 'PUT|DELETE /my-work/dependabot/reviews/:n',
   'POST /my-work/jira/:k/(apply|attach|recommendation/dismiss|run/:a)', 'PUT /my-work/jira/:k/recommendation',
   'POST /github/(write|refresh)',
-  'POST /automations/events/poll', 'PUT /automations/(mutes|team)', 'POST /automations/runs/:r/stop', 'POST /automations/:a/run', 'DELETE /automations/:a/runs',
+  'POST /automations/events/poll', 'PUT /automations/(mutes|team)', 'POST /automations/runs/:r/stop', 'POST /automations/:a/run', 'DELETE /automations/:a/runs', 'PUT|DELETE /automations/:a',
   'POST|DELETE /tools/:w/:a', 'POST /tools/:w/:a/renew', 'POST /vpn/(login|logout|dismiss)', 'PUT|DELETE /rancher-master',
   'PUT /focus', 'PUT /skills/:a', 'POST /skills/:a/reset', 'PUT|DELETE /prompts/:id', 'PUT /prefs/:o',
   'POST /strata/(notes|labels|backup)', 'PUT|DELETE /strata/(notes|labels)/:id', 'POST /strata/notes/:id/(restore|labels|line-labels|images)', 'DELETE /strata/notes/:id/labels/:id', 'DELETE /strata/(line-labels|images)/:id',

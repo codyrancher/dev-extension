@@ -25,7 +25,7 @@ import AsyncButton from '@shell/components/AsyncButton';
 import { Banner } from '@components/Banner';
 import { LabeledInput } from '@components/Form/LabeledInput';
 import {
-  setSecretKeys, saveSecrets, secretValue, migrateGithubToken,
+  setSecretKeys, saveSecrets, secretValue,
   listCloudCredentials, setCloudCredentialPropagate, installProblems, OUR_VERSION
 } from '../api';
 import { whoami as askWhoami } from '../ui-aggregator';
@@ -49,9 +49,6 @@ export default {
   },
 
   async fetch() {
-    // The one-off `github-token` Secret is folded into the store here, on the page that owns the
-    // store, and deleted. It is idempotent and does nothing on a cluster that never had one.
-    await migrateGithubToken().catch(() => {});
     await this.refresh();
   },
 

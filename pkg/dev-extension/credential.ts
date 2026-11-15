@@ -29,6 +29,9 @@
 // bug to work around.
 import { AGENT_NS, AGENT_BASE, AGENT_OBJECT } from './pod';
 import { devFetch } from './api';
+import { notePageWrite } from './page-calls';
+import { uiAggKubePath, uiAggKubeWriteOr } from './ui-aggregator-write.mjs';
+import { UI_AGG_AGENT_CREDENTIALS } from './ui-aggregator-api/names.mjs';
 
 /**
  * The Secret the pod reads. One object, replaced, rather than one per person or per pane.
@@ -139,12 +142,32 @@ function secretBody(minted: MintedToken): Record<string, unknown> {
 /**
  * Put the credential where the pod will find it, replacing whatever was there.
  *
+ * Since C4b through ui-aggregator-api, as the person: `agentcredentials/agent-credential`, which the
+ * aggregator writes whole into the one Secret the pod reads (made when it is not there), from the three
+ * values and nothing else. Through Steve as before (writeSecretViaSteve) only while the aggregator is
+ * not there to ask; a 403 is shown.
+ */
+async function writeSecret(minted: MintedToken): Promise<void> {
+  await uiAggKubeWriteOr({
+    action:        `update ${ UI_AGG_AGENT_CREDENTIALS }`,
+    name:          AGENT_CREDENTIAL_SECRET,
+    viaAggregator: () => devFetch(`${ AGENT_BASE }${ uiAggKubePath(UI_AGG_AGENT_CREDENTIALS, { namespace: AGENT_NS, name: AGENT_CREDENTIAL_SECRET }) }`, {
+      method: 'PUT', body: JSON.stringify({ spec: { token: minted.token, user: minted.userId, tokenId: minted.id } }),
+    }),
+    viaSteve: () => writeSecretViaSteve(minted),
+    note:     notePageWrite,
+  });
+}
+
+/**
+ * The same through Steve, as before C4b.
+ *
  * Read first for the resourceVersion, because Steve refuses a replace without one. A create
  * that loses a race with another tab is retried as a replace rather than reported: both tabs
  * are the same person minting the same kind of token, and the later one winning is correct -
  * the one that lost is then swept by revokeOthers rather than stranded.
  */
-async function writeSecret(minted: MintedToken): Promise<void> {
+async function writeSecretViaSteve(minted: MintedToken): Promise<void> {
   const existing = await devFetch(secretPath()).catch(() => null);
 
   if (!existing) {

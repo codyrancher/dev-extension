@@ -7,13 +7,17 @@
 // agents drawer; a script runs in the agent pod as the pane user, with the event on stdin.
 //
 // Definitions are ConfigMaps in dev-system, one per automation (`dev-agent-<name>`: the name is
-// from when these were only agents), so every dashboard sees the same ones. dev-api runs them:
+// from when these were only agents), so every dashboard sees the same ones. Since step C4b of the
+// data-model refactor dev-api writes them too (`PUT`/`DELETE /automations/<name>`, through
+// ui-aggregator-api with the person, who it names on the ConfigMap), and the page writes them
+// through Steve only while that route is not there. dev-api runs them:
 // it records the events, puts each to every automation, keeps the schedules and starts the runs,
 // so nothing waits for a dashboard to be open (dev-api/automation-rules.mjs and the Automations
 // and Resource triggers sections of dev-api/server.mjs).
 
 import { devFetch, clusterBase, DEV_SYSTEM_NAMESPACE } from './api';
 import { devApi } from './reviews';
+import { notePageWrite } from './page-calls';
 import { withoutReviewAction } from './automation-scripts.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -181,8 +185,12 @@ export function skillOf(prompt: string): string {
   return /^\s*\/([a-z0-9-]+)/i.exec(prompt || '')?.[1] || '';
 }
 
-/** Words the API's own paths use under /automations, which no automation can be called. */
-const RESERVED = new Set(['events', 'status', 'runs', 'mutes']);
+/**
+ * Words the API's own paths use under /automations, which no automation can be called. `team` since
+ * C4b: dev-api's `PUT /automations/team` is the team, so a definition called that could never be
+ * saved through `PUT /automations/<name>`, and dev-api refuses it.
+ */
+const RESERVED = new Set(['events', 'status', 'runs', 'mutes', 'team']);
 
 export function validName(name: string): boolean {
   return /^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$/.test(name) && !RESERVED.has(name);
@@ -222,10 +230,36 @@ export async function getAgent(name: string): Promise<AgentDef | null> {
   return cm ? parseDef(cm) : null;
 }
 
+/**
+ * A write dev-api makes since C4b, or the same through Steve while dev-api's route is not there: a 404
+ * from it is an older dev-api, which has no such route, and a 503 is none to reach by either road
+ * (devFetch tried both). Anything else is dev-api's answer, and is shown.
+ */
+async function viaDevApiOrSteve(action: string, name: string, viaDevApi: () => Promise<unknown>, viaSteve: () => Promise<void>): Promise<void> {
+  try {
+    await viaDevApi();
+
+    return;
+  } catch (e: Json) {
+    if (![404, 503].includes(Number(e?.status))) {
+      throw e;
+    }
+    notePageWrite({
+      action, name, path: 'steve', status: Number(e.status), why: `dev-api's ${ action } answered ${ e.status }: ${ e?.message || e }`, at: new Date().toISOString(),
+    });
+  }
+  await viaSteve();
+}
+
 export async function saveAgent(def: AgentDef): Promise<void> {
   if (!validName(def.name)) {
     throw new Error('An agent\'s name is lowercase letters, digits and dashes, up to 40 characters.');
   }
+  await viaDevApiOrSteve('PUT /automations/{name}', def.name, () => devApi(`/automations/${ def.name }`, { method: 'PUT', body: JSON.stringify(def) }), () => saveAgentViaSteve(def));
+}
+
+/** The definition written through Steve, as before C4b. */
+async function saveAgentViaSteve(def: AgentDef): Promise<void> {
   const url = `${ BASE }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }/${ defName(def.name) }`;
   const existing = await devFetch(url).catch(() => null);
   const now = new Date().toISOString();
@@ -250,7 +284,13 @@ export async function saveAgent(def: AgentDef): Promise<void> {
   });
 }
 
+/** Remove an automation: its definition and what was kept beside it, and its runs. dev-api's since C4b. */
 export async function deleteAgent(name: string): Promise<void> {
+  await viaDevApiOrSteve('DELETE /automations/{name}', name, () => devApi(`/automations/${ name }`, { method: 'DELETE' }), () => deleteAgentViaSteve(name));
+}
+
+/** The same through Steve, as before C4b; the runs were already dev-api's. */
+async function deleteAgentViaSteve(name: string): Promise<void> {
   await devFetch(`${ BASE }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }/${ defName(name) }`, { method: 'DELETE' }).catch(() => null);
   await devFetch(`${ BASE }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }/dev-agent-runs-${ name }`, { method: 'DELETE' }).catch(() => null);
   await devFetch(`${ BASE }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }/dev-agent-watch-${ name }`, { method: 'DELETE' }).catch(() => null);

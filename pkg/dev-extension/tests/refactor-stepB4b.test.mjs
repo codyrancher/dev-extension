@@ -47,6 +47,7 @@ import { b4bShare, B4B_SCATTERED, B4A_DEV_API } from './b4b-share.mjs';
 import { b4cShare, B4C_SCATTERED } from './b4c-share.mjs';
 import { c3Share, C3_SCATTERED } from './c3-share.mjs';
 import { c4Share, C4_SCATTERED } from './c4-share.mjs';
+import { c4bShare, C4B_SCATTERED } from './c4b-share.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { EXT_OPENAPI } from '../ext-api/ext-openapi.mjs';
 import {
@@ -1063,19 +1064,14 @@ test('the finder finds a direct call and a token read, and not a comment about o
 test('the browser calls GitHub nowhere and reads the token nowhere but Settings', () => {
   const sites = pageSources().flatMap(([file, text]) => githubSites(file, text));
   const api = read('api.ts');
-  const lines = api.split('\n');
-  const migrate = slice('export async function migrateGithubToken(', api);
-  // Settings may hold the token to show it, and folds the old Secret into the store on its own load
-  // (migrateGithubToken, in api.ts, called from Settings alone). Nothing else may.
-  const allowed = (site) => site.file === 'pages/Settings.vue' || (site.file === 'api.ts' && migrate.includes(lines[site.line - 1].trim()));
-  const elsewhere = sites.filter((site) => !allowed(site));
+  // Settings may hold the token to show it. Nothing else may: since C4b not even the migration that
+  // folded the old `github-token` Secret into the store, which is gone with it (the plan's C4b).
+  const elsewhere = sites.filter((site) => site.file !== 'pages/Settings.vue');
 
   assert.deepEqual(elsewhere, [], 'a direct GitHub call or token read outside Settings');
-  assert.deepEqual(sites.map((s) => `${ s.file } ${ s.what }`), ['api.ts the token'], 'what is left: the migration\'s check, for Settings');
-  for (const [file, text] of pageSources()) {
-    if (file !== 'pages/Settings.vue' && file !== 'api.ts') {
-      assert.doesNotMatch(text, /\bmigrateGithubToken\(/, `${ file } migrates the token`);
-    }
+  assert.deepEqual(sites.map((s) => `${ s.file } ${ s.what }`), [], 'what is left: nothing outside Settings\' own reads');
+  for (const [, text] of pageSources()) {
+    assert.doesNotMatch(text, /\bmigrateGithubToken\b|\bGITHUB_SECRET\b/, 'nothing reads or migrates the old Secret');
   }
   assert.doesNotMatch(api, /export async function githubToken\(/, 'the page\'s token reader is gone');
   // The two files that called GitHub: every read is dev-api's now, every write already was.
@@ -1210,9 +1206,10 @@ test('both size budgets hold, and the queue\'s code is in dev-api\'s bundle and 
   const share = b4bShare(devSource);
 
   assert.ok(share > 25_000 && share < 40_000, `B4b's pieces: ${ share } bytes`);
-  // Step B4c's events shadow came after, then C3's caller gate and C4a's callers' writes, and each is
-  // measured out as B4b measured its own (tests/b4c-share.mjs, tests/c3-share.mjs, tests/c4-share.mjs).
-  const b4c = b4cShare(devSource) + B4C_SCATTERED + c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED;
+  // Step B4c's events shadow came after, then C3's caller gate, C4a's callers' writes and C4b's
+  // automation writes, and each is measured out as B4b measured its own (tests/b4c-share.mjs,
+  // tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).
+  const b4c = b4cShare(devSource) + B4C_SCATTERED + c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED + c4bShare(devSource) + C4B_SCATTERED;
 
   assert.ok(devSource.length - share - b4c < B4A_DEV_API + B4B_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it B4b's pieces and ${ b4c } B4c's`);
   assert.doesNotMatch(devSource, /https:\/\/api\.github\.com/, 'dev-api still calls no GitHub itself');

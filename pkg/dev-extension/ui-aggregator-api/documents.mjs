@@ -2,7 +2,8 @@
 // the tests read the documents without a socket; aggregator.mjs writes them to the wire. A workspace's
 // scale (C2) is listed here and answered by workspace-scale.mjs, since answering it means a call to
 // the apiserver as the caller; the workspaces and their statuses (C3) are listed here and answered by
-// workspace-reads.mjs, since answering them means a call to dev-api.
+// workspace-reads.mjs, since answering them means a call to dev-api; C4b's writes are listed here and
+// answered by kube-writes.mjs, as the caller.
 //
 // Discovery, as the apiserver's aggregator reads it (kube-aggregator, handler_discovery.go and
 // remote_available_controller.go, read against Kubernetes master when this was written):
@@ -27,6 +28,7 @@
 import {
   UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_GROUP_VERSION, UI_AGG_WHOAMI, UI_AGG_WHOAMI_KIND, UI_AGG_WORKSPACES, UI_AGG_WORKSPACE_KIND, UI_AGG_SCALE, UI_AGG_STATUSES, UI_AGG_STATUS_KIND,
   UI_AGG_DEVAPIS, UI_AGG_DEVAPI_KIND, UI_AGG_PROXY,
+  UI_AGG_SECRET_STORES, UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_AGENT_CREDENTIALS, UI_AGG_RANCHER_CREDENTIALS, UI_AGG_INSTALLATIONS,
 } from './names.mjs';
 import { uiAggRefusalMessage } from './front-proxy.mjs';
 
@@ -73,6 +75,13 @@ export function uiAggGroupDocument() {
  * `watch`, and the namespace controller, which picks what says `delete`, then calls only
  * `deletecollection` or `list` on it, and it says neither (namespaced_resources_deleter.go, as
  * remembered: an operation the discovery verbs lack is marked unsupported and not tried).
+ *
+ * Since C4b, the five writes made as the caller (kube-writes.mjs), each with its one verb: `secretstores`
+ * and `cloudcredentials/propagate` patch (the latter under a verbless parent, as `workspaces/scale` is),
+ * `agentcredentials` update, `ranchercredentials` create, and `installations` delete. None says `list`
+ * or `watch`, so none is anything the sweeping controllers ask for: the garbage collector and quota
+ * need both, and the namespace controller, which picks what says `delete`, picks only namespaced
+ * resources, and `installations` is cluster-scoped, as an Apps Plus Installation is.
  */
 export function uiAggResourceList() {
   return {
@@ -97,6 +106,24 @@ export function uiAggResourceList() {
       },
       {
         name: `${ UI_AGG_DEVAPIS }/${ UI_AGG_PROXY }`, singularName: '', namespaced: true, kind: `${ UI_AGG_DEVAPI_KIND }ProxyOptions`, verbs: ['create', 'delete', 'patch', 'update'],
+      },
+      {
+        name: UI_AGG_SECRET_STORES, singularName: 'secretstore', namespaced: true, kind: 'SecretStore', verbs: ['patch'],
+      },
+      {
+        name: UI_AGG_CLOUD_CREDENTIALS, singularName: 'cloudcredential', namespaced: true, kind: 'CloudCredential', verbs: [],
+      },
+      {
+        name: `${ UI_AGG_CLOUD_CREDENTIALS }/${ UI_AGG_PROPAGATE }`, singularName: '', namespaced: true, kind: 'CloudCredentialPropagation', verbs: ['patch'],
+      },
+      {
+        name: UI_AGG_AGENT_CREDENTIALS, singularName: 'agentcredential', namespaced: true, kind: 'AgentCredential', verbs: ['update'],
+      },
+      {
+        name: UI_AGG_RANCHER_CREDENTIALS, singularName: 'ranchercredential', namespaced: true, kind: 'RancherCredential', verbs: ['create'],
+      },
+      {
+        name: UI_AGG_INSTALLATIONS, singularName: 'installation', namespaced: false, kind: 'Installation', verbs: ['delete'],
       },
     ],
   };

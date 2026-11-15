@@ -9,6 +9,14 @@
 // goes through (the allowlist of those writes, which is data, the forwarding with its rules for what
 // may be sent again, and the route), about 10 KB, and took the process to 63.4 KB. The 6.6 KB left is
 // less than any earlier sub-step added, so the next one (C4b's impersonated writes) argues its own.
+//
+// 80 KB since step C4b, which adds 14.8 KB and took the process to 78.2 KB: the five writes it makes as
+// the caller (6.2 KB, from 0.65 KB for one annotation to 1.9 KB for a person's secret store with its
+// owner check and its create), the checks every one shares and the one function their calls go through
+// with the table and the path (5.3 KB), the route (0.9 KB), the owner rule the page shares (0.7 KB), and
+// the discovery entries, the names and /status keeping a store's owner out of it (1.8 KB). Nothing
+// smaller would hold them: the bodies are built here field by field on purpose, which is what costs.
+// The 1.8 KB left is less than any of C4b's resources but the smallest, so C5 argues its own.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -22,7 +30,7 @@ const generated = fs.readFileSync(path.join(here, '..', 'ui-aggregator-api.gener
 const source = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
 
 /** What ui-aggregator-api may ship as, as the PUT carries it. */
-const UI_AGG_BUDGET = 70_000;
+const UI_AGG_BUDGET = 80_000;
 
 test('the shipped ui-aggregator-api, as the PUT carries it, is under its budget', () => {
   const asSent = JSON.stringify({ 'server.mjs': source, version: '0.0.0' }).length;

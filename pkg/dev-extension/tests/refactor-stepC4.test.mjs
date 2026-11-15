@@ -19,8 +19,9 @@
 //     service proxy only when the write never reached dev-api, and notes which road each took; the
 //     stage store and preferences go to dev-api first and are written through Steve only while
 //     dev-api's routes are absent;
-//   - every write site in the page, each the install step's, the aggregator's, or named here as
-//     staying (Rancher's token API, step 11's reconcilers) or as C4b's;
+//   - every write site in the page, each the install step's, the aggregator's, dev-api's, or a named
+//     exception with its reason (Rancher's token API, the fallbacks, step 11's reconcilers, and since C4b
+//     Apps Plus's store models, the downstream writes and the builder Job); none left for C4b to move;
 //   - the RBAC, and the sizes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -52,6 +53,7 @@ import {
 import { setupSummary } from '../dev-api/workspace-setup.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { c4Share, C4_SCATTERED, C3_DEV_API } from './c4-share.mjs';
+import { c4bShare, C4B_SCATTERED } from './c4b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkg = path.join(here, '..');
@@ -358,7 +360,7 @@ const PAGE_DEV_API_WRITES = [
   ['PUT', '/my-work/jira/SURE-1234/recommendation'], ['POST', '/my-work/jira/SURE-1234/recommendation/dismiss'], ['POST', '/my-work/jira/SURE-1234/run/triage'],
   ['POST', '/github/write'], ['POST', '/github/refresh'],
   ['POST', '/automations/events/poll'], ['PUT', '/automations/mutes'], ['PUT', '/automations/team'], ['POST', '/automations/runs/rabcdefghij12/stop'],
-  ['POST', '/automations/review-mine/run'], ['DELETE', '/automations/review-mine/runs'],
+  ['POST', '/automations/review-mine/run'], ['DELETE', '/automations/review-mine/runs'], ['PUT', '/automations/review-mine'], ['DELETE', '/automations/review-mine'],
   ['POST', '/tools/lte-c4/dev-server'], ['POST', '/tools/lte-c4/dev-server/renew'], ['DELETE', '/tools/lte-c4/dev-server'],
   ['POST', '/vpn/login'], ['POST', '/vpn/logout'], ['POST', '/vpn/dismiss'], ['PUT', '/rancher-master'], ['DELETE', '/rancher-master'],
   ['PUT', '/focus'], ['PUT', '/skills/my-pr-review'], ['POST', '/skills/my-pr-review/reset'], ['PUT', '/prompts/review'], ['DELETE', '/prompts/review'],
@@ -1079,7 +1081,9 @@ function pageFiles() {
 /** A line that writes: a method in a request, a GitHub or Strata helper's method, or a store model saved or removed. */
 const WRITE_SITE = /method:\s*'(POST|PUT|PATCH|DELETE)'|(?<!includes)\(\s*'(POST|PUT|PATCH|DELETE)'\s*,|,\s*'(POST|PUT|PATCH|DELETE)'\s*[,)]|\b(?:instance|bundle|existing|app|created|super)\.(?:save|remove)\(|backupNow: \(\) => devFetch/;
 const ENCLOSING = [/^(?:export )?(?:async )?function\*? (\w+)/, /^\s*(?:async\s+)?(\w+)\s*\([^)]*\)\s*(?::\s*[^{=]+)?\{\s*$/, /^\s*(\w+):\s*(?:async\s*)?\(/, /^(?:export )?const (\w+) = (?:async\s*)?\(/];
-const NOT_A_NAME = new Set(['if', 'for', 'while', 'switch', 'catch', 'function', 'return']);
+// The roads a C4b write is handed (uiAggKubeWriteOr's options) are arguments, not functions of their
+// own: a site in one is its enclosing function's.
+const NOT_A_NAME = new Set(['if', 'for', 'while', 'switch', 'catch', 'function', 'return', 'viaAggregator', 'viaSteve']);
 
 /** Every write site in the page, by `file:enclosing function`, with how many there are in each. */
 function pageWriteSites() {
@@ -1115,18 +1119,26 @@ function pageWriteSites() {
 
 /*
  * Where each of the page's write sites goes. Allowed: `install` (the install step, which stays in the
- * browser by the owner's decision), `aggregator` (a resource of ui-aggregator-api's), and `dev-api` (a
- * write to dev-api, which devFetch sends through the aggregator's devapis/proxy). Named exceptions:
- * `norman` (Rancher's token API, minted with the person's session: the partition's one exception),
- * `fallback` (the stage store's and preferences' writes as before C4a, made only while dev-api's routes
- * are absent), `reconciler` (the browser's reconcilers, which step 11 retires) and `c4b` (Kubernetes
- * writes that C4b moves behind the aggregator, impersonated: the plan lists each and where it goes).
- * A site in two of these is listed with both.
+ * browser by the owner's decision), `aggregator` (a resource of ui-aggregator-api's, made there as the
+ * person: C2's scale and C4b's writes), and `dev-api` (a write to dev-api, which devFetch sends through
+ * the aggregator's devapis/proxy). Every other site is a named exception, with its reason in EXCEPTIONS.
+ * A site in two of these is listed with both. Since C4b nothing is left to move (the plan's "C4b, as
+ * built" has the decision for each write C4b planned).
  */
+const EXCEPTIONS = {
+  'norman':       'Rancher\'s token API, minted with the person\'s session: the partition\'s one exception',
+  'fallback':     'the write as the page made it before C4a or C4b, taken only while the aggregator (or dev-api\'s route for it) is not there to ask',
+  'reconciler':   'the browser\'s reconcilers, which step 11 retires',
+  'apps-plus':    'an Apps Plus store model\'s save, which is an install and its render together (the model\'s reconcile writes the Fleet Bundle, and for a Rancher the provisioning Cluster) of an App\'s arbitrary manifests or an Installation\'s arbitrary values: no narrow body exists, and it moves when step 11 takes rendering out of the browser',
+  'downstream':   'a write on a downstream cluster, which the local aggregator cannot reach',
+  'trusted-code': 'a Job with a host mount of the node\'s workspaces, tuned with the build: as an aggregator resource its pod template would join the cluster\'s trust base and every tuning would roll the process, for a write Rancher already makes as the person',
+};
 const SITES = {
-  'agent-defs.ts:deleteAgent':                        ['c4b', 'dev-api'],
+  'agent-defs.ts:deleteAgent':                        ['dev-api'],
+  'agent-defs.ts:deleteAgentViaSteve':                ['fallback', 'dev-api'],
   'agent-defs.ts:runAutomation':                      ['dev-api'],
-  'agent-defs.ts:saveAgent':                          ['c4b'],
+  'agent-defs.ts:saveAgent':                          ['dev-api'],
+  'agent-defs.ts:saveAgentViaSteve':                  ['fallback'],
   'agent.ts:carryCredentialOver':                     ['install'],
   'agent.ts:endAgentSession':                         ['dev-api'],
   'agent.ts:forkAgentSession':                        ['dev-api'],
@@ -1139,17 +1151,19 @@ const SITES = {
   'api.ts:ensureRules':                               ['install'],
   'api.ts:ensureSourceConfigMap':                     ['install'],
   'api.ts:ensureVersioned':                           ['install'],
-  'api.ts:migrateGithubToken':                        ['c4b'],
   'api.ts:reconcileApiMounts':                        ['install'],
   'api.ts:rollDeployment':                            ['install'],
-  'api.ts:saveSecrets':                               ['c4b'],
-  'api.ts:setCloudCredentialPropagate':               ['c4b'],
+  'api.ts:saveSecrets':                               ['aggregator'],
+  'api.ts:saveSecretsViaSteve':                       ['fallback'],
+  'api.ts:setCloudCredentialPropagate':               ['aggregator'],
+  'api.ts:setCloudCredentialPropagateViaSteve':       ['fallback'],
   'apps-plus.ts:ensureAppsPlusCrds':                  ['install'],
-  'apps.ts:createWorkspaceInstance':                  ['c4b'],
-  'apps.ts:deleteInstance':                           ['c4b'],
-  'apps.ts:deleteWorkspaceInstance':                  ['c4b'],
-  'apps.ts:ensureCleanupFinalizer':                   ['c4b'],
+  'apps.ts:createWorkspaceInstance':                  ['apps-plus'],
+  'apps.ts:deleteInstance':                           ['aggregator', 'fallback'],
+  'apps.ts:deleteWorkspaceInstance':                  ['aggregator', 'fallback'],
+  'apps.ts:ensureCleanupFinalizer':                   ['fallback'],
   'apps.ts:ensureDefaultApp':                         ['install'],
+  'apps.ts:removeInstallation':                       ['aggregator'],
   'apps.ts:stampRendered':                            ['reconciler'],
   'automations.ts:pollNow':                           ['dev-api'],
   'automations.ts:setMutes':                          ['dev-api'],
@@ -1157,8 +1171,8 @@ const SITES = {
   'automations.ts:stopRun':                           ['dev-api'],
   'certs.ts:ensureCertController':                    ['install'],
   'certs.ts:ensureOn':                                ['install'],
-  'components/BuilderPanel.vue:createApp':            ['c4b'],
-  'components/BuilderPanel.vue:save':                 ['c4b'],
+  'components/BuilderPanel.vue:createApp':            ['apps-plus'],
+  'components/BuilderPanel.vue:save':                 ['apps-plus'],
   'conversations.ts:createConversation':              ['dev-api'],
   'conversations.ts:forkConversation':                ['dev-api'],
   'conversations.ts:pressConversationKeys':           ['dev-api'],
@@ -1168,9 +1182,10 @@ const SITES = {
   'conversations.ts:typeIntoConversation':            ['dev-api'],
   'conversations.ts:writeConversationImage':          ['dev-api'],
   'credential.ts:mintToken':                          ['norman'],
-  'credential.ts:replaceSecret':                      ['c4b'],
+  'credential.ts:replaceSecret':                      ['fallback'],
   'credential.ts:revokeOthers':                       ['norman'],
-  'credential.ts:writeSecret':                        ['c4b'],
+  'credential.ts:writeSecret':                        ['aggregator'],
+  'credential.ts:writeSecretViaSteve':                ['fallback'],
   'ensure.ts:replaceIfStale':                         ['install'],
   'focus.ts:saveFocusConfig':                         ['dev-api'],
   'github-store.ts:markReady':                        ['dev-api'],
@@ -1187,23 +1202,24 @@ const SITES = {
   'jira.ts:attachToJira':                             ['dev-api'],
   'jira.ts:dismissJiraRecommendation':                ['dev-api'],
   'jira.ts:jiraApply':                                ['dev-api'],
-  'models/appsplus.io.app.js:save':                   ['c4b'],
+  'models/appsplus.io.app.js:save':                   ['apps-plus'],
   'models/appsplus.io.appinstance.js:applyClusterDocument': ['reconciler'],
   'models/appsplus.io.appinstance.js:pruneBundles':   ['reconciler'],
-  'models/appsplus.io.appinstance.js:save':           ['c4b'],
+  'models/appsplus.io.appinstance.js:save':           ['apps-plus'],
   'models/appsplus.io.appinstance.js:writeBundle':    ['reconciler'],
   'pod.ts:createIfAbsent':                            ['install'],
   'prefs.ts:savePrefs':                               ['dev-api', 'fallback'],
   'previews.ts:mintShareToken':                       ['norman'],
-  'previews.ts:rebuildPreview':                       ['c4b'],
-  'previews.ts:retargetPreview':                      ['c4b'],
-  'rancher-master.ts:controlRancherMaster':           ['c4b'],
-  'rancher-master.ts:installRancherMaster':           ['c4b', 'dev-api'],
+  'previews.ts:rebuildPreview':                       ['downstream'],
+  'previews.ts:retargetPreview':                      ['apps-plus'],
+  'rancher-master.ts:controlRancherMaster':           ['downstream'],
+  'rancher-master.ts:installRancherMaster':           ['apps-plus', 'dev-api'],
   'rancher-master.ts:removeRancherMaster':            ['dev-api'],
-  'ranchers.ts:createRancherInstance':                ['c4b'],
-  'ranchers.ts:deleteRancherInstance':                ['c4b'],
+  'ranchers.ts:createRancherInstance':                ['apps-plus'],
+  'ranchers.ts:deleteRancherInstance':                ['aggregator', 'fallback'],
   'ranchers.ts:ensureRancherHosts':                   ['reconciler'],
-  'ranchers.ts:storeAgentBearer':                     ['c4b'],
+  'ranchers.ts:storeAgentBearer':                     ['aggregator'],
+  'ranchers.ts:storeAgentBearerViaSteve':             ['fallback'],
   'reviews.ts:addComment':                            ['dev-api'],
   'reviews.ts:approveAndMerge':                       ['dev-api'],
   'reviews.ts:approvePr':                             ['dev-api'],
@@ -1262,21 +1278,42 @@ const SITES = {
   'workspace-service.ts:setWorkspaceRoleVia':         ['dev-api'],
   'workspace-service.ts:setWorkspaceRunningVia':      ['dev-api'],
   'workspace-status.ts:serverRefresh':                ['dev-api'],
-  'workspace-tools.ts:startBuilder':                  ['c4b'],
+  'workspace-tools.ts:startBuilder':                  ['trusted-code'],
 };
 
 /** How a function reaches dev-api: one of the page's dev-api helpers, each of which is devFetch to dev-api's service proxy. */
 const DEV_API_ROAD = /\b(?:devApi|api|call|conversationApi|writeGithub|gh|rest)(?:<[^>]*>)?\(|DEV_API|devApiUrl|strataPath|STAGES_ROUTE|proxy\/prefs\//;
 
-test('every write site in the page is the install step\'s, the aggregator\'s, or dev-api\'s (which devFetch sends through the aggregator), or is named as staying or as C4b\'s', () => {
+/** How a function reaches ui-aggregator-api's resources made as the person: C2's scale, C4b's writes. */
+const AGGREGATOR_ROAD = /workspaceScalePath\(name\)|uiAggKubePath\(|removeInstallation\(/;
+
+/** The function a line is in, as pageWriteSites names it. */
+function enclosingName(lines, i) {
+  for (let j = i; j >= 0; j--) {
+    for (const pattern of ENCLOSING) {
+      const m = pattern.exec(lines[j]);
+
+      if (m && !NOT_A_NAME.has(m[1])) {
+        return m[1];
+      }
+    }
+  }
+
+  return '';
+}
+
+test('every write site in the page is the install step\'s, the aggregator\'s, or dev-api\'s (which devFetch sends through the aggregator), or a named exception with its reason; none is left to move', () => {
   const found = pageWriteSites();
   const unclassified = Object.keys(found).filter((key) => !SITES[key]);
   const stale = Object.keys(SITES).filter((key) => !found[key]);
 
   assert.deepEqual(unclassified, [], 'a write site the page has and this table does not: say where it goes');
   assert.deepEqual(stale, [], 'a site this table lists that the page no longer has');
-  const kinds = new Set(['install', 'aggregator', 'dev-api', 'norman', 'fallback', 'reconciler', 'c4b']);
+  const kinds = new Set(['install', 'aggregator', 'dev-api', ...Object.keys(EXCEPTIONS)]);
 
+  for (const reason of Object.values(EXCEPTIONS)) {
+    assert.ok(reason.length > 40, 'each exception says why');
+  }
   for (const [key, where] of Object.entries(SITES)) {
     assert.ok(where.every((kind) => kinds.has(kind)), key);
     const [file, name] = key.split(':');
@@ -1289,23 +1326,46 @@ test('every write site in the page is the install step\'s, the aggregator\'s, or
       assert.match(body, DEV_API_ROAD, `${ key } reaches dev-api through devFetch`);
     }
     if (where.includes('aggregator')) {
-      assert.match(body, /workspaceScalePath\(name\)/, key);
+      assert.match(body, AGGREGATOR_ROAD, `${ key } reaches the aggregator`);
     }
     if (where.length === 1 && where[0] === 'dev-api') {
       assert.doesNotMatch(body, /\/v1\/|\/v3\/|\/apis\/|\.save\(|\.remove\(\)/, `${ key } writes nothing but dev-api`);
     }
+    if (where.length === 1 && where[0] === 'aggregator') {
+      assert.doesNotMatch(body, /\/v1\/|\/v3\/|\.save\(|\.remove\(\)/, `${ key } writes nothing but through the aggregator`);
+    }
+    // A fallback that is a function of its own is reached only as the fallback: as the road through
+    // Steve that uiAggKubeWriteOr or viaDevApiOrSteve takes, or from another fallback.
+    if (where.length === 1 && where[0] === 'fallback' && file !== 'stages.ts' && file !== 'prefs.ts') {
+      const lines = text.split('\n');
+      const calls = lines.map((line, i) => [line, i]).filter(([line]) => new RegExp(`\\b${ name }\\(`).test(line) && !new RegExp(`function ${ name }\\(`).test(line));
+
+      assert.ok(calls.length, `${ key } is called`);
+      for (const [line, i] of calls) {
+        const caller = `${ file }:${ enclosingName(lines, i) }`;
+
+        assert.ok(/viaSteve|OrSteve\(|removeInstallation\(/.test(lines.slice(Math.max(0, i - 3), i + 1).join('\n')) || SITES[caller]?.includes('fallback'), `${ key } is called only as a fallback: ${ line.trim() }`);
+      }
+    }
   }
-  // C4b's list, as the plan has it: when C4b is done, this is empty.
-  assert.deepEqual(Object.entries(SITES).filter(([, where]) => where.includes('c4b')).map(([key]) => key), [
-    'agent-defs.ts:deleteAgent', 'agent-defs.ts:saveAgent', 'api.ts:migrateGithubToken', 'api.ts:saveSecrets', 'api.ts:setCloudCredentialPropagate',
-    'apps.ts:createWorkspaceInstance', 'apps.ts:deleteInstance', 'apps.ts:deleteWorkspaceInstance', 'apps.ts:ensureCleanupFinalizer',
-    'components/BuilderPanel.vue:createApp', 'components/BuilderPanel.vue:save', 'credential.ts:replaceSecret', 'credential.ts:writeSecret',
-    'models/appsplus.io.app.js:save', 'models/appsplus.io.appinstance.js:save', 'previews.ts:rebuildPreview', 'previews.ts:retargetPreview',
-    'rancher-master.ts:controlRancherMaster', 'rancher-master.ts:installRancherMaster', 'ranchers.ts:createRancherInstance', 'ranchers.ts:deleteRancherInstance',
-    'ranchers.ts:storeAgentBearer', 'workspace-tools.ts:startBuilder',
+  // Nothing is left for C4b: what it planned is moved, routed to dev-api, or an exception named above
+  // (the plan's "C4b, as built").
+  assert.deepEqual(Object.entries(SITES).filter(([, where]) => where.includes('c4b')), []);
+  const by = (kind) => Object.entries(SITES).filter(([, where]) => where.includes(kind)).map(([key]) => key);
+
+  assert.deepEqual(by('apps-plus'), [
+    'apps.ts:createWorkspaceInstance', 'components/BuilderPanel.vue:createApp', 'components/BuilderPanel.vue:save', 'models/appsplus.io.app.js:save',
+    'models/appsplus.io.appinstance.js:save', 'previews.ts:retargetPreview', 'rancher-master.ts:installRancherMaster', 'ranchers.ts:createRancherInstance',
   ]);
-  // Every route a dev-api site writes is one the aggregator forwards (the samples above stand for them).
-  assert.equal(PAGE_DEV_API_WRITES.length, 72);
+  assert.deepEqual(by('downstream'), ['previews.ts:rebuildPreview', 'rancher-master.ts:controlRancherMaster']);
+  assert.deepEqual(by('trusted-code'), ['workspace-tools.ts:startBuilder']);
+  assert.deepEqual(by('aggregator'), [
+    'api.ts:saveSecrets', 'api.ts:setCloudCredentialPropagate', 'apps.ts:deleteInstance', 'apps.ts:deleteWorkspaceInstance', 'apps.ts:removeInstallation',
+    'credential.ts:writeSecret', 'ranchers.ts:deleteRancherInstance', 'ranchers.ts:storeAgentBearer', 'ui-aggregator.ts:scaleWorkspace',
+  ]);
+  // Every route a dev-api site writes is one the aggregator forwards (the samples above stand for them);
+  // C4b added an automation's save and removal.
+  assert.equal(PAGE_DEV_API_WRITES.length, 74);
 });
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────
@@ -1351,15 +1411,17 @@ test('the process writes to dev-api from the forwarding route alone, and the siz
   for (const name of ['function uiAggDevApiWrite(', 'function uiAggDevApiTarget(', 'function uiAggDevApiAllowed(', 'async function write(', 'async function forwardRoute(']) {
     assert.ok(shipped.includes(name), name);
   }
-  // ui-aggregator-api: 70 KB since C4a (tests/ui-aggregator-api-size.test.mjs says why); C3 left it at 53,216.
-  assert.ok(agg < 70_000 && agg > 60_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  // ui-aggregator-api: 70 KB since C4a and 80 KB since C4b (tests/ui-aggregator-api-size.test.mjs says
+  // why); C3 left it at 53,216.
+  assert.ok(agg < 80_000 && agg > 60_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   // dev-api: under its PUT budget, and grown by C4a's pieces alone (tests/c4-share.mjs).
   const devSource = devApiSource();
   const share = c4Share(devSource);
 
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   assert.ok(share > 4_000 && share < 8_000, `C4a's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - C4_SCATTERED <= C3_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C4a's`);
+  // C4b's automation writes came after, measured out as this measures C4a's (tests/c4b-share.mjs).
+  assert.ok(devSource.length - share - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED <= C3_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C4a's`);
   // external-services-api is as B4c left it.
   const ext = read('ext-api.generated.ts');
 
