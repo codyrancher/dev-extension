@@ -182,6 +182,12 @@ agents-api is started and supervised by dev-api (the lease holder) instead of by
   with its comments stripped (terser, no compression or renaming): 1,012,472 → 679,661 bytes. A failed
   write is logged and nothing is rolled, and `tests/dev-api-size.test.mjs` holds the shipped size under a
   900 KB budget. Gzipping the source behind a small loader is the next lever if it is needed.
+  Done since: dev-api ships gzipped behind a 1,630-byte loader (`dev-api/loader.mjs`); the PUT carries
+  about 284 KB instead of 801 KB.
+- **Verified live (0.3.787):** the dev-api ConfigMap holds `server.mjs` 1,630 bytes (the loader),
+  `server.mjs.gz.b64` 267,040, the seed 14,888 and `version`; the pod started through the loader (Ready, no
+  restarts, "listening on :8080"); `/registrar`, `/workspaces/status`, `/conversations`, `/my-work/queue` and
+  `/system/external-services-api` answer 200; My Work, Focus and a workspace page drew what they drew before.
   **Pulled after C1:** the ConfigMap's `server.mjs` is now `dev-api/loader.mjs` (1,630 bytes), and the
   server is `server.mjs.gz.b64` beside it: gzip -9 then base64, built by `gen-dev-api.mjs` with fflate and
   no header time, so the same source is the same bytes. The Deployment's command is unchanged, since it is
