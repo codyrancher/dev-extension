@@ -62,7 +62,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | done in shadow (B1-B4b live; B4c's events in shadow until the switch, judged after a week of real traffic, about 2026-11-22) | 0.3.779-0.3.785 |
 | C | ui-aggregator-api as an aggregated API that knows the caller | done (C1-C5; C6 skipped: one person per cluster) | 0.3.786-0.3.792 |
-| 9 | Stage single writer, plus the Jira bug stage | built, to verify | |
+| 9 | Stage single writer, plus the Jira bug stage | done | 0.3.793 |
 | 10 | One Kubernetes informer in dev-api | todo | |
 | 11 | Retire the browser's reconcilers (installation stays) | todo | |
 | 12 | A real Lease object; writes forwarded to the holder | todo | |
@@ -2709,6 +2709,22 @@ and the aggregator's budget argued again.
   more says why in its notes, and raises the budget in the size test with it.
 
 ## Step 9: the stage store's one writer, and the Jira bug stage
+
+### 9, verified (0.3.793)
+
+- Read-only: every review, fix and Jira status carries `manual`; the List's `metadata.stages` has the 133 gone
+  workspaces' stored stages; the store had 166 records, none held. The old `PUT /workspaces/stages` through
+  the aggregator answers 404 without reaching dev-api. No automation listens to `stage.changed`.
+- On throwaway `lte-pr-19185` (a review of rancher/dashboard#19185, merged long ago): derived "Merged";
+  "Submitted" held through `PUT .../stage` (200, 67 ms), the record carrying `manual`, `basis` (the Merged
+  derivation) and `by: user-r4mdd`; after 40 s and a tick it still held (CO-1 fixed).
+- Exactly one `stage.changed` for the choice, `manual: true`, from the writer and not again from the watch.
+- Two headless tabs on My Work showed the same "Submitted" as dev-api; the rail said "Stage set by hand." with
+  "Back to automatic".
+- Letting go (`{stage: null}`) answered the derived "Merged" at once; no other record moved meanwhile. The
+  throwaway's delete answered 200 and its namespace was gone in 45 s.
+- Not exercised: a bug stage, since no SURE workspace exists (the derivation is covered by tests).
+- Next release removes `PUT /workspaces/stages` and the stage ConfigMap watch, kept for one release.
 
 ### 9, as built
 
