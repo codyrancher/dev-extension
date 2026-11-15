@@ -59,7 +59,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 4 | Delete dead and per-tab paths; memo pod names; trim the sweep; dev-terminal repair moved from step 11 | done | 0.3.758 |
 | 5 | `/vpn`, `/tools` and secrets pushed, with adaptive floors | done | 0.3.759 |
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
-| A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | doing (A1-A4 done; A5 next) | 0.3.761-0.3.770 |
+| A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | doing (A1-A4, A5a done; A5b next) | 0.3.761-0.3.773 |
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | todo | |
 | C | ui-aggregator-api as an aggregated API that knows the caller | todo | |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
@@ -190,6 +190,16 @@ agents-api is started and supervised by dev-api (the lease holder) instead of by
   stream's held lists, since a re-list landing just after the write was served the pushed copy from
   before it and put the old title back for ten seconds. Two runs on 0.3.772: label 251 and 252 ms after
   Enter.
+- **A5a (0.3.773): typing, keys, pane starts, images and the chat's reads through agents-api.** From the
+  page on a scratch workspace: a chat message was one `POST /conversations/{id}/type` (200 in 1349 ms;
+  the reply showed 2.0 s after send), the thinking setting one `POST …/thinking` (45 ms), an image one
+  `POST …/image` (38 ms), the MCP list one `GET …/read?what=mcp` (3.8 s, `claude mcp list` itself); no
+  agent-pod exec for any of them. The first pane start met the old agents-api, which 404'd; one supervised
+  restart and the call went through. Background pane starts (the setup's, automations') wait out a
+  rollout's window for up to two minutes; the page's calls fail fast. The thinking setting is shared by
+  every pane, so a check that flips it reads it first and puts it back (one check left it flipped; put
+  back by hand, `on`). Left for A5b: the terminal's exec socket; for later: the file explorer and
+  thumbnails (`statPodPath`, `readPodFileBase64`), automation script runs, housekeeping verbs.
 - **The A4a exec fallback is removed (0.3.771).** It covered the window between a new dev-api and
   agents-api serving the new routes; the window closed on this cluster with one supervised restart. A
   route agents-api does not serve is now the 503 that says so, after one restart, and nothing is exec'd.
