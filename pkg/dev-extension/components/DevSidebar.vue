@@ -11,7 +11,7 @@
 // and the strip of everything that is not a workspace along the foot.
 import { everyWhileShown } from '../read-pacing.mjs';
 import {
-  listAllWorkspaces, takeRegistrar, registrarAsOf, deleteWorkspace, listClusters, readableBytes, refreshWorkspaceApis,
+  listAllWorkspaces, takeRegistrar, registrarAsOf, registrarWhy, deleteWorkspace, listClusters, readableBytes, refreshWorkspaceApis,
   runHousekeepingFallback
 } from '../api';
 import {
@@ -209,6 +209,8 @@ export default {
       refreshTimer: null,
       /** When the workspace list was last known right, when that is not now; see registrarAsOf. */
       listAsOf:     '',
+      /** Why dev-api's last read failed, for the warning's tooltip. */
+      listWhy:      '',
       // The event socket's unwatch for the workspace registrar.
       stopRegistrar: null,
       stopStats:     null,
@@ -536,6 +538,7 @@ export default {
       }
       this.workspaces = rows;
       this.listAsOf = registrarAsOf();
+      this.listWhy = registrarWhy();
       cache.workspaces = rows;
       rememberCache();
       workspaceStatuses(rows).catch(() => {});
@@ -567,6 +570,7 @@ export default {
 
         this.workspaces = workspaces;
         this.listAsOf = registrarAsOf();
+        this.listWhy = registrarWhy();
         // Cheap on every poll: it returns what was last read and refreshes behind the row.
         // The reads behind the rows - the agents, and any status that is due - which write into the
         // store the rows are drawn from (`statuses` below). Nothing is copied back.
@@ -1129,6 +1133,7 @@ export default {
           v-if="listAsOf"
           class="dev-sidebar__find-none"
           data-testid="dev-sidebar-as-of"
+          :title="listWhy ? `The last read of dev-api failed: ${ listWhy }` : ''"
         >
           As of {{ asOfTime(listAsOf) }}: dev-api is not answering, so this list may be behind.
         </div>

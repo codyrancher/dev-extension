@@ -99,3 +99,29 @@ test('pages take the pushed rows instead of reading the list back, and nothing d
   assert.match(detail, /if \(row !== this\.listedAs\) \{\n\s*this\.listedAs = row;\n\s*this\.refresh\(\);/, 'the page re-reads only for its own row');
   assert.match(source('pages/Workspaces.vue'), /const rows = takeRegistrar\(doc\);/);
 });
+
+// ── A refresh that lands in a roll is not "dev-api is not answering" (2026-11-14) ───────────
+
+test('one failed read is asked again before it counts, and the warning waits for a silence longer than a roll', () => {
+  const api = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'api.ts'), 'utf8');
+  const fn = (name) => {
+    const at = api.indexOf(`function ${ name }(`);
+
+    return api.slice(at, api.indexOf('\n}\n', at));
+  };
+
+  assert.match(api, /const REGISTRAR_QUIET_MS = 20_000;/);
+  assert.match(api, /const REGISTRAR_RETRY_MS = \[1_000, 3_000\];/);
+  // One read in flight, whoever asks; asked again on a failure; why it failed kept.
+  assert.match(fn('readRegistrar'), /if \(!registrarReading\) \{/);
+  assert.match(fn('readRegistrar'), /for \(const pause of \[0, \.\.\.REGISTRAR_RETRY_MS\]\)/);
+  assert.match(fn('readRegistrar'), /registrarState\.why = why;/);
+  assert.match(fn('listAllWorkspaces'), /takeRegistrar\(await readRegistrar\(\)\)/);
+  assert.match(fn('listAllWorkspaces'), /registrarState\.failedSince = registrarState\.failedSince \|\| Date\.now\(\);/);
+  // The warning: a silence past the quiet time, or a list dev-api has not looked at.
+  assert.match(fn('registrarAsOf'), /const silent = registrarState\.failed && Date\.now\(\) - registrarState\.failedSince >= REGISTRAR_QUIET_MS;/);
+  assert.match(fn('takeRegistrar'), /registrarState\.failedSince = 0;\s+registrarState\.why = '';/);
+  const sidebar = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'components', 'DevSidebar.vue'), 'utf8');
+
+  assert.match(sidebar, /:title="listWhy \? `The last read of dev-api failed: \$\{ listWhy \}` : ''"/);
+});

@@ -849,6 +849,18 @@ const REGISTRAR_CONFIGMAP = 'dev-workspaces';
 const REGISTRAR_REUSE_MS = 30_000;
 /** dev-api looks every 15 s: a list nobody has looked at in this long is said to be "as of" then. */
 const REGISTRAR_STALE_MS = 90_000;
+/**
+ * How long dev-api may go unanswered before the page says so, and the waits between asking again.
+ *
+ * One read that failed used to put "dev-api is not answering" on the sidebar at once, and a page
+ * refresh is exactly when one fails: a roll leaves the proxy with nothing behind it for ten or twenty
+ * seconds, and a request through Rancher's proxy and the apiserver's can fail on its own now and
+ * then. The person saw a warning on a refresh while dev-api had been up the whole time (2026-11-14).
+ * Now a read is asked again before it counts, the list as it last stood is shown quietly meanwhile,
+ * and the warning waits until dev-api has been silent for longer than a roll takes.
+ */
+const REGISTRAR_QUIET_MS = 20_000;
+const REGISTRAR_RETRY_MS = [1_000, 3_000];
 
 /** The workspace list as dev-api keeps it: see /registrar. */
 export interface RegistrarList {
@@ -871,6 +883,9 @@ export const registrarState = reactive({
   takenAt: 0,
   /** The last ask of dev-api went unanswered. */
   failed:  false,
+  /** Since when it has gone unanswered (0 while it answers), and why, for the warning's tooltip. */
+  failedSince: 0,
+  why:         '',
 });
 
 /** A /registrar frame or answer, taken if it is one. Its rows, or null when it is not a list. */
@@ -883,6 +898,8 @@ export function takeRegistrar(doc: Json): DevWorkspace[] | null {
   };
   registrarState.takenAt = Date.now();
   registrarState.failed = false;
+  registrarState.failedSince = 0;
+  registrarState.why = '';
 
   return doc.workspaces;
 }
@@ -900,11 +917,56 @@ export function registrarAsOf(): string {
   }
   const checked = Date.parse(list.checkedAt || list.changedAt || '');
 
-  if (registrarState.failed || (Number.isFinite(checked) && Date.now() - checked > REGISTRAR_STALE_MS)) {
+  const silent = registrarState.failed && Date.now() - registrarState.failedSince >= REGISTRAR_QUIET_MS;
+
+  if (silent || (Number.isFinite(checked) && Date.now() - checked > REGISTRAR_STALE_MS)) {
     return list.checkedAt || list.changedAt || '';
   }
 
   return '';
+}
+
+/** Why dev-api's last read failed, while it is failing: what the warning's tooltip says. */
+export function registrarWhy(): string {
+  return registrarState.failed ? registrarState.why : '';
+}
+
+/** The one read of /registrar in flight, shared by every caller that asks while it is out. */
+let registrarReading: Promise<Json | null> | null = null;
+
+/**
+ * dev-api's list, asked for again after a failure before the failure counts: see REGISTRAR_QUIET_MS.
+ * Callers that ask at the same moment share the one read - a page load asked four times at once.
+ */
+function readRegistrar(): Promise<Json | null> {
+  if (!registrarReading) {
+    registrarReading = (async() => {
+      let why = '';
+
+      for (const pause of [0, ...REGISTRAR_RETRY_MS]) {
+        if (pause) {
+          await new Promise((done) => setTimeout(done, pause));
+        }
+        try {
+          const doc = await devFetch(`${ clusterBase(DEFAULT_CLUSTER) }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }${ PROXIED_API }/registrar`, { timeoutMs: 10_000 });
+
+          if (doc && Array.isArray(doc.workspaces)) {
+            return doc;
+          }
+          why = 'it answered without a list';
+        } catch (e) {
+          why = (e as Error)?.message || String(e);
+        }
+      }
+      registrarState.why = why;
+
+      return null;
+    })().finally(() => {
+      registrarReading = null;
+    });
+  }
+
+  return registrarReading;
 }
 
 /** The ConfigMap as last written: the list when dev-api does not answer. */
@@ -937,12 +999,13 @@ export async function listAllWorkspaces(): Promise<DevWorkspace[]> {
   if (held && Date.now() - registrarState.takenAt < REGISTRAR_REUSE_MS) {
     return held.workspaces;
   }
-  const rows = takeRegistrar(await devFetch(`${ clusterBase(DEFAULT_CLUSTER) }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }${ PROXIED_API }/registrar`).catch(() => null));
+  const rows = takeRegistrar(await readRegistrar());
 
   if (rows) {
     return rows;
   }
   registrarState.failed = true;
+  registrarState.failedSince = registrarState.failedSince || Date.now();
   if (held) {
     return held.workspaces;
   }
