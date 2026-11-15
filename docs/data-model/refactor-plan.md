@@ -60,7 +60,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 5 | `/vpn`, `/tools` and secrets pushed, with adaptive floors | done | 0.3.759 |
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
-| B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | doing (B1-B3 done; B4a and B4b built, not released) | 0.3.779- |
+| B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | doing (B1-B4b done; B4c next) | 0.3.779- |
 | C | ui-aggregator-api as an aggregated API that knows the caller | todo | |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
 | 10 | One Kubernetes informer in dev-api | todo | |
@@ -276,6 +276,15 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
 | B2 | Jira and Confluence move. | dev-api's `jira:rest` and `confluence:rest` → 0, and the service's `jira:rest GET` (and `confluence:rest GET` after a search) carry them; My Work's Jira tab, a bug workspace's stage and its triage panel read as before (below). |
 | B3 | The agents' credential helper: git and gh get credentials from the service, asked as the workspace's own account (as built, not the agent pod's: below); dev-api stops reading GH_TOKEN for a new workspace's environment. | No GH_TOKEN in a new workspace's environment or files; `git ls-remote`, `git fetch`, `gh api user` and `gh pr list` work in it; an existing workspace unchanged (below). |
 | B4 | Steps 15, 16 and 20: targeted reads, queues served from the store, the browser stops calling GitHub, store-backed events. B4a is step 15, B4b step 16 (below); 20 follows. | As written for those steps in `proposed-model.md` §6; B4a's and B4b's, without writing to GitHub, below. |
+
+### B4b, verified (0.3.784)
+
+- `GET /my-work/queue`: poll `ok`, `missing` 0, counts `assigned` 76, `requested` 4, `reviewed` 35, `authored`
+  27; Reviewing 38, My PRs 27, Issues 53. dev-api makes no GitHub call; the page makes none either.
+- My Work's Reviewing tab said 28 before and 38 after: the old page capped each search at 25, and the
+  owner has 35 reviewed PRs. The first four rows are the same; the fifth differs because the fuller set
+  fills the same search order. My Work now holds every tab's rows from the start (hidden until opened),
+  so its link count went 7 → 41. Focus ranks from the fuller set and two of its four cards changed.
 
 ### B4a, verified (0.3.783)
 
