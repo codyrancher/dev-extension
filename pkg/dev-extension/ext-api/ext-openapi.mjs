@@ -1,0 +1,55 @@
+// external-services-api's routes, as an OpenAPI document (GET /openapi.json).
+//
+// Kept beside the routes (ext-http.mjs) and checked against them by tests/refactor-stepB1.test.mjs,
+// for the reason dev-api keeps its own: a spec kept somewhere else drifts the first time a path
+// changes. Every path but `/` and this one needs a caller's token; see caller-auth.mjs.
+
+const EXT_OPENAPI_ITEM = [
+  { name: 'owner', in: 'path', required: true, schema: { type: 'string' } },
+  { name: 'name', in: 'path', required: true, schema: { type: 'string' } },
+  { name: 'num', in: 'path', required: true, schema: { type: 'integer' } },
+];
+const EXT_OPENAPI_CHECK = [...EXT_OPENAPI_ITEM, { name: 'checkId', in: 'path', required: true, schema: { type: 'integer' } }];
+const EXT_OPENAPI_REPO = EXT_OPENAPI_ITEM.slice(0, 2);
+const extOpenapiJson = (description) => ({ 200: { description, content: { 'application/json': {} } } });
+
+export const EXT_OPENAPI = {
+  openapi: '3.0.3',
+  info:    {
+    title:       'external-services-api',
+    version:     '1',
+    description: [
+      'Every outside service the Dev extension uses, and the tokens it uses them with. Since step B1 of the data-model',
+      'refactor this is GitHub: the GitHub store, the writes a page makes, CI and Dependabot, and the narrow calls dev-api',
+      'composes its own answers from. In-cluster only (a ClusterIP Service in dev-system). Every route but `/` and this',
+      'document wants `Authorization: Bearer` with a ServiceAccount token minted for the audience `external-services-api`,',
+      'of an allowed account (dev-api\'s). `x-dev-owner` and `x-dev-secret-owner` choose whose GitHub token a call is made',
+      'with, by the rule in secret-stores.mjs. No route answers with a token.',
+    ].join(' '),
+  },
+  components: { securitySchemes: { serviceAccount: { type: 'http', scheme: 'bearer', description: 'A ServiceAccount token for the audience external-services-api.' } } },
+  security:   [{ serviceAccount: [] }],
+  paths:      {
+    '/': { get: { summary: 'Health; no token needed.', security: [], responses: extOpenapiJson('{api, service, version}') } },
+    '/openapi.json': { get: { summary: 'This document; no token needed.', security: [], responses: extOpenapiJson('The spec.') } },
+    '/system/calls': { get: { summary: 'Outbound calls a minute, by kind: `github:*`, `k8s:*`.', parameters: [{ name: 'minutes', in: 'query', schema: { type: 'integer' } }], responses: extOpenapiJson('The call counter\'s report.') } },
+    '/system/auth': { get: { summary: 'Who may call, how many were let in and refused, and the last refusal.', responses: extOpenapiJson('{audience, allowed, held, admitted, refused, reviews, failed, lastRefusal}') } },
+    '/github/stream': { get: { summary: 'The store\'s change stream, as server-sent events: a `full` frame, then `item`, `list` and `concerns` frames, each with `rev` and `gen`.', responses: { 200: { description: 'text/event-stream' } } } },
+    '/github/items': { get: { summary: 'One line per held item.', responses: extOpenapiJson('{rev, items}') } },
+    '/github/items/{owner}/{name}/{num}': { get: { summary: 'One item whole, read now when it is not held. Being asked keeps it held for 30 minutes.', parameters: [...EXT_OPENAPI_ITEM, { name: 'kind', in: 'query', schema: { type: 'string', enum: ['pr', 'issue'] } }], responses: extOpenapiJson('{key, repo, number, kind, rev, gen, checkedAt, changedAt, error, detail}') } },
+    '/github/status': { get: { summary: 'What the store\'s loops are doing.', responses: extOpenapiJson('{running, rev, items, clock, feeds, rate, wanted, recent...}') } },
+    '/github/write': { post: { summary: 'A page\'s change to GitHub, from the allowed list, put on the store at once.', responses: extOpenapiJson('{answer, item}') } },
+    '/github/refresh': { post: { summary: 'Read these items again now: `{items: [{repo, number}]}`.', responses: extOpenapiJson('{items: [{key, rev, changed, error}]}') } },
+    '/github/wanted': { put: { summary: 'dev-api\'s word on who wants what: `{items: [{repo, number, kind, workspace}], watch: [{repo, number, roles}]}`.', responses: extOpenapiJson('{items, watch, held}') } },
+    '/github/mark': { post: { summary: 'Held items something else saw move, read again: `{items: [{repo, number}], why}`.', responses: extOpenapiJson('{marked}') } },
+    '/github/viewer': { get: { summary: 'Whose token the caller\'s calls are made with.', responses: extOpenapiJson('{login}') } },
+    '/github/rest': { post: { summary: 'One REST call: `{method, path, body?, accept?, timeoutMs?}`, answered whatever GitHub\'s status.', responses: extOpenapiJson('{status, etag, poll, body}') } },
+    '/github/graphql': { post: { summary: 'One GraphQL query: `{query, variables}`.', responses: extOpenapiJson('{status, body, rate}') } },
+    '/github/raw': { get: { summary: 'One GET whose body is not JSON, passed on as it came.', parameters: [{ name: 'path', in: 'query', required: true, schema: { type: 'string' } }, { name: 'accept', in: 'query', schema: { type: 'string' } }], responses: { 200: { description: 'GitHub\'s body; `x-github-status` says its status.' } } } },
+    '/github/ci/{owner}/{name}/{num}': { get: { summary: 'A pull request\'s failing checks.', parameters: EXT_OPENAPI_ITEM, responses: extOpenapiJson('{pr, sha, checks}') } },
+    '/github/ci/{owner}/{name}/{num}/{checkId}': { get: { summary: 'One failing check: its annotations and the failure out of its log.', parameters: EXT_OPENAPI_CHECK, responses: extOpenapiJson('{pr, check, annotations, log}') } },
+    '/github/ci/{owner}/{name}/{num}/{checkId}/log': { get: { summary: 'The whole retained log of one check.', parameters: EXT_OPENAPI_CHECK, responses: extOpenapiJson('{pr, check, name, url, jobId, text, lines, hits, truncated}') } },
+    '/github/dependabot/{owner}/{name}': { get: { summary: 'A repository\'s open Dependabot alerts, grouped, with the pull requests that fix them.', parameters: EXT_OPENAPI_REPO, responses: extOpenapiJson('{groups, prs, url, repo}') } },
+    '/github/dependabot/{owner}/{name}/{num}/review-context': { get: { summary: 'What a review of one Dependabot pull request needs.', parameters: EXT_OPENAPI_ITEM, responses: extOpenapiJson('{pr, ci, bump}') } },
+  },
+};

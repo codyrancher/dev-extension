@@ -393,7 +393,7 @@ function preparing(checkouts, { token = 'token-x:abc', context = null, handed = 
     toolsScript:          () => 'TOOLS',
     wsRancherToken:       async() => ({ token, host: '', handed }),
     wsSetup:              { tokens: new Map(), prepared: new Map(), tokenFailed: new Map() },
-    githubToken:          async() => 'gh-token',
+    workspaceGithubToken: async() => 'gh-token',
     githubViewer:         async() => 'someone',
     environmentScript:    (o) => `ENV ${ o.browserCdp }`,
     cdpBase:              async() => 'http://cdp',
@@ -957,7 +957,14 @@ test('every GitHub write a page makes goes through dev-api, which puts it on the
   assert.match(github.slice(github.indexOf('export async function markReadyForReview(')), /^[\s\S]{0,300}markReady\(repo, number\)/);
   assert.doesNotMatch(gh + rest, /method: 'POST'|method: 'PUT'|method: 'PATCH'|method: 'DELETE'/);
   assert.match(source, /\['POST', \/\^\\\/github\\\/write\$\/, async\(m, url, body\) => ghWrite\(body\)\]/);
-  assert.match(slice('ghWriteApply'), /ghStoreChanged\(item, 'write'\)[\s\S]*CONFIRM_MS/);
+  // Since step B1 dev-api passes the write to external-services-api, which owns the store and puts
+  // the write on it there.
+  assert.match(slice('ghWrite'), /githubCall\('\/github\/write', \{ method: 'POST', body/);
+  const service = read('ext-api/github-service.mjs');
+  const apply = service.slice(service.indexOf('  async function ghWriteApply('), service.indexOf('\n  }\n', service.indexOf('  async function ghWriteApply(')));
+
+  assert.match(apply, /ghStoreChanged\(item, 'write'\)[\s\S]*CONFIRM_MS/);
+  assert.match(read('ext-api/ext-http.mjs'), /\['POST', re\('\\\\\/github\\\\\/write'\), \(m, url, body\) => service\.write\(body\)\]/);
 });
 
 /* ── One conversation of a title (lte-pr-1255) ─────────────────────────────────────────────── */

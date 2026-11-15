@@ -39,8 +39,14 @@ test('the shipped dev-api carries no comments and still runs as a module', () =>
 
 test('a page whose write of the source fails does not roll dev-api onto the old one', () => {
   const api = fs.readFileSync(path.join(here, '..', 'api.ts'), 'utf8');
-  const at = api.indexOf("const written = await devFetch(url, { method: 'PUT'");
+  // Since step B1 the write is one helper for every service the page installs (dev-api's and
+  // external-services-api's), which answers whether the PUT landed; each caller rolls only on that.
+  const helper = api.slice(api.indexOf('async function ensureSourceConfigMap('), api.indexOf('\n}\n', api.indexOf('async function ensureSourceConfigMap(')));
+  const at = helper.indexOf("const written = await devFetch(url, { method: 'PUT'");
 
   assert.ok(at > 0, 'the PUT is checked');
-  assert.match(api.slice(at, at + 1600), /if \(written\) \{\s+await rollWorkspaceApi\(namespace, base\);/);
+  assert.match(helper.slice(at, at + 1200), /\.then\(\(\) => true\)\.catch\([\s\S]*?return false;\s+\}\);\s+return written;/);
+  assert.equal((helper.match(/return true/g) || []).length, 0, 'nothing but the PUT answers true');
+  assert.match(api, /if \(await ensureSourceConfigMap\(base, namespace, API_NAME, labels, data\)\) \{\s+await rollWorkspaceApi\(namespace, base\);/);
+  assert.match(api, /if \(await ensureSourceConfigMap\(base, namespace, EXT_API_NAME, [^)]*\)\) \{\s+await rollDeployment\(namespace, EXT_API_NAME, base\);/);
 });

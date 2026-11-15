@@ -9,12 +9,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { versionedStore, stampVersion } from '../versioned-store.mjs';
 import { newsOf } from '../dev-api/news.mjs';
-import { newItem, itemGen, itemSummary } from '../dev-api/github-store.mjs';
+import { newItem, itemGen, itemSummary } from '../ext-api/github-store.mjs';
 import { newSetup, setupSummary } from '../dev-api/workspace-setup.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
 const server = source('dev-api/server.mjs');
+// The GitHub store moved to external-services-api in step B1, its functions nested in the service's factory.
+const githubService = source('ext-api/github-service.mjs');
 
 /** One top-level function of a source, from its first line to the `}` that closes it. */
 function fnOf(text, head) {
@@ -23,6 +25,15 @@ function fnOf(text, head) {
   assert.ok(start >= 0, `${ head } is there`);
 
   return text.slice(start, text.indexOf('\n}\n', start) + 3);
+}
+
+/** The same for a function one level inside a factory, whose closing `}` is indented by two. */
+function innerFnOf(text, head) {
+  const start = text.indexOf(`  ${ head }`);
+
+  assert.ok(start >= 0, `${ head } is there`);
+
+  return text.slice(start, text.indexOf('\n  }\n', start) + 5);
 }
 
 const status = (rev, gen, rest = {}) => ({
@@ -206,7 +217,10 @@ test('the tick versions every status against what was served, by the Installatio
 });
 
 test('the GitHub store keeps the workspaces it has when the Installations cannot be listed', () => {
-  assert.match(fnOf(server, 'async function ghStoreWanted('), /const \{ list, failed \} = await workspacesForStatus\(\);[\s\S]{0,200}if \(failed\) \{\s+return;/);
+  // dev-api says who wants what (step B1), and says nothing when it cannot list the Installations;
+  // the store, in external-services-api, lets nothing go until it has been told.
+  assert.match(fnOf(server, 'async function githubWanted('), /const \{ list, failed \} = await workspacesForStatus\(\);[\s\S]{0,200}if \(failed\) \{\s+return;/);
+  assert.match(innerFnOf(githubService, 'async function ghStoreWanted('), /const asked = ghStore\.wanted;\s+if \(!asked\) \{\s+return;/);
 });
 
 test('a GitHub item and a setup each carry a gen', () => {
@@ -215,9 +229,9 @@ test('a GitHub item and a setup each carry a gen', () => {
   assert.equal(itemGen(item), '2026-11-14T12:00:00.000Z');
   assert.equal(itemGen({ ...item, born: 0 }), '', 'one saved before items had a gen');
   assert.equal(itemSummary(item, 0).gen, itemGen(item));
-  assert.match(fnOf(server, 'function ghStoreAnswer('), /gen: {7}itemGen\(item\),/);
-  assert.match(fnOf(server, 'function ghStoreLoad('), /born: Number\(doc\.born\) \|\| 0,/);
-  assert.match(fnOf(server, 'function ghStoreSave('), /born: item\.born,/);
+  assert.match(innerFnOf(githubService, 'function ghStoreAnswer('), /gen: {7}itemGen\(item\),/);
+  assert.match(innerFnOf(githubService, 'function ghStoreLoad('), /born: Number\(doc\.born\) \|\| 0,/);
+  assert.match(innerFnOf(githubService, 'function ghStoreSave('), /born: item\.born,/);
 
   const setup = newSetup({ repo: 'o/r' }, { name: 'lte-pr-9', created: true, now: Date.parse('2026-11-14T12:00:00Z') });
 

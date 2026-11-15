@@ -1,0 +1,165 @@
+// external-services-api: every outside service the Dev extension uses, and the tokens it uses them
+// with. Written by the extension into a ConfigMap and run as a Deployment in dev-system (api.ts,
+// ensureExternalServicesApi; the objects are ext-api-install.mjs); this file is the source, packed by
+// scripts/gen-ext-api.mjs into ext-api.generated.ts.
+//
+// Step B1 of the data-model refactor (docs/data-model/refactor-plan.md) made it, for GitHub: the
+// token, the client, the GitHub store and the writes a page makes all moved here from dev-api, which
+// now reaches GitHub only through this service and follows its change stream to push what moved to
+// the pages. Jira and Confluence follow in B2, and the agents' credential helper in B3.
+//
+// This file only wires it up: what reads the outside world (fetch, the apiserver, the disk) and the
+// HTTP server. What it does is in the modules beside it, which the tests run against fakes:
+//   - github-service.mjs  the token, the client, the store, CI, Dependabot, the change stream;
+//   - caller-auth.mjs     who may call (a TokenReview of the caller's ServiceAccount token);
+//   - ext-http.mjs        the routes, and the guard that no answer carries a token;
+//   - ext-openapi.mjs     the routes as an OpenAPI document.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { githubService } from './github-service.mjs';
+import { callerAuth, CALLER_AUTH_ALLOWED } from './caller-auth.mjs';
+import { extHttpHandler } from './ext-http.mjs';
+import { EXT_OPENAPI } from './ext-openapi.mjs';
+import { callCounter, k8sCall, shapeOf } from '../call-counter.mjs';
+
+const PORT = Number(process.env.PORT || 8080);
+const ROOT = 'https://kubernetes.default.svc';
+const SA = '/var/run/secrets/kubernetes.io/serviceaccount';
+const NAMESPACE = process.env.DEV_SYSTEM_NAMESPACE || 'dev-system';
+/** Where the store's items are kept: the hostPath dev-api kept them on, so nothing was lost in the move. */
+const STORE_DIR = process.env.GITHUB_STORE_DIR || '/github-store/items';
+/** One LIST of the stores, shared by every key and caller for this long: a Settings save is seen within it. */
+const SECRETS_HOLD_MS = 30_000;
+
+/*
+ * Every call this process makes, counted by kind a minute at a time and served on GET
+ * /system/calls, as dev-api counts its own: since step B1 the `github:*` calls are counted here,
+ * where they are made, and dev-api's count of them is its calls to this service.
+ */
+const outboundCalls = callCounter();
+const fetchUncounted = globalThis.fetch;
+
+function keyOfCall(method, url) {
+  let u;
+
+  try {
+    u = new URL(url);
+  } catch {
+    return 'other:unparsed';
+  }
+  if (`${ u.protocol }//${ u.host }` === ROOT) {
+    return `k8s:${ k8sCall(method, `${ u.pathname }${ u.search }`) || `${ method } ${ shapeOf(u.pathname) }` }`;
+  }
+  if (u.hostname === 'api.github.com') {
+    return u.pathname === '/graphql' ? 'github:graphql' : `github:rest ${ method }`;
+  }
+
+  return `http:${ u.hostname }`;
+}
+
+async function countedFetch(input, init = {}) {
+  const url = typeof input === 'string' ? input : input?.url || String(input);
+  const method = String(init?.method || input?.method || 'GET').toUpperCase();
+  const key = keyOfCall(method, url);
+
+  outboundCalls.count(key);
+  const response = await fetchUncounted(input, init);
+
+  // A conditional read the far end answered from its cache: still a call, but a cheap one.
+  if (response.status === 304) {
+    outboundCalls.count(`${ key.split(':')[0] }:304`);
+  }
+
+  return response;
+}
+
+/** This pod's own token, read again each time: the kubelet rotates the projected file. */
+function ownToken() {
+  return fs.readFileSync(`${ SA }/token`, 'utf8').trim();
+}
+
+async function k8s(apiPath, init = {}) {
+  const response = await countedFetch(`${ ROOT }${ apiPath }`, {
+    ...init,
+    headers: { authorization: `Bearer ${ ownToken() }`, 'content-type': 'application/json', ...(init.headers || {}) },
+  });
+  const text = await response.text();
+  let body = {};
+
+  try {
+    body = text ? JSON.parse(text) : {};
+  } catch { /* the status says what went wrong */ }
+  if (!response.ok) {
+    throw Object.assign(new Error(`${ response.status } from ${ apiPath }${ body.message ? `: ${ body.message }` : '' }`), { status: response.status });
+  }
+
+  return body;
+}
+
+/** The per-person secret stores, one LIST held for SECRETS_HOLD_MS; a failed LIST is not kept. */
+let secretsHeld = { at: 0, value: null, loading: null };
+
+function secretStores() {
+  if (secretsHeld.value && Date.now() - secretsHeld.at < SECRETS_HOLD_MS) {
+    return Promise.resolve(secretsHeld.value);
+  }
+  secretsHeld.loading ||= k8s(`/api/v1/namespaces/${ NAMESPACE }/secrets?labelSelector=${ encodeURIComponent('dev.rancher.io/kind=secrets') }`)
+    .then((value) => {
+      secretsHeld = { at: Date.now(), value, loading: null };
+
+      return value;
+    })
+    .finally(() => {
+      secretsHeld.loading = null;
+    });
+
+  return secretsHeld.loading;
+}
+
+const asking = new AsyncLocalStorage();
+
+const service = githubService({
+  fetch:    countedFetch,
+  secrets:  secretStores,
+  envOwner: process.env.DEV_SECRET_OWNER || '',
+  asking:   () => asking.getStore() || {},
+  fs,
+  path,
+  dir:      STORE_DIR,
+});
+
+/** EXT_API_CALLERS replaces the allowlist when it names anybody; step B3 adds the agent pod's account. */
+const callers = (process.env.EXT_API_CALLERS || '').split(',').map((s) => s.trim()).filter(Boolean);
+
+const auth = callerAuth({
+  allowed: callers.length ? callers : CALLER_AUTH_ALLOWED,
+  hash:    (token) => crypto.createHash('sha256').update(token).digest('hex'),
+  review: async(token, audience) => (await k8s('/apis/authentication.k8s.io/v1/tokenreviews', {
+    method: 'POST',
+    body:   JSON.stringify({ apiVersion: 'authentication.k8s.io/v1', kind: 'TokenReview', spec: { token, audiences: [audience] } }),
+  })).status,
+});
+
+const server = http.createServer(extHttpHandler({
+  service,
+  auth,
+  calls:   outboundCalls,
+  asking,
+  openapi: EXT_OPENAPI,
+  log:     (line) => console.error(`[external-services-api] ${ line }`),
+}));
+
+server.listen(PORT, () => {
+  console.log(`[external-services-api] listening on :${ PORT }`);
+  service.start();
+  // A release rolls this Deployment; the old process stops reading at once, so the two overlap
+  // for as little as possible.
+  process.once('SIGTERM', () => {
+    service.stop();
+    server.close();
+    setTimeout(() => process.exit(0), 1_000).unref();
+  });
+});

@@ -1,12 +1,12 @@
 /**
  * The page's copy of dev-api's GitHub store, kept by what dev-api pushes.
  *
- * dev-api holds one copy of every issue and pull request a workspace is about (and any a page has
- * asked for lately), keeps it current from GitHub's event feeds and a clock read every twenty
- * seconds, and pushes an item down the event socket the moment it moves - see
- * dev-api/github-store.mjs. This is the receiving end: a reactive map a component can read, and a
- * subscription that tells it when the item it shows has moved, so it redraws then rather than
- * on a timer of its own.
+ * One copy of every issue and pull request a workspace is about (and any a page has asked for
+ * lately) is held and kept current from GitHub's event feeds and a clock read every twenty seconds -
+ * by external-services-api since step B1 (ext-api/github-store.mjs), whose change stream dev-api
+ * follows - and dev-api pushes an item down the event socket the moment it moves. This is the
+ * receiving end: a reactive map a component can read, and a subscription that tells it when the
+ * item it shows has moved, so it redraws then rather than on a timer of its own.
  *
  * dev-api is the authority. A page never decides an item is stale and asks GitHub. A change it makes
  * goes through dev-api too (`writeGithub`), which puts GitHub's answer on the item before any read

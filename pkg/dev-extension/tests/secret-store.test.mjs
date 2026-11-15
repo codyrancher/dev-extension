@@ -10,32 +10,19 @@
 // credentials, which is the wrong kind of quiet: it would act as the wrong person and look like
 // it worked. The rule below is that it now refuses instead, unless told whose to use.
 //
-// The rule is restated here rather than imported - server.mjs reads a service account token at
-// import time and cannot be loaded - and that is a real limit of this test: it pins the rule,
-// not the call site. The call site is one line in each of two token readers.
+// The rule lives in secret-stores.mjs since step B1, which dev-api and external-services-api both
+// inline, so this tests the rule itself rather than a restatement of it; `pick` is it, with the
+// standing owner where DEV_SECRET_OWNER used to be read.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { secretFromList } from '../secret-stores.mjs';
 
 const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
 const store = (name, data) => ({ metadata: { name }, data });
 
-/** The rule from `secretFromStores`. */
+/** The rule, as both services call it: no caller placed, `owner` standing in for DEV_SECRET_OWNER. */
 function pick(items, key, owner = '') {
-  const holding = items.filter((s) => s.data?.[key]);
-
-  if (!holding.length) {
-    return '';
-  }
-  if (owner) {
-    const named = holding.find((s) => s.metadata?.name === owner || s.metadata?.name === `dev-secrets-${ owner }`);
-
-    return named ? Buffer.from(named.data[key], 'base64').toString('utf8').trim() : '';
-  }
-  if (holding.length > 1) {
-    throw new Error(`${ holding.length } stores hold ${ key }`);
-  }
-
-  return Buffer.from(holding[0].data[key], 'base64').toString('utf8').trim();
+  return secretFromList(items, key, '', owner);
 }
 
 test('one store is unambiguous', () => {
@@ -55,7 +42,7 @@ test('two stores refuse rather than guess', () => {
     store('dev-secrets-bob', { GH_TOKEN: b64('bob-token') }),
   ];
 
-  assert.throws(() => pick(two, 'GH_TOKEN'), /2 stores hold GH_TOKEN/);
+  assert.throws(() => pick(two, 'GH_TOKEN'), /2 secret stores hold GH_TOKEN/);
 });
 
 test('a named owner settles it, by either spelling', () => {
@@ -86,4 +73,16 @@ test('two stores where only one holds the key is still unambiguous', () => {
 
   assert.equal(pick(two, 'GH_TOKEN'), 'alice-token');
   assert.equal(pick(two, 'JIRA_TOKEN'), 'bob-jira');
+});
+
+test('a caller that can be placed is answered from their own store first, and never from another person\'s', () => {
+  const two = [
+    store('dev-secrets-alice', { GH_TOKEN: b64('alice-token') }),
+    store('dev-secrets-bob', { GH_TOKEN: b64('bob-token') }),
+  ];
+
+  assert.equal(secretFromList(two, 'GH_TOKEN', 'bob'), 'bob-token', 'the caller\'s own, with two stores and no standing owner');
+  assert.equal(secretFromList(two, 'GH_TOKEN', 'bob', 'alice'), 'bob-token', 'the caller outranks the standing owner');
+  assert.equal(secretFromList(two, 'GH_TOKEN', 'carol', 'alice'), 'alice-token', 'a caller with no store falls to the standing owner');
+  assert.throws(() => secretFromList(two, 'GH_TOKEN', 'carol'), (e) => e.status === 409, 'and with none, refuses');
 });

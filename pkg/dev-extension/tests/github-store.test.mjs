@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {
   itemKey, parseItemKey, itemFileName, newItem, takeDetail, isWanted, PART_FROM, assemblePull, ciFromRest,
   issueDetailFrom, itemSummary, clockQuery, clockOf, clockMoved, feedMoves, newerId, textHash,
-} from '../dev-api/github-store.mjs';
+} from '../ext-api/github-store.mjs';
 
 test('keys round-trip and make safe file names', () => {
   assert.equal(itemKey('rancher/dashboard', '19811'), 'rancher/dashboard#19811');
@@ -247,7 +247,7 @@ test('a feed says which items moved since the last event seen, and whether any c
 
 /* ── Writes made through dev-api ───────────────────────────────────────────────────────────── */
 
-const W = await import('../dev-api/github-store.mjs');
+const W = await import('../ext-api/github-store.mjs');
 const me = { login: 'codyrancher' };
 
 test('only the writes a page makes are passed to GitHub', () => {

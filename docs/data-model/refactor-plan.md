@@ -60,7 +60,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 5 | `/vpn`, `/tools` and secrets pushed, with adaptive floors | done | 0.3.759 |
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | doing (A1-A4, A5a, A5b done; A5c next) | 0.3.761-0.3.774 |
-| B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | todo | |
+| B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | doing (B1 built, to verify live) | |
 | C | ui-aggregator-api as an aggregated API that knows the caller | todo | |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
 | 10 | One Kubernetes informer in dev-api | todo | |
@@ -223,6 +223,74 @@ agents-api is started and supervised by dev-api (the lease holder) instead of by
   answer, and the lifecycle writes (A4); typing and terminals (A5); the file explorer's listing and a
   reference in `ranchers.ts`, not yet assigned to a step. Installing the agent pod's objects stays in the
   browser by design.
+
+## Step B: external-services-api
+
+external-services-api owns every outside source and the tokens for them; dev-api and the agents use it.
+It is installed by the page beside dev-api (api.ts `ensureExternalServicesApi`, objects in
+`ext-api-install.mjs`): a ConfigMap of its bundled source (`scripts/gen-ext-api.mjs`, comments stripped,
+`tests/ext-api-size.test.mjs` holds it under 350 KB as the PUT carries it) with the version label, a
+ServiceAccount, a Role to LIST the secret stores in dev-system, a ClusterRole to create TokenReviews, a
+Deployment and a ClusterIP Service, `dev-system/external-services-api:8080`. The source ConfigMap goes
+through the same helper as dev-api's (`ensureSourceConfigMap`): the slim version read, a later release
+left alone, key by key, the label, no `last-applied`, and a roll only when the write landed.
+
+| # | Sub-step | Verification |
+|---|---|---|
+| B1 | The service, its install, the token reader, the GitHub client and the GitHub store moved into it; dev-api calls it for every GitHub use and follows its change stream to push the same hub topics. | dev-api's `GET /system/calls` has no `github:*` key and external-services-api's (through dev-api's `GET /system/external-services-api`) has them; My Work, Focus and a workspace page show PR data as before; a GitHub change reaches a page through the hub (below). |
+| B2 | Jira and Confluence move. | dev-api's `jira:rest` and `confluence:rest` → 0. |
+| B3 | The agents' credential helper: git and gh get credentials from the service; the agent pod's account joins the allowlist; dev-api stops reading GH_TOKEN for a workspace's environment. | No GH_TOKEN in a new workspace's environment; `git fetch` and `gh pr view` work in it. |
+| B4 | Steps 15, 16 and 20: targeted reads, queues served from the store, the browser stops calling GitHub, store-backed events. | As written for those steps in `proposed-model.md` §6. |
+
+### B1, as built
+
+- **Who may call.** A caller sends a ServiceAccount token minted for the audience `external-services-api`
+  (dev-api mints its own with the TokenRequest API, an hour long; its ClusterRole may create
+  `serviceaccounts/token` for `dev-api` only). The service reviews it (TokenReview naming that audience) and
+  lets in `system:serviceaccount:dev-system:dev-api` only (`EXT_API_CALLERS` replaces the list; B3 adds the
+  agent pod's). Chosen over a shared secret: nothing new to store or rotate, a secret in dev-system would be
+  readable by everything that can already read GH_TOKEN, the caller is named rather than "whoever has the
+  secret", tokens expire, and neither service holds a credential that works against the other. Only `/`
+  and `/openapi.json` answer without one; a refusal carries `x-caller-refused`, so dev-api can tell it from
+  GitHub's own 401 or 403 passed on. No route answers with a token, and every JSON answer is checked for
+  the text of any token the process holds before it is sent.
+- **Whose token.** dev-api still places its caller (an agent's workspace owner by pod IP) and sends it as
+  `x-dev-owner`, with its `DEV_SECRET_OWNER` as `x-dev-secret-owner`; the service picks the store by the same
+  rule (`secret-stores.mjs`, now shared). The store's own reads use the standing owner dev-api last named.
+- **Routes.** The store (`/github/items`, `/github/items/{o}/{r}/{n}`, `/github/status`, `/github/write`,
+  `/github/refresh`), dev-api's word on what is wanted (`PUT /github/wanted`) and what the events poll saw
+  move (`POST /github/mark`), CI and Dependabot whole (`/github/ci/...`, `/github/dependabot/...`), the
+  viewer, and three narrow calls for what dev-api composes with its own disk: `POST /github/rest`,
+  `POST /github/graphql`, `GET /github/raw`. `GET /system/calls` counts its calls (`github:*` are here now).
+- **The change stream.** `GET /github/stream`, server-sent events: a `full` frame of every held line, then
+  `item` (one item moved, or failed: `moved: false`), `list` (roles or the set changed, with `gone`) and
+  `concerns` (a feed shows something asked of the person), each with the store's `rev` and the process's
+  `gen`. Every dev-api process follows it (`followGithub`) and publishes exactly what `ghStoreChanged`
+  published (`/github/items`, `/github/items/{o}/{r}/{n}`, `/my-work/pr/{n}` for a pull request's move),
+  derives the item's workspaces' stages at once, and wakes the events poll on `concerns`. The hub's reads of
+  the GitHub topics pass through to the service; the topics, their shapes and their floors are unchanged.
+- **What stayed in dev-api.** The `/github/*` and `/my-work/...` routes pages and skills call (pass-throughs
+  or composed), the status tick's linking, the events poll, the skills tarball, strata's backup, review
+  threads, a file at a ref, `commits-diff`: all through the service. GH_TOKEN is read in one place,
+  `workspaceGithubToken`, for a workspace's environment, until B3. The github-browser upload and
+  `gh-asset` stay: neither uses the token or the API. dev-api ships at 688,823 bytes (712,479 as the PUT carries it), down from 731,082 (756,250); external-services-api at 102,083 (105,630).
+- **Rollout.** The page installs the service before it writes dev-api's source, so the two start within
+  seconds of each other. In the window: GitHub-backed routes answer 503 ("external-services-api is not
+  answering (...), so GitHub cannot be reached from dev-api; trying again"), the hub sends that error once
+  per topic and pages keep what they had; the status tick keeps each workspace's last inputs and marks
+  nothing failing, retrying in 10 s; the events poll records `waiting` instead of an error and looks again
+  in 10 s; a workspace's setup waits up to two minutes for the viewer; the stream reconnects after 2, 4,
+  8... s (at most a minute). Past two minutes a failure is reported as any other. dev-api cannot mint its
+  token until the page has updated its ClusterRole, which it does in the same pass; that is the same window.
+- **An old dev-api next to a new page** (its source write failed, or the roll has not happened): it keeps
+  its own store and client and works as before. The page has installed the service too, which loads the
+  store's files from the same hostPath and keeps reading those items for up to 30 minutes (nobody tells it
+  what is wanted), so GitHub is read twice for them until dev-api rolls; both write the same files, whole.
+  An old page next to a new dev-api changes nothing: pages do not change in B1, and an older tab does not
+  overwrite a newer source.
+- **Rolling back** to a release before B1 leaves the service running beside a dev-api that has the store
+  again: delete it (`kubectl -n dev-system delete deploy,svc,cm,sa,role,rolebinding external-services-api`
+  and the ClusterRole and ClusterRoleBinding of the same name).
 
 ## Verification rules
 

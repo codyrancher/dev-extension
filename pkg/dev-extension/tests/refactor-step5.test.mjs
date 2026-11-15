@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { newsOf } from '../dev-api/news.mjs';
+import { secretFromList } from '../secret-stores.mjs';
 import {
   HUB_LINGER_MS, VPN_IDLE_EVERY_MS, VPN_BUSY_EVERY_MS, TOOLS_IDLE_EVERY_MS, TOOLS_BUSY_EVERY_MS, SECRET_STORES_HOLD_MS,
   vpnWatchEvery, toolsWatchEvery, hubReadIn, heldFor,
@@ -193,15 +194,17 @@ test('heldFor holds what this process wrote, without a load', async() => {
 /** secretStores and secretFromStores from server.mjs, over a fake apiserver. */
 function secretReader(items) {
   const lists = [];
-  const code = between('const secretStores = heldFor(', '/**\n * The GitHub token, cached for a minute');
-  const make = new Function('heldFor', 'SECRET_STORES_HOLD_MS', 'k8s', 'NAMESPACE', 'SECRET_KIND_LABEL', 'failure',
+  // Up to the reader of GH_TOKEN for a workspace's environment, which is all dev-api reads it for
+  // since step B1; the rule itself is secret-stores.mjs's, shared with external-services-api.
+  const code = between('const secretStores = heldFor(', '/**\n * GH_TOKEN, for a workspace\'s environment');
+  const make = new Function('heldFor', 'SECRET_STORES_HOLD_MS', 'k8s', 'NAMESPACE', 'SECRET_KIND_LABEL', 'failure', 'secretFromList',
     `${ code }\nreturn { secretFromStores, secretStores };`);
   let t = 0;
   const reader = make((ms, load) => heldFor(ms, load, () => t), SECRET_STORES_HOLD_MS, async(p) => {
     lists.push(p);
 
     return { items };
-  }, 'dev-system', 'dev.rancher.io/kind', (status, message) => Object.assign(new Error(message), { status }));
+  }, 'dev-system', 'dev.rancher.io/kind', (status, message) => Object.assign(new Error(message), { status }), secretFromList);
 
   return {
     lists, ...reader, at: (ms) => {

@@ -17,6 +17,8 @@
  */
 import { reactive } from 'vue';
 import { WORKSPACE_API_SERVER } from './workspace-api';
+import { EXT_API_SERVER } from './ext-api.generated';
+import { extApiObjects, EXT_API_NAME } from './ext-api-install.mjs';
 import { AGENT_SEED } from './agent-seed.generated';
 import { numbersIn } from './artifact-subjects.mjs';
 import { browserFallbackDue } from './dev-api/housekeeping.mjs';
@@ -2314,7 +2316,12 @@ const RESTART_ANNOTATION = 'dev.rancher.io/restarted-at';
  * somebody notices.
  */
 async function rollWorkspaceApi(namespace: string, base = BASE): Promise<void> {
-  const rolled = await devFetch(`${ base }/v1/apps.deployments/${ namespace }/${ API_NAME }`, {
+  await rollDeployment(namespace, API_NAME, base);
+}
+
+/** The roll above, for any Deployment this page runs from a source ConfigMap: dev-api's, external-services-api's. */
+async function rollDeployment(namespace: string, name: string, base = BASE): Promise<void> {
+  const rolled = await devFetch(`${ base }/v1/apps.deployments/${ namespace }/${ name }`, {
     method:  'PATCH',
     headers: { 'Content-Type': 'application/merge-patch+json' },
     body:    JSON.stringify({
@@ -2329,7 +2336,7 @@ async function rollWorkspaceApi(namespace: string, base = BASE): Promise<void> {
     return;
   }
 
-  const pods = await devFetch(`${ BASE }/v1/pods/${ namespace }?labelSelector=app%3D${ API_NAME }`).catch(() => null);
+  const pods = await devFetch(`${ BASE }/v1/pods/${ namespace }?labelSelector=app%3D${ name }`).catch(() => null);
 
   for (const pod of pods?.data || []) {
     await devFetch(`${ BASE }/v1/pods/${ namespace }/${ pod.metadata.name }`, { method: 'DELETE' }).catch(() => null);
@@ -2398,6 +2405,104 @@ async function reconcileApiMounts(namespace: string): Promise<void> {
   }).catch(() => null);
 }
 
+/**
+ * A service's source ConfigMap, written when this release's source differs, and whether it was: the
+ * caller rolls its Deployment only on `true`, since a write that failed left the old source in
+ * place and rolling onto it again is a restart for nothing (0.3.766's source was over the 1 MiB
+ * Rancher's proxy accepts and did exactly that, on every load, silently).
+ *
+ * dev-api's lessons, kept in one place for every service the page installs: a cheap read of the
+ * version label first; a later release's source is never overwritten by an older tab; the keys are
+ * compared one by one; the version is stamped as a label as well as a key; and kubectl's
+ * `last-applied-configuration` annotation is dropped rather than carried forward.
+ */
+async function ensureSourceConfigMap(base: string, namespace: string, name: string, labels: Record<string, string>, data: Record<string, string>): Promise<boolean> {
+  const url = `${ base }/v1/configmaps/${ namespace }/${ name }`;
+  /*
+   * The cheap read first, because this runs on every page load of every tab.
+   *
+   * dev-api's ConfigMap carries `server.mjs` and the gzipped agent seed, and the whole object came
+   * to 489KB over the wire - 276KB of `data` and, absurdly, a 204KB
+   * `kubectl.kubernetes.io/last-applied-configuration` annotation holding a second copy of the
+   * same thing. Measured on a dashboard load: this one object fetched twice, about a megabyte,
+   * before the page had drawn. Off a local network that is most of a second on its own.
+   *
+   * None of it is needed to answer the only question asked first - whose release wrote this.
+   * So the version is a label as well as a data key, and labels survive both excludes: the
+   * same read is 3.4KB. The full object is fetched only when this tab is actually the one that
+   * has to write, which in the steady state is never.
+   */
+  const slim = await devFetch(`${ url }?exclude=data&exclude=metadata.annotations`).catch(() => null);
+  const stamped = String(slim?.metadata?.labels?.[VERSION_LABEL] || '');
+
+  // Same release wrote it: the bundle is the same bundle, so the content is the same content.
+  // Comparing it key by key meant pulling all 489KB to prove nothing had changed.
+  if (slim && stamped === OUR_VERSION) {
+    return false;
+  }
+  // A later release wrote it; see the note below. Decided here, off the slim read, so an older
+  // tab costs 3.4KB per load rather than a megabyte.
+  if (slim && stamped && laterThan(stamped, OUR_VERSION)) {
+    return false;
+  }
+
+  const existing = slim ? await devFetch(url).catch(() => null) : null;
+
+  if (!existing) {
+    await devFetch(`${ base }/v1/configmaps`, {
+      method: 'POST',
+      body:   JSON.stringify({
+        apiVersion: 'v1', kind: 'ConfigMap', metadata: { namespace, name, labels: { ...labels, [VERSION_LABEL]: OUR_VERSION } }, data,
+      }),
+    }).catch(() => null);
+
+    return false;
+  }
+  if (laterThan(String((existing.data || {}).version || ''), OUR_VERSION)) {
+    /*
+     * A newer release wrote this; leave it alone.
+     *
+     * Every open tab runs `ensureWorkspaceApi` on load, with the `server.mjs` ITS bundle was
+     * built from - so a tab still on an older release would rewrite what a newer one had just
+     * put there and delete the pod to pick it up. Two versions open at once is not an edge
+     * case, it is what happens for as long as somebody leaves a tab open across a release, and
+     * the result is dev-api rolling every few minutes for ever. Measured: a pod created, killed
+     * three minutes later, and replaced, over and over - which is a 500 from `my-work` whenever
+     * a request lands in the gap, a workspace page that says its pod is not answering, and a
+     * conversation that takes an age to start.
+     *
+     * The version is the one thing here that is ordered, so it decides. An older tab now reads
+     * what is there, sees a later release, and changes nothing; it still talks to the service,
+     * which is a newer API serving the same routes.
+     */
+    return false;
+  }
+  if (Object.keys(data).some((key) => (existing.data || {})[key] !== data[key]) || Object.keys(existing.data || {}).some((key) => !(key in data))) {
+    // Key by key: the apiserver hands the keys back sorted, so comparing the two objects as
+    // JSON said "changed" on every load - and deleted the pod every time, which is where the
+    // minute of "no endpoints available" after every dashboard load came from.
+    // Stamped with the label the slim read above looks for, and stripped of the
+    // `last-applied-configuration` annotation: kubectl wrote that once and every PUT since has
+    // carried it forward, so the object has been storing a 204KB copy of itself in its own
+    // metadata - paid for on every read, and twice over in etcd.
+    const metadata = { ...existing.metadata, labels: { ...(existing.metadata?.labels || {}), ...labels, [VERSION_LABEL]: OUR_VERSION } };
+
+    delete (metadata.annotations || {})['kubectl.kubernetes.io/last-applied-configuration'];
+    const written = await devFetch(url, { method: 'PUT', body: JSON.stringify({ ...existing, metadata, data }) }).then(() => true).catch((e: Error) => {
+      // Said, and nothing rolled: a write that failed left the old source in place, and rolling
+      // dev-api onto it again on every load is a restart a page for nothing. 0.3.766's source
+      // was over the 1 MiB Rancher's proxy accepts and did exactly that, silently.
+      console.error(`[dev] ${ name }'s source for ${ OUR_VERSION } could not be written, so ${ name } was left as it is: ${ e?.message || e }`); // eslint-disable-line no-console
+
+      return false;
+    });
+
+    return written;
+  }
+
+  return false;
+}
+
 export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
   const namespace = DEV_SYSTEM_NAMESPACE;
   const labels = { app: API_NAME };
@@ -2419,98 +2524,25 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
   // Before anything is written into it; see ensureDevNamespace.
   await ensureDevNamespace(base);
 
+  // external-services-api first: since step B1 the dev-api this page may be about to roll onto its
+  // new source calls it for everything GitHub, so it is installed - and rolled when its source
+  // changed - before dev-api is. dev-api waits out the seconds between the two (external-services.mjs).
+  await ensureExternalServicesApi(cluster).catch(() => undefined);
+
   // The script, rewritten whenever it differs, so an edit in this repo reaches a service that
   // already exists. It carries no templates of its own any more: those are Apps Plus apps, which
-  // it reads from the cluster when asked.
-  for (const [name, data] of [
-    // The one seed file this extension ships rides along (CLAUDE.dev.md); the API adds the rest
-    // from the private repository and serves the whole seed to a workspace as one document (see
-    // workspace-tools.ts for why not exec). Gzipped because it always was; it is small now.
-    [API_NAME, { 'server.mjs': WORKSPACE_API_SERVER, 'seed.json.gz.b64': await gzipBase64(JSON.stringify(AGENT_SEED)), version: OUR_VERSION }],
-  ] as [string, Record<string, string>][]) {
-    const url = `${ base }/v1/configmaps/${ namespace }/${ name }`;
-    /*
-     * The cheap read first, because this runs on every page load of every tab.
-     *
-     * This ConfigMap carries `server.mjs` and the gzipped agent seed, and the whole object comes
-     * to 489KB over the wire - 276KB of `data` and, absurdly, a 204KB
-     * `kubectl.kubernetes.io/last-applied-configuration` annotation holding a second copy of the
-     * same thing. Measured on a dashboard load: this one object fetched twice, about a megabyte,
-     * before the page had drawn. Off a local network that is most of a second on its own.
-     *
-     * None of it is needed to answer the only question asked first - whose release wrote this.
-     * So the version is a label as well as a data key, and labels survive both excludes: the
-     * same read is 3.4KB. The full object is fetched only when this tab is actually the one that
-     * has to write, which in the steady state is never.
-     */
-    const slim = await devFetch(`${ url }?exclude=data&exclude=metadata.annotations`).catch(() => null);
-    const stamped = String(slim?.metadata?.labels?.[VERSION_LABEL] || '');
+  // it reads from the cluster when asked. The one seed file this extension ships rides along
+  // (CLAUDE.dev.md); the API adds the rest from the private repository and serves the whole seed to
+  // a workspace as one document (see workspace-tools.ts for why not exec). Gzipped because it always
+  // was; it is small now.
+  const data = { 'server.mjs': WORKSPACE_API_SERVER, 'seed.json.gz.b64': await gzipBase64(JSON.stringify(AGENT_SEED)), version: OUR_VERSION };
 
-    // Same release wrote it: the bundle is the same bundle, so the content is the same content.
-    // Comparing it key by key meant pulling all 489KB to prove nothing had changed.
-    if (slim && stamped === OUR_VERSION) {
-      continue;
-    }
-    // A later release wrote it; see the note below. Decided here, off the slim read, so an older
-    // tab costs 3.4KB per load rather than a megabyte.
-    if (slim && stamped && laterThan(stamped, OUR_VERSION)) {
-      continue;
-    }
-
-    const existing = slim ? await devFetch(url).catch(() => null) : null;
-
-    if (!existing) {
-      await devFetch(`${ base }/v1/configmaps`, {
-        method: 'POST',
-        body:   JSON.stringify({
-          apiVersion: 'v1', kind: 'ConfigMap', metadata: { namespace, name, labels: { ...labels, [VERSION_LABEL]: OUR_VERSION } }, data,
-        }),
-      }).catch(() => null);
-    } else if (laterThan(String((existing.data || {}).version || ''), OUR_VERSION)) {
-      /*
-       * A newer release wrote this; leave it alone.
-       *
-       * Every open tab runs `ensureWorkspaceApi` on load, with the `server.mjs` ITS bundle was
-       * built from - so a tab still on an older release would rewrite what a newer one had just
-       * put there and delete the pod to pick it up. Two versions open at once is not an edge
-       * case, it is what happens for as long as somebody leaves a tab open across a release, and
-       * the result is dev-api rolling every few minutes for ever. Measured: a pod created, killed
-       * three minutes later, and replaced, over and over - which is a 500 from `my-work` whenever
-       * a request lands in the gap, a workspace page that says its pod is not answering, and a
-       * conversation that takes an age to start.
-       *
-       * The version is the one thing here that is ordered, so it decides. An older tab now reads
-       * what is there, sees a later release, and changes nothing; it still talks to the service,
-       * which is a newer API serving the same routes.
-       */
-    } else if (Object.keys(data).some((key) => (existing.data || {})[key] !== data[key]) || Object.keys(existing.data || {}).some((key) => !(key in data))) {
-      // Key by key: the apiserver hands the keys back sorted, so comparing the two objects as
-      // JSON said "changed" on every load - and deleted the pod every time, which is where the
-      // minute of "no endpoints available" after every dashboard load came from.
-      // Stamped with the label the slim read above looks for, and stripped of the
-      // `last-applied-configuration` annotation: kubectl wrote that once and every PUT since has
-      // carried it forward, so the object has been storing a 204KB copy of itself in its own
-      // metadata - paid for on every read, and twice over in etcd.
-      const metadata = { ...existing.metadata, labels: { ...(existing.metadata?.labels || {}), ...labels, [VERSION_LABEL]: OUR_VERSION } };
-
-      delete (metadata.annotations || {})['kubectl.kubernetes.io/last-applied-configuration'];
-      const written = await devFetch(url, { method: 'PUT', body: JSON.stringify({ ...existing, metadata, data }) }).then(() => true).catch((e: Error) => {
-        // Said, and nothing rolled: a write that failed left the old source in place, and rolling
-        // dev-api onto it again on every load is a restart a page for nothing. 0.3.766's source
-        // was over the 1 MiB Rancher's proxy accepts and did exactly that, silently.
-        console.error(`[dev] dev-api's source for ${ OUR_VERSION } could not be written, so dev-api was left as it is: ${ e?.message || e }`); // eslint-disable-line no-console
-
-        return false;
-      });
-
-      // node read the old script at start, so the pod has to be replaced for the new one to be
-      // run; the replacement mounts the ConfigMap as it is now. Rolled rather than deleted, so
-      // the Service is never without an endpoint - see `rollWorkspaceApi`. Quiet like the rest;
-      // a user who may not do this changes nothing.
-      if (written) {
-        await rollWorkspaceApi(namespace, base);
-      }
-    }
+  // node read the old script at start, so the pod has to be replaced for the new one to be run; the
+  // replacement mounts the ConfigMap as it is now. Rolled rather than deleted, so the Service is
+  // never without an endpoint - see `rollWorkspaceApi` - and only when the write landed: see
+  // ensureSourceConfigMap. Quiet like the rest; a user who may not do this changes nothing.
+  if (await ensureSourceConfigMap(base, namespace, API_NAME, labels, data)) {
+    await rollWorkspaceApi(namespace, base);
   }
 
   await ensureApi('serviceaccounts', namespace, API_NAME, {
@@ -2546,6 +2578,14 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
         apiGroups: [''], resources: ['configmaps'], verbs: ['get', 'list', 'create', 'update', 'patch', 'delete']
       },
       { apiGroups: [''], resources: ['secrets'], verbs: ['get', 'list'] },
+      // Its token for external-services-api, which it calls for everything GitHub since step B1:
+      // minted for that service's audience from its own account and no other (TokenRequest), so
+      // the token it sends there is no use against the apiserver (dev-api/external-services.mjs).
+      // The keys in the order the apiserver hands them back (alphabetical), as every rule here is,
+      // so ensureRules' comparison does not see a change on every load.
+      {
+        apiGroups: [''], resourceNames: [API_NAME], resources: ['serviceaccounts/token'], verbs: ['create']
+      },
       // delete + patch: the teardown reconciler removes a `dev-<name>` namespace whose
       // Installation is gone, and strips a workspace label stranded on a shared namespace.
       { apiGroups: [''], resources: ['namespaces'], verbs: ['get', 'list', 'create', 'delete', 'patch'] },
@@ -2696,6 +2736,41 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
     metadata:   { namespace, name: API_NAME, labels },
     spec:       { selector: labels, ports: [{ name: 'http', port: API_PORT, targetPort: 'http' }] },
   });
+}
+
+/**
+ * external-services-api: every outside service, and the tokens it uses them with. Since step B1 it
+ * is GitHub's - the token, the client, the GitHub store - and dev-api reaches GitHub only through it
+ * (ext-api/server.mjs). Installed here, beside dev-api and by the same page load, as dev-api is: a
+ * ConfigMap holding its bundled source with the version label, a ServiceAccount, the RBAC it needs
+ * (a Role to LIST the secret stores, a ClusterRole to review a caller's token), a Deployment, and a
+ * ClusterIP Service. The bodies are ext-api-install.mjs's.
+ *
+ * Quiet, like everything else this extension installs, and recorded the same way (`ensure`).
+ */
+export async function ensureExternalServicesApi(cluster = ''): Promise<void> {
+  const namespace = DEV_SYSTEM_NAMESPACE;
+  // Named, not taken from BASE: see ensureWorkspaceApi.
+  const base = cluster ? clusterBase(cluster) : BASE;
+  const objects = extApiObjects({ namespace, workspacesHostPath: WORKSPACES_HOST_PATH });
+
+  await ensureDevNamespace(base);
+
+  // The source first, since a Deployment naming an absent ConfigMap never starts; rolled only when
+  // this tab wrote it (ensureSourceConfigMap).
+  if (await ensureSourceConfigMap(base, namespace, EXT_API_NAME, objects.labels, { 'server.mjs': EXT_API_SERVER, version: OUR_VERSION })) {
+    await rollDeployment(namespace, EXT_API_NAME, base);
+  }
+
+  // Its identity and its rights before its pod: the first thing it does is LIST the secret stores
+  // and review dev-api's token. The rules are kept current (ensureRules); the bindings are made once.
+  await ensure('serviceaccounts', namespace, EXT_API_NAME, objects.serviceAccount, base);
+  await ensureRules('rbac.authorization.k8s.io.clusterroles', EXT_API_NAME, objects.clusterRole, base);
+  await ensure('rbac.authorization.k8s.io.clusterrolebindings', null, EXT_API_NAME, objects.clusterRoleBinding, base);
+  await ensureRules('rbac.authorization.k8s.io.roles', `${ namespace }/${ EXT_API_NAME }`, objects.role, base);
+  await ensure('rbac.authorization.k8s.io.rolebindings', namespace, EXT_API_NAME, objects.roleBinding, base);
+  await ensure('apps.deployments', namespace, EXT_API_NAME, objects.deployment, base);
+  await ensure('services', namespace, EXT_API_NAME, objects.service, base);
 }
 
 // s6 service: headful Chromium binds CDP only on 127.0.0.1:9222, so forward the pod IP's 9222 to it.

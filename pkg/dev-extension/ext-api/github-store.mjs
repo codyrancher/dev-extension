@@ -17,16 +17,19 @@
  *     asking each its `updatedAt`, its head commit and its checks' rollup. The feed carries no
  *     check runs and no pushes to a fork's branch; this does, and it is the backstop for a feed
  *     GitHub delivers late.
- *   - **A write** made through dev-api, or one a page reports having made (POST /github/refresh).
+ *   - **A write** made through external-services-api (a page's, passed on by dev-api), or one a
+ *     page reports having made (POST /github/refresh).
  *   - **A revalidation of everything** every REVALIDATE_MS, for what moves no clock at all - a
  *     pull request turning unmergeable because its base moved. Every resource is read with the
  *     ETag it last came with, so an unchanged one answers 304 and costs nothing.
  *
- * An item that changed has its revision bumped, and whoever is listening is told: the hub pushes
- * it to the pages watching it, and the workspaces it belongs to have their stages derived again.
+ * An item that changed has its revision bumped, and whoever is listening is told: the change
+ * stream carries it to dev-api, whose hub pushes it to the pages watching it and whose status tick
+ * derives the stages of the workspaces it belongs to again.
  *
- * Pure, for the tests (tests/github-store.test.mjs). server.mjs does the reading, the storing and
- * the clocks.
+ * Pure, for the tests (tests/github-store.test.mjs). It lives in external-services-api since step
+ * B1 of the data-model refactor, which owns GitHub and its token; github-service.mjs beside it does
+ * the reading, the storing and the clocks, and dev-api follows what it publishes.
  */
 
 export const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
@@ -599,7 +602,7 @@ export function feedMoves(events, { after = '', me = '' } = {}) {
 // comment it edited, the pull request after its reviewers changed. GitHub's reads trail its
 // writes - a review requesting changes, read back two seconds later, came back with the review
 // and without its comment, and the rest arrived with the clock half a minute on - so the store
-// does not wait for them. A write made through dev-api is turned into edits of the parts it
+// does not wait for them. A write made through this service is turned into edits of the parts it
 // touched (`writeEffect`), the edits are put on the item at once and pushed, and they are held
 // over every read until a read shows them (`withWrites`) or WRITE_HOLD_MS passes. Reads go on
 // confirming at CONFIRM_MS, so what GitHub settles on - a review's effect on `updated_at`, a
@@ -614,7 +617,7 @@ export const CONFIRM_MS = [3_000, 10_000, 30_000];
 const RP = '/repos/([\\w.-]+/[\\w.-]+)';
 const wp = (tail) => new RegExp(`^${ RP }${ tail }$`);
 
-/** The writes dev-api makes for a page: each method and path pattern it passes to GitHub, and no other. */
+/** The writes made for a page: each method and path pattern passed to GitHub, and no other. */
 export const GITHUB_WRITES = [
   ['POST', wp('/pulls/(\\d+)/reviews')],
   ['POST', wp('/pulls/(\\d+)/comments/(\\d+)/replies')],
@@ -638,7 +641,7 @@ export const GITHUB_WRITES = [
   ['DELETE', wp('/git/refs/heads/[\\w./-]+')],
 ];
 
-/** Whether dev-api makes this write for a page. */
+/** Whether this write is made for a page. */
 export function writeAllowed(method, path) {
   return GITHUB_WRITES.some(([m, re]) => m === method && re.test(String(path || '')));
 }
