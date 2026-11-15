@@ -9,7 +9,7 @@
 // given, nothing anywhere reports a mismatch, and the source or the version being advertised
 // stops being the one that is running. So an object that carries generated content records a
 // fingerprint of that content, and is replaced when the fingerprint no longer matches.
-import { devFetch } from './api';
+import { devFetch, laterThan, VERSION_LABEL } from './api';
 import { objectPath, createIfAbsent } from './pod';
 
 /** One object this extension makes: what it is, one sentence on why, and how to make it. */
@@ -89,6 +89,19 @@ async function replaceIfStale(step: InstallStep): Promise<void> {
   const existing = await devFetch(objectPath(step)).catch(() => null);
 
   if (!existing || existing.metadata?.annotations?.[VERSION_ANNOTATION] === wanted) {
+    return;
+  }
+  /*
+   * A later release wrote it: leave it alone, as ensureSourceConfigMap in api.ts does for the
+   * services' source. Every open tab runs this with what ITS bundle carries, so without the order a
+   * tab left open across a release put the older agent seed back over the newer one on its next load
+   * - and the newer dev-api then met an agents-api without the routes it calls, and replaced it, and
+   * the older tab put it back. Only a step whose body carries the release label is ordered.
+   */
+  const ours = (step.body().metadata as any)?.labels?.[VERSION_LABEL];
+  const theirs = existing.metadata?.labels?.[VERSION_LABEL];
+
+  if (ours && theirs && laterThan(theirs, ours)) {
     return;
   }
 

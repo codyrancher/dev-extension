@@ -42,7 +42,7 @@ import { AGENT_FILES } from './seed.generated';
 import { forkTitle } from './pane-fork.mjs';
 import { MCP_GUIDANCE, mcpSeedFiles, withMcpBoot } from './agent-mcp';
 import { cardSeedFiles } from './agent-cards';
-import { devFetch } from './api';
+import { devFetch, OUR_VERSION, VERSION_LABEL } from './api';
 // One name, from the module that owns the Secret; credential.ts imports nothing from here, so
 // this is not a cycle.
 import { AGENT_CREDENTIAL_SECRET } from './credential';
@@ -157,7 +157,8 @@ export function agentConfigMapBody(): Record<string, unknown> {
     metadata:   {
       namespace:   AGENT_NS,
       name:        AGENT_OBJECT,
-      labels:      { app: AGENT_OBJECT },
+      // The release that wrote it, so an older tab leaves a newer seed alone (ensure.ts, replaceIfStale).
+      labels:      { app: AGENT_OBJECT, [VERSION_LABEL]: OUR_VERSION },
       annotations: { [VERSION_ANNOTATION]: agentSourceVersion() },
     },
     data: agentSourceFiles(),
@@ -194,7 +195,9 @@ function deploymentSpec(): Record<string, unknown> {
     metadata:   {
       namespace: AGENT_NS,
       name:      AGENT_OBJECT,
-      labels:    { app: AGENT_OBJECT },
+      // The Deployment's own metadata, never the pod template's: a label there would roll the pod,
+      // and every conversation with it, on every release.
+      labels:    { app: AGENT_OBJECT, [VERSION_LABEL]: OUR_VERSION },
     },
     spec: {
       replicas: 1,

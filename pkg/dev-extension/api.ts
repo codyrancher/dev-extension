@@ -2281,7 +2281,7 @@ export const OUR_VERSION = String((require('./package.json') as { version?: stri
 
 /** Whether `a` is a later release than `b`. Three numbers; anything unparsable sorts as 0. */
 /** The release that wrote a ConfigMap, as a label so it can be read without the data. */
-const VERSION_LABEL = 'dev.rancher.io/version';
+export const VERSION_LABEL = 'dev.rancher.io/version';
 
 /**
  * Stamped on the API's pod template to roll it, in place of deleting its pod.
@@ -2343,7 +2343,7 @@ async function rollDeployment(namespace: string, name: string, base = BASE): Pro
   }
 }
 
-function laterThan(a: string, b: string): boolean {
+export function laterThan(a: string, b: string): boolean {
   const left = String(a || '').split('.').map((n) => Number(n) || 0);
   const right = String(b || '').split('.').map((n) => Number(n) || 0);
 
