@@ -65,7 +65,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 9 | Stage single writer, plus the Jira bug stage | done | 0.3.793 |
 | 10 | One Kubernetes informer in dev-api; step 9's leftovers out | done | 0.3.794 |
 | 11 | Retire the browser's reconcilers (installation stays) | done | 0.3.795 |
-| 12 | A real Lease object; writes forwarded to the holder | built, to verify | |
+| 12 | A real Lease object; writes forwarded to the holder | done | 0.3.796 |
 | 13 | Prefs `PATCH` (owner on writes skipped: one person per cluster) | todo | |
 | 14 | Review doc keyed by repo, atomic submit, composed frames | todo | |
 | 17 | Identity labels and backfill | todo | |
@@ -3397,6 +3397,20 @@ and the aggregator's budget argued again.
     the window and names any made in it.
 
 ## Step 12: a real Lease; writes made where it is
+
+### 12, verified (0.3.796)
+
+- The upgrade from 0.3.795: the new pod created Lease `dev-system/dev-api-holder` (`<pod>@<IP>`, 45 s) and
+  renews it every 15 s (about 4 `k8s:update leases` a minute and no other lease call). Role and RoleBinding
+  `dev-system/dev-api` as designed; the ClusterRole names no lease.
+- The hand-over, on throwaway `lte-pr-19185`: its stage written once a second through the aggregator for
+  4 minutes, dev-api rolled (a rollout restart) 30 s in. 240 writes, 240 written, none refused or lost:
+  33 by the old pod, 207 by the new; the Lease changed holder once (`leaseTransitions` 0 -> 1), the old
+  pod releasing on SIGTERM and the new one taking it for the next write.
+- 241 `stage.changed` events: one per write plus the hold's first move and the let-go; no id twice; one
+  chain, each `from` the previous `to`.
+- Not exercised live: no write landed on a non-holder during the overlap, so forwarding (and its 503) did
+  not run; the two-process tests cover it.
 
 ### 12, as built
 
