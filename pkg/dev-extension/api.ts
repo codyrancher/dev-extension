@@ -23,7 +23,7 @@ import {
   uiAggregatorObjects, uiAggMerge, UI_AGG_OWNED, UI_AGG_AUTH_READER,
 } from './ui-aggregator-install.mjs';
 import {
-  UI_AGG_NAME, UI_AGG_APISERVICE, UI_AGG_CALLERS, UI_AGG_GROUP, UI_AGG_SERVICE_PORT, UI_AGG_STATE_PATH,
+  UI_AGG_NAME, UI_AGG_APISERVICE, UI_AGG_CALLERS, UI_AGG_GROUP, UI_AGG_SERVICE_PORT, UI_AGG_STATE_PATH, UI_AGG_SCALERS,
 } from './ui-aggregator-api/names.mjs';
 import { UI_AGG_SERVER } from './ui-aggregator-api.generated';
 import { AGENT_SEED } from './agent-seed.generated';
@@ -1119,17 +1119,6 @@ export async function createWorkspace(store: Store, name: string, appId: string,
 }
 
 /**
- * Start or stop a workspace by scaling its Deployment.
- *
- * Read-modify-write rather than a patch: Steve wants the whole object back on a PUT, and
- * sending the one it just handed out is what keeps the resourceVersion check meaningful, so a
- * second tab scaling the same workspace loses the race instead of silently winning it.
- *
- * `cluster` addresses the workspace's own cluster without moving the module's BASE: the
- * background auto-stop (see autoStopIdle) scales workspaces down while a page open on another
- * one holds BASE pointed at that one's cluster, and must not scale the wrong Deployment.
- */
-/**
  * Which part this workspace is for, written onto its AppInstance so the nav groups it there.
  *
  * The label has been read in three places since the nav had groups (LABEL_ROLE) and written in
@@ -1156,12 +1145,31 @@ export async function setWorkspaceRole(name: string, role: string): Promise<void
   }
 }
 
+/**
+ * Start or stop a workspace.
+ *
+ * A stop is made as the person, through ui-aggregator-api (step C2): a scale of the workspace's
+ * Deployment to 0, which the apiserver authorizes as them twice (the workspace's scale, then the
+ * Deployment's). dev-api's route is the fallback, and only while the aggregator is not there to ask
+ * (a 404 on a cluster without it, a 503 while it rolls out); a refusal is the person's answer and is
+ * shown, not routed around. Which path each stop took is in `window.__devCalls.writes()`.
+ *
+ * A start stays with dev-api: it writes the product's objects into the namespace again (the pod's
+ * ServiceAccount and bindings, the terminal scripts) with its own account before it scales, and
+ * moving those is step C4's, through dev-api's interface with the caller attached.
+ */
 export async function setWorkspaceRunning(name: string, running: boolean, cluster?: string): Promise<void> {
-  // By dev-api, which writes the product's objects into the namespace again on a start, as a setup does.
+  // Both paths act on the local cluster, where every workspace's Deployment is.
   void cluster;
   const { setWorkspaceRunningVia } = await import('./workspace-service');
 
-  await setWorkspaceRunningVia(name, running);
+  if (running) {
+    await setWorkspaceRunningVia(name, true);
+  } else {
+    const { stopWorkspace } = await import('./ui-aggregator');
+
+    await stopWorkspace(name, () => setWorkspaceRunningVia(name, false));
+  }
   // Its pod is going, or a new one is coming: the name this page remembered is no longer the one.
   forgetPod(workspaceNamespace(name));
 }
@@ -2854,6 +2862,8 @@ export async function ensureUiAggregatorApi(): Promise<void> {
   await ensure('rbac.authorization.k8s.io.clusterrolebindings', null, UI_AGG_NAME, objects.clusterRoleBinding, base);
   await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, UI_AGG_CALLERS, objects.callersRole, 'rules', base);
   await ensure('rbac.authorization.k8s.io.clusterrolebindings', null, UI_AGG_CALLERS, objects.callersBinding, base);
+  // C2: who may ask for a workspace's scale, aggregated into admin and edit; bound to no one itself.
+  await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, UI_AGG_SCALERS, objects.scalersRole, 'rules', base);
   await ensure('apps.deployments', namespace, UI_AGG_NAME, objects.deployment, base);
   await ensureVersioned('services', namespace, UI_AGG_NAME, objects.service, 'service', base);
   await ensureUiAggregatorApiService(objects, base);

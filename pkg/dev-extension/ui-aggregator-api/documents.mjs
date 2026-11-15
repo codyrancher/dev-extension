@@ -1,5 +1,7 @@
-// What ui-aggregator-api answers, given who is asking: its discovery documents and its one resource.
-// Pure, so the tests read the documents without a socket; aggregator.mjs writes them to the wire.
+// What ui-aggregator-api answers, given who is asking: its discovery documents and whoami. Pure, so
+// the tests read the documents without a socket; aggregator.mjs writes them to the wire. A workspace's
+// scale (C2) is listed here and answered by workspace-scale.mjs, since answering it means a call to
+// the apiserver as the caller.
 //
 // Discovery, as the apiserver's aggregator reads it (kube-aggregator, handler_discovery.go and
 // remote_available_controller.go, read against Kubernetes master when this was written):
@@ -22,7 +24,7 @@
 // asks for one, so `kubectl get whoami` prints the caller rather than an error.
 
 import {
-  UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_GROUP_VERSION, UI_AGG_WHOAMI, UI_AGG_WHOAMI_KIND,
+  UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_GROUP_VERSION, UI_AGG_WHOAMI, UI_AGG_WHOAMI_KIND, UI_AGG_WORKSPACES, UI_AGG_WORKSPACE_KIND, UI_AGG_SCALE,
 } from './names.mjs';
 import { uiAggRefusalMessage } from './front-proxy.mjs';
 
@@ -42,15 +44,34 @@ export function uiAggGroupDocument() {
   };
 }
 
-/** `/apis/<group>/<version>`, which is what `kubectl api-resources` lists the group from. */
+/**
+ * `/apis/<group>/<version>`, which is what `kubectl api-resources` lists the group from.
+ *
+ * Since C2, `workspaces` and its `scale` subresource (workspace-scale.mjs). The subresource is listed
+ * exactly as the apiserver lists `deployments/scale` (an autoscaling/v1 Scale; get, patch, update), so
+ * client-go's scale client finds it. The parent is listed with its kind and no verbs: a subresource
+ * whose parent is missing becomes, in the aggregated discovery document the apiserver builds from this
+ * list, a parent with no kind, which client-go reports as a failed group version, and a failed group
+ * version is what stalls namespace deletion (the plan's Step C). No verbs keeps every controller that
+ * lists, watches or deletes "everything" (the namespace controller, the garbage collector, quota) away
+ * from it, since each asks only for resources with those verbs.
+ */
 export function uiAggResourceList() {
   return {
     kind:         'APIResourceList',
     apiVersion:   'v1',
     groupVersion: UI_AGG_GROUP_VERSION,
-    resources:    [{
-      name: UI_AGG_WHOAMI, singularName: UI_AGG_WHOAMI, namespaced: false, kind: UI_AGG_WHOAMI_KIND, verbs: ['get', 'list'],
-    }],
+    resources:    [
+      {
+        name: UI_AGG_WHOAMI, singularName: UI_AGG_WHOAMI, namespaced: false, kind: UI_AGG_WHOAMI_KIND, verbs: ['get', 'list'],
+      },
+      {
+        name: UI_AGG_WORKSPACES, singularName: 'workspace', namespaced: true, kind: UI_AGG_WORKSPACE_KIND, verbs: [],
+      },
+      {
+        name: `${ UI_AGG_WORKSPACES }/${ UI_AGG_SCALE }`, singularName: '', namespaced: true, group: 'autoscaling', version: 'v1', kind: 'Scale', verbs: ['get', 'patch', 'update'],
+      },
+    ],
   };
 }
 

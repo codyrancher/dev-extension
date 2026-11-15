@@ -301,7 +301,8 @@ test('discovery: the APIResourceList kubectl api-resources lists, the APIGroup, 
   const list = answer(BASE);
 
   assert.equal(list.status, 200);
-  assert.deepEqual(list.body, {
+  // Since C2 the list also carries workspaces and their scale, checked in refactor-stepC2.test.mjs.
+  assert.deepEqual({ ...list.body, resources: list.body.resources.slice(0, 1) }, {
     kind:         'APIResourceList',
     apiVersion:   'v1',
     groupVersion: UI_AGG_GROUP_VERSION,
@@ -678,9 +679,10 @@ test('the install bodies: its own account and Deployment, rights narrowed to its
   assert.deepEqual(objects.authReaderBinding.metadata, { namespace: 'kube-system', name: UI_AGG_AUTH_READER, labels: { app: UI_AGG_NAME } });
   assert.deepEqual(objects.authReaderBinding.roleRef, { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'extension-apiserver-authentication-reader' });
   assert.deepEqual(objects.authReaderBinding.subjects, own);
-  assert.deepEqual(objects.clusterRole.rules, [{
+  // Its own APIService by name; the impersonation C2 added after it is checked in refactor-stepC2.test.mjs.
+  assert.deepEqual(objects.clusterRole.rules[0], {
     apiGroups: ['apiregistration.k8s.io'], resources: ['apiservices'], resourceNames: [UI_AGG_APISERVICE], verbs: ['get', 'patch'],
-  }]);
+  });
   assert.deepEqual(objects.clusterRoleBinding.subjects, own);
   assert.deepEqual(objects.callersRole.rules, [{ apiGroups: [UI_AGG_GROUP], resources: ['whoami'], verbs: ['get', 'list'] }]);
   assert.equal(objects.callersRole.metadata.name, UI_AGG_CALLERS);
@@ -713,12 +715,13 @@ test('the install bodies: its own account and Deployment, rights narrowed to its
       group: UI_AGG_GROUP, version: UI_AGG_VERSION, service: { namespace: NS, name: UI_AGG_NAME, port: 443 }, caBundle: 'Q0E=', groupPriorityMinimum: 100, versionPriority: 100,
     },
   });
-  // Every object is labelled; none is dev-api's or grants delegation or impersonation; no PodDisruptionBudget.
+  // Every object is labelled; none is dev-api's or grants delegation; no PodDisruptionBudget. (C2 grants
+  // impersonation, on purpose, to the process's own ClusterRole only: refactor-stepC2.test.mjs.)
   const all = Object.values({ ...objects, apiService }).filter((o) => o && o.kind);
   const text = JSON.stringify(all);
 
   assert.ok(all.every((o) => o.metadata.labels.app === UI_AGG_NAME));
-  assert.doesNotMatch(text, /dev-api|auth-delegator|impersonate|tokenreviews|subjectaccessreviews|insecureSkipTLSVerify|PodDisruptionBudget/);
+  assert.doesNotMatch(text, /dev-api|auth-delegator|tokenreviews|subjectaccessreviews|insecureSkipTLSVerify|PodDisruptionBudget/);
   assert.doesNotMatch(text, /"\*"/, 'no wildcard');
 });
 
@@ -856,7 +859,8 @@ test('the three size budgets hold, and dev-api did not grow', () => {
   for (const name of ['function uiAggregator(', 'function uiAggIdentity(', 'function uiAggAnswer(', 'function uiAggCertificate(', 'function uiAggTlsPlan(', 'function uiAggReadiness(', 'async function kube(']) {
     assert.ok(aggSource.includes(name), name);
   }
-  assert.equal((aggSource.match(/process\.getBuiltinModule\(/g) || []).length, 2, 'the modules take their builtins without an import');
+  // Three since C2: node:crypto (x509.mjs), node:https for the listener (aggregator.mjs) and for the calls made as a caller (impersonate.mjs).
+  assert.equal((aggSource.match(/process\.getBuiltinModule\(/g) || []).length, 3, 'the modules take their builtins without an import');
 });
 
 test('agents-api, external-services-api\'s version and the agent pod\'s hashed files are as they were', () => {

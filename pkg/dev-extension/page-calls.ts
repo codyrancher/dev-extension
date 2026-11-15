@@ -1,7 +1,8 @@
 /**
  * What this page calls, counted by kind: `window.__devCalls.report(5)` gives the last five whole
- * minutes. The browser half of the data-model refactor's measure (docs/data-model/refactor-plan.md,
- * step 0); dev-api's half is GET /system/calls.
+ * minutes, and `window.__devCalls.writes()` the latest changes and the path each took (step C2). The
+ * browser half of the data-model refactor's measure (docs/data-model/refactor-plan.md, step 0);
+ * dev-api's half is GET /system/calls.
  *
  * Counted where the requests leave the page rather than at each call site - fifteen-odd places
  * fetch, and more open sockets - so nothing is missed and nothing has to remember to count. `fetch`
@@ -18,6 +19,34 @@ const counter = callCounter();
 /** Count one call; events.ts counts each pushed frame through this. */
 export function countPageCall(key: string, n = 1): void {
   counter.count(key, n);
+}
+
+/** One change the page made, and which path made it (ui-aggregator-write.mjs). */
+export interface PageWrite {
+  action: string;
+  name: string;
+  path: 'ui-aggregator-api' | 'dev-api';
+  status: number;
+  why: string;
+  at: string;
+}
+
+/** How many of the latest changes are kept: enough to read back the last few actions. */
+const WRITES_KEPT = 20;
+const writes: PageWrite[] = [];
+
+/**
+ * Note a change and the path it took, since step C2 moved the first one behind ui-aggregator-api with
+ * dev-api as its fallback: `window.__devCalls.writes()` lists the latest, so a check can tell that a
+ * stop went through the aggregator and the fallback was not used. Counted too, as `write:<action> via
+ * <path>`, so a report shows how often each path is taken.
+ */
+export function notePageWrite(write: PageWrite): void {
+  writes.push(write);
+  if (writes.length > WRITES_KEPT) {
+    writes.shift();
+  }
+  counter.count(`write:${ write.action } via ${ write.path }`);
 }
 
 /** What kind of socket a URL opens. */
@@ -92,5 +121,5 @@ export function countPageCalls(): void {
     };
   }
 
-  w.__devCalls = { report: (minutes = 5) => counter.report(minutes) };
+  w.__devCalls = { report: (minutes = 5) => counter.report(minutes), writes: () => writes.slice() };
 }

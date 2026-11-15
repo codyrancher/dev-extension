@@ -18,7 +18,11 @@
 //   - answers two paths without the front proxy: `/readyz`, which is the pod's readiness (serving TLS
 //     with a certificate the APIService trusts, and not stopping), so the Service routes only to a pod
 //     that can answer; and `/status`, which the page reads through the apiserver's service proxy
-//     (which reaches only a Ready pod) before it creates the APIService with the caBundle it names.
+//     (which reaches only a Ready pod) before it creates the APIService with the caBundle it names;
+//   - since C2, answers a workspace's scale (workspace-scale.mjs) by changing the workspace's Deployment
+//     as the caller (impersonate.mjs). That route is entered only with an identity the front proxy
+//     vouched for on this request, and every call made as someone is logged with who, what and the
+//     answer, and counted in `/status`'s `impersonated`.
 //
 // node:https is taken with process.getBuiltinModule for the reason x509.mjs gives.
 
@@ -28,7 +32,9 @@ import {
 import {
   UI_AGG_AUTH_NAMESPACE, UI_AGG_AUTH_CONFIGMAP, uiAggFrontProxyConfig, uiAggIdentity,
 } from './front-proxy.mjs';
-import { uiAggAnswer } from './documents.mjs';
+import { uiAggAnswer, uiAggStatus } from './documents.mjs';
+import { uiAggCallerClient } from './impersonate.mjs';
+import { uiAggScaleTarget, uiAggScale, UI_AGG_BODY_LIMIT } from './workspace-scale.mjs';
 import {
   uiAggDnsNames, uiAggFromSecret, uiAggSecretData, uiAggTlsPlan, uiAggIssue, uiAggCaBundle, uiAggSameBundle, uiAggBundleTrusts, uiAggCertFacts,
 } from './serving-cert.mjs';
@@ -66,12 +72,38 @@ export function uiAggReadiness({ serving, draining, trusted, lastError }) {
 }
 
 /**
+ * A request's body as text, or null when it is longer than `limit`. A longer one is read to its end
+ * and dropped rather than cut off, so the connection is still there to answer the 413 on. Rejects when
+ * the connection breaks off.
+ */
+function uiAggReadBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size <= limit) {
+        chunks.push(chunk);
+      }
+    });
+    req.on('end', () => resolve(size > limit ? null : Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+/**
  * The service. `kube(path, init)` is the apiserver client: it answers the parsed body, or throws an
  * Error carrying the HTTP `status`. `version` is the release whose source it runs (the source
  * ConfigMap's `version`), said in its status so the page can tell which release is serving.
+ *
+ * `apiserver`, `token` and `apiserverTls` are for the calls made as a caller (impersonate.mjs): the
+ * apiserver's URL, a function that reads the pod's token, and what node:https needs to trust the
+ * apiserver beyond NODE_EXTRA_CA_CERTS (only the tests set it).
  */
 export function uiAggregator({
   kube, log = () => {}, port = UI_AGG_PORT, host = '0.0.0.0', namespace = UI_AGG_NAMESPACE, version = '', now = () => Date.now(),
+  apiserver = 'https://kubernetes.default.svc', token = () => '', apiserverTls = {},
 }) {
   const dnsNames = uiAggDnsNames(namespace);
   const secretPath = `/api/v1/namespaces/${ namespace }/secrets/${ UI_AGG_TLS_SECRET }`;
@@ -91,6 +123,12 @@ export function uiAggregator({
     checkedAt:    0,
     lastError:    '',
     draining:     false,
+    // Every call made as a caller, and every refusal to make one (impersonate.mjs). Counts and the
+    // last write's what and answer; who is in the log, not here, since anyone in the pod network may
+    // read /status.
+    impersonated: {
+      writes: 0, reads: 0, byStatus: {}, refused: {}, lastWrite: null,
+    },
   };
   let server = null;
   let running = null;
@@ -205,6 +243,56 @@ export function uiAggregator({
     res.end(JSON.stringify(body));
   }
 
+  /** What impersonate.mjs reports of each call: logged with who, what and the answer, and counted. */
+  function noteCaller({
+    identity, method, path, note, status, ms, refused,
+  }) {
+    const counts = state.impersonated;
+    const who = identity?.user?.username || 'no one';
+    const what = `${ method } ${ String(path || '').split('?')[0] }${ note ? ` (${ note })` : '' }`;
+
+    if (refused) {
+      counts.refused[refused] = (counts.refused[refused] || 0) + 1;
+      log(`refused to act as ${ who }: ${ what }: ${ refused }`);
+
+      return;
+    }
+    counts.byStatus[status] = (counts.byStatus[status] || 0) + 1;
+    if (method === 'GET') {
+      counts.reads += 1;
+
+      return;
+    }
+    counts.writes += 1;
+    counts.lastWrite = { what, status, at: new Date(now()).toISOString() };
+    log(`as ${ who }: ${ what } answered ${ status } in ${ ms } ms`);
+  }
+
+  const asCaller = uiAggCallerClient({
+    root: apiserver, token, tls: apiserverTls, onCall: noteCaller, now,
+  });
+
+  /** A workspace's scale, for a caller the front proxy vouched for. Never rejects. */
+  async function scaleRoute(req, res, url, target, identity) {
+    try {
+      const text = req.method === 'GET' ? '' : await uiAggReadBody(req, UI_AGG_BODY_LIMIT);
+
+      if (text === null) {
+        return reply(res, 413, uiAggStatus(413, 'RequestEntityTooLarge', `a workspace's scale is a few hundred bytes; this body is over ${ UI_AGG_BODY_LIMIT }`));
+      }
+      const answer = await uiAggScale({
+        method: req.method, target, query: url.searchParams, contentType: req.headers['content-type'], text, identity, asCaller,
+      });
+
+      reply(res, answer.status, answer.body);
+    } catch (e) {
+      log(`a workspace's scale failed: ${ e?.message || e }`);
+      if (!res.headersSent) {
+        reply(res, 500, uiAggStatus(500, 'InternalError', String(e?.message || e)));
+      }
+    }
+  }
+
   function handle(req, res) {
     const url = new URL(req.url || '/', 'https://ui-aggregator-api');
 
@@ -236,6 +324,15 @@ export function uiAggregator({
       }
     } else {
       state.answered += 1;
+    }
+    // The one route that acts as the caller, entered only with an identity the front proxy vouched
+    // for on this request; without one, the scale's path is a 401 below like every other.
+    const target = identity.user ? uiAggScaleTarget(url.pathname) : null;
+
+    if (target) {
+      scaleRoute(req, res, url, target, identity);
+
+      return;
     }
     const answer = uiAggAnswer({
       method: req.method, path: url.pathname, query: url.searchParams, accept: String(req.headers.accept || ''), identity,
@@ -351,6 +448,7 @@ export function uiAggregator({
       frontProxy:   state.frontProxy ? { allowedNames: state.frontProxy.allowedNames, readAt: new Date(state.frontAt).toISOString() } : null,
       answered:     state.answered,
       refused:      state.refused,
+      impersonated: state.impersonated,
       lastRefusal:  state.lastRefusal,
       checkedAt:    state.checkedAt ? new Date(state.checkedAt).toISOString() : '',
       lastError:    state.lastError,

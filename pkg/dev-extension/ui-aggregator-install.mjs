@@ -1,6 +1,6 @@
 // The objects ui-aggregator-api is made of, as the page installs them (api.ts, ensureUiAggregatorApi),
-// and the fields of each the page owns. A plain module, so tests/refactor-stepC1.test.mjs checks the
-// bodies rather than reading api.ts as text.
+// and the fields of each the page owns. A plain module, so tests/refactor-stepC1.test.mjs and
+// refactor-stepC2.test.mjs check the bodies rather than reading api.ts as text.
 //
 // Its own process: a Deployment in dev-system with its own ServiceAccount, run from its own source
 // ConfigMap. The source ConfigMap is not here: it is written by the helper that writes dev-api's and
@@ -12,8 +12,19 @@
 //     `extension-apiserver-authentication-reader` (the role Kubernetes ships for reading the front
 //     proxy's CA and header names), and a ClusterRole to get and patch its own APIService by name, so it
 //     keeps the caBundle current when it renews its CA without a page open;
+//   - since C2, the same ClusterRole lets it `impersonate` users, groups, uids and the four extras Rancher
+//     sends (UI_AGG_FORWARDED_EXTRAS), so it can make a change as the person who asked for it. Kubernetes
+//     cannot narrow impersonation to "whoever is calling": this account can act as anyone, so the
+//     process's code (ui-aggregator-api/impersonate.mjs) is part of the cluster's trust base, and is the
+//     only thing standing between this right and any user. Not `serviceaccounts`: the page's callers are
+//     people, and the process refuses a service account before it would need the right;
 //   - a ClusterRole letting every authenticated caller `get`/`list` whoami, which the apiserver checks
 //     before it forwards anything (a whoami is the caller's own identity, as SelfSubjectReview is);
+//   - since C2, a ClusterRole granting `get`, `patch` and `update` on workspaces/scale, bound to no one:
+//     it is aggregated into Kubernetes' `admin` and `edit`, which already grant scaling a namespace's
+//     Deployments, so whoever holds either in a workspace's namespace may ask this API to scale it too,
+//     and passes the second check (the Deployment's scale, as them). The owner, a Rancher admin, holds
+//     cluster-admin on this cluster and so both rights already;
 //   - the Deployment: one replica, rolled with a surge so a serving pod is always there, Ready only
 //     while it serves TLS with a certificate the APIService trusts (its `/readyz`);
 //   - the Service in front of it;
@@ -21,11 +32,13 @@
 //
 // Not here, on purpose: `system:auth-delegator` (nothing makes a TokenReview or SubjectAccessReview;
 // the front proxy's certificate is the authentication and the apiserver has already authorized the
-// request), any `impersonate` right (writes as the caller are step C2's), and a PodDisruptionBudget
-// (with one replica it could only allow an eviction, which is no budget, or forbid every node drain).
+// request, and a change made as the caller is authorized again by the apiserver), and a
+// PodDisruptionBudget (with one replica it could only allow an eviction, which is no budget, or forbid
+// every node drain).
 
 import {
   UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_APISERVICE, UI_AGG_NAME, UI_AGG_SERVICE_PORT, UI_AGG_PORT, UI_AGG_TLS_SECRET, UI_AGG_WHOAMI, UI_AGG_CALLERS, UI_AGG_READY_PATH,
+  UI_AGG_WORKSPACES, UI_AGG_SCALE, UI_AGG_SCALERS, UI_AGG_FORWARDED_EXTRAS,
 } from './ui-aggregator-api/names.mjs';
 
 /** The RoleBinding in kube-system that lets the process read the front proxy's settings. */
@@ -74,9 +87,14 @@ export function uiAggregatorObjects({ namespace }) {
       apiVersion: `${ rbac }/v1`,
       kind:       'ClusterRole',
       metadata:   { name, labels },
-      rules:      [{
-        apiGroups: ['apiregistration.k8s.io'], resources: ['apiservices'], resourceNames: [UI_AGG_APISERVICE], verbs: ['get', 'patch'],
-      }],
+      rules:      [
+        {
+          apiGroups: ['apiregistration.k8s.io'], resources: ['apiservices'], resourceNames: [UI_AGG_APISERVICE], verbs: ['get', 'patch'],
+        },
+        // Acting as the caller (C2). No resourceNames: the callers are whoever Rancher authenticates.
+        { apiGroups: [''], resources: ['users', 'groups'], verbs: ['impersonate'] },
+        { apiGroups: ['authentication.k8s.io'], resources: ['uids', ...UI_AGG_FORWARDED_EXTRAS.map((key) => `userextras/${ key }`)], verbs: ['impersonate'] },
+      ],
     },
     clusterRoleBinding: {
       apiVersion: `${ rbac }/v1`, kind: 'ClusterRoleBinding', metadata: { name, labels }, roleRef: { apiGroup: rbac, kind: 'ClusterRole', name }, subjects: account,
@@ -93,6 +111,15 @@ export function uiAggregatorObjects({ namespace }) {
       metadata:   { name: UI_AGG_CALLERS, labels },
       roleRef:    { apiGroup: rbac, kind: 'ClusterRole', name: UI_AGG_CALLERS },
       subjects:   [{ apiGroup: rbac, kind: 'Group', name: 'system:authenticated' }],
+    },
+    scalersRole: {
+      apiVersion: `${ rbac }/v1`,
+      kind:       'ClusterRole',
+      metadata:   {
+        name:   UI_AGG_SCALERS,
+        labels: { ...labels, 'rbac.authorization.k8s.io/aggregate-to-admin': 'true', 'rbac.authorization.k8s.io/aggregate-to-edit': 'true' },
+      },
+      rules: [{ apiGroups: [UI_AGG_GROUP], resources: [`${ UI_AGG_WORKSPACES }/${ UI_AGG_SCALE }`], verbs: ['get', 'patch', 'update'] }],
     },
     deployment: {
       apiVersion: 'apps/v1',

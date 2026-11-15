@@ -46,3 +46,28 @@ export const UI_AGG_WHOAMI_KIND = 'WhoAmI';
 
 /** The ClusterRole (and binding) that lets every authenticated caller ask whoami. */
 export const UI_AGG_CALLERS = 'ui-aggregator-api-whoami';
+
+/**
+ * Step C2's resource: a workspace, which serves only its scale subresource. A workspace called `x`
+ * lives in the namespace `dev-x`, and its Deployment has the namespace's name, which is how both the
+ * page (api.ts, workspaceNamespace) and dev-api have always found it.
+ */
+export const UI_AGG_WORKSPACES = 'workspaces';
+export const UI_AGG_WORKSPACE_KIND = 'Workspace';
+export const UI_AGG_SCALE = 'scale';
+export const UI_AGG_WORKSPACE_PREFIX = 'dev-';
+
+/**
+ * The ClusterRole granting `get`, `patch` and `update` on workspaces/scale. It is aggregated into
+ * Kubernetes' `admin` and `edit` roles, so whoever may scale a namespace's Deployments may also ask
+ * this API to, and the two authorizations the apiserver makes (the subresource, then the Deployment's
+ * own scale as the caller) agree about who that is.
+ */
+export const UI_AGG_SCALERS = 'ui-aggregator-api-workspace-scale';
+
+/**
+ * The extra keys the process may impersonate: what Rancher sends when it impersonates the logged-in
+ * user to the local apiserver (read live in C1). The install grants exactly these, and the process
+ * refuses an identity carrying any other rather than act as part of it.
+ */
+export const UI_AGG_FORWARDED_EXTRAS = ['principalid', 'requesthost', 'requesttokenid', 'username'];

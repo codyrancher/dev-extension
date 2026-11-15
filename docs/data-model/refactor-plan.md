@@ -61,7 +61,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | done in shadow (B1-B4b live; B4c's events in shadow until the switch, judged after a week of real traffic, about 2026-11-22) | 0.3.779-0.3.785 |
-| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1 done; C2 next) | 0.3.786- |
+| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1 done; C2 built, to verify live) | 0.3.786- |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
 | 10 | One Kubernetes informer in dev-api | todo | |
 | 11 | Retire the browser's reconcilers (installation stays) | todo | |
@@ -1269,9 +1269,229 @@ it, and a process that does not come up is the stall above.
     -n dev-system get secret ui-aggregator-api-tls` shows type `kubernetes.io/tls`, 4 keys; do not print
     it with `-o`).
 
+### C2, as built
+
+- **The write moved: a workspace's stop, not its start.** The proposal said start and stop, as one
+  Deployment scale. Reading the code, they are no longer the same kind of write. A stop is dev-api's
+  `POST /workspaces/{name}/running` with `running: false`: one `PATCH` of the Deployment's replicas to 0
+  (plus two in-process nudges, below). A start first runs `wsFinishNamespace`, which writes the product's
+  own objects into the namespace with dev-api's account (the pod's ServiceAccount, a RoleBinding to
+  `edit`, one in dev-system to the claude credentials, the terminal scripts' ConfigMap), and only then
+  scales to 1. Moving the start would either drop those writes or make the aggregator call dev-api,
+  which C2 must not (its readiness must never depend on dev-api, and C3 has not built that seam); they
+  are C4's "extension's own writes, through dev-api's interface with the caller attached". So the stop
+  is the cleanest first write: the whole action is one Kubernetes write, so making it as the caller is
+  making the whole action as the caller. Every stop the page makes goes through it: the list's Stop,
+  the stop half of the detail page's Restart, and the idle spin-down (`autoStopIdle`). Starts stay on
+  dev-api.
+- **Where.** In the process: `ui-aggregator-api/impersonate.mjs` (the client that acts as the caller, and
+  the only code that builds an `Impersonate-*` header), `ui-aggregator-api/workspace-scale.mjs` (the
+  resource), `front-proxy.mjs` (now vouches for and freezes the identities it makes), `documents.mjs`
+  (discovery), `aggregator.mjs` (the route, the log and the counts), `names.mjs` (the new names),
+  `server.mjs` (hands over the apiserver's URL and the token reader). The page:
+  `ui-aggregator-install.mjs` and `api.ts` (the RBAC), `ui-aggregator.ts` (`scaleWorkspace`,
+  `stopWorkspace`), `ui-aggregator-write.mjs` (the fallback, a plain module the tests run), `api.ts`
+  `setWorkspaceRunning`, and `page-calls.ts` (`window.__devCalls.writes()`). dev-api, its bundle and
+  external-services-api are unchanged.
+- **The resource: `workspaces/{name}/scale`**, namespaced, at
+  `/apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-{name}/workspaces/{name}/scale`.
+  - Shaped like every Kubernetes scale subresource, so the apiserver's own request parsing makes it
+    `verb` `patch` (or `get`, `update`), resource `workspaces`, subresource `scale`, namespace `dev-{name}`,
+    name `{name}`, and authorizes the person for exactly that before it forwards anything (a refusal there
+    never reaches the process). In the workspace's own namespace, so a namespace-scoped role can grant it,
+    as one grants `deployments/scale`.
+  - Discovery lists `workspaces/scale` exactly as the apiserver lists `deployments/scale` (group
+    `autoscaling`, version `v1`, kind `Scale`, verbs `get`, `patch`, `update`), and the parent `workspaces`
+    with its kind (`Workspace`) and **no verbs**. The parent must be listed: in the aggregated discovery
+    document the apiserver builds from this list, a subresource without its parent gets a parent with no
+    kind, and client-go reports such a group version as failed (`aggregated_discovery.go`, as remembered),
+    which is the failure that stalls namespace deletion. No verbs keeps the namespace controller, the
+    garbage collector and quota (which ask only for resources they can list, watch or delete) away from
+    it. `kubectl api-resources` may leave `workspaces` out for the same reason (it skips verbless
+    resources, as remembered); that is cosmetic.
+  - `get` reads the Deployment's scale as the caller and answers it renamed for the workspace; `patch`
+    takes a merge or strategic-merge patch (the same thing for a Scale; client-go's scale client sends
+    merge), `update` a Scale (its `metadata.name` must match); both become one merge patch of the
+    Deployment's scale. Narrow: `spec.replicas` 0 or 1 (422 otherwise; a workspace is one pod on a tree
+    only one pod may write); the body sent on is built from `spec.replicas` and `metadata.resourceVersion`
+    (a condition, as an update's is) and nothing else; of the query only `dryRun=All` is passed on (so a
+    dry run stays dry; any other `dryRun` is a 400); the namespace must be `dev-{name}` (404 otherwise);
+    JSON patch and apply are 415; a body over 64 KiB is a 413; anything else is a 405. Whatever the
+    request's body, query or headers say about a user, a field manager or impersonation is ignored by
+    construction: nothing reads them.
+  - The underlying call: `PATCH /apis/apps/v1/namespaces/dev-{name}/deployments/dev-{name}/scale
+    ?fieldManager=ui-aggregator-api:<username>` (merge patch `{"spec":{"replicas":0}}`), as the caller,
+    so the apiserver authorizes the person a second time, for `patch deployments/scale` in `apps`. Its
+    answer is passed through: a Scale (renamed), or the apiserver's Status with its code, so a person
+    without the right reads the apiserver's own 403 naming them.
+- **The impersonating client and its guard** (`impersonate.mjs`).
+  - Headers: `Impersonate-User` (the username), `Impersonate-Group` one line per group, `Impersonate-Uid`
+    when the front proxy sent one (k3s 1.36 publishes no uid header, so none today), and
+    `Impersonate-Extra-<key>` one line per value. All of them from the identity front-proxy.mjs made for
+    this request, and nothing else. node:https rather than fetch: fetch joins two lines of a header with
+    ", ", which would make two groups one group with a comma in its name (a test sends one).
+  - The guard, in layers. (1) The route is entered only when the front proxy's certificate chained and
+    named a user (`identity.user`); otherwise its path is a 401 like every other. (2) The client acts only
+    on an identity front-proxy.mjs vouched for: a `WeakSet` of the objects `uiAggIdentity` returned, so a
+    copy, a literal or anything built from a body is refused whatever its shape; the vouched object is
+    frozen all the way down, so nothing can change who it names. (3) Refused before anything is sent,
+    with a 403 that says why: a service account (the account cannot impersonate one, and the page's
+    callers are people), a member of `system:masters` (a group no authorizer checks, so a request made as
+    one is not authorized at all; such a caller can make the change directly), and an identity carrying
+    an extra outside the four Rancher sends (acting on part of an identity is acting as someone else).
+    (4) The process's own client (`kube` in server.mjs) replaces whatever headers it is handed, so it can
+    never carry an `Impersonate-*`; the tests check that the shipped bundle builds those headers only in
+    `uiAggImpersonation` and calls the client only from the scale's route.
+  - The apiserver refusing the impersonation itself ("cannot impersonate", the process's own rights
+    missing, as in the seconds of a rollout before its ClusterRole lands) is answered 503, not 403: it
+    is the service that cannot serve, and the page falls back on a 503.
+  - **Logged and counted.** Every call made as someone is logged with who, what and the answer (`as
+    user-r4mdd: PATCH /apis/apps/v1/namespaces/dev-x/deployments/dev-x/scale (patch replicas 0)
+    answered 200 in 41 ms`), and every refusal (`refused to act as ...: service-account`). `/status` has
+    `impersonated`: `writes`, `reads`, `byStatus`, `refused` by why, and `lastWrite` (`what`, `status`,
+    `at`). Who is only in the log: `/status` is readable from the pod network.
+- **RBAC.**
+  - The process's ClusterRole `ui-aggregator-api` gains `impersonate` on `users` and `groups` (core) and on
+    `uids`, `userextras/principalid`, `userextras/requesthost`, `userextras/requesttokenid` and
+    `userextras/username` (`authentication.k8s.io`). No `resourceNames` (the callers are whoever Rancher
+    authenticates) and no `serviceaccounts`. The extra keys are one list (`UI_AGG_FORWARDED_EXTRAS`) that
+    both the rule and the code's refusal read.
+  - **What this power means.** Kubernetes cannot narrow impersonation to "whoever is calling now". With
+    these rules, the `dev-system/ui-aggregator-api` ServiceAccount can make any request as any user with
+    any groups, `system:masters` included, so anything that can act as that account (its token, which is
+    in its pod; anyone who can exec into that pod, or create pods in dev-system that mount it; anyone who
+    can change its source ConfigMap or Deployment, which is how the page installs it) can do anything on
+    the cluster. The aggregator's code, and whoever can change it, are therefore part of the cluster's
+    trust base, as the apiserver's own front-proxy CA key already is (the apiserver itself accepts that
+    CA's client certificates as any user). The code above is the only narrowing; keep it small, and treat
+    a change to `impersonate.mjs`, `front-proxy.mjs` or the route as a change to the cluster's
+    authorization.
+  - The new ClusterRole `ui-aggregator-api-workspace-scale` (`get`, `patch`, `update` on `workspaces/scale`)
+    is bound to no one: it carries `rbac.authorization.k8s.io/aggregate-to-admin` and `aggregate-to-edit`,
+    so Kubernetes' `admin` and `edit` (which already grant `patch deployments/scale`) gain it, and the two
+    authorizations agree about who may stop a workspace. Kept current with `ensureVersioned` like the
+    other roles (its rules; the labels are written when it is created).
+  - **Who can.** The owner (`user-r4mdd`, a Rancher admin) holds `cluster-admin` on this cluster
+    (`globaladmin-user-r4mdd`, read on 2026-11-15), so both checks pass. A non-admin Rancher user needs, in
+    `dev-{name}`: `patch` on `workspaces/scale` in `ui.dev-extension.ourhome.dev` (the first check) and
+    `patch` on `deployments/scale` in `apps` (the second), and access to the local cluster through
+    Rancher to reach the page at all. One RoleBinding in `dev-{name}` to `edit` (or `admin`) gives both.
+    Rancher's project roles do not: `project-member` and `project-owner` here are plain rules, not
+    aggregated from `edit`, and the workspace namespaces are in no Rancher project (read on 2026-11-15).
+    C6 is where per-person roles are installed.
+- **The page.** `setWorkspaceRunning(name, false)` calls `stopWorkspace`, which `PATCH`es the scale
+  through Rancher's proxy (`/k8s/clusters/local/apis/...`, merge patch `{"spec":{"replicas":0}}`), so the
+  request carries the person. dev-api's `/running` is the fallback only when the aggregator answers 404
+  (the group is not served, or an older pod in a roll does not know the resource) or 503 (the APIService
+  is not available, or the process may not impersonate yet). A 403 is the person's answer and is shown
+  (the list's and the detail page's error line say the apiserver's message), never routed around through
+  dev-api's account. Which path each stop took: `window.__devCalls.writes()` lists the latest twenty
+  (`{action: 'stop', name, path: 'ui-aggregator-api' | 'dev-api', status, why, at}`), and the call report
+  counts `write:stop via ui-aggregator-api` (or `via dev-api`) beside `k8s:patch workspaces/scale`.
+  What a stop through dev-api also did, and this one does not: `workspaceMoved` (marks the workspace's
+  pull request to be read again, unrelated to a stop) and `kickStatusTick` (statuses derived after 300 ms
+  instead of on the next 15 s tick). The registrar was never nudged by a stop, so the list catches up on
+  its 15 s tick as before; the detail page reads its Deployment itself and shows Stopped at once.
+- **managedFields and who made the write.** The field manager is `ui-aggregator-api:<username>`, so the
+  Deployment's `metadata.managedFields` gets an entry `{manager: "ui-aggregator-api:user-r4mdd",
+  operation: "Update", subresource: "scale", fieldsV1: {"f:spec": {"f:replicas": {}}}}` (the
+  `subresource` field as Kubernetes records it since 1.22, expected rather than read). The manager string
+  is the process's claim. The apiserver's own record of who made the write is its audit log (`user` the
+  aggregator's ServiceAccount, `impersonatedUser` the person), if k3s is writing one (not known: it is a
+  node flag, not readable through the API), and its 403s, which name the person because it authorized
+  the write as them.
+- **Sizes.** ui-aggregator-api 42,057 bytes (43,478 as the PUT carries it; budget 60,000; C1 was 28,100),
+  the growth being the client, the resource and the route. dev-api unchanged (760,471; it ships gzipped
+  behind its loader). external-services-api unchanged (143,846). `boot.sh`, `terminal-tools.sh`,
+  `tmux.conf` unchanged; no API version changed.
+- **Rollout** (the first page load of C2's release, as admin):
+  1. The page writes the new source and rolls the aggregator; the C1 pod serves until the new one is
+     Ready. Meanwhile a stop meets the C1 pod, which answers the scale's path 404: the page falls back to
+     dev-api.
+  2. The APIService is stamped with an older release, so the page writes the roles: the ClusterRole
+     gains `impersonate` (the new pod may already be Ready: a stop in those seconds is refused by the
+     apiserver as "cannot impersonate", answered 503, and falls back), and the scale role is created and
+     aggregated into `admin` and `edit` by the controller within a second. Then the gate restamps the
+     APIService.
+  3. A tab still on an older release stops through dev-api, as before, and leaves the later-stamped roles
+     alone.
+  Discovery after it: the APIService stays Available (its check reads the same per-version list, now
+  three resources); confirm `kubectl api-resources` still exits 0 (below), since a discovery failure is
+  the namespace stall.
+- **Rolling back.** As the checkpoint says: check out the commit before C2 (`7a6d739f`, release 0.3.787),
+  set the next unused version, build, publish, install. That release's page rewrites the aggregator's source (a later version than C2's) and
+  its ClusterRole's rules (dropping `impersonate`), and its stops go to dev-api. It does not know
+  `ui-aggregator-api-workspace-scale`: remove it by hand (`kubectl delete clusterrole
+  ui-aggregator-api-workspace-scale`; harmless if left, it grants a resource nothing serves). To take
+  only the power away at once, without a release: `kubectl edit clusterrole ui-aggregator-api` and delete
+  the two `impersonate` rules; stops then answer 503 and fall back to dev-api. Removing the whole
+  aggregator: as C1's list, with `ui-aggregator-api-workspace-scale` added to step 5's ClusterRoles.
+- **Not covered.** Starts (above). A downstream cluster (the page talks to `local`, as every workspace's
+  Deployment is there). A caller that is a service account, or in `system:masters`, or carries other extras
+  (refused, by design). Rancher project roles granting the resource (none do yet). The discovery claims
+  marked "as remembered" were not read in this pass; the live check below confirms the outcome.
+- **Tests** (`tests/refactor-stepC2.test.mjs`, 15). The headers from a vouched identity, exactly (user,
+  a line per group, uid, a line per extra value); copies, literals, refusals and mutation; service
+  accounts, `system:masters` and stray extras. Over real TLS end to end, with a fake apiserver over TLS
+  recording what arrives: a PATCH with a forged body, query and `Impersonate-*` headers becomes exactly
+  `{"spec":{"replicas":0}}` with `fieldManager=ui-aggregator-api:user-r4mdd` as the person, a line per
+  group (one with a comma); logged and counted, and `/status` names no one. No call without the front
+  proxy's certificate, with a forged one, with no user, or as a refused identity, from the route or the
+  client. The apiserver's 403 passed through, "cannot impersonate" as 503, unreachable as 502. Discovery;
+  the path; get, update, patch, dry run, every refusal before a call; a 413; a read counted as a read.
+  The RBAC bodies and install order. That the bundle builds `Impersonate-` only in one function and calls
+  the client only from the route. The page's fallback (404 and 503 fall back; 401, 403, 409, 422, 5xx and
+  network errors do not) and its wiring. The size budget. C1's tests changed where C2 legitimately
+  changed them (the resource list, the ClusterRole's rules, the builtin count), and workspace-service's
+  "only through dev-api" test now says a stop is the aggregator's.
+- **To verify (read-only where possible), on a throwaway workspace `<ws>`** (namespace `dev-<ws>`), after
+  a page on C2's release has loaded and the pods settled. `$B` is
+  `https://rancher.ourhome.dev/k8s/clusters/local` and `-H "Authorization: Bearer $(cat rtok)"` is on each
+  curl (never print it).
+  - **The process and discovery:** `$B/api/v1/namespaces/dev-system/services/https:ui-aggregator-api:443/proxy/status`:
+    `release` C2's, `ready` true, `impersonated` all zero. `$B/apis/ui.dev-extension.ourhome.dev/v1alpha1`:
+    the three resources. The APIService `Available` `True`. `kubectl api-resources` exits 0 with no
+    `couldn't get resource list` line for the group (the namespace-stall guard), and the aggregated
+    document (`$B/apis` with `Accept: application/json;g=apidiscovery.k8s.io;v=v2;as=APIGroupDiscoveryList`)
+    shows the group not stale, `workspaces` with `responseKind` `Workspace` and a `scale` subresource.
+  - **The RBAC:** `$B/apis/rbac.authorization.k8s.io/v1/clusterroles/ui-aggregator-api` has the two
+    `impersonate` rules; `.../clusterroles/ui-aggregator-api-workspace-scale` exists with the two
+    aggregation labels; `.../clusterroles/edit` and `.../admin` now list `workspaces/scale` in the group.
+  - **A read as the person, before the write:** `$B/apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-<ws>/workspaces/<ws>/scale`
+    answers a `Scale` named `<ws>`, `spec.replicas` 1, and `/status` `impersonated.reads` goes to 1. This
+    exercises the whole chain (Rancher, the apiserver's first check, the front proxy, the impersonated
+    call and the second check) without changing anything.
+  - **The action from the page:** on Workspaces, Stop on `<ws>` (or its detail page's Restart). In the
+    tab's console, `window.__devCalls.writes()` ends with `{action: 'stop', name: '<ws>', path:
+    'ui-aggregator-api', status: 200, why: ''}`, and `window.__devCalls.report(5).perMinute` has
+    `write:stop via ui-aggregator-api` and `k8s:patch workspaces/scale` and no `write:stop via dev-api` or
+    `dev-api:POST /workspaces/{name}/running`: the fallback was not used.
+  - **Who made the write:** `$B/apis/apps/v1/namespaces/dev-<ws>/deployments/dev-<ws>`, its
+    `metadata.managedFields`: an entry with `manager` `ui-aggregator-api:user-r4mdd`, `subresource`
+    `scale`, `f:spec.f:replicas`, its `time` the stop's. The process's log
+    (`$B/api/v1/namespaces/dev-system/pods/<ui-aggregator-api pod>/log?tailLines=50`) has `as user-r4mdd:
+    PATCH /apis/apps/v1/namespaces/dev-<ws>/deployments/dev-<ws>/scale (patch replicas 0) answered 200`.
+    The apiserver's audit log, if k3s writes one on the node, has the PATCH with `impersonatedUser`
+    `user-r4mdd`.
+  - **The counters:** `/status` `impersonated.writes` 1, `byStatus` `{"200": 2}` (the read and the stop),
+    `lastWrite.what` the PATCH above with `(patch replicas 0)`, `status` 200, `refused` `{}`.
+  - **A person without the right gets a 403** (this needs a second user, which the owner cannot make; so
+    two checks instead). First, the apiserver's authorizer for both checks, with SubjectAccessReviews
+    (a POST that stores nothing): `POST $B/apis/authorization.k8s.io/v1/subjectaccessreviews` with
+    `{"apiVersion":"authorization.k8s.io/v1","kind":"SubjectAccessReview","spec":{"user":"c2-nobody","groups":["system:authenticated","system:cattle:authenticated"],"resourceAttributes":{"group":"ui.dev-extension.ourhome.dev","resource":"workspaces","subresource":"scale","verb":"patch","namespace":"dev-<ws>","name":"<ws>"}}}`
+    answers `status.allowed` false, and with `"group":"apps","resource":"deployments","subresource":"scale","name":"dev-<ws>"`
+    false too; both true for `"user":"user-r4mdd"` with the same groups. Second, the first check end to
+    end, only with a GET: `curl ... -H "Impersonate-User: c2-nobody" -H "Impersonate-Group:
+    system:authenticated" $B/apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-<ws>/workspaces/<ws>/scale`.
+    If Rancher passes the impersonation on, the answer is the apiserver's 403 (`User "c2-nobody" cannot
+    get resource "workspaces/scale" ...`); if Rancher drops the header it is a 200 as the owner, which
+    changes nothing. Never try that with a PATCH: a dropped header would stop the workspace as the owner.
+    The second check's 403 passed through the process is covered by the tests.
+
 ### C2 onwards, proposed
 
-- **C2, writes as the caller.** The process gets an impersonating client: its apiserver client with
+- **C2, writes as the caller.** (Built: see "C2, as built" above. What changed from this proposal:
+  only the stop moved, since a start is more than a scale.) The process gets an impersonating client: its apiserver client with
   `Impersonate-User`, `-Group`, `-Uid` and `-Extra-*` set from the front proxy's identity, used for
   nothing but a request this caller made. Its ClusterRole grows `impersonate` on `users`, `groups`,
   `uids` and `userextras/*` (Kubernetes cannot narrow impersonation to "whoever is calling", so the

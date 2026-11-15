@@ -23,7 +23,8 @@
 // certificate at all, so a request sent through them (with any headers it likes) is refused too.
 //
 // Pure: the TLS verdict and the headers are handed in, so the tests drive it with real certificates
-// over a real handshake and without one.
+// over a real handshake and without one. Since step C2 the process acts as the identities this makes
+// (impersonate.mjs), so each is frozen and remembered here, and only one remembered here is acted as.
 
 /** Where the apiserver publishes its front proxy's CA and header names. */
 export const UI_AGG_AUTH_NAMESPACE = 'kube-system';
@@ -77,6 +78,18 @@ export function uiAggRefusalMessage(why) {
   return `${ UI_AGG_REFUSALS[why] || why }; call it through the apiserver instead`;
 }
 
+/**
+ * The identities this module made, and so the only ones the process may act as (impersonate.mjs).
+ * A WeakSet rather than a flag on the object, because a flag could be copied onto an object built
+ * from a request body; membership cannot.
+ */
+const uiAggVouchedFor = new WeakSet();
+
+/** Whether `identity` is one uiAggIdentity made for a request the front proxy carried. */
+export function uiAggVouched(identity) {
+  return !!identity && typeof identity === 'object' && uiAggVouchedFor.has(identity);
+}
+
 /** Every non-empty value of the named headers, in order, each header line one value. */
 function uiAggHeaderValues(headers, names) {
   return names.flatMap((name) => (headers[name] || []).map((value) => String(value).trim()).filter(Boolean));
@@ -127,11 +140,19 @@ export function uiAggIdentity(tls, headers, config) {
     extra[key] = [...(extra[key] || []), ...lines.map(String)];
   }
   const uid = uiAggHeaderValues(headers, config.uidHeaders)[0] || '';
-
-  return {
-    user: {
-      username, ...(uid ? { uid } : {}), groups: uiAggHeaderValues(headers, config.groupHeaders), extra,
-    },
+  // Frozen all the way down: the process may act as this identity (impersonate.mjs), so nothing that
+  // handles the request afterwards can change who it names.
+  const identity = Object.freeze({
+    user: Object.freeze({
+      username,
+      ...(uid ? { uid } : {}),
+      groups: Object.freeze(uiAggHeaderValues(headers, config.groupHeaders)),
+      extra:  Object.freeze(Object.fromEntries(Object.entries(extra).map(([key, values]) => [key, Object.freeze(values)]))),
+    }),
     frontProxy: tls.commonName,
-  };
+  });
+
+  uiAggVouchedFor.add(identity);
+
+  return identity;
 }
