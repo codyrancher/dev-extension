@@ -59,7 +59,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 4 | Delete dead and per-tab paths; memo pod names; trim the sweep; dev-terminal repair moved from step 11 | done | 0.3.758 |
 | 5 | `/vpn`, `/tools` and secrets pushed, with adaptive floors | done | 0.3.759 |
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
-| A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | doing (A1-A4, A5a, A5b done; A5c next) | 0.3.761-0.3.774 |
+| A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | doing (B1 built, to verify live) | |
 | C | ui-aggregator-api as an aggregated API that knows the caller | todo | |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
@@ -210,6 +210,40 @@ agents-api is started and supervised by dev-api (the lease holder) instead of by
   falls back to exec. Every dev-api rollout and agents-api restart now drops open terminals once, and they
   reconnect while visible. Follow-up: a terminal holds its socket even in chat view (as before); connect on
   show instead.
+- **A5c (0.3.775-0.3.776): an open chat pushed.** agents-api follows the transcript, the hook's state and
+  the pane and sends a read when one moves; dev-api pipes the page's WebSocket to it. Two idle minutes with
+  a chat open: page `/agents-api/chat` 40 → 0 a minute, page total 73.8 → 30.5, dev-api to agents-api 44
+  → 2. From `POST …/type`: the user's line on the socket 578 ms, claude's reply on it 2044 ms and on the
+  page 2062 ms (the reply is claude's own time; the push adds milliseconds).
+- **An upgrade's query never reaches dev-api (fixed in 0.3.776).** Through Rancher's proxy and the
+  apiserver's service proxy a WebSocket upgrade arrives with no query string: every chat socket was refused
+  ("Bad proj.") and fell back to polling, and every terminal opened as claude at 80x24 whatever it asked.
+  Both sockets carry their ask as a base64url path segment now (`socket-ask.mjs`); proved through the real
+  proxy ("Bad sub." for the path form where the query form says "Bad proj.").
+- **agents-api stranded by a seed swap (fixed in 0.3.778).** agents-api started 55 s after 0.3.776 wrote
+  the seed, before the kubelet had swapped it in; the swap deleted the timestamped directory Node had
+  resolved it into, so every module not yet imported - `pane-send.mjs` among them - failed for the life of
+  the process: typing into any pane failed with "pane-send.mjs is not in its seed". Seed modules now load
+  through the mount and retry; every answer carries `X-State-Seed` and dev-api replaces a stale process;
+  `GET /seed`, asked once at dev-api's start, replaced the stranded one (404 → restart, 27 s). Typing
+  verified again after it.
+- **The sidebar's "dev-api is not answering" on a refresh (fixed in 0.3.777).** One failed `/registrar`
+  read put it up at once. The read is now shared by concurrent callers, asked again after 1 s and 3 s, and
+  the warning waits for 20 s of silence, with why in its tooltip. Verified with dev-api blocked for one
+  tab: no warning for 50 s, the warning with "Failed to fetch" at the next sweep, gone 40 s after unblocking.
+- **Seen, not yet owned by a step:** a workspace page opens about seven exec sockets into the workspace's
+  own pod (`workspace-tools.ts`), and the file explorer and chat thumbnails still exec into the agent pod.
+
+### Defaults taken for the owner's open questions (2026-11-15)
+
+The owner asked for the remaining steps to be finished; where a step depends on an open question in
+`proposed-model.md` §7, the conservative default is taken and noted here:
+1. One person per cluster (as the code describes itself): one watch set, one queue.
+2. Legacy (non-`lte-`) workspaces remain (`issue-18062`, `issue-19351`), so `autoStopIdle` stays for them.
+3. The `dev-workspaces` registrar ConfigMap is kept.
+5. Writes are forwarded to the lease holder (step 12), rather than `Recreate` rollouts.
+6. Number-keyed review routes keep working; the skills in ai-skills-priv are not edited (saving a skill
+   re-prepares running workspaces).
 - **The A4a exec fallback is removed (0.3.771).** It covered the window between a new dev-api and
   agents-api serving the new routes; the window closed on this cluster with one supervised restart. A
   route agents-api does not serve is now the 503 that says so, after one restart, and nothing is exec'd.
