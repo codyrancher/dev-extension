@@ -61,18 +61,23 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | done in shadow (B1-B4b live; B4c's events in shadow until the switch, judged after a week of real traffic, about 2026-11-22) | 0.3.779-0.3.785 |
-| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1-C5 done; C6 next) | 0.3.786- |
+| C | ui-aggregator-api as an aggregated API that knows the caller | done (C1-C5; C6 skipped: one person per cluster) | 0.3.786-0.3.792 |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
 | 10 | One Kubernetes informer in dev-api | todo | |
 | 11 | Retire the browser's reconcilers (installation stays) | todo | |
 | 12 | A real Lease object; writes forwarded to the holder | todo | |
-| 13 | Prefs `PATCH`, owner on writes | todo | |
+| 13 | Prefs `PATCH` (owner on writes skipped: one person per cluster) | todo | |
 | 14 | Review doc keyed by repo, atomic submit, composed frames | todo | |
 | 17 | Identity labels and backfill | todo | |
 | 21 | One artifact keeper, hygiene | todo | |
 
 Each step's change, value, risk and verification are in `proposed-model.md` §6 (steps A, B and C are
 defined by the partition above; their verification is written into this file when they start).
+
+**One person per cluster (owner, 2026-11-15).** The cluster has one user, so the refactor skips what only
+makes it multi-tenant: C6 (narrowing dev-api's audience, per-person roles), the "owner on writes" half of
+step 13, and the per-kind stream roles C5 left room for. The caller-identity machinery C1-C5 built stays as
+it is. `proposed-model.md`'s open question 1 is answered: one person.
 
 ## Baseline (step 0, measured)
 
