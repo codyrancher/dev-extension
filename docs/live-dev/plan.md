@@ -22,7 +22,7 @@ Proposal, 2026-11-14. Research and planning only: nothing was changed in any rep
    - Each runs code from the shared disk and is hot-swapped, keeping the last good copy.
    - The live UI picks its backends per page load. The stable UI never sees them.
 6. **Ship = the agent pushes `main` with a version bump.**
-   - dev-api's release runner builds in the cluster, publishes the `charts` branch and installs through Rancher's catalog.
+   - dev-api's release runner builds in the cluster and publishes the `charts` branch; an open admin tab installs it through Rancher's catalog as the person (decision 5).
    - It watches the rollout, and if the rollout fails it rolls back with a pin.
 
 ```mermaid
@@ -165,7 +165,7 @@ flowchart LR
 5. **Flip back:** the pill's **Stable ↩**, or `?dev-channel=stable`. One reload.
 6. **Ship.** **Ship** in the Live tab:
    1. The agent rebases on `origin/main`, regenerates (`gen-dev-api`, `gen-seed`, `gen-ext-api`), runs the tests, bumps the version, and pushes `main`.
-   2. dev-api's release runner builds 0.3.779 in the cluster, publishes it and installs it. The Live tab shows each step.
+   2. dev-api's release runner builds 0.3.779 in the cluster and publishes it, and the owner's open tab installs it as them (§8). The Live tab shows each step.
    3. Every tab gets "0.3.779 installed: reload". The live tab gets "your change is in stable: switch to stable and end the experiment?"
 7. **Broken edit.** The build fails, `dev-live` keeps serving #43, and the Live tab shows the first error, with the log behind a click.
    - A bundle that builds but throws at init makes the live tab fall back to stable by itself, with the reason in the pill (§6.4).
@@ -265,6 +265,7 @@ spec:
 - Today's `index.ts` body, with all its imports and the three global stylesheets, moves to `main.ts`.
 - Webpack evaluates a module only on its first `require`, so a bundle whose gate returns early injects no CSS, starts no timers and installs nothing.
 - `channel.ts` holds the channel logic. `CHANNEL` is `process.env.DEV_CHANNEL`, which is `'live'` only in dev-live builds and `'stable'` in releases.
+- **The channel holds for the life of the tab** (decision 1). It is read from `sessionStorage` at every page load, never from the URL alone, so route changes inside the dashboard, reloads, cluster switches and Rancher's sign-in redirect all keep a live tab live. `?dev-channel=` only sets it, and only the pill's **Stable ↩** (or `?dev-channel=stable`) ends it. A tab opened from a live tab starts stable, except through **Open live tab**.
 
 ```ts
 // index.ts
@@ -418,6 +419,7 @@ export default function(plugin: IPlugin, internal: any): void {
 - **Phase 0b:** one module (`channel.ts`) owns every service address: `devApiBase()`, used by the about 10 call sites that now hard-code `http:dev-api:8080`.
   - A stable build always answers `dev-api`.
   - A live build answers from `window.__devLiveConfig.backends`, which `dev-live` writes into the entry per request from the slot's modes and each twin's health. For example `{"dev-api": "dev-api-live"}` when dev-api-live is serving, and `dev-api` otherwise.
+- **One acceptance swaps everything** (decision 3). Live backends run under the stable services' accounts; the only gate is the person. An agent never binds the slot or flips a piece to live, and the owner's **Ship** is the acceptance: the UI and every backend changed on the branch reach stable together in one release, never piece by piece.
 - **The decision is per page load, not per call.** Per-call fallback would split reads from writes between two services.
   - If the live twin dies mid-session, the live tab shows a banner: "live dev-api stopped: reload to use stable dev-api".
 - **dev-api-live picks its own downstreams** from env: `AGENTS_API_URL=http://agents-api-live.dev-agents.svc:8112` when that piece is live.
@@ -464,12 +466,14 @@ This is today's rule ("a push without a version bump publishes nothing"), kept.
   4. `alpine/git`: force-push `charts` as one commit keeping 10 versions, exactly as `publish-local.sh` does.
 - The Job's log streams into the `/live` record's `release` field.
 
-**Install, the `install-local.sh` loop ported into dev-api:**
-1. Wait until `http://dev-extension-repo.dev-system/index.yaml` lists the version.
-2. Patch the ClusterRepo's `spec.forceUpdate` (an apiserver write; dev-api's ClusterRole gains `patch` on `clusterrepos.catalog.cattle.io` named `dev-extension`).
-3. POST `/v1/catalog.cattle.io.clusterrepos/dev-extension?action=upgrade` to Rancher, using **a Rancher token a dashboard handed over**. dev-api already keeps those for workspace setups (memory `dev-extension-workspace-service`).
-4. Retry until `uiplugin/dev-extension` reports the version.
-- No token: the release waits at `needs: rancher-token`, and any open page completes the step, the way setups do today.
+**Install, as the current user** (decisions 5 and 9). No Rancher token is handed over, and dev-api gains no catalog rights. The runner publishes, then pushes `release.ready` with the version on `/live`; an open admin tab finishes the install with its own session, `install-local.sh`'s loop ported into the page:
+1. Take the release's `installing` claim, a rev'd write on `/live`, so that of two open admin tabs exactly one upgrades.
+2. Wait until `http://dev-extension-repo.dev-system/index.yaml` lists the version (the runner has already seen it; the tab reads `release.ready`).
+3. Patch the ClusterRepo's `spec.forceUpdate` as the person, the way the page's install step writes today.
+4. POST `/v1/catalog.cattle.io.clusterrepos/dev-extension?action=upgrade` with the tab's own session.
+5. Retry until `uiplugin/dev-extension` reports the version, then record `installed` on `/live`.
+- No admin tab open: the release waits at `needs: an admin page`, and the next admin page load finishes it. "Auto-update once the build is complete" therefore holds whenever the owner has a tab open, which is the case while shipping.
+- Backend installation stays in the browser as well (decision 9): the release Job builds and publishes and installs nothing, so there is one install path, the one every release already takes.
 
 **The backends** roll the way they always do: the first page that loads the new bundle runs `installDevResources` and `ensureAgent`, with version labels and "never roll on a failed write".
 - The runner pushes `release.installed` to every tab: "0.3.779 installed: reload". The live tab also gets "your change is in stable" when the release contains the live branch's commits (`git merge-base --is-ancestor`, done in the Job).
@@ -486,8 +490,8 @@ flowchart TD
   W --> J["Job dev-release-v: clone, test, build-pkg, chart, push charts"]
   J -->|fails| JF["nothing published; Live tab shows the log; stable untouched"]
   J --> R["dev-extension-repo serves v (about 15 s)"]
-  R --> I["forceUpdate + ?action=upgrade (handed-over token)"]
-  I -->|no token| NT["needs: rancher-token; any open page completes it"]
+  R --> I["an admin tab: forceUpdate + ?action=upgrade as the person"]
+  I -->|no admin tab| NT["needs: an admin page; the next admin load completes it"]
   I --> U["UIPlugin dev-extension = v"]
   U --> B["first page load: installers roll dev-api / ext-api / agent seed"]
   B --> V{"labels = v and services answer within 10 min?"}
@@ -576,7 +580,7 @@ flowchart TD
 - **A pinned first tab, "Live", in the global drawer** (`components/AgentPanel.vue`, in its `ConversationTabbed`). It is not closable and carries a status dot: grey off, blue building, green ok, amber failed but serving last good, red not serving.
 - It is in **both** bundles, so the owner can ask and watch from a stable tab.
 - The phone list (`GlobalConversations.vue`) gets a "Live" row that opens the same view.
-- Admin-only, like the drawer (`isAdminUser`).
+- **Admin-only** (decision 5): the Live tab, the pill, **Open live tab**, **Ship** and the install hand-off show only for `isAdminUser`, like the drawer. A non-admin's tabs load the live UIPlugin's gate and nothing else (decision 10).
 
 **What it shows:**
 
@@ -602,13 +606,13 @@ UI live #44 │ dev-api [stable|live #12 ok] │ ext-api [stable] │ agents-api
 
 ## 12. Staying inside this cluster's limits
 
-**The facts:** one node with 12 cores and 62 GiB. The usual killer is CPU starvation from many webpacks rebuilding together (k3s lease renewal fails), not memory. A second webpack in a workspace pod OOM-killed it. The owner capped dev servers at three.
+**The facts:** one node with 12 cores and 62 GiB. The usual killer is CPU starvation from many webpacks rebuilding together (k3s lease renewal fails), not memory. A second webpack in a workspace pod OOM-killed it. The owner capped dev servers at three, so that agents working several issues at once cannot start too many; the live build has its own slot outside them (decision 2).
 
 | Consumer | Budget | How it is held to it |
 |---|---|---|
 | `dev-live` watch build | Requests 500m / 1.5Gi, limits 2 cpu / 3Gi (to be measured: a library build of one package, not a dashboard) | nice 15 + ionice idle, the load gate, `aggregateTimeout` 1.5 s, node_modules not watched (inotify) |
-| The release Job | Limits 3 cpu / 4Gi, nice 19 | One at a time. **It shares one "extension build" slot with dev-live:** the runner pauses dev-live's watcher (SIGSTOP the webpack child) for the release's minutes. |
-| The webpack cap | `TOOL_LIMITS` becomes a pool: `dev-server` + `dev-live` + `release` ≤ 3 | `toolSlotRefusal` already words a refusal. The Live tab shows "waiting for a slot: <who holds them>". |
+| The release Job | Limits 3 cpu / 4Gi, nice 19 | One at a time. **It shares the reserved "extension build" slot with dev-live:** the runner pauses dev-live's watcher (SIGSTOP the webpack child) for the release's minutes. |
+| The webpack cap | `TOOL_LIMITS` keeps `dev-server: 3` for the agents and gains `extension-build: 1`, reserved for dev-live and the release (decision 2): at most four webpacks on the node | The load gate (1.5 × cores) still holds every build back; the Live tab shows "waiting for the load gate" rather than a slot refusal. |
 | dev-api-live (+ ext-api-live) | About 300 MB each | Leased with the slot, off unless toggled |
 | agents-api on 8112 | About 100 MB, plus `sessions.sh states-all` every 5 s | Off unless toggled. It stops after 30 min with no live tab. |
 | Disk | About 20 MB × 10 builds, plus the seed and dev-api dirs, under 300 MB | Swept by dev-live and the release runner |
@@ -624,11 +628,11 @@ It adds no parallel stack. Each part goes to the service that already owns that 
 
 | Service | Its part in live dev |
 |---|---|
-| **dev-api** (Kubernetes layer, event source, lease holder) | The `/live` record (rev'd, pushed); binding; rendering and leasing `dev-live`, the twins and the live UIPlugin (as with tools); following `dev-live`'s events; the release runner and install; verification and pin rollback |
+| **dev-api** (Kubernetes layer, event source, lease holder) | The `/live` record (rev'd, pushed); binding; rendering and leasing `dev-live`, the twins and the live UIPlugin (as with tools); following `dev-live`'s events; the release runner (the install is an admin tab's, decision 5); verification and pin rollback |
 | **ui-aggregator-api** (step C) | The UI's path to `/live/*`. Choosing a backend per tab is the aggregator's job: a live module, registered as its own API group only while it is up (7.6). Until C lands, this is the service-proxy name in `channel.ts`. |
 | **agents-api** | Nothing new for Phases 1–3: the experiment's conversation is an ordinary workspace conversation. Phase 4 runs a second instance, not new code. |
 | **external-services-api** (step B) | `main`'s head for the runner, the charts push credential through its credential helper, and later its own live twin |
-| **The page** | Still installs the stable services (the partition's rule). It gains the gate, the pill and the Live tab. Live builds install nothing. |
+| **The page** | Still installs the stable services (the partition's rule), and finishes each release's catalog upgrade as the person (decision 5). It gains the gate, the pill and the Live tab. Live builds install nothing. |
 
 **Sequencing with the refactor:**
 - Phases 0–2 depend on nothing in B or C.
@@ -651,7 +655,7 @@ Each phase ships on its own and is verified live before the next, as in refactor
 | **0e** | Rewrite `pkg/dev-extension/CLAUDE.md` | Agents stop following Studio-era instructions | None | Read-through |
 | **1a: first slice** | `/live` record and routes in dev-api; `dev-live` (watch build, last-good server); the `dev-extension-live` UIPlugin; the pill with the toggle; `bin/live` and the rule; the experiment as an `lte-` workspace on dev-extension-priv. Live UI uses stable backends. | **The fast experiment loop** for UI changes: ask in the workspace conversation, a build in seconds, flip this tab, try it, flip back | Low: stable tabs never initialise live code, and the worst case is a fallback reload | A save is serving in under 20 s (measure). A broken edit leaves #n serving and shows the error. A bundle that throws at init makes the tab fall back with the reason. Ten flips each way with no install. A stable tab opened throughout has `window.__devChannel` undefined and no live styles. Load stays under the gate. |
 | **1b** | The Live tab in the drawer (ask, status, log, changes); the phone row; reload prompts; `live hold` | Asking from any page, without opening the workspace | Low | The CDP checks above, from the drawer |
-| **2** | Ship: the `ship` template, the release runner and Job, install with a handed-over token, verification, pin rollback, dev-api restoring its own source | **Push, then auto-update**, with no workstation and no docker | Medium: a release touches everything. Mitigated by one-at-a-time, tests, size budgets, verification and the pin. | A version-bump-only release end to end. A release whose UI init throws, rolled back by the pin. Backend rollback by unit tests plus a dry run: never break the live dev-api on purpose. |
+| **2** | Ship: the `ship` template, the release runner and Job, the install hand-off to an admin tab, verification, pin rollback, dev-api restoring its own source | **Push, then auto-update**, with no workstation and no docker | Medium: a release touches everything. Mitigated by one-at-a-time, tests, size budgets, verification and the pin. | A version-bump-only release end to end. A release whose UI init throws, rolled back by the pin. Backend rollback by unit tests plus a dry run: never break the live dev-api on purpose. |
 | **3** | dev-api-live and ext-api-live, hot swap, per-load backend choice | Backend route changes tried live | Medium: shared data, writes | A new route added live and used by the live tab while a stable tab 404s it. A syntax error keeps the previous child. A crash within 60 s reverts. `lease.json` is never touched by live. |
 | **4** | The agents-api sibling on 8112 from the live seed | agents-api changes tried live | Medium to high: the person's real conversations | Pod age unchanged, conversation count unchanged; a scratch conversation's state read through the live instance; a broken seed reverts in 15 s |
 | **5** | Later: element picker and page-context chips (Studio's "point at what you mean"); in-place swap without reload; the stub entry so stable tabs pay about 2 KB; per-tab build pins; the live aggregator group after step C | Convenience | Varies | Per item |
@@ -663,20 +667,20 @@ Each phase ships on its own and is verified live before the next, as in refactor
 
 ---
 
-## 15. Open questions for the owner
+## 15. The owner's decisions (2026-11-15)
 
-1. **Per tab or per browser?** The plan makes the channel per tab (sessionStorage), with `?dev-channel=live` links. Would you rather flip the whole browser at once?
-2. **Webpack slots.** Should `dev-live` and releases take one of the three dev-server slots (proposed), or have a reserved slot of their own?
-3. **Trust.** Live backends run a workspace's code with dev-api's rights, and the agents-api sibling runs as cluster-admin in the agent pod.
-   - The plan lets only a person bind the slot, from the UI, never an agent.
-   - Acceptable, or should live backends run under a narrower account by default?
-4. **The ship path.** Push straight to `main` with the agent bumping the version (today's practice, proposed), or a PR that you merge?
-5. **Installing from the cluster.** Proposed: dev-api calls Rancher's catalog upgrade with a handed-over Rancher token, and an open page finishes it otherwise. Alternatives: `helm upgrade` from the Job, or only nudging open tabs.
-6. **Auto-reload** on a new live build: off with a prompt (proposed), or on?
-7. **Live data.** Shared with stable, writes only on explicit routes (proposed), or an isolated copy (safer, but stale and heavier)?
-8. **One slot or several?** One live slot cluster-wide (proposed), or one per experiment, at a webpack each?
-9. **Backend installation.** Should it move out of the browser into the release runner (services bundled into the chart)? That would make "auto update" cover backends with no tab open, but it reverses the partition's "installation stays in the browser".
-10. **Visibility.** The live UIPlugin is loaded by every user's tabs (it does nothing unless that tab is live). Fine on this single-person cluster?
+1. **Per tab,** as long as a live tab stays live while its path changes: the channel is the tab's for its life (§6.3), checked in the appendix (11).
+2. **A reserved slot.** The three dev-server slots are there so agents working several issues do not start too many; `dev-live` and the release share one `extension-build` slot of their own (§12).
+3. **The manual switch is enough.** No narrower account for live backends. The owner accepts the change as a whole, and on that acceptance everything is swapped: the UI and every changed backend, in one release (§7.5).
+4. **Push straight to `main`,** with the agent bumping the version.
+5. **Install as the current user,** and show the feature only to admins: no handed-over token; an open admin tab makes the catalog upgrade with its own session (§8, §11).
+6. **Auto-reload off, with a prompt** (the recommendation).
+7. **Live data is shared with stable,** writing only through explicit routes (the proposal; "one for the whole cluster").
+8. **One live slot, cluster-wide** (the recommendation).
+9. **Left to the design: installation stays in the browser.** With decision 5 the install is an admin tab's anyway, so one install path is the cleaner one; the release Job builds and publishes only (§8).
+10. **The live UIPlugin is loaded by every tab:** fine, the cluster has one person.
+
+The cluster has one person (2026-11-15): nothing here needs a second person's access, and the refactor skips its multi-tenant parts.
 
 ---
 
@@ -711,7 +715,8 @@ Every check below is read-only or uses scratch objects, and runs before or insid
    - Confirm `contenthash` chunk names under the lib target, and that the UMD auto public path resolves `chunks/` relative to `entry.js` through the service proxy.
 5. **`--no-clean` with `--watch`.** Confirm vue-cli does not wipe the dest on each rebuild, since LiveDonePlugin copies out of staging.
 6. **The Extensions page with a failing direct plugin.** Confirm it shows an error badge and no growl, by scaling `dev-live` to 0 with the UIPlugin present, in 1a.
-7. **Rancher's catalog upgrade with a handed-over token from inside the cluster.** It is the same call `install-local.sh` makes; confirm the token kind dev-api holds is accepted on `?action=upgrade`, with a no-op upgrade to the installed version.
+7. **The install hand-off.** The page already makes the catalog upgrade with its own session in today's install step. Confirm that the `installing` claim lets exactly one of two open admin tabs upgrade, with a no-op upgrade to the installed version.
 8. **A down aggregated APIService blocks namespace deletion.** This is upstream Kubernetes behaviour. Confirm it on a throwaway k3s, not this cluster, before step C's live group.
 9. **Whether `layout.mjs` overwrites a repo's own `CLAUDE.md` / `.claude/`.** Read layout.mjs, and lay out a scratch dev-extension-priv workspace.
 10. **The cost of a second agents-api** in the agent pod: `GET /system/calls` and `/served` on both, for 10 minutes, with one live tab open.
+11. **A live tab stays live** across route changes inside the dashboard, a reload, a cluster switch and the sign-in redirect (decision 1), in 1a, by reading `window.__devChannel` after each.
