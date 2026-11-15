@@ -61,7 +61,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | done in shadow (B1-B4b live; B4c's events in shadow until the switch, judged after a week of real traffic, about 2026-11-22) | 0.3.779-0.3.785 |
-| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1, C2 done; C3 built, to verify) | 0.3.786- |
+| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1-C3 done; C4 next) | 0.3.786- |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
 | 10 | One Kubernetes informer in dev-api | todo | |
 | 11 | Retire the browser's reconcilers (installation stays) | todo | |
@@ -997,6 +997,13 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
     store's will not repeat, not to be recorded twice at the boundary.
 
 ## Step C: ui-aggregator-api
+
+### C3, verified (0.3.789)
+
+- The sidebar drew the same 33 rows before and after (no "As of"); every read the page made of the list
+  and the statuses was served by ui-aggregator-api with 200 (`window.__devCalls.reads()`).
+- dev-api believed the aggregator's caller 15 times and refused none; 5 TokenReviews, none failed (about
+  0.7 a minute). `GET /apis/ui.dev-extension.ourhome.dev/v1alpha1/workspaces` answers a `WorkspaceList` of 35.
 
 ### C2, verified (0.3.788)
 
