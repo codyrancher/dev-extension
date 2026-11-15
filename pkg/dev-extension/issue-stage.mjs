@@ -2,9 +2,9 @@
  * How far along a piece of work is, decided once.
  *
  * Two places show stages and they were deciding differently. The workspace column asks the
- * workspace's own status, which is the careful answer: `stages.ts` keeps a stored stage per
+ * workspace's own status, which is the careful answer: dev-api keeps a stored stage per
  * workspace and lets a hard GitHub fact move it, a soft signal only fill it in, and a person's
- * choice hold against everything but ground truth. The Issue tracker did none of that - it
+ * choice hold against everything but a fact they had not seen. The Issue tracker did none of that - it
  * looked the issue up in the stored stages directly, so an issue whose workspace had been
  * deleted, or that never had one, showed no stage at all even when its pull request was merged.
  *
@@ -58,7 +58,7 @@ const BOARD_STAGES = {
   done:              'merged',
 };
 
-/** The fix pipeline, in order. The same keys stages.ts stores and StageSteps draws. */
+/** The fix pipeline, in order. The same keys dev-api stores and StageSteps draws. */
 export const FIX_STAGES = ['assess', 'code', 'draft', 'review', 'feedback', 'merged'];
 
 /** Where a stage sits in the pipeline, or -1 for one this does not know. */

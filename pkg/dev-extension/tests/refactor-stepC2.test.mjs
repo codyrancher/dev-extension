@@ -44,6 +44,7 @@ import { c3Share, C3_SCATTERED } from './c3-share.mjs';
 import { c4Share, C4_SCATTERED } from './c4-share.mjs';
 import { c4bShare, C4B_SCATTERED } from './c4b-share.mjs';
 import { c5Share, C5_SCATTERED } from './c5-share.mjs';
+import { step9Share, STEP9_SCATTERED } from './step9-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -755,7 +756,7 @@ test('the size budget holds, and dev-api and external-services-api carry none of
   assert.ok(devApiAsSent() < 900_000, 'dev-api');
   // As B4c left it, but for C3's caller gate, C4a's callers' writes and C4b's automation writes, which
   // are measured out (tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).
-  assert.ok(devSource.length - c3Share(devSource) - C3_SCATTERED - c4Share(devSource) - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED <= 760_471, `dev-api ships at ${ devSource.length }, as B4c left it`);
+  assert.ok(devSource.length - c3Share(devSource) - C3_SCATTERED - c4Share(devSource) - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED <= 760_471, `dev-api ships at ${ devSource.length }, as B4c left it`);
   assert.ok(!devSource.includes('uiAgg') && !extSource.includes('uiAgg'));
   for (const name of ['function uiAggImpersonation(', 'function uiAggCallerClient(', 'async function uiAggScale(', 'function uiAggVouched(', 'function uiAggReadBody(']) {
     assert.ok(aggSource.includes(name), name);

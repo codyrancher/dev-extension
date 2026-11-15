@@ -37,7 +37,7 @@ import StageSteps from './StageSteps.vue';
 import CodeView from './code/CodeView.vue';
 import { fromRailRows } from './code/rows';
 import {
-  readStatusNow, knownStatus, provisionalStatus, agentLabel, displayTone, setManualStage, clearManualStage, isManual, workspaceTitle, markSeen, noteRepo, statusNote
+  readStatusNow, knownStatus, provisionalStatus, agentLabel, displayTone, setManualStage, clearManualStage, workspaceTitle, markSeen, noteRepo, statusNote
 } from '../workspace-status';
 import {
   stepsFor, gatherEvidence, forgetBranch, ago, commitFiles, combinedFiles, contextRows, skillsFor, skillPrompt, skillTemplate, promptVars, expandPrompt, ACTION_TEMPLATES
@@ -218,8 +218,7 @@ export default {
       autoStopped:   false,
       /** What the triage panel's footer draws: see JiraTriage's `state`. */
       triageState: { ready: false, hasChange: false, attachments: 0 },
-      /** Whether the person is holding this workspace's stage by hand, and whether the picker is open. */
-      manual:      false,
+      /** Whether the stage picker is open. Whether a stage is held by hand is the status's (`manual`). */
       stagePicker: false,
       loading:     true,
       reading:     false,
@@ -576,6 +575,23 @@ export default {
 
     current() {
       return this.status?.stage || '';
+    },
+
+    /**
+     * Whether the person is holding the stage by hand: dev-api's status says so, as every view reads
+     * it (step 9). It was this page's own minute-old copy of the stage store, which said "Stage set by
+     * hand." beside a stage the tick had already put back.
+     */
+    manual() {
+      return !!this.status?.manual;
+    },
+
+    /**
+     * Whether the stage can be held by hand: a review's or a fix's, which dev-api derives and a person
+     * may know better. A bug's is its Jira ticket's status, moved in Jira (the moves below).
+     */
+    holdable() {
+      return this.status?.kind === 'review' || this.status?.kind === 'fix';
     },
 
     currentIndex() {
@@ -1453,7 +1469,6 @@ export default {
         if (seq !== this.statusSeq) {
           return;
         }
-        this.manual = isManual(this.workspace.name);
         console.debug(`[rail] status ${ this.status?.stage } in ${ Date.now() - t0 } ms (github=${ github })`); // eslint-disable-line no-console
         // A read that worked clears what an earlier one said: a dev-api restart is a minute.
         if (github) {
@@ -1574,8 +1589,12 @@ export default {
 
     /**
      * Set the stage by hand when the heuristics have it wrong. It holds against the agent-state
-     * guesses, and is superseded only when a hard GitHub fact overtakes it (the PR merges, a real
-     * one opens, a review goes out) - so a correction sticks without freezing the work in place.
+     * guesses and against the GitHub facts it was chosen over, and is superseded only when a new
+     * one comes (the PR merges, a real one opens, a review goes out, the developer answers) - so a
+     * correction sticks without freezing the work in place.
+     *
+     * dev-api stores the choice, runs its tick and answers the status, which lands in the store
+     * `status` is read from; nothing is read again here, so no GitHub read follows a click.
      */
     async chooseStage(key) {
       this.stagePicker = false;
@@ -1583,20 +1602,16 @@ export default {
         return;
       }
       try {
-        await setManualStage(this.workspace.name, key, this.repo);
-        this.manual = true;
-        await this.refreshStatus(true);
+        await setManualStage(this.workspace.name, key);
       } catch (e) {
         this.noteError(e);
       }
     },
 
-    /** Hand the stage back to the automatic heuristics. */
+    /** Hand the stage back to the automatic heuristics: what they say now shows at once. */
     async stageToAuto() {
       try {
         await clearManualStage(this.workspace.name);
-        this.manual = false;
-        await this.refreshStatus(true);
       } catch (e) {
         this.noteError(e);
       }
@@ -3859,7 +3874,7 @@ export default {
       >
         <template #after="{ index }">
           <button
-            v-if="index === currentIndex && !lookingBack && !manual"
+            v-if="index === currentIndex && !lookingBack && !manual && holdable"
             v-clean-tooltip="'Set the stage by hand'"
             type="button"
             class="workspace-rail__stage-edit"
@@ -3878,7 +3893,7 @@ export default {
         agent-state guesses; a hard GitHub fact (a merge, a real PR, a review) still moves it on.
       -->
       <div
-        v-if="steps.length && !lookingBack && (manual || stagePicker)"
+        v-if="steps.length && holdable && !lookingBack && (manual || stagePicker)"
         class="workspace-rail__manual"
       >
         <template v-if="manual">

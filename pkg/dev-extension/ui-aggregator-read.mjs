@@ -47,6 +47,8 @@ export function uiAggStatusesOf(list) {
     holder:    String(meta.holder || ''),
     error:     String(meta.error || ''),
     statuses:  Object.fromEntries(list.items.map((item) => [item.metadata?.name, item.status])),
+    // Absent when dev-api's document had none to give (a replica that is not deriving).
+    ...(meta.stages && typeof meta.stages === 'object' ? { stages: meta.stages } : {}),
   };
 }
 

@@ -158,26 +158,33 @@ test('GET /workspaces/status answers {at, checkedAt, holder, error, statuses}', 
   const route = server.slice(server.indexOf("['GET', /^\\/workspaces\\/status$/"), server.indexOf("['POST', /^\\/workspaces\\/([a-z0-9][a-z0-9-]{0,120})\\/status\\/refresh$/"));
 
   assert.match(route, /freshWorkspaceStatuses\(\);\s+return workspaceStatusDoc\(\);/);
-  assert.match(server, /responses: {3}\{ 200: \{ description: '\{ at, checkedAt, holder, error, statuses \}' \} \}/);
+  // And `stages` since step 9: the stored stages of workspaces that have gone.
+  assert.match(server, /responses: {3}\{ 200: \{ description: '\{ at, checkedAt, holder, error, statuses, stages \}' \} \}/);
 });
 
 test('the document says it is behind when no pass has run for four ticks, and why a pass failed', () => {
-  const make = new Function('wsStatus', 'STATUS_STALE_MS', 'Date', `${ fnOf(server, 'function workspaceStatusDoc(') }\nreturn workspaceStatusDoc;`);
+  // Since step 9 the document also carries `stages` (the stored stages of workspaces that have gone)
+  // from the process that holds the store; storedStagesDoc answers null on one that does not.
+  let gone = null;
+  const make = new Function('wsStatus', 'STATUS_STALE_MS', 'Date', 'storedStagesDoc', `${ fnOf(server, 'function workspaceStatusDoc(') }\nreturn workspaceStatusDoc;`);
   const now = Date.parse('2026-11-14T12:00:00Z');
   const clock = { now: () => now, parse: Date.parse };
   const ws = {
     at: '2026-11-14T11:00:00.000Z', checkedAt: '2026-11-14T11:59:30.000Z', holder: 'dev-api-a', error: '', statuses: { 'lte-pr-1': { rev: 1 } },
   };
-  const doc = make(ws, 60_000, clock);
+  const doc = make(ws, 60_000, clock, () => gone);
 
   assert.deepEqual(doc(), {
     at: ws.at, checkedAt: ws.checkedAt, holder: 'dev-api-a', error: '', statuses: ws.statuses,
   });
+  gone = { 'issue-1': { stage: 'merged', round: 1 } };
+  assert.deepEqual(doc().stages, gone);
+  gone = null;
   ws.checkedAt = '2026-11-14T11:58:00.000Z';
   assert.match(doc().error, /stopped/, 'two minutes without a pass');
   ws.error = 'the workspaces could not be listed';
   assert.equal(doc().error, 'the workspaces could not be listed');
-  assert.equal(make({ ...ws, checkedAt: '', error: '' }, 60_000, clock)().error, '', 'nothing derived yet is nothing behind');
+  assert.equal(make({ ...ws, checkedAt: '', error: '' }, 60_000, clock, () => null)().error, '', 'nothing derived yet is nothing behind');
 });
 
 test('the heartbeat is not news, so a quiet document is not pushed every tick; its error is', () => {
@@ -250,29 +257,27 @@ test('statuses: the takers go through one versioned store, and the document is t
   assert.match(fnOf(statuses, 'async function serverRefresh('), /serverTaken\.take\(\{ \.\.\.answer\.status, name \}\)/);
   assert.doesNotMatch(statuses, /setStatus\(name, \{ \.\.\.\(workspaceStatusStore\.byName\[name\] \|\| empty\(\)\), \.\.\.fromServer\(s\) \}\)/, 'the old taker is gone');
 
-  // rev, gen and error come across; freshness is not invented; manual stays this tab's. The agent
-  // comes across too since step A3: it is dev-api's, and the tab no longer works one out.
+  // rev, gen and error come across; freshness is not invented. The agent comes across too since step
+  // A3: it is dev-api's, and the tab no longer works one out. And since step 9 `manual` and `bug`: a
+  // stage held by hand is dev-api's record, which this tab no longer keeps a copy of.
   assert.match(from, /rev: {8}Number\(s\.rev\) \|\| 0,\s+gen: {8}String\(s\.gen \?\? ''\),\s+error: {6}String\(s\.error \|\| ''\),/);
   assert.match(from, /readAt: {5}Number\(s\.readAt\) \|\| 0,/);
   assert.match(from, /agent: {6}\(s\.agent \|\| 'none'\) as AgentState,/);
-  assert.doesNotMatch(from, /Date\.now\(\)|manual:/);
+  assert.match(from, /manual: {5}!!s\.manual,\s+bug: {8}String\(s\.bug \|\| ''\),/);
+  assert.doesNotMatch(from, /Date\.now\(\)/);
 });
 
 test('statuses: a workspace dev-api derives is never worked out by the tab in its place', () => {
   const statuses = source('workspace-status.ts');
-  const readWork = fnOf(statuses, 'async function readWork(');
   const now = fnOf(statuses, 'export async function readStatusNow(');
 
-  assert.doesNotMatch(readWork, /serverRefresh|serverStatuses/, 'readWork is the tab\'s own reading only');
-  assert.match(now, /if \(serverDerives\(name\)\) \{\s+await Promise\.all\(\[github \? serverRefresh\(name\) : Promise\.resolve\(\), heardAgents\(\)\]\);\s+return knownStatus\(name\) \|\| provisionalStatus\(name\);/);
-  assert.ok(now.indexOf('const before = workspaceStatusStore.byName[name]') > now.indexOf('readWork(name)'), 'what is held is read after the reads');
-  assert.match(fnOf(statuses, 'function serverDerives('), /return server !== false && !bug && \(pr > 0 \|\| isFix\(name\)\);/);
-  // The tab's own derivation, and the stage writes it makes, only for a dev-api from before the route.
-  assert.equal((statuses.match(/if \(server === false && /g) || []).length, 2);
-  assert.doesNotMatch(statuses, /if \(!server && |if \(server && !bug/);
-  assert.match(fnOf(statuses, 'async function readStale('), /if \(server !== false\) \{\s+names = names\.filter\(\(name\) => numbers\(name\)\.bug\);/);
+  // Since step 9 the tab works out no stage at all: no reading of its own (readWork, readStale), no
+  // path for a dev-api from before the route, and a bug's status is dev-api's like the rest.
+  assert.doesNotMatch(statuses, /async function readWork\(|async function readStale\(|server === false|reconcileStage|reviewWork\(|fixWork\(|jiraDetail\(|jiraStageOf\(/);
+  assert.match(now, /await Promise\.all\(\[github && serverDerives\(name\) \? serverRefresh\(name\) : Promise\.resolve\(\), heardAgents\(\)\]\);\s+return knownStatus\(name\) \|\| \{ \.\.\.provisionalStatus\(name\), agent: agentOf\(name\) \};/);
+  assert.match(fnOf(statuses, 'function serverDerives('), /return pr > 0 \|\| !!bug \|\| isFix\(name\);/);
   // No answer is not an older dev-api: asked again, and said meanwhile.
-  assert.match(fnOf(statuses, 'function serverStatuses('), /if \(!answer\) \{\s+statusDoc\.failed = true;\s+serverAsked = null;/);
+  assert.match(fnOf(statuses, 'function serverStatuses('), /if \(!answer\?\.statuses\) \{\s+statusDoc\.failed = true;\s+serverAsked = null;/);
   // Since step C3 the read goes through ui-aggregator-api, with dev-api's route as its fallback.
   assert.match(statuses, /if \(server && statusDoc\.failed\) \{\s+void readWorkspaceStatusDoc\(\)\.then\(takeServer\)/);
 });

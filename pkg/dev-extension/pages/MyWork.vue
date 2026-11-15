@@ -38,7 +38,6 @@ import {
 } from '../jira';
 import StageSteps from '../components/StageSteps.vue';
 import DevTable from '../components/ui/DevTable.vue';
-import { storedStages } from '../stages';
 import { issuesByNumber } from '../github';
 import { issueStage } from '../issue-stage.mjs';
 import { stepsFor as stagesFor } from '../workspace-rail';
@@ -47,7 +46,9 @@ import {
 } from '../issue-table';
 import { priorityQueue, rankInputs } from '../priority';
 import { readFocusConfig } from '../focus';
-import { workspaceStatuses, readStatusNow, agentOf } from '../workspace-status';
+import {
+  workspaceStatuses, readStatusNow, agentOf, storedStages
+} from '../workspace-status';
 import { readPrefs, savePrefs } from '../prefs';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE, WORKSPACE_ROUTE, DEFAULT_APP, lteName
@@ -904,7 +905,8 @@ export default {
     /**
      * The tracker needs the issues this page already reads, plus the stored stages and whatever
      * is followed. The issues come from the `issues` section, so opening this tab after the
-     * Issues tab costs only the stages.
+     * Issues tab costs nothing more: the stages are dev-api's status document, which this tab
+     * follows anyway (step 9), where they were a read of the stage store.
      */
     async refreshTracker() {
       this.error = '';

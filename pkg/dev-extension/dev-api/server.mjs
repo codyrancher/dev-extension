@@ -43,8 +43,9 @@ import {
   AUTOMATION_BURST, SCRIPT_TIMEOUT_S, SCRIPT_TIMEOUT_MAX_S, triggersOfDef, actionOf, evaluateEvent, conditionScope, fillTemplate, cronDueAt, envFile, scriptWrapper, exitNote,
 } from './automation-rules.mjs';
 import {
-  workspaceAgents, workspaceNumbers, isFixWorkspace, reviewWork, fixWork, toDerived, reconcileRecord, displayOf, activityTimes, stageInputs,
+  workspaceAgents, workspaceNumbers, isFixWorkspace, reviewWork, fixWork, toDerived, reconcileRecord, displayOf, activityTimes, stageInputs, STAGE_TONE,
 } from '../stage-derive.mjs';
+import { jiraStageOf, TRIAGE_ACTIONS } from '../jira-steps.mjs';
 import { renderAppTemplates } from '../render-core.mjs';
 import { stampVersion } from '../versioned-store.mjs';
 import {
@@ -92,6 +93,7 @@ import { STAGING_CHARTS, IMAGE_REGISTRIES, RANCHER_REPO, stagingVersions, releas
 import { callCounter, k8sCall, shapeOf, execCallKey } from '../call-counter.mjs';
 import { callerIdentityGate } from './caller-identity.mjs';
 import { callerWritesFor, callerWriteName } from './caller-writes.mjs';
+import { stageWriterFor, stageWriteNewer, stageWriteRouteFor } from './stage-writes.mjs';
 import { automationWritesFor } from './automation-writes.mjs';
 import { secretFromList } from '../secret-stores.mjs';
 import {
@@ -755,24 +757,10 @@ const DASHBOARD_REPO = 'rancher/dashboard';
 /** The repository's own bug form with nothing filled in: where "file the issue" goes with no draft. */
 const BLANK_ISSUE_URL = `https://github.com/${ DASHBOARD_REPO }/issues/new?template=bug_report.md`;
 
-/**
- * One agent step per step of the bug-triage document, and the skill that is that step.
- *
- * Which one a bug wants is a function of the state it is sitting in, so a row offers exactly
- * one. `needsTools` is the harness's `needsProject` under the name that is true here: every
- * step runs in the bug's own workspace (the agent pod has neither the API nor a checkout), and
- * what differs is whether the step has to drive the product - reproducing and fixing want a
- * Rancher and a browser, reading a report and chasing a reporter want only Jira.
- */
-const TRIAGE_ACTIONS = {
-  review:    { skill: 'my-jira-bug-review', label: 'Review', states: ['New'], needsTools: false },
-  reproduce: { skill: 'my-jira-bug-reproduce', label: 'Reproduce', states: ['In Triage'], needsTools: true },
-  unstick:   { skill: 'my-jira-bug-stuck', label: 'Unstick', states: ['Waiting for Reporter'], needsTools: false },
-  fix:       {
-    skill: 'my-jira-bug-fix', label: 'Fix', needsTools: true,
-    states: ['To Prioritize', 'Prioritized', 'Needs Sign Off', 'In Development', 'Eng PR Review'],
-  },
-};
+// One agent step per step of the bug-triage document, and the skill that is each one, is
+// `TRIAGE_ACTIONS` in ../jira-steps.mjs, the page's table. It was copied here; since step 9 dev-api
+// inlines that module (for `jiraStageOf`, a bug's stage), and two copies of one table under one name
+// would not even load, so the page and the routes below now read the same one.
 
 /** Once a bug is past triage it is being worked, so it needs an owner. */
 const OWNED_STATES = ['In Triage', 'To Prioritize', 'Prioritized', 'Needs Sign Off', 'In Development', 'Eng PR Review', 'To Test', 'QA Working', 'Blocked'];
@@ -2370,11 +2358,21 @@ const OPENAPI = {
         responses:   { 200: { description: '{name, role}.' } },
       },
     },
+    '/workspaces/{name}/stage': {
+      put: {
+        operationId: 'holdWorkspaceStage',
+        summary:     'Hold its stage by hand, `{"stage": "review"}`, or let it go, `{"stage": null}`.',
+        description: 'The one write of a manual stage (step 9): merged into the stage store as this workspace\'s record, never replacing the store. A held stage keeps `basis`, the hard derivation it was chosen against, and stands until a hard derivation other than that one comes; letting go stores what the rules say now. Runs the status tick and answers the status; records `by` when ui-aggregator-api named the caller, and the `stage.changed` event. A bug\'s stage is its Jira ticket\'s and is not held here.',
+        responses:   {
+          200: { description: '{record, status, refreshed}.' }, 400: { description: 'Not a stage of its kind.' }, 404: { description: 'No status for it.' }, 409: { description: 'Not a review or a fix, or not written.' },
+        },
+      },
+    },
     '/workspaces/stages': {
       put: {
         operationId: 'writeStages',
         summary:     'Stage records merged into the stage store by workspace: `{"records": {"<name>": {...}}}`.',
-        description: 'The page\'s writes of the store since C4a. Each record carries who wrote it as `by`, when ui-aggregator-api named them; a `by` the request carries is dropped.',
+        description: 'The page\'s writes of the store from C4a to step 9, kept one release for a page on an older release (through dev-api\'s service proxy: ui-aggregator-api no longer forwards it); a page now writes PUT /workspaces/{name}/stage. Each record carries who wrote it as `by`, when ui-aggregator-api named them; a `by` the request carries is dropped.',
         responses:   { 200: { description: '{stages}: the store as written.' }, 400: { description: 'A name or a record that is not one.' }, 409: { description: 'Not written.' } },
       },
     },
@@ -3391,8 +3389,8 @@ const OPENAPI = {
       get: {
         operationId: 'workspaceStatuses',
         summary:     'Every workspace\'s status as dev-api derives it: stage, what it needs, title, links, the agent\'s state.',
-        description: 'Derived here, with the same code the dashboard used (stage-derive.mjs), from the pull request - read from GitHub only when the events poll says it moved - the agent\'s state, the review\'s own comments and the checkout. Writing the stage store when a stage changes is this service\'s too. Each status carries `rev` (moves when it changes), `gen` (the Installation uid: a workspace made again under the same name is another) and `error` (why its last read failed). `at` is when the statuses last changed, `checkedAt` when they were last derived and by `holder`, and `error` why they are behind; a page shows "as of" then rather than deriving them itself.',
-        responses:   { 200: { description: '{ at, checkedAt, holder, error, statuses }' } },
+        description: 'Derived here, with the same code the dashboard used (stage-derive.mjs), from the pull request - read from GitHub only when the events poll says it moved - the agent\'s state, the review\'s own comments and the checkout; a SURE bug\'s from its Jira ticket (jiraStageOf), read every five minutes. Writing the stage store when a stage changes is this service\'s alone (step 9), and a status says `manual` when its stage is held by hand. Each status carries `rev` (moves when it changes), `gen` (the Installation uid: a workspace made again under the same name is another) and `error` (why its last read failed). `at` is when the statuses last changed, `checkedAt` when they were last derived and by `holder`, and `error` why they are behind; a page shows "as of" then rather than deriving them itself. `stages` is the stored `{stage, round}` of each workspace that has no status (one deleted), from the process deriving.',
+        responses:   { 200: { description: '{ at, checkedAt, holder, error, statuses, stages }' } },
       },
     },
     '/workspaces/{workspace}/status/refresh': {
@@ -7845,8 +7843,11 @@ const routes = [
   ['POST', /^\/workspaces$/, async(m, url, body, req) => workspaceRequest(body, req, { wait: Number(url.searchParams.get('wait')) || 0 })],
   // C4a: the page's stage store and a person's preferences, written here with who wrote them
   // (caller-writes.mjs) rather than by the page through Steve, which it still does while these are absent.
+  // Kept one release, for a page on an older release: a page now holds a stage with PUT /workspaces/<name>/stage.
   ['PUT', /^\/workspaces\/stages$/, async(m, url, body, req) => callerWrites.stages(body, req)],
   ['PUT', /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})$/, async(m, url, body, req) => callerWrites.prefs(m[1], body, req)],
+  // A stage held by hand, or let go: the one write of a manual stage since step 9 (stage-writes.mjs).
+  ['PUT', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,120})\/stage$/, async(m, url, body, req) => stageChoose(m[1], body, req)],
   ['GET', /^\/workspaces\/setup$/, async() => {
     wsSetupLoad();
 
@@ -11119,13 +11120,16 @@ function slimStages(stages) {
 }
 
 async function takeStages(text) {
-  let after;
+  let read;
 
   try {
-    after = JSON.parse(text || '{}') || {};
+    read = JSON.parse(text || '{}') || {};
   } catch {
     return;
   }
+  // A read queued before a write this process made and recorded (stageWritten) is not news: per
+  // workspace, the newer record stands, so it is neither diffed backwards nor put back in the copy.
+  const after = stageWriteNewer(wsStatus.stored, read);
   const events = stageEvents(auto.state.stages, after, new Date().toISOString());
 
   wsStatus.stored = after;
@@ -11150,6 +11154,11 @@ async function readStagesMap() {
  * The stage store, watched. Every process watches - it is one long request - and the one
  * recording takes what arrives on its next tick, which this brings forward. A watch the apiserver
  * ends (it ends them all eventually) is reopened from a fresh read.
+ *
+ * Since step 9 dev-api is the store's one writer and the process that records events records its
+ * own writes' as it makes them (stageWritten), so this sees nothing new in those. It stays for one
+ * release for the writes that are not that process's: a page on an older release writing the store
+ * through Steve, and a second replica's PUT /workspaces/<name>/stage during a roll.
  */
 async function watchStageStore() {
   let wait = 1_000;
@@ -11785,8 +11794,10 @@ async function stopAutoRun(id) {
 //   - whether a fix's branch has commits, from its checkout on this disk.
 //
 // Everything but the first is free, so a status is re-derived every STATUS_TICK_MS and the stage
-// store is written only when a stage changes. The watch on that store then records the
-// `stage.changed` event like any other.
+// store is written only when a stage changes, recording the `stage.changed` event as it is written.
+//
+// A SURE bug's status is worked out here too since step 9 (it was each tab's, from its own Jira
+// reads): its Jira ticket's position, read once per bug every BUG_READ_EVERY_MS for every view.
 
 const STATUS_TICK_MS = 15_000;
 /** A pull request nothing has said moved is still read again this often, in case something was missed. */
@@ -11795,6 +11806,8 @@ const STATUS_GITHUB_EVERY_MS = 15 * 60_000;
 const STATUS_READS_PER_TICK = 8;
 /** After a read fails, how long before that workspace is tried again. */
 const STATUS_RETRY_MS = 2 * 60_000;
+/** How often a bug's ticket is read, as each tab used to read it: Jira has no events poll here. */
+const BUG_READ_EVERY_MS = 5 * 60_000;
 /** How soon a read that met external-services-api not answering - a rollout's window - is tried again. */
 const GITHUB_WAIT_RETRY_MS = 10_000;
 
@@ -11889,10 +11902,16 @@ function freshWorkspaceStatuses() {
  * the last pass failed, or none has run for STATUS_STALE_MS - and a page says "as of `checkedAt`"
  * when it is set rather than working the stages out itself. Judged here, on every read the hub's
  * floor makes, because `checkedAt` is not news and a page holding an old one may just be idle.
+ *
+ * `stages` (step 9) is the stored stage of every workspace the statuses do not cover - one that has
+ * been deleted, whose issue My Work's tracker still places by it - so a page reads every stage from
+ * here and none from the store. Only the process deriving holds the store; another one leaves
+ * `stages` out rather than saying the store is empty, and a page keeps what it had.
  */
 function workspaceStatusDoc() {
   const checked = Date.parse(wsStatus.checkedAt) || 0;
   const late = checked && Date.now() - checked > STATUS_STALE_MS ? 'dev-api has stopped working these out' : '';
+  const stages = storedStagesDoc();
 
   return {
     at:        wsStatus.at,
@@ -11900,7 +11919,24 @@ function workspaceStatusDoc() {
     holder:    wsStatus.holder,
     error:     wsStatus.error || late,
     statuses:  wsStatus.statuses,
+    ...(stages ? { stages } : {}),
   };
+}
+
+/** The stored stage and round of each workspace that has no status, from the copy of the store this process holds. */
+function storedStagesDoc() {
+  if (!auto.holder || !wsStatus.stored) {
+    return null;
+  }
+  const out = {};
+
+  for (const [name, rec] of Object.entries(wsStatus.stored)) {
+    if (rec?.stage && !wsStatus.statuses[name]) {
+      out[name] = { stage: rec.stage, round: Number(rec.round) || 1 };
+    }
+  }
+
+  return out;
 }
 
 /**
@@ -12101,6 +12137,28 @@ async function refreshLocalInputs(i) {
   i.detail.run = await readReview(i.pr, 'run.json').catch(() => i.detail.run);
 }
 
+/**
+ * What a review's or a fix's inputs say its work is: `{ kind, pr, work, derived }`, where `derived` is
+ * the stage as the store reconciles it; null for a review whose pull request has not been read yet,
+ * which has nothing to say. The status tick derives with it, and so does a stage held by hand, whose
+ * `basis` is this derivation at the moment of the choice.
+ */
+function workspaceWork(w, i, agent) {
+  const { pr: named } = workspaceNumbers(w.name);
+  const isReview = named > 0;
+
+  if (isReview && !i.detail) {
+    return null;
+  }
+  const pr = isReview ? named : (i.pr || 0);
+  const kind = isReview ? 'review' : 'fix';
+  const work = isReview ? reviewWork(i.detail, agent) : fixWork(pr ? i.detail : null, agent, !!i.coded);
+
+  return {
+    kind, pr, work, derived: toDerived(kind, work, pr, w.repo),
+  };
+}
+
 /** One workspace's status from its inputs; the record to store when its stage has to change. */
 function deriveWorkspaceStatus(w, i, agent, stored, now) {
   const { pr: named, issue, bug } = workspaceNumbers(w.name);
@@ -12109,9 +12167,10 @@ function deriveWorkspaceStatus(w, i, agent, stored, now) {
   if (issue) {
     links.push({ label: `Issue #${ issue }`, url: `https://github.com/${ w.repo }/issues/${ issue }` });
   }
-  // A SURE bug's stage is the Jira ticket's status, read where Jira is read: not here.
+  // Before a fix's test, because a bug's workspace can carry the `developer` role - a fix step runs
+  // where the reproduction ran - and would then be drawn with a fix's stages over a ticket.
   if (bug) {
-    return null;
+    return deriveBugStatus(w, i, agent, stored, now, bug);
   }
   const isReview = named > 0;
   const isFix = isFixWorkspace(w.name, w.role);
@@ -12120,17 +12179,17 @@ function deriveWorkspaceStatus(w, i, agent, stored, now) {
     return { status: { kind: 'other', links, agent }, write: null };
   }
   // A pull request workspace with no read yet has nothing to say; the last status stands.
-  if (isReview && !i.detail) {
+  const at = workspaceWork(w, i, agent);
+
+  if (!at) {
     return null;
   }
-  const pr = isReview ? named : (i.pr || 0);
+  const { kind, pr, work } = at;
 
   if (pr) {
     links.push({ label: `PR #${ pr }`, url: i.detail?.meta?.url || `https://github.com/${ w.repo }/pull/${ pr }` });
   }
-  const kind = isReview ? 'review' : 'fix';
-  const work = isReview ? reviewWork(i.detail, agent) : fixWork(pr ? i.detail : null, agent, !!i.coded);
-  const { record, write } = reconcileRecord(stored?.[w.name], toDerived(kind, work, pr, w.repo), { now, fallbackRepo: DEFAULT_REPO });
+  const { record, write } = reconcileRecord(stored?.[w.name], at.derived, { now, fallbackRepo: DEFAULT_REPO });
 
   return {
     status: {
@@ -12151,58 +12210,101 @@ function deriveWorkspaceStatus(w, i, agent, stored, now) {
 }
 
 /**
- * Write the stages that changed, onto whatever the store holds now. A record somebody else wrote
- * since this tick read the store - a stage set by hand - is left as they wrote it, and the next
- * tick reconciles against theirs. The write carries the version it read, so of two writers at once
- * one is refused and tries again.
+ * A SURE bug's status: its Jira ticket's position (jiraStageOf), with the ticket's own status as the
+ * stage's word, since a row says which of the statuses that reach a position this one is. Each tab
+ * used to read every bug's ticket itself and keep the answer to itself, so two tabs could show two
+ * stages and no automation heard a bug move (CO-12); it is one read per bug here now, stored like any
+ * stage. Nothing reconciles it against a guess and nobody holds it by hand: it is Jira's fact, moved
+ * in Jira. A ticket not read yet shows what the name says and no stage; one that cannot be read
+ * keeps the last reading, with the error beside it.
+ */
+function deriveBugStatus(w, i, agent, stored, now, bug) {
+  const shown = {
+    kind: 'jira', bug, pr: 0, links: [{ label: bug, url: `${ JIRA_BASE }/browse/${ bug }` }], agent, reviewed: false, round: 1, manual: false, readAt: i.detailAt || 0,
+  };
+  const ticket = i.ticket;
+
+  if (!ticket) {
+    return {
+      status: {
+        ...shown, title: bug, stage: '', stageLabel: '', label: '', tone: 'muted',
+      },
+      write: null,
+    };
+  }
+  const stage = jiraStageOf(ticket.status, ticket.resolution);
+  const derived = {
+    kind: 'bug', stage, stageLabel: ticket.status, soft: false, round: 1, reviewed: false, pr: 0, repo: w.repo,
+  };
+  const { record, write } = reconcileRecord(stored?.[w.name], derived, { now, fallbackRepo: DEFAULT_REPO });
+
+  return {
+    status: {
+      ...shown,
+      title:      ticket.summary || bug,
+      stage,
+      stageLabel: ticket.status,
+      // Overdue is the deadline the triage process puts on this status, said rather than left to the colour.
+      label:      ticket.overdue ? 'past its deadline' : '',
+      tone:       ticket.overdue ? 'attention' : (STAGE_TONE[stage] || 'muted'),
+    },
+    write: write ? record : null,
+  };
+}
+
+/** A bug's ticket, as much of it as its status needs, kept with the workspace's inputs between reads. */
+async function readWorkspaceTicket(bug, i) {
+  const f = (await jiraFetch(`/rest/api/2/issue/${ jiraKey(bug) }?fields=summary,status,resolution,created`))?.fields || {};
+  const status = f.status?.name || 'Unknown';
+  const sla = jiraSla(status);
+
+  i.ticket = {
+    status, resolution: f.resolution?.name || null, summary: f.summary || '', overdue: sla !== null && businessDaysSince(f.created || '') > sla,
+  };
+  i.detailAt = Date.now();
+  i.fresh = false;
+  i.error = '';
+}
+
+/** The stage store's one writer (dev-api/stage-writes.mjs): the status tick's writes and a page's choices. */
+const stageWrite = stageWriterFor({ k8s, namespace: NAMESPACE, map: STAGES_MAP });
+
+/**
+ * Write the stages that changed, onto whatever the store holds now. A record that moved since this
+ * tick read the store (`seen`) - a stage set by hand, or one that appeared - is left as it is, and the
+ * next tick reconciles against it. The write carries the version it read, so of two writers at once
+ * one is refused and merges onto the other's. Answers the store as written (nothing when it could
+ * not be written), for a page's write; the status tick ignores it.
  */
 async function writeDerivedStages(changes, seen) {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const cm = await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps/${ STAGES_MAP }`).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
-    let current = {};
+  const written = await stageWrite(changes, seen);
 
-    try {
-      current = JSON.parse(cm?.data?.['stages.json'] || '{}') || {};
-    } catch {
-      return; // A store that does not parse is not one to write over.
-    }
-    const merged = { ...current };
-
-    for (const [name, rec] of Object.entries(changes)) {
-      const now = current[name];
-
-      if (now && seen?.[name] && now.at !== seen[name].at) {
-        continue;
-      }
-      if (rec === null) {
-        delete merged[name];
-      } else {
-        merged[name] = rec;
-      }
-    }
-    const data = { ...(cm?.data || {}), 'stages.json': JSON.stringify(merged) };
-
-    try {
-      if (cm) {
-        await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps/${ STAGES_MAP }`, { method: 'PUT', body: JSON.stringify({ ...cm, data }) });
-      } else {
-        await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps`, {
-          method: 'POST',
-          body:   JSON.stringify({
-            apiVersion: 'v1', kind: 'ConfigMap', metadata: { namespace: NAMESPACE, name: STAGES_MAP, labels: { 'dev.rancher.io/kind': 'workspace-stages' } }, data,
-          }),
-        });
-      }
-      wsStatus.stored = merged;
-
-      // The store as written, for the page's PUT /workspaces/stages (C4a); the status tick ignores it.
-      return merged;
-    } catch (e) {
-      if (e.status !== 409) {
-        throw e;
-      }
-    }
+  if (!written) {
+    return undefined;
   }
+  wsStatus.stored = written.merged;
+  await stageWritten(written.merged).catch((e) => console.error('[dev-api] automations: the stage events could not be recorded:', e.message || e));
+
+  return written.merged;
+}
+
+/**
+ * A write of the store this process made, told to the automations as it is made (step 9): the
+ * `stage.changed` events since the stages they last took, a manual choice's as much as a derived
+ * one's. The diff is the watch's (stageEvents over the same baseline), so the ids are the ones the
+ * watch would make and the watch finds nothing new when the write reaches it. Only the process that
+ * records events does this; another one's write reaches that process through the watch.
+ */
+async function stageWritten(merged) {
+  if (!auto.holder || !auto.state) {
+    return;
+  }
+  const events = stageEvents(auto.state.stages, merged, new Date().toISOString());
+
+  auto.state.stages = slimStages(merged);
+  auto.stagesAt = Date.now();
+  await recordAutoEvents(events);
+  autoSaveState();
 }
 
 /** Every workspace's status, re-derived; GitHub read only for the pull requests that need it. */
@@ -12259,17 +12361,18 @@ const workspaceStatusTick = singleFlight(async() => {
       i.coded = state.coded;
     }
     // A pull request the events poll watches is read when that poll says it moved; one it does not
-    // is read on the fallback, four times as often.
-    const every = i.pr && watched.has(`${ w.repo }#${ i.pr }`) ? STATUS_GITHUB_EVERY_MS * 4 : STATUS_GITHUB_EVERY_MS;
-    const due = hasGithub && (i.fresh || !i.detailAt || nowMs - i.detailAt > every) && nowMs >= (i.retryAt || 0);
+    // is read on the fallback, four times as often. A bug's ticket has no poll: it is read on a clock.
+    const every = bug ? BUG_READ_EVERY_MS : i.pr && watched.has(`${ w.repo }#${ i.pr }`) ? STATUS_GITHUB_EVERY_MS * 4 : STATUS_GITHUB_EVERY_MS;
+    const due = (hasGithub || !!bug) && (i.fresh || !i.detailAt || nowMs - i.detailAt > every) && nowMs >= (i.retryAt || 0);
 
     if (due && reads < STATUS_READS_PER_TICK) {
       reads++;
       try {
-        await readWorkspaceGithub(w, i);
+        await (bug ? readWorkspaceTicket(bug, i) : readWorkspaceGithub(w, i));
       } catch (e) {
         // external-services-api not answering yet is waited out: the inputs read last stand,
         // nothing is marked failing, and it is asked again on a near tick (see pollGithubEvents).
+        // It makes Jira's reads as well as GitHub's, so a bug's ticket waits the same way.
         if (e?.unavailable && extServices.waiting()) {
           i.retryAt = nowMs + GITHUB_WAIT_RETRY_MS;
         } else {
@@ -12319,9 +12422,19 @@ const workspaceStatusTick = singleFlight(async() => {
   statusPassDone('', changed);
 });
 
-/** One workspace now: its pull request read again, for a page that has just changed something. */
+/** One workspace now: its pull request read again (a bug's ticket), for a page that has just changed something. */
 async function refreshWorkspaceStatus(name) {
   workspaceMoved(name);
+
+  return statusTickNow(name);
+}
+
+/**
+ * The status tick, run now rather than on its clock, answering one workspace's status. Not on a
+ * process that is not deriving: it answers the status it has, and the one deriving reaches the same
+ * answer on its own next tick.
+ */
+async function statusTickNow(name) {
   if (!auto.holder) {
     return { status: wsStatus.statuses[name] || null, refreshed: false };
   }
@@ -12335,6 +12448,51 @@ async function refreshWorkspaceStatus(name) {
 
   return { status: wsStatus.statuses[name] || null, refreshed: !wsStatus.inputs[name]?.fresh };
 }
+
+/**
+ * What holding a workspace's stage by hand needs to know about it: its kind, as its status says; its
+ * derivation now, from the inputs the status was derived from (what the person was looking at when
+ * they chose, so a fact read later is one they had not seen); its stored record; its repository. A
+ * process that is not deriving reads the inputs and statuses the one deriving keeps on the disk.
+ */
+async function stageChoiceInputs(name) {
+  freshWorkspaceStatuses();
+  const status = wsStatus.statuses[name];
+
+  if (!status) {
+    return { kind: '' };
+  }
+  const i = wsStatus.inputs[name] || {};
+  const repo = i.repo || DEFAULT_REPO;
+  const agent = (await agentsByWorkspace().catch(() => ({})))[name] || status.agent || 'none';
+  let stored = wsStatus.stored;
+
+  if (!stored) {
+    // Only for what a hold keeps of the record before it (its round, its pull request); the write
+    // itself merges onto the store as it is then, so a read that fails here costs nothing more.
+    try {
+      stored = JSON.parse(await readStagesMap() || '{}') || {};
+    } catch {
+      stored = {};
+    }
+  }
+
+  return {
+    kind: status.kind || '', derived: ['review', 'fix'].includes(status.kind) ? workspaceWork({ name, repo }, i, agent)?.derived || null : null, prev: stored[name] || null, repo,
+  };
+}
+
+/**
+ * PUT /workspaces/<name>/stage: the one write of a stage held by hand (dev-api/stage-writes.mjs). It
+ * is merged into the store like the tick's own writes, records its `stage.changed`, then runs the
+ * tick without reading GitHub again and answers the status that tick derived.
+ */
+const stageChoose = stageWriteRouteFor({
+  inputs: stageChoiceInputs,
+  write:  (records) => writeDerivedStages(records),
+  tick:   statusTickNow,
+  failure,
+});
 
 // ── Resource triggers: watched here, not in a dashboard ────────────────────────────────────
 //

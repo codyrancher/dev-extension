@@ -16,8 +16,9 @@
 // row (or status, with its rev, gen and error) as the object's `status`, since all of it is observed
 // and none of it can be written here. What dev-api says about the document rather than about any one
 // workspace - the registrar's rev, changedAt and checkedAt; the statuses' at, checkedAt, holder and
-// error - is the List's `metadata`. No resourceVersion: dev-api's rev starts again when it restarts,
-// and a resourceVersion that can go backwards would mislead a client that keeps one.
+// error, and since step 9 the stored stages of workspaces that have gone - is the List's `metadata`.
+// No resourceVersion: dev-api's rev starts again when it restarts, and a resourceVersion that can go
+// backwards would mislead a client that keeps one.
 //
 // Read-only and unwatchable on purpose (discovery says get and list, documents.mjs): a write is 405, a
 // watch is 405, and a selector this cannot honour is a 400 rather than an answer that ignored it.
@@ -41,8 +42,9 @@ const UI_AGG_READS = {
     kind:  UI_AGG_STATUS_KIND,
     path:  '/workspaces/status',
     rows:  (doc) => (doc?.statuses && typeof doc.statuses === 'object' ? Object.entries(doc.statuses) : null),
+    // `stages` (step 9): the stored stage of each workspace that has gone, as dev-api's document has it.
     about: (doc) => ({
-      at: String(doc.at || ''), checkedAt: String(doc.checkedAt || ''), holder: String(doc.holder || ''), error: String(doc.error || ''),
+      at: String(doc.at || ''), checkedAt: String(doc.checkedAt || ''), holder: String(doc.holder || ''), error: String(doc.error || ''), ...(doc.stages ? { stages: doc.stages } : {}),
     }),
   },
 };

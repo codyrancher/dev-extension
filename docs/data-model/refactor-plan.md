@@ -62,7 +62,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | done in shadow (B1-B4b live; B4c's events in shadow until the switch, judged after a week of real traffic, about 2026-11-22) | 0.3.779-0.3.785 |
 | C | ui-aggregator-api as an aggregated API that knows the caller | done (C1-C5; C6 skipped: one person per cluster) | 0.3.786-0.3.792 |
-| 9 | Stage single writer, plus the Jira bug stage | todo | |
+| 9 | Stage single writer, plus the Jira bug stage | built, to verify | |
 | 10 | One Kubernetes informer in dev-api | todo | |
 | 11 | Retire the browser's reconcilers (installation stays) | todo | |
 | 12 | A real Lease object; writes forwarded to the holder | todo | |
@@ -2707,6 +2707,151 @@ and the aggregator's budget argued again.
   rather than `system:authenticated`, and the install binds it to the person who owns the cluster.
 - **Size.** The process should stay small; its budget is 60 KB as the PUT carries it. A step that needs
   more says why in its notes, and raises the budget in the size test with it.
+
+## Step 9: the stage store's one writer, and the Jira bug stage
+
+### 9, as built
+
+- **What C4a had already done.** The page's stage writes already went to dev-api, through
+  ui-aggregator-api's `devapis/workspaces/proxy`: `PUT /workspaces/stages` `{ records }`, merged by
+  workspace onto the store with `writeDerivedStages`'s version check and its three tries on a 409, each
+  record stamped with `by`. So on the main road a record dev-api had deleted no longer came back (only the
+  page's own pending records were sent). What C4a left, by design ("neither takes on step 9's
+  semantics"): the page still reconciled and wrote stages itself (`stages.ts`, its 60 s copy of the store,
+  `reconcileStage`, the Steve fallback with the old `{...cache, ...store, ...pending}` merge), still derived
+  stages for a dev-api from before the status route and for every Jira bug (`readWork`, `readStale`), read
+  `manual` from its own copy, and a manual choice was still released by the next tick (CO-1). No live
+  record has ever stood as manual: 0 of the 166 records in `dev-workspace-stages` on 2026-11-15.
+- **The one write of a manual stage.** `PUT /workspaces/{name}/stage` `{"stage": "<stage>"}` holds it,
+  `{"stage": null}` lets it go (`dev-api/stage-writes.mjs`, `stageWriteRouteFor`). Only a review's or a
+  fix's stage, and only one of its kind's (400 otherwise); a bug's is its Jira ticket's (409, "it moves
+  when the ticket does"); a workspace with no status is a 404. The record is merged into the store as that
+  workspace's alone, by the same writer as the tick's (`stageWriterFor`: GET, merge, PUT with the version
+  read, again on a 409, three times), so it never replaces the document and two tabs at once both land.
+  It records `by` (C4a's stamp) and the `stage.changed` event, then runs the status tick without reading
+  GitHub again (`statusTickNow`; a refresh still marks the workspace fresh first) and answers `{ record,
+  status, refreshed }`. The page takes that status like a push. On a replica that is not deriving the
+  write is made and answered with the status it has; the deriving one hears it through the watch.
+- **`basis`: why a hold now holds (CO-1).** A held record stores the hard derivation it was chosen against,
+  `{ stage, stageLabel, round, pr }`, taken from the inputs the status was derived from (what the person
+  was looking at), or null when that derivation was a soft guess. `reconcileRecord` keeps the hold against
+  any soft guess and against a hard derivation equal to `basis`, and releases it on any other hard one: the
+  pull request merges or is approved (another `stageLabel`), another pull request, another round, the
+  developer answers. Letting go stores the derivation as it is now (`recordOf`), so "Back to automatic"
+  shows what the rules say at once rather than after the next fact.
+- **The tick's writes keep a choice made under them.** `writeDerivedStages` passes the store the tick read
+  as `seen`; a record whose `at` moved since - a hold chosen while the tick was reading GitHub, or a record
+  that appeared - is left for the next tick, which reconciles against it. (It used to guard only a record
+  that existed in both.) A merge that changes nothing is no write.
+- **`stage.changed` from the writer.** `writeDerivedStages` hands every write to `stageWritten`, which on the
+  process that records events diffs the store as written against the stages the automations last took
+  (`stageEvents`, as the watch does, so the ids are the same), records the events and moves that baseline.
+  A manual choice's event carries `payload.manual: true`; an automation on `stage.changed` is evaluated for
+  it like any other (no automation listens to it today: the four definitions are all GitHub-triggered).
+  The stage ConfigMap's watch stays one release, for writes that are not that process's (a page on an
+  older release writing through Steve, a second replica's PUT in a roll); `takeStages` lays its read over
+  the held copy a workspace at a time (`stageWriteNewer`), so a read the watch queued before this process's
+  own write is neither diffed backwards nor put back.
+- **The bug stage (CO-12).** The status tick reads each SURE bug's ticket every five minutes, or at once on a
+  refresh (`readWorkspaceTicket`: `summary,status,resolution,created`, through external-services-api,
+  waited out like GitHub's reads when that is not answering), and derives its status with `jiraStageOf`
+  (`deriveBugStatus`): `kind: 'jira'`, `bug`, the position as `stage`, the ticket's own status as
+  `stageLabel`, "past its deadline" when the triage document's deadline has gone. It is stored like any
+  stage (no reconciliation: Jira's fact, nobody holds it), so automations hear a bug move. dev-api inlines
+  `jira-steps.mjs` for it, and its own copy of `TRIAGE_ACTIONS` went (the same table, which two copies
+  under one name would not even load). The rail offers no stage picker on a bug.
+- **The page derives nothing and writes only the route.** `stages.ts` is deleted. `workspace-status.ts`
+  lost `readWork`, `readStale`, `coded`/`noteCoded` and every `server === false` path; `readStatusNow`
+  asks dev-api to refresh a review, a fix or a bug and returns what is held. `setManualStage` and
+  `clearManualStage` are one `writeStage` (`devApi` PUT, through the aggregator by `devFetch`); `isManual`
+  and the rail's `manual` read the pushed status's `manual` (`fromServer` now carries `manual` and `bug`).
+  The rail's click no longer reads GitHub again after a choice. My Work's `storedStages` reads the status
+  document: the statuses' stage and round, and its new `stages`.
+- **`stages` in `/workspaces/status`.** The stored `{ stage, round }` of each workspace with no status (one
+  deleted, by which My Work's tracker still places an issue), from the deriving process's copy of the
+  store; another process leaves it out and a page keeps what it had. ui-aggregator-api passes it as the
+  `workspacestatuses` List's `metadata.stages`, and `uiAggStatusesOf` gives it back.
+- **ui-aggregator-api's allowlist.** `PUT /workspaces/:w/(role|stage)` in place of `PUT /workspaces/stages`.
+  A page on an older release still sends the latter: the aggregator's unmarked 404 sends it by dev-api's
+  service proxy, where the route stays one release (no `by`, no `basis`).
+- **The record, before and after.** Before: `{ stage, stageLabel?, manual, hard, round, reviewed, pr, repo,
+  at }`, plus `by` on a page's write since C4a. After: the same for every derived record; a held one adds
+  `basis` (`{ stage, stageLabel, round, pr }` or null) and `by`; a bug's is `{ stage: 'bug-…', stageLabel:
+  <Jira status>, manual: false, hard: true, round: 1, reviewed: false, pr: 0, repo, at }`. **Migration:**
+  none is written. A held record without `basis` - none live, and any an older tab writes during the roll -
+  is released by any hard derivation, which is the rule it was written under; bug records appear as the tick
+  first reads each ticket.
+- **Where.** `dev-api/stage-writes.mjs` (new: the merge, the writer, the stale-read guard, the route's
+  checks, record and handler); `stage-derive.mjs` (`basisOf`, `sameBasis`, the hold rule, the stage orders
+  exported); `dev-api/server.mjs` (`workspaceWork`, `deriveBugStatus`, `readWorkspaceTicket`,
+  `BUG_READ_EVERY_MS`, `stageWrite`, `writeDerivedStages`, `stageWritten`, `takeStages`'s guard,
+  `statusTickNow`, `stageChoiceInputs`, `stageChoose`, the route, its spec, `storedStagesDoc`, the
+  document's spec); `jira-steps.mjs` (its comment); `ui-aggregator-api/dev-api-writes.mjs`,
+  `ui-aggregator-api/workspace-reads.mjs`, `ui-aggregator-read.mjs`; the page: `workspace-status.ts`,
+  `components/WorkspaceRail.vue`, `pages/MyWork.vue`, `workspace-rail.ts`, `issue-stage.mjs` (comments).
+  Not changed: `dev-api/automation-events.mjs`, whose header still says the pages write the store,
+  because B4c pins that file byte for byte until its switch (about 2026-11-22); seed/agent/boot.sh,
+  seed/terminal-tools.sh, seed/tmux.conf; no `containerPort`; no API version.
+- **Sizes.** dev-api 791,996 bytes shipped (C5: 777,439): 16,187 in step 9's whole pieces (`jira-steps.mjs`
+  inlined 5,250, `stage-writes.mjs` about 5,050, the rest server.mjs's), and -1,630 inside code that was
+  there (the old writer's body and the triage table out); 279,841 as the PUT carries it (C5: 274,453; budget
+  900,000). ui-aggregator-api 88,460 bytes, **91,340 as the PUT carries it** (C5: 91,290; budget 92,000).
+  external-services-api unchanged (143,846). The page: `stages.ts` (290 lines) gone, `workspace-status.ts`
+  about 250 lines shorter; in all, outside tests and generated files, 662 lines in and 678 out.
+- **Rollout** (the first page load of step 9's release, as admin; dev-api rolls first, then the aggregator):
+  1. a new page before dev-api has rolled: holding a stage answers the old dev-api's 404 (by either road),
+     shown on the rail for the seconds of the roll; a bug workspace has no stage until the new dev-api's
+     first tick reads its ticket; My Work's tracker lacks `stages` until the document carries it;
+  2. a tab on 0.3.792: its stage write goes to dev-api's kept `PUT /workspaces/stages` by the service proxy
+     (the new aggregator does not forward it) and its event comes from the watch; with no `basis`, its
+     hold is released by the next hard derivation as before (CO-1 stays fixed only for new pages); its own
+     bug readings sit beside dev-api's pushed ones;
+  3. two dev-api pods in the roll: a PUT the other pod serves is written and answered with that pod's last
+     status; the deriving pod's watch records the event and its next tick pushes the status.
+- **Rolling back** to C5: check out `995db871` (0.3.792's code and the plan with C done), set the next
+  unused version, build, publish, install. That dev-api ignores `basis` (a held record is released by its
+  next hard derivation), derives no bug (their records stay in the store, unread), and that page writes the
+  store and reads bug tickets as before; `stages` leaves the document, which that page never read.
+- **Left for the release after:** delete `PUT /workspaces/stages` and the stage ConfigMap's watch
+  (`watchStageStore`; `takeStages` stays only if a writer other than the deriving process remains, which step
+  12's forwarding removes). Not covered: the hold's live behaviour under a real new fact (the tests run it
+  for merged, approved, another pull request and another round).
+- **Tests** (`tests/refactor-step9.test.mjs`, 15). `basis` kept over three ticks and released by four kinds
+  of new fact, a hold from before `basis` released as before; the route over a ConfigMap with versions:
+  merged, never replacing, one GET and one PUT, released to the derivation, a store made when missing; the
+  refusals (kind, bug, other, unknown, body) writing nothing; two tabs at once (both land, one 409 and a
+  re-read), the same workspace twice, three refusals said; a tick that read before a hold leaves it, a
+  deleted record stays deleted, a merge that changes nothing is no write; **server.mjs's own
+  `writeDerivedStages`, `stageWritten` and `takeStages` run for real**: a manual choice's event (`manual:
+  true`) and an automation on `stage.changed` evaluated to run for it, the watch's same read and a stale
+  read making nothing, the ids the watch's own; a derived change's and a bug's events, another replica's
+  write reaching the recorder through the watch; the wiring; **`deriveBugStatus` and `readWorkspaceTicket`
+  run for real** (positions, the ticket's word, overdue, no write when unchanged, a held bug released); the
+  tick's bug read; one bug stage for every view (the page reads no ticket, the rail no picker); **the static
+  test that the page has no stage writer but the route** (no store, no reconciliation, one write site); the
+  page's `writeStage` and `storedStages` run for real over stubs; `stages` through the aggregator and
+  `storedStagesDoc`; the sizes. `tests/stage-derive.test.mjs`: a hard derivation equal to `basis` keeps the
+  hold, a different one releases it. Changed where step 9 legitimately changed them: step 4's (`coded`),
+  step 6's (the document's `stages`, `fromServer`'s `manual` and `bug`, no derivation in the tab), B4a's
+  (a fix's pull request is the status's), `workspace-repo` (the repository rules are dev-api's now), C4a's
+  (the allowlist sample, end to end through the new route, the stage-store rig gone, the write-site
+  table), and the B1, B2, B4b, B4c, C1, C2, C3, C4a, C4b and C5 dev-api pins, which now measure step 9's
+  share out (`tests/step9-share.mjs`). 1519 tests (C5 left 1505).
+- **To verify,** after a page on step 9's release has loaded and the dev-system pods have settled:
+  `scratchpad/mob/step9.mjs` (headless Chrome on 127.0.0.1:9333; `docker run --rm --network host -v
+  <mob>:/m -v /tmp/claude-1000/rtok:/rtok:ro node:24 node /m/step9.mjs`). Read-only first: the ConfigMaps'
+  version labels; `/workspaces/status` with `stages`, `manual` on every derived status, any bug statuses;
+  the store's held, `basis` and bug records; the List's `metadata.stages`; the old route refused 404 by the
+  aggregator; the automation definitions, stopping before any write if one listens to `stage.changed`
+  (unless `--fire`). Then on a throwaway it makes with no message (`lte-pr-19185`, a review of a pull
+  request merged long ago, whose derived stage is a hard Approved/Merged; `--fix` uses `lte-issue-19174`,
+  a fix whose pull request dev-api finds, which also shows in My Work's tracker meanwhile): hold Submitted
+  (Feedback) through the aggregator - the answer's status held, the record's `basis` and `by` - **still held
+  after two ticks**; one `stage.changed` with `manual: true` and its `matches`; **two tabs on My Work** whose
+  sidebar rows say what `/workspaces/status` says for every bug (and the throwaway), and the throwaway's
+  rail "Stage set by hand."; let go - back to the derived stage at once; no other record moved but by the
+  tick; deleted, its namespace gone. It leaves the throwaway's record in the store, as every deleted
+  workspace's stays, and its events in the log.
 
 ## Verification rules
 

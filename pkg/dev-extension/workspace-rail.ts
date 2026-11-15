@@ -21,7 +21,7 @@ import {
 import type { DiffRow } from './components/pr/diff';
 import { latestAgentReport } from './conversations';
 import { devFetch, workspaceMediaListUrl, workspaceMediaFileUrl } from './api';
-import { noteCoded, isBot, repoOf, STAGE_LABELS } from './workspace-status';
+import { isBot, repoOf, STAGE_LABELS } from './workspace-status';
 import type { WorkspaceStatus, Stage } from './workspace-status';
 import { artifactKind } from './artifact-kind';
 import { jiraDetail, jiraProposal, JIRA_BASE } from './jira';
@@ -735,12 +735,8 @@ export async function gatherEvidence(workspace: string, status: WorkspaceStatus,
     tried('branch', readBranch(workspace)).then((r) => {
       have.branch = r.v;
       have.failed = { ...have.failed, branch: !r.ok };
-      // The status module learns from here whether the branch has commits (assess vs code),
-      // whatever stage's column is being composed. Not the branch's name: the pull request it became
-      // is dev-api's status's to say (step B4a).
-      if (r.v) {
-        noteCoded(workspace, !!r.v.commits.length);
-      }
+      // Whether the branch has commits (assess vs code) is dev-api's status's to say too: it reads the
+      // checkout itself (branch-state.mjs), and since step 9 the page works no stage out to need it.
     }),
     tried('artifacts', readArtifacts(workspace)).then((r) => {
       have.artifacts = r.v;

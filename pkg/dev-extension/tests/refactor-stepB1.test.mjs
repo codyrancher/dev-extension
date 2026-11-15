@@ -39,6 +39,7 @@ import { c3Share, C3_SCATTERED } from './c3-share.mjs';
 import { c4Share, C4_SCATTERED } from './c4-share.mjs';
 import { c4bShare, C4B_SCATTERED } from './c4b-share.mjs';
 import { c5Share, C5_SCATTERED } from './c5-share.mjs';
+import { step9Share, STEP9_SCATTERED } from './step9-share.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -1258,7 +1259,7 @@ test('both size budgets hold, and the GitHub code left dev-api\'s bundle', () =>
   // callers' writes and C4b the automation writes, which are measured out (tests/b4b-share.mjs,
   // tests/b4c-share.mjs, tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).
   const devSource = devApiSource();
-  const later = b4bShare(devSource) + B4B_SCATTERED + b4cShare(devSource) + B4C_SCATTERED + c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED + c4bShare(devSource) + C4B_SCATTERED + c5Share(devSource) + C5_SCATTERED;
+  const later = b4bShare(devSource) + B4B_SCATTERED + b4cShare(devSource) + B4C_SCATTERED + c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED + c4bShare(devSource) + C4B_SCATTERED + c5Share(devSource) + C5_SCATTERED + step9Share(devSource) + STEP9_SCATTERED;
 
   assert.ok(devSource.length - later < 731_082 - 30_000, 'dev-api is smaller by at least the store');
 });

@@ -95,34 +95,35 @@ test('a stored stage counts only for the repository it was read from', () => {
 });
 
 test('the stage store keeps the repository and ignores a record from another', () => {
-  // The rules are stage-derive.mjs's now, shared with dev-api; stages.ts hands them the default.
+  // The rules are stage-derive.mjs's, and since step 9 dev-api is the store's one writer: its tick
+  // and the route a page holds a stage with both hand them the workspace's repository.
   const derive = source('stage-derive.mjs');
-  const stages = source('stages.ts');
-  const reconcile = stages.slice(stages.indexOf('export async function reconcileStage('), stages.indexOf('/** The person sets the stage'));
+  const server = source('dev-api/server.mjs');
+  const writes = source('dev-api/stage-writes.mjs');
 
   assert.match(derive, /export function recordOf\([^)]*\) \{\s+return \{[^}]*repo: d\.repo \|\| fallbackRepo/);
   assert.match(derive, /const stored = stored0 && readFrom\(stored0, d\.repo, fallbackRepo\) \? stored0 : undefined;/);
-  assert.match(reconcile, /reconcileRecord\(cache\[name\], d, \{ now: [^}]*fallbackRepo: DEFAULT_REPO \}\)/);
-  assert.match(stages, /export async function setManualStage\(name: string, stage: Stage, repo = DEFAULT_REPO\)/);
-  assert.match(source('components/WorkspaceRail.vue'), /setManualStage\(this\.workspace\.name, key, this\.repo\)/);
+  assert.match(server, /reconcileRecord\(stored\?\.\[w\.name\], at\.derived, \{ now, fallbackRepo: DEFAULT_REPO \}\)/);
+  // A choice is stored with the repository the status was derived for, and the page sends none.
+  assert.match(server, /const repo = i\.repo \|\| DEFAULT_REPO;/);
+  assert.match(writes, /pr: {9}derived\?\.pr \|\| prev\?\.pr \|\| 0,\s+repo,/);
+  assert.match(source('workspace-status.ts'), /export function setManualStage\(name: string, stage: Stage\)/);
+  assert.match(source('components/WorkspaceRail.vue'), /setManualStage\(this\.workspace\.name, key\)/);
 });
 
-test('every read that stores a stage knows the repository first', () => {
+test('every derivation that stores a stage knows the repository first', () => {
+  // Since step 9 the page stores no stage; the repository it resolves is for its links and reads.
   const status = source('workspace-status.ts');
-  const readWork = status.slice(status.indexOf('async function readWork('), status.indexOf('/** What the name alone says'));
+  const server = source('dev-api/server.mjs');
 
   assert.match(status, /async function repoFor\(name: string\): Promise<string> \{\s+return \(await resolveRepo\(name, installationRepos\)\) \|\| DEFAULT_REPO;/);
-  assert.match(readWork, /const repo = await repoFor\(name\);/);
-  assert.doesNotMatch(readWork, /repoOf\(/);
-  assert.ok(readWork.indexOf('await repoFor(name)') < readWork.indexOf('prDetail('));
-
-  const calls = status.split('reconcileStage(name, toDerived(').length - 1;
-  const withRepo = status.match(/reconcileStage\(name, toDerived\('(?:review|fix)', w, (?:pr|n|0), (?:repo|await repoFor\(name\))\)\)/g) || [];
-
-  assert.equal(calls, 4);
-  assert.equal(withRepo.length, calls, 'every derived stage carries the repository');
+  assert.doesNotMatch(status, /reconcileStage|toDerived\(/);
   assert.match(status, /noteRepo\(w\.name, w\.repo \|\| ''\);/);
   assert.match(status, /export function repoOf\(name: string\): string \{\s+return notedRepo\(name\) \|\| DEFAULT_REPO;/);
+  // dev-api's every workspace has its repository from its Installation (or its tree) before anything is derived.
+  assert.match(server, /name, repo: ws\.repo \|\| DEFAULT_REPO, role:/);
+  assert.match(server, /kind, pr, work, derived: toDerived\(kind, work, pr, w\.repo\),/);
+  assert.match(server, /kind: 'bug', stage, stageLabel: ticket\.status, soft: false, round: 1, reviewed: false, pr: 0, repo: w\.repo,/);
 });
 
 test('the rail notes its workspace\'s repository before it reads anything', () => {

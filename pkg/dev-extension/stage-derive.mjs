@@ -2,12 +2,11 @@
  * Where a workspace's work is: its stage, derived from the pull request and the agent, and the
  * rules that decide whether a derived stage may replace the one already stored.
  *
- * One copy, imported by both halves. The dashboard derives a workspace's stage when it reads its
- * status (workspace-status.ts) and so does dev-api, on a clock of its own, for every workspace -
- * so a stage moves, and the Automations log hears `stage.changed`, whether or not anybody has a
- * page open. Two writers of one store is safe because they are the same rules over the same
- * inputs: dev-api's own pull request detail, the agent states its watcher keeps, and the stored
- * record (stages.ts holds the store's reading and writing; the trust rules are here).
+ * dev-api derives every workspace's stage with these, on a clock of its own, and since step 9 of the
+ * data-model refactor it is the stage store's one writer: its status tick, and the route a page
+ * calls to hold a stage by hand (dev-api/stage-writes.mjs). So a stage moves, and the Automations
+ * log hears `stage.changed`, whether or not anybody has a page open, and every view reads the one
+ * stage dev-api stored. The page imports what it draws with: the labels, the tones, the ranking.
  *
  * Pure: the inputs are passed in. tests/stage-derive.test.mjs.
  */
@@ -427,8 +426,9 @@ export function stageInputs(d) {
 // not back. A hard signal ignores this - a review dropping from Approved back to Your pass on a
 // new round is real progress, not a regression - so ranking only ever gates soft moves.
 
-const FIX_ORDER = ['assess', 'code', 'draft', 'review', 'feedback', 'merged'];
-const REVIEW_ORDER = ['agent', 'findings', 'submitted', 'response', 'approved'];
+// Exported for the route that holds a stage by hand, which takes only a stage of the workspace's kind.
+export const FIX_ORDER = ['assess', 'code', 'draft', 'review', 'feedback', 'merged'];
+export const REVIEW_ORDER = ['agent', 'findings', 'submitted', 'response', 'approved'];
 
 function stageRank(kind, stage) {
   const i = (kind === 'review' ? REVIEW_ORDER : FIX_ORDER).indexOf(stage);
@@ -450,10 +450,31 @@ export function sameRecord(a, b, fallbackRepo) {
 }
 
 /**
+ * What a stage held by hand was chosen against: the hard derivation at that moment - its stage, the
+ * stage's own word for it, the round and the pull request - or null when the derivation was a soft
+ * guess, which no hold has to outlast. Stored on the manual record as `basis`.
+ *
+ * Without it a hold was released by the first hard derivation after the choice, and on a workspace
+ * with a pull request nearly every derivation is hard: the tick re-derived the very fact the person
+ * had just overruled and put it back, so the stage picker did nothing (CO-1).
+ */
+export function basisOf(d) {
+  return d && !d.soft ? {
+    stage: d.stage, stageLabel: d.stageLabel || '', round: d.round || 1, pr: d.pr || 0,
+  } : null;
+}
+
+/** Whether a hard derivation is the one a hold was chosen against: nothing has happened since that the person had not seen. */
+export function sameBasis(basis, d) {
+  return !!basis && basis.stage === d.stage && (basis.stageLabel || '') === (d.stageLabel || '') && (basis.round || 1) === (d.round || 1) && (basis.pr || 0) === (d.pr || 0);
+}
+
+/**
  * The stored stage for a workspace, reconciled with what was just derived: `{ record, write }`,
- * where `write` says the store has to change. A hard fact wins (and releases a manual hold), a
- * soft guess never undoes a stored stage, a manual choice holds until a hard fact overtakes it.
- * A record read from another repository is not this workspace's, and is replaced as if absent.
+ * where `write` says the store has to change. A hard fact wins, a soft guess never undoes a stored
+ * stage, and a manual choice holds until a hard fact other than the one it was chosen against
+ * (`basis`) overtakes it. A record read from another repository is not this workspace's, and is
+ * replaced as if absent.
  */
 export function reconcileRecord(stored0, d, { now = new Date().toISOString(), fallbackRepo = '' } = {}) {
   const stored = stored0 && readFrom(stored0, d.repo, fallbackRepo) ? stored0 : undefined;
@@ -467,7 +488,9 @@ export function reconcileRecord(stored0, d, { now = new Date().toISOString(), fa
     return accept(false, !d.soft);
   }
   if (stored.manual) {
-    return d.soft ? { record: stored, write: false } : accept(false, true);
+    // A hold from before `basis` was kept has none, so any hard fact releases it, as every hold was
+    // released before step 9; that is also a hold chosen while the derivation was only a guess.
+    return d.soft || sameBasis(stored.basis, d) ? { record: stored, write: false } : accept(false, true);
   }
   if (!d.soft) {
     return accept(false, true);

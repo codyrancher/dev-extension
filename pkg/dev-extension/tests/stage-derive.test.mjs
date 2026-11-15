@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  reviewWork, fixWork, toDerived, reconcileRecord, displayOf, activityTimes, stageInputs, workspaceNumbers, isFixWorkspace,
+  reviewWork, fixWork, toDerived, reconcileRecord, displayOf, activityTimes, stageInputs, workspaceNumbers, isFixWorkspace, basisOf,
 } from '../stage-derive.mjs';
 
 const ME = 'cody';
@@ -67,13 +67,21 @@ test('the store: hard facts win, soft guesses only move forward, a hand-set stag
   // A soft guess forward from a soft stage, but never back from a hard one.
   assert.equal(reconcileRecord({ stage: 'assess', hard: false, repo: 'rancher/dashboard' }, soft, opts).record.stage, 'code');
   assert.equal(reconcileRecord({ stage: 'review', hard: true, repo: 'rancher/dashboard' }, soft, opts).write, false);
-  // A hand-set stage holds against a soft guess and yields to a hard fact.
+  // A hand-set stage holds against a soft guess. Against a hard fact it holds when that is the fact
+  // it was chosen against (`basis`, step 9: CO-1), and yields to any other. A hold from before
+  // `basis` was kept, or one chosen while the derivation was a guess, yields to any hard fact.
   const manual = {
-    stage: 'draft', manual: true, hard: true, repo: 'rancher/dashboard'
+    stage: 'draft', manual: true, hard: true, repo: 'rancher/dashboard', basis: basisOf(hard),
   };
+  const merged = toDerived('fix', { stage: 'merged' }, 9, 'rancher/dashboard');
 
   assert.equal(reconcileRecord(manual, soft, opts).write, false);
-  assert.equal(reconcileRecord(manual, hard, opts).record.manual, false);
+  assert.equal(reconcileRecord(manual, hard, opts).write, false, 'a hard derivation equal to basis keeps the hold');
+  assert.equal(reconcileRecord(manual, hard, opts).record.manual, true);
+  assert.equal(reconcileRecord(manual, merged, opts).record.manual, false, 'a different one releases it');
+  assert.equal(reconcileRecord(manual, merged, opts).record.stage, 'merged');
+  assert.equal(reconcileRecord({ ...manual, basis: undefined }, hard, opts).record.manual, false, 'no basis: any hard fact');
+  assert.equal(reconcileRecord({ ...manual, basis: basisOf(soft) }, hard, opts).record.manual, false, 'chosen over a guess');
   // The same stage again is no write.
   const stored = reconcileRecord(undefined, hard, opts).record;
 

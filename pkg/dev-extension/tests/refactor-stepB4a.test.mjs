@@ -1029,7 +1029,10 @@ test('the PR tab takes its pull request from the status, and opens when the stat
   assert.match(pr, /watch\(\(\) => props\.pr, async\(pr\) => \{\s+if \(pr && !begun && !unmounted\) \{\s+await resolveNumber\(\);\s+await begin\(\);/);
   const status = read('workspace-status.ts');
 
-  assert.match(status, /const n = Number\(workspaceStatusStore\.byName\[name\]\?\.pr\) \|\| 0;/, 'a fix read here takes the status\'s');
+  // A fix's pull request is the status's `pr`, taken from dev-api's; since step 9 the tab reads no
+  // fix itself, so there is no reading here that could name another.
+  assert.match(status, /pr: {9}s\.pr \|\| 0,/);
+  assert.doesNotMatch(status, /prDetail\(/);
 });
 
 test('dev-api is still the one that links a fix to its pull request, and /ci passes the store\'s answer on', () => {

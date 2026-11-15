@@ -72,9 +72,9 @@ test('the tab no longer asks dev-api which checkouts have commits; dev-api\'s st
 
   assert.ok(!server.includes('/workspaces/coded') && !server.includes('workspaces\\/coded'), 'no route, no OpenAPI entry');
   assert.doesNotMatch(statuses, /refreshCoded|\/workspaces\/coded|CODED_EVERY_MS/);
-  // What is left reads `coded` only where this tab derives the stage itself, fed by the page's own git.
-  assert.equal((statuses.match(/coded\[name\] \|\| false/g) || []).length, 3);
-  assert.match(source('workspace-rail.ts'), /noteCoded\(workspace, /);
+  // Since step 9 the tab derives no stage, so nothing reads `coded` here and the rail notes none.
+  assert.doesNotMatch(statuses, /\bcoded\b|noteCoded/);
+  assert.doesNotMatch(source('workspace-rail.ts'), /noteCoded/);
   // And dev-api still reads it off the disk for every workspace, into the statuses it pushes.
   assert.match(server, /const state = branchState\(WORKSPACES_ROOT, w\.name, \{ fs, path \}\);/);
   assert.match(server, /fixWork\(pr \? i\.detail : null, agent, !!i\.coded\)/);

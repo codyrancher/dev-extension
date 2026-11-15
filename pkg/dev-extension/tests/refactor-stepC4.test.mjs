@@ -51,10 +51,12 @@ import {
   callerWriteName, callerWriteStamp, callerWriteStages, callerWritePrefs, callerWritesFor, CALLER_WRITE_PREFS_BY,
 } from '../dev-api/caller-writes.mjs';
 import { setupSummary } from '../dev-api/workspace-setup.mjs';
+import { stageWriteRouteFor } from '../dev-api/stage-writes.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { c4Share, C4_SCATTERED, C3_DEV_API } from './c4-share.mjs';
 import { c4bShare, C4B_SCATTERED } from './c4b-share.mjs';
 import { c5Share, C5_SCATTERED } from './c5-share.mjs';
+import { step9Share, STEP9_SCATTERED } from './step9-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkg = path.join(here, '..');
@@ -228,6 +230,15 @@ async function fakeDevApi({ gate = callerIdentityGate({ review: reviewFake(), ha
     failure:     (status, message) => Object.assign(new Error(message), { status }),
     writeStages: async(records) => Object.assign(stages, records),
   });
+  // Step 9's write of a stage held by hand, from the real stage-writes.mjs over the same store.
+  const choose = stageWriteRouteFor({
+    inputs: async() => ({
+      kind: 'fix', derived: null, prev: null, repo: 'rancher/dashboard',
+    }),
+    write:   async(records) => Object.assign(stages, records),
+    tick:    async(name) => ({ status: { name, manual: !!stages[name]?.manual }, refreshed: true }),
+    failure: (status, message) => Object.assign(new Error(message), { status }),
+  });
   const server = http.createServer(async(req, res) => {
     const chunks = [];
 
@@ -257,6 +268,11 @@ async function fakeDevApi({ gate = callerIdentityGate({ review: reviewFake(), ha
     try {
       if (req.method === 'PUT' && url.pathname === '/workspaces/stages') {
         return reply(200, await writes.stages(json(), req));
+      }
+      const stage = /^\/workspaces\/([a-z0-9][a-z0-9-]{0,120})\/stage$/.exec(url.pathname);
+
+      if (req.method === 'PUT' && stage) {
+        return reply(200, await choose(stage[1], json(), req));
       }
       const prefs = /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})$/.exec(url.pathname);
 
@@ -353,7 +369,7 @@ const PAGE_DEV_API_WRITES = [
   ['POST', '/conversations'], ['POST', '/conversations/refresh'], ['PATCH', '/conversations/p-lte-c4-1'], ['DELETE', '/conversations/agent-3'],
   ['POST', '/conversations/agent_lte-c4-2/start'], ['POST', '/conversations/agent-3/type'], ['POST', '/conversations/agent-3/keys'], ['POST', '/conversations/agent-3/thinking'],
   ['POST', '/conversations/agent-3/image'], ['POST', '/conversations/agent-3/fork'], ['POST', '/conversations/agent-3/queue'], ['POST', '/conversations/agent-3/context'],
-  ['POST', '/workspaces'], ['PUT', '/workspaces/stages'], ['DELETE', '/workspaces/lte-c4'], ['PUT', '/workspaces/lte-c4/role'], ['POST', '/workspaces/lte-c4/setup/retry'],
+  ['POST', '/workspaces'], ['PUT', '/workspaces/lte-c4/stage'], ['DELETE', '/workspaces/lte-c4'], ['PUT', '/workspaces/lte-c4/role'], ['POST', '/workspaces/lte-c4/setup/retry'],
   ['POST', '/workspaces/lte-c4/prepare'], ['POST', '/workspaces/lte-c4/running'], ['POST', '/workspaces/lte-c4/rancher-token'], ['POST', '/workspaces/lte-c4/status/refresh'],
   ['POST', '/my-work/pr/19838/comments'], ['PUT', '/my-work/pr/19838/comments/4'], ['DELETE', '/my-work/pr/19838/comments/4'], ['POST', '/my-work/pr/19838/review-run'],
   ['POST', '/my-work/pr/19838/upload'], ['PUT', '/my-work/pr/19838/reply-drafts/9'], ['DELETE', '/my-work/pr/19838/reply-drafts/9'], ['POST', '/my-work/queue/refresh'],
@@ -452,6 +468,8 @@ test('the allowlist: every write the page makes to dev-api is in it, every entry
     ['GET', '/registrar'], ['GET', '/conversations'], ['POST', '/registrar'], ['POST', '/system/calls'], ['POST', '/conversations/ring'],
     ['DELETE', '/conversations/agent-3/queue'], ['POST', '/conversations/agent-3/start/again'], ['POST', '/conversations/../system/calls'],
     ['POST', '/workspaces/lte-c4/address-feedback'], ['PATCH', '/workspaces/lte-c4/role'], ['POST', '/workspaces/stages'], ['GET', '/workspaces/stages'],
+    // Since step 9 the page holds one workspace's stage; the store's merge is an older page's, by the service proxy.
+    ['PUT', '/workspaces/stages'], ['POST', '/workspaces/lte-c4/stage'], ['PUT', '/workspaces/lte-c4/stages'],
     ['POST', '/jira/rest/api/2/issue/SURE-1/transitions'], ['POST', '/agents/review-mine/trigger'], ['POST', '/vpn/request'], ['PUT', '/focus/cards/x'],
     ['PUT', '/prefs/'], ['PUT', '/prefs/Me'], ['POST', '/strata/notes/n_1/labels/l_1/x'], ['DELETE', '/my-work/jira/changes'], ['POST', '/my-work/pr/1/review'],
   ]) {
@@ -719,10 +737,17 @@ test('dev-api records the caller where each write is recorded, and never a `by` 
   const { agg, port, ca } = await serving({ devApiUrl: devApi.url });
 
   try {
-    const stages = await ask(port, ca, { at: `${ DEVAPIS }/workspaces/proxy/stages`, method: 'PUT', body: { records: { 'lte-c4': { stage: 'review', manual: true, by: 'someone-else' } } } });
+    // Since step 9 a stage is held through PUT /workspaces/<name>/stage; the store's merge is no
+    // longer forwarded (an older page's goes by the service proxy, below).
+    const held = await ask(port, ca, { at: `${ DEVAPIS }/workspaces/proxy/lte-c4/stage`, method: 'PUT', body: { stage: 'review', by: 'someone-else' } });
 
-    assert.equal(stages.status, 200);
+    assert.equal(held.status, 200);
     assert.equal(devApi.stages['lte-c4'].by, 'user-r4mdd');
+    assert.equal(devApi.stages['lte-c4'].manual, true);
+    const merged = await ask(port, ca, { at: `${ DEVAPIS }/workspaces/proxy/stages`, method: 'PUT', body: { records: { 'lte-c4': { stage: 'code' } } } });
+
+    assert.equal(merged.status, 404);
+    assert.equal(devApi.stages['lte-c4'].stage, 'review', 'not forwarded, not written');
     const saved = await ask(port, ca, { at: `${ DEVAPIS }/prefs/proxy/me`, method: 'PUT', body: { cli: 'agy' } });
 
     assert.deepEqual(saved.body, { prefs: { cli: 'agy' } });
@@ -751,10 +776,11 @@ test('dev-api\'s wiring: the gate\'s refusal marked, every believed write logged
   // A comment submitted with a review, and the review's run.
   assert.match(server, /\['PUT', \/\^\\\/my-work\\\/pr\\\/\(\\d\+\)\\\/comments\\\/\(\\d\+\)\$\/, async\(m, url, body, req\) => \{[\s\S]*?const by = body\.submitted_at \? callerWriteName\(req\) : '';\n\n\s+if \(by\) \{\n\s+existing\.submitted_by = by;\n\s+\} else \{\n\s+delete existing\.submitted_by;/);
   assert.match(server, /\['POST', \/\^\\\/my-work\\\/pr\\\/\(\\d\+\)\\\/review-run\$\/, async\(m, url, body, req\) => \{[\s\S]*?\.\.\.\(callerWriteName\(req\) \? \{ by: callerWriteName\(req\) \} : \{\}\),\n\s+\};\n\n\s+await writeReview\(num, 'run\.json', run\);/);
-  // The two routes, the stage writer answering what it wrote, and the spec that documents them.
+  // The two routes, the stage writer answering what it wrote, and the spec that documents them. Step 9
+  // keeps the store's merge one release, for a page on an older release.
   assert.match(server, /\['PUT', \/\^\\\/workspaces\\\/stages\$\/, async\(m, url, body, req\) => callerWrites\.stages\(body, req\)\],\n\s+\['PUT', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/, async\(m, url, body, req\) => callerWrites\.prefs\(m\[1\], body, req\)\],/);
   assert.match(server, /const callerWrites = callerWritesFor\(\{\n\s+k8s, namespace: NAMESPACE, failure, writeStages: \(records\) => writeDerivedStages\(records\),\n\}\);\n\nconst routes = \[/);
-  assert.match(fnSlice(server, 'async function writeDerivedStages('), /wsStatus\.stored = merged;\n\n[^\n]+\n\s+return merged;/);
+  assert.match(fnSlice(server, 'async function writeDerivedStages('), /wsStatus\.stored = written\.merged;[\s\S]*return written\.merged;/);
   assert.match(server, /'\/workspaces\/stages': \{\n\s+put: \{\n\s+operationId: 'writeStages',/);
   assert.match(server, /'\/prefs\/\{owner\}': \{\n\s+put: \{\n\s+operationId: 'writePrefs',/);
   // Shipped: the module inlined, and the aggregator's code still none of dev-api's.
@@ -937,89 +963,9 @@ test('devFetch sends each of the page\'s writes to dev-api through the aggregato
   delete globalThis.devFetchRig;
 });
 
-/**
- * stages.ts, run for real against a dev-api route and Steve. `route` is what dev-api's PUT
- * /workspaces/stages answers: 'ok', 404 (an older dev-api), 503 (none to reach) or 409.
- */
-async function stagesRig() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stages-'));
-  const it = {
-    route: 'ok', routed: [], steve: [], notes: [], stored: null,
-  };
-
-  globalThis.stagesRig = it;
-  fs.writeFileSync(path.join(dir, 'api-stub.mjs'), `
-export const DEV_SYSTEM_NAMESPACE = 'dev-system';
-export const clusterBase = () => '/k8s/clusters/local';
-export async function devFetch(url, init = {}) {
-  const it = globalThis.stagesRig;
-  if (url.endsWith('/proxy/workspaces/stages')) {
-    it.routed.push(JSON.parse(init.body));
-    if (it.route !== 'ok') throw Object.assign(new Error('dev-api said ' + it.route), { status: it.route });
-    const stages = { ...JSON.parse(it.stored?.data?.['stages.json'] || '{}') };
-    for (const [name, record] of Object.entries(JSON.parse(init.body).records)) stages[name] = { ...record, by: 'user-r4mdd' };
-    it.stored = { metadata: { name: 'dev-workspace-stages' }, data: { 'stages.json': JSON.stringify(stages) } };
-    return { stages };
-  }
-  it.steve.push(init.method + ' ' + url);
-  it.stored = JSON.parse(init.body);
-  return it.stored;
-}
-`);
-  fs.writeFileSync(path.join(dir, 'labels-stub.mjs'), "export const STAGE_LABELS = { code: 'Code', review: 'Review' };\nexport const DEFAULT_REPO = 'rancher/dashboard';\n");
-  fs.writeFileSync(path.join(dir, 'calls-stub.mjs'), 'export const notePageWrite = (write) => globalThis.stagesRig.notes.push(write);\n');
-  fs.writeFileSync(path.join(dir, 'stages.ts'), read('stages.ts')
-    .replace(/from '\.\/api'/, "from './api-stub.mjs'")
-    .replace(/from '\.\/workspace-status'/g, "from './labels-stub.mjs'")
-    .replace(/from '\.\/reviews'/, "from './labels-stub.mjs'")
-    .replace(/from '\.\/page-calls'/, "from './calls-stub.mjs'")
-    .replace(/from '\.\/stage-derive\.mjs'/, `from ${ JSON.stringify(pathToFileURL(path.join(pkg, 'stage-derive.mjs')).href) }`));
-  const realFetch = globalThis.fetch;
-
-  globalThis.fetch = async() => (it.stored ? { status: 200, ok: true, json: async() => structuredClone(it.stored) } : { status: 404, ok: false, json: async() => ({}) });
-  const stages = await import(pathToFileURL(path.join(dir, 'stages.ts')).href);
-
-  return {
-    it,
-    stages,
-    done: () => {
-      globalThis.fetch = realFetch;
-      delete globalThis.stagesRig;
-      fs.rmSync(dir, { recursive: true, force: true });
-    },
-  };
-}
-
-test('the stage store: dev-api writes it with who set the stage; the page writes it through Steve only while dev-api\'s route is absent, and keeps a batch any other failure refused', async() => {
-  const { it, stages, done } = await stagesRig();
-
-  try {
-    await stages.setManualStage('lte-c4', 'review');
-    assert.deepEqual(it.routed.map((b) => Object.keys(b.records)), [['lte-c4']]);
-    assert.equal(it.routed[0].records['lte-c4'].stage, 'review');
-    assert.deepEqual(it.steve, [], 'not written by the page');
-    assert.equal(JSON.parse(it.stored.data['stages.json'])['lte-c4'].by, 'user-r4mdd');
-    // An older dev-api, or none: the page writes it as it did before C4a, and says so.
-    for (const status of [404, 503]) {
-      it.route = status;
-      it.steve.length = 0;
-      it.notes.length = 0;
-      await stages.setManualStage('lte-c4', status === 404 ? 'code' : 'review');
-      assert.deepEqual(it.steve, ['PUT /k8s/clusters/local/v1/configmaps/dev-system/dev-workspace-stages'], `${ status }`);
-      assert.deepEqual(it.notes.map((n) => [n.action, n.name, n.path, n.status]), [['stages', 'lte-c4', 'steve', status]]);
-    }
-    // dev-api said no for another reason: nothing written by the page, the batch kept for the next change.
-    it.route = 409;
-    it.steve.length = 0;
-    await stages.setManualStage('lte-c6', 'code');
-    assert.deepEqual(it.steve, []);
-    it.route = 'ok';
-    await stages.setManualStage('lte-c7', 'code');
-    assert.deepEqual(Object.keys(it.routed.at(-1).records).sort(), ['lte-c6', 'lte-c7'], 'the refused batch went with the next one');
-  } finally {
-    done();
-  }
-});
+// stages.ts, which C4a sent to dev-api's PUT /workspaces/stages with Steve as its fallback, went in
+// step 9: the page's one stage write is PUT /workspaces/<name>/stage, through devFetch like every
+// write here (refactor-step9.test.mjs runs it).
 
 test('the page\'s wiring: devFetch forwards, the error says whose a failure was, prefs and stages go to dev-api first, and window.__devCalls.writes() says which road', () => {
   const api = read('api.ts');
@@ -1031,9 +977,8 @@ test('the page\'s wiring: devFetch forwards, the error says whose a failure was,
 
   assert.match(prefs, /services\/http:dev-api:8080\/proxy\/prefs\/\$\{ await currentOwner\(\) \}`;/);
   assert.match(prefs, /if \(!\[404, 503\]\.includes\(Number\(e\?\.status\)\)\) \{\n\s+throw e;\n\s+\}\n\s+notePageWrite\(\{\n\s+action: 'prefs', name, path: 'steve'/);
-  const stages = read('stages.ts');
-
-  assert.match(stages, /const STAGES_ROUTE = `\$\{ BASE \}\/api\/v1\/namespaces\/\$\{ DEV_SYSTEM_NAMESPACE \}\/services\/http:dev-api:8080\/proxy\/workspaces\/stages`;/);
+  // Since step 9 a stage is held through dev-api's PUT /workspaces/<name>/stage, with no Steve fallback.
+  assert.match(fnSlice(read('workspace-status.ts'), 'async function writeStage('), /await devApi\(`\/workspaces\/\$\{ name \}\/stage`, \{ method: 'PUT', body: JSON\.stringify\(\{ stage \}\) \}\);/);
   const calls = read('page-calls.ts');
 
   assert.match(calls, /path: 'ui-aggregator-api' \| 'dev-api' \| 'steve';/);
@@ -1247,7 +1192,6 @@ const SITES = {
   'skills.ts:resetSkill':                             ['dev-api'],
   'skills.ts:savePromptTemplate':                     ['dev-api'],
   'skills.ts:saveSkill':                              ['dev-api'],
-  'stages.ts:flush':                                  ['dev-api', 'fallback'],
   'strata/api.ts:addLineLabel':                       ['dev-api'],
   'strata/api.ts:addNoteLabel':                       ['dev-api'],
   'strata/api.ts:backupNow':                          ['dev-api'],
@@ -1279,11 +1223,12 @@ const SITES = {
   'workspace-service.ts:setWorkspaceRoleVia':         ['dev-api'],
   'workspace-service.ts:setWorkspaceRunningVia':      ['dev-api'],
   'workspace-status.ts:serverRefresh':                ['dev-api'],
+  'workspace-status.ts:writeStage':                   ['dev-api'],
   'workspace-tools.ts:startBuilder':                  ['trusted-code'],
 };
 
 /** How a function reaches dev-api: one of the page's dev-api helpers, each of which is devFetch to dev-api's service proxy. */
-const DEV_API_ROAD = /\b(?:devApi|api|call|conversationApi|writeGithub|gh|rest)(?:<[^>]*>)?\(|DEV_API|devApiUrl|strataPath|STAGES_ROUTE|proxy\/prefs\//;
+const DEV_API_ROAD = /\b(?:devApi|api|call|conversationApi|writeGithub|gh|rest)(?:<[^>]*>)?\(|DEV_API|devApiUrl|strataPath|proxy\/prefs\//;
 
 /** How a function reaches ui-aggregator-api's resources made as the person: C2's scale, C4b's writes. */
 const AGGREGATOR_ROAD = /workspaceScalePath\(name\)|uiAggKubePath\(|removeInstallation\(/;
@@ -1337,7 +1282,7 @@ test('every write site in the page is the install step\'s, the aggregator\'s, or
     }
     // A fallback that is a function of its own is reached only as the fallback: as the road through
     // Steve that uiAggKubeWriteOr or viaDevApiOrSteve takes, or from another fallback.
-    if (where.length === 1 && where[0] === 'fallback' && file !== 'stages.ts' && file !== 'prefs.ts') {
+    if (where.length === 1 && where[0] === 'fallback' && file !== 'prefs.ts') {
       const lines = text.split('\n');
       const calls = lines.map((line, i) => [line, i]).filter(([line]) => new RegExp(`\\b${ name }\\(`).test(line) && !new RegExp(`function ${ name }\\(`).test(line));
 
@@ -1422,7 +1367,7 @@ test('the process writes to dev-api from the forwarding route alone, and the siz
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   assert.ok(share > 4_000 && share < 8_000, `C4a's pieces of dev-api: ${ share } bytes`);
   // C4b's automation writes came after, measured out as this measures C4a's (tests/c4b-share.mjs).
-  assert.ok(devSource.length - share - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED <= C3_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C4a's`);
+  assert.ok(devSource.length - share - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED <= C3_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C4a's`);
   // external-services-api is as B4c left it.
   const ext = read('ext-api.generated.ts');
 

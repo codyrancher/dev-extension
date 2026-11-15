@@ -6,8 +6,10 @@
  * `reviews.ts` starts the conversations. Putting the table in either one made the other import
  * it and the two imported each other.
  *
- * The same table dev-api holds (see its `TRIAGE_ACTIONS`), because the two have to agree about
- * what `/my-work/jira/<KEY>/run/<step>` is called.
+ * dev-api inlines this module since step 9 of the data-model refactor (its status tick reads a
+ * bug's stage with `jiraStageOf`), so its `/my-work/jira/<KEY>/run/<step>` routes read this table
+ * too, where they had a copy that had to be kept the same. Every top-level name here is therefore
+ * also a name in dev-api's bundle, and must stay unique there.
  *
  * `needsTools` is the harness's `needsProject` under the name that is true here. In the harness
  * a step that only read Jira ran in the harness's own CLI container, which had the token and the
