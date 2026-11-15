@@ -98,6 +98,7 @@ import { STAGING_CHARTS, IMAGE_REGISTRIES, RANCHER_REPO, stagingVersions, releas
 import { callCounter, k8sCall, shapeOf, execCallKey } from '../call-counter.mjs';
 import { callerIdentityGate } from './caller-identity.mjs';
 import { callerWritesFor, callerWriteName } from './caller-writes.mjs';
+import { prefsWritesFor } from './prefs-writes.mjs';
 import { stageWriterFor, stageWriteNewer, stageWriteRouteFor } from './stage-writes.mjs';
 import { informerFor, informerSoon } from './informer.mjs';
 import { automationWritesFor } from './automation-writes.mjs';
@@ -2983,6 +2984,21 @@ const OPENAPI = {
         summary:     'A person\'s preferences: the fields sent replace theirs in dev-prefs-<owner>, and the rest stay.',
         description: 'The page\'s writes since C4a. The last writer ui-aggregator-api named is kept in the ConfigMap\'s dev.rancher.io/written-by annotation.',
         responses:   { 200: { description: '{prefs}: as written.' } },
+      },
+      patch: {
+        operationId: 'patchPrefs',
+        summary:     'A person\'s preferences changed by key: {ops: [{op: set|delete|add|remove, path, value?}]}, applied to what is stored.',
+        description: [
+          'Since step 13 the page\'s one write of them. A path is a field (defaultRancher, cli, seenSince, trackedIssues, focus.pinned) or a map\'s',
+          '<field>.<key> (seen, focus.snoozed, focus.done, focus.awaiting); add and remove are a list\'s. Applied under the version read, again on a 409;',
+          'the other fields and keys stay as stored. Published on the hub as /prefs/{owner}.',
+        ].join('\n'),
+        responses:   { 200: { description: '{prefs, tries}: the whole document as written, and the reads it took.' }, 400: { description: 'An operation this does not apply.' }, 409: { description: 'Moved under three writes in a row.' } },
+      },
+      get: {
+        operationId: 'readPrefs',
+        summary:     'A person\'s preferences as stored: {prefs}. Watchable on the hub, pushed by every PATCH.',
+        responses:   { 200: { description: '{prefs}: {} when there are none.' } },
       },
     },
     '/focus': {
@@ -7473,6 +7489,13 @@ const automationWrites = automationWritesFor({
  * records who wrote them (caller-writes.mjs).
  */
 const callerWrites = callerWritesFor({ k8s, namespace: NAMESPACE, failure });
+/*
+ * Step 13: a person's preferences written by key (PATCH /prefs/<owner>, prefs-writes.mjs), each write
+ * told to the hub so the person's other tabs have it without asking.
+ */
+const prefsWrites = prefsWritesFor({
+  k8s, namespace: NAMESPACE, failure, publish: (owner) => hubPublish((p) => p === `/prefs/${ owner }`),
+});
 
 const routes = [
   /*
@@ -7981,6 +8004,11 @@ const routes = [
   // the page through Steve. The stage store's route beside it went in step 10, a release after step 9
   // gave the page PUT /workspaces/<name>/stage.
   ['PUT', /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})$/, async(m, url, body, req) => callerWrites.prefs(m[1], body, req)],
+  // Step 13: the same preferences by key, the page's one write of them since; and the document as it
+  // stands, which is what a page watching /prefs/<owner> on the hub is sent (prefs-writes.mjs). The PUT
+  // above stays one release, for tabs on an older one.
+  ['PATCH', /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})$/, async(m, url, body, req) => prefsWrites.patch(m[1], body, req)],
+  ['GET', /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})$/, async(m) => prefsWrites.read(m[1])],
   // A stage held by hand, or let go: the one write of a manual stage since step 9 (stage-writes.mjs).
   ['PUT', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,120})\/stage$/, async(m, url, body, req) => stageChoose(m[1], body, req)],
   ['GET', /^\/workspaces\/setup$/, async() => {
@@ -10003,6 +10031,10 @@ const WATCHABLE = [
   // tool is coming up or going, which nothing announces.
   [/^\/tools\/[a-z0-9-]+$/, toolsWatchEvery],
   [/^\/focus$/, 10_000],
+  // A person's preferences: pushed by every PATCH (step 13), so the floor is only for a change that came
+  // another way (an older tab's PUT, a write the other pod made in a roll), and is as late as a tab's
+  // copy of them used to be allowed to get.
+  [/^\/prefs\/[a-z0-9][a-z0-9.-]{0,200}$/, 300_000],
   [/^\/my-work\/pr\/\d+$/, 30_000],
   [/^\/my-work\/pr\/\d+\/comments$/, 2_500],
   [/^\/my-work\/pr\/\d+\/comments\/revision$/, 2_500],

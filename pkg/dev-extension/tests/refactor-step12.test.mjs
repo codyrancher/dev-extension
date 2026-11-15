@@ -33,6 +33,7 @@ import { stageWriterFor, stageWriteNewer } from '../dev-api/stage-writes.mjs';
 import { stageEvents } from '../dev-api/automation-events.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { step12Share, STEP12_SCATTERED, STEP11_DEV_API } from './step12-share.mjs';
+import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -1176,7 +1177,7 @@ const WRITES = [
   ['PUT /automations/team', true], ['POST /workspaces/w-1/status/refresh', true],
   ['POST /automations/runs/rabcdefghij12/stop', true], ['POST /automations/a-1/run', true], ['DELETE /automations/a-1/runs', true],
   ['PUT /automations/a-1', true], ['DELETE /automations/a-1', true],
-  ['POST /workspaces', true], ['PUT /prefs/user-1', true], ['PUT /workspaces/w-1/stage', true],
+  ['POST /workspaces', true], ['PUT /prefs/user-1', true], ['PATCH /prefs/user-1', true], ['PUT /workspaces/w-1/stage', true],
   ['POST /workspaces/w-1/setup/retry', true], ['POST /workspaces/w-1/rancher-token', true], ['POST /workspaces/w-1/rancher-token/claim', true],
   ['POST /workspaces/w-1/presence', true], ['POST /workspaces/w-1/prepare', true], ['POST /workspaces/w-1/running', true],
   ['PUT /workspaces/w-1/role', true], ['DELETE /workspaces/w-1', true],
@@ -1279,13 +1280,14 @@ test('the size budgets hold: dev-api as sent, grown by step 12\'s pieces; the ag
   const shipped = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
   const agg = JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length;
 
-  assert.equal(agg, 91_358, `ui-aggregator-api is ${ agg } bytes as the PUT carries it: step 12 did not touch it`);
+  // Step 12 did not touch it; step 13's PATCH in place of C4a's PUT on the preferences' entry adds two bytes.
+  assert.ok(agg - 91_358 <= 2, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   const devSource = devApiSource();
   const share = step12Share(devSource);
 
   assert.ok(share > 15_000 && share < 24_000, `step 12's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP12_SCATTERED <= STEP11_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 12's`);
+  assert.ok(devSource.length - share - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED <= STEP11_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 12's`);
   for (const name of ['function holderLeaseKeeper(', 'function writeForwardSend(', 'async function holderWrite(', 'function holderTook(', 'function holderLost(why) {']) {
     assert.ok(devSource.includes(name), name);
   }

@@ -66,7 +66,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 10 | One Kubernetes informer in dev-api; step 9's leftovers out | done | 0.3.794 |
 | 11 | Retire the browser's reconcilers (installation stays) | done | 0.3.795 |
 | 12 | A real Lease object; writes forwarded to the holder | done | 0.3.796 |
-| 13 | Prefs `PATCH` (owner on writes skipped: one person per cluster) | todo | |
+| 13 | Prefs `PATCH` (owner on writes skipped: one person per cluster) | built, to verify | |
 | 14 | Review doc keyed by repo, atomic submit, composed frames | todo | |
 | 17 | Identity labels and backfill | todo | |
 | 21 | One artifact keeper, hygiene; a workspace's Rancher token deleted with it | todo | |
@@ -3627,6 +3627,149 @@ and the aggregator's budget argued again.
      lease, no other status); the throwaway's `stage.changed` events one per write, one chain, no id twice; the Lease's
      holder changed once (two holders in order, `leaseTransitions` one higher); the new pod's counters. Let go, deleted,
      its namespace gone.
+
+## Step 13: preferences written by key (owner on writes skipped)
+
+### 13, as built
+
+- **What was there (mapped on 0.3.796).**
+  - **The store:** one ConfigMap per person, `dev-system/dev-prefs-<owner>` (`<owner>` is the Rancher principal through
+    `uiAggOwnerName`, `local---user-r4mdd` here), one key `prefs.json`, labelled `dev.rancher.io/kind=prefs` and
+    `/owner`, annotated `dev.rancher.io/written-by` since C4a. Live (2026-11-15): one document, six fields
+    (`defaultRancher`, `trackedIssues`, `cli`, `focus` with `pinned`, `snoozed`, `done` and `awaiting`, `seen` with 68
+    workspaces, `seenSince`), 2.5 KB.
+  - **dev-api:** C4a's `PUT /prefs/<owner>` (`caller-writes.mjs`): the fields sent laid over what is stored
+    (`{ ...stored, ...changes }`), three tries on a 409, the writer annotated; passed to the holder since step 12.
+    No GET route and no hub topic.
+  - **The page** (`prefs.ts`): `readPrefs` read the ConfigMap through Steve and kept it five minutes per tab;
+    `savePrefs(changes)` was one `PUT /prefs/<owner>` through devFetch (so the aggregator), and on dev-api's 404 or
+    503 a GET and a PUT (or POST) of the ConfigMap through Steve: three calls.
+  - **A second tab** learned of a change only when its five-minute copy had expired and something read the
+    preferences again. `seen` was read once per page (`loadSeen`) and never again, so an unread dot cleared in one
+    tab stayed in the others until a reload (CO-8).
+- **The page's sites, and what one save sent** (C4a had already made every save one call; what step 13 changes is what
+  the call carries, and so what two tabs can undo):
+
+| Site | Before (0.3.796) | After |
+|---|---|---|
+| workspace-status.ts `markSeen` (WorkspaceRail's `refreshEvidence`, while the workspace is shown; batched 5 s) | 1 call: `PUT /prefs/<owner>` `{ seen: <the whole map, from this tab's copy read at load> }` | 1 call: `PATCH` with `set seen.<ws>` for each workspace marked in the batch; a batch that fails is kept for the next |
+| workspace-status.ts `loadSeen` (once, while `seenSince` is not kept) | 1: `PUT { seenSince }` | 1: `PATCH set seenSince` |
+| Focus.vue `remember`, through focus.ts (pin, put back, snooze, done, hand to an agent, "Bring it back") | 1: `PUT { focus: <this tab's whole Focus state, swept> }` | 1: `PATCH` with the action's own operation (`add`/`remove focus.pinned`, `set focus.snoozed.<key>`, `set focus.done.<key>`, `set focus.awaiting.<key>`, `delete focus.snoozed.<key>`) and the sweep's deletes of expired keys |
+| Settings.vue `setCli` | 1: `PUT { cli }` | 1: `PATCH set cli` |
+| MyWork.vue follow, unfollow | 1: `PUT { trackedIssues: <this page's whole list> }` | 1: `PATCH add` / `remove trackedIssues` |
+| ranchers.ts `setDefaultRancher` | 1: `PUT { defaultRancher }` | 1: `PATCH set defaultRancher` |
+| any of them on dev-api's 404 or 503 | 3: the PUT, then a GET and a PUT or POST of the ConfigMap through Steve | 1 (2 when devFetch takes the service proxy for an absent aggregator): no road through Steve; a 404 from a dev-api before step 13 is shown and the change taken back |
+
+  The readers (`readPrefs`: AgentPanel, GlobalConversations, DevSidebar, PodTerminal, WorkspaceRail, Settings, MyWork,
+  ranchers.ts, focus.ts, workspace-status.ts) keep their API.
+- **The operations** (`prefs-patch.mjs`, one module for dev-api and the page; `prefsPatch*`/`PREFS_PATCH_*`):
+  `PATCH /prefs/<owner>` with `{ ops: [{ op, path, value? }] }`, `op` one of `set`, `delete`, `add`, `remove`.
+  - A path is a field from a fixed table (`defaultRancher`, `cli`, `seenSince`, `trackedIssues`, `focus.pinned`) or a
+    map's `<field>.<key>` (`seen`, `focus.snoozed`, `focus.done`, `focus.awaiting`). The key is whatever follows the
+    map's name, because Focus's keys hold colons, slashes and dots (`ws:lte-x`, `github:owner/repo.js#12`); a path
+    not in the table is a 400, so a typo cannot grow a field nobody reads. `add` and `remove` are a list's (a set of
+    strings: an add of a member keeps it where it is, so the rail's order of pins does not shuffle).
+  - Why this and not JSON Patch: the same idea with less. JSON Patch addresses list members by index, which is the
+    per-tab snapshot that loses updates; here every operation is idempotent (applied twice, or a tab's pending one
+    applied over an answer that already has it, it changes nothing), and two on different keys commute.
+- **dev-api** (`dev-api/prefs-writes.mjs`, `prefsWrite*`/`PREFS_WRITE_*`; the routes in server.mjs):
+  - `PATCH /prefs/<owner>`: the operations checked before anything is read (400); then the ConfigMap read, the
+    operations applied to what it holds, and the whole document written with the `resourceVersion` it was read at,
+    in C4a's ConfigMap body (`callerWritePrefs`: labels on a create, the writer annotated or the annotation removed).
+    Answers `{ prefs, tries }`: the whole merged document and how many reads it took (the step 12 stamp adds
+    `servedBy`). An operation set that moves nothing is neither written nor published.
+  - **409s.** In one process the writes to a document take turns (a promise chain per name), so the holder, which
+    makes every write since step 12, never races itself. Against a writer elsewhere (a tab on 0.3.796 putting a
+    whole field through C4a's PUT, the other pod in a roll, a hand edit) a 409 means somebody wrote since the read:
+    the read, the merge and the write are made again over theirs, three times in all (`PREFS_WRITE_TRIES`), then a
+    409 that says so.
+  - **The push.** After a write, `hubPublish` of `/prefs/<owner>`; `GET /prefs/<owner>` (`{ prefs }`, `{}` for
+    none) is the watched path, with a floor of five minutes (`WATCHABLE`), only for a change that came another way
+    (C4a's PUT does not publish). Watches are shared per person, so one read per publish however many tabs.
+  - C4a's `PUT /prefs/<owner>` is unchanged, for one release, for tabs on 0.3.796. The spec has `patch` and `get`
+    beside its `put`.
+- **The page** (`prefs.ts`):
+  - `patchPrefs(ops)` replaces `savePrefs`: one `PATCH` through devFetch (so the aggregator, with dev-api's service
+    proxy only for an absent one). The read-merge-PUT through Steve is deleted.
+  - The tab's own operations on their way are laid over its copy wherever it is read, so the deck and the sidebar
+    move on the click, a push that predates the change does not take it away, and a failed write hands every
+    listener the stored document back (the rejection says why).
+  - `readPrefs` follows `/prefs/<owner>` on the page's socket from its first call; every frame replaces the kept
+    copy and tells `onPrefs` listeners. With the socket up the copy is current and never read again; without it the
+    same document is polled through Steve on the five minutes the copy was kept before.
+  - `seen` in workspace-status.ts is Vue-reactive and follows the push (never earlier than this tab's own mark), so
+    a workspace opened in tab A clears its NEW in tab B without a reload; Focus.vue takes the pushed Focus state when
+    it differs from its own.
+  - `window.__devCalls.prefs(path?)`: pushes heard, when, the tab's changes in flight, and whether its copy has
+    `path`: never a value. For the live check.
+- **The aggregator:** `PUT /prefs/:o` became `PATCH /prefs/:o` in `UI_AGG_DEV_API_WRITES` (as step 9 did for the stage
+  store: a 0.3.796 tab's PUT is a 404 there and goes by the service proxy to C4a's route). 91,360 bytes as the PUT
+  carries it (+2 of the 642 left; the budget stays 92,000).
+- **Step 12:** a new write is the holder's unless named local; `PATCH /prefs/<owner>` is not, and the static list of
+  every write route has its line (`['PATCH /prefs/user-1', true]`). The GET is served where it lands.
+- **Owner on writes: not built** (one person per cluster). Any caller allowed `patch devapis/proxy` on `prefs` may
+  write any `/prefs/<name>`, as C4a's PUT allowed; the live check's probe relies on it.
+- **Sizes.** dev-api 850,495 bytes shipped (step 12: 842,305): step 13's whole pieces 8,191 (`tests/step13-share.mjs`:
+  prefs-patch.mjs and prefs-writes.mjs, the instance, the two routes, the floor, the spec's `patch` and `get`, which
+  includes the close of C4a's spec entry that `tests/c4-share.mjs` now stops short of), nothing scattered. **301,029
+  as the PUT carries it** (budget 900,000). ui-aggregator-api 91,360 (above). external-services-api unchanged.
+  seed/agent/boot.sh, seed/terminal-tools.sh and seed/tmux.conf unchanged; no `containerPort`; no API version changed.
+- **Rollout** (the first page load of step 13's release, as admin: dev-api's source and its roll first, then the
+  aggregator's).
+  1. **A step 13 tab while the aggregator is 0.3.796's:** `PATCH /prefs` is not on its list, a 404 nobody marked, so
+     devFetch sends it by dev-api's service proxy: written, without `written-by` for that write.
+  2. **A step 13 tab while dev-api is 0.3.796's** (only if its roll is slower than the page's first save): dev-api's
+     404, shown; the optimistic change is taken back, a seen batch kept for the next. The hub answers "not watchable"
+     for `/prefs/<owner>` and the page polls the document through Steve every five minutes instead.
+  3. **A tab on 0.3.796** with step 13's aggregator: its PUT is a 404 there and goes by the service proxy to C4a's
+     route, written as before (whole fields, no publish, no `written-by`). Its lost updates stay until it reloads;
+     step 13 tabs see its writes at the five-minute floor or in their own next answer.
+  4. Nothing is migrated: the document's shape is the same.
+- **Rolling back** to step 12: check out `607fe47b`, set the next unused version, build, publish, install. dev-api loses
+  the PATCH and GET routes and the floor, the aggregator gets `PUT /prefs/:o` back. A step 13 tab still open: its PATCH
+  is a 404 at the aggregator, then at dev-api, shown; a reload fixes it. No data changed shape.
+- **Left for the release after:** C4a's `PUT /prefs/<owner>` (the route, `callerWritesFor`'s `prefs`, the spec's
+  `put`) with c4-share's piece for it and its C4 tests.
+- **Not covered.** A frame read just before this tab's write can land after its answer and show the older document for
+  one frame (the publish for the write follows it). Focus's sweep deletes are worked out from the tab's view; a key
+  another tab added that is already expired is swept with them. The hub's `/prefs/<name>` and the GET answer any name
+  to anyone who may read the hub or dev-api's service proxy, as Steve's ConfigMap read did.
+- **Tests** (`tests/refactor-step13.test.mjs`, 17): each operation and its idempotence; what is refused; dev-api's writer
+  against an apiserver in memory with resourceVersions: the merged answer, a delete of one key leaving the rest, C4a's
+  labels and annotation, no write for a no-op; two PATCHes at once on different keys from one process (turns, no
+  409) and from two processes (one 409, retried, both stand); two pin adds at once from one and from two processes;
+  an outside whole-field PUT between a read and a write; three conflicts a 409, other failures passed on, a bad body a
+  400 before any read, none published; server.mjs's own instance, routes and floor over its hub on a fake clock with
+  two tabs (one read for both, the PATCH's key pushed to both at once, nothing between but the floor, a no-op and
+  another person's write telling nobody); the static wiring and spec; the allowlist and step 12's forwarding;
+  prefs.ts run for real (one PATCH per save and no read, the change shown at once and taken back on a failure, a push
+  moving the copy and the listeners with no read, the probe); workspace-status.ts's seen block over Vue's reactivity
+  (a push clears the NEW computed, one PATCH per batch, a failed batch kept); focus.ts's operations and the sweep, and
+  Focus.vue's six actions and its listener; every page site's one `patchPrefs` per save and `savePrefs` gone; the sizes.
+  Changed where step 13 legitimately changed them: step 4's preferences rig (patchPrefs; its no-route case gone with
+  the Steve road), C4a's (the page's route list, the allowlist's refusals, the fake dev-api's PATCH and the end to end
+  through the aggregator, the wiring, the site table's `prefs.ts:patchPrefs`), step 12's (its write-route list and the
+  aggregator's two bytes), c4-share.mjs's spec piece, and the B1, B2, B4b, B4c, C1, C2, C3, C4a, C4b, C5, step 9, 10,
+  11 and 12 dev-api pins, which now measure step 13's share out. **1603 tests** (step 12 left 1587).
+- **To verify,** after a page on step 13's release has loaded and the dev-system pods have settled:
+  `scratchpad/mob/step13.mjs`, run as `docker run --rm --network host -v <mob>:/m -v /tmp/claude-1000/rtok:/rtok:ro
+  node:24 node /m/step13.mjs [--read-only] [--no-tabs] [--keep]`. The checks never write the owner's preferences but
+  for one throwaway key:
+  1. **Read-only:** the version labels; `/openapi.json` has `patch` and `get` on `/prefs/{owner}`; the owner's
+     document by key count and names only; `GET /prefs/<owner>` answers the same document (by hash); `/system/calls`'
+     prefs lines.
+  2. **(a) the probe** `dev-prefs-local---user-step13-probe`, proved free first (no ConfigMap, no principal naming it,
+     not the owner's): made by a PATCH through the aggregator; C4a's PUT there a 404; two PATCHes at once on different
+     keys, two pin adds at once, ten at once, all stored; a delete moving one key only; the answer equal to the stored
+     document; a PATCH raced against a ConfigMap PUT until one reads twice, both changes standing; a bad operation a
+     400 from dev-api. Deleted at the end, whatever happened.
+  3. **(b) two tabs** on My Work, the drawer shut: a throwaway `lte-step13-check` made with no message; tab A opens
+     it, and its own rail marks `seen.lte-step13-check` (one PATCH, `window.__devCalls.writes()` and every request
+     touching the preferences counted from before the page loads: one call per save, no PUT or POST); tab B has the
+     key within seconds by `window.__devCalls.prefs`, its pushes counted, `performance.timeOrigin` unchanged (no
+     reload). Tab A leaves; the key is deleted (one PATCH, one delete) and tab B loses it the same way. The owner's
+     key names and value hashes before and after: nothing moved but that key, gone at the end. The throwaway deleted,
+     and its Rancher token if a tab minted one for its setup.
 
 ## Verification rules
 

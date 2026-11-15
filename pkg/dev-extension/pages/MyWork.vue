@@ -49,7 +49,7 @@ import { readFocusConfig } from '../focus';
 import {
   workspaceStatuses, readStatusNow, agentOf, storedStages
 } from '../workspace-status';
-import { readPrefs, savePrefs } from '../prefs';
+import { readPrefs, patchPrefs } from '../prefs';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE, WORKSPACE_ROUTE, DEFAULT_APP, lteName
 } from '../config/constants';
@@ -884,7 +884,8 @@ export default {
           return;
         }
         this.tracked = [...this.tracked, key];
-        await savePrefs({ trackedIssues: this.tracked });
+        // The one key, not this page's list: a follow made in another tab meanwhile stays (step 13).
+        await patchPrefs([{ op: 'add', path: 'trackedIssues', value: key }]);
         this.followed = [...this.followed.filter((issue) => issue.key !== key), ...found];
         this.adding = '';
       } catch (e) {
@@ -897,7 +898,7 @@ export default {
     async unfollow(issue) {
       this.tracked = this.tracked.filter((key) => key !== issue.key);
       this.followed = this.followed.filter((one) => one.key !== issue.key);
-      await savePrefs({ trackedIssues: this.tracked }).catch((e) => {
+      await patchPrefs([{ op: 'remove', path: 'trackedIssues', value: issue.key }]).catch((e) => {
         this.error = e.message || String(e);
       });
     },

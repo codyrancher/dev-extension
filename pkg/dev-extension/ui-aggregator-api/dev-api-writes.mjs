@@ -50,7 +50,9 @@ const UI_AGG_ROUTE_PARTS = {
  * of the whole stage store (`PUT /workspaces/stages`), which a page on an older release still sends:
  * not forwarded, its 404 sends it by dev-api's service proxy, where the route stays one release. Since
  * step 11 a tab's claim on a setup's Rancher token mint and a workspace page's word that it is showing
- * the workspace, which retired the browser's per-tab token mints and idle stops.
+ * the workspace, which retired the browser's per-tab token mints and idle stops. Since step 13 a person's
+ * preferences by key (`PATCH /prefs/<owner>`) in place of C4a's whole-field `PUT`, which a tab on an older
+ * release still sends: as with the stage store's, its 404 sends it by the service proxy for one release.
  */
 export const UI_AGG_DEV_API_WRITES = [
   'POST /conversations', 'POST /conversations/refresh', 'PATCH|DELETE /conversations/:c', 'POST /conversations/:c/(start|type|keys|thinking|image|fork|queue|context)',
@@ -60,7 +62,7 @@ export const UI_AGG_DEV_API_WRITES = [
   'POST /github/(write|refresh)',
   'POST /automations/events/poll', 'PUT /automations/(mutes|team)', 'POST /automations/runs/:r/stop', 'POST /automations/:a/run', 'DELETE /automations/:a/runs', 'PUT|DELETE /automations/:a',
   'POST|DELETE /tools/:w/:a', 'POST /tools/:w/:a/renew', 'POST /vpn/(login|logout|dismiss)', 'PUT|DELETE /rancher-master',
-  'PUT /focus', 'PUT /skills/:a', 'POST /skills/:a/reset', 'PUT|DELETE /prompts/:id', 'PUT /prefs/:o',
+  'PUT /focus', 'PUT /skills/:a', 'POST /skills/:a/reset', 'PUT|DELETE /prompts/:id', 'PATCH /prefs/:o',
   'POST /strata/(notes|labels|backup)', 'PUT|DELETE /strata/(notes|labels)/:id', 'POST /strata/notes/:id/(restore|labels|line-labels|images)', 'DELETE /strata/notes/:id/labels/:id', 'DELETE /strata/(line-labels|images)/:id',
 ].map((entry) => {
   const [methods, route] = entry.split(' ');

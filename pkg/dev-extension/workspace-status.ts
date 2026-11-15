@@ -19,7 +19,7 @@ import { versionedStore } from './versioned-store.mjs';
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 import { noteRepo, notedRepo, resolveRepo } from './workspace-repos.mjs';
-import { readPrefs, savePrefs } from './prefs';
+import { readPrefs, patchPrefs, onPrefs } from './prefs';
 import { watch as watchPath } from './events';
 import {
   activityTimes as activityTimesOf, isBot as isBotOf, STAGE_LABELS as SHARED_STAGE_LABELS, workspaceNumbers, attentionRank as attentionRankOf,
@@ -149,21 +149,42 @@ export function activityTimes(d: Json): { othersAt: number; spokeAt: number } {
  *
  * `since` is when that started being kept: activity before it is not "new", or the first page
  * load after this shipped would have marked every workspace with an old unanswered comment.
+ *
+ * Reactive since step 13, and kept current by the preferences' push: a workspace opened in another
+ * tab (or on the phone) clears its NEW here without a reload, because `unread` reads this map and
+ * the rows that call it are worked out again when it moves.
  */
-const seen: Record<string, number> = {};
+const seen: Record<string, number> = reactive({});
 let seenSince = 0;
 let seenRead: Promise<void> | null = null;
 let seenSave: ReturnType<typeof setTimeout> | null = null;
+/** Workspaces marked here and not written yet: the next save sends one key for each. */
+const seenPending = new Set<string>();
 
-/** Read the record once per page; a failed read leaves it empty, which marks nothing. */
+/**
+ * Take in what the preferences say was seen. Never earlier than what this tab holds: a mark made here
+ * and still waiting for its save is newer than a push that predates it.
+ */
+function seenFrom(prefs: { seen?: Record<string, number>; seenSince?: number }): void {
+  for (const [name, at] of Object.entries(prefs.seen || {})) {
+    if (!(seen[name] >= at)) {
+      seen[name] = at;
+    }
+  }
+  if (prefs.seenSince && !seenSince) {
+    seenSince = prefs.seenSince;
+  }
+}
+
+/** Read the record once per page, then follow it; a failed read leaves it empty, which marks nothing. */
 export function loadSeen(): Promise<void> {
   if (!seenRead) {
     seenRead = readPrefs().then((prefs) => {
-      Object.assign(seen, prefs.seen || {});
-      seenSince = prefs.seenSince || 0;
+      seenFrom(prefs);
+      onPrefs(seenFrom);
       if (!seenSince) {
         seenSince = Date.now();
-        savePrefs({ seenSince }).catch(() => {});
+        patchPrefs([{ op: 'set', path: 'seenSince', value: seenSince }]).catch(() => {});
       }
     }).catch(() => {
       seenSince = Date.now();
@@ -176,13 +197,27 @@ export function loadSeen(): Promise<void> {
 /** The workspace is being looked at: everything on it up to now has been seen. */
 export function markSeen(name: string): void {
   seen[name] = Date.now();
+  seenPending.add(name);
   if (seenSave) {
     clearTimeout(seenSave);
   }
-  // Batched: a page that marks on every refresh writes the preference once, not every poll.
+  // Batched: a page that marks on every refresh writes the preference once, not every poll. One
+  // PATCH for the batch, one key per workspace marked in it, so no other workspace's mark is sent
+  // from this tab's copy; a save that fails puts its keys back for the next one.
   seenSave = setTimeout(() => {
     seenSave = null;
-    loadSeen().then(() => savePrefs({ seen: { ...seen } })).catch(() => {});
+    loadSeen().then(() => {
+      const names = [...seenPending];
+
+      seenPending.clear();
+      if (!names.length) {
+        return;
+      }
+
+      return patchPrefs(names.map((n) => ({ op: 'set' as const, path: `seen.${ n }`, value: seen[n] }))).catch(() => {
+        names.forEach((n) => seenPending.add(n));
+      });
+    }).catch(() => {});
   }, 5000);
 }
 

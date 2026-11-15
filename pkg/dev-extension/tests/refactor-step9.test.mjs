@@ -33,6 +33,7 @@ import { step9Share, STEP9_SCATTERED, C5_DEV_API } from './step9-share.mjs';
 import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
 import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
 import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
+import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -700,7 +701,7 @@ test('the size budgets hold: the aggregator as the PUT carries it, dev-api as se
   const share = step9Share(devSource);
 
   assert.ok(share > 12_000 && share < 20_000, `step 9's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED <= C5_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 9's`);
+  assert.ok(devSource.length - share - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED <= C5_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 9's`);
   for (const name of ['function stageWriteMerge(', 'function stageWriterFor(', 'function stageWriteRouteFor(', 'function basisOf(', 'function jiraStageOf(', 'function deriveBugStatus(']) {
     assert.ok(devSource.includes(name), name);
   }

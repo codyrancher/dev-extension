@@ -44,9 +44,11 @@ import FocusChatBar from '../components/focus/FocusChatBar.vue';
 import { runtimeFacts } from '../components/focus/card-runtime';
 import { followCards, loadedCards, cardsWatch, cardsSettled } from '../focus-cards';
 import {
-  readFocusConfig, saveFocusConfig, readFocusState, saveFocusState, focusDeck, manualItem,
+  readFocusConfig, saveFocusConfig, readFocusState, saveFocusOps, focusApplied, focusDeck, manualItem,
   weightRows, actionPrompt, cardOf, KINDS, awaitingAgent
 } from '../focus';
+import { onPrefs } from '../prefs';
+import type { PrefsOp } from '../prefs';
 import { HANDOVER_GRACE_MS } from '../agent-await.mjs';
 import { readPrompts, savePromptTemplate, resetPromptTemplate } from '../skills';
 import type {
@@ -1106,8 +1108,21 @@ onMounted(() => {
   };
 
   document.addEventListener('visibilitychange', wake);
+  /*
+   * Pins, snoozes and set-aside cards made in another tab or on another device, as they are made
+   * (step 13): the preferences' push carries the whole stored Focus state, with this tab's own changes
+   * still on their way laid over it. Taken only when it differs, so a seen mark elsewhere does not
+   * re-rank the deck.
+   */
+  const stopPrefs = onPrefs((prefs) => {
+    if (JSON.stringify(prefs.focus) !== JSON.stringify(state.value)) {
+      state.value = prefs.focus;
+    }
+  });
+
   onBeforeUnmount(() => {
     stop();
+    stopPrefs();
     document.removeEventListener('visibilitychange', wake);
   });
 });
@@ -1128,20 +1143,18 @@ async function handToAgent(task: FocusTask, conversation: string) {
 
   const seen = agents.value?.conversations?.[conversation];
 
-  await remember({
-    ...state.value,
-    awaiting: {
-      ...state.value.awaiting,
-      [task.key]: {
-        conversation,
-        epoch:  agents.value?.epoch || '',
-        bornAt: seen?.bornAt || '',
-        stops:  seen?.stops ?? 0,
-        asks:   seen?.asks ?? 0,
-        at:     new Date().toISOString(),
-      },
+  await remember([{
+    op:    'set',
+    path:  `focus.awaiting.${ task.key }`,
+    value: {
+      conversation,
+      epoch:  agents.value?.epoch || '',
+      bornAt: seen?.bornAt || '',
+      stops:  seen?.stops ?? 0,
+      asks:   seen?.asks ?? 0,
+      at:     new Date().toISOString(),
     },
-  });
+  }]);
   // The listing runs every thirty seconds and the pane has just been typed into, so ask it to look
   // now: without this the deck is comparing against counters the agent is about to leave behind.
   void refreshConversations().then(() => conversationSnapshot()).then((fresh) => {
@@ -1509,11 +1522,18 @@ function settle() {
  * The assignment is synchronous, so the deck and the rail have already re-rendered by the time
  * this returns a promise - which is what lets an animation start on the frame after the click
  * rather than after a round trip to the API server.
+ *
+ * Since step 13 what is written is the change itself, by key (a pin added, a snooze set), never this
+ * tab's whole Focus state, so another tab's pins and snoozes made meanwhile are not undone; and every
+ * tab's change arrives here by the preferences' push (onPrefs, below). A write that fails is taken
+ * back by that same push of what is stored, and said.
  */
-function remember(next: FocusState): Promise<void> {
+function remember(ops: PrefsOp[]): Promise<void> {
+  const next = focusApplied(state.value, ops);
+
   state.value = next;
 
-  return saveFocusState(next).catch((e) => {
+  return saveFocusOps(next, ops).catch((e) => {
     error.value = (e as Error)?.message || String(e);
   });
 }
@@ -1555,7 +1575,7 @@ async function putAway(task: FocusTask) {
 
   quiet.value = true;
   flyingPin.value = task.key;
-  void remember({ ...state.value, pinned: [...state.value.pinned, task.key] });
+  void remember([{ op: 'add', path: 'focus.pinned', value: task.key }]);
   settle();
   await nextTick();
 
@@ -1582,7 +1602,7 @@ async function putBack(task: FocusTask, from?: DOMRect) {
   const start = boxOf(from);
 
   quiet.value = true;
-  void remember({ ...state.value, pinned: state.value.pinned.filter((key) => key !== task.key) });
+  void remember([{ op: 'remove', path: 'focus.pinned', value: task.key }]);
   settle();
   await nextTick();
 
@@ -1742,13 +1762,13 @@ function unpin(task: FocusTask, event: MouseEvent) {
 async function snooze(task: FocusTask, hours: number) {
   const until = new Date(Date.now() + hours * 3600 * 1000);
 
-  await remember({ ...state.value, snoozed: { ...state.value.snoozed, [task.key]: until.toISOString() } });
+  await remember([{ op: 'set', path: `focus.snoozed.${ task.key }`, value: until.toISOString() }]);
   settle();
   say(`${ task.what } comes back ${ hours >= 24 ? `in ${ Math.round(hours / 24) } day${ hours >= 48 ? 's' : '' }` : `in ${ hours } hours` }.`);
 }
 
 async function done(task: FocusTask) {
-  await remember({ ...state.value, done: { ...state.value.done, [task.key]: new Date().toISOString() } });
+  await remember([{ op: 'set', path: `focus.done.${ task.key }`, value: new Date().toISOString() }]);
   settle();
   say(`${ task.what } is off the deck.`);
 }
@@ -2877,7 +2897,7 @@ async function onChatOpen(open: boolean) {
                 <AppButton
                   size="sm"
                   variant="ghost"
-                  @click="remember({ ...state, snoozed: Object.fromEntries(Object.entries(state.snoozed).filter(([k]) => k !== key)) })"
+                  @click="remember([{ op: 'delete', path: 'focus.snoozed.' + key }])"
                 >Bring it back</AppButton>
               </div>
             </li>

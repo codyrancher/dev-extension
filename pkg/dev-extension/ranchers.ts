@@ -9,7 +9,7 @@
 import { devFetch, clusterBase, cloudCredentialsManifest, secretValue, readClusters, DEV_SYSTEM_NAMESPACE } from './api';
 import { APP_INSTANCE } from './config/constants';
 import { AGENT_NS, AGENT_BASE } from './pod';
-import { readPrefs, savePrefs } from './prefs';
+import { readPrefs, patchPrefs } from './prefs';
 import { rancherVersions, RancherVersion } from './github';
 import { DEFAULT_RANCHER_VERSION, rancherSingleApp } from './apps-rancher';
 import { INSTANCE_ADMINS_CONFIGMAP, instanceAdminValues } from './instance-admins.mjs';
@@ -745,7 +745,7 @@ export async function defaultRancher(): Promise<string> {
 }
 
 export async function setDefaultRancher(url: string): Promise<void> {
-  await savePrefs({ defaultRancher: url.replace(/\/$/, '') });
+  await patchPrefs([{ op: 'set', path: 'defaultRancher', value: url.replace(/\/$/, '') }]);
 }
 
 /**

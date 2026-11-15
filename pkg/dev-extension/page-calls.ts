@@ -4,7 +4,8 @@
  * every write to dev-api, and the stage store's and preferences' writes), and
  * `window.__devCalls.reads()` the latest reads moved behind ui-aggregator-api and the path that
  * served each (step C3), and `window.__devCalls.streams()` the latest streams opened and the road each
- * took (step C5). The browser half of the data-model refactor's measure
+ * took (step C5), and `window.__devCalls.prefs(path)` what this tab has heard of the person's
+ * preferences (step 13). The browser half of the data-model refactor's measure
  * (docs/data-model/refactor-plan.md, step 0); dev-api's half is GET /system/calls.
  *
  * Counted where the requests leave the page rather than at each call site - fifteen-odd places
@@ -120,6 +121,17 @@ export function notePageStream(stream: PageStream): void {
   counter.count(`stream:${ stream.stream } via ${ stream.path }`);
 }
 
+/**
+ * What `window.__devCalls.prefs(path?)` answers: prefs.ts says how many pushes of the person's
+ * preferences this tab has heard and, for a path, whether this tab's copy has it - never its value
+ * (step 13), so a check of two tabs can tell the second one heard the first one's change.
+ */
+let prefsProbe: ((path?: string) => Any) | null = null;
+
+export function setPrefsProbe(probe: (path?: string) => Any): void {
+  prefsProbe = probe;
+}
+
 /** What kind of socket a URL opens. */
 function socketKind(url: string): string {
   if (/\/exec\?/.test(url)) {
@@ -199,4 +211,6 @@ export function countPageCalls(): void {
   }
 
   w.__devCalls = { report: (minutes = 5) => counter.report(minutes), writes: () => writes.slice(), reads: () => reads.slice(), streams: () => streams.slice() };
+  // Step 13: what this tab has heard of the person's preferences (setPrefsProbe).
+  w.__devCalls.prefs = (path?: string) => prefsProbe?.(path) ?? null;
 }

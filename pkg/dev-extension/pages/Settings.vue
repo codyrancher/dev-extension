@@ -30,7 +30,7 @@ import {
 } from '../api';
 import { whoami as askWhoami } from '../ui-aggregator';
 import { GLOBAL_SECRETS, SECRET_GROUPS } from '../secrets';
-import { readPrefs, savePrefs } from '../prefs';
+import { readPrefs, patchPrefs } from '../prefs';
 import { CLI_CHOICES } from '../agent-clis.mjs';
 import { readTeam, setTeam } from '../automations';
 import ArrayList from '@shell/components/form/ArrayList';
@@ -198,7 +198,7 @@ export default {
     /** Hold new conversations with this CLI from now on. */
     async setCli(id) {
       this.cli = id;
-      await savePrefs({ cli: id }).catch((e) => {
+      await patchPrefs([{ op: 'set', path: 'cli', value: id }]).catch((e) => {
         this.error = e.message || String(e);
       });
     },

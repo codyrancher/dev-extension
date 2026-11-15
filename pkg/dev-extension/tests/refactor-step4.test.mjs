@@ -419,30 +419,36 @@ test('the Installations come from the store\'s watched list, and a ready Rancher
 });
 
 /**
- * prefs.ts, run for real with node's type stripping against a fake ConfigMap. Since step C4a a save is
- * dev-api's PUT /prefs/<owner>, which merges by top-level field as the page did; `noRoute` is a dev-api
- * from before it, which answers 404, and the page then writes the ConfigMap itself as before.
+ * prefs.ts, run for real with node's type stripping against a fake ConfigMap. Since step C4a a save went
+ * to dev-api, and since step 13 it is a PATCH of the keys it changes, which the stub applies with the real
+ * prefs-patch.mjs as dev-api does; the page's socket is a stub that says whether the copy is being pushed
+ * (tests/refactor-step13.test.mjs runs the push itself).
  */
-async function prefsRig({ noRoute = false } = {}) {
+async function prefsRig() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prefs-'));
   const it = {
-    gets: 0, puts: 0, routed: 0, notes: [], stored: null, fail: false, noRoute, clock: Date.now(),
+    gets: 0, puts: 0, patches: 0, stored: null, fail: false, clock: Date.now(), watched: [], up: false,
   };
 
   globalThis.prefsRig = it;
-  fs.writeFileSync(path.join(dir, 'calls-stub.mjs'), 'export const notePageWrite = (write) => globalThis.prefsRig.notes.push(write);\n');
+  fs.writeFileSync(path.join(dir, 'calls-stub.mjs'), 'export const setPrefsProbe = (probe) => { globalThis.prefsRig.probe = probe; };\n');
+  fs.writeFileSync(path.join(dir, 'events-stub.mjs'), `
+export function watch(path, listener, opts) { globalThis.prefsRig.watched.push({ path, listener, opts }); return () => {}; }
+export const pushed = () => globalThis.prefsRig.up;
+`);
+  fs.copyFileSync(path.join(here, '..', 'prefs-patch.mjs'), path.join(dir, 'prefs-patch.mjs'));
   fs.writeFileSync(path.join(dir, 'api-stub.mjs'), `
+import { prefsPatchApply } from './prefs-patch.mjs';
 export const DEV_SYSTEM_NAMESPACE = 'dev-system';
 export const clusterBase = () => '/k8s/clusters/local';
 export const currentOwner = async() => 'me';
 export async function devFetch(url, init = {}) {
   const it = globalThis.prefsRig;
-  if (url === '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy/prefs/me' && init.method === 'PUT') {
-    it.routed++;
-    if (it.noRoute) throw Object.assign(new Error('No such path.'), { status: 404 });
-    const prefs = { ...JSON.parse(it.stored?.data?.['prefs.json'] || '{}'), ...JSON.parse(init.body) };
+  if (url === '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy/prefs/me' && init.method === 'PATCH') {
+    it.patches++;
+    const prefs = prefsPatchApply(JSON.parse(it.stored?.data?.['prefs.json'] || '{}'), JSON.parse(init.body).ops);
     it.stored = { metadata: { name: 'dev-prefs-me', annotations: { 'dev.rancher.io/written-by': 'user-r4mdd' } }, data: { 'prefs.json': JSON.stringify(prefs) } };
-    return { prefs };
+    return { prefs, tries: 1 };
   }
   if ((init.method || 'GET') === 'GET') {
     it.gets++;
@@ -450,11 +456,10 @@ export async function devFetch(url, init = {}) {
     return JSON.parse(JSON.stringify(it.stored));
   }
   it.puts++;
-  it.stored = JSON.parse(init.body);
-  return it.stored;
+  throw new Error('the page writes its preferences by PATCH alone');
 }
 `);
-  fs.writeFileSync(path.join(dir, 'prefs.ts'), source('prefs.ts').replace(/from '\.\/api'/, "from './api-stub.mjs'").replace(/from '\.\/page-calls'/, "from './calls-stub.mjs'"));
+  fs.writeFileSync(path.join(dir, 'prefs.ts'), source('prefs.ts').replace(/from '\.\/api'/, "from './api-stub.mjs'").replace(/from '\.\/page-calls'/, "from './calls-stub.mjs'").replace(/from '\.\/events'/, "from './events-stub.mjs'"));
   const realNow = Date.now;
 
   Date.now = () => it.clock;
@@ -468,8 +473,8 @@ export async function devFetch(url, init = {}) {
   };
 }
 
-for (const noRoute of [false, true]) test(`prefs are read once in five minutes, kept current by this tab's saves, and a failed read is not kept${ noRoute ? ' (a dev-api without PUT /prefs: the page writes them itself)' : '' }`, async() => {
-  const { it, prefs, done } = await prefsRig({ noRoute });
+test('prefs are read once in five minutes, kept current by this tab\'s saves, and a failed read is not kept', async() => {
+  const { it, prefs, done } = await prefsRig();
 
   try {
     it.stored = { metadata: { name: 'dev-prefs-me' }, data: { 'prefs.json': JSON.stringify({ defaultRancher: 'https://a', cli: 'agy' }) } };
@@ -480,9 +485,9 @@ for (const noRoute of [false, true]) test(`prefs are read once in five minutes, 
     again.trackedIssues.push('mutated');
     assert.deepEqual((await prefs.readPrefs()).trackedIssues, [], 'a caller cannot edit the kept copy');
 
-    // Another tab saves; this tab's save merges into what is stored, not into its own copy.
+    // Another tab saves; this tab's save is the key it changes, applied to what is stored, not to its own copy.
     it.stored.data['prefs.json'] = JSON.stringify({ defaultRancher: 'https://b', cli: 'agy', trackedIssues: ['o/r#1'] });
-    await prefs.savePrefs({ cli: '' });
+    await prefs.patchPrefs([{ op: 'set', path: 'cli', value: '' }]);
     assert.deepEqual(JSON.parse(it.stored.data['prefs.json']).trackedIssues, ['o/r#1'], 'the other tab\'s change survives');
     const gets = it.gets;
     const after = await prefs.readPrefs();
@@ -490,11 +495,9 @@ for (const noRoute of [false, true]) test(`prefs are read once in five minutes, 
     assert.equal(it.gets, gets, 'the save left the copy current');
     assert.equal(after.defaultRancher, 'https://b');
     assert.equal(after.cli, '');
-
-    // Which road the save took: dev-api's route, or the ConfigMap written by the page with the reason noted.
-    assert.equal(it.routed, 1);
-    assert.equal(it.puts, noRoute ? 1 : 0);
-    assert.deepEqual(it.notes.map((n) => [n.action, n.path, n.status]), noRoute ? [['prefs', 'steve', 404]] : []);
+    // One PATCH, and since step 13 nothing through Steve.
+    assert.equal(it.patches, 1);
+    assert.equal(it.puts, 0);
 
     it.clock += 5 * 60_000 + 1;
     it.fail = true;

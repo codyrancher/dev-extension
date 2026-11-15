@@ -37,6 +37,7 @@ import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { step11Share, STEP11_SCATTERED, STEP10_DEV_API } from './step11-share.mjs';
 import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
+import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -1135,7 +1136,7 @@ test('the size budgets hold: dev-api as sent, grown by step 11\'s pieces; the ag
   const share = step11Share(devSource);
 
   assert.ok(share > 12_000 && share < 20_000, `step 11's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED <= STEP10_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 11's`);
+  assert.ok(devSource.length - share - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED <= STEP10_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 11's`);
   for (const name of ['function renderFingerprint(', 'function wsRenderBundle(', 'const renderCheck = singleFlight(', 'function idleStops(', 'async function idleStopTick(', 'function setupTokenClaim(']) {
     assert.ok(devSource.includes(name), name);
   }

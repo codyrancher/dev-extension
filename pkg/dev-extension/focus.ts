@@ -22,8 +22,9 @@
 // "reset this card" mean something.
 
 import { devApi } from './reviews';
-import { readPrefs, savePrefs } from './prefs';
-import type { FocusPrefs } from './prefs';
+import { readPrefs, patchPrefs } from './prefs';
+import type { FocusPrefs, PrefsOp } from './prefs';
+import { prefsPatchApply } from './prefs-patch.mjs';
 import { RULES, weightOf, manualTaskItem } from './priority';
 import type { PriorityItem, Weights } from './priority';
 import type { Artifact } from './focus-artifacts';
@@ -311,39 +312,57 @@ export async function saveFocusConfig(part: Partial<FocusConfig>): Promise<void>
 /** What one person has put aside or pulled out; kept with their other preferences. */
 export type FocusState = FocusPrefs;
 
-/** How long "done" hides something that the queue still believes in. See sweepState. */
+/** How long "done" hides something that the queue still believes in. See sweepOps. */
 const DONE_HOURS = 12;
 
 export async function readFocusState(): Promise<FocusState> {
   return (await readPrefs().catch(() => null))?.focus || { pinned: [], snoozed: {}, done: {} };
 }
 
-export async function saveFocusState(state: FocusState): Promise<void> {
-  await savePrefs({ focus: sweepState(state) });
+/**
+ * A Focus state with `ops` applied, as dev-api will apply them to the stored one (prefs-patch.mjs), so
+ * the deck moves on the click and the answer agrees with it.
+ */
+export function focusApplied(state: FocusState, ops: PrefsOp[]): FocusState {
+  const next = prefsPatchApply({ focus: state }, ops).focus || {};
+
+  return {
+    pinned: next.pinned || [], snoozed: next.snoozed || {}, done: next.done || {}, ...(next.awaiting ? { awaiting: next.awaiting } : {}),
+  };
 }
 
 /**
- * What is still worth remembering.
- *
- * A snooze that has come round and a "done" older than half a day are both over, and a state
- * that only ever grew would be a list of every key this person has ever seen.
+ * Save one action on the deck: its own operations - a pin added, a snooze set, a card put aside for an
+ * agent - and the sweep's deletes, in one PATCH (step 13). Never the whole Focus object from this tab's
+ * copy, which is how a second Focus tab or device used to drop the first one's pins and snoozes.
  */
-export function sweepState(state: FocusState): FocusState {
+export async function saveFocusOps(state: FocusState, ops: PrefsOp[]): Promise<void> {
+  await patchPrefs([...ops, ...sweepOps(state)]);
+}
+
+/**
+ * What is no longer worth remembering, as deletes of those keys.
+ *
+ * A snooze that has come round and a "done" older than half a day are both over, and a state that only
+ * ever grew would be a list of every key this person has ever seen. Sent with each save rather than
+ * written as the state without them, so a key another tab has just added is not swept with the rest.
+ */
+export function sweepOps(state: FocusState): PrefsOp[] {
   const now = Date.now();
-  const keep = (at: string, hours: number) => {
+  const over = (at: string, hours: number) => {
     const when = Date.parse(at);
 
-    return Number.isFinite(when) && now - when < hours * 3600 * 1000;
+    return !(Number.isFinite(when) && now - when < hours * 3600 * 1000);
   };
+  const gone = (map: string, keys: string[]): PrefsOp[] => keys.map((key) => ({ op: 'delete' as const, path: `focus.${ map }.${ key }` }));
 
-  return {
-    pinned:  state.pinned,
-    snoozed: Object.fromEntries(Object.entries(state.snoozed).filter(([, at]) => Date.parse(at) > now)),
-    done:    Object.fromEntries(Object.entries(state.done).filter(([, at]) => keep(at, DONE_HOURS))),
+  return [
+    ...gone('snoozed', Object.entries(state.snoozed || {}).filter(([, at]) => !(Date.parse(at) > now)).map(([key]) => key)),
+    ...gone('done', Object.entries(state.done || {}).filter(([, at]) => over(at, DONE_HOURS)).map(([key]) => key)),
     // Bounded like the rest: a card put aside for an agent that never stopped must not hide for
     // ever, and AWAIT_HOURS is long enough to cover a weekend.
-    awaiting: Object.fromEntries(Object.entries(state.awaiting || {}).filter(([, held]) => keep(held.at, AWAIT_HOURS))),
-  };
+    ...gone('awaiting', Object.entries(state.awaiting || {}).filter(([, held]) => over(held?.at, AWAIT_HOURS)).map(([key]) => key)),
+  ];
 }
 
 // ── The deck ────────────────────────────────────────────────────────────────────────────────
