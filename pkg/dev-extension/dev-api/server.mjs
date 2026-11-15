@@ -11056,13 +11056,14 @@ async function startAutoRun(def, run, event = null, context = null) {
 
     fs.writeFileSync(path.join(dir, 'prompt'), prompt);
     chownTree(dir, 1000, 1000);
-    // Made, named, given its prompt, marked as the API's and its pane started, all by agents-api.
+    // Made, named, given its prompt, marked as the API's and its pane started, all by agents-api;
+    // the start waits out a rollout's window, since nobody is watching this run to press it again.
     const { id } = await newConversation({ location: `auto-${ def.name }`, title: `${ def.name } · ${ event ? event.subject : run.trigger }` });
 
     updateAutoRun(def.name, run.id, { conversation: id, note: 'starting the conversation' });
     await queueFirstMessage(id, prompt);
     await markOrigin(id, 'api');
-    await conversationPaneStart(id);
+    await conversationPaneStart(id, '', { patient: true });
     updateAutoRun(def.name, run.id, { state: 'running', note: '' });
   } catch (e) {
     updateAutoRun(def.name, run.id, { state: 'failed', note: String(e?.message || e).slice(0, 300), endedAt: new Date().toISOString() });
@@ -13000,14 +13001,28 @@ const PANE_SEND_FAILURE = {
  * which runs pane-send.mjs's script and answers with its last word - SENT, or NOAGENT (the pane is at
  * the shell the agent drops to, which would run the message), NOPANE, NOBUFFER, STUCK or NOTTYPED.
  * One request: whether the agent is in the pane is asked inside that script, not by a read first.
+ * `patient` is for a caller nobody is waiting on: see paneWrite.
  */
-async function typeIntoPane(id, text) {
+async function typeIntoPane(id, text, { patient = false } = {}) {
   if (!CONVERSATION_ID.test(id)) {
     throw new Error(`"${ String(id).slice(0, 60) }" is not a conversation id.`);
   }
-  const typed = await agentsApiWrite('/conversations/type', { id, text });
+  const typed = await paneWrite('/conversations/type', { id, text }, {}, patient);
 
   return String(typed?.said || '');
+}
+
+/**
+ * One of agents-api's pane writes. `patient` is for a caller nobody is waiting on - a workspace's
+ * setup, an automation - which waits out the window after a rollout in which the running service
+ * does not serve the route yet (agentsApiClient.patiently, two minutes at most) rather than failing
+ * a run that nobody would see fail until they went to look. A page's call is not patient: a person is
+ * waiting on it, and is told at once, with the 503 that says why.
+ */
+function paneWrite(route, payload, opts, patient) {
+  const write = () => agentsApiWrite(route, payload, opts);
+
+  return patient ? agentsApiClient.patiently(route, write) : write();
 }
 
 /**
@@ -13020,13 +13035,13 @@ const PANE_START_WAIT_MS = 60_000;
  * A conversation's pane, started detached in the workspace's checkout with its commands tunnelled
  * into the workspace's pod: claude reads what is queued. agents-api's `/conversations/start`, which
  * runs `shell.sh` with the arguments this exec'd it with; the places are derived from the id there,
- * so the workspace is checked to be the id's here.
+ * so the workspace is checked to be the id's here. `patient` for the setup: see paneWrite.
  */
-async function wsStartPane(workspace, id, cli = '') {
+async function wsStartPane(workspace, id, cli = '', { patient = false } = {}) {
   if (!CONVERSATION_ID.test(id) || !['', 'agy'].includes(cli) || conversationProject(id) !== workspace) {
     throw new Error(`"${ String(id).slice(0, 60) }" is not a conversation to start.`);
   }
-  await agentsApiWrite('/conversations/start', { id, cli }, { timeoutMs: PANE_START_WAIT_MS });
+  await paneWrite('/conversations/start', { id, cli }, { timeoutMs: PANE_START_WAIT_MS }, patient);
 }
 
 /** Whether a queued first message has been read: taken, waiting (still queued) or nopane. */
@@ -13102,15 +13117,21 @@ async function wsConversation(workspace, message) {
       if (message.context) {
         await stageContext(chosen.id, message.context);
       }
-      const said = await typeIntoPane(chosen.id, message.prompt);
+      /*
+       * Not typed while agents-api does not serve typing yet - the window after a rollout, before the
+       * kubelet has synced its seed - but queued below, as for a pane that stopped: the setup types it
+       * in once it is seen waiting (WS_STEPS.delivered), and waits out that window, where this request,
+       * which an automation's run is waiting on, would only have failed.
+       */
+      const said = await typeIntoPane(chosen.id, message.prompt).catch((e) => (e?.notYet === 'lacking' ? 'NOTYET' : Promise.reject(e)));
 
       if (said === 'SENT') {
         return { ...chosen, reused: true, delivery: 'typed' };
       }
-      if (said !== 'NOPANE') {
+      if (said !== 'NOPANE' && said !== 'NOTYET') {
         throw new Error(`The message could not be typed into ${ title }: ${ PANE_SEND_FAILURE[said] || said || 'the pane did not answer' }.`);
       }
-      // It stopped as it was typed into: queued below, and started by the setup.
+      // It stopped as it was typed into, or cannot be typed into yet: queued below, and started or typed in by the setup.
     } else {
       chosen = null;
     }
@@ -13201,13 +13222,14 @@ function conversationCli(body) {
  * A conversation's pane, started detached, so its agent begins without anybody attached: a
  * workspace's in that workspace's checkout with its commands tunnelled into the workspace's pod
  * (wsStartPane), the drawer's in the directory every drawer conversation shares. `cli` is the
- * program to hold one that has never run; '' leaves it to the pane's own record.
+ * program to hold one that has never run; '' leaves it to the pane's own record. `patient` for an
+ * automation's: see paneWrite.
  */
-async function conversationPaneStart(id, cli = '') {
+async function conversationPaneStart(id, cli = '', { patient = false } = {}) {
   const workspace = conversationProject(id);
 
   if (workspace) {
-    await wsStartPane(workspace, id, cli === 'agy' ? 'agy' : '');
+    await wsStartPane(workspace, id, cli === 'agy' ? 'agy' : '', { patient });
 
     return;
   }
@@ -13215,7 +13237,7 @@ async function conversationPaneStart(id, cli = '') {
     throw new Error(`"${ String(id).slice(0, 60) }" is not a conversation to start.`);
   }
   // agents-api leaves shell.sh's tunnel argument empty for the drawer's, which have none.
-  await agentsApiWrite('/conversations/start', { id, cli }, { timeoutMs: PANE_START_WAIT_MS });
+  await paneWrite('/conversations/start', { id, cli }, { timeoutMs: PANE_START_WAIT_MS }, patient);
 }
 
 /**
@@ -13905,7 +13927,8 @@ const WS_STEPS = {
   async conversation(record, say) {
     for (let c = setupToStart(record)[0]; c; c = setupToStart(record)[0]) {
       say(`starting ${ c.title || c.id }`);
-      await wsStartPane(record.name, c.id, c.cli);
+      // Nobody is watching a setup: a rollout's window is waited out rather than failed (paneWrite).
+      await wsStartPane(record.name, c.id, c.cli, { patient: true });
       c.startedAt = new Date().toISOString();
     }
   },
@@ -13941,10 +13964,10 @@ const WS_STEPS = {
           if (++restarts > 3) {
             throw new Error(`${ name }'s pane will not stay up, so its first message is still waiting.`);
           }
-          await wsStartPane(record.name, c.id, c.cli);
+          await wsStartPane(record.name, c.id, c.cli, { patient: true });
         } else if (Date.now() >= until) {
           say(`${ name } started without reading its first message; typing it in`);
-          const said = await typeIntoPane(c.id, c.prompt || '');
+          const said = await typeIntoPane(c.id, c.prompt || '', { patient: true });
 
           if (said !== 'SENT') {
             throw new Error(`${ name } never took its first message, and typing it in failed: ${ PANE_SEND_FAILURE[said] || said || 'the pane did not answer' }.`);

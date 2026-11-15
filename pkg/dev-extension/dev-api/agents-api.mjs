@@ -27,6 +27,14 @@ export const AGENTS_API_URL = 'http://agents-api.dev-agents.svc:8111';
 export const AGENTS_API_VERSION = 3;
 export const AGENTS_API_BACKOFF_MS = 30_000;
 export const AGENTS_API_BACKOFF_MAX_MS = 10 * 60_000;
+/**
+ * How long a caller nobody is waiting on - a workspace's setup, an automation - waits for the service
+ * to serve a route it lacks: the kubelet's sync of the new seed after a rollout, and the replacement
+ * that picks it up. See `patiently`.
+ */
+export const AGENTS_API_PATIENCE_MS = 120_000;
+/** The least time between two of its asks: a replacement still binding its port is asked again this soon. */
+const AGENTS_API_PATIENCE_STEP_MS = 5_000;
 /** Under the service's own WAIT_MS plus a run of the script: longer is a service that is wedged. */
 const AGENTS_API_READ_MS = 12_000;
 /** A write: the service's own WRITE_TIMEOUT_MS, and its request timeout behind that, with room. */
@@ -178,6 +186,33 @@ export function agentsApiUnsent(answer, want = AGENTS_API_VERSION) {
 }
 
 /**
+ * Whether an answer says the service is up and does not serve the path: a 404 from the version this
+ * dev-api reads, or the 405 one from before the writes answered every POST with. It ran nothing. It
+ * was started from a seed older than the route, which the kubelet has not synced into the pod yet or
+ * a replacement has not picked up.
+ */
+export function agentsApiLacking(answer, want = AGENTS_API_VERSION) {
+  const status = Number(answer?.status) || 0;
+
+  return (status === 404 || status === 405) && Number(answer?.version) === want;
+}
+
+/**
+ * Why a caller that can wait should ask again, or '' when it should not. 'lacking' is
+ * agentsApiLacking; 'refused' is nothing listening, which is the moment between a replacement's start
+ * and its server binding the port (state-api.sh waits for the supervisor, not the port). Neither ran
+ * anything. A refusal of the request itself, a timeout or a dropped connection, any of which may have
+ * run it, is ''.
+ */
+export function agentsApiNotYet(answer, want = AGENTS_API_VERSION) {
+  if (agentsApiLacking(answer, want)) {
+    return 'lacking';
+  }
+
+  return !Number(answer?.status) && answer?.code === 'ECONNREFUSED' ? 'refused' : '';
+}
+
+/**
  * A write's own refusal, as opposed to the service failing: a 4xx or 5xx from this version with an
  * error in its body. What sessions.sh said goes back to the caller with its status, and the
  * service is not counted as down for it.
@@ -225,7 +260,7 @@ export function agentsApiFrames(buffer) {
  */
 export function agentsApiSupervisor({
   url = AGENTS_API_URL, want = AGENTS_API_VERSION, fetch: fetchFn, exec, holder = () => true,
-  log = () => {}, now = () => Date.now(), readMs = AGENTS_API_READ_MS,
+  log = () => {}, now = () => Date.now(), readMs = AGENTS_API_READ_MS, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }) {
   const held = {
     token:      '',
@@ -247,6 +282,8 @@ export function agentsApiSupervisor({
     stream:     {
       open: false, since: 0, frames: 0, frameAt: 0, ended: '', endedAt: 0,
     },
+    // The routes `patiently` callers are waiting for, by path, and since when: one spell each.
+    waiting:    new Map(),
   };
 
   async function ask(path, init = {}, timeoutMs = readMs) {
@@ -280,12 +317,20 @@ export function agentsApiSupervisor({
     }
   }
 
-  /** One exec, shared by every caller that wants one meanwhile. The backoff starts with it. */
-  function supervise(decision) {
+  /**
+   * One exec, shared by every caller that wants one meanwhile. The backoff starts with it.
+   *
+   * Not doubled for a service that lacks the route asked for (`lacking`). That one is healthy and
+   * waiting for the kubelet to sync the seed, which a minute or two settles; the doubling is for a pod
+   * that cannot run it at all. Doubled, a caller waiting out a rollout (`patiently`) would see its
+   * replacements at 0, 30 and 90 seconds of its two minutes; held to the base, at 0, 30, 60 and 90,
+   * so a seed that lands in that time is picked up within about half a minute of landing.
+   */
+  function supervise(decision, lacking = false) {
     if (!held.running) {
       const verb = decision === 'token' ? 'status' : decision;
 
-      held.backoffMs = agentsApiBackoff(held.backoffMs);
+      held.backoffMs = lacking ? AGENTS_API_BACKOFF_MS : agentsApiBackoff(held.backoffMs);
       held.retryAt = now() + held.backoffMs;
       held.running = (async() => {
         const at = new Date(now()).toISOString();
@@ -379,7 +424,7 @@ export function agentsApiSupervisor({
       if (!held.running) {
         log(`${ agentsApiReason(answer, want) }; running state-api.sh ${ decision === 'token' ? 'status' : decision }`);
       }
-      await (held.running || supervise(decision));
+      await (held.running || supervise(decision, agentsApiLacking(answer, want)));
       answer = await ask(path, init, timeoutMs);
       heard(answer);
       // One exec per call at most: whatever this says, the next one waits for the backoff.
@@ -393,6 +438,7 @@ export function agentsApiSupervisor({
     error.status = 503;
     // What agents-api itself answered, 0 for nothing: a caller can tell a route it lacks from an outage.
     error.upstream = answer.status;
+    error.notYet = agentsApiNotYet(answer, want);
     throw error;
   }
 
@@ -428,7 +474,7 @@ export function agentsApiSupervisor({
       if (!held.running) {
         log(`${ agentsApiReason(answer, want) } (a write to ${ path }); running state-api.sh ${ decision === 'token' ? 'status' : decision }`);
       }
-      await (held.running || supervise(decision));
+      await (held.running || supervise(decision, agentsApiLacking(answer, want)));
       answer = await ask(path, init, timeoutMs);
       heard(answer);
       decision = agentsApiDecision(answer, { want, holder: holder(), retryAt: Infinity });
@@ -453,7 +499,52 @@ export function agentsApiSupervisor({
 
     error.status = 503;
     error.upstream = answer.status;
+    error.notYet = agentsApiNotYet(answer, want);
     throw error;
+  }
+
+  /**
+   * `fn` - one of this client's calls or writes - for a caller nobody is waiting on, a workspace's
+   * setup or an automation, asked again while the service certainly did not do it and should soon be
+   * able to (agentsApiNotYet), for up to `boundMs`; then the error it last gave. Anything else it
+   * throws - a refusal of the request, a timeout, which may have done it - is thrown at once.
+   *
+   * A rollout is the case: the new dev-api asks for a route the running service was started without,
+   * and the new seed takes the kubelet up to a minute or so to put in the pod. Each ask is made when
+   * the supervisor may replace the service again (`retryAt`), since an ask before then is refused
+   * without a replacement; a refused connection, a replacement still binding its port, is asked again
+   * sooner. Said once per route for each spell, and again when it is over.
+   */
+  async function patiently(what, fn, { boundMs = AGENTS_API_PATIENCE_MS } = {}) {
+    const until = now() + boundMs;
+    const over = (said) => {
+      if (held.waiting.has(what)) {
+        log(`${ said } after ${ Math.round((now() - held.waiting.get(what)) / 1000) }s of waiting`);
+        held.waiting.delete(what);
+      }
+    };
+
+    for (;;) {
+      try {
+        const answer = await fn();
+
+        over(`serves ${ what } now`);
+
+        return answer;
+      } catch (e) {
+        const left = until - now();
+
+        if (!e?.notYet || left <= 0) {
+          over(e?.notYet === 'lacking' ? `still does not serve ${ what }; giving up` : e?.notYet ? `still not answering ${ what }; giving up` : `answered ${ what } (${ e?.message || e })`);
+          throw e;
+        }
+        if (!held.waiting.has(what)) {
+          held.waiting.set(what, now());
+          log(e.notYet === 'lacking' ? `does not serve ${ what } yet; waiting for it (seed not synced?)` : `is not answering ${ what }; waiting for it (being replaced?)`);
+        }
+        await sleep(Math.min(left, e.notYet === 'lacking' ? Math.max(AGENTS_API_PATIENCE_STEP_MS, held.retryAt - now() + 1_000) : AGENTS_API_PATIENCE_STEP_MS));
+      }
+    }
   }
 
   /**
@@ -488,7 +579,7 @@ export function agentsApiSupervisor({
       if (!held.running) {
         log(`${ agentsApiReason(answer, want) } (a page's ${ path.split('?')[0] }); running state-api.sh ${ decision === 'token' ? 'status' : decision }`);
       }
-      await (held.running || supervise(decision));
+      await (held.running || supervise(decision, agentsApiLacking(answer, want)));
       answer = await relayOnce(path, stream, signal);
       heard(answer);
     }
@@ -660,6 +751,6 @@ export function agentsApiSupervisor({
   }
 
   return {
-    call, write, relay, follow, report, held,
+    call, write, relay, follow, patiently, report, held,
   };
 }

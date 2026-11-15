@@ -1019,7 +1019,7 @@ test('dev-api execs none of a conversation\'s lifecycle, and since A5a neither i
   const agent = run.slice(run.indexOf('const prompt = fillTemplate('), run.indexOf("updateAutoRun(def.name, run.id, { state: 'running', note: '' });", run.indexOf('const prompt = fillTemplate(')));
 
   assert.match(agent, /newConversation\(\{ location: `auto-\$\{ def\.name \}`, title:/);
-  assert.match(agent, /await queueFirstMessage\(id, prompt\);\n\s+await markOrigin\(id, 'api'\);\n\s+await conversationPaneStart\(id\);/);
+  assert.match(agent, /await queueFirstMessage\(id, prompt\);\n\s+await markOrigin\(id, 'api'\);\n\s+await conversationPaneStart\(id, '', \{ patient: true \}\);/);
   assert.equal([...agent.matchAll(/podExec\(|inAgent\(|\/seed\/shell\.sh/g)].length, 0);
   // What still execs in the agent pod, and nothing else: agents-api's own start, an automation's
   // script, the tree removal, plan usage and housekeeping. None of it is a lifecycle verb, a pane
@@ -1036,8 +1036,9 @@ test('dev-api execs none of a conversation\'s lifecycle, and since A5a neither i
     reapTerminalClients:     ['sessions.sh reap-clients'],
     restIdle:                ['sessions.sh rest-idle'],
   });
-  assert.match(slice('typeIntoPane'), /await agentsApiWrite\('\/conversations\/type', \{ id, text \}\)/);
-  assert.match(slice('wsStartPane'), /await agentsApiWrite\('\/conversations\/start', \{ id, cli \}, \{ timeoutMs: PANE_START_WAIT_MS \}\)/);
+  assert.match(slice('typeIntoPane'), /await paneWrite\('\/conversations\/type', \{ id, text \}, \{\}, patient\)/);
+  assert.match(slice('wsStartPane'), /await paneWrite\('\/conversations\/start', \{ id, cli \}, \{ timeoutMs: PANE_START_WAIT_MS \}, patient\)/);
+  assert.match(slice('paneWrite'), /const write = \(\) => agentsApiWrite\(route, payload, opts\);/);
   // The setup's typed-in first message comes out of the queue through agents-api too.
   const steps = server.slice(server.indexOf('const WS_STEPS = {'), server.indexOf('\n};\n', server.indexOf('const WS_STEPS = {')));
 

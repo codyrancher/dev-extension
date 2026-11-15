@@ -593,17 +593,17 @@ test('every pane route is behind the token, and an unknown path is still the 404
 // ── dev-api: the page's routes and its own pane calls, through that agents-api ─────────────
 
 /** What dev-api's pane calls are made of, as they ship. */
-const HELPERS = ['agentsApi', 'agentsApiWrite', 'inAgent', 'typeIntoPane', 'wsStartPane', 'conversationPaneStart', 'conversationType', 'conversationKeys',
-  'conversationRead', 'conversationThinking', 'conversationImage', 'readBytes'];
+const HELPERS = ['agentsApi', 'agentsApiWrite', 'inAgent', 'paneWrite', 'typeIntoPane', 'wsStartPane', 'conversationPaneStart', 'conversationType', 'conversationKeys',
+  'conversationRead', 'conversationThinking', 'conversationImage', 'readBytes', 'conversationCli', 'conversationStart'];
 
-/** The A5a block of the route table, as it ships. */
+/** The A5a block of the route table, as it ships, and the page's start beside it. */
 function routeTable() {
   const start = server.lastIndexOf('\n', server.indexOf('conversationType(m[1], body)')) + 1;
   const end = server.indexOf("  ['GET', /^\\/templates$/");
 
   assert.ok(start > 0 && end > start, 'the routes are where they were put');
 
-  return server.slice(start, end);
+  return `${ lineOf(server, "  ['POST', /^\\/conversations\\/(agent(?:_[a-z0-9-]+)?-\\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\\d+)\\/start$/") }\n${ server.slice(start, end) }`;
 }
 
 /** The imperative route an image takes, as the handler spells its pattern. */
@@ -631,9 +631,11 @@ function readJson(req) {
  * above or `agentsFetch` in front of it. Each request dev-api made of agents-api is in `asked`, and
  * an exec into the agent pod in `execs`.
  */
-async function devApiRig(t, { agentsFetch = null } = {}) {
+async function devApiRig(t, { agentsFetch = null, clock = null } = {}) {
   const asked = [];
   const execs = [];
+  const logs = [];
+  const sleeps = [];
   const client = agentsApiSupervisor({
     url:   `http://127.0.0.1:${ port }`,
     fetch: (url, init = {}) => {
@@ -646,6 +648,15 @@ async function devApiRig(t, { agentsFetch = null } = {}) {
 
       return { out: `token ${ STATE_TOKEN }` };
     },
+    log:   (l) => logs.push(l),
+    // A clock of the test's own, when it is given one: waiting out a rollout is minutes of real time.
+    ...(clock ? { now: () => clock.at } : {}),
+    sleep: async(ms) => {
+      sleeps.push(ms);
+      if (clock) {
+        clock.at += ms;
+      }
+    },
   });
   const stubs = {
     agentsApiClient: client,
@@ -657,6 +668,7 @@ async function devApiRig(t, { agentsFetch = null } = {}) {
     failure:         (status, message) => Object.assign(new Error(message), { status }),
     conversationText,
     conversationProject,
+    conversationsRing: () => {},
     AGENT_CONTAINER: 'agent',
     console:         { error: () => {}, log: () => {} },
   };
@@ -712,7 +724,7 @@ async function devApiRig(t, { agentsFetch = null } = {}) {
   };
 
   return {
-    ask, asked, execs, ...made,
+    ask, asked, execs, logs, sleeps, client, ...made,
   };
 }
 
@@ -818,27 +830,164 @@ test('dev-api starts a pane and types into one through agents-api: wsStartPane, 
   assert.deepEqual(rig.execs.filter((a) => a[0] !== 'state-api.sh'), []);
 });
 
-test('an agents-api from before these routes is the 503 that says so, after one restart, and nothing is exec\'d instead', async(t) => {
-  const rig = await devApiRig(t, {
-    agentsFetch: async() => new Response(JSON.stringify({ version: AGENTS_API_VERSION, error: 'No such path.' }), { status: 404, headers: { 'x-state-api': String(AGENTS_API_VERSION) } }),
-  });
+/** agents-api of this version, answering each ask with what `answers` holds next, or a 404 once they run out. */
+function scriptedAgents(answers = []) {
+  return async() => {
+    const next = answers.shift() ?? { status: 404, body: { error: 'No such path.' } };
+
+    if (typeof next === 'string') {
+      throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error(next), { code: next }) });
+    }
+
+    return new Response(JSON.stringify({ version: AGENTS_API_VERSION, ...next.body }), { status: next.status, headers: { 'x-state-api': String(AGENTS_API_VERSION) } });
+  };
+}
+
+/** What `patiently` said, without the supervisor's own lines. */
+const waitingSaid = (rig) => rig.logs.filter((l) => /waiting|serves|giving up|answered/.test(l));
+
+test('the page\'s calls do not wait: an agents-api from before these routes is the 503 that says so, after one restart, and nothing is exec\'d instead', async(t) => {
+  const rig = await devApiRig(t, { agentsFetch: scriptedAgents() });
 
   for (const [method, p, body] of [['POST', '/conversations/p-ws-1/type', { text: 'x' }], ['POST', '/conversations/p-ws-1/keys', { keys: ['Escape'] }],
-    ['GET', '/conversations/p-ws-1/read?what=screen'], ['POST', '/conversations/p-ws-1/thinking', { on: true }]]) {
+    ['GET', '/conversations/p-ws-1/read?what=screen'], ['POST', '/conversations/p-ws-1/thinking', { on: true }], ['POST', '/conversations/p-ws-1/start', {}]]) {
     const r = await rig.ask(method, p, body);
 
-    assert.equal(r.status, 503, `${ method } ${ p }`);
-    assert.equal(r.answer.error, 'agents-api: it does not serve that path yet (404)', `${ method } ${ p }`);
+    assert.equal(r.status, method === 'POST' && p.endsWith('/start') ? 502 : 503, `${ method } ${ p }`);
+    assert.match(r.answer.error, /agents-api: it does not serve that path yet \(404\)$/, `${ method } ${ p }`);
   }
   await assert.rejects(rig.conversationPaneStart('agent-1'), (e) => e.status === 503);
+  await assert.rejects(rig.typeIntoPane('p-ws-1', 'x'), (e) => e.status === 503);
   assert.deepEqual(rig.execs, [['state-api.sh', 'restart']], 'replaced once, and nothing done by exec instead');
+  assert.deepEqual(rig.sleeps, [], 'and nobody waited: a person is on the other end of each');
+  assert.deepEqual(waitingSaid(rig), []);
+});
+
+// ── A rollout's window: the background callers wait it out, the page's do not ───────────────
+
+test('a background pane start rides out an agents-api that 404s twice, then serves the route', async(t) => {
+  const clock = { at: 1_000_000 };
+  const rig = await devApiRig(t, {
+    clock,
+    agentsFetch: scriptedAgents([{ status: 404, body: { error: 'No such path.' } }, { status: 404, body: { error: 'No such path.' } }, { status: 200, body: { ok: true, id: 'p-ws-40', started: true } }]),
+  });
+
+  await rig.wsStartPane('ws', 'p-ws-40', '', { patient: true });
+  assert.deepEqual(rig.asked, ['POST /conversations/start', 'POST /conversations/start', 'POST /conversations/start']);
+  assert.deepEqual(rig.execs, [['state-api.sh', 'restart']], 'replaced at once, which was too soon for the seed');
+  assert.deepEqual(rig.sleeps, [31_000], 'and asked again as soon as the supervisor may replace it again');
+  assert.deepEqual(waitingSaid(rig), [
+    'does not serve /conversations/start yet; waiting for it (seed not synced?)',
+    'serves /conversations/start now after 31s of waiting',
+  ], 'said once, and again when it was over');
+
+  // An automation's drawer pane the same way; a replacement still binding its port is asked again soon.
+  const auto = await devApiRig(t, {
+    clock,
+    agentsFetch: scriptedAgents([{ status: 404, body: {} }, 'ECONNREFUSED', { status: 200, body: { ok: true, id: 'agent_auto-nightly-2', started: true } }]),
+  });
+
+  await auto.conversationPaneStart('agent_auto-nightly-2', '', { patient: true });
+  assert.deepEqual(auto.sleeps, [5_000]);
+  assert.deepEqual(auto.execs, [['state-api.sh', 'restart']]);
+  assert.deepEqual(waitingSaid(auto), [
+    'is not answering /conversations/start; waiting for it (being replaced?)',
+    'serves /conversations/start now after 5s of waiting',
+  ]);
+});
+
+test('a background pane start gives up after two minutes with the 503 a page would have had at once', async(t) => {
+  const clock = { at: 5_000_000 };
+  const rig = await devApiRig(t, { clock, agentsFetch: scriptedAgents() });
+  const began = clock.at;
+
+  await assert.rejects(rig.conversationPaneStart('p-ws-41', '', { patient: true }), (e) => e.status === 503 && e.message === 'agents-api: it does not serve that path yet (404)');
+  assert.equal(clock.at - began, 120_000, 'two minutes, and no more');
+  assert.deepEqual(rig.sleeps, [31_000, 31_000, 31_000, 27_000]);
+  // A replacement every time it may: the supervisor holds a service that lacks a route to the base
+  // backoff rather than doubling it, so the seed is picked up whenever in the window it lands.
+  assert.deepEqual(rig.execs, Array.from({ length: 4 }, () => ['state-api.sh', 'restart']), 'replaced at 0, 31, 62 and 93 seconds');
+  assert.equal(rig.client.held.backoffMs, 30_000);
+  assert.deepEqual(waitingSaid(rig), [
+    'does not serve /conversations/start yet; waiting for it (seed not synced?)',
+    'still does not serve /conversations/start; giving up after 120s of waiting',
+  ]);
+  // The setup's pane starts and its typing wait; the automation's start waits; the page's do not.
+  const steps = server.slice(server.indexOf('const WS_STEPS = {'), server.indexOf('\n};\n', server.indexOf('const WS_STEPS = {')));
+
+  assert.equal([...steps.matchAll(/await wsStartPane\(record\.name, c\.id, c\.cli, \{ patient: true \}\);/g)].length, 2);
+  assert.match(steps, /await typeIntoPane\(c\.id, c\.prompt \|\| '', \{ patient: true \}\);/);
+  assert.match(slice('startAutoRun'), /await conversationPaneStart\(id, '', \{ patient: true \}\);/);
+  for (const name of ['conversationCreate', 'conversationStart', 'conversationFork', 'conversationType']) {
+    assert.doesNotMatch(slice(name), /patient/, `${ name } is a page's: it does not wait`);
+  }
+});
+
+test('a refusal or a timeout is never asked again: the write may have run, or the route answered', async(t) => {
+  const clock = { at: 9_000_000 };
+
+  for (const [answer, check] of [
+    [{ status: 409, body: { ok: false, error: 'tmux would not start the pane' } }, (e) => e.status === 409 && e.message === 'tmux would not start the pane'],
+    [{ status: 500, body: { ok: false, error: 'shell.sh start exited 3' } }, (e) => e.status === 500],
+    [{ status: 400, body: { ok: false, error: 'Bad cli.' } }, (e) => e.status === 400],
+    ['TimeoutError', (e) => e.status === 503 && /it may have done it$/.test(e.message)],
+    ['ECONNRESET', (e) => e.status === 503 && /it may have done it$/.test(e.message)],
+  ]) {
+    const rig = await devApiRig(t, { clock, agentsFetch: scriptedAgents([answer]) });
+
+    await assert.rejects(rig.wsStartPane('ws', 'p-ws-42', '', { patient: true }), check, JSON.stringify(answer));
+    assert.equal(rig.asked.length, 1, `asked once: ${ JSON.stringify(answer) }`);
+    assert.deepEqual(rig.sleeps, [], JSON.stringify(answer));
+    assert.deepEqual(rig.execs, [], JSON.stringify(answer));
+  }
+});
+
+test('a message for an open conversation that cannot be typed into yet is queued, and the setup types it in', async() => {
+  const done = [];
+  const notYet = (kind) => Object.assign(new Error('agents-api: it does not serve that path yet (404)'), { status: 503, notYet: kind });
+  let typing = () => Promise.reject(notYet('lacking'));
+  const wsConversation = built({
+    conversationsIn:   async() => [{ id: 'p-ws-1', title: 'Review #9' }],
+    paneAlive:         async() => true,
+    conversationDoc:   async() => ({ items: { 'p-ws-1': { state: 'idle' } } }),
+    stageContext:      async(id) => done.push(`context ${ id }`),
+    queueFirstMessage: async(id, text) => {
+      done.push(`queue ${ id } ${ text }`);
+
+      return text;
+    },
+    typeIntoPane: (id, text) => {
+      done.push(`type ${ id } ${ text }`);
+
+      return typing();
+    },
+    newConversation:   async() => assert.fail('nothing new is made'),
+    failure:           (status, message) => Object.assign(new Error(message), { status }),
+    isDiscussion:      () => false,
+    pickConversation:  (own) => own[0],
+    locationSlug:      (s) => s,
+    PANE_SEND_FAILURE: {},
+  }, [lineOf(server, 'const CONVERSATION_ID ='), slice('wsConversation')].join('\n'), ['wsConversation']).wsConversation;
+  const message = {
+    find: 'any', open: 'send', prompt: 'New commits.', title: 'Review #9',
+  };
+
+  assert.deepEqual(await wsConversation('ws', message), {
+    id: 'p-ws-1', title: 'Review #9', reused: true, delivery: 'queued', queued: 'New commits.',
+  }, 'queued, which the setup types in once agents-api serves typing (WS_STEPS.delivered, patient)');
+  assert.deepEqual(done, ['type p-ws-1 New commits.', 'queue p-ws-1 New commits.']);
+  // Anything else is the error it was: a refused connection, a timeout, a refusal.
+  for (const kind of ['refused', '']) {
+    typing = () => Promise.reject(notYet(kind));
+    await assert.rejects(wsConversation('ws', message), /does not serve that path yet/);
+  }
 });
 
 test('dev-api execs none of it: its pane calls, the page\'s routes and the automation\'s pane are agents-api\'s routes', () => {
   for (const name of ['typeIntoPane', 'wsStartPane', 'conversationPaneStart', 'conversationType', 'conversationKeys', 'conversationRead', 'conversationThinking', 'conversationImage']) {
     assert.doesNotMatch(slice(name), /podExec|inAgent\(|runningAgentPod|\/seed\/shell\.sh|paneSendScript/, name);
   }
-  assert.match(slice('typeIntoPane'), /await agentsApiWrite\('\/conversations\/type', \{ id, text \}\);/);
+  assert.match(slice('typeIntoPane'), /await paneWrite\('\/conversations\/type', \{ id, text \}, \{\}, patient\);/);
   assert.match(slice('conversationKeys'), /await agentsApiWrite\('\/conversations\/keys', \{ id, keys: body\.keys \}\);/);
   assert.match(slice('conversationThinking'), /await agentsApiWrite\('\/conversations\/thinking', \{ id, on: body\.on \}\);/);
   assert.match(slice('conversationRead'), /await agentsApi\(`\/conversations\/read\?\$\{ query \}`, \{ timeoutMs: CONVERSATION_READ_MS \}\);/);

@@ -930,7 +930,7 @@ test('ids read back off the shared disk are checked before they go near a shell,
 
   assert.match(load, /CONVERSATION_ID\.test\(/);
   // Never typed into a shell: agents-api's typing asks whether the agent is in the pane first (NOAGENT).
-  assert.match(slice('typeIntoPane'), /CONVERSATION_ID\.test\(id\)[\s\S]*agentsApiWrite\('\/conversations\/type'/);
+  assert.match(slice('typeIntoPane'), /CONVERSATION_ID\.test\(id\)[\s\S]*paneWrite\('\/conversations\/type'/);
   assert.match(read('seed/agent/state-api.mjs'), /lib\.paneSendScript\(\{\n[^\n]+, agent: true,\n\s+\}\)/);
   assert.match(slice('wsStartPane'), /CONVERSATION_ID\.test\(id\)/);
 });

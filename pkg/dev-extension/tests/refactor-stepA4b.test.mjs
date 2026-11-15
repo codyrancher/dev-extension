@@ -410,7 +410,7 @@ test('a fork with nothing to copy is a 409 that says so; one elsewhere or onto i
 
 /** What A4a's lifecycle uses, and what A4b adds. */
 const HELPERS = ['agentsApi', 'agentsApiWrite', 'inAgent', 'newConversation', 'conversationsIn', 'paneOf', 'paneAlive', 'stageContext', 'queueFirstMessage',
-  'unqueueMessage', 'markOrigin', 'heldConversations', 'endHeldConversation', 'wsStartPane',
+  'unqueueMessage', 'markOrigin', 'heldConversations', 'endHeldConversation', 'paneWrite', 'wsStartPane',
   'conversationsRing', 'conversationsListFresh', 'conversationCli', 'conversationPaneStart', 'conversationPrepare', 'conversationCreate', 'conversationRename', 'conversationEnd',
   'conversationQueue', 'conversationUnqueue', 'conversationContext', 'conversationStart', 'conversationFork', 'conversationScreen'];
 
@@ -851,8 +851,10 @@ test('the routes are dev-api\'s own: dispatched with their bodies, documented, a
     assert.doesNotMatch(slice(name), /podExec|inAgent\(|agentPodExec\(|agentsOrExec\(|ByExec\(|'\/seed\/sessions\.sh'/, name);
   }
   // Starting a pane is agents-api's since step A5a, here as in the setup.
-  assert.match(slice('conversationPaneStart'), /await wsStartPane\(workspace, id, cli === 'agy' \? 'agy' : ''\);/);
-  assert.match(slice('conversationPaneStart'), /await agentsApiWrite\('\/conversations\/start', \{ id, cli \}, \{ timeoutMs: PANE_START_WAIT_MS \}\);/);
+  assert.match(slice('conversationPaneStart'), /await wsStartPane\(workspace, id, cli === 'agy' \? 'agy' : '', \{ patient \}\);/);
+  assert.match(slice('conversationPaneStart'), /await paneWrite\('\/conversations\/start', \{ id, cli \}, \{ timeoutMs: PANE_START_WAIT_MS \}, patient\);/);
+  // The page's start is not patient: a person is waiting on it (refactor-stepA5a.test.mjs).
+  assert.match(slice('conversationStart'), /await conversationPaneStart\(id, cli\)\.catch\(/);
   assert.doesNotMatch(slice('conversationPaneStart') + slice('wsStartPane'), /podExec|inAgent\(|\/seed\/shell\.sh/);
   // The A4a block's exec fallback is gone, now that this has shipped and been verified (0.3.770).
   assert.doesNotMatch(server, /TRANSITIONAL|agentsOrExec|agentPodExec|ByExec\(|ExecScript\(/);
