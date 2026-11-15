@@ -38,6 +38,7 @@ import { extApiObjects } from '../ext-api-install.mjs';
 
 import { b4bShare, B4B_SCATTERED } from './b4b-share.mjs';
 import { b4cShare, B4C_SCATTERED } from './b4c-share.mjs';
+import { c1Share, C1_SCATTERED } from './c1-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -889,9 +890,9 @@ test('both size budgets hold, and Jira and Confluence moved from one bundle to t
   // Step B3 then added the workspaces' credential helper, which dev-api lays out, so that is
   // measured out of it here (tests/refactor-stepB3.test.mjs holds the B3 sizes).
   const b3 = devSource.slice(devSource.indexOf('const CREDENTIAL_HELPER_LABEL'), devSource.indexOf('echo CREDENTIAL-OK'));
-  // And step B4b added My Work's queues and B4c the events shadow, measured out the same way
-  // (tests/b4b-share.mjs, tests/b4c-share.mjs).
-  const b4b = b4bShare(devSource) + B4B_SCATTERED + b4cShare(devSource) + B4C_SCATTERED;
+  // And step B4b added My Work's queues, B4c the events shadow and C1 ui-aggregator-api, measured out
+  // the same way (tests/b4b-share.mjs, tests/b4c-share.mjs, tests/c1-share.mjs).
+  const b4b = b4bShare(devSource) + B4B_SCATTERED + b4cShare(devSource) + B4C_SCATTERED + c1Share(devSource) + C1_SCATTERED;
 
   assert.ok(b3.length > 1000, 'the credential section is found');
   assert.ok(devSource.length - b3.length - b4b < 688_823, `dev-api ships at ${ devSource.length }, ${ b3.length } of it step B3's helper and ${ b4b } step B4b's queues`);

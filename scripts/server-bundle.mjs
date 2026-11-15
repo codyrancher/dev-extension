@@ -9,10 +9,12 @@ import { minify } from 'terser';
 
 /**
  * `import { a, b } from './x.mjs';` - a sibling module - or from `../x.mjs`, a plain module the
- * extension's own pages share. Its top-level names land in the server's scope, which is why every
- * inlined module's names must be unique and why `import { a as b }` cannot be used.
+ * extension's own pages share, or from `../dir/x.mjs`, a module of another service that runs in this
+ * one's process (since step C1, ui-aggregator-api's, in dev-api's). Its top-level names land in the
+ * server's scope, which is why every inlined module's names must be unique and why
+ * `import { a as b }` cannot be used.
  */
-const LOCAL_IMPORT = /^import\s*\{[^}]*\}\s*from\s*'(\.\.?\/[\w-]+\.mjs)';$/gm;
+const LOCAL_IMPORT = /^import\s*\{[^}]*\}\s*from\s*'(\.\.?\/(?:[\w-]+\/)?[\w-]+\.mjs)';$/gm;
 
 /**
  * A module's text with its own local imports inlined in front of it, each module once however

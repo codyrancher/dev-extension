@@ -26,8 +26,9 @@ import { Banner } from '@components/Banner';
 import { LabeledInput } from '@components/Form/LabeledInput';
 import {
   setSecretKeys, saveSecrets, secretValue, migrateGithubToken,
-  listCloudCredentials, setCloudCredentialPropagate, installProblems
+  listCloudCredentials, setCloudCredentialPropagate, installProblems, OUR_VERSION
 } from '../api';
+import { whoami as askWhoami } from '../ui-aggregator';
 import { GLOBAL_SECRETS, SECRET_GROUPS } from '../secrets';
 import { readPrefs, savePrefs } from '../prefs';
 import { CLI_CHOICES } from '../agent-clis.mjs';
@@ -97,10 +98,39 @@ export default {
       shown:    {},
       error:    '',
       saved:    false,
+      /**
+       * Who the cluster says this person is, from ui-aggregator-api's whoami (step C1), or why it
+       * could not be read. Read once when the page opens, after it has drawn: nothing else on the
+       * page waits for it.
+       */
+      whoami:      null,
+      whoamiError: '',
     };
   },
 
   computed: {
+    /** This release, as the ConfigMaps it writes are stamped. */
+    version: () => OUR_VERSION,
+
+    /** `loading`, `ok` or `error`: what the About card's whoami line is showing, for a check to read. */
+    whoamiState() {
+      if (this.whoami) {
+        return 'ok';
+      }
+
+      return this.whoamiError ? 'error' : 'loading';
+    },
+
+    whoamiText() {
+      if (this.whoami) {
+        const groups = this.whoami.groups.length ? ` (${ this.whoami.groups.join(', ') })` : '';
+
+        return `The cluster knows you as ${ this.whoami.username }${ groups }.`;
+      }
+
+      return this.whoamiError ? `ui-aggregator-api could not say who you are: ${ this.whoamiError }` : 'Asking the cluster who you are...';
+    },
+
     /** The CLIs to choose between; a module constant is not visible to the template. */
     CLI_CHOICES: () => CLI_CHOICES,
 
@@ -152,7 +182,22 @@ export default {
 
   },
 
+  mounted() {
+    this.readWhoami();
+  },
+
   methods: {
+    /** Ask ui-aggregator-api who the cluster says this is; a failure is said, never thrown. */
+    async readWhoami() {
+      try {
+        this.whoami = await askWhoami();
+        this.whoamiError = '';
+      } catch (e) {
+        this.whoami = null;
+        this.whoamiError = e.message || String(e);
+      }
+    },
+
     /** Hold new conversations with this CLI from now on. */
     async setCli(id) {
       this.cli = id;
@@ -689,6 +734,31 @@ export default {
         data-testid="settings-files"
         @go="showFiles = true"
       />
+
+      <!--
+        This release, and who the cluster says you are. The second line is ui-aggregator-api's whoami
+        (step C1), read through Rancher's proxy and the apiserver's aggregation layer, so it names the
+        identity the aggregator will act as when it starts making changes for you. Last, and plain:
+        it is something to check, not something to set.
+      -->
+      <Section
+        boxed
+        title="About"
+        icon="icon-info"
+        data-testid="settings-about"
+      >
+        <p class="dev-settings__help">
+          Dev extension {{ version }}
+        </p>
+        <p
+          class="dev-settings__help"
+          data-testid="settings-whoami"
+          :data-state="whoamiState"
+          :data-username="whoami ? whoami.username : ''"
+        >
+          {{ whoamiText }}
+        </p>
+      </Section>
     </div>
 
     <DevModal

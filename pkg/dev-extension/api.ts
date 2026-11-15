@@ -19,6 +19,12 @@ import { reactive } from 'vue';
 import { WORKSPACE_API_SERVER } from './workspace-api';
 import { EXT_API_SERVER } from './ext-api.generated';
 import { extApiObjects, EXT_API_NAME, EXT_API_INSTALLATIONS } from './ext-api-install.mjs';
+import {
+  uiAggregatorObjects, uiAggMerge, UI_AGG_OWNED, UI_AGG_AUTH_READER,
+} from './ui-aggregator-install.mjs';
+import {
+  UI_AGG_NAME, UI_AGG_APISERVICE, UI_AGG_CALLERS, UI_AGG_GROUP, UI_AGG_STATUS_PATH,
+} from './ui-aggregator-api/names.mjs';
 import { AGENT_SEED } from './agent-seed.generated';
 import { numbersIn } from './artifact-subjects.mjs';
 import { browserFallbackDue } from './dev-api/housekeeping.mjs';
@@ -2732,6 +2738,127 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
     metadata:   { namespace, name: API_NAME, labels },
     spec:       { selector: labels, ports: [{ name: 'http', port: API_PORT, targetPort: 'http' }] },
   });
+
+  // Step C1: the aggregated API served from dev-api's process. Only on `local`, which is where the
+  // page's calls go; a downstream dev-api's module finds no Service and serves nothing.
+  if (!cluster || cluster === DEFAULT_CLUSTER) {
+    await ensureUiAggregatorApi().catch(() => undefined);
+  }
+}
+
+/**
+ * Create one of ui-aggregator-api's objects, or bring the fields this release owns up to date in it,
+ * unless a later release stamped it.
+ *
+ * `ensure` is create-only and `ensureRules` rewrites a role whatever wrote it, so a tab left open
+ * across a release would put an older role back on every load. These objects carry the version label
+ * the source ConfigMaps carry, and the same rule: a later release's object is left alone. What is
+ * compared is the projection in UI_AGG_OWNED, so a field the apiserver defaulted or dev-api owns (the
+ * APIService's caBundle) never reads as a change. `restamp` writes the label even when nothing else
+ * differs: the APIService's label is the cheap read that says the whole install is this release's.
+ */
+async function ensureVersioned(type: string, namespace: string | null, name: string, body: Json, owned: 'rules' | 'service' | 'apiService', base: string, restamp = false): Promise<void> {
+  const path = namespace ? `${ base }/v1/${ type }/${ namespace }/${ name }` : `${ base }/v1/${ type }/${ name }`;
+  const stampedLabels = (labels?: Json) => ({ ...(labels || {}), [VERSION_LABEL]: OUR_VERSION });
+  let live: Json | null = null;
+
+  try {
+    live = await devFetch(path);
+  } catch (e: any) {
+    // Only a 404 means there is nothing there; anything else is doubt, and doubt writes nothing.
+    if (e?.status !== 404) {
+      noteInstall(`${ type }/${ name }`, String(e?.message || e).slice(0, 200));
+
+      return;
+    }
+  }
+
+  try {
+    if (!live) {
+      await devFetch(`${ base }/v1/${ type }`, { method: 'POST', body: JSON.stringify({ ...body, metadata: { ...body.metadata, labels: stampedLabels(body.metadata?.labels) } }) });
+    } else {
+      const stamped = String(live.metadata?.labels?.[VERSION_LABEL] || '');
+      const same = JSON.stringify(UI_AGG_OWNED[owned](live)) === JSON.stringify(UI_AGG_OWNED[owned](body));
+
+      if ((stamped && laterThan(stamped, OUR_VERSION)) || (same && (!restamp || stamped === OUR_VERSION))) {
+        noteInstall(`${ type }/${ name }`, null);
+
+        return;
+      }
+      const merged = uiAggMerge(owned, live, body);
+
+      await devFetch(path, { method: 'PUT', body: JSON.stringify({ ...merged, metadata: { ...live.metadata, labels: stampedLabels(live.metadata?.labels) } }) });
+    }
+    noteInstall(`${ type }/${ name }`, null);
+  } catch (e: any) {
+    const why = String(e?.message || e);
+
+    noteInstall(`${ type }/${ name }`, /409|already exists/i.test(why) ? null : why.slice(0, 200));
+  }
+}
+
+/** How long after a page load the APIService is tried again while dev-api is not serving it yet, in seconds. */
+const UI_AGG_RETRY_S = [20, 40, 80, 160];
+let uiAggRetries = 0;
+
+/**
+ * ui-aggregator-api, step C1: the Kubernetes aggregated API the extension will talk to for everything
+ * extension-specific, served from dev-api's process (ui-aggregator-api/aggregator.mjs). The bodies
+ * and why each exists are ui-aggregator-install.mjs's; this is the order:
+ *
+ *   1. the cheap read: an APIService this release or a later one stamped means the rest was written
+ *      by it too, so a page load costs one GET in the steady state;
+ *   2. its rights, before its Service: the Service is what tells dev-api's module to start, and the
+ *      first thing it does is read the front proxy's CA and its own Secret with them;
+ *   3. the Service;
+ *   4. the APIService, last and only once dev-api says it is serving, with the caBundle dev-api
+ *      reports. An APIService that exists before anything serves it is a group whose discovery fails,
+ *      and while any group's discovery fails the namespace controller finishes no namespace deletion
+ *      on the cluster. A dev-api still on an older release (the roll in this same pass takes a few
+ *      seconds, and a source whose write failed never rolls) answers 404, so it is asked again a few
+ *      times over the next five minutes, and on the next page load after that.
+ *
+ * Installation stays in the page, as the owner decided; quiet and recorded like the rest (noteInstall).
+ */
+export async function ensureUiAggregatorApi(): Promise<void> {
+  const base = clusterBase(DEFAULT_CLUSTER);
+  const namespace = DEV_SYSTEM_NAMESPACE;
+  const live = await devFetch(`${ base }/v1/apiregistration.k8s.io.apiservices/${ UI_AGG_APISERVICE }`).catch(() => null);
+  const stamped = String(live?.metadata?.labels?.[VERSION_LABEL] || '');
+
+  if (live && stamped && (stamped === OUR_VERSION || laterThan(stamped, OUR_VERSION))) {
+    return;
+  }
+  const objects = uiAggregatorObjects({ namespace, devApi: API_NAME, devApiLabels: { app: API_NAME } });
+
+  await ensureDevNamespace(base);
+  await ensureVersioned('rbac.authorization.k8s.io.roles', namespace, UI_AGG_NAME, objects.role, 'rules', base);
+  await ensure('rbac.authorization.k8s.io.rolebindings', namespace, UI_AGG_NAME, objects.roleBinding, base);
+  await ensure('rbac.authorization.k8s.io.rolebindings', 'kube-system', UI_AGG_AUTH_READER, objects.authReaderBinding, base);
+  await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, UI_AGG_NAME, objects.clusterRole, 'rules', base);
+  await ensure('rbac.authorization.k8s.io.clusterrolebindings', null, UI_AGG_NAME, objects.clusterRoleBinding, base);
+  await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, UI_AGG_CALLERS, objects.callersRole, 'rules', base);
+  await ensure('rbac.authorization.k8s.io.clusterrolebindings', null, UI_AGG_CALLERS, objects.callersBinding, base);
+  await ensureVersioned('services', namespace, UI_AGG_NAME, objects.service, 'service', base);
+  await ensureUiAggregatorApiService(objects, base);
+}
+
+/** Step 4 above, on its own so the retries repeat only it. */
+async function ensureUiAggregatorApiService(objects: Json, base: string): Promise<void> {
+  const served = await devFetch(`${ base }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }${ PROXIED_API }${ UI_AGG_STATUS_PATH }?ensure=1`, { timeoutMs: 15_000 }).catch(() => null);
+
+  if (!served?.serving || !served.caBundle) {
+    const why = served ? served.lastError || 'it is not serving yet' : 'dev-api does not answer for it yet (a dev-api older than this page does not serve it)';
+
+    noteInstall(`apiservices/${ UI_AGG_APISERVICE }`, `waiting for dev-api to serve ${ UI_AGG_GROUP }: ${ why }`);
+    if (uiAggRetries < UI_AGG_RETRY_S.length) {
+      setTimeout(() => ensureUiAggregatorApiService(objects, base).catch(() => undefined), UI_AGG_RETRY_S[uiAggRetries++] * 1000);
+    }
+
+    return;
+  }
+  noteInstall(`apiservices/${ UI_AGG_APISERVICE }`, null);
+  await ensureVersioned('apiregistration.k8s.io.apiservices', null, UI_AGG_APISERVICE, objects.apiService(served.caBundle), 'apiService', base, true);
 }
 
 /**

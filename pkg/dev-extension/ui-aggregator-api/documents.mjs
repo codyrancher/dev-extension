@@ -1,0 +1,122 @@
+// What ui-aggregator-api answers, given who is asking: its discovery documents and its one resource.
+// Pure, so the tests read the documents without a socket; aggregator.mjs writes them to the wire.
+//
+// Discovery, as the apiserver's aggregator reads it (kube-aggregator, handler_discovery.go and
+// remote_available_controller.go, read against Kubernetes master when this was written):
+//
+//   - It asks `/apis` for the aggregated document (apidiscovery.k8s.io/v2) as system:kube-aggregator.
+//     This answers that with 406, which the aggregator takes as "not served" and falls back to the
+//     per-version document below, converting it itself. One document to get right instead of two:
+//     a v2 document with a mistake in it would mark the group stale, where the fallback is the path
+//     every older aggregated server has always taken.
+//   - It asks `/apis/<group>/<version>` for the APIResourceList, and its availability check asks the
+//     same path as system:kube-aggregator in system:masters, with the front proxy's certificate,
+//     every 30 seconds; anything but a 2xx marks the APIService unavailable. So discovery answers any
+//     caller the front proxy vouches for, and nothing else.
+//   - `/apis/<group>` is served from the APIService objects by the apiserver itself; it is answered
+//     here too, as the library does, for a caller that asks this server directly.
+//
+// The resource, `whoami`, is cluster-scoped and has one object: the caller. A GET of the collection is
+// what the apiserver authorizes as `list whoami.<group>` (it has no name), and it answers a WhoAmI,
+// shaped like authentication.k8s.io's SelfSubjectReview (`status.userInfo`), or a Table when kubectl
+// asks for one, so `kubectl get whoami` prints the caller rather than an error.
+
+import {
+  UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_GROUP_VERSION, UI_AGG_WHOAMI, UI_AGG_WHOAMI_KIND,
+} from './names.mjs';
+import { uiAggRefusalMessage } from './front-proxy.mjs';
+
+/** A Kubernetes Status, which is what every client of an API expects a failure to be. */
+export function uiAggStatus(code, reason, message) {
+  return {
+    kind: 'Status', apiVersion: 'v1', metadata: {}, status: 'Failure', message, reason, code,
+  };
+}
+
+const UI_AGG_GV = { groupVersion: UI_AGG_GROUP_VERSION, version: UI_AGG_VERSION };
+
+/** `/apis/<group>`. */
+export function uiAggGroupDocument() {
+  return {
+    kind: 'APIGroup', apiVersion: 'v1', name: UI_AGG_GROUP, versions: [UI_AGG_GV], preferredVersion: UI_AGG_GV,
+  };
+}
+
+/** `/apis/<group>/<version>`, which is what `kubectl api-resources` lists the group from. */
+export function uiAggResourceList() {
+  return {
+    kind:         'APIResourceList',
+    apiVersion:   'v1',
+    groupVersion: UI_AGG_GROUP_VERSION,
+    resources:    [{
+      name: UI_AGG_WHOAMI, singularName: UI_AGG_WHOAMI, namespaced: false, kind: UI_AGG_WHOAMI_KIND, verbs: ['get', 'list'],
+    }],
+  };
+}
+
+/** The caller, as the front proxy named them. */
+export function uiAggWhoAmI(user, frontProxy) {
+  return {
+    kind:       UI_AGG_WHOAMI_KIND,
+    apiVersion: UI_AGG_GROUP_VERSION,
+    metadata:   { name: user.username },
+    status:     { userInfo: user, frontProxy },
+  };
+}
+
+/** The same, as the meta.k8s.io Table kubectl asks for when it prints. */
+function uiAggWhoAmITable(doc) {
+  const column = (name, description) => ({
+    name, type: 'string', format: '', description, priority: 0,
+  });
+  const { username, groups } = doc.status.userInfo;
+
+  return {
+    kind:              'Table',
+    apiVersion:        'meta.k8s.io/v1',
+    metadata:          {},
+    columnDefinitions: [column('Username', 'Who the apiserver says is asking.'), column('Groups', 'Their groups.')],
+    rows:              [{ cells: [username, groups.join(',')], object: { kind: 'PartialObjectMetadata', apiVersion: 'meta.k8s.io/v1', metadata: { name: username } } }],
+  };
+}
+
+/**
+ * The answer to one request: `{ status, body }`.
+ *
+ * `identity` is front-proxy.mjs's verdict; a refusal is a 401 whatever was asked, discovery included.
+ * `accept` is the Accept header; `query` the URL's search parameters.
+ */
+export function uiAggAnswer({
+  method, path, query, accept = '', identity,
+}) {
+  if (!identity?.user) {
+    return { status: 401, body: uiAggStatus(401, 'Unauthorized', uiAggRefusalMessage(identity?.refused || 'no-certificate')) };
+  }
+  const at = String(path || '/').replace(/\/+$/, '') || '/';
+  const base = `/apis/${ UI_AGG_GROUP }/${ UI_AGG_VERSION }`;
+  const known = ['/apis', `/apis/${ UI_AGG_GROUP }`, base, `${ base }/${ UI_AGG_WHOAMI }`];
+
+  if (!known.includes(at)) {
+    return { status: 404, body: uiAggStatus(404, 'NotFound', `${ at } is not served by ${ UI_AGG_GROUP_VERSION }`) };
+  }
+  if (method !== 'GET' || (at === known[3] && ['1', 'true'].includes(query?.get?.('watch') || ''))) {
+    return { status: 405, body: uiAggStatus(405, 'MethodNotAllowed', `${ method }${ method === 'GET' ? ' (watch)' : '' } is not supported on ${ at }`) };
+  }
+  if (at === '/apis') {
+    // The aggregated form is refused so the aggregator reads the per-version document (see above).
+    if (/apidiscovery\.k8s\.io|as=APIGroupDiscoveryList/.test(accept)) {
+      return { status: 406, body: uiAggStatus(406, 'NotAcceptable', 'aggregated discovery is not served; read /apis/<group>/<version>') };
+    }
+
+    return { status: 200, body: { kind: 'APIGroupList', apiVersion: 'v1', groups: [uiAggGroupDocument()] } };
+  }
+  if (at === known[1]) {
+    return { status: 200, body: uiAggGroupDocument() };
+  }
+  if (at === base) {
+    return { status: 200, body: uiAggResourceList() };
+  }
+  const doc = uiAggWhoAmI(identity.user, identity.frontProxy);
+
+  return { status: 200, body: /as=Table/.test(accept) ? uiAggWhoAmITable(doc) : doc };
+}

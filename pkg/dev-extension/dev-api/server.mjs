@@ -101,6 +101,9 @@ import { jiraQueueRead } from '../jira-queue.mjs';
 import {
   SHADOW_RULES, SHADOW_TOLERANCE_MS, shadowInScope, shadowInvolved, shadowItemEvents, shadowCompare,
 } from './automation-shadow.mjs';
+// ui-aggregator-api (step C1): a service of its own that runs in this process, behind the one
+// factory it exports. See "ui-aggregator-api" below for what crosses the boundary.
+import { uiAggregator, UI_AGG_TICK_MS } from '../ui-aggregator-api/aggregator.mjs';
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = 'https://kubernetes.default.svc';
@@ -2498,6 +2501,24 @@ const OPENAPI = {
         ].join('\n'),
         parameters:  [{ name: 'minutes', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 30 } }],
         responses:   { 200: { description: 'What dev-api sees of the service, and its call counts.' } },
+      },
+    },
+    '/system/ui-aggregator-api': {
+      get: {
+        operationId: 'readUiAggregatorApi',
+        summary:     'Whether ui-aggregator-api, the aggregated API in this process, is serving, and with what.',
+        description: [
+          'Since step C1 this process also serves `ui.dev-extension.ourhome.dev/v1alpha1` with HTTPS on port',
+          '8443, behind the `dev-system/ui-aggregator-api` Service and the APIService of the same group. It',
+          'starts once that Service exists (`installed`). `serving` is whether it listens; `caBundle` is its CA',
+          'certificate (base64 PEM, as an APIService carries it; never a key), which the page creates the',
+          'APIService with; `ca`, `previousCa` and `certificate` are when each ends and its fingerprint;',
+          '`apiService` whether the APIService exists and trusts the CA; `frontProxy` the allowed names it',
+          'read; `answered` and `refused` (by why) count requests. `?ensure=1` looks again first when it is',
+          'not serving.',
+        ].join('\n'),
+        parameters:  [{ name: 'ensure', in: 'query', schema: { type: 'string', enum: ['1'] } }],
+        responses:   { 200: { description: 'The module\'s state.' } },
       },
     },
     '/system/stats': {
@@ -7245,6 +7266,17 @@ async function strataBackupAnswer() {
   };
 }
 
+// -- ui-aggregator-api (step C1) ----------------------------------------------------------------
+
+/*
+ * The Kubernetes aggregated API the page will talk to for everything extension-specific, served
+ * from this process on a listener of its own (ui-aggregator-api/aggregator.mjs). The boundary is
+ * this call: it is handed the apiserver client, so its calls are counted with this process's, and a
+ * logger, and nothing of dev-api's state. dev-api reaches it only through `status` (GET
+ * /system/ui-aggregator-api) and `tick`. It serves nothing until the page has installed its Service.
+ */
+const uiAggregatorApi = uiAggregator({ kube: k8s, log: (line) => console.log(`[ui-aggregator-api] ${ line }`) });
+
 const routes = [
   /*
    * The health check, and nothing else.
@@ -7294,6 +7326,7 @@ const routes = [
   // Whether dev-api can reach agents-api, and what it last did to keep it running.
   ['GET', /^\/system\/agents-api$/, async() => agentsApiStatus()],
   ['GET', /^\/system\/external-services-api$/, async(m, url) => externalServicesStatus(url)],
+  ['GET', /^\/system\/ui-aggregator-api$/, async(m, url) => uiAggregatorApi.status({ ensure: url.searchParams.get('ensure') === '1' })],
   ['GET', /^\/system\/stats$/, async() => {
     let memTotal = 0;
     let memUsed = 0;
@@ -15543,6 +15576,11 @@ function scheduleHousekeeping(delay) {
 
 server.listen(PORT, () => {
   console.log(`[dev-api] listening on :${ PORT }`);
+
+  // ui-aggregator-api first and at once: during a roll the Service sends the apiserver's requests to
+  // this pod as soon as its readiness probe passes, so the HTTPS listener should already be up.
+  uiAggregatorApi.tick();
+  setInterval(() => uiAggregatorApi.tick(), UI_AGG_TICK_MS);
 
   scheduleHousekeeping(firstSweepDelay());
   setInterval(() => restIdle().catch((e) => console.error('[dev-api] closing idle conversations failed:', e.message || e)), REST_EVERY_MS);
