@@ -132,6 +132,18 @@ export function setPrefsProbe(probe: (path?: string) => Any): void {
   prefsProbe = probe;
 }
 
+/**
+ * What `window.__devCalls.prFrames()` answers: reviews.ts says, for each pull request the page holds
+ * as pushed frames (pr-frames.mjs, step 14), its findings and drafted replies as counts and when its
+ * composed state last changed - never a finding's words - so a check can see a push land with nothing
+ * opened on the page.
+ */
+let prFramesProbe: (() => Any) | null = null;
+
+export function setPrFramesProbe(probe: () => Any): void {
+  prFramesProbe = probe;
+}
+
 /** What kind of socket a URL opens. */
 function socketKind(url: string): string {
   if (/\/exec\?/.test(url)) {
@@ -213,4 +225,6 @@ export function countPageCalls(): void {
   w.__devCalls = { report: (minutes = 5) => counter.report(minutes), writes: () => writes.slice(), reads: () => reads.slice(), streams: () => streams.slice() };
   // Step 13: what this tab has heard of the person's preferences (setPrefsProbe).
   w.__devCalls.prefs = (path?: string) => prefsProbe?.(path) ?? null;
+  // Step 14: the pull requests this tab holds as pushed frames, as counts (setPrFramesProbe).
+  w.__devCalls.prFrames = () => prFramesProbe?.() ?? null;
 }

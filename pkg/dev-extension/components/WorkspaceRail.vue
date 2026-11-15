@@ -4048,11 +4048,13 @@ export default {
           v-else
           class="workspace-rail__came-back-items"
         >
+          <!-- `data-section` is the section's id: what a check finds the findings by (`findings`). -->
           <button
             v-for="section in evidence"
             :key="section.title"
             type="button"
             class="workspace-rail__came-back-item"
+            :data-section="section.id"
             @click="openCameBack(section)"
           >
             <span class="workspace-rail__came-back-name">

@@ -3918,6 +3918,16 @@ added a release in which pages read a topic nothing published.
   - **The PR tab** (WorkspacePr): one `holdPr` in place of the comments stat, the run's watch and the item watch;
     `load()` reads the held composite.
   - **Focus** reads `prDetail` as before; `readPrSummary`'s `fresh` flag went (nothing to forget).
+  - **The probe** (added after 0.3.798's live check): `window.__devCalls.prFrames()` lists each pull request the
+    tab holds as frames - how many hold it, both halves' revisions, its findings (all and open), drafted replies,
+    whether a run is recorded, and when and why its composed state last changed - counts only, never a finding's
+    words (`prFrames.report()`, wired through page-calls.ts' `setPrFramesProbe`).
+  - **Where the findings are drawn:** the rail's column is the current stage's, and only the `findings` stage
+    ("Your pass"; "Agent review" too while the agent files) has a findings section - a column button titled
+    `Findings (<n> to go through)` that opens the findings over the page, one a page. A merged pull request's
+    column (Approved) shows none, which is why 0.3.798's check, reading the default view's text, saw nothing. The
+    stage buttons carry `data-step` (`findings`) and the column's buttons `data-section` (`findings`) since the
+    probe's commit, for checks.
 - **The aggregator:** a part `:p` (`<owner>/<name>/<n>`, or `<n>` for an older tab) in the two review entries, and
   `review/submit` in the first: 91,420 bytes as the PUT carries it (+60; 580 left of 92,000). Starting a review and an
   agent's `reply-draft` stay unforwarded.
@@ -3960,7 +3970,7 @@ added a release in which pages read a topic nothing published.
   - The fs.watch of a directory on a filesystem without inotify: the 15 s floor.
   - An item push in the rail recomposes with the column's last-read report, branch and recordings; those still
     refresh on their minute's beat and on the actions that change them.
-- **Tests** (`tests/refactor-step14.test.mjs`, 26). Two repositories with one number keep two documents; an old
+- **Tests** (`tests/refactor-step14.test.mjs`, 27). Two repositories with one number keep two documents; an old
   document read for its owner and written where it was found, a snapshot of every old file (inode and content)
   unchanged; whose an old document is, by every rule; staging by repository and never over a real file; the keyed
   rewrite and what is never keyed; the alias rule; `prRepoOf` run for real (keyed silent, workspace, page, only,
@@ -3970,12 +3980,13 @@ added a release in which pages read a topic nothing published.
   once; an answer lost and never taken, posted once after the settle; two presses at once; pending, lost anchor,
   gone evidence, bad event; text, video and marker bodies) and its wiring and spec; composed frames (the shape, a
   read of two halves and never the composite, pushes by half, a stale frame refused, amend and take, linger and its
-  cap, a first read waiting for the frames, a non-PR's 404); the rail making no read on an item push, and its
+  cap, a first read waiting for the frames, a non-PR's 404, the probe's counts and the attributes a check finds the
+  findings view by); the rail making no read on an item push, and its
   wiring; the page's call sites; the allowlist and forwarding; the sizes. Changed where step 14 legitimately changed
   them: B1 (the composite is no topic), B4a, B4b and C3/step 11 (`prRepoOf`, the `/system/calls` line), B4c
   (`githubFrame`'s pin), C4a (keyed page writes and the submit, `writeReview(repo, ...)`, `uploadedEmbed` gone),
   step 12 (the submit's line), steps 10-13 (the aggregator's 62 bytes), and every dev-api pin, which now measures step
-  14's share out. **1629 tests** (step 13 left 1603).
+  14's share out. **1630 tests** (step 13 left 1603).
 - **To verify,** after a page on step 14's release has loaded and the dev-system pods have settled:
   `scratchpad/mob/step14.mjs`, run as `docker run --rm --network host -v <mob>:/m -v /tmp/claude-1000/rtok:/rtok:ro
   node:24 node /m/step14.mjs [--read-only] [--keep] [--pr <n>]`. It never submits a review, posts a comment or
@@ -3988,8 +3999,11 @@ added a release in which pages read a topic nothing published.
      (`GET /github/read`), whose documents are `none` in both and that no workspace is named for; two throwaways for
      it (`lte-pr-<n>`, `lte-s14-pr-<n>`, no message); one tab on the first, drawer shut; one finding filed in each
      repository's new document through the aggregator, each document holding only its own and dev-api's composite
-     counting one each; the number-only read resolving by its rule and logged; the tab drawing the finding, its edit
-     and its removal from pushes, with no GET of the composite at any point; the findings removed (the documents
+     counting one each; the number-only read resolving by its rule and logged; on the tab, the "Your pass" step
+     pressed (`button.stage-steps__btn`, `data-step="findings"`, else by its label), the findings section's count
+     (`.workspace-rail__came-back-item`, `data-section="findings"`, `Findings (<n> to go through)`) moving with each
+     push and `window.__devCalls.prFrames()` with it, the section opened to draw the finding's words, its edit, and
+     nothing once removed - no reload, no GET of the composite at any point; the findings removed (the documents
      stay, empty), the throwaways deleted, and a token proven a throwaway's deleted.
 
 ## Verification rules

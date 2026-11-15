@@ -97,6 +97,7 @@ export default {
       <button
         type="button"
         class="stage-steps__btn"
+        :data-step="step.key"
         :disabled="!interactive"
         :title="title(step, index)"
         @click="$emit('look', { step, index })"

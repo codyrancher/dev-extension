@@ -72,12 +72,13 @@ export function prCompose(item, review, viewer) {
  * @param {(path: string) => Promise<object>} deps.readPath One of dev-api's paths read now.
  * @param {() => Promise<string>} deps.viewer Whose token dev-api reads GitHub with (GET /github/viewer, once).
  * @param {() => boolean} [deps.live] Whether the page's socket is up (events.ts' socketUp), so frames will come.
+ * @param {() => number} [deps.now] The clock, for when a pull request's composed state last changed (`report`).
  * @param {number} [deps.lingerMs]
  * @param {{ set: Function, clear: Function }} [deps.timers]
  */
 export function prFramesFor({
   watchItem, watchPath, readItem, readPath, viewer, live = () => false, lingerMs = PR_FRAMES_LINGER_MS, lingerMax = PR_FRAMES_LINGER_MAX,
-  firstWaitMs = PR_FRAMES_FIRST_WAIT_MS, timers = { set: setTimeout, clear: clearTimeout },
+  firstWaitMs = PR_FRAMES_FIRST_WAIT_MS, timers = { set: setTimeout, clear: clearTimeout }, now = () => Date.now(),
 }) {
   /** repo#n -> what is held of it: both frames, who listens, how it is followed. */
   const held = new Map();
@@ -101,6 +102,13 @@ export function prFramesFor({
 
   function compose(entry) {
     return prCompose(entry.item, entry.review, login);
+  }
+
+  /** A half moved (or was read, amended, taken): what `report` says of when and why. */
+  function mark(entry, why) {
+    entry.changes++;
+    entry.why = why;
+    entry.changedAt = now();
   }
 
   /** Whether both halves are here, and whose they are read as. */
@@ -149,17 +157,19 @@ export function prFramesFor({
 
     if (!entry) {
       entry = {
-        key, repo, num: Number(num), item: undefined, review: undefined, users: 0, listeners: new Set(), stops: [], linger: null, reading: null, waiting: [],
+        key, repo, num: Number(num), item: undefined, review: undefined, users: 0, listeners: new Set(), stops: [], linger: null, reading: null, waiting: [], changes: 0, why: '', changedAt: 0,
       };
       held.set(key, entry);
       const it = entry;
 
       it.stops.push(watchItem(repo, it.num, (item) => {
         it.item = item;
+        mark(it, 'item');
         tell(it, 'item');
       }));
       it.stops.push(watchPath(prFramesReviewPath(repo, it.num), (doc) => {
         if (takeReview(it, doc)) {
+          mark(it, 'review');
           tell(it, 'review');
         }
       }, { every: PR_FRAMES_REVIEW_EVERY_MS }));
@@ -257,11 +267,12 @@ export function prFramesFor({
           entry.item === undefined ? readItem(repo, entry.num).then((item) => {
             if (entry.item === undefined) {
               entry.item = item;
+              mark(entry, 'read');
             }
           }) : null,
           entry.review === undefined ? readPath(prFramesReviewPath(repo, entry.num)).then((doc) => {
-            if (entry.review === undefined) {
-              takeReview(entry, doc);
+            if (entry.review === undefined && takeReview(entry, doc)) {
+              mark(entry, 'read');
             }
           }) : null,
           loginNow(),
@@ -315,6 +326,7 @@ export function prFramesFor({
       }
       entry.review = next;
     }
+    mark(entry, 'amend');
     tell(entry, 'amend');
 
     return true;
@@ -325,11 +337,37 @@ export function prFramesFor({
     const entry = held.get(keyOf(repo, num));
 
     if (entry && takeReview(entry, doc)) {
+      mark(entry, 'take');
       tell(entry, 'review');
     }
   }
 
+  /**
+   * What `window.__devCalls.prFrames()` answers: for each pull request this page holds, how many hold
+   * it, both halves' revisions, how many findings its composed state has (all, and not submitted), its
+   * drafted replies, whether a run is recorded, and when and why it last changed. Counts only, never a
+   * finding's words: what a live check reads to see a push reach the page without opening anything.
+   */
+  function report() {
+    return [...held.values()].map((e) => {
+      const comments = Array.isArray(e.review?.comments) ? e.review.comments : [];
+
+      return {
+        pr:        e.key,
+        holders:   e.users,
+        listeners: e.listeners.size,
+        item:      e.item ? { kind: e.item.kind || '', gen: e.item.gen || '', rev: Number(e.item.rev) || 0 } : null,
+        review:    e.review ? {
+          rev: Number(e.review.rev) || 0, home: e.review.home || '', findings: comments.length, open: comments.filter((c) => !c.submitted_at).length, drafts: (e.review.replyDrafts || []).length, run: !!e.review.run,
+        } : null,
+        changes:   e.changes,
+        why:       e.why,
+        changedAt: e.changedAt ? new Date(e.changedAt).toISOString() : '',
+      };
+    });
+  }
+
   return {
-    hold, read, peek, amend, take, held: () => held.size,
+    hold, read, peek, amend, take, report, held: () => held.size,
   };
 }

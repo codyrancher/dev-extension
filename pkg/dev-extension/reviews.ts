@@ -41,6 +41,7 @@ import {
 } from './github-store';
 import { watch, socketUp } from './events';
 import { prFramesFor } from './pr-frames.mjs';
+import { setPrFramesProbe } from './page-calls';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -122,6 +123,8 @@ const prFrames = prFramesFor({
   viewer:    githubLogin,
   live:      socketUp,
 });
+
+setPrFramesProbe(() => prFrames.report());
 
 /** A pull request with everything on it: composed from the two frames, read once when nothing holds them yet. */
 export function prDetail(num: number, repo: string = DEFAULT_REPO): Promise<Json> {

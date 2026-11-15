@@ -702,7 +702,9 @@ const DOC = (rev, comments = [comment(1)]) => ({
 });
 
 /** pr-frames.mjs over a fake socket: `push(path, value)` delivers a frame, and every read is counted by path. */
-function framesRig({ lingerMs = PR_FRAMES_LINGER_MS, lingerMax, live = false } = {}) {
+function framesRig({
+  lingerMs = PR_FRAMES_LINGER_MS, lingerMax, live = false, now,
+} = {}) {
   const watched = new Map();
   const reads = [];
   const timers = new Map();
@@ -733,6 +735,7 @@ function framesRig({ lingerMs = PR_FRAMES_LINGER_MS, lingerMax, live = false } =
     },
     viewer:   async() => 'me',
     live:     () => live,
+    ...(now ? { now } : {}),
     lingerMs,
     ...(lingerMax ? { lingerMax } : {}),
     timers:   {
@@ -908,6 +911,37 @@ test('the page: prDetail is the composed frames, the 25-second cache and every f
   assert.match(read('pages/Focus.vue'), /updateComment\(note\.pr, note\.commentId, \{ status: 'approved' \}, cardRepo\(\)\)/);
   assert.match(read('focus-review.ts'), /listComments\(pr, repo\)/);
   assert.match(tab, /deleteComment\(number\.value, c\.id, repo\.value\)/);
+});
+
+test('the probe: window.__devCalls.prFrames() says, per pull request held, its findings as counts and when its composed state last changed, never their words', async() => {
+  let t = Date.parse('2026-11-15T12:00:00Z');
+  const rig = framesRig({ now: () => t });
+
+  await rig.frames.read(DEFAULT, 222);
+  assert.deepEqual(rig.frames.report(), [{
+    pr: 'rancher/dashboard#222', holders: 0, listeners: 0, item: { kind: 'pr', gen: 'g1', rev: 1 }, review: {
+      rev: 10, home: 'keyed', findings: 1, open: 1, drafts: 0, run: true,
+    }, changes: 2, why: 'read', changedAt: '2026-11-15T12:00:00.000Z',
+  }]);
+  t += 5_000;
+  rig.push('/my-work/pr/rancher/dashboard/222/review', DOC(11, [comment(1), comment(2, { submitted_at: '2026-11-15T11:00:00Z' })]));
+  const [line] = rig.frames.report();
+
+  assert.deepEqual({ ...line.review, changes: line.changes, why: line.why, changedAt: line.changedAt }, {
+    rev: 11, home: 'keyed', findings: 2, open: 1, drafts: 0, run: true, changes: 3, why: 'review', changedAt: '2026-11-15T12:00:05.000Z',
+  });
+  // A frame that is not newer changes nothing, and no finding's words are in it.
+  rig.push('/my-work/pr/rancher/dashboard/222/review', DOC(11, []));
+  assert.equal(rig.frames.report()[0].changes, 3);
+  assert.doesNotMatch(JSON.stringify(rig.frames.report()), /finding \d|shell\/a\.js/);
+  // The page's wiring, and the two attributes a check finds the findings view by.
+  assert.match(read('page-calls.ts'), /w\.__devCalls\.prFrames = \(\) => prFramesProbe\?\.\(\) \?\? null;/);
+  assert.match(read('reviews.ts'), /\nsetPrFramesProbe\(\(\) => prFrames\.report\(\)\);\n/);
+  assert.match(read('components/StageSteps.vue'), /class="stage-steps__btn"\n\s+:data-step="step\.key"/);
+  assert.match(read('components/WorkspaceRail.vue'), /class="workspace-rail__came-back-item"\n\s+:data-section="section\.id"\n\s+@click="openCameBack\(section\)"/);
+  // A review's findings are the `findings` stage's section, counted in its title (what the check reads).
+  assert.match(read('workspace-rail.ts'), /sections\.push\(\{ id: 'findings', title: `Findings \(\$\{ pending\.length \} to go through\)`/);
+  assert.match(read('workspace-rail.ts'), /export const REVIEW_STEPS: RailStep\[\] = \['agent', 'findings', 'submitted', 'response', 'approved'\]/);
 });
 
 // ── The allowlist, forwarding and sizes ─────────────────────────────────────────────────────────
