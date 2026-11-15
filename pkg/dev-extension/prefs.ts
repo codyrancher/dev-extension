@@ -7,6 +7,7 @@
 // are per person: a colleague's clutter is not yours to tidy.
 
 import { devFetch, currentOwner, DEV_SYSTEM_NAMESPACE, clusterBase } from './api';
+import { notePageWrite } from './page-calls';
 
 /**
  * What the Focus view keeps per person: what has been pulled out of the deck, what has been put
@@ -166,9 +167,32 @@ function prefsOf(text: string): DevPrefs {
   }
 }
 
-/** Save some of the preferences; the rest keep what they were, so two pages never undo each other. */
+/**
+ * Save some of the preferences; the rest keep what they were, so two pages never undo each other.
+ *
+ * Since C4a dev-api writes them (`PUT /prefs/<owner>`, which devFetch sends through
+ * ui-aggregator-api): the same merge by top-level field, and the ConfigMap names who wrote it last.
+ * The page writes them itself, as below, only while that route is not there - an older dev-api (404)
+ * or none to reach (503); the same merge made here after dev-api could not is the same change.
+ */
 export async function savePrefs(changes: Partial<DevPrefs>): Promise<void> {
   const name = await prefsName();
+  const route = `${ BASE }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/services/http:dev-api:8080/proxy/prefs/${ await currentOwner() }`;
+
+  try {
+    const written = await devFetch(route, { method: 'PUT', body: JSON.stringify(changes) });
+
+    kept.set(name, { text: JSON.stringify(written?.prefs || {}), at: Date.now() });
+
+    return;
+  } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
+    if (![404, 503].includes(Number(e?.status))) {
+      throw e;
+    }
+    notePageWrite({
+      action: 'prefs', name, path: 'steve', status: Number(e.status), why: `dev-api's PUT /prefs answered ${ e.status }: ${ e?.message || e }`, at: new Date().toISOString(),
+    });
+  }
   const url = `${ BASE }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }/${ name }`;
   const existing = await devFetch(url).catch(() => null);
   // Merged into what is stored now, never into the kept copy: another tab's save in the last few

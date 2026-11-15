@@ -25,7 +25,10 @@
 //     answer, and counted in `/status`'s `impersonated`;
 //   - since C3, answers the workspace list and the workspaces' statuses (workspace-reads.mjs) from
 //     dev-api, read over HTTP with this process's token and the caller (dev-api.mjs). A dev-api that
-//     does not answer is a 503 on those routes alone; readiness, discovery and the clock never ask it.
+//     does not answer is a 503 on those routes alone; readiness, discovery and the clock never ask it;
+//   - since C4a, forwards the page's writes to dev-api (dev-api-writes.mjs) with the caller, so dev-api
+//     knows who made each one. Logged with who, what and the answer, and counted in `/status`'s
+//     `forwarded`; as the reads, a dev-api that does not answer fails those writes alone.
 //
 // node:https is taken with process.getBuiltinModule for the reason x509.mjs gives.
 
@@ -39,6 +42,7 @@ import { uiAggAnswer, uiAggStatus } from './documents.mjs';
 import { uiAggCallerClient } from './impersonate.mjs';
 import { uiAggScaleTarget, uiAggScale, UI_AGG_BODY_LIMIT } from './workspace-scale.mjs';
 import { uiAggReadTarget, uiAggRead } from './workspace-reads.mjs';
+import { uiAggDevApiTarget, uiAggDevApiWrite } from './dev-api-writes.mjs';
 import {
   uiAggDnsNames, uiAggFromSecret, uiAggSecretData, uiAggTlsPlan, uiAggIssue, uiAggCaBundle, uiAggSameBundle, uiAggBundleTrusts, uiAggCertFacts,
 } from './serving-cert.mjs';
@@ -138,6 +142,9 @@ export function uiAggregator({
     },
     // The reads answered from dev-api (C3), by status: a 503 here is dev-api not answering.
     devApiReads:  {},
+    // Every request to devapis/proxy (C4a), forwarded to dev-api or refused before it: counts by status
+    // and the last one's what and answer; who is in the log.
+    forwarded:    { writes: 0, byStatus: {}, lastWrite: null },
   };
   let server = null;
   let running = null;
@@ -247,9 +254,9 @@ export function uiAggregator({
     });
   }
 
-  function reply(res, status, body) {
-    res.writeHead(status, { 'content-type': 'application/json' });
-    res.end(JSON.stringify(body));
+  function reply(res, status, body, type = 'application/json') {
+    res.writeHead(status, { 'content-type': type });
+    res.end(typeof body === 'string' ? body : JSON.stringify(body));
   }
 
   /** What impersonate.mjs reports of each call: logged with who, what and the answer, and counted. */
@@ -319,6 +326,30 @@ export function uiAggregator({
     }
   }
 
+  /** A write for dev-api, for a caller the front proxy vouched for: forwarded, logged and counted. Never rejects. */
+  async function forwardRoute(req, res, url, target, identity) {
+    const started = now();
+    const what = `${ req.method } ${ target.path }`;
+    let answer;
+
+    try {
+      answer = await uiAggDevApiWrite({
+        method: req.method, target, search: url.search, type: req.headers['content-type'], from: req, identity, devApi,
+      });
+    } catch (e) {
+      answer = { status: 500, body: uiAggStatus(500, 'InternalError', String(e?.message || e)) };
+    }
+    const counts = state.forwarded;
+
+    counts.writes += 1;
+    counts.byStatus[answer.status] = (counts.byStatus[answer.status] || 0) + 1;
+    counts.lastWrite = { what, status: answer.status, at: new Date(now()).toISOString() };
+    log(`for ${ identity.user.username }: ${ what } answered ${ answer.status } in ${ now() - started } ms`);
+    if (!res.headersSent) {
+      reply(res, answer.status, answer.text ?? answer.body, answer.type);
+    }
+  }
+
   function handle(req, res) {
     const url = new URL(req.url || '/', 'https://ui-aggregator-api');
 
@@ -365,6 +396,14 @@ export function uiAggregator({
 
     if (read) {
       readRoute(req, res, url, read, identity);
+
+      return;
+    }
+    // The page's writes for dev-api, entered the same way.
+    const write = identity.user ? uiAggDevApiTarget(url.pathname) : null;
+
+    if (write) {
+      forwardRoute(req, res, url, write, identity);
 
       return;
     }
@@ -484,6 +523,7 @@ export function uiAggregator({
       refused:      state.refused,
       impersonated: state.impersonated,
       devApi:       devApi ? { ...devApi.report(), reads: state.devApiReads } : null,
+      forwarded:    state.forwarded,
       lastRefusal:  state.lastRefusal,
       checkedAt:    state.checkedAt ? new Date(state.checkedAt).toISOString() : '',
       lastError:    state.lastError,

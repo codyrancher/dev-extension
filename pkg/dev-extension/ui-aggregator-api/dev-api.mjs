@@ -20,11 +20,24 @@
 //     proxy, which presents no client certificate), and it names the account rather than whoever
 //     holds a key: nothing new to keep or rotate, and a minted token ends within the hour.
 //   - `x-dev-caller`: the person the front proxy vouched for on this request (front-proxy.mjs), as
-//     base64url JSON of `{ username, uid?, groups, extra }`. dev-api records it for the steps that need
-//     "owner on writes" (C4, step 13); nothing in dev-api acts on it yet. Only a vouched identity is
-//     ever sent, so a body, a query or a header of the request can never become the caller.
-import { UI_AGG_NAME, UI_AGG_NAMESPACE } from './names.mjs';
+//     base64url JSON of `{ username, uid?, groups, extra }`. Since C4a dev-api records it where each
+//     write is recorded (dev-api/caller-writes.mjs); nothing decides by it yet (step 13, C6). Only a
+//     vouched identity is ever sent, so a body, a query or a header of the request can never become
+//     the caller.
+//
+// Since C4a the client also writes (`write`), for the page's writes to dev-api (dev-api-writes.mjs).
+// A write cannot be treated as a read: sent twice, it may be made twice. So its answer says whether
+// it reached dev-api. Never reached (no token, no connection, dev-api's gate would not take the caller,
+// so no handler ran) is a 503, which the page may send again by dev-api's service proxy; reached and
+// answered is dev-api's own answer, its failures marked UI_AGG_ANSWERED_BY so the page shows them
+// rather than sending them again; reached and not answered is a 502 or a 504, which the page shows as
+// a change that may or may not have been made. node:http rather than fetch, because fetch gives up
+// waiting for an answer after five minutes and a workspace's prepare may take ten.
+import { UI_AGG_NAME, UI_AGG_NAMESPACE, UI_AGG_ANSWERED_BY } from './names.mjs';
 import { uiAggVouched } from './front-proxy.mjs';
+import { uiAggStatus } from './documents.mjs';
+
+const uiAggDevApiHttp = process.getBuiltinModule('node:http');
 
 /** dev-api's Service, in the namespace both run in. */
 export const UI_AGG_DEV_API = 'http://dev-api.dev-system.svc:8080';
@@ -37,6 +50,15 @@ export const UI_AGG_DEV_API_TIMEOUT_MS = 5_000;
 /** How long a minted token is asked for, and how long before its end another is minted. */
 const UI_AGG_DEV_API_TOKEN_S = 3600;
 const UI_AGG_DEV_API_MARGIN_MS = 10 * 60_000;
+/** The longest a write waits for dev-api's answer: the page gives a workspace's prepare ten minutes. */
+export const UI_AGG_DEV_API_WRITE_MS = 11 * 60_000;
+/**
+ * The most of a write's body passed on: far above the page's largest (a Strata picture as base64, a
+ * conversation's image of at most 1 MB), and a bound on what one request can make dev-api hold.
+ */
+export const UI_AGG_DEV_API_BODY_LIMIT = 16 * 1024 * 1024;
+/** The field dev-api's gate puts on its refusals (C4a): no handler ran, so the write never happened. */
+export const UI_AGG_CALLER_REFUSED = 'callerRefused';
 
 /** The caller as the header carries it: the vouched identity's user, and nothing else. */
 export function uiAggCallerHeader(identity) {
@@ -144,10 +166,105 @@ export function uiAggDevApiClient({
     }
   }
 
+  /**
+   * One write to dev-api as `identity`, its body read from `from` (the request the apiserver forwarded)
+   * as it arrives: `{ status, type, text }` for dev-api's success, `{ status, body }` otherwise (see the
+   * top of this file for which failure is which). Never rejects.
+   */
+  async function write(identity, {
+    method, path, type = '', from, limit = UI_AGG_DEV_API_BODY_LIMIT, waitMs = UI_AGG_DEV_API_WRITE_MS,
+  }) {
+    const fail = (status, reason, why) => {
+      counts.failed += 1;
+      counts.lastError = why;
+
+      return { status, body: uiAggStatus(status, reason, why) };
+    };
+    let bearer;
+
+    counts.calls += 1;
+    if (!uiAggVouched(identity)) {
+      return fail(403, 'Forbidden', 'no caller the front proxy vouched for');
+    }
+    try {
+      bearer = await token();
+    } catch (e) {
+      return fail(503, 'ServiceUnavailable', `${ e?.message || e }, so ${ method } ${ path } was not sent`);
+    }
+
+    return new Promise((resolve) => {
+      let reached = false;
+      let size = 0;
+      const request = uiAggDevApiHttp.request(`${ url }${ path }`, {
+        method,
+        agent:   false,
+        timeout: waitMs,
+        headers: {
+          accept: 'application/json', authorization: `Bearer ${ bearer }`, [UI_AGG_CALLER_HEADER]: uiAggCallerHeader(identity), ...(type ? { 'content-type': type } : {}),
+        },
+      }, (response) => {
+        const chunks = [];
+
+        response.on('data', (chunk) => chunks.push(chunk));
+        response.on('error', (e) => resolve(fail(502, 'InternalError', `dev-api's answer to ${ method } ${ path } broke off (${ e?.message || e }); the change may or may not have been made`)));
+        response.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          const status = response.statusCode;
+          let body = null;
+
+          try {
+            body = JSON.parse(text);
+          } catch {
+            body = null;
+          }
+          if (body?.[UI_AGG_CALLER_REFUSED]) {
+            held = status === 401 ? null : held;
+
+            return resolve(fail(503, 'ServiceUnavailable', `dev-api would not take the caller from ui-aggregator-api, so it did not run ${ method } ${ path }: ${ body.error || status }`));
+          }
+          counts.ok += 1;
+          counts.lastOkAt = new Date(now()).toISOString();
+          if (status >= 200 && status < 300) {
+            return resolve({ status, type: response.headers['content-type'] || 'application/json', text });
+          }
+          resolve({ status, body: { ...(body && typeof body === 'object' && !Array.isArray(body) ? body : { error: text.slice(0, 2000) || `HTTP ${ status }` }), [UI_AGG_ANSWERED_BY]: 'dev-api' } });
+        });
+      });
+      // Connected within the read's timeout, or given up as never reached: a dev-api pod that is gone
+      // can leave a connection hanging for minutes, and nothing has been sent until it connects.
+      const connecting = setTimeout(() => !reached && request.destroy(Object.assign(new Error(`no connection within ${ timeoutMs } ms`), { code: 'ETIMEDOUT' })), timeoutMs);
+
+      request.on('socket', (socket) => socket.once('connect', () => {
+        reached = true;
+        clearTimeout(connecting);
+      }));
+      request.on('timeout', () => request.destroy(Object.assign(new Error(`no answer within ${ waitMs } ms`), { code: 'TIMEOUT' })));
+      request.on('error', (e) => {
+        clearTimeout(connecting);
+        if (e?.code === 'TOO_LARGE') {
+          return resolve(fail(413, 'RequestEntityTooLarge', `a write is passed on to dev-api up to ${ limit } bytes; this one is longer`));
+        }
+        if (!reached) {
+          return resolve(fail(503, 'ServiceUnavailable', `dev-api could not be reached for ${ method } ${ path } (${ e?.code || e?.message || e }), so nothing was sent`));
+        }
+        resolve(fail(e?.code === 'TIMEOUT' ? 504 : 502, e?.code === 'TIMEOUT' ? 'Timeout' : 'InternalError', `dev-api was reached for ${ method } ${ path } and did not answer (${ e?.message || e }); the change may or may not have been made, so it is not sent again`));
+      });
+      from.on('data', (chunk) => {
+        size += chunk.length;
+        if (size > limit) {
+          request.destroy(Object.assign(new Error('too large'), { code: 'TOO_LARGE' }));
+        }
+      });
+      // The apiserver giving up on the request mid-body ends this one too, rather than leaving dev-api waiting.
+      from.on('error', (e) => request.destroy(e));
+      from.pipe(request);
+    });
+  }
+
   /** What `/status` says of dev-api: counts and the last failure, never a token or a caller. */
   function report() {
     return { ...counts, tokenHeld: !!held && held.until > now() };
   }
 
-  return { get, report };
+  return { get, write, report };
 }

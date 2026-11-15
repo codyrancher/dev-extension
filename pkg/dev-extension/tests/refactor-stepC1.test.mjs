@@ -37,6 +37,7 @@ import {
 import { uiAggregator, uiAggReadiness, UI_AGG_TICK_MS, UI_AGG_RETRY_MS } from '../ui-aggregator-api/aggregator.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { c3Share, C3_SCATTERED } from './c3-share.mjs';
+import { c4Share, C4_SCATTERED } from './c4-share.mjs';
 import {
   uiAggregatorObjects, uiAggMerge, UI_AGG_OWNED, UI_AGG_AUTH_READER,
 } from '../ui-aggregator-install.mjs';
@@ -830,8 +831,9 @@ test('the process is its own: dev-api carries none of it, its entry imports the 
     const imports = [...text.matchAll(/^import[\s\S]*?from '([^']+)';$/gm)].map((m) => m[1]);
 
     assert.ok(imports.every((from) => /^\.\/[\w-]+\.mjs$/.test(from)), `${ file } imports only its siblings: ${ imports }`);
+    // node:http since C4a: dev-api.mjs writes to dev-api with it, since fetch stops waiting after five minutes.
     for (const builtin of text.matchAll(/getBuiltinModule\('([^']+)'\)/g)) {
-      assert.ok(['node:crypto', 'node:https'].includes(builtin[1]), builtin[1]);
+      assert.ok(['node:crypto', 'node:https', 'node:http'].includes(builtin[1]), builtin[1]);
     }
   }
   // Since C3 the entry also builds dev-api's HTTP client (dev-api.mjs), which it hands the service.
@@ -858,16 +860,18 @@ test('the three size budgets hold, and dev-api did not grow', () => {
   // the server itself (tests/dev-api-size.test.mjs), and that is what the budget is about.
   assert.ok(devApiAsSent() < 900_000, 'dev-api');
   assert.ok(JSON.stringify({ 'server.mjs': extSource, version: '0.0.0' }).length < 350_000, 'external-services-api');
-  assert.ok(JSON.stringify({ 'server.mjs': aggSource, version: '0.0.0' }).length < 60_000, 'ui-aggregator-api');
+  // 70 KB since C4a (tests/ui-aggregator-api-size.test.mjs says why).
+  assert.ok(JSON.stringify({ 'server.mjs': aggSource, version: '0.0.0' }).length < 70_000, 'ui-aggregator-api');
   assert.ok(!devSource.includes('uiAgg') && !extSource.includes('uiAgg'), 'neither carries any of it');
-  // Step B4c shipped dev-api at 760,471 bytes; C1 adds nothing to it. C3's caller gate is measured out
-  // (tests/c3-share.mjs).
-  assert.ok(devSource.length - c3Share(devSource) - C3_SCATTERED <= 760_471, `dev-api ships at ${ devSource.length }`);
+  // Step B4c shipped dev-api at 760,471 bytes; C1 adds nothing to it. C3's caller gate and C4a's
+  // callers' writes are measured out (tests/c3-share.mjs, tests/c4-share.mjs).
+  assert.ok(devSource.length - c3Share(devSource) - C3_SCATTERED - c4Share(devSource) - C4_SCATTERED <= 760_471, `dev-api ships at ${ devSource.length }`);
   for (const name of ['function uiAggregator(', 'function uiAggIdentity(', 'function uiAggAnswer(', 'function uiAggCertificate(', 'function uiAggTlsPlan(', 'function uiAggReadiness(', 'async function kube(']) {
     assert.ok(aggSource.includes(name), name);
   }
-  // Three since C2: node:crypto (x509.mjs), node:https for the listener (aggregator.mjs) and for the calls made as a caller (impersonate.mjs).
-  assert.equal((aggSource.match(/process\.getBuiltinModule\(/g) || []).length, 3, 'the modules take their builtins without an import');
+  // Three since C2: node:crypto (x509.mjs), node:https for the listener (aggregator.mjs) and for the calls
+  // made as a caller (impersonate.mjs); four since C4a, node:http for the writes to dev-api (dev-api.mjs).
+  assert.equal((aggSource.match(/process\.getBuiltinModule\(/g) || []).length, 4, 'the modules take their builtins without an import');
 });
 
 test('agents-api, external-services-api\'s version and the agent pod\'s hashed files are as they were', () => {

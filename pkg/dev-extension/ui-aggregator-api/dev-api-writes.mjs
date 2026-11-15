@@ -1,0 +1,105 @@
+// The page's writes to dev-api, through ui-aggregator-api with the caller (step C4a).
+//
+//   POST|PUT|PATCH|DELETE /apis/<group>/<version>/namespaces/dev-system/devapis/<area>/proxy/<rest>
+//   is dev-api's  <method> /<area>/<rest>  with the query as it came
+//
+// A `proxy` subresource of `devapis`, shaped like the apiserver's own `services/proxy`, and chosen over
+// resource-shaped writes for three reasons. The apiserver authorizes the person for the HTTP verb
+// (create, update, patch, delete on `devapis/proxy`, named for the route's first segment) before it
+// forwards anything, so a role can grant one area's writes, or creates and not deletes. It treats a
+// `proxy` subresource as long-running, so a write that takes minutes (a workspace's prepare, its
+// delete, a Strata backup) is not cut off at its 60 s, as the service proxy's are not; a `create` of a
+// resource would be. And the body goes to dev-api as the page sent it, so dev-api's own checks stay the
+// only checks, with nothing here to drift from them, and the page's change is its base URL alone.
+//
+// Narrow on purpose:
+//   - only in dev-system, where dev-api is, so a RoleBinding there grants exactly what one granting
+//     `services/proxy` on dev-api did;
+//   - only writes: a GET is 405 (the page's reads move one area at a time, as C3's did);
+//   - only the routes the page writes (UI_AGG_DEV_API_WRITES); anything else is a 404, which the page
+//     takes as "not here" and sends by dev-api's service proxy, so a route this release does not know
+//     yet still works during a roll, and no route this list leaves out is reachable through here;
+//   - the caller is the front proxy's, sent in dev-api.mjs's header, never anything the request says.
+//
+// What comes back is dev-api's answer (dev-api.mjs, `write`): its own, or a Status that says it never
+// reached dev-api (503), or that it was reached and did not answer (502, 504).
+
+import {
+  UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_NAMESPACE, UI_AGG_DEVAPIS, UI_AGG_PROXY,
+} from './names.mjs';
+import { uiAggStatus } from './documents.mjs';
+
+/** The parts of a route a pattern may name: dev-api's own patterns for them, or a little wider. */
+const UI_AGG_ROUTE_PARTS = {
+  ':c':  '(?:agent(?:_[a-z0-9-]+)?-\\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\\d+)',
+  ':w':  '[a-z0-9][a-z0-9-]{0,120}',
+  ':n':  '\\d+',
+  ':k':  '[A-Za-z]+-\\d+',
+  ':a':  '[a-z0-9-]+',
+  ':r':  'r[0-9a-z]{10,24}',
+  ':o':  '[a-z0-9][a-z0-9.-]{0,200}',
+  ':id': '[\\w-]+',
+};
+
+/**
+ * Every write the page makes to dev-api, as `METHOD[|METHOD] /path`, and no other. The page's static
+ * test (tests/refactor-stepC4.test.mjs) holds each of the page's write sites to an entry here, and each
+ * entry to a route dev-api serves.
+ */
+export const UI_AGG_DEV_API_WRITES = [
+  'POST /conversations', 'POST /conversations/refresh', 'PATCH|DELETE /conversations/:c', 'POST /conversations/:c/(start|type|keys|thinking|image|fork|queue|context)',
+  'POST /workspaces', 'PUT /workspaces/stages', 'DELETE /workspaces/:w', 'PUT /workspaces/:w/role', 'POST /workspaces/:w/(setup/retry|prepare|running|rancher-token|status/refresh)',
+  'POST /my-work/pr/:n/(comments|review-run|upload)', 'PUT|DELETE /my-work/pr/:n/(comments|reply-drafts)/:n', 'POST /my-work/queue/refresh', 'PUT|DELETE /my-work/dependabot/reviews/:n',
+  'POST /my-work/jira/:k/(apply|attach|recommendation/dismiss|run/:a)', 'PUT /my-work/jira/:k/recommendation',
+  'POST /github/(write|refresh)',
+  'POST /automations/events/poll', 'PUT /automations/(mutes|team)', 'POST /automations/runs/:r/stop', 'POST /automations/:a/run', 'DELETE /automations/:a/runs',
+  'POST|DELETE /tools/:w/:a', 'POST /tools/:w/:a/renew', 'POST /vpn/(login|logout|dismiss)', 'PUT|DELETE /rancher-master',
+  'PUT /focus', 'PUT /skills/:a', 'POST /skills/:a/reset', 'PUT|DELETE /prompts/:id', 'PUT /prefs/:o',
+  'POST /strata/(notes|labels|backup)', 'PUT|DELETE /strata/(notes|labels)/:id', 'POST /strata/notes/:id/(restore|labels|line-labels|images)', 'DELETE /strata/notes/:id/labels/:id', 'DELETE /strata/(line-labels|images)/:id',
+].map((entry) => {
+  const [methods, route] = entry.split(' ');
+
+  return { methods: methods.split('|'), pattern: new RegExp(`^${ route.replace(/:[a-z]+/g, (part) => UI_AGG_ROUTE_PARTS[part]) }$`) };
+});
+
+/** Whether the page writes `method` to dev-api's `path` (no query) through here. */
+export function uiAggDevApiAllowed(method, path) {
+  return UI_AGG_DEV_API_WRITES.some((w) => w.methods.includes(method) && w.pattern.test(path));
+}
+
+const UI_AGG_DEVAPI_PATH = new RegExp(`^/apis/${ UI_AGG_GROUP.replace(/\./g, '\\.') }/${ UI_AGG_VERSION }/namespaces/([^/]+)/${ UI_AGG_DEVAPIS }/([a-z0-9][a-z0-9-]*)/${ UI_AGG_PROXY }(/.*)?$`);
+
+/** The namespace and dev-api path (without its query) a request addresses, when it is one of these; else null. */
+export function uiAggDevApiTarget(pathname) {
+  const match = UI_AGG_DEVAPI_PATH.exec(String(pathname || ''));
+
+  return match ? { namespace: match[1], path: `/${ match[2] }${ match[3] || '' }` } : null;
+}
+
+/**
+ * Answer one request for dev-api: `{ status, body }` or dev-api's `{ status, type, text }`. `search` is
+ * the URL's query as it came (with its `?`), `from` the request, `devApi` dev-api.mjs's client.
+ */
+export function uiAggDevApiWrite({
+  method, target, search = '', type, from, identity, devApi,
+}) {
+  const { namespace, path } = target;
+  const plural = `${ UI_AGG_DEVAPIS }.${ UI_AGG_GROUP }`;
+
+  if (namespace !== UI_AGG_NAMESPACE) {
+    return { status: 404, body: uiAggStatus(404, 'NotFound', `${ plural } are in ${ UI_AGG_NAMESPACE }, beside dev-api, not in ${ namespace }`) };
+  }
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    return { status: 405, body: uiAggStatus(405, 'MethodNotAllowed', `${ method } is not supported on ${ UI_AGG_DEVAPIS }/${ UI_AGG_PROXY }: it forwards the page's writes to dev-api`) };
+  }
+  if (!uiAggDevApiAllowed(method, path)) {
+    return { status: 404, body: uiAggStatus(404, 'NotFound', `${ method } ${ path } is not a write ui-aggregator-api forwards to dev-api`) };
+  }
+  if (!devApi) {
+    return { status: 503, body: uiAggStatus(503, 'ServiceUnavailable', `${ plural } writes to dev-api, and this process has no client for it`) };
+  }
+
+  return devApi.write(identity, {
+    method, path: `${ path }${ search }`, type, from,
+  });
+}

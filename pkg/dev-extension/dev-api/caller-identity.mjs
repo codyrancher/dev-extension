@@ -16,8 +16,8 @@
 //   - No `x-dev-caller`: nothing is claimed, so nothing is checked, and the request is served as every
 //     request was before C3 - as nobody in particular. That keeps every other caller (the agents, a page
 //     on an older release, the fallback route) exactly as it was; C6 is where those routes narrow.
-//   - `x-dev-caller` with the aggregator's token: believed, and recorded on the request for the steps
-//     that need "owner on writes" (C4, step 13). Nothing acts on it yet.
+//   - `x-dev-caller` with the aggregator's token: believed, and recorded on the request; since C4a the
+//     write it asks for records it too (caller-writes.mjs). Nothing decides by it yet (step 13, C6).
 //   - `x-dev-caller` without a token, with one the apiserver does not vouch for, one for another
 //     audience, or one of another account: refused (401 or 403). A request that claims a person and
 //     cannot prove where the claim came from is answered with why, never served as someone.

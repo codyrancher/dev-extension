@@ -30,6 +30,11 @@
 //     audience, which dev-api reviews to believe who the caller is (ui-aggregator-api/dev-api.mjs);
 //   - since C3, a ClusterRole granting `get` and `list` on workspaces and workspacestatuses, bound to no
 //     one: it is aggregated into `view`, `edit` and `admin`, as Kubernetes' own read-only resources are;
+//   - since C4a, a ClusterRole granting `create`, `update`, `patch` and `delete` on devapis/proxy (the
+//     page's writes to dev-api), bound to no one: it is aggregated into `edit` and `admin`, which already
+//     grant those verbs on `services/proxy`, so whoever could write through dev-api's service proxy in
+//     dev-system may write through this, and nobody new. No new right for the process: it forwards with
+//     the token it mints for dev-api since C3, and impersonates no one for these;
 //   - the Deployment: one replica, rolled with a surge so a serving pod is always there, Ready only
 //     while it serves TLS with a certificate the APIService trusts (its `/readyz`);
 //   - the Service in front of it;
@@ -43,7 +48,7 @@
 
 import {
   UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_APISERVICE, UI_AGG_NAME, UI_AGG_SERVICE_PORT, UI_AGG_PORT, UI_AGG_TLS_SECRET, UI_AGG_WHOAMI, UI_AGG_CALLERS, UI_AGG_READY_PATH,
-  UI_AGG_WORKSPACES, UI_AGG_SCALE, UI_AGG_SCALERS, UI_AGG_FORWARDED_EXTRAS, UI_AGG_STATUSES, UI_AGG_READERS,
+  UI_AGG_WORKSPACES, UI_AGG_SCALE, UI_AGG_SCALERS, UI_AGG_FORWARDED_EXTRAS, UI_AGG_STATUSES, UI_AGG_READERS, UI_AGG_DEVAPIS, UI_AGG_PROXY, UI_AGG_WRITERS,
 } from './ui-aggregator-api/names.mjs';
 
 /** The RoleBinding in kube-system that lets the process read the front proxy's settings. */
@@ -140,6 +145,15 @@ export function uiAggregatorObjects({ namespace }) {
         },
       },
       rules: [{ apiGroups: [UI_AGG_GROUP], resources: [UI_AGG_WORKSPACES, UI_AGG_STATUSES], verbs: ['get', 'list'] }],
+    },
+    writersRole: {
+      apiVersion: `${ rbac }/v1`,
+      kind:       'ClusterRole',
+      metadata:   {
+        name:   UI_AGG_WRITERS,
+        labels: { ...labels, 'rbac.authorization.k8s.io/aggregate-to-admin': 'true', 'rbac.authorization.k8s.io/aggregate-to-edit': 'true' },
+      },
+      rules: [{ apiGroups: [UI_AGG_GROUP], resources: [`${ UI_AGG_DEVAPIS }/${ UI_AGG_PROXY }`], verbs: ['create', 'update', 'patch', 'delete'] }],
     },
     deployment: {
       apiVersion: 'apps/v1',

@@ -27,6 +27,7 @@ import type { Stage } from './workspace-status';
 import { STAGE_LABELS } from './workspace-status';
 import { DEFAULT_REPO } from './reviews';
 import { reconcileRecord } from './stage-derive.mjs';
+import { notePageWrite } from './page-calls';
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -66,6 +67,8 @@ const DATA_KEY = 'stages.json';
 // Always local: the store is a property of the workspaces, and dev-system is on the local cluster.
 const BASE = clusterBase('local');
 const URL = `${ BASE }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }/${ CONFIGMAP }`;
+/** dev-api's route for the store's writes since C4a; devFetch sends it through ui-aggregator-api. */
+const STAGES_ROUTE = `${ BASE }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/services/http:dev-api:8080/proxy/workspaces/stages`;
 /** How long the in-memory copy is trusted before another read picks up another device's change. */
 const REFRESH_MS = 60_000;
 
@@ -161,6 +164,29 @@ async function flush(): Promise<void> {
     return;
   }
   dirty = {};
+  /*
+   * Since C4a dev-api writes the store: merged by workspace as below, each record with who wrote it
+   * (`by`), the person ui-aggregator-api names. The page writes it itself, as it always did, only while
+   * that route is not there - an older dev-api (404), or none to reach (503). A merge by workspace is
+   * the same merge whoever makes it, so making it here after dev-api could not is the same change, not
+   * a second one. Any other failure keeps the batch to try again, as a failed write always did.
+   */
+  try {
+    const written = await devFetch(STAGES_ROUTE, { method: 'PUT', body: JSON.stringify({ records: pending }) });
+
+    cache = { ...cache, ...(written?.stages || pending), ...dirty };
+
+    return;
+  } catch (e: Json) {
+    if (![404, 503].includes(Number(e?.status))) {
+      dirty = { ...pending, ...dirty };
+
+      return;
+    }
+    notePageWrite({
+      action: 'stages', name: Object.keys(pending).join(','), path: 'steve', status: Number(e.status), why: `dev-api's PUT /workspaces/stages answered ${ e.status }: ${ e?.message || e }`, at: new Date().toISOString(),
+    });
+  }
   const { status, cm } = await getStore();
 
   // A transient read: do not write (a create would 409 over a store that is really there, a PUT

@@ -91,6 +91,7 @@ import { strataHtmlToMarkdown, strataMarkdownToHtml, strataNoteLines } from './s
 import { STAGING_CHARTS, IMAGE_REGISTRIES, RANCHER_REPO, stagingVersions, releasedVersions, imageExists, registryTags } from './rancher-images.mjs';
 import { callCounter, k8sCall, shapeOf, execCallKey } from '../call-counter.mjs';
 import { callerIdentityGate } from './caller-identity.mjs';
+import { callerWritesFor, callerWriteName } from './caller-writes.mjs';
 import { secretFromList } from '../secret-stores.mjs';
 import {
   extServicesClient, extServicesRetry, EXT_SERVICES_AUDIENCE, EXT_SERVICES_TOKEN_SECONDS, EXT_SERVICES_URL,
@@ -436,8 +437,8 @@ const callerRequest = new AsyncLocalStorage();
  * The person behind a request, when it came through the aggregator (step C3): believed only beside a
  * token of the aggregator's account minted for this service's audience, which the apiserver vouches
  * for (caller-identity.mjs). A believed person is put on the request as `devCaller`, so a handler can
- * read it from callerRequest's store; nothing acts on it until C4 and step 13 ("owner on writes").
- * A request that claims nobody is served as before.
+ * read it from callerRequest's store. Since C4a the page's writes record it (caller-writes.mjs);
+ * nothing decides by it yet (step 13, C6). A request that claims nobody is served as before.
  */
 const callerIdentity = callerIdentityGate({
   hash:   (token) => crypto.createHash('sha256').update(token).digest('hex'),
@@ -2362,6 +2363,14 @@ const OPENAPI = {
         responses:   { 200: { description: '{name, role}.' } },
       },
     },
+    '/workspaces/stages': {
+      put: {
+        operationId: 'writeStages',
+        summary:     'Stage records merged into the stage store by workspace: `{"records": {"<name>": {...}}}`.',
+        description: 'The page\'s writes of the store since C4a. Each record carries who wrote it as `by`, when ui-aggregator-api named them; a `by` the request carries is dropped.',
+        responses:   { 200: { description: '{stages}: the store as written.' }, 400: { description: 'A name or a record that is not one.' }, 409: { description: 'Not written.' } },
+      },
+    },
     '/workspaces/{name}': {
       delete: {
         operationId: 'deleteWorkspace',
@@ -2878,6 +2887,14 @@ const OPENAPI = {
           { name: 'cli', in: 'query', required: false, schema: { type: 'string', enum: ['claude', 'agy'] } },
         ],
         responses: { 101: { description: 'The socket.' }, 426: { description: 'Not asked as a websocket.' } },
+      },
+    },
+    '/prefs/{owner}': {
+      put: {
+        operationId: 'writePrefs',
+        summary:     'A person\'s preferences: the fields sent replace theirs in dev-prefs-<owner>, and the rest stay.',
+        description: 'The page\'s writes since C4a. The last writer ui-aggregator-api named is kept in the ConfigMap\'s dev.rancher.io/written-by annotation.',
+        responses:   { 200: { description: '{prefs}: as written.' } },
       },
     },
     '/focus': {
@@ -7273,6 +7290,15 @@ async function strataBackupAnswer() {
   };
 }
 
+/*
+ * The routes C4a adds for the page's writes that used to go through Steve: the stage store, merged by
+ * workspace with writeDerivedStages as dev-api's own derivations are, and a person's preferences;
+ * each records who wrote it (caller-writes.mjs).
+ */
+const callerWrites = callerWritesFor({
+  k8s, namespace: NAMESPACE, failure, writeStages: (records) => writeDerivedStages(records),
+});
+
 const routes = [
   /*
    * The health check, and nothing else.
@@ -7767,6 +7793,10 @@ const routes = [
    * queued; the setup that carries the rest is `GET /workspaces/{name}/setup`, pushed as it moves.
    */
   ['POST', /^\/workspaces$/, async(m, url, body, req) => workspaceRequest(body, req, { wait: Number(url.searchParams.get('wait')) || 0 })],
+  // C4a: the page's stage store and a person's preferences, written here with who wrote them
+  // (caller-writes.mjs) rather than by the page through Steve, which it still does while these are absent.
+  ['PUT', /^\/workspaces\/stages$/, async(m, url, body, req) => callerWrites.stages(body, req)],
+  ['PUT', /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})$/, async(m, url, body, req) => callerWrites.prefs(m[1], body, req)],
   ['GET', /^\/workspaces\/setup$/, async() => {
     wsSetupLoad();
 
@@ -8010,7 +8040,7 @@ const routes = [
 
     return decorate(created);
   }],
-  ['PUT', /^\/my-work\/pr\/(\d+)\/comments\/(\d+)$/, async(m, url, body) => {
+  ['PUT', /^\/my-work\/pr\/(\d+)\/comments\/(\d+)$/, async(m, url, body, req) => {
     const num = Number(m[1]);
     const comments = await localComments(num);
     const existing = comments.find((c) => c.id === Number(m[2]));
@@ -8033,6 +8063,14 @@ const routes = [
     }
     if (body.submitted_at !== undefined) {
       existing.submitted_at = body.submitted_at;
+      // Who submitted it with their review, when known (C4a); unsubmitted, or by someone unknown, names no one.
+      const by = body.submitted_at ? callerWriteName(req) : '';
+
+      if (by) {
+        existing.submitted_by = by;
+      } else {
+        delete existing.submitted_by;
+      }
     }
     // A list replaces the evidence; an empty list detaches it all; nothing leaves it alone.
     if (body.attachments !== undefined) {
@@ -8585,7 +8623,7 @@ const routes = [
 
     return { run };
   }],
-  ['POST', /^\/my-work\/pr\/(\d+)\/review-run$/, async(m, url, body) => {
+  ['POST', /^\/my-work\/pr\/(\d+)\/review-run$/, async(m, url, body, req) => {
     const num = Number(m[1]);
     const state = String(body.state || '');
 
@@ -8601,6 +8639,8 @@ const routes = [
       note:      typeof body.note === 'string' ? body.note.slice(0, 400) : '',
       startedAt: previous.startedAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
+      // Who moved the review along, when the page's request came through the aggregator (C4a).
+      ...(callerWriteName(req) ? { by: callerWriteName(req) } : {}),
     };
 
     await writeReview(num, 'run.json', run);
@@ -12105,7 +12145,8 @@ async function writeDerivedStages(changes, seen) {
       }
       wsStatus.stored = merged;
 
-      return;
+      // The store as written, for the page's PUT /workspaces/stages (C4a); the status tick ignores it.
+      return merged;
     } catch (e) {
       if (e.status !== 409) {
         throw e;
@@ -14245,6 +14286,12 @@ async function workspaceRequest(body, req, { wait = 0 } = {}) {
     // an earlier one never got said.
     const live = before && (before.state === 'working' || before.state === 'waiting');
     const record = live ? before : newSetup(asked, { name, created });
+    const by = callerWriteName(req);
+
+    // Who asked for it last, when the page's request came through the aggregator (C4a).
+    if (by) {
+      record.by = by;
+    }
 
     if (!live && before) {
       for (const c of setupToConfirm(before)) {
@@ -15081,10 +15128,15 @@ const server = http.createServer(async(req, res) => {
   if (!vouched.ok) {
     inboundCalls.count(`refused:${ shape }`);
 
-    return send(res, vouched.status, { error: vouched.reason });
+    // Marked as the gate's (C4a), so the aggregator knows no handler ran and the write never happened.
+    return send(res, vouched.status, { error: vouched.reason, callerRefused: true });
   }
   req.devCaller = vouched.caller;
   inboundCalls.count(`${ vouched.caller?.via || 'direct' }:${ shape }`);
+  // Every write a person made through the aggregator, with who (C4a); the records name them too.
+  if (vouched.caller && req.method !== 'GET') {
+    console.log(`[dev-api] ${ vouched.caller.username } via ${ vouched.caller.via }: ${ req.method } ${ url.pathname }`);
+  }
 
   // The event stream: a response that never ends, so it cannot go through `send`.
   const eventStream = /^\/events\/stream\/?$/.exec(url.pathname);

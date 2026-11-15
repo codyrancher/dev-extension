@@ -23,13 +23,14 @@ import {
   uiAggregatorObjects, uiAggMerge, UI_AGG_OWNED, UI_AGG_AUTH_READER,
 } from './ui-aggregator-install.mjs';
 import {
-  UI_AGG_NAME, UI_AGG_APISERVICE, UI_AGG_CALLERS, UI_AGG_GROUP, UI_AGG_SERVICE_PORT, UI_AGG_STATE_PATH, UI_AGG_SCALERS, UI_AGG_READERS,
+  UI_AGG_NAME, UI_AGG_APISERVICE, UI_AGG_CALLERS, UI_AGG_GROUP, UI_AGG_SERVICE_PORT, UI_AGG_STATE_PATH, UI_AGG_SCALERS, UI_AGG_READERS, UI_AGG_WRITERS, UI_AGG_ANSWERED_BY,
 } from './ui-aggregator-api/names.mjs';
 import { UI_AGG_SERVER } from './ui-aggregator-api.generated';
 import {
   uiAggReadOr, uiAggRegistrarOf, uiAggStatusesOf, UI_AGG_WORKSPACES_PATH, UI_AGG_STATUSES_PATH,
 } from './ui-aggregator-read.mjs';
-import { notePageRead } from './page-calls';
+import { uiAggDevApiUrl, uiAggDevApiWriteOr } from './ui-aggregator-write.mjs';
+import { notePageRead, notePageWrite } from './page-calls';
 import { AGENT_SEED } from './agent-seed.generated';
 import { numbersIn } from './artifact-subjects.mjs';
 import { browserFallbackDue } from './dev-api/housekeeping.mjs';
@@ -458,9 +459,27 @@ const RETRY_PAUSE_MS = [300];
 /** The in-cluster API, which is the only thing here that is replaced underneath a page. */
 const PROXIED_API = '/services/http:dev-api:8080/proxy';
 
-export async function devFetch(path: string, init?: RequestInit & { timeoutMs?: number }): Promise<Json> {
-  const { timeoutMs, ...rest } = init || {};
+export async function devFetch(path: string, init?: RequestInit & { timeoutMs?: number; direct?: boolean }): Promise<Json> {
+  const { timeoutMs, direct, ...rest } = init || {};
   const write = !!rest.method && rest.method !== 'GET';
+  /*
+   * Since step C4a a write to dev-api goes through ui-aggregator-api, which tells dev-api who the person
+   * is: the same route, query and body, to the aggregator's devapis/proxy through Rancher's proxy, and
+   * by dev-api's service proxy only when the write never reached dev-api (ui-aggregator-write.mjs).
+   * Here, so every write to dev-api - a dozen modules make them - goes this way without each having to
+   * remember to; `direct` is each road's own request.
+   */
+  const forward = write && !direct ? uiAggDevApiUrl(path) : null;
+
+  if (forward) {
+    return uiAggDevApiWriteOr({
+      method:        String(rest.method).toUpperCase(),
+      route:         forward.route,
+      viaAggregator: () => devFetch(forward.url, { ...init, direct: true }),
+      viaFallback:   () => devFetch(path, { ...init, direct: true }),
+      note:          notePageWrite,
+    });
+  }
   // A caller that says how long it is willing to wait gets to stop waiting. Without this every
   // request inherits the browser's own patience, which is most of a minute: a workspace whose
   // cluster has been unregistered made this page sit for seventeen seconds before it drew
@@ -523,8 +542,9 @@ export async function devFetch(path: string, init?: RequestInit & { timeoutMs?: 
     }
 
     // The status rides along, so a caller can tell a service that is not answering (a 5xx: dev-api,
-    // or external-services-api behind it) from one that said no (Jira refusing a token is a 4xx).
-    throw Object.assign(new Error(data.message || data.error || `HTTP ${ resp.status }`), { status: resp.status });
+    // or external-services-api behind it) from one that said no (Jira refusing a token is a 4xx); and,
+    // since C4a, whether a failure through ui-aggregator-api was dev-api's own answer.
+    throw Object.assign(new Error(data.message || data.error || `HTTP ${ resp.status }`), { status: resp.status, ...(data?.[UI_AGG_ANSWERED_BY] ? { [UI_AGG_ANSWERED_BY]: data[UI_AGG_ANSWERED_BY] } : {}) });
   }
 
   return data;
@@ -2904,6 +2924,8 @@ export async function ensureUiAggregatorApi(): Promise<void> {
   await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, UI_AGG_SCALERS, objects.scalersRole, 'rules', base);
   // C3: who may read the workspaces and their statuses, aggregated into view, edit and admin.
   await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, UI_AGG_READERS, objects.readersRole, 'rules', base);
+  // C4a: who may write to dev-api through it, aggregated into edit and admin, as services/proxy is.
+  await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, UI_AGG_WRITERS, objects.writersRole, 'rules', base);
   await ensure('apps.deployments', namespace, UI_AGG_NAME, objects.deployment, base);
   await ensureVersioned('services', namespace, UI_AGG_NAME, objects.service, 'service', base);
   await ensureUiAggregatorApiService(objects, base);

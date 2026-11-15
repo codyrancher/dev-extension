@@ -46,6 +46,7 @@ import {
 import { newsOf } from '../dev-api/news.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { c3Share, C3_SCATTERED, C2_DEV_API } from './c3-share.mjs';
+import { c4Share, C4_SCATTERED } from './c4-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -791,10 +792,12 @@ test('discovery is honest and static: workspaces and workspacestatuses say get a
   assert.deepEqual(byName.workspacestatuses, {
     name: 'workspacestatuses', singularName: 'workspacestatus', namespaced: true, kind: 'WorkspaceStatus', verbs: ['get', 'list'],
   });
-  assert.deepEqual(list.resources.map((r) => r.name), ['whoami', 'workspaces', 'workspaces/scale', 'workspacestatuses']);
+  // C4a's devapis and devapis/proxy after C3's (refactor-stepC4.test.mjs checks them).
+  assert.deepEqual(list.resources.map((r) => r.name), ['whoami', 'workspaces', 'workspaces/scale', 'workspacestatuses', 'devapis', 'devapis/proxy']);
   // The namespace controller deletes what says delete; the garbage collector watches what says delete,
-  // list and watch; quota what says create, list, watch and delete. None of this group's resources.
-  assert.deepEqual(sweptBy(['delete']), []);
+  // list and watch; quota what says create, list, watch and delete. None of this group's resources: the
+  // one that says delete since C4a is a subresource, which discovery's preferred resources leave out.
+  assert.deepEqual(sweptBy(['delete']), ['devapis/proxy']);
   assert.deepEqual(sweptBy(['delete', 'list', 'watch']), []);
   assert.deepEqual(sweptBy(['create', 'list', 'watch', 'delete']), []);
   assert.deepEqual(sweptBy(['list', 'watch']), [], 'nor a cache that informs on everything it can watch (Steve\'s, Rancher\'s counts)');
@@ -976,7 +979,8 @@ test('dev-api asks the gate before any route, records the believed caller on the
 
   assert.ok(gate > 0 && gate < handler.indexOf('const eventStream = ') && gate < handler.indexOf('for (const [method, pattern, handler] of routes)'), 'before every route');
   assert.ok(handler.indexOf("if (req.method === 'OPTIONS')") < gate, 'a preflight carries no claim');
-  assert.match(handler, /if \(!vouched\.ok\) \{\s+inboundCalls\.count\(`refused:\$\{ shape \}`\);\s+return send\(res, vouched\.status, \{ error: vouched\.reason \}\);\s+\}\s+req\.devCaller = vouched\.caller;\s+inboundCalls\.count\(`\$\{ vouched\.caller\?\.via \|\| 'direct' \}:\$\{ shape \}`\);/);
+  // Since C4a the refusal says it was the gate's, so the aggregator knows no handler ran.
+  assert.match(handler, /if \(!vouched\.ok\) \{\s+inboundCalls\.count\(`refused:\$\{ shape \}`\);\s+(?:\/\/[^\n]*\n\s+)*return send\(res, vouched\.status, \{ error: vouched\.reason, callerRefused: true \}\);\s+\}\s+req\.devCaller = vouched\.caller;\s+inboundCalls\.count\(`\$\{ vouched\.caller\?\.via \|\| 'direct' \}:\$\{ shape \}`\);/);
   assert.match(server, /import \{ callerIdentityGate \} from '\.\/caller-identity\.mjs';/);
   assert.match(server, /review: async\(token, audience\) => \(await k8s\('\/apis\/authentication\.k8s\.io\/v1\/tokenreviews', \{[\s\S]*?spec: \{ token, audiences: \[audience\] \}/);
   assert.match(server, /return \{ \.\.\.outboundCalls\.report\(minutes\), inbound: inboundCalls\.report\(minutes\), callers: callerIdentity\.report\(\) \};/);
@@ -1008,12 +1012,13 @@ test('the process asks dev-api from the read routes alone: never its readiness, 
   }
   // The token and the person are built in one place each; the process's apiserver client is unchanged.
   assert.equal((shipped.match(/serviceaccounts\/\$\{UI_AGG_NAME\}\/token|serviceaccounts\/\$\{ UI_AGG_NAME \}\/token/g) || []).length, 1);
-  assert.equal((shipped.match(/x-dev-caller|UI_AGG_CALLER_HEADER\]/g) || []).length, 2, 'the constant and the one header it is put in');
+  // The constant and the header it is put in, for a read and, since C4a, for a write.
+  assert.equal((shipped.match(/x-dev-caller|UI_AGG_CALLER_HEADER\]/g) || []).length, 3, 'the constant and the headers it is put in');
   assert.match(read('ui-aggregator-api/server.mjs'), /devApi: {4}uiAggDevApiClient\(\{ kube \}\),/);
   assert.match(read('ui-aggregator-api/server.mjs'), /\.\.\.init,\n\s+headers: \{\n\s+authorization: {2}`Bearer \$\{ token\(\) \}`,/);
 });
 
-test('the size budgets hold: ui-aggregator-api under 60 KB as the PUT carries it, external-services-api under 350 KB, dev-api under its PUT budget and grown by the gate alone', () => {
+test('the size budgets hold: ui-aggregator-api under its budget as the PUT carries it, external-services-api under 350 KB, dev-api under its PUT budget and grown by the gate alone', () => {
   const shipped = (file, name) => {
     const s = read(file);
 
@@ -1026,11 +1031,13 @@ test('the size budgets hold: ui-aggregator-api under 60 KB as the PUT carries it
   const ext = JSON.stringify({ 'server.mjs': extSource, version: '0.0.0' }).length;
   const share = c3Share(devSource);
 
-  assert.ok(agg < 60_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  // 70 KB since C4a (tests/ui-aggregator-api-size.test.mjs says why).
+  assert.ok(agg < 70_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   assert.ok(ext < 350_000, `external-services-api is ${ ext }`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   assert.ok(share > 3_000 && share < 7_000, `C3's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share < C2_DEV_API + C3_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it C3's`);
+  // C4a's callers' writes came after, measured out as this measures C3's (tests/c4-share.mjs).
+  assert.ok(devSource.length - share - c4Share(devSource) - C4_SCATTERED < C2_DEV_API + C3_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it C3's`);
   assert.ok(extSource.length <= 143_846, 'external-services-api is as B4c left it');
   for (const name of ['function uiAggDevApiClient(', 'function uiAggCallerHeader(', 'async function uiAggRead(', 'function uiAggReadList(', 'function uiAggReadTarget(']) {
     assert.ok(aggSource.includes(name), name);

@@ -82,8 +82,35 @@ export const UI_AGG_STATUS_KIND = 'WorkspaceStatus';
 export const UI_AGG_READERS = 'ui-aggregator-api-workspace-readers';
 
 /**
+ * Step C4a's resource: dev-api's write routes, as a `proxy` subresource of `devapis` in dev-system
+ * (dev-api-writes.mjs). The object's name is the first segment of the dev-api route (`workspaces`,
+ * `conversations`, `my-work`, ...), so a role can grant one area's writes by name; the subresource is
+ * called `proxy` because the apiserver treats a `proxy` subresource as long-running, so a write that
+ * takes minutes (a workspace's prepare, its delete) is not cut off at the apiserver's 60 s, exactly as
+ * dev-api's service proxy is not.
+ */
+export const UI_AGG_DEVAPIS = 'devapis';
+export const UI_AGG_DEVAPI_KIND = 'DevAPI';
+export const UI_AGG_PROXY = 'proxy';
+
+/**
+ * The ClusterRole granting the writes, aggregated into Kubernetes' `edit` and `admin`, which already
+ * grant `services/proxy`: whoever could reach dev-api's service proxy in dev-system may ask this API to
+ * forward the same writes, and no one else.
+ */
+export const UI_AGG_WRITERS = 'ui-aggregator-api-devapis-writers';
+
+/**
  * The extra keys the process may impersonate: what Rancher sends when it impersonates the logged-in
  * user to the local apiserver (read live in C1). The install grants exactly these, and the process
  * refuses an identity carrying any other rather than act as part of it.
  */
 export const UI_AGG_FORWARDED_EXTRAS = ['principalid', 'requesthost', 'requesttokenid', 'username'];
+
+/**
+ * The field the aggregator adds to a failure dev-api itself answered (C4a). The page falls back to
+ * dev-api's service proxy on a 404 or a 503 only when the write never reached dev-api; a 404 or a 503
+ * carrying this is dev-api's own answer, and sending the write again by another road could make it
+ * twice.
+ */
+export const UI_AGG_ANSWERED_BY = 'answeredBy';

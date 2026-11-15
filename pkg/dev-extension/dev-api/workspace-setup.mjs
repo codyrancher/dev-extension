@@ -565,6 +565,8 @@ export function setupSummary(record) {
     rev:          record.rev || 0,
     // Its gen (versioned-store.mjs): a setup made again for the same workspace starts at rev 1.
     gen:          record.requestedAt || '',
+    // Who asked for it last, when the page's request came through ui-aggregator-api (C4a).
+    ...(record.by ? { by: record.by } : {}),
   };
 }
 

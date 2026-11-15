@@ -47,6 +47,7 @@ import {
 import { B4C_CORPUS, B4C_CORPUS_COUNTS } from './b4c-corpus.mjs';
 import { b4cShare, B4C_SCATTERED, B4B_DEV_API } from './b4c-share.mjs';
 import { c3Share, C3_SCATTERED } from './c3-share.mjs';
+import { c4Share, C4_SCATTERED } from './c4-share.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -787,8 +788,9 @@ test('both size budgets hold, and B4c\'s pieces are what dev-api grew by', () =>
   const share = b4cShare(devSource);
 
   assert.ok(share > 20_000 && share < 34_000, `B4c's pieces: ${ share } bytes`);
-  // Step C3's caller gate came after, measured out as this measures B4c's (tests/c3-share.mjs).
-  const c3 = c3Share(devSource) + C3_SCATTERED;
+  // Step C3's caller gate and C4a's callers' writes came after, measured out as this measures B4c's
+  // (tests/c3-share.mjs, tests/c4-share.mjs).
+  const c3 = c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED;
 
   assert.ok(devSource.length - share - c3 < B4B_DEV_API + B4C_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it B4c's pieces and ${ c3 } C3's`);
 });

@@ -41,6 +41,7 @@ import { uiAggregatorObjects } from '../ui-aggregator-install.mjs';
 import { uiAggWriteOr, uiAggAbsent, UI_AGG_ABSENT } from '../ui-aggregator-write.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { c3Share, C3_SCATTERED } from './c3-share.mjs';
+import { c4Share, C4_SCATTERED } from './c4-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -456,9 +457,12 @@ test('discovery lists workspaces/scale as the apiserver lists deployments/scale,
     },
   ]);
   // Every resource has a kind (a parent without one fails a client's discovery of the whole group);
-  // nothing can be watched, deleted or created, so no controller that sweeps "everything" asks it.
+  // no resource can be watched, deleted or created, so no controller that sweeps "everything" asks it.
+  // Since C4a a subresource may be created and deleted (devapis/proxy, the page's writes to dev-api):
+  // the sweeping controllers skip subresources, and it says neither list, watch nor deletecollection.
   assert.ok(list.resources.every((r) => r.kind && Array.isArray(r.verbs)));
-  assert.ok(list.resources.every((r) => !r.verbs.some((verb) => ['watch', 'delete', 'deletecollection', 'create'].includes(verb))));
+  assert.ok(list.resources.filter((r) => !r.name.includes('/')).every((r) => !r.verbs.some((verb) => ['watch', 'delete', 'deletecollection', 'create'].includes(verb))));
+  assert.ok(list.resources.every((r) => !r.verbs.some((verb) => ['watch', 'deletecollection'].includes(verb)) && !(r.name.includes('/') && r.verbs.includes('list'))));
   // The documents answer the same list on the wire, and a scale path without a caller is a 401 like any other.
   assert.deepEqual(uiAggAnswer({
     method: 'GET', path: BASE, query: new URLSearchParams(), identity: me,
@@ -736,11 +740,13 @@ test('the size budget holds, and dev-api and external-services-api carry none of
   const extSource = shipped('ext-api.generated.ts', 'EXT_API_SERVER');
   const devSource = devApiSource();
 
-  assert.ok(JSON.stringify({ 'server.mjs': aggSource, version: '0.0.0' }).length < 60_000, 'ui-aggregator-api');
+  // 70 KB since C4a (tests/ui-aggregator-api-size.test.mjs says why).
+  assert.ok(JSON.stringify({ 'server.mjs': aggSource, version: '0.0.0' }).length < 70_000, 'ui-aggregator-api');
   assert.ok(JSON.stringify({ 'server.mjs': extSource, version: '0.0.0' }).length < 350_000, 'external-services-api');
   assert.ok(devApiAsSent() < 900_000, 'dev-api');
-  // As B4c left it, but for C3's caller gate, which is measured out (tests/c3-share.mjs).
-  assert.ok(devSource.length - c3Share(devSource) - C3_SCATTERED <= 760_471, `dev-api ships at ${ devSource.length }, as B4c left it`);
+  // As B4c left it, but for C3's caller gate and C4a's callers' writes, which are measured out
+  // (tests/c3-share.mjs, tests/c4-share.mjs).
+  assert.ok(devSource.length - c3Share(devSource) - C3_SCATTERED - c4Share(devSource) - C4_SCATTERED <= 760_471, `dev-api ships at ${ devSource.length }, as B4c left it`);
   assert.ok(!devSource.includes('uiAgg') && !extSource.includes('uiAgg'));
   for (const name of ['function uiAggImpersonation(', 'function uiAggCallerClient(', 'async function uiAggScale(', 'function uiAggVouched(', 'function uiAggReadBody(']) {
     assert.ok(aggSource.includes(name), name);

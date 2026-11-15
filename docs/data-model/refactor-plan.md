@@ -61,7 +61,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | done in shadow (B1-B4b live; B4c's events in shadow until the switch, judged after a week of real traffic, about 2026-11-22) | 0.3.779-0.3.785 |
-| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1-C3 done; C4 next) | 0.3.786- |
+| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1-C3 done; C4a built, to verify; C4b planned) | 0.3.786- |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
 | 10 | One Kubernetes informer in dev-api | todo | |
 | 11 | Retire the browser's reconcilers (installation stays) | todo | |
@@ -1055,7 +1055,8 @@ it, and a process that does not come up is the stall above.
 | C1 | The aggregated API as its own process, serving discovery and `whoami`: front-proxy authentication, its own TLS, readiness, installed by the page; Settings shows the answer. No call moves. | The APIService is Available; `whoami` through Rancher's proxy names the Rancher user; the Settings line says so; a request without the front proxy's certificate is refused (below). |
 | C2 | Writes as the caller: an impersonating Kubernetes client in the process, and the first page write moved behind it. | The written object's `managedFields` (and the apiserver's audit, if on) name the Rancher user; a person without the right gets the apiserver's 403 through the page. |
 | C3 | dev-api's interface over HTTP from the aggregator, and the page's dev-api reads behind the aggregator. | Page `dev-api:*` calls through the service proxy → 0 for the moved routes; the same answers through `/apis/<group>/<version>/...`. |
-| C4 | The page's writes: the extension's own (through dev-api's interface, with the caller) and the remaining Kubernetes writes (impersonated). | No page write through Steve or dev-api's service proxy but the install step's. |
+| C4a | The page's writes to dev-api: every one through the aggregator with the caller (a `devapis/proxy` subresource with an allowlist), recorded by dev-api where the write is recorded; the stage store and preferences move from Steve to dev-api routes. | No page write through dev-api's service proxy but the fallback; the caller in the stage record, the preferences, the setup and the review; a static test of every write site. |
+| C4b | The page's remaining Kubernetes writes outside installation and step 11's reconcilers, impersonated through the aggregator, each an allowlisted resource and verb (planned below). | No page write through Steve but the install step's and step 11's reconcilers. |
 | C5 | Streams: the hub's pushes, the chat and the terminals as WebSocket pass-throughs through the aggregator. | Typing latency within about 50 ms of A5b's (median 7.7 ms); a chat and the sidebar update as before; reconnects after a roll of either. |
 | C6 | Narrow the audience: dev-api's page routes refuse callers that are not in-cluster services; per-person RBAC for the group's resources. | A direct read of a chat through dev-api's service proxy is refused (the A3 note); a Rancher user without the role gets 403. |
 
@@ -1734,6 +1735,319 @@ it, and a process that does not come up is the stall above.
     tried on the live cluster; the tests cover it (both paths fail, the sidebar says "As of" after 20 s
     with the fallback's reason, as before).
 
+### C4a, as built
+
+- **The split.** C4 as written is two different kinds of change, and they do not need each other. The
+  page's writes to dev-api lose the person on the way (the service proxy carries no one), so moving
+  them is what makes dev-api know who wrote; that is C4a, built here. The page's Kubernetes writes
+  through Steve are already made as the person (Rancher impersonates the logged-in user to the
+  apiserver), so moving them behind the aggregator buys one road and a narrower surface, not
+  identity; they are 23 functions with 32 write sites in 11 files, each needing its own allowlisted
+  resource and verb, and the aggregator's budget could not take them with C4a. That is C4b, planned
+  below, and the static test names each of its sites.
+- **What moved.** Every write the page makes to dev-api (72 routes, written from 94 functions in 18 modules: the
+  conversations, the workspaces, reviews and My Work, GitHub writes, Jira, automations, tools, the VPN,
+  rancher-master, Focus, skills and prompts, Strata) now goes through ui-aggregator-api, which forwards
+  it to dev-api with the person. Two writes the page made to ConfigMaps through Steve became dev-api
+  writes, because the owner's instruction was for dev-api to record the caller on them and both are the
+  extension's own records: the stage store (`PUT /workspaces/stages`) and a person's preferences
+  (`PUT /prefs/<owner>`). Neither takes on step 9's or 13's semantics: they merge exactly as the page
+  did (by workspace; by top-level field), with a 409 retry as dev-api's own stage writer has always
+  had.
+- **The design: one `proxy` subresource with an allowlist, not resource-shaped writes.**
+  `POST|PUT|PATCH|DELETE /apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-system/devapis/<area>/proxy/<rest>`
+  is dev-api's `<method> /<area>/<rest>` with the query as it came; `<area>` is the route's first
+  segment (`workspaces`, `conversations`, `my-work`, `strata`, ...). Chosen over a `devactions`
+  create or per-resource subresources for four reasons:
+  1. **The verb is authorized, per area.** The apiserver parses the path as resource `devapis`, name
+     `<area>`, subresource `proxy`, and maps the HTTP method to `create`, `update`, `patch` or
+     `delete`, so it authorizes the person for exactly that before it forwards anything. A role can
+     grant one area's writes by `resourceNames`, or creates and not deletes. A generic `create
+     devactions` would authorize every write, deletes included, as one `create`.
+  2. **Long writes are not cut off.** The apiserver treats a `proxy` subresource as long-running
+     (`BasicLongRunningRequestCheck`: the verbs `watch` and `proxy`, the subresources `attach`, `exec`,
+     `proxy`, `log` and `portforward`, as remembered from kube-apiserver's config), so its 60 s request
+     timeout does not apply, as it does not to dev-api's service proxy today. A workspace's prepare
+     (the page allows 600 s), its delete (300 s), a create (120 s), a GitHub write (120 s) and a Strata
+     backup (300 s) all exceed it; a `create` of a resource would be cut at 60 s.
+  3. **One set of checks.** The body goes to dev-api as the page sent it, so dev-api's own validation
+     stays the only validation, with no second schema in the aggregator to drift from it; the binary
+     body of a conversation's image passes untouched.
+  4. **Small.** The allowlist is data (35 entries, about 1.8 KB as shipped); the forwarding is one client
+     function and one route. Per-resource subresources for 72 routes would not fit the budget and
+     would double every route's shape.
+- **Where.** In the process: `ui-aggregator-api/dev-api-writes.mjs` (the allowlist, the path, the
+  checks before dev-api is asked), `dev-api.mjs` (`write`: the forwarding, below), `documents.mjs`
+  (discovery), `aggregator.mjs` (the route, its log and counts), `names.mjs`. In dev-api:
+  `dev-api/caller-writes.mjs` (the stamping and the two routes), `server.mjs` (the gate's refusal
+  marked, the believed-write log line, the routes and their spec entries, `by` on the setup, the
+  review run and a submitted comment, `writeDerivedStages` answering what it wrote),
+  `dev-api/workspace-setup.mjs` (`setupSummary` serves `by`). In the page: `ui-aggregator-write.mjs`
+  (`uiAggDevApiUrl`, `uiAggDevApiWriteOr`, `uiAggDevApiAbsent`), `api.ts` (`devFetch` forwards; its
+  errors carry `answeredBy`; the RBAC), `stages.ts` and `prefs.ts` (dev-api first, Steve on a 404 or a
+  503), `page-calls.ts` (`writes()`), `ui-aggregator-install.mjs`.
+- **The allowlist** (`UI_AGG_DEV_API_WRITES`): every write the page makes to dev-api and nothing else,
+  each entry `METHOD[|METHOD] /path` with dev-api's own patterns for names, numbers and ids. Not on it:
+  any GET (405: reads move one area at a time, as C3's did), the agents' routes (`/conversations/ring`,
+  `/agents/<name>/trigger`), dev-api's system routes, routes the page does not write
+  (`DELETE /conversations/<id>/queue`, `/jira/rest/...` writes, `/vpn/request`, `/focus/cards/<id>`),
+  and paths that only look like one. A route not on it is a 404 ("... is not a write ui-aggregator-api
+  forwards to dev-api"), which the page takes as "not here" and sends by the service proxy: so a route
+  a newer page writes that an older aggregator pod does not know still works in a roll, and nothing off
+  the list is reachable through here. Another namespace is a 404 too; the only `devapis` live in
+  dev-system, beside dev-api. The test holds the list to the page (every page write is on it, every
+  entry is one the page writes) and to dev-api (every entry is a route dev-api serves, for that method).
+- **What the aggregator sends dev-api, and what it answers.** Each write goes to dev-api's Service as
+  C3's reads do: its own token minted for the audience `dev-api`, and `x-dev-caller` built from the
+  identity the front proxy vouched for on this request, never from anything the request carries (a
+  forged `x-dev-caller`, `Authorization`, `Impersonate-*` or a `by` in the body changes nothing about
+  who). The method, the path and query, the content type and the body (streamed, up to 16 MiB) go as
+  they came. A write sent twice may be made twice, so the answer says whether it reached dev-api:
+  - **never reached** - no token could be minted, no connection within 5 s (refused, unresolved, or a
+    pod gone), or dev-api's gate would not take the caller (its refusal now carries `callerRefused:
+    true`, so no handler ran; a 401 also drops the held token): a 503 Status, which the page may send
+    again by the service proxy;
+  - **reached and answered** - dev-api's own answer, a success passed through as it is and a failure
+    with `answeredBy: "dev-api"` added to dev-api's body, so the page shows dev-api's 404 or 503 rather
+    than sending the write again by the other road;
+  - **reached and not answered** - the answer broke off (502) or did not come within 11 minutes (504),
+    saying "the change may or may not have been made"; the page shows it and does not send it again;
+  - over 16 MiB - a 413, the connection to dev-api cut before the body ends, so dev-api runs nothing.
+  node:http rather than fetch, because fetch stops waiting for an answer after five minutes. Every
+  forwarded write is logged with who (`for user-r4mdd: POST /workspaces/lte-x/running answered 200 in
+  41 ms`) and counted in `/status`'s `forwarded` (`writes`, `byStatus`, `lastWrite`), without who.
+- **dev-api records the caller** (`caller-writes.mjs`), from `req.devCaller` (C3's gate) and nothing
+  else, where each write is recorded; a write that came another way (the service proxy, an agent, an
+  older tab) records no one, and a `by` the request itself carries is dropped:
+  - **the stage store** - each record the page writes (`PUT /workspaces/stages`, `{ records }`) gets
+    `by`; dev-api's own derivations replace the record without one, so `by` names who set the stage
+    that stands, or no one when dev-api derived it;
+  - **preferences** - `PUT /prefs/<owner>` merges the fields sent into `dev-prefs-<owner>` (made with
+    its `kind` and `owner` labels when missing) and keeps the writer in the annotation
+    `dev.rancher.io/written-by` (removed when the writer is not known);
+  - **review submissions** - a comment's `submitted_by` beside its `submitted_at` (the PUT the page
+    makes for each comment after GitHub took the review), and the review run's `by`
+    (`POST /my-work/pr/<n>/review-run`); the GitHub write itself is GitHub's record;
+  - **workspace creates** - the setup record's `by` (who asked for it last), served with the setup
+    (`GET /workspaces/<n>/setup` and its push);
+  - **every write** - one log line, `[dev-api] user-r4mdd via ui-aggregator-api: PUT /workspaces/stages`,
+    and C3's inbound count on `/system/calls` (`ui-aggregator-api:PUT /workspaces/stages`).
+  This is step 13's "owner on writes" as a record; nothing decides by it yet (13, C6).
+- **The page.** `devFetch` (api.ts) is where every write to dev-api leaves the page, from a dozen
+  modules, so the forwarding is there rather than at each call site: a write (POST, PUT, PATCH, DELETE)
+  to `/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy/<route>` goes
+  to `/k8s/clusters/local/apis/<group>/<version>/namespaces/dev-system/devapis/<area>/proxy/<rest>` with
+  the same method, query, headers (the CSRF header included) and body, through Rancher's proxy, so it
+  carries the person. dev-api's service proxy is the fallback only on a 404 or a 503 **that did not
+  come from dev-api** (the group not served: an old cluster or a C3 pod in a roll; the APIService
+  unavailable; dev-api unreachable or its gate refusing); dev-api's own 404 or 503, a 403 (the person
+  may not), and every other failure are shown, never routed around. Reads, Steve, Norman, the
+  aggregator's own scale and another cluster's dev-api are not touched. The stage store and
+  preferences go to dev-api's new routes first, and are written through Steve as before only when
+  those answer 404 (an older dev-api) or 503 (none to reach); the same merge made by the page after
+  dev-api could not is the same change, and any other failure keeps the stage batch for the next try.
+  `window.__devCalls.writes()` (fifty kept, was twenty) has every one: `{action: 'POST
+  /workspaces/{name}/running', name: '/workspaces/lte-x/running', path: 'ui-aggregator-api' |
+  'dev-api' | 'steve', status, why, at}`, and the report counts `write:<action> via <path>` beside the
+  request's own `k8s:create devapis/proxy` (or `dev-api:POST ...` for the fallback).
+- **Impersonated writes: none in C4a.** Nothing here acts as the person against the apiserver; the
+  impersonating client (C2) is unchanged and still called only from the scale route. C4b is where the
+  page's Kubernetes writes become impersonated ones.
+
+**The page's writes** (every write site the static test finds, `tests/refactor-stepC4.test.mjs`
+`SITES`; "service proxy" is dev-api's at `.../services/http:dev-api:8080/proxy`, "aggregator" is
+`.../apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-system/devapis/<area>/proxy`):
+
+| Site | Call | Target | Moves to |
+|---|---|---|---|
+| conversations.ts `refreshConversations`, `createConversation`, `startConversationPane`, `typeIntoConversation`, `pressConversationKeys`, `setConversationThinking`, `writeConversationImage`, `forkConversation`; agent.ts `forkAgentSession`, `queueSessionPrompt`, `stageSessionContext`, `renameAgentSession`, `endAgentSession` | `POST /conversations/refresh`, `POST /conversations`, `POST /conversations/{id}/start\|type\|keys\|thinking\|image\|fork\|queue\|context`, `PATCH`/`DELETE /conversations/{id}` | dev-api, service proxy | aggregator `devapis/conversations/proxy` (C4a) |
+| workspace-service.ts `requestWorkspace`, tools.ts `createWorkspaceTool` | `POST /workspaces` | dev-api | aggregator (C4a); the setup records `by` |
+| workspace-service.ts `retrySetup`, `prepareWorkspaceNow`, `setWorkspaceRunningVia` (a start, and a stop's fallback since C2), `setWorkspaceRoleVia`, `deleteWorkspaceVia`; tools.ts `removeWorkspaceTool`; workspace-status.ts `serverRefresh` | `POST /workspaces/{n}/setup/retry\|prepare\|running\|status/refresh`, `PUT /workspaces/{n}/role`, `DELETE /workspaces/{n}` | dev-api | aggregator `devapis/workspaces/proxy` (C4a) |
+| workspace-service.ts `handRancherToken` | `POST /v3/tokens`, then `POST /workspaces/{n}/rancher-token` | Norman, then dev-api | the mint stays (Rancher's token API, with the person's session: the partition's one exception); the hand-over to the aggregator (C4a) |
+| stages.ts `flush` (setManualStage, clearManualStage, reconcileStage) | was `PUT /v1/configmaps/dev-system/dev-workspace-stages` (or `POST /v1/configmaps`) | Steve | dev-api's new `PUT /workspaces/stages` through the aggregator, records `by` (C4a); Steve only on its 404 or 503 |
+| prefs.ts `savePrefs` (Settings, Focus, the sidebar's seen marks, the starred Rancher) | was `PUT /v1/configmaps/dev-system/dev-prefs-<owner>` (or `POST`) | Steve | dev-api's new `PUT /prefs/<owner>` through the aggregator, annotates the writer (C4a); Steve only on its 404 or 503 |
+| reviews.ts `addComment`, `updateComment`, `deleteComment`, `submitReview` (stamps `submitted_at`), `setReviewRun`, `updateReplyDraft`, `discardReplyDraft`, `attachToPr`, `uploadedEmbed`, `startJiraTriage`, `startDependabotReview`, `refreshDependabotReview`, `closeDependabotReview` | `POST /my-work/pr/{n}/comments\|review-run\|upload`, `PUT`/`DELETE /my-work/pr/{n}/comments\|reply-drafts/{id}`, `POST /my-work/jira/{key}/run/{action}`, `PUT`/`DELETE /my-work/dependabot/reviews/{n}` | dev-api | aggregator `devapis/my-work/proxy` (C4a); a submitted comment records `submitted_by`, the run `by` |
+| reviews.ts `approvePr`, `approveWithNothing`, `reviewWithBody`, `submitReview`, `replyToComment`, `commentOnPr`, `editReviewComment`, `deleteReviewComment`, `mergePr`, `approveAndMerge`; github.ts `assignToMe`, `requestReviewers`, `removeReviewers`, `describePr`, `rerunFailed`; github-store.ts `writeGithub`, `markReady`, `setBoardStatus` | `POST /github/write` (a GitHub REST write, `mark-ready`, `set-issue-status`) | dev-api, which has external-services-api make it | aggregator `devapis/github/proxy` (C4a) |
+| github-store.ts `refreshGithub`; github.ts `refreshMyWorkQueue` | `POST /github/refresh`, `POST /my-work/queue/refresh` | dev-api | aggregator (C4a) |
+| jira.ts `jiraApply`, `attachToJira`, `amendJiraRecommendation`, `dismissJiraRecommendation` | `POST /my-work/jira/{key}/apply\|attach\|recommendation/dismiss`, `PUT /my-work/jira/{key}/recommendation` | dev-api | aggregator (C4a) |
+| automations.ts `pollNow`, `setMutes`, `setTeam`, `stopRun`; agent-defs.ts `runAutomation`, `deleteAgent` (its runs) | `POST /automations/events/poll`, `PUT /automations/mutes\|team`, `POST /automations/runs/{id}/stop`, `POST /automations/{name}/run`, `DELETE /automations/{name}/runs` | dev-api | aggregator `devapis/automations/proxy` (C4a) |
+| tools.ts `startTool`, `renewTool`, `stopTool` | `POST /tools/{ws}/{kind}`, `POST .../renew`, `DELETE /tools/{ws}/{kind}` | dev-api | aggregator (C4a) |
+| vpn.ts `vpnLogin`, `vpnLogout`, `vpnDismiss` | `POST /vpn/login\|logout\|dismiss` | dev-api | aggregator (C4a) |
+| rancher-master.ts `installRancherMaster` (its record), `removeRancherMaster` | `PUT`/`DELETE /rancher-master` | dev-api | aggregator (C4a) |
+| focus.ts `saveFocusConfig`; skills.ts `saveSkill`, `resetSkill`, `savePromptTemplate`, `resetPromptTemplate` | `PUT /focus`, `PUT /skills/{n}`, `POST /skills/{n}/reset`, `PUT`/`DELETE /prompts/{key}` | dev-api | aggregator (C4a) |
+| strata/api.ts `createNote`, `updateNote`, `deleteNote`, `restoreNote`, `createLabel`, `updateLabel`, `deleteLabel`, `addNoteLabel`, `removeNoteLabel`, `addLineLabel`, `removeLineLabel`, `uploadImage`, `deleteImage`, `backupNow` | `POST`/`PUT`/`DELETE /strata/notes\|labels\|line-labels\|images/...`, `POST /strata/backup` | dev-api | aggregator `devapis/strata/proxy` (C4a) |
+| ui-aggregator.ts `scaleWorkspace` (a stop) | `PATCH .../namespaces/dev-<n>/workspaces/<n>/scale` | the aggregator, impersonated | already moved (C2) |
+| credential.ts `mintToken`, `revokeOthers`; previews.ts `mintShareToken` | `POST /v3/token(s)`, `DELETE /v3/tokens/{id}` | Norman | stay: Rancher's token API, minted with the person's session |
+| api.ts `ensure`, `ensureRules`, `ensureVersioned`, `ensureSourceConfigMap`, `rollDeployment`, `reconcileApiMounts`, `ensureGithubBrowser`; apps-plus.ts `ensureAppsPlusCrds`; apps.ts `ensureDefaultApp`; certs.ts `ensureCertController`, `ensureOn`; pod.ts `createIfAbsent`; ensure.ts `replaceIfStale`; agent.ts `retireStudioAgent`, `carryCredentialOver` | Steve and raw-Kubernetes creates, updates, patches and deletes of the services' and agent pod's objects, RBAC, CRDs, the APIService, the default Apps, a cluster's certificate controller | Steve, Kubernetes | stay: the install step (the owner's decision) |
+| apps.ts `stampRendered` (reconcileUnrendered); ranchers.ts `ensureRancherHosts`; models/appsplus.io.appinstance.js `writeBundle`, `pruneBundles`, `applyClusterDocument` | AppInstance annotation and values saves; Fleet Bundle creates, updates and deletes; cluster documents | Steve | stay for now: the browser's reconcilers, which step 11 retires |
+| everything in "C4b, planned" below | Secrets, ConfigMaps, AppInstances, Apps, Jobs, pods | Steve, Kubernetes | C4b |
+
+Not in the table: the page's exec sockets (`create pods/exec`, a terminal's and the workspace tools'),
+which are streams and C5's.
+
+- **RBAC.** One new ClusterRole, `ui-aggregator-api-devapis-writers`: `create`, `update`, `patch` and
+  `delete` on `devapis/proxy` in the group, bound to no one, labelled `aggregate-to-edit` and
+  `aggregate-to-admin` (not `view`). `edit` and `admin` already grant every verb on `services/proxy`,
+  and `devapis` lives in dev-system, so whoever could write through dev-api's service proxy (a
+  RoleBinding to `edit` or `admin` in dev-system, or a cluster-wide one) may write through this, and
+  nobody new; the owner holds `cluster-admin`. Kept current with `ensureVersioned`, installed after
+  the readers role and before the Deployment. **No new right for the process and no widened
+  impersonation**: it forwards with the token it has minted for dev-api since C3, and its
+  ClusterRole's `impersonate` rules are as C2 left them. dev-api's own rights are unchanged (it already
+  writes ConfigMaps in dev-system).
+- **Sizes.** ui-aggregator-api 61,359 bytes, 63,363 as the PUT carries it (C3: 51,471 and 53,216);
+  **its budget is raised from 60,000 to 70,000**, said in `tests/ui-aggregator-api-size.test.mjs`: C4a
+  adds the resource every page write to dev-api goes through (the allowlist, which is data, about 3.5
+  KB with its checks; the forwarding with its rules for what may be sent again, about 4.2 KB; the
+  route, 1 KB), and the 6.6 KB left is less than any earlier sub-step added, so C4b argues its own.
+  dev-api 771,885 bytes (C3: 766,016): 5,448 in C4a's whole pieces (the module, the two routes, their
+  spec entries, the handlers, the log line), measured out of the earlier pins by `tests/c4-share.mjs`
+  as C3 measured its own, and 421 inside code that was there; 273,021 as the PUT carries it (budget
+  900,000). external-services-api unchanged (143,846; 148,799). `boot.sh`, `terminal-tools.sh`,
+  `tmux.conf` unchanged; no API version changed (the new resources are in `v1alpha1`).
+- **Rollout** (the first page load of C4a's release, as admin). The page writes dev-api's source and
+  rolls it, then the aggregator's source (rolled), its roles (the writers role created, aggregated into
+  `edit` and `admin` within a second) and the APIService's stamp. Each window falls back or is the
+  status quo, and the APIService stays Available (discovery is static):
+  1. a C3 aggregator pod still serving: `devapis` is a 404 there, so every write goes by the service
+     proxy, as before; the stage store and preferences reach a C4a dev-api's routes that way (no
+     caller, no `by`), or, with a C3 dev-api, answer 404 and are written through Steve;
+  2. a C4a aggregator with a C3 dev-api (dev-api rolls first, so only if its roll is the slower):
+     C3's gate believes the caller and runs the route; the two new routes answer 404 and the page
+     writes those through Steve; a C3 gate's refusal lacks `callerRefused` and would be shown rather
+     than sent again (it refuses only when the apiserver cannot review a token, which C3's check saw
+     none of);
+  3. a person who is not the owner, in the second before the controller aggregates the writers role
+     into `edit`: the apiserver's 403, shown; the owner's `cluster-admin` is unaffected;
+  4. a tab on an older release writes by the service proxy and through Steve as before, counted
+     `direct:` on `/system/calls`.
+- **Rolling back** to C3: check out `f3b6ab57` (0.3.789's code and the plan's C3 notes), set the next
+  unused version, build, publish, install. That page rewrites the aggregator's source (no `devapis`)
+  and dev-api's (no new routes, no stamping), and writes as C3 did. It does not know
+  `ui-aggregator-api-devapis-writers`: remove it by hand (`kubectl delete clusterrole
+  ui-aggregator-api-devapis-writers`; harmless if left, it grants a resource a C3 pod answers 404).
+  What C4a recorded stays and is harmless: a `by` in stage records (the page passes records through),
+  `submitted_by` on comments, `by` in run.json and setup records, the `written-by` annotation on
+  preferences. Removing the whole aggregator: as C1's list, with this ClusterRole added to step 5's.
+- **Not covered.** C4b's Kubernetes writes (below); the exec sockets (C5); a downstream cluster's
+  dev-api (there is one, on `local`; `uiAggDevApiUrl` forwards only `local`'s); per-person checks in
+  dev-api (C6, step 13: anyone allowed `create devapis/proxy` on an area may write any of its routes,
+  as anyone allowed `services/proxy` may today, and `PUT /prefs/<owner>` writes the owner the page
+  names). The long-running treatment of a `proxy` subresource is as remembered, not re-read in this
+  pass: the live check below times a prepare through the aggregator. Rancher's proxy refused a request
+  body over 1 MiB on Steve's path (0.3.766's source ConfigMap); whether it does on the `/apis` path
+  was not read, and the aggregator's 16 MiB is a bound on what one request can make dev-api hold, far
+  above anything the page sends.
+- **Tests** (`tests/refactor-stepC4.test.mjs`, 16). Discovery (the parent and its proxy, nothing a
+  sweeping controller asks for, over the wire with a dev-api that fails if asked, a GET 405, readiness
+  green). The allowlist both ways against the page's 72 routes and against dev-api's route table, and
+  twenty-one writes it refuses. The path, the namespace, the verb, an unlisted route and no client, all
+  answered before dev-api. End to end over real TLS with a dev-api running the real gate: the front
+  proxy's person reaches dev-api, not a forged `x-dev-caller`, `Authorization`, `Impersonate-User` or
+  body `by`; the body, query and content type as sent (a conversation image's bytes, a delete's
+  `?tree=1`); one token minted; logged with who, counted without. No certificate, a forged one or no
+  user: 401 and dev-api never asked; an identity the front proxy did not vouch for: nothing minted or
+  sent. What comes back: dev-api's 404, 503, 409 and a non-JSON 500 marked as its own; dev-api down a
+  503 "nothing was sent"; its gate refusing a 503 and the token dropped; no token a 503; silent a 504
+  "may or may not"; too long a 413. dev-api's recording: the stamp, the stage records, the preferences
+  (made, merged, annotated, the annotation removed for an unknown writer, three tries on a 409), end to
+  end through the aggregator and by the service proxy, `setupSummary`'s `by`, and the wiring in
+  server.mjs (the refusal's mark, the log line, the routes, the spec, the setup, the run, the comment).
+  The page: the URL mapping for every route; `uiAggDevApiWriteOr`'s fallback (404 and 503 fall back; a
+  marked 404 or 503, 401, 403, 409, 502, 504 and network errors do not); `devFetch` run for real for
+  every one of the 72 routes (through the aggregator, then by the service proxy on an unmarked 503),
+  dev-api's marked 404 and a 403 not routed around, and reads, Steve, Norman, the scale and another
+  cluster untouched; stages.ts run for real (dev-api records `by`; 404 and 503 write through Steve
+  and say so; a 409 keeps the batch for the next change); the wiring and `writes()`. **The static
+  test of every write site**: 169 sites in 139 functions across 32 files, each `install`,
+  `aggregator`, `dev-api` (checked to reach dev-api through devFetch, and nothing else when that is all
+  it does), or named: `norman`, `fallback`, `reconciler` (step 11) or `c4b`; a new site, or one gone,
+  fails it, and the `c4b` list is the plan's below. The RBAC and the sizes. Changed where C4a
+  legitimately changed them: C1's (the builtins the process takes, the budget), C2's (subresources may
+  now be created and deleted; the budget), C3's (the resource list, the gate's refusal, the caller
+  header's uses, the budget), step 4's preferences rig (now also through dev-api's route, and once
+  without it), B2's `devFetch` error, and the B1, B2, B4b, B4c, C1, C2 and C3 pins, which now measure
+  C4a's share out.
+- **To verify (read-only where possible),** after a page on C4a's release has loaded and the dev-system
+  pods have settled. `$B` is `https://rancher.ourhome.dev/k8s/clusters/local` and `-H "Authorization:
+  Bearer $(cat rtok)"` is on each curl (never print it). `<ws>` is a throwaway workspace.
+  - **The process and discovery:** `$B/api/v1/namespaces/dev-system/services/https:ui-aggregator-api:443/proxy/status`:
+    `release` C4a's, `ready` true, `forwarded` present. `$B/apis/ui.dev-extension.ourhome.dev/v1alpha1`:
+    six resources, `devapis` with `[]` and `devapis/proxy` with `create, delete, patch, update`; the
+    APIService `Available`; `kubectl api-resources --api-group=ui.dev-extension.ourhome.dev` exits 0
+    (the namespace-stall guard).
+  - **The RBAC:** `$B/apis/rbac.authorization.k8s.io/v1/clusterroles/ui-aggregator-api-devapis-writers`
+    with the two labels; `.../clusterroles/edit` and `admin` list `devapis/proxy` with the four verbs,
+    `view` does not. SubjectAccessReviews (a POST that stores nothing) for `{"group":"ui.dev-extension.ourhome.dev","resource":"devapis","subresource":"proxy","verb":"create","namespace":"dev-system","name":"workspaces"}`:
+    `user-r4mdd` with the authenticated groups allowed, `c4-nobody` with them not.
+  - **One write without the page, harmless:** `curl -s -X POST -H 'Content-Type: application/json' -d '{}' $B/apis/ui.dev-extension.ourhome.dev/v1alpha1/namespaces/dev-system/devapis/conversations/proxy/refresh`
+    answers the conversation listing (dev-api's `POST /conversations/refresh` re-reads it and changes
+    nothing else). Then: the aggregator's log (`$B/api/v1/namespaces/dev-system/pods/<its pod>/log?tailLines=20`)
+    has `for user-r4mdd: POST /conversations/refresh answered 200 in ... ms`; dev-api's log has
+    `[dev-api] user-r4mdd via ui-aggregator-api: POST /conversations/refresh`;
+    `$B/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy/system/calls?minutes=5` has
+    `inbound` `ui-aggregator-api:POST /conversations/refresh` and `callers.refused` 0; `/status`'s
+    `forwarded.lastWrite.what` is `POST /conversations/refresh`. Refusals that change nothing: a GET
+    of the same path is a 405; `.../devapis/system/proxy/calls` (a POST) a 404 "is not a write
+    ui-aggregator-api forwards to dev-api"; `.../namespaces/default/devapis/conversations/proxy/refresh` a 404.
+  - **From the page, on `<ws>`** (in the visible tab's console, `window.__devCalls.writes()` after each):
+    1. **its stage** - pick a stage on `<ws>`'s rail: an entry `{action: 'PUT /workspaces/stages',
+       name: '/workspaces/stages', path: 'ui-aggregator-api', status: 200}`; the record that stands is
+       in `$B/api/v1/namespaces/dev-system/configmaps/dev-workspace-stages`, `data["stages.json"]`, `<ws>`'s
+       with `"manual":true` and `"by":"user-r4mdd"`. Releasing the hold is the same write;
+    2. **a preference** - Settings, choose the CLI it already has (no change in effect): an entry
+       `PUT /prefs/<owner>` via `ui-aggregator-api`; the ConfigMap
+       (`$B/api/v1/namespaces/dev-system/configmaps?labelSelector=dev.rancher.io%2Fkind%3Dprefs`)
+       has the annotation `dev.rancher.io/written-by: user-r4mdd`;
+    3. **create, start, prepare and delete** - make `<ws>` from the page: `POST /workspaces` via
+       `ui-aggregator-api`, and `$B/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy/workspaces/<ws>/setup`
+       has `setup.by` `user-r4mdd`; Stop and Start it (the stop is C2's scale, the start `POST
+       /workspaces/{name}/running` via `ui-aggregator-api`); its Prepare again (`POST
+       /workspaces/{name}/prepare`), which runs past the apiserver's 60 s, answers 200 rather than a
+       504 (the long-running check); Delete it (`DELETE /workspaces/{name}` via `ui-aggregator-api`)
+       and its namespace goes completely.
+    Each of these has its `[dev-api] user-r4mdd via ui-aggregator-api: ...` line in dev-api's log, and
+    none a `dev-api:POST|PUT|DELETE ...` in `window.__devCalls.report(5).perMinute` (the fallback was
+    not used); `k8s:create devapis/proxy`, `k8s:update devapis/proxy` and `k8s:delete devapis/proxy`
+    are.
+  - **A review's caller, when one is submitted anyway:** `$B/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy/my-work/pr/<n>/comments`
+    has `submitted_by` beside `submitted_at`, and `.../my-work/pr/<n>/review-run` a `by`. (Not a
+    write to make for the check: it posts to GitHub.)
+  - **The fallback**, with a 503 rather than a block (Chrome's `Fetch.enable` over CDP fulfilling
+    `*devapis*` with 503 and a text body, as kube-aggregator answers for an unavailable APIService):
+    a stage pick's entry says `path: 'dev-api'`, `why` `ui-aggregator-api answered 503: ...`, and the
+    record that stands has no `by` (the service proxy carries no one). A block (a network error) is not
+    an absent aggregator: the write fails and says so.
+
+### C4b, planned
+
+The page's Kubernetes writes outside installation and step 11's reconcilers. Each is already made as
+the person (Steve, through Rancher's impersonation of the logged-in user), so C4b is about one road and
+narrowness, not identity. The pattern is C2's: a resource of the group per kind of change, in the
+namespace the object is in, with explicit verbs; the aggregator acts as the caller through
+impersonate.mjs on exactly one object kind, built from a few fields of the body (never passed
+through), so the apiserver authorizes the person twice (the group's resource, then the object). No
+general impersonating proxy, and no new impersonation right (C2's rules cover these). Each move keeps
+today's write as the fallback on a 404 or a 503, as C2's did.
+
+| Site | Call | Target | Proposed |
+|---|---|---|---|
+| api.ts `saveSecrets` (Settings) | `PUT` / `POST /v1/secrets` `dev-system/dev-secrets-<owner>` | Steve | `personsecrets/<owner>` in dev-system: `update` (keys merged, as now) and `create`, impersonated on that Secret by name |
+| api.ts `migrateGithubToken` | `DELETE /v1/secrets/dev-system/github-token` | Steve | retire it: a one-time migration from before the store; or a `delete` on the same resource by name |
+| api.ts `setCloudCredentialPropagate` (Settings) | `PUT` a cloud credential Secret in `cattle-global-data`, one annotation | Steve | `cloudcredentials/<id>/propagate` with `patch`, impersonated as a merge patch of that one annotation |
+| agent-defs.ts `saveAgent`, `deleteAgent` (Automations) | `PUT`/`POST`/`DELETE /v1/configmaps` `dev-agent-<name>`, `dev-agent-runs-<name>`, `dev-agent-watch-<name>` | Steve | better as dev-api's (the definitions are the extension's own records, and dev-api already serves their runs): `PUT`/`DELETE /automations/<name>` through `devapis/automations/proxy`, as C4a did for the stage store |
+| apps.ts `createWorkspaceInstance`, `deleteWorkspaceInstance`, `deleteInstance`, `ensureCleanupFinalizer` (previews; the Rancher instances below) | AppInstance create, finalizer `PATCH`, `DELETE` (`/apis/appsplus.io/v1alpha1/appinstances`) | Steve, Kubernetes | `installations` in the group: `create`, `delete` (the finalizer added by the aggregator as part of the delete), impersonated on `appsplus.io` AppInstances carrying the product's labels |
+| ranchers.ts `createRancherInstance`, `deleteRancherInstance`, `storeAgentBearer` | AppInstance create and delete; a Secret `rancher-<name>` in the agent namespace | Steve | the same `installations`; the bearer Secret as `rancheragentcredentials/<name>` (`create`) |
+| rancher-master.ts `installRancherMaster` (its AppInstance), `controlRancherMaster` | AppInstance create; `PUT`/`POST` a ConfigMap `control` on a **downstream** cluster | Steve, Kubernetes on another cluster | the AppInstance as above; `control` stays (the aggregator serves `local` only) unless a downstream aggregator is wanted |
+| previews.ts `rebuildPreview`, `retargetPreview` | `DELETE` the share pods; AppInstance values save | Steve | `previews/<ws>/rollout` (`create`: delete the pods by label, impersonated) and `installations` (`patch` of `values.rancherUrl` only) |
+| workspace-tools.ts `startBuilder` | `DELETE` and `POST /v1/batch.jobs` in `dev-<ws>` | Steve | `workspaces/<ws>/builds` (`create`), impersonated on the one Job by name, or a dev-api route |
+| credential.ts `writeSecret`, `replaceSecret` | `POST`/`PUT` the agent pod's credential Secret (the person's minted Rancher token) | Steve | `agentcredentials` (`create`, `update`) by name; the token mint itself stays (Norman) |
+| components/BuilderPanel.vue `createApp`, `save`; models/appsplus.io.app.js `save`; models/appsplus.io.appinstance.js `save` | Apps Plus App and AppInstance creates and updates through the store's models (Rancher's own edit forms for the product's CRDs) | Steve | decide in C4b: Rancher's resource forms, already as the person, may stay as Rancher's UI does for any resource; the Builder's App save could move with `installations` |
+
+C4b's verification: no page write through Steve but the install step's and step 11's reconcilers
+(the static test's `c4b` list empty), each moved write's 403 shown for a person without the right,
+and the aggregator's budget argued again.
+
 ### C2 onwards, proposed
 
 - **C2, writes as the caller.** (Built: see "C2, as built" above. What changed from this proposal:
@@ -1756,7 +2070,8 @@ it, and a process that does not come up is the stall above.
   resource-shaped GETs under the group, one area at a time (the registrar and statuses first, as the
   most read), each still answered by dev-api's code. A dev-api that is down makes those resources 503,
   not the APIService: the process's readiness must never depend on dev-api.
-- **C4, the page's writes.** The extension's own (conversation lifecycle, prefs, reviews, automations)
+- **C4, the page's writes.** (Split: C4a built, see "C4a, as built"; C4b planned, see "C4b, planned".)
+  The extension's own (conversation lifecycle, prefs, reviews, automations)
   through dev-api's interface with the caller attached (step 13's "owner on writes" falls out of it),
   and the remaining Kubernetes writes the page makes through Steve outside the install step
   (Installations, Settings' Secrets, scaling, deletes) through the impersonating client. Step 11

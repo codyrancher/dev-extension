@@ -36,6 +36,7 @@ import { workspaceNumbers } from '../stage-derive.mjs';
 import { b4bShare, B4B_SCATTERED } from './b4b-share.mjs';
 import { b4cShare, B4C_SCATTERED } from './b4c-share.mjs';
 import { c3Share, C3_SCATTERED } from './c3-share.mjs';
+import { c4Share, C4_SCATTERED } from './c4-share.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -1251,10 +1252,11 @@ test('both size budgets hold, and the GitHub code left dev-api\'s bundle', () =>
   assert.ok(dev < 900_000, `dev-api as the PUT carries it: ${ dev }`);
   assert.ok(ext < 350_000, `external-services-api as the PUT carries it: ${ ext }`);
   // 0.3.777 shipped dev-api at 731,082 bytes (756,250 as the PUT carries it), the store and the client in it.
-  // Step B4b then added My Work's queues to dev-api, B4c the events shadow and C3 the caller gate,
-  // which are measured out (tests/b4b-share.mjs, tests/b4c-share.mjs, tests/c3-share.mjs).
+  // Step B4b then added My Work's queues to dev-api, B4c the events shadow, C3 the caller gate and C4a
+  // the callers' writes, which are measured out (tests/b4b-share.mjs, tests/b4c-share.mjs,
+  // tests/c3-share.mjs, tests/c4-share.mjs).
   const devSource = devApiSource();
-  const later = b4bShare(devSource) + B4B_SCATTERED + b4cShare(devSource) + B4C_SCATTERED + c3Share(devSource) + C3_SCATTERED;
+  const later = b4bShare(devSource) + B4B_SCATTERED + b4cShare(devSource) + B4C_SCATTERED + c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED;
 
   assert.ok(devSource.length - later < 731_082 - 30_000, 'dev-api is smaller by at least the store');
 });

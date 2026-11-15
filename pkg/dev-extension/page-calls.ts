@@ -1,6 +1,7 @@
 /**
  * What this page calls, counted by kind: `window.__devCalls.report(5)` gives the last five whole
- * minutes, `window.__devCalls.writes()` the latest changes and the path each took (step C2), and
+ * minutes, `window.__devCalls.writes()` the latest changes and the path each took (step C2; since C4a
+ * every write to dev-api, and the stage store's and preferences' writes), and
  * `window.__devCalls.reads()` the latest reads moved behind ui-aggregator-api and the path that
  * served each (step C3). The browser half of the data-model refactor's measure
  * (docs/data-model/refactor-plan.md, step 0); dev-api's half is GET /system/calls.
@@ -22,18 +23,28 @@ export function countPageCall(key: string, n = 1): void {
   counter.count(key, n);
 }
 
-/** One change the page made, and which path made it (ui-aggregator-write.mjs). */
+/**
+ * One change the page made, and which path made it (ui-aggregator-write.mjs). For a stop (C2) `action`
+ * is `stop` and `name` the workspace; for a write to dev-api (C4a) `action` is its method and its
+ * route's shape (a start is POST /workspaces/{name}/running) and `name` the route itself. `path` is
+ * the road it took: `ui-aggregator-api`, `dev-api` (its service proxy, the fallback), or `steve` for
+ * the stage store and preferences written as before C4a, while dev-api's routes for them are absent.
+ */
 export interface PageWrite {
   action: string;
   name: string;
-  path: 'ui-aggregator-api' | 'dev-api';
+  path: 'ui-aggregator-api' | 'dev-api' | 'steve';
   status: number;
   why: string;
   at: string;
 }
 
-/** How many of the latest changes (and, since C3, reads) are kept: enough to read back the last few. */
-const WRITES_KEPT = 20;
+/**
+ * How many of the latest changes (and, since C3, reads) are kept: enough to read back the last few.
+ * Fifty since C4a, when every write to dev-api began to be noted, so a check made a minute after its
+ * write still finds it among a busy page's others.
+ */
+const WRITES_KEPT = 50;
 const writes: PageWrite[] = [];
 
 /**

@@ -4,6 +4,11 @@
 // that on purpose: this process should stay small and boring, since every change to it rolls it and a
 // process that does not come up stalls namespace deletion on the cluster (docs/data-model/
 // refactor-plan.md, "Step C"). A step that needs more than this budget should say why.
+//
+// 60 KB until step C4a, which raised it to 70 KB: C4a adds the one resource every page write to dev-api
+// goes through (the allowlist of those writes, which is data, the forwarding with its rules for what
+// may be sent again, and the route), about 10 KB, and took the process to 63.4 KB. The 6.6 KB left is
+// less than any earlier sub-step added, so the next one (C4b's impersonated writes) argues its own.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -17,7 +22,7 @@ const generated = fs.readFileSync(path.join(here, '..', 'ui-aggregator-api.gener
 const source = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
 
 /** What ui-aggregator-api may ship as, as the PUT carries it. */
-const UI_AGG_BUDGET = 60_000;
+const UI_AGG_BUDGET = 70_000;
 
 test('the shipped ui-aggregator-api, as the PUT carries it, is under its budget', () => {
   const asSent = JSON.stringify({ 'server.mjs': source, version: '0.0.0' }).length;
