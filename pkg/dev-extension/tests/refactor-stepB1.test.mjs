@@ -636,7 +636,7 @@ test('a caller is let in only with a token the apiserver vouches for, for this a
   assert.equal(refused.status, 403, 'an account not on the list');
   assert.match(refused.reason, /barn-extension may not call this service/);
   assert.ok(asked.every((a) => a.audience === CALLER_AUTH_AUDIENCE), 'every review names the audience');
-  assert.deepEqual(CALLER_AUTH_ALLOWED, [DEV_API_ACCOUNT], 'dev-api\'s account, and only it, until step B3');
+  assert.deepEqual(CALLER_AUTH_ALLOWED, [DEV_API_ACCOUNT], 'dev-api\'s account, and only it: since step B3 a workspace\'s own account is let in beside the list, for its credentials alone');
   assert.equal(auth.report().lastRefusal.status, 403);
   assert.deepEqual(auth.report().allowed, CALLER_AUTH_ALLOWED);
   assert.equal(auth.report().admitted, 1);
@@ -823,7 +823,8 @@ test('the service not answering is a 503 marked unavailable, waited out by a pat
 });
 
 test('an older service, a refused token and a token that cannot be minted are unavailable; a refusal drops the token', async() => {
-  const old = await fakeService((req, res) => answerJson(res, 200, {}, EXT_SERVICES_VERSION - 1 || -1));
+  // A B1 service: older than Jira (2) and the credentials (3), and still GitHub's.
+  const old = await fakeService((req, res) => answerJson(res, 200, {}, 1));
   const refusing = await fakeService((req, res, n) => (n === 1
     ? answerJson(res, 401, { error: 'The apiserver does not vouch for that token' }, EXT_SERVICES_VERSION, { 'x-caller-refused': '1' })
     : answerJson(res, 200, { ok: n })));
@@ -1121,7 +1122,8 @@ test('the background loops wait out external-services-api\'s window rather than 
   assert.match(poll, /auto\.pollNext = waitOut \? Date\.now\(\) \+ GITHUB_WAIT_RETRY_MS : Math\.max\(Date\.now\(\) \+ GITHUB_POLL_MS, resetAt\);/);
   assert.match(poll, /await githubCall\('\/github\/mark', \{ method: 'POST', owner: '', body: \{ items: marks, why: 'events-poll' \} \}\)/);
   assert.match(server, /if \(e\?\.unavailable && extServices\.waiting\(\)\) \{\n\s+i\.retryAt = nowMs \+ GITHUB_WAIT_RETRY_MS;\n\s+\} else \{\n\s+i\.error = /, 'the status tick keeps its last inputs and marks nothing failing');
-  assert.match(slice('async function wsPrepare('), /const login = await githubViewer\(\{ patient: true \}\);/, 'a workspace\'s setup waits for it');
+  // Both kinds of workspace (step B3): the one with the helper asks as its owner, and both wait.
+  assert.match(slice('async function wsPrepare('), /const login = helper\n\s+\? await githubViewer\(\{ patient: true, owner: [^\n]+\}\)\n\s+: await githubViewer\(\{ patient: true \}\);/, 'a workspace\'s setup waits for it');
   assert.match(server, /setTimeout\(\(\) => followGithub\(\)\.catch\(/);
   assert.match(server, /setInterval\(kickGithubWanted, GITHUB_WANTED_MS\);/);
   assert.doesNotMatch(server, /ghStoreTick|GH_STORE_TICK_MS/, 'the store\'s loops are not run here any more');
@@ -1210,9 +1212,11 @@ test('the two services agree: the version, the audience, the allowlist names dev
 
 test('external-services-api\'s spec and its routes agree', () => {
   const table = extHttpRoutes({}, {}, {});
-  // Served by the handler itself rather than the table: they are not JSON, or need no token. The
-  // last two are step B2's, a Jira attachment's bytes each way.
-  const imperative = [['GET', '/'], ['GET', '/openapi.json'], ['GET', '/github/stream'], ['GET', '/github/raw'], ['GET', '/jira/attachments/{id}'], ['POST', '/jira/issues/{key}/attachments']];
+  // Served by the handler itself rather than the table: they are not JSON, or need no token. Two
+  // are step B2's, a Jira attachment's bytes each way; the last three step B3's, a workspace's own
+  // credential routes, which only its account reaches (tests/refactor-stepB3.test.mjs).
+  const imperative = [['GET', '/'], ['GET', '/openapi.json'], ['GET', '/github/stream'], ['GET', '/github/raw'], ['GET', '/jira/attachments/{id}'], ['POST', '/jira/issues/{key}/attachments'],
+    ['POST', '/credentials/git'], ['GET', '/credentials/gh'], ['GET', '/credentials/whoami']];
   const documented = Object.entries(EXT_OPENAPI.paths).flatMap(([p, ops]) => Object.keys(ops).map((verb) => [verb.toUpperCase(), p]));
 
   for (const [verb, spec] of documented) {

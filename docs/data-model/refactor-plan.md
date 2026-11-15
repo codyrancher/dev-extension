@@ -60,7 +60,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 5 | `/vpn`, `/tools` and secrets pushed, with adaptive floors | done | 0.3.759 |
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
-| B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | doing (B1, B2 done; B3 next) | 0.3.779- |
+| B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | doing (B1, B2 done; B3 built, its live check next) | 0.3.779- |
 | C | ui-aggregator-api as an aggregated API that knows the caller | todo | |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
 | 10 | One Kubernetes informer in dev-api | todo | |
@@ -264,8 +264,9 @@ external-services-api owns every outside source and the tokens for them; dev-api
 It is installed by the page beside dev-api (api.ts `ensureExternalServicesApi`, objects in
 `ext-api-install.mjs`): a ConfigMap of its bundled source (`scripts/gen-ext-api.mjs`, comments stripped,
 `tests/ext-api-size.test.mjs` holds it under 350 KB as the PUT carries it) with the version label, a
-ServiceAccount, a Role to LIST the secret stores in dev-system, a ClusterRole to create TokenReviews, a
-Deployment and a ClusterIP Service, `dev-system/external-services-api:8080`. The source ConfigMap goes
+ServiceAccount, a Role to LIST the secret stores in dev-system, a ClusterRole to create TokenReviews (and
+since B3 one to get an Installation, `external-services-api-installations`), a Deployment and a ClusterIP
+Service, `dev-system/external-services-api:8080`. The source ConfigMap goes
 through the same helper as dev-api's (`ensureSourceConfigMap`): the slim version read, a later release
 left alone, key by key, the label, no `last-applied`, and a roll only when the write landed.
 
@@ -273,7 +274,7 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
 |---|---|---|
 | B1 | The service, its install, the token reader, the GitHub client and the GitHub store moved into it; dev-api calls it for every GitHub use and follows its change stream to push the same hub topics. | dev-api's `GET /system/calls` has no `github:*` key and external-services-api's (through dev-api's `GET /system/external-services-api`) has them; My Work, Focus and a workspace page show PR data as before; a GitHub change reaches a page through the hub (below). |
 | B2 | Jira and Confluence move. | dev-api's `jira:rest` and `confluence:rest` → 0, and the service's `jira:rest GET` (and `confluence:rest GET` after a search) carry them; My Work's Jira tab, a bug workspace's stage and its triage panel read as before (below). |
-| B3 | The agents' credential helper: git and gh get credentials from the service; the agent pod's account joins the allowlist; dev-api stops reading GH_TOKEN for a workspace's environment. | No GH_TOKEN in a new workspace's environment; `git fetch` and `gh pr view` work in it. |
+| B3 | The agents' credential helper: git and gh get credentials from the service, asked as the workspace's own account (as built, not the agent pod's: below); dev-api stops reading GH_TOKEN for a new workspace's environment. | No GH_TOKEN in a new workspace's environment or files; `git ls-remote`, `git fetch`, `gh api user` and `gh pr list` work in it; an existing workspace unchanged (below). |
 | B4 | Steps 15, 16 and 20: targeted reads, queues served from the store, the browser stops calling GitHub, store-backed events. | As written for those steps in `proposed-model.md` §6. |
 
 ### B2, verified (0.3.781)
@@ -421,6 +422,107 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
   window as "no token" (the banner B2's page replaced), until it is reloaded.
 - **Rolling back** to B1 rolls the service back too (the page writes its source with dev-api's), and
   B1's dev-api reads both tokens again; nothing is left to clean up.
+
+### B3, as built
+
+- **Where git and gh run.** Every Bash command of a workspace conversation runs in the workspace's own
+  pod: claude runs in a pane of the agent pod with `CLAUDE_CODE_SHELL_PREFIX=<tree>/bin/dev-shell`, which
+  `kubectl exec`s into `deploy/dev-<name>`, container `workspace`, as uid 1000, with HOME `<tree>/.home`,
+  `<tree>/bin` first on the PATH and `.env` sourced. So `git fetch`, `git push` and `gh` run there, as the
+  pod's ServiceAccount `dev-workspace` in `dev-<name>` (both workspace Apps' `rbac.yaml`, bound to `edit` in
+  the namespace); so does dev-api's prepare, the pull request's fetch included. The agent pod runs as
+  `dev-agents/agent`, bound to cluster-admin; claude's own git there (status, log) needs no credential.
+- **Identity: the workspace's own account, not the agent pod's.** The helper reads its pod's projected
+  token, mints from it (TokenRequest) a token for the audience `external-services-api`, ten minutes long,
+  and sends that. The service reviews it as in B1 and lets in `system:serviceaccount:dev-<name>:dev-workspace`
+  beside dev-api's account (`callerAuthWorkspace`; never `dev-system` or `dev-agents`), as workspace
+  `<name>`, on the credential routes and nothing else. It reads the Installation `<name>` (it must exist,
+  not be deleting, and name `dev-<name>` as its namespace) for `dev.rancher.io/owner`, and answers with that
+  person's GH_TOKEN by the stores' rule (their store, else the standing owner dev-api last named). No pod
+  template changes: the token is automounted, and `edit` has included `create serviceaccounts/token` since
+  Kubernetes 1.24. The agent pod's account was not used: git and gh do not run there; every conversation
+  shares it, so the workspace would be a name the caller says; and it is cluster-admin, which can read the
+  stores itself, so allowlisting it would guard nothing.
+- **What a compromised pane can do, against before.** Before, a workspace's token sat in three files in its
+  tree (`.env`, `.git-credentials`, `.home/.config/gh/hosts.yml`) and in the environment of every command
+  run there (yarn's scripts, tests, a dependency's postinstall); and the trees are on the node's shared
+  hostPath, which every workspace pod mounts whole and whose commands all run as uid 1000, so code in any
+  workspace could read every workspace's token, and each copy outlived a change in Settings until the next
+  prepare. A workspace made since B3 holds it nowhere. Code running in workspace X can get X's owner's
+  token only by asking from inside X's pod while it runs (X's account token is in X's pod, not on the shared
+  disk), and never another owner's; each answer is counted (`/system/credentials`: workspace, owner,
+  when); a token removed in Settings stops being handed out within about 90 s (the 30 s LIST hold and the
+  60 s token cache). What it does not change: code in X can still obtain X's owner's token and send it away,
+  as it could read it before; the agent pod can still read every store; and an existing workspace's files
+  keep their token until the contract step.
+- **Routes** (the service's version is 3; `EXT_SERVICES_SINCE.credentials` 3). `POST /credentials/git` is
+  git's credential protocol: the request's lines in (text/plain), and for `protocol=https`
+  `host=github.com` the answer's lines out, `username` (the token's login, else `x-access-token`) and
+  `password`; any other host is an empty 200, git's "not mine". `GET /credentials/gh` is the token and a
+  newline, as `gh auth token` prints it. `GET /credentials/whoami` is `{workspace, owner, login, hasToken}`
+  and no token. `GET /system/credentials` (dev-api's) is the counts, the last answer and the last refusal;
+  dev-api shows it as `credentials` in `GET /system/external-services-api`. A workspace's account gets a 403
+  (`x-caller-refused`) anywhere else, and every other caller, dev-api included, gets one on the three. The
+  two that carry the token are plain text written outside `send`'s guard; the token comes from the GitHub
+  service's per-owner cache, so every other answer is still refused if it holds it. Nothing logs them.
+- **The helper.** `bin/git-credential-dev` (Node: `get|store|erase` for git, `token` for gh, `whoami`),
+  `bin/gh` (sh: the token in GH_TOKEN for that one gh process, unless the caller set one or GH_HOST names
+  another GitHub; it execs the node's shared gh-2.76.1, else `/usr/bin/gh`, never `gh` on the PATH), and in
+  `<tree>/.home/.gitconfig` `credential.https://github.com.helper` set to `''` (clearing any earlier helper,
+  so no `store` keeps what it answers) and then the helper. Laid out by `credentialScript` as the pane's
+  user, each file to a mktemp name and moved over the old one, so the old `bin/gh` link to the shared
+  binary is replaced, never written through. No cache beyond its own process: `store` and `erase` are
+  ignored, and each git network operation or gh command mints one token and costs the service one
+  TokenReview (the placement and the GitHub token are held a minute there). A 502, 503 or no connection is
+  asked again after 1 s and 2 s, a rollout's window. The source is `workspace-credential.mjs`, which only
+  dev-api imports: the page bundles `workspace-provision.mjs`, and webpack cannot take the helper's
+  `import('node:fs')`.
+- **New and existing workspaces.** dev-api labels every Installation it makes
+  `dev.rancher.io/git-credentials=helper`, and `wsPrepare` gives a workspace the helper when the label is
+  there or the helper already is in its tree; with the Installation unreadable and neither the helper nor a
+  `.env` in the tree it does not guess (a 503, which the setup asks again). A new workspace: no GH_TOKEN or
+  GITHUB_TOKEN in `.env` (a note says where it is instead), no `hosts.yml`, no `.git-credentials`, no store
+  helper in the checkout; gh downloaded but not linked over the wrapper; the fork its checkout pushes to is
+  the owner's login (`githubViewer({ owner })`), the person the helper answers as. An existing workspace:
+  the same scripts as before, byte for byte (tests/refactor-stepB3.test.mjs hashes them against bbe376e7),
+  with `workspaceGithubToken` still read for it, marked `TRANSITIONAL (step B3)` (the A4 tests now look for
+  `TRANSITIONAL (step A`). agents-api's `READY_NEEDS` takes `bin/git-credential-dev` for `.git-credentials`;
+  its VERSION is unchanged.
+- **Install.** A ClusterRole `external-services-api-installations` (`get` on `appinstances.appsplus.io`)
+  and its ClusterRoleBinding to the service's account, labelled `app: external-services-api`, written by
+  `ensureExternalServicesApi` after B1's RBAC and before the Deployment. A role of its own because
+  `ensureRules` writes a role's rules whole: a tab on B2 would take a rule added to B1's role out again on
+  every load, and it does not know this one. The allowlist is code, in the source ConfigMap the page writes
+  and rolls only when the write landed; the Deployment did not change. Nothing changed on the agent pod or
+  the workspace pods: no template, no `containerPort`, no `boot.sh`, `terminal-tools.sh` or `tmux.conf`.
+- **Sizes.** dev-api ships at 698,055 bytes (721,872 as the PUT carries it), up from 686,475 (709,985);
+  external-services-api at 127,945 (132,377), up from 118,199 (122,324).
+- **Rollout.** The page writes the service first (its source, the roll, the RBAC), then dev-api. In the
+  window a helper that reaches a B2 service says "it speaks version 2, and credentials are answered from
+  version 3", and a B3 pod whose RBAC has not landed answers 503, which the helper asks again. Workspaces a
+  dev-api made before it rolled have no label and stay as they are; a dev-api whose source write failed
+  keeps making them that way. An older tab rewrites neither source (a later release is left alone) nor the
+  agent seed, and does not know the new ClusterRole. The agent seed changed (state-api.mjs), so dev-api
+  replaces the agents-api process once; the agent pod does not roll.
+- **Rolling back** to B2: B2's dev-api ignores the label and, at a B3 workspace's next prepare, writes the
+  token back into it (`.env`, `hosts.yml`, `.git-credentials`, the store helper in the checkout) and links
+  gh over the wrapper; git still asks the helper first (its `.gitconfig` entry stays), which fails with a
+  404 it says, and then the store helper. Delete the ClusterRole and ClusterRoleBinding
+  `external-services-api-installations`.
+- **Not covered.** A workspace on a downstream cluster (dev-api makes local ones only; its account is not
+  the local apiserver's to review). The skills repository's rules still say `.env` has GH_TOKEN; the two
+  skills that read it fall back to `gh auth token`, which the wrapper answers, but a skill that sends
+  `$GH_TOKEN` with curl needs `$(gh auth token)` instead (codyrancher/ai-skills-priv, not this repository).
+- **To verify (read-only).** On a throwaway workspace made after the release, in its conversation (each
+  Bash command runs in its pod through dev-shell): `git-credential-dev whoami`; `git ls-remote origin
+  HEAD`, `git fetch origin` and `git ls-remote` of a private repository its owner can read; `gh api user
+  --jq .login` and `gh pr list --repo rancher/dashboard --limit 3`; then that no token is held: `grep -cE
+  '^(GH_TOKEN|GITHUB_TOKEN)=' "$WS/.env"`, `env | grep -cE '^(GH_TOKEN|GITHUB_TOKEN)='` and `tr '\0' '\n' <
+  /proc/1/environ | grep -cE '^(GH_TOKEN|GITHUB_TOKEN)='` all 0, `ls "$WS/.git-credentials"
+  "$WS/.home/.config/gh/hosts.yml"` both missing, and `GET /system/external-services-api`'s `credentials`
+  counting the answers. On an existing workspace: no `dev.rancher.io/git-credentials` label, `bin/gh` still
+  the link to the shared gh, no `bin/git-credential-dev`, `.env`'s GH_TOKEN line and `.git-credentials`
+  still there, and its pod and the agent pod not restarted.
 
 ## Verification rules
 

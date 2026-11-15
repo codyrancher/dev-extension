@@ -19,6 +19,14 @@
 //     dev-api's own apiserver token is refused here, so neither service holds a credential that works
 //     against the other - this one never sees what dev-api can do to the cluster.
 //
+// Two kinds of caller since step B3. dev-api's account, on the allowlist, may call every route. A
+// workspace's own account - `dev-workspace` in the workspace's namespace `dev-<name>`, which every
+// workspace App gives its pod - is let in too, as that workspace, and ext-http.mjs answers it on the
+// credential routes only (credential-service.mjs). Its namespace is what names the workspace: the
+// apiserver vouches for it, and nothing the request says can change it. The agent pod's account is
+// not let in: git and gh run in the workspace's pod (the panes reach it through `bin/dev-shell`),
+// and the agent pod, which every conversation shares, could only have named a workspace by saying so.
+//
 // Inlined into server.mjs by scripts/gen-ext-api.mjs, so its top-level names are the server's: they
 // start with `callerAuth`/`CALLER_AUTH`. The TokenReview itself is handed in (`review`), which is the
 // apiserver call in the server and a fake in the tests.
@@ -27,10 +35,31 @@
 export const CALLER_AUTH_AUDIENCE = 'external-services-api';
 
 /**
- * The accounts that may call, as the apiserver names them. dev-api's now; step B3 adds the agent
- * pod's, for its credential helper. EXT_API_CALLERS (comma-separated) replaces the list.
+ * The accounts that may call every route, as the apiserver names them: dev-api's. EXT_API_CALLERS
+ * (comma-separated) replaces the list. Workspaces are not on it: see callerAuthWorkspace.
  */
 export const CALLER_AUTH_ALLOWED = ['system:serviceaccount:dev-system:dev-api'];
+
+/** The account every workspace App runs its pod as (lte.ts and apps.ts, `rbac.yaml`), in the workspace's namespace. */
+export const CALLER_AUTH_WORKSPACE_ACCOUNT = 'dev-workspace';
+/**
+ * Namespaces that start `dev-` and are not a workspace's: this service's own and the agent pod's.
+ * Neither has a `dev-workspace` account, and the Installation check would refuse one anyway; this
+ * says so before anything is read.
+ */
+const CALLER_AUTH_NOT_WORKSPACES = new Set(['system', 'agents']);
+
+/**
+ * The workspace a caller is, from the name the apiserver gave its account, or '' for any other
+ * account: `system:serviceaccount:dev-<workspace>:dev-workspace`. Only the shape is checked here;
+ * that such a workspace exists, and whose it is, is credential-service.mjs's to read off its
+ * Installation.
+ */
+export function callerAuthWorkspace(user) {
+  const m = /^system:serviceaccount:dev-([a-z0-9]([-a-z0-9]{0,60}[a-z0-9])?):([a-z0-9-]+)$/.exec(String(user || ''));
+
+  return m && m[3] === CALLER_AUTH_WORKSPACE_ACCOUNT && !CALLER_AUTH_NOT_WORKSPACES.has(m[1]) ? m[1] : '';
+}
 
 /** How long a review the apiserver passed is trusted: a token is re-minted well before it expires. */
 const CALLER_AUTH_KEEP_MS = 60_000;
@@ -50,14 +79,16 @@ export function callerAuthToken(header) {
  * The gate. `review(token)` answers the apiserver's TokenReview `status` for a token and this
  * audience; `hash(token)` keys what is held, so the tokens themselves are never kept or logged.
  *
- * `check(header)` answers `{ ok: true, user }` or `{ ok: false, status, reason }`; it never throws.
+ * `check(header)` answers `{ ok: true, user }` for an allowed account, `{ ok: true, user, workspace }`
+ * for a workspace's own (`workspaces(user)` names it), or `{ ok: false, status, reason }`; it never
+ * throws.
  */
 export function callerAuth({
-  review, hash, allowed = CALLER_AUTH_ALLOWED, audience = CALLER_AUTH_AUDIENCE, now = () => Date.now(),
+  review, hash, allowed = CALLER_AUTH_ALLOWED, workspaces = callerAuthWorkspace, audience = CALLER_AUTH_AUDIENCE, now = () => Date.now(),
 }) {
   const held = new Map();
   const counts = {
-    admitted: 0, refused: 0, reviews: 0, failed: 0,
+    admitted: 0, refused: 0, reviews: 0, failed: 0, workspaces: 0,
   };
   let lastRefusal = null;
 
@@ -91,6 +122,7 @@ export function callerAuth({
     if (kept && kept.until > now()) {
       if (kept.answer.ok) {
         counts.admitted++;
+        counts.workspaces += kept.answer.workspace ? 1 : 0;
 
         return kept.answer;
       }
@@ -127,18 +159,26 @@ export function callerAuth({
     if (audiences.length && !audiences.includes(audience)) {
       return deny(401, `That token is for ${ audiences.join(', ') }, not ${ audience }.`);
     }
-    if (!allowed.includes(user)) {
+    if (allowed.includes(user)) {
+      counts.admitted++;
+
+      return remember(key, { ok: true, user }, CALLER_AUTH_KEEP_MS);
+    }
+    const workspace = workspaces(user);
+
+    if (!workspace) {
       return deny(403, `${ user || 'That account' } may not call this service.`);
     }
     counts.admitted++;
+    counts.workspaces++;
 
-    return remember(key, { ok: true, user }, CALLER_AUTH_KEEP_MS);
+    return remember(key, { ok: true, user, workspace }, CALLER_AUTH_KEEP_MS);
   }
 
   /** What GET /system/auth says: who may call, and what was refused last. */
   function report() {
     return {
-      audience, allowed, held: held.size, ...counts, lastRefusal,
+      audience, allowed, workspaceAccounts: `system:serviceaccount:dev-<workspace>:${ CALLER_AUTH_WORKSPACE_ACCOUNT }`, held: held.size, ...counts, lastRefusal,
     };
   }
 

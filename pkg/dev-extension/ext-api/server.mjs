@@ -6,14 +6,16 @@
 // Step B1 of the data-model refactor (docs/data-model/refactor-plan.md) made it, for GitHub: the
 // token, the client, the GitHub store and the writes a page makes all moved here from dev-api, which
 // now reaches GitHub only through this service and follows its change stream to push what moved to
-// the pages. Step B2 moved Jira and Confluence and their tokens the same way; the agents' credential
-// helper follows in B3.
+// the pages. Step B2 moved Jira and Confluence and their tokens the same way. Step B3 gave the
+// workspaces' git and gh their GitHub credentials from here, asked for when needed, rather than a
+// token written into each workspace.
 //
 // This file only wires it up: what reads the outside world (fetch, the apiserver, the disk) and the
 // HTTP server. What it does is in the modules beside it, which the tests run against fakes:
 //   - github-service.mjs      the token, the client, the store, CI, Dependabot, the change stream;
 //   - jira-service.mjs        Jira's token, one REST call, an attachment's bytes either way;
 //   - confluence-service.mjs  Confluence's token, its search, its pages, its REST API, read-only;
+//   - credential-service.mjs  a workspace's GitHub credentials, for its git and gh, as its owner;
 //   - caller-auth.mjs         who may call (a TokenReview of the caller's ServiceAccount token);
 //   - ext-http.mjs            the routes, and the guard that no answer carries a token;
 //   - ext-openapi.mjs         the routes as an OpenAPI document.
@@ -25,6 +27,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { githubService } from './github-service.mjs';
 import { jiraService, JIRA_BASE_DEFAULT } from './jira-service.mjs';
 import { confluenceService, CONFLUENCE_BASE_DEFAULT } from './confluence-service.mjs';
+import { credentialService } from './credential-service.mjs';
 import { callerAuth, CALLER_AUTH_ALLOWED } from './caller-auth.mjs';
 import { extHttpHandler } from './ext-http.mjs';
 import { EXT_OPENAPI } from './ext-openapi.mjs';
@@ -166,7 +169,22 @@ const confluence = confluenceService({
   base:     CONFLUENCE_BASE,
 });
 
-/** EXT_API_CALLERS replaces the allowlist when it names anybody; step B3 adds the agent pod's account. */
+/*
+ * A workspace's git and gh, since step B3: whose workspace the caller is is read off its Installation
+ * (cluster-scoped, `get` only: the ClusterRole `external-services-api-installations`), and the token
+ * is the GitHub service's, for that owner, from the same cache - so the same rule picks it and the
+ * same guard keeps it out of every other answer.
+ */
+const credentials = credentialService({
+  installation: (name) => k8s(`/apis/appsplus.io/v1alpha1/appinstances/${ encodeURIComponent(name) }`).catch((e) => (e.status === 404 ? null : Promise.reject(e))),
+  token:        (owner) => service.token(owner),
+  viewer:       (owner) => asking.run({ owner }, () => service.viewer()),
+});
+
+/**
+ * EXT_API_CALLERS replaces the allowlist when it names anybody. A workspace's own account is let in
+ * beside it, for the credential routes alone (caller-auth.mjs, callerAuthWorkspace).
+ */
 const callers = (process.env.EXT_API_CALLERS || '').split(',').map((s) => s.trim()).filter(Boolean);
 
 const auth = callerAuth({
@@ -183,6 +201,7 @@ const server = http.createServer(extHttpHandler({
   jira,
   confluence,
   auth,
+  credentials,
   calls:   outboundCalls,
   asking,
   openapi: EXT_OPENAPI,

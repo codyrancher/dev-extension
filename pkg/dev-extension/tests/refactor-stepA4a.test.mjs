@@ -1010,7 +1010,8 @@ test('dev-api execs none of a conversation\'s lifecycle, and since A5a neither i
   for (const [name, route] of LIFECYCLE) {
     assert.match(slice(name), new RegExp(`await agentsApi(Write)?\\(['\`]${ route }['?\`]`), name);
   }
-  assert.doesNotMatch(server, /TRANSITIONAL|agentsOrExec|agentPodExec|agentsExecSpell|ByExec\(|ExecScript\(/);
+  // The A steps' own transitional code; step B3 marks its own the same way (`TRANSITIONAL (step B3)`).
+  assert.doesNotMatch(server, /TRANSITIONAL \(step A|agentsOrExec|agentPodExec|agentsExecSpell|ByExec\(|ExecScript\(/);
   assert.doesNotMatch(server, /function agentSessions\(|function agentFile\(/);
   assert.doesNotMatch(server, /askAgentSessions\('(ids|end|new|rename|list)'/);
   assert.deepEqual([...server.matchAll(/askAgentSessions\('([a-z-]+)'/g)].map((m) => m[1]).sort(), ['reap-clients', 'sweep-images']);

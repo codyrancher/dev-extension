@@ -18,7 +18,7 @@
 import { reactive } from 'vue';
 import { WORKSPACE_API_SERVER } from './workspace-api';
 import { EXT_API_SERVER } from './ext-api.generated';
-import { extApiObjects, EXT_API_NAME } from './ext-api-install.mjs';
+import { extApiObjects, EXT_API_NAME, EXT_API_INSTALLATIONS } from './ext-api-install.mjs';
 import { AGENT_SEED } from './agent-seed.generated';
 import { numbersIn } from './artifact-subjects.mjs';
 import { browserFallbackDue } from './dev-api/housekeeping.mjs';
@@ -2743,11 +2743,12 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
 /**
  * external-services-api: every outside service, and the tokens it uses them with. Since step B1 it
  * is GitHub's - the token, the client, the GitHub store - and since B2 Jira's and Confluence's, and
- * dev-api reaches all three only through it (ext-api/server.mjs). Installed here, beside dev-api and
- * by the same page load, as dev-api is: a ConfigMap holding its bundled source with the version
- * label, a ServiceAccount, the RBAC it needs (a Role to LIST the secret stores, a ClusterRole to
- * review a caller's token), a Deployment, and a ClusterIP Service. The bodies are
- * ext-api-install.mjs's.
+ * dev-api reaches all three only through it (ext-api/server.mjs); since B3 it also answers a
+ * workspace's git and gh with their GitHub credentials. Installed here, beside dev-api and by the
+ * same page load, as dev-api is: a ConfigMap holding its bundled source with the version label, a
+ * ServiceAccount, the RBAC it needs (a Role to LIST the secret stores, a ClusterRole to review a
+ * caller's token, and one to read a workspace's Installation), a Deployment, and a ClusterIP
+ * Service. The bodies are ext-api-install.mjs's.
  *
  * Quiet, like everything else this extension installs, and recorded the same way (`ensure`).
  */
@@ -2772,6 +2773,12 @@ export async function ensureExternalServicesApi(cluster = ''): Promise<void> {
   await ensure('rbac.authorization.k8s.io.clusterrolebindings', null, EXT_API_NAME, objects.clusterRoleBinding, base);
   await ensureRules('rbac.authorization.k8s.io.roles', `${ namespace }/${ EXT_API_NAME }`, objects.role, base);
   await ensure('rbac.authorization.k8s.io.rolebindings', namespace, EXT_API_NAME, objects.roleBinding, base);
+  // Step B3: reading a workspace's Installation, to answer its credential helper as its owner. Its
+  // own ClusterRole, which an older tab does not know and so never rewrites (ext-api-install.mjs).
+  // Written in the same pass as the roll above and before the new pod can be Ready; a workspace
+  // that asks in between is told to ask again (a 503), which its helper does.
+  await ensureRules('rbac.authorization.k8s.io.clusterroles', EXT_API_INSTALLATIONS, objects.installationsRole, base);
+  await ensure('rbac.authorization.k8s.io.clusterrolebindings', null, EXT_API_INSTALLATIONS, objects.installationsBinding, base);
   await ensure('apps.deployments', namespace, EXT_API_NAME, objects.deployment, base);
   await ensure('services', namespace, EXT_API_NAME, objects.service, base);
 }

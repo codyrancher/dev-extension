@@ -10,22 +10,33 @@
 // dev-api's DEV_SECRET_OWNER. They choose whose GitHub token a call is made with, by the same rule
 // dev-api used (../secret-stores.mjs), and they are believed only from an allowed caller.
 //
-// No answer carries a token. The service never puts one in an answer, and `send` checks anyway:
-// a JSON answer holding the text of any token this process has read - GitHub's, Jira's or
-// Confluence's - is refused rather than sent.
+// No answer carries a token, but for the credential routes (step B3). The service never puts one in
+// any other answer, and `send` checks anyway: a JSON answer holding the text of any token this
+// process has read - GitHub's, Jira's or Confluence's - is refused rather than sent.
+//
+// The credential routes (credential-service.mjs) are the exception, and kept apart for it. They
+// answer a workspace's own account and nothing else - not even dev-api - and a workspace's account
+// is answered on them and nowhere else; the owner headers are not read for it, since whose
+// workspace it is comes from its Installation. Their answers are plain text written by
+// `extHttpSecret`, which nothing logs.
 //
 // Inlined into server.mjs; its top-level names start with `extHttp`/`EXT_HTTP`.
 import { GH_RAW_MAX_BYTES, failure } from './github-service.mjs';
 import { JIRA_ATTACHMENT_MAX_BYTES } from './jira-service.mjs';
+import {
+  CRED_GIT_PATH, CRED_GH_PATH, CRED_WHOAMI_PATH, CRED_INPUT_MAX,
+} from './credential-service.mjs';
 
 /**
  * The service's version, as every answer's `x-external-services-api` header and the health check
  * say it. 1 was step B1's, GitHub alone; 2 is B2's, which added Jira and Confluence and changed
- * nothing of GitHub's. dev-api asks an answer for the version that serves what it is calling
+ * nothing of GitHub's; 3 is B3's, which added the workspaces' credential routes and changed nothing
+ * else. dev-api asks an answer for the version that serves what it is calling
  * (dev-api/external-services.mjs, EXT_SERVICES_SINCE), so a dev-api newer than this process is told
- * plainly that Jira is not here yet rather than handed a 404 that reads like Jira's own.
+ * plainly that Jira is not here yet rather than handed a 404 that reads like Jira's own; a
+ * workspace's helper reads the same header when it is refused, to say the service is older than it.
  */
-export const EXT_HTTP_VERSION = 2;
+export const EXT_HTTP_VERSION = 3;
 
 /** A person's name as a store's suffix, or a store's whole name: a DNS label, a little longer. */
 const EXT_HTTP_OWNER = /^[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?$/;
@@ -84,15 +95,18 @@ export function extHttpOwner(value) {
 /**
  * The routes. Each answers JSON from a handler `(m, url, body)`; the stream and the bodies that are
  * not JSON - GitHub's raw body, a Jira attachment's bytes either way - are served by the handler
- * factory below. `jira` and `confluence` are their services (jira-service.mjs, confluence-service.mjs).
+ * factory below. `jira` and `confluence` are their services (jira-service.mjs, confluence-service.mjs);
+ * `credentials` is step B3's, whose own routes are a workspace's and served by the handler, and of
+ * which dev-api gets only the counts.
  */
-export function extHttpRoutes(service, auth, calls, jira, confluence) {
+export function extHttpRoutes(service, auth, calls, jira, confluence, credentials) {
   const item = '([\\w.-]+)\\/([\\w.-]+)\\/(\\d+)';
   const re = (tail) => new RegExp(`^${ tail }$`);
 
   return [
     ['GET', re('\\/system\\/calls'), (m, url) => calls.report(Number(url.searchParams.get('minutes')) || 5)],
     ['GET', re('\\/system\\/auth'), () => auth.report()],
+    ['GET', re('\\/system\\/credentials'), () => credentials.report()],
     ['GET', re('\\/github\\/items'), () => service.list()],
     ['GET', re(`\\/github\\/items\\/${ item }`), (m, url) => service.detail(`${ m[1] }/${ m[2] }`, Number(m[3]), ['pr', 'issue'].includes(url.searchParams.get('kind')) ? url.searchParams.get('kind') : '')],
     ['GET', re('\\/github\\/status'), () => service.status()],
@@ -124,6 +138,17 @@ export function extHttpRoutes(service, auth, calls, jira, confluence) {
   ];
 }
 
+/**
+ * A credential route's answer: plain text, never cached, never logged, and not put through `send`'s
+ * guard, whose whole point is that no other answer may carry what this one does.
+ */
+function extHttpSecret(res, head, text) {
+  res.writeHead(200, {
+    ...head, 'content-type': 'text/plain; charset=utf-8', 'content-length': Buffer.byteLength(text),
+  });
+  res.end(text);
+}
+
 /** The two routes that carry a Jira attachment's bytes, served by the handler rather than the table. */
 export const EXT_HTTP_JIRA_BYTES = /^\/jira\/attachments\/(\d+)$/;
 export const EXT_HTTP_JIRA_ATTACH = /^\/jira\/issues\/([A-Z]+-\d+)\/attachments$/;
@@ -151,12 +176,13 @@ async function extHttpPipe(res, body, max) {
 /**
  * The request handler. `asking` is an AsyncLocalStorage the service reads whose request it is
  * serving; `openapi` is served as it is, to anybody, since it says only what the routes are.
- * `jira` and `confluence` are step B2's services; GitHub's is `service`, as it was in B1.
+ * `jira` and `confluence` are step B2's services; GitHub's is `service`, as it was in B1;
+ * `credentials` is step B3's (credential-service.mjs).
  */
 export function extHttpHandler({
-  service, jira, confluence, auth, calls, asking, openapi, log = () => {},
+  service, jira, confluence, credentials, auth, calls, asking, openapi, log = () => {},
 }) {
-  const routes = extHttpRoutes(service, auth, calls, jira, confluence);
+  const routes = extHttpRoutes(service, auth, calls, jira, confluence, credentials);
   const head = { 'x-external-services-api': String(EXT_HTTP_VERSION), 'cache-control': 'no-store' };
   /** Every token any of the services has read: what no answer may carry. */
   const held = () => [service, jira, confluence].flatMap((one) => one?.tokens?.() || []);
@@ -261,6 +287,24 @@ export function extHttpHandler({
     return send(res, 200, await jira.attach(key, url.searchParams.get('name'), bytes));
   }
 
+  /**
+   * A workspace's own account: the credential routes, as that workspace, and nothing else. A
+   * refusal is JSON through `send` like any other, and says only what was wrong.
+   */
+  async function credential(req, res, url, workspace) {
+    if (req.method === 'POST' && url.pathname === CRED_GIT_PATH) {
+      return extHttpSecret(res, head, await credentials.git(workspace, (await extHttpBytes(req, CRED_INPUT_MAX)).toString('utf8')));
+    }
+    if (req.method === 'GET' && url.pathname === CRED_GH_PATH) {
+      return extHttpSecret(res, head, await credentials.gh(workspace));
+    }
+    if (req.method === 'GET' && url.pathname === CRED_WHOAMI_PATH) {
+      return send(res, 200, await credentials.whoami(workspace));
+    }
+
+    return send(res, 403, { error: `A workspace's account is answered on ${ CRED_GIT_PATH }, ${ CRED_GH_PATH } and ${ CRED_WHOAMI_PATH }, and nowhere else.` }, { [EXT_HTTP_REFUSED]: '1' });
+  }
+
   return async function handle(req, res) {
     const url = new URL(req.url || '/', 'http://external-services-api');
 
@@ -274,7 +318,7 @@ export function extHttpHandler({
       // The readiness probe, and the spec: neither says anything a caller could use.
       if (req.method === 'GET' && url.pathname === '/') {
         return send(res, 200, {
-          api: 'ok', service: 'external-services-api', version: EXT_HTTP_VERSION, serves: ['github', 'jira', 'confluence'],
+          api: 'ok', service: 'external-services-api', version: EXT_HTTP_VERSION, serves: ['github', 'jira', 'confluence', 'credentials'],
         });
       }
       if (req.method === 'GET' && url.pathname === '/openapi.json') {
@@ -285,6 +329,13 @@ export function extHttpHandler({
 
       if (!allowed.ok) {
         return send(res, allowed.status, { error: allowed.reason }, { [EXT_HTTP_REFUSED]: '1' });
+      }
+      if (allowed.workspace) {
+        return await credential(req, res, url, allowed.workspace);
+      }
+      // A workspace's credentials go to the workspace's own account, never to another caller's.
+      if (url.pathname.startsWith('/credentials/')) {
+        return send(res, 403, { error: 'Credentials are given to a workspace\'s own account, and to no other caller.' }, { [EXT_HTTP_REFUSED]: '1' });
       }
       const context = {
         user:  allowed.user,

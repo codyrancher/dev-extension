@@ -26,16 +26,21 @@ export const EXT_SERVICES_URL = 'http://external-services-api.dev-system.svc:808
  * The service this dev-api was built beside, as its `x-external-services-api` header says it: the
  * same number as EXT_HTTP_VERSION in ext-api/ext-http.mjs, and a test keeps it so.
  */
-export const EXT_SERVICES_VERSION = 2;
+export const EXT_SERVICES_VERSION = 3;
 /**
  * The oldest service that serves each outside source: GitHub since step B1 (1), Jira and Confluence
- * since B2 (2). A call says which it is for (`what`, GitHub's when it does not), and a service older
- * than that is unavailable for that call alone - so a B1 service a rollout has not replaced yet still
- * answers dev-api's GitHub calls, and only Jira and Confluence wait for the new one.
+ * since B2 (2), and the workspaces' credentials since B3 (3), of which dev-api only reads the counts.
+ * A call says which it is for (`what`, GitHub's when it does not), and a service older than that is
+ * unavailable for that call alone - so a B1 service a rollout has not replaced yet still answers
+ * dev-api's GitHub calls, and only Jira and Confluence wait for the new one.
  */
-export const EXT_SERVICES_SINCE = { github: 1, jira: 2, confluence: 2 };
+export const EXT_SERVICES_SINCE = {
+  github: 1, jira: 2, confluence: 2, credentials: 3,
+};
 /** How each is named in a 503, so the page says which outside service could not be reached. */
-const EXT_SERVICES_NAMES = { github: 'GitHub', jira: 'Jira', confluence: 'Confluence' };
+const EXT_SERVICES_NAMES = {
+  github: 'GitHub', jira: 'Jira', confluence: 'Confluence', credentials: 'the workspaces\' GitHub credentials',
+};
 /** The audience dev-api mints its token for, and the service reviews it against. */
 export const EXT_SERVICES_AUDIENCE = 'external-services-api';
 /**

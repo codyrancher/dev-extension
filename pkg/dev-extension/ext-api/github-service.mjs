@@ -1743,6 +1743,10 @@ export function githubService({
     heard,
     tick:       ghStoreTick,
     tokens:     ghTokenValues,
+    // The token itself, for the one route that hands it out: a workspace's credential helper (step
+    // B3, credential-service.mjs), with the workspace's owner named. Held in the same cache as every
+    // other call's, so `tokens` above has it and no other answer can carry it.
+    token:      githubToken,
     list:       ghStoreList,
     detail:     async(repo, number, kind) => ghStoreAnswer(await ghStoreDetail(repo, number, kind)),
     status:     ghStoreStatus,

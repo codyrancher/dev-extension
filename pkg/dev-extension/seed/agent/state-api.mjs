@@ -184,8 +184,13 @@ const READY_READS_MAX = 2;
  * Each is put back by the steps a page skips on a match. The gh and jq links are not here: they are
  * links, and ensureTools only mends the `.home/.local/bin` one when `bin/` is wrong too, so asking
  * after it could only make a workspace provision on every load without repairing anything.
+ *
+ * An entry that is a list is met by any one of it. Git's credentials are the one such: a workspace
+ * made before step B3 of the data-model refactor has `.git-credentials`, and one made since has the
+ * helper that asks external-services-api instead (`bin/git-credential-dev`) and never the file. So an
+ * existing workspace is judged exactly as before, and a new one is not taken for unprovisioned.
  */
-const READY_NEEDS = ['.env', 'bin/dev-shell', '.git-credentials', '.kube/config'];
+const READY_NEEDS = ['.env', 'bin/dev-shell', ['.git-credentials', 'bin/git-credential-dev'], '.kube/config'];
 
 const startedAt = Date.now();
 
@@ -1259,7 +1264,15 @@ async function readStampFile(workspace) {
 
   // Lstat only: whether it is there is the question, and the contents are none of this file's business.
   for (const need of READY_NEEDS) {
-    if (!(await plainFileIn(tree, need))) {
+    let met = false;
+
+    for (const one of [need].flat()) {
+      if (await plainFileIn(tree, one)) {
+        met = true;
+        break;
+      }
+    }
+    if (!met) {
       return NO_STAMP;
     }
   }

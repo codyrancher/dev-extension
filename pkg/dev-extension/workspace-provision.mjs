@@ -9,7 +9,12 @@
  * step, and the caller runs it with `rootCommand` or `nodeCommand` in whatever way it execs.
  *
  * Nothing here puts a token anywhere but the workspace's own .env, gh's hosts.yml and git's
- * credential store - 0600 and owned by the pane's user. Pure: tests/workspace-provision.test.mjs.
+ * credential store - 0600 and owned by the pane's user - and since step B3 of the data-model
+ * refactor not even there for a workspace made since: its git and gh ask external-services-api for
+ * the token when they need it, through a credential helper and a gh wrapper laid out in its `bin/`
+ * (workspace-credential.mjs, which dev-api alone imports). A workspace made before B3 is provisioned
+ * exactly as it was until a later step contracts it. Pure: tests/checkout-repo.test.mjs and
+ * tests/refactor-stepB3.test.mjs.
  */
 
 export const GH_VERSION = '2.76.1';
@@ -115,10 +120,16 @@ const TOOLS = [
   { tool: 'jq', version: JQ_VERSION },
 ];
 
-/** Which of gh and jq are linked at the wanted version: the names it prints. */
-export function toolsCheckScript() {
+/**
+ * Which of gh and jq are linked at the wanted version: the names it prints. With the credential
+ * helper (step B3) `bin/gh` is the wrapper rather than a link, so gh is there when the node's copy
+ * of the wanted version is; the wrapper itself is laid out on every run (workspace-credential.mjs).
+ */
+export function toolsCheckScript({ helper = false } = {}) {
   return TOOLS.map(({ tool, version }) => (
-    `[ "$(readlink ${ BIN }/${ tool } 2>/dev/null)" = "${ SHARED_TOOLS }/${ tool }-${ version }" ] && printf '%s ' ${ tool }`
+    helper && tool === 'gh'
+      ? `[ -x ${ SHARED_TOOLS }/${ tool }-${ version } ] && printf '%s ' ${ tool }`
+      : `[ "$(readlink ${ BIN }/${ tool } 2>/dev/null)" = "${ SHARED_TOOLS }/${ tool }-${ version }" ] && printf '%s ' ${ tool }`
   )).concat('true').join('\n');
 }
 
@@ -130,9 +141,11 @@ export function toolsMissing(checked) {
 /**
  * The missing tools, downloaded once for the node and linked. The download lands on a temporary
  * name and `mv -n` puts it in place, so two workspaces seeding at once do not trample each other.
- * Prints TOOLS-OK.
+ * With the credential helper (step B3) gh is downloaded and not linked: `bin/gh` is the wrapper that
+ * runs it, and a link written there would replace the wrapper with a gh that has no token. Prints
+ * TOOLS-OK.
  */
-export function toolsScript(missing) {
+export function toolsScript(missing, { helper = false } = {}) {
   const steps = ['set -e', `mkdir -p ${ SHARED_TOOLS }`];
 
   for (const { tool, version } of missing) {
@@ -142,11 +155,13 @@ export function toolsScript(missing) {
       ? `curl -fsSL -o ${ temp } https://github.com/jqlang/jq/releases/download/jq-${ version }/jq-linux-amd64`
       : `curl -fsSL https://github.com/cli/cli/releases/download/v${ version }/gh_${ version }_linux_amd64.tar.gz | tar -xz -C /tmp && mv /tmp/gh_${ version }_linux_amd64/bin/gh ${ temp } && rm -rf /tmp/gh_${ version }_linux_amd64`;
 
-    steps.push(
-      `if [ ! -x ${ shared } ]; then ${ fetch } && chmod +x ${ temp } && mv -n ${ temp } ${ shared }; rm -f ${ temp }; fi`,
-      `ln -sf ${ shared } ${ BIN }/${ tool }`,
-      `ln -sf ${ shared } $WS/.home/.local/bin/${ tool }`,
-    );
+    steps.push(`if [ ! -x ${ shared } ]; then ${ fetch } && chmod +x ${ temp } && mv -n ${ temp } ${ shared }; rm -f ${ temp }; fi`);
+    if (!(helper && tool === 'gh')) {
+      steps.push(
+        `ln -sf ${ shared } ${ BIN }/${ tool }`,
+        `ln -sf ${ shared } $WS/.home/.local/bin/${ tool }`,
+      );
+    }
   }
   steps.push('echo TOOLS-OK');
 
@@ -199,10 +214,23 @@ export function firstWorkingTokenScript(tokens, hosts) {
  * The host written is the one the token answers on: the workspace's own target first, then the
  * .env host already there, then `browser` - so a token minted on one Rancher is never filed under
  * another's address. Prints ENV-OK.
+ *
+ * `helper` (step B3): the workspace's git and gh ask external-services-api for GitHub's token
+ * (workspace-credential.mjs), so none is written - no GH_TOKEN or GITHUB_TOKEN in .env, no
+ * hosts.yml, no .git-credentials - and one already in .env is not carried over. Without it the
+ * script is what it was before B3, to the byte, which is what a workspace made before B3 keeps
+ * getting until the step that contracts it.
  */
 export function environmentScript({
-  workspace, rancher = '', github = '', login = '', browser = '', browserCdp, githubCdp, devApi,
+  workspace, rancher = '', github = '', login = '', browser = '', browserCdp, githubCdp, devApi, helper = false,
 }) {
+  // The heredoc below is unquoted, so `$VAR` in it is expanded and a backquote would run a command:
+  // the note is plain words for that reason (a backquoted `gh auth token` would write the token in).
+  // The helper and the wrapper themselves are workspace-credential.mjs's.
+  const githubLines = helper
+    ? ['# No GitHub token here: git and gh ask external-services-api for it when they need it (bin/git-credential-dev, bin/gh). For the token itself run: gh auth token']
+    : [`GH_TOKEN=${ github || '$GH_KEEP' }`, `GITHUB_TOKEN=${ github || '$GH_KEEP' }`];
+
   return [
     'set -e',
     'U="${API:-$RANCHER_URL}"',
@@ -217,7 +245,7 @@ export function environmentScript({
     'if [ -n "$PICK" ]; then U="$PICK"; fi',
     'H=$(echo "$U" | sed -e "s|^https\\?://||" -e "s|/.*$||")',
     // A GitHub token read as empty (a transient secret-read failure) keeps the working one.
-    `GH_KEEP="$(grep -m1 '^GH_TOKEN=' ${ ENV_FILE } 2>/dev/null | cut -d= -f2-)"`,
+    ...(helper ? [] : [`GH_KEEP="$(grep -m1 '^GH_TOKEN=' ${ ENV_FILE } 2>/dev/null | cut -d= -f2-)"`]),
     'umask 077',
     `cat > ${ ENV_FILE } <<EOF`,
     'API=$U',
@@ -233,8 +261,7 @@ export function environmentScript({
     `CLAUDE_BROWSER_CDP=${ browserCdp }`,
     // The shared github-browser, which holds the one GitHub login, for media uploads.
     `GITHUB_BROWSER_CDP=${ githubCdp }`,
-    `GH_TOKEN=${ github || '$GH_KEEP' }`,
-    `GITHUB_TOKEN=${ github || '$GH_KEEP' }`,
+    ...githubLines,
     'KUBECONFIG=$WS/.kube/config',
     'YARN_CACHE_FOLDER=/workspaces/.shared/yarn',
     'npm_config_cache=/workspaces/.shared/npm',
@@ -245,7 +272,7 @@ export function environmentScript({
     `touch $WS/.home/.bashrc`,
     `grep -q 'source $WS/.env' $WS/.home/.bashrc || printf '%s\\n' '# dev extension (the harness put the same in init.sh)' 'set -a; source $WS/.env; set +a' 'export PATH=$WS/bin:$PATH' >> $WS/.home/.bashrc`,
     `chown node:node $WS/.home/.bashrc`,
-    github ? `cat > $WS/.home/.config/gh/hosts.yml <<EOF
+    github && !helper ? `cat > $WS/.home/.config/gh/hosts.yml <<EOF
 github.com:
     oauth_token: ${ github }
     user: ${ login || 'codyrancher' }

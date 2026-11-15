@@ -418,7 +418,8 @@ test('over HTTP: every Jira and Confluence route, as each owner, and no answer c
     const health = await fetch(`${ at.url }/`);
 
     assert.equal(health.headers.get('x-external-services-api'), String(EXT_HTTP_VERSION));
-    assert.deepEqual((await health.json()).serves, ['github', 'jira', 'confluence']);
+    // Step B3 added the workspaces' credentials beside the three.
+    assert.deepEqual((await health.json()).serves, ['github', 'jira', 'confluence', 'credentials']);
 
     const paths = Object.keys(EXT_OPENAPI.paths).filter((p) => /^\/(jira|confluence)\//.test(p));
 
@@ -530,11 +531,14 @@ test('the service counts its Jira and Confluence calls by the hosts it was point
   assert.match(extServer, /jira,\n\s+confluence,\n\s+auth,/, 'both are handed to the HTTP layer');
 });
 
-test('the version: the service says 2, GitHub\'s frames keep 1, and dev-api wants 2 for Jira and Confluence and 1 for GitHub', () => {
-  assert.equal(EXT_HTTP_VERSION, 2);
+test('the version: the service says 2 or later, GitHub\'s frames keep 1, and dev-api wants 2 for Jira and Confluence and 1 for GitHub', () => {
+  // Step B3 moved it to 3, for the credentials, and left Jira's and Confluence's at 2.
+  assert.ok(EXT_HTTP_VERSION >= 2);
   assert.equal(GH_SERVICE_VERSION, 1);
   assert.equal(EXT_SERVICES_VERSION, EXT_HTTP_VERSION);
-  assert.deepEqual(EXT_SERVICES_SINCE, { github: 1, jira: 2, confluence: 2 });
+  assert.equal(EXT_SERVICES_SINCE.github, 1);
+  assert.equal(EXT_SERVICES_SINCE.jira, 2);
+  assert.equal(EXT_SERVICES_SINCE.confluence, 2);
 });
 
 // ── dev-api's client ──────────────────────────────────────────────────────────────────────────
@@ -874,5 +878,10 @@ test('both size budgets hold, and Jira and Confluence moved from one bundle to t
     assert.ok(extSource.includes(name), name);
   }
   // B1 shipped dev-api at 688,823 bytes: B2 took Confluence's helpers and both clients out of it.
-  assert.ok(devSource.length < 688_823, `dev-api ships at ${ devSource.length }`);
+  // Step B3 then added the workspaces' credential helper, which dev-api lays out, so that is
+  // measured out of it here (tests/refactor-stepB3.test.mjs holds the B3 sizes).
+  const b3 = devSource.slice(devSource.indexOf('const CREDENTIAL_HELPER_LABEL'), devSource.indexOf('echo CREDENTIAL-OK'));
+
+  assert.ok(b3.length > 1000, 'the credential section is found');
+  assert.ok(devSource.length - b3.length < 688_823, `dev-api ships at ${ devSource.length }, ${ b3.length } of it step B3's helper`);
 });

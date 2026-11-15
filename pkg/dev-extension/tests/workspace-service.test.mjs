@@ -392,6 +392,8 @@ function preparing(checkouts, { token = 'token-x:abc', context = null, handed = 
     toolsMissing:         () => [],
     toolsScript:          () => 'TOOLS',
     wsRancherToken:       async() => ({ token, host: '', handed }),
+    // A workspace made before step B3, provisioned as it always was (refactor-stepB3.test.mjs has the other kind).
+    wsCredentialHelper:   () => false,
     wsSetup:              { tokens: new Map(), prepared: new Map(), tokenFailed: new Map() },
     workspaceGithubToken: async() => 'gh-token',
     githubViewer:         async() => 'someone',

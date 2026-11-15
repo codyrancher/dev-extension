@@ -7,6 +7,14 @@
 // label, the key-by-key comparison, never rolling onto a source whose write failed.
 
 export const EXT_API_NAME = 'external-services-api';
+/**
+ * The ClusterRole (and its binding) that lets the service read a workspace's Installation, which is
+ * how a workspace's credential request is placed as its owner (step B3, ext-api/credential-service.mjs).
+ * A second object rather than a rule added to EXT_API_NAME's: the page writes that role's rules
+ * whole (api.ts, ensureRules), so a tab still on a release before B3 would take the rule out again
+ * on every load. A tab that does not know this name leaves it alone.
+ */
+export const EXT_API_INSTALLATIONS = 'external-services-api-installations';
 export const EXT_API_PORT = 8080;
 /** Where the GitHub store's items are kept in the pod: the hostPath dev-api kept them on before B1. */
 export const EXT_API_STORE_MOUNT = '/github-store';
@@ -35,6 +43,21 @@ export function extApiObjects({ namespace, workspacesHostPath }) {
     },
     clusterRoleBinding: {
       apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'ClusterRoleBinding', metadata: { name, labels }, roleRef: roleRef('ClusterRole'), subjects,
+    },
+    // Step B3: `get` on an Installation by name, which is what says whose a workspace is. Not `list`:
+    // a request names its workspace (its account's namespace), and nothing here needs the others.
+    installationsRole: {
+      apiVersion: 'rbac.authorization.k8s.io/v1',
+      kind:       'ClusterRole',
+      metadata:   { name: EXT_API_INSTALLATIONS, labels },
+      rules:      [{ apiGroups: ['appsplus.io'], resources: ['appinstances'], verbs: ['get'] }],
+    },
+    installationsBinding: {
+      apiVersion: 'rbac.authorization.k8s.io/v1',
+      kind:       'ClusterRoleBinding',
+      metadata:   { name: EXT_API_INSTALLATIONS, labels },
+      roleRef:    { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: EXT_API_INSTALLATIONS },
+      subjects,
     },
     // The per-person secret stores, which are where the tokens are: one labelled LIST of them in
     // dev-system, so a Role there and `list` alone. Reading a Secret by name is never needed. Jira's
@@ -89,7 +112,8 @@ export function extApiObjects({ namespace, workspacesHostPath }) {
         },
       },
     },
-    // In-cluster only: a ClusterIP, which is what dev-api (and in B3 the agent pod) reaches it by.
+    // In-cluster only: a ClusterIP, which is what dev-api and, since B3, a workspace's credential
+    // helper reach it by.
     service: {
       apiVersion: 'v1',
       kind:       'Service',

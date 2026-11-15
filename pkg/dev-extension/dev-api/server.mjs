@@ -52,6 +52,9 @@ import {
   rancherTokenScript, firstWorkingTokenScript, environmentScript, checkoutScript, repoFromGitConfig,
 } from '../workspace-provision.mjs';
 import {
+  credentialScript, credentialHelperWanted, CREDENTIAL_HELPER_LABEL, CREDENTIAL_HELPER_VALUE, CREDENTIAL_HELPER_NAME,
+} from '../workspace-credential.mjs';
+import {
   reviewPrompt, reviewAgainPrompt, fixPrompt, ANSWER_FEEDBACK_TEMPLATE, expandTemplate
 } from '../review-prompt.mjs';
 import { pickConversation, isDiscussion } from '../conversation-pick.mjs';
@@ -88,7 +91,9 @@ import { strataHtmlToMarkdown, strataMarkdownToHtml, strataNoteLines } from './s
 import { STAGING_CHARTS, IMAGE_REGISTRIES, RANCHER_REPO, stagingVersions, releasedVersions, imageExists, registryTags } from './rancher-images.mjs';
 import { callCounter, k8sCall, shapeOf, execCallKey } from '../call-counter.mjs';
 import { secretFromList } from '../secret-stores.mjs';
-import { extServicesClient, extServicesRetry, EXT_SERVICES_AUDIENCE, EXT_SERVICES_TOKEN_SECONDS } from './external-services.mjs';
+import {
+  extServicesClient, extServicesRetry, EXT_SERVICES_AUDIENCE, EXT_SERVICES_TOKEN_SECONDS, EXT_SERVICES_URL,
+} from './external-services.mjs';
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = 'https://kubernetes.default.svc';
@@ -519,17 +524,23 @@ const secretStores = heldFor(SECRET_STORES_HOLD_MS, () => k8s(`/api/v1/namespace
 
 /**
  * The rule is secret-stores.mjs's, which external-services-api reads GH_TOKEN, JIRA_TOKEN and
- * CONFLUENCE_TOKEN by. Since step B2 dev-api reads none of those three here but GH_TOKEN for a
- * workspace's environment (workspaceGithubToken); what is left is the VPN's login and the like.
+ * CONFLUENCE_TOKEN by. Since step B2 dev-api reads none of those three here but GH_TOKEN for the
+ * environment of a workspace made before step B3 (workspaceGithubToken); what is left is the VPN's
+ * login and the like.
  */
 async function secretFromStores(key, caller = '') {
   return secretFromList((await secretStores.get()).items, key, caller, process.env.DEV_SECRET_OWNER || '');
 }
 
 /**
- * GH_TOKEN, for a workspace's environment and its checkout: the one thing dev-api still reads it
- * for since step B1, as nobody in particular (`githubToken('')` was). Every call to GitHub is
- * external-services-api's, and step B3's credential helper takes this one too.
+ * GH_TOKEN, for a workspace's environment and its checkout - a workspace made before step B3 only:
+ * the one thing dev-api still reads it for since step B1, as nobody in particular (`githubToken('')`
+ * was). Every call to GitHub is external-services-api's, and since B3 a new workspace's git and gh
+ * ask it for the token themselves (wsPrepare, `helper`), so this is called only for a workspace
+ * without the helper.
+ *
+ * TRANSITIONAL (step B3): until the step that contracts the workspaces made before B3. When that step
+ * has given every workspace the helper, this goes, and with it the last read of GH_TOKEN in dev-api.
  */
 async function workspaceGithubToken() {
   return secretFromStores('GH_TOKEN', '');
@@ -1284,8 +1295,8 @@ async function githubCall(path, {
  */
 const viewerLogins = new Map();
 
-async function githubViewer({ patient = false } = {}) {
-  const owner = await githubOwner();
+async function githubViewer({ patient = false, owner: asked } = {}) {
+  const owner = await githubOwner(asked);
   const held = viewerLogins.get(owner);
 
   if (held && Date.now() - held.at < 60_000 && held.login) {
@@ -2472,6 +2483,8 @@ const OPENAPI = {
           'which dev-api follows to push GitHub changes to pages; `store` what dev-api last heard on it',
           '(`gen`, `rev`, `items`) and when it last said who wants what (`wantedAt`). `calls` is the',
           'service\'s own GET /system/calls for `minutes` (default 5): where the `github:*` calls are counted.',
+          '`credentials` (step B3) is its GET /system/credentials: how many requests from workspaces\' git and',
+          'gh it answered and refused, and the last of each (workspace, owner, route, when); never a token.',
         ].join('\n'),
         parameters:  [{ name: 'minutes', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 30 } }],
         responses:   { 200: { description: 'What dev-api sees of the service, and its call counts.' } },
@@ -4936,7 +4949,10 @@ async function externalServicesStatus(url) {
     },
     // The service's own /system/calls: where the `github:*` calls are counted since step B1, and
     // the `jira:*` and `confluence:*` since B2.
-    calls: await githubCall(`/system/calls?minutes=${ minutes }`, { owner: '' }).catch((e) => ({ error: String(e?.message || e) })),
+    calls:       await githubCall(`/system/calls?minutes=${ minutes }`, { owner: '' }).catch((e) => ({ error: String(e?.message || e) })),
+    // Since B3, the workspaces' credential requests it answered and refused: which workspace, as
+    // whose, when. Never a token.
+    credentials: await extServices.call('/system/credentials', { owner: '', what: 'credentials' }).catch((e) => ({ error: String(e?.message || e) })),
   };
 }
 
@@ -12846,6 +12862,10 @@ async function wsMakeInstallation(name, asked, owner, instances) {
         [LABEL_CLUSTER]:   'local',
         ...(who ? { 'dev.rancher.io/owner': who } : {}),
         ...(asked.role ? { [LABEL_ROLE]: asked.role } : {}),
+        // Step B3: its git and gh ask external-services-api for GitHub's token; none is written into
+        // it. Said here, where the workspace is made, because this is the one moment that knows it is
+        // new: a workspace made before B3 has no label and is provisioned as it always was.
+        [CREDENTIAL_HELPER_LABEL]: CREDENTIAL_HELPER_VALUE,
       },
       // So a delete waits for the Bundle to go, and finishDeletes lets it go once it has.
       finalizers: [CLEANUP_FINALIZER],
@@ -13060,11 +13080,32 @@ async function wsRancherToken(target, workspace, host) {
 }
 
 /**
+ * Whether a workspace's git and gh get GitHub's token from external-services-api (step B3) rather
+ * than from its environment: its Installation's label, or the helper already in its tree, which dev-api
+ * sees on the shared disk (workspace-credential.mjs, credentialHelperWanted, says what is decided when
+ * neither can be read).
+ */
+function wsCredentialHelper(workspace, instance) {
+  const tree = path.join(WORKSPACES_ROOT, workspace);
+
+  return credentialHelperWanted({
+    labels:    instance ? instance.metadata?.labels || {} : null,
+    hasHelper: fs.existsSync(path.join(tree, 'bin', CREDENTIAL_HELPER_NAME)),
+    hasEnv:    fs.existsSync(path.join(tree, '.env')),
+  });
+}
+
+/**
  * Everything a skill needs in the workspace's pod - what workspace-tools.ts's ensureWorkspaceReady
  * did from the page: directories and packages, the skills laid out for its issue or pull request,
  * gh and jq, a Rancher token and the environment, and the checkout set up (a pull request's head
  * fetched from the workspace's own repository). `checkout: false` leaves a developer's branch as it
  * is; `seed: false` the skills it was laid out with.
+ *
+ * GitHub's credentials are one of two things (step B3). A workspace made since B3 gets the credential
+ * helper and the gh wrapper (credentialScript) and no token anywhere in it; one made before gets what
+ * it always got - GH_TOKEN in its .env, gh's hosts.yml, git's credential store - from the same
+ * scripts, unchanged, until the step that contracts it.
  */
 async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } = {}, say = () => {}, { checkout = true, seed = true, strict = true } = {}) {
   const ctx = context || nameContext(workspace);
@@ -13079,6 +13120,7 @@ async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } 
   };
   const instance = await k8s(`${ INSTANCES }/${ workspace }`).catch(() => null);
   const host = rancherUrl || String(instance?.spec?.values?.rancherUrl || '');
+  const helper = wsCredentialHelper(workspace, instance);
 
   say('preparing the pod');
   await step('Preparing the pod', baseScript(), 'BASE-OK');
@@ -13090,11 +13132,15 @@ async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } 
       workspace, issue: String(ctx.issue || ''), pr: String(ctx.pr || ''), cluster: 'local', version, devApi: DEV_API_FOR_PODS,
     }), 'SEED-OK', true);
   }
-  const missing = toolsMissing(String(await inWorkspacePod(target, workspace, toolsCheckScript(), true)));
+  const missing = toolsMissing(String(await inWorkspacePod(target, workspace, helper ? toolsCheckScript({ helper }) : toolsCheckScript(), true)));
 
   if (missing.length) {
     say('installing gh and jq');
-    await step('Installing gh and jq', toolsScript(missing), 'TOOLS-OK', true);
+    await step('Installing gh and jq', helper ? toolsScript(missing, { helper }) : toolsScript(missing), 'TOOLS-OK', true);
+  }
+  if (helper) {
+    say('laying out the credential helper');
+    await step('Laying out the credential helper', credentialScript({ service: EXT_SERVICES_URL }), 'CREDENTIAL-OK', true);
   }
   const found = await wsRancherToken(target, workspace, host);
   const rancher = found.token;
@@ -13115,11 +13161,15 @@ async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } 
   }
   wsSetup.tokenFailed.delete(workspace);
   wsSetup.tokens.delete(workspace);
-  // GH_TOKEN goes into the workspace's environment, the one thing dev-api still reads it for until
-  // step B3's credential helper. Whose it is is asked of external-services-api, which a setup
-  // started in a rollout's window waits for rather than fails on.
-  const github = await workspaceGithubToken();
-  const login = await githubViewer({ patient: true });
+  // TRANSITIONAL (step B3): until the contract step, GH_TOKEN goes into the environment of a workspace
+  // made before B3, the one thing dev-api still reads it for. A workspace with the helper gets none.
+  // The login names the fork the checkout pushes to: asked of external-services-api as the person
+  // the helper answers a workspace with - its owner - so the two agree; a setup started in a
+  // rollout's window waits for the service rather than fails on it.
+  const github = helper ? '' : await workspaceGithubToken();
+  const login = helper
+    ? await githubViewer({ patient: true, owner: String(instance?.metadata?.labels?.['dev.rancher.io/owner'] || '') })
+    : await githubViewer({ patient: true });
 
   say('writing its environment');
   await step('Writing the environment', environmentScript({
@@ -13127,6 +13177,7 @@ async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } 
     rancher,
     github,
     login,
+    ...(helper ? { helper } : {}),
     // The Rancher the token answered on, as the fallback the environment files it under.
     browser:    found.host || host,
     // A leased workspace drives the shared browser; an all-in-one one has its own beside it.

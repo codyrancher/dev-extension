@@ -857,7 +857,8 @@ test('the routes are dev-api\'s own: dispatched with their bodies, documented, a
   assert.match(slice('conversationStart'), /await conversationPaneStart\(id, cli\)\.catch\(/);
   assert.doesNotMatch(slice('conversationPaneStart') + slice('wsStartPane'), /podExec|inAgent\(|\/seed\/shell\.sh/);
   // The A4a block's exec fallback is gone, now that this has shipped and been verified (0.3.770).
-  assert.doesNotMatch(server, /TRANSITIONAL|agentsOrExec|agentPodExec|ByExec\(|ExecScript\(/);
+  // The A steps' own transitional code; step B3 marks its own the same way (`TRANSITIONAL (step B3)`).
+  assert.doesNotMatch(server, /TRANSITIONAL \(step A|agentsOrExec|agentPodExec|ByExec\(|ExecScript\(/);
 });
 
 test('a request\'s fields, checked: what POST /conversations takes', () => {
