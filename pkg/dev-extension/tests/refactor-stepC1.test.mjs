@@ -35,6 +35,7 @@ import {
   uiAggDnsNames, uiAggTlsPlan, uiAggIssue, uiAggCaBundle, uiAggFromSecret, uiAggSecretData, UI_AGG_SERVING_RENEW_DAYS,
 } from '../ui-aggregator-api/serving-cert.mjs';
 import { uiAggregator, uiAggReadiness, UI_AGG_TICK_MS, UI_AGG_RETRY_MS } from '../ui-aggregator-api/aggregator.mjs';
+import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import {
   uiAggregatorObjects, uiAggMerge, UI_AGG_OWNED, UI_AGG_AUTH_READER,
 } from '../ui-aggregator-install.mjs';
@@ -840,11 +841,13 @@ test('the three size budgets hold, and dev-api did not grow', () => {
 
     return JSON.parse(s.slice(s.indexOf(`export const ${ name } = `) + `export const ${ name } = `.length, s.lastIndexOf(';')));
   };
-  const devSource = shipped('dev-api.generated.ts', 'DEV_API_SERVER');
+  const devSource = devApiSource();
   const extSource = shipped('ext-api.generated.ts', 'EXT_API_SERVER');
   const aggSource = shipped('ui-aggregator-api.generated.ts', 'UI_AGG_SERVER');
 
-  assert.ok(JSON.stringify({ 'server.mjs': devSource }).length < 900_000, 'dev-api');
+  // Since dev-api went behind a loader, its PUT carries the loader and the gzipped server rather than
+  // the server itself (tests/dev-api-size.test.mjs), and that is what the budget is about.
+  assert.ok(devApiAsSent() < 900_000, 'dev-api');
   assert.ok(JSON.stringify({ 'server.mjs': extSource, version: '0.0.0' }).length < 350_000, 'external-services-api');
   assert.ok(JSON.stringify({ 'server.mjs': aggSource, version: '0.0.0' }).length < 60_000, 'ui-aggregator-api');
   assert.ok(!devSource.includes('uiAgg') && !extSource.includes('uiAgg'), 'neither carries any of it');

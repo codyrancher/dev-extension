@@ -9,6 +9,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { numbersIn } from '../artifact-subjects.mjs';
+import { devApiSource } from './dev-api-shipped.mjs';
 import {
   housekeepingName, workspacesToKeep, treeCandidates, orphanedConversations, CONVERSATIONS_PER_SWEEP, askCluster, treeMayGo, templatesToRemove, artifactTag, capturedTag,
   nextSweepDelay, firstSweepDelay, singleFlight, browserFallbackDue, sweepHousekeeping, sweepsAreWorking,
@@ -266,8 +267,8 @@ test('what a page is told: a sweep that could not run is no reason to leave it t
 });
 
 test('the generated server inlined everything it imports', () => {
-  const generated = fs.readFileSync(path.join(here, '..', 'dev-api.generated.ts'), 'utf8');
-  const source = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
+  // The server as the loader unpacks it from the gzipped payload, which is what the pod runs.
+  const source = devApiSource();
 
   assert.match(source, /function sweepHousekeeping/);
   assert.match(source, /function numbersIn/);

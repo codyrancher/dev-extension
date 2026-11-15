@@ -41,6 +41,7 @@ import { extHttpHandler, extHttpRoutes, EXT_HTTP_VERSION } from '../ext-api/ext-
 import { EXT_OPENAPI } from '../ext-api/ext-openapi.mjs';
 import { callCounter } from '../call-counter.mjs';
 import { extApiObjects, EXT_API_NAME, EXT_API_INSTALLATIONS } from '../ext-api-install.mjs';
+import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { EXT_SERVICES_URL, EXT_SERVICES_VERSION, EXT_SERVICES_SINCE } from '../dev-api/external-services.mjs';
 import {
   environmentScript, checkoutScript, toolsCheckScript, toolsScript, toolsMissing, nodeScript, rootScript, GH_VERSION, JQ_VERSION, SHARED_TOOLS,
@@ -1169,9 +1170,11 @@ test('the version: the service says 3 or later and serves the credentials from 3
 });
 
 test('both size budgets hold', () => {
-  const devSource = shipped('dev-api.generated.ts', 'DEV_API_SERVER');
+  const devSource = devApiSource();
   const extSource = shipped('ext-api.generated.ts', 'EXT_API_SERVER');
-  const dev = JSON.stringify({ 'server.mjs': devSource }).length;
+  // Since dev-api went behind a loader, its PUT carries the loader and the gzipped server rather than
+  // the server itself (tests/dev-api-size.test.mjs), and that is what the budget is about.
+  const dev = devApiAsSent();
   const ext = JSON.stringify({ 'server.mjs': extSource, version: '0.0.0' }).length;
 
   assert.ok(dev < 900_000, `dev-api as the PUT carries it: ${ dev }`);

@@ -182,6 +182,19 @@ agents-api is started and supervised by dev-api (the lease holder) instead of by
   with its comments stripped (terser, no compression or renaming): 1,012,472 → 679,661 bytes. A failed
   write is logged and nothing is rolled, and `tests/dev-api-size.test.mjs` holds the shipped size under a
   900 KB budget. Gzipping the source behind a small loader is the next lever if it is needed.
+  **Pulled after C1:** the ConfigMap's `server.mjs` is now `dev-api/loader.mjs` (1,630 bytes), and the
+  server is `server.mjs.gz.b64` beside it: gzip -9 then base64, built by `gen-dev-api.mjs` with fflate and
+  no header time, so the same source is the same bytes. The Deployment's command is unchanged, since it is
+  never rewritten. At start the loader unpacks the payload once, through `/seed` (not the timestamped
+  directory behind it), copies it to a private file named by its hash under the pod's temporary directory,
+  and imports that; a missing or damaged payload exits 1 with a `dev-api: not starting:` line, so the
+  rollout stalls on the old pod. A later swap of the mount cannot strand it: it has nothing left to read
+  there, and a source write rolls the pod. The PUT's data (loader, payload, seed, version) went from
+  801,266 to 283,707 bytes; the budget is now on that, with a 3 MB cap on the unpacked server
+  (`tests/dev-api-size.test.mjs`, `tests/dev-api-loader.test.mjs`). A tab from before the loader leaves the
+  new ConfigMap alone (its version is the later one); a newer tab finding the old format rewrites it in
+  one PUT, the loader replacing the plain `server.mjs` and the payload added beside it. Like any source change, it reaches a cluster only under a new
+  version number, since a ConfigMap stamped with the same version is never re-read.
 - **A tab's list lagged one write behind (fixed in 0.3.769-0.3.770).** The page re-reads its workspace's
   conversations the moment a write answers, and agents-api served that list from a cache up to 2.5 s old,
   and the rail re-lists only when a conversation appears or goes. dev-api's create, rename, end and fork

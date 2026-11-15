@@ -1,0 +1,94 @@
+// dev-api's entry point: what its ConfigMap carries as `server.mjs`, and what the Deployment's
+// `node /seed/server.mjs` starts. The server itself sits beside it in the same mount as
+// `server.mjs.gz.b64`, gzipped and then base64'd, because the page writes that ConfigMap with one
+// PUT through Rancher's proxy, the proxy refuses a body over 1 MiB, and the plain source was heading
+// for that (docs/data-model/refactor-plan.md, "The dev-api source outgrew Rancher's proxy").
+//
+// The command cannot point anywhere else: the page creates the Deployment once and never rewrites
+// it, so every cluster runs `/seed/server.mjs` for ever, and the name has to stay the entry point.
+//
+// scripts/gen-dev-api.mjs ships this without its comments, next to the payload, in
+// dev-api.generated.ts. It knows nothing about what dev-api does, so it is the same text from one
+// release to the next. That is what makes it safe to pair with whichever payload the mount holds.
+// The kubelet swaps every key of a ConfigMap at once, but node reads this file and this file reads
+// the payload a moment apart, and a swap can land in between.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import crypto from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+
+// The mount as the command named it, not this file's resolved location. The kubelet keeps a
+// ConfigMap's files in a timestamped directory behind a `..data` link and deletes that directory when
+// it swaps in a newer one, so a path into it goes stale; that is how 0.3.778's agents-api lost the
+// modules it had not loaded yet. node keeps `process.argv[1]` as given, where `import.meta.url` is
+// the resolved one.
+const MOUNT = path.dirname(process.argv[1]);
+const PAYLOAD = path.join(MOUNT, 'server.mjs.gz.b64');
+
+// A pod that cannot run its server exits instead of idling. Its readiness probe then never passes,
+// the rollout stalls with the old pod still serving, and the reason is the new pod's last log line.
+function refuse(why) {
+  console.error(`dev-api: not starting: ${ why }`);
+  process.exit(1);
+}
+
+let source;
+
+// Read once, at start, and never again: the page rolls dev-api after every write of its source, so
+// a running pod never needs a payload newer than the one it started with.
+try {
+  source = zlib.gunzipSync(Buffer.from(fs.readFileSync(PAYLOAD, 'utf8'), 'base64'));
+} catch (e) {
+  // A missing key, a cut-off payload and a changed byte all land here: gzip checks the length and a
+  // CRC of what it unpacks.
+  refuse(`${ PAYLOAD } is missing or is not gzip in base64: ${ e.message }`);
+}
+if (!source.length) {
+  refuse(`${ PAYLOAD } unpacks to nothing`);
+}
+
+// The server runs from a copy outside the mount, so no swap of the mount can pull a file out from
+// under it. The copy is named by its content: a restart finds its own copy again, and two releases'
+// servers never share a file. The directory is this user's alone, because what is in it gets run.
+let file;
+
+try {
+  const cache = path.join(os.tmpdir(), `dev-api-${ process.getuid() }`);
+
+  fs.mkdirSync(cache, { recursive: true, mode: 0o700 });
+  const owner = fs.lstatSync(cache);
+
+  if (!owner.isDirectory() || owner.uid !== process.getuid() || (owner.mode & 0o077)) {
+    refuse(`${ cache } is not a directory only this user can use`);
+  }
+  file = path.join(cache, `server-${ crypto.createHash('sha256').update(source).digest('hex').slice(0, 16) }.mjs`);
+  let current = false;
+
+  try {
+    current = fs.readFileSync(file).equals(source);
+  } catch {
+    // No copy yet, which is every new container's first start: a container's /tmp starts empty.
+  }
+  if (!current) {
+    // Written aside and renamed into place, so a copy under the final name is always whole.
+    const part = `${ file }.${ process.pid }`;
+
+    fs.writeFileSync(part, source, { mode: 0o600 });
+    fs.renameSync(part, file);
+  }
+} catch (e) {
+  refuse(`the server could not be copied out of ${ PAYLOAD }: ${ e.message }`);
+}
+
+// For code in the server that wants a file beside it in the mount: its own `import.meta.url` names
+// the copy, not the mount. dev-api reads its seed as `/seed/seed.json.gz.b64` today, which needs none
+// of this; it is here so the next reader of the mount has a right answer to reach for.
+process.env.DEV_API_SOURCE_DIR = MOUNT;
+
+try {
+  await import(pathToFileURL(file).href);
+} catch (e) {
+  refuse(`the server in ${ PAYLOAD } did not load: ${ e?.stack || e }`);
+}

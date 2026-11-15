@@ -38,6 +38,7 @@ import { extApiObjects } from '../ext-api-install.mjs';
 
 import { b4bShare, B4B_SCATTERED } from './b4b-share.mjs';
 import { b4cShare, B4C_SCATTERED } from './b4c-share.mjs';
+import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -824,7 +825,7 @@ test('dev-api\'s routes keep their paths, the page\'s topic is dev-api\'s own di
 });
 
 test('dev-api reads neither token and calls neither service itself', () => {
-  const bundle = shipped('dev-api.generated.ts', 'DEV_API_SERVER');
+  const bundle = devApiSource();
 
   assert.doesNotMatch(server, /JIRA_TOKEN'\)|CONFLUENCE_TOKEN'\)/, 'no read of either key');
   assert.doesNotMatch(bundle, /jiraToken|confluenceTokenCache|confluenceFetch|X-Atlassian-Token|CONFLUENCE_BASE/);
@@ -875,9 +876,11 @@ test('the install needs no new rights: the one LIST of the stores already carrie
 });
 
 test('both size budgets hold, and Jira and Confluence moved from one bundle to the other', () => {
-  const devSource = shipped('dev-api.generated.ts', 'DEV_API_SERVER');
+  const devSource = devApiSource();
   const extSource = shipped('ext-api.generated.ts', 'EXT_API_SERVER');
-  const dev = JSON.stringify({ 'server.mjs': devSource }).length;
+  // Since dev-api went behind a loader, its PUT carries the loader and the gzipped server rather than
+  // the server itself (tests/dev-api-size.test.mjs), and that is what the budget is about.
+  const dev = devApiAsSent();
   const ext = JSON.stringify({ 'server.mjs': extSource }).length;
 
   assert.ok(dev < 900_000, `dev-api as the PUT carries it: ${ dev }`);

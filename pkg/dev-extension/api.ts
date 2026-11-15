@@ -16,7 +16,7 @@
  * is no controller and no credential anywhere in here.
  */
 import { reactive } from 'vue';
-import { WORKSPACE_API_SERVER } from './workspace-api';
+import { WORKSPACE_API_FILES } from './workspace-api';
 import { EXT_API_SERVER } from './ext-api.generated';
 import { extApiObjects, EXT_API_NAME, EXT_API_INSTALLATIONS } from './ext-api-install.mjs';
 import {
@@ -2229,7 +2229,7 @@ export async function migrateGithubToken(): Promise<void> {
  *
  * A page cannot be the only way to make a workspace. An action that has just been told to fix
  * something has no browser and no Rancher session, and it should not need either: see
- * WORKSPACE_API_SERVER, which is the service, and this, which puts it in the cluster.
+ * WORKSPACE_API_FILES, which is the service, and this, which puts it in the cluster.
  *
  * One for everybody rather than one each, because it is infrastructure rather than somebody's:
  * what it holds is the templates, and what it makes is a namespace. The rights that needs are
@@ -2538,7 +2538,14 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
   // (CLAUDE.dev.md); the API adds the rest from the private repository and serves the whole seed to
   // a workspace as one document (see workspace-tools.ts for why not exec). Gzipped because it always
   // was; it is small now.
-  const data = { 'server.mjs': WORKSPACE_API_SERVER, 'seed.json.gz.b64': await gzipBase64(JSON.stringify(AGENT_SEED)), version: OUR_VERSION };
+  //
+  // The script is two keys since it went behind a loader: `server.mjs`, which the Deployment runs and
+  // which only unpacks `server.mjs.gz.b64` (workspace-api.ts). Both are in every write, and the
+  // comparison below counts a key that is missing on either side as a change. So a ConfigMap an older
+  // release wrote, the whole server in `server.mjs` and no payload, is rewritten whole by this tab;
+  // and a tab from before the loader leaves this release's ConfigMap alone, because its version is the
+  // later one. Either way `server.mjs` and its payload come from one release.
+  const data = { ...WORKSPACE_API_FILES, 'seed.json.gz.b64': await gzipBase64(JSON.stringify(AGENT_SEED)), version: OUR_VERSION };
 
   // node read the old script at start, so the pod has to be replaced for the new one to be run; the
   // replacement mounts the ConfigMap as it is now. Rolled rather than deleted, so the Service is

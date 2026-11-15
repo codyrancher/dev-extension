@@ -45,6 +45,7 @@ import {
 import { EXT_HTTP_VERSION } from '../ext-api/ext-http.mjs';
 import { b4bShare, B4B_SCATTERED, B4A_DEV_API } from './b4b-share.mjs';
 import { b4cShare, B4C_SCATTERED } from './b4c-share.mjs';
+import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { EXT_OPENAPI } from '../ext-api/ext-openapi.mjs';
 import {
   extServicesClient, EXT_SERVICES_VERSION, EXT_SERVICES_SINCE,
@@ -1190,9 +1191,11 @@ test('agents-api and the agent pod\'s hashed files are as they were', () => {
 });
 
 test('both size budgets hold, and the queue\'s code is in dev-api\'s bundle and not in the page\'s GitHub client', () => {
-  const devSource = shipped('dev-api.generated.ts', 'DEV_API_SERVER');
+  const devSource = devApiSource();
   const extSource = shipped('ext-api.generated.ts', 'EXT_API_SERVER');
-  const dev = JSON.stringify({ 'server.mjs': devSource }).length;
+  // Since dev-api went behind a loader, its PUT carries the loader and the gzipped server rather than
+  // the server itself (tests/dev-api-size.test.mjs), and that is what the budget is about.
+  const dev = devApiAsSent();
   const ext = JSON.stringify({ 'server.mjs': extSource }).length;
 
   assert.ok(dev < 900_000, `dev-api as the PUT carries it: ${ dev }`);

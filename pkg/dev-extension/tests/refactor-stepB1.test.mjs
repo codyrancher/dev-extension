@@ -35,6 +35,7 @@ import { workspaceNumbers } from '../stage-derive.mjs';
 
 import { b4bShare, B4B_SCATTERED } from './b4b-share.mjs';
 import { b4cShare, B4C_SCATTERED } from './b4c-share.mjs';
+import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -1138,7 +1139,7 @@ test('the background loops wait out external-services-api\'s window rather than 
 });
 
 test('dev-api calls no GitHub itself and reads GH_TOKEN for nothing but a workspace\'s environment', () => {
-  const bundle = shipped('dev-api.generated.ts', 'DEV_API_SERVER');
+  const bundle = devApiSource();
 
   assert.doesNotMatch(bundle, /https:\/\/api\.github\.com/, 'no GitHub URL to call');
   assert.equal((bundle.match(/api\.github\.com/g) || []).length, (bundle.match(/u\.hostname === ['"]api\.github\.com['"]/g) || []).length, 'the name only where the counters would count a direct call');
@@ -1241,7 +1242,9 @@ test('external-services-api\'s spec and its routes agree', () => {
 // ── Both size budgets ─────────────────────────────────────────────────────────────────────────
 
 test('both size budgets hold, and the GitHub code left dev-api\'s bundle', () => {
-  const dev = JSON.stringify({ 'server.mjs': shipped('dev-api.generated.ts', 'DEV_API_SERVER') }).length;
+  // Since dev-api went behind a loader, its PUT carries the loader and the gzipped server rather than
+  // the server itself (tests/dev-api-size.test.mjs), and that is what the budget is about.
+  const dev = devApiAsSent();
   const ext = JSON.stringify({ 'server.mjs': shipped('ext-api.generated.ts', 'EXT_API_SERVER') }).length;
 
   assert.ok(dev < 900_000, `dev-api as the PUT carries it: ${ dev }`);
@@ -1249,7 +1252,7 @@ test('both size budgets hold, and the GitHub code left dev-api\'s bundle', () =>
   // 0.3.777 shipped dev-api at 731,082 bytes (756,250 as the PUT carries it), the store and the client in it.
   // Step B4b then added My Work's queues to dev-api, and B4c the events shadow, which are measured
   // out (tests/b4b-share.mjs, tests/b4c-share.mjs).
-  const devSource = shipped('dev-api.generated.ts', 'DEV_API_SERVER');
+  const devSource = devApiSource();
   const later = b4bShare(devSource) + B4B_SCATTERED + b4cShare(devSource) + B4C_SCATTERED;
 
   assert.ok(devSource.length - later < 731_082 - 30_000, 'dev-api is smaller by at least the store');
