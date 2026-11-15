@@ -277,6 +277,16 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
 | B3 | The agents' credential helper: git and gh get credentials from the service, asked as the workspace's own account (as built, not the agent pod's: below); dev-api stops reading GH_TOKEN for a new workspace's environment. | No GH_TOKEN in a new workspace's environment or files; `git ls-remote`, `git fetch`, `gh api user` and `gh pr list` work in it; an existing workspace unchanged (below). |
 | B4 | Steps 15, 16 and 20: targeted reads, queues served from the store, the browser stops calling GitHub, store-backed events. B4a is step 15, B4b step 16 (below); 20 follows. | As written for those steps in `proposed-model.md` §6; B4a's and B4b's, without writing to GitHub, below. |
 
+### B4a, verified (0.3.783)
+
+- GitHub took the clock's new fields: `clock.fields` is `mergeability`, every 20 s over 53 items. After the
+  release each held item was read whole once (`clock-first` 37, about 45 reads of each part); then nothing
+  waiting or failing, and revalidation hourly for the 52 open items and none for the 1 closed.
+- Idle GitHub calls, the last 3 minutes after that settled: `rest GET` 3.7, `graphql` 3.3, `304` 3 a
+  minute (B1's idle was 6.3, 4.3 and 3).
+- My Work, Focus and `lte-pr-19838` drew exactly what they drew before B1; no dev-api errors, no page
+  exceptions.
+
 ### B3, verified (0.3.782)
 
 - A new scratch workspace, as the pane's user in its own pod: the helper answered as the workspace and its
