@@ -183,8 +183,9 @@ test('the clock query asks every item by alias, and a clock that moved says so',
     __typename: 'PullRequest', updatedAt: 't1', state: 'OPEN', headRefOid: 'h', commits: { nodes: [{ commit: { statusCheckRollup: { state: 'PENDING' } } }] },
   });
 
+  // Since step B4a the clock also carries mergeability and the review decision ('' when not asked).
   assert.deepEqual(pr, {
-    kind: 'pr', updatedAt: 't1', state: 'OPEN', head: 'h', checks: 'PENDING',
+    kind: 'pr', updatedAt: 't1', state: 'OPEN', head: 'h', checks: 'PENDING', mergeable: '', mergeState: '', decision: '',
   });
   assert.equal(clockOf(null), null);
   assert.equal(clockOf({ __typename: 'Issue', updatedAt: 't', state: 'OPEN' }).kind, 'issue');

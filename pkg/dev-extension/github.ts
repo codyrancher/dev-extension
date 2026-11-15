@@ -887,47 +887,11 @@ const PR_QUERY = `
   }
 `;
 
-const LINKED_PR_QUERY = `
-  query LinkedPullRequest($owner: String!, $name: String!, $number: Int!) {
-    repository(owner: $owner, name: $name) {
-      issue(number: $number) {
-        timelineItems(itemTypes: [CROSS_REFERENCED_EVENT, CONNECTED_EVENT], last: 50) {
-          nodes {
-            ... on CrossReferencedEvent { source { ... on PullRequest { number state headRefName } } }
-            ... on ConnectedEvent { subject { ... on PullRequest { number state headRefName } } }
-          }
-        }
-      }
-    }
-  }
-`;
-
-const BRANCH_PR_QUERY = `
-  query BranchPullRequest($owner: String!, $name: String!, $branch: String!) {
-    viewer { login }
-    repository(owner: $owner, name: $name) {
-      pullRequests(headRefName: $branch, last: 20) {
-        nodes { number state author { login } }
-      }
-    }
-  }
-`;
-
-/**
- * The viewer's own pull request from a branch of this name, or 0. For a workspace that is not
- * named for an issue, where linkedPullRequest has nothing to start from. The open one when there
- * is one, else the latest.
- */
-export async function branchPullRequest(repo: string, branch: string): Promise<number> {
-  if (!branch || ['HEAD', 'master', 'main'].includes(branch)) {
-    return 0;
-  }
-  const data = await graphql(BRANCH_PR_QUERY, { ...splitRepo(repo), branch });
-  const login = data.viewer?.login;
-  const mine: Json[] = (data.repository?.pullRequests?.nodes || []).filter((pr: Json) => pr?.number && pr.author?.login === login);
-
-  return (mine.find((pr) => pr.state === 'OPEN') || mine[mine.length - 1])?.number || 0;
-}
+// Which pull request a fix workspace's is - the one from its `issue-<n>` branch, or its owner's own
+// from its checkout's branch - is dev-api's to say (the status tick's linkedPullRequestOf and
+// branchPullRequestOf), and every page takes it from the workspace status's `pr`. Until step B4a of
+// the data-model refactor the page asked GitHub the same two questions itself, with the person's
+// token, on every PR tab it opened.
 
 /** How many times a query whose answer arrives cut short is asked again. */
 const CUT_SHORT_RETRIES = 2;
@@ -1016,31 +980,6 @@ export async function pullRequest(repo: string, number: number): Promise<GithubP
     updatedAt:      pr.updatedAt,
     body:           (pr.bodyText || '').slice(0, 2000),
   };
-}
-
-/**
- * The PR that references an issue, when there is one.
- *
- * An open one first, then whichever was linked last: the workspace for an issue is about the
- * fix in flight, and a merged PR from a year ago is not that.
- */
-export async function linkedPullRequest(repo: string, issue: number): Promise<number> {
-  const data = await graphql(LINKED_PR_QUERY, { ...splitRepo(repo), number: issue });
-  const nodes: Json[] = data.repository?.issue?.timelineItems?.nodes || [];
-  // The many PRs GitHub's timeline mixes together - the one that fixes this issue, and every other
-  // PR that merely mentions it in passing - are told apart by the head branch. A fix workspace for
-  // `issue-<n>` pushes a branch named for it (`issue-<n>` or `issue-<n>-<slug>`), so the PR from
-  // that branch is this workspace's; a "related to #<n>" from a stranger's branch is not. Matching
-  // the branch is the known-correct signal, where the timeline's own reference type is not: a real
-  // fix PR shows up as a CROSS_REFERENCED_EVENT exactly like a passing mention does. Returns 0 when
-  // nothing matches, which is a fix that has no PR yet - not a fix wearing some other PR's state.
-  const branch = `issue-${ issue }`;
-  const mine = nodes
-    .map((node) => node.source || node.subject)
-    .filter((pr) => pr?.number && (pr.headRefName === branch || String(pr.headRefName || '').startsWith(`${ branch }-`)));
-  const open = mine.find((pr) => pr.state === 'OPEN');
-
-  return (open || mine[mine.length - 1])?.number || 0;
 }
 
 /**

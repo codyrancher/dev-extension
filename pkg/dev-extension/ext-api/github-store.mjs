@@ -14,14 +14,22 @@
  *     the issue or pull request behind every comment, review, assignment, label, open and close.
  *     Revalidated with its ETag, so a quiet repository costs nothing against the rate limit.
  *   - **A clock read** of every held item every CLOCK_POLL_MS: one GraphQL query for all of them,
- *     asking each its `updatedAt`, its head commit and its checks' rollup. The feed carries no
- *     check runs and no pushes to a fork's branch; this does, and it is the backstop for a feed
- *     GitHub delivers late.
+ *     asking each its `updatedAt`, its head commit, its checks' rollup and (since step B4a) its
+ *     mergeability and review decision. The feed carries no check runs and no pushes to a fork's
+ *     branch; this does, and it is the backstop for a feed GitHub delivers late.
  *   - **A write** made through external-services-api (a page's, passed on by dev-api), or one a
  *     page reports having made (POST /github/refresh).
- *   - **A revalidation of everything** every REVALIDATE_MS, for what moves no clock at all - a
- *     pull request turning unmergeable because its base moved. Every resource is read with the
- *     ETag it last came with, so an unchanged one answers 304 and costs nothing.
+ *   - **A revalidation of every open item** every REVALIDATE_MS, for what moves no clock at all -
+ *     a comment edited, a review with no inline comments the feed has not delivered. Every resource
+ *     is read with the ETag it last came with, so an unchanged one answers 304. A closed or merged
+ *     item is never revalidated: the clock and the feed still watch it, and nothing else moves it.
+ *
+ * Since step B4a a read is targeted: what moved an item says which of its parts are read (the
+ * event-to-part map below, `eventParts`, `clockParts`, `metaParts`), and only a change nobody can
+ * place - an event type or action not in the map, an item never read - reads all of them. Before
+ * it, every hint read all eight resources and read them again fifteen seconds later, and every
+ * held item was read whole every ten minutes, closed ones included: about two thirds of the
+ * service's GitHub calls.
  *
  * An item that changed has its revision bumped, and whoever is listening is told: the change
  * stream carries it to dev-api, whose hub pushes it to the pages watching it and whose status tick
@@ -40,8 +48,12 @@ export const CLOCK_POLL_MS = 20_000;
 /** A repository's event feed, at least this far apart. GitHub's X-Poll-Interval can only lengthen it. */
 export const FEED_POLL_MS = 60_000;
 
-/** Every held item read again this often, whatever was heard. ETags make an unchanged one free. */
-export const REVALIDATE_MS = 10 * 60_000;
+/**
+ * An open item is read whole again this often, whatever was heard; a closed or merged one never is.
+ * It was ten minutes for every item before step B4a, when mergeability was what it existed for; the
+ * clock reads mergeability itself now, so this is only for what moves no clock and the feed missed.
+ */
+export const REVALIDATE_MS = 60 * 60_000;
 
 /** A page's read keeps an item held this long after the last time any page asked for it. */
 export const VIEWED_KEEP_MS = 30 * 60_000;
@@ -230,17 +242,239 @@ export const PART_FROM = {
     // The committer's date: a rebase keeps the author's, and what matters is when it landed.
     date:    c.commit?.committer?.date || c.commit?.author?.date || null,
   })),
+  // `id` and `output` since step B4a: GET /github/ci/... answers from these rather than reading the
+  // check runs again, and its answer names each failing run by id with what the run said of itself.
+  // The summary is cut where that answer always cut it.
   checkRuns: (answer) => ({
     check_runs: (answer?.check_runs || []).map((r) => ({
-      name: r.name, status: r.status, conclusion: r.conclusion, started_at: r.started_at, completed_at: r.completed_at, details_url: r.details_url, html_url: r.html_url,
+      id:           r.id,
+      name:         r.name,
+      status:       r.status,
+      conclusion:   r.conclusion,
+      started_at:   r.started_at,
+      completed_at: r.completed_at,
+      details_url:  r.details_url,
+      html_url:     r.html_url,
+      output:       {
+        title: r.output?.title || null, summary: (r.output?.summary || '').slice(0, 600) || null, annotations_count: r.output?.annotations_count || 0,
+      },
     })),
   }),
+  // `id` and `description` since step B4a, for the same answer: a status is named by its id and
+  // titled by what it said.
   statuses: (answer) => ({
     statuses: (answer?.statuses || []).map((c) => ({
-      context: c.context, state: c.state, created_at: c.created_at, target_url: c.target_url,
+      id: c.id, context: c.context, state: c.state, description: c.description || null, created_at: c.created_at, target_url: c.target_url,
     })),
   }),
 };
+
+/**
+ * What each part's kept value looks like, by number. A part held from before its shape last changed
+ * is read without its ETag the next time it is read: a 304 would keep the old value for good, and an
+ * unchanged check run never answers anything else. 1 for a part not named.
+ */
+export const PART_SHAPE = { meta: 2, checkRuns: 2, statuses: 2 };
+
+export function partShape(name) {
+  return PART_SHAPE[name] || 1;
+}
+
+/** Whether a held part is in the shape this code keeps. */
+export function partCurrent(name, part) {
+  return !!part && (part.shape || 1) === partShape(name);
+}
+
+/**
+ * The counters GitHub keeps on a pull request, beside the meta part rather than in it, so the
+ * detail every page is pushed does not change shape. A meta read that moves one of them says which
+ * other part moved too (metaParts), whether or not the feed has said so yet.
+ */
+export function metaCounts(meta) {
+  return {
+    comments: Number(meta?.comments) || 0, reviewComments: Number(meta?.review_comments) || 0, commits: Number(meta?.commits) || 0,
+  };
+}
+
+// ── Which parts a change touches (step B4a) ──────────────────────────────────────────────────
+//
+// A pull request is read as seven parts: six REST resources and `checks`, which is two (the head's
+// check runs and its combined status) because one is no use without the other. What moved an item
+// names the parts that are read. Whatever cannot be placed - an event type or action this does not
+// know, an item never read, a page asking for it now - reads all of them: a part read for nothing
+// costs a 304, a part missed stays stale until the hourly revalidation.
+
+/** Every part of a pull request, in the order a full read asks for them. */
+export const PULL_PARTS = ['meta', 'files', 'comments', 'discussion', 'reviews', 'commits', 'checks'];
+
+/** What a push touches: the head, and everything that hangs off it. */
+export const PUSH_PARTS = ['meta', 'files', 'commits', 'checks'];
+
+/** These sets of parts as one, in PULL_PARTS order. Anything that is not a part is dropped. */
+export function partsUnion(...sets) {
+  const all = new Set(sets.flat().filter(Boolean));
+
+  return PULL_PARTS.filter((name) => all.has(name));
+}
+
+/** Whether these parts are all of them: a full read. */
+export function isFullRead(parts) {
+  return PULL_PARTS.every((name) => (parts || []).includes(name));
+}
+
+/**
+ * A repository event's type, and for a pull request's own events the action, to the parts it
+ * moved. An issue's events need no map: an issue is one GraphQL read, whatever moved.
+ *
+ *   - a comment on the conversation tab is the discussion;
+ *   - a review is its state and the inline comments it left, and a review comment, or a thread
+ *     resolved, is the inline comments (and the review a comment always belongs to);
+ *   - an issue event on a pull request's number is a label, an assignee, a milestone: meta;
+ *   - a push is the head and everything that hangs off it.
+ */
+export const EVENT_PARTS = {
+  IssueCommentEvent:             ['discussion'],
+  PullRequestReviewEvent:        ['reviews', 'comments'],
+  PullRequestReviewCommentEvent: ['comments', 'reviews'],
+  PullRequestReviewThreadEvent:  ['comments'],
+  IssuesEvent:                   ['meta'],
+  PushEvent:                     PUSH_PARTS,
+};
+
+/**
+ * A pull request's own events, by action. Everything but a push and an opening is a field of the
+ * pull request itself; an edit that moved its base is seen in meta and reads files and commits from
+ * there (metaParts). `opened` is not here: a pull request just opened has nothing held to read only
+ * a part of.
+ */
+export const PULL_ACTION_PARTS = {
+  synchronize:            PUSH_PARTS,
+  closed:                 ['meta'],
+  reopened:               ['meta'],
+  edited:                 ['meta'],
+  assigned:               ['meta'],
+  unassigned:             ['meta'],
+  labeled:                ['meta'],
+  unlabeled:              ['meta'],
+  review_requested:       ['meta'],
+  review_request_removed: ['meta'],
+  ready_for_review:       ['meta'],
+  converted_to_draft:     ['meta'],
+  milestoned:             ['meta'],
+  demilestoned:           ['meta'],
+  locked:                 ['meta'],
+  unlocked:               ['meta'],
+  auto_merge_enabled:     ['meta'],
+  auto_merge_disabled:    ['meta'],
+};
+
+/** The parts an event moved; every part for a type or a pull request action not in the map. */
+export function eventParts(type, action = '') {
+  if (type === 'PullRequestEvent') {
+    return partsUnion(PULL_ACTION_PARTS[action] || PULL_PARTS);
+  }
+
+  return partsUnion(EVENT_PARTS[type] || PULL_PARTS);
+}
+
+/**
+ * The parts a write made here touched, read again to confirm it. The write's own edits name them,
+ * with meta for the `updatedAt` that says GitHub has settled; a re-run is the checks; a write that
+ * edits nothing on the item (a branch removed) is read whole.
+ */
+export function writeParts(path, ops) {
+  if (/\/actions\/(runs|jobs)\/\d+\//.test(String(path || ''))) {
+    return ['checks'];
+  }
+  if (!ops?.length) {
+    return PULL_PARTS;
+  }
+
+  return partsUnion(['meta'], ops.map((op) => op.part));
+}
+
+function sameJson(a, b) {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+/**
+ * What a meta read that changed says about the other parts: the ones it moved, whatever named the
+ * read. `before` and `after` are the meta part as held (`{value, counts}`).
+ *
+ *   - a new head is a push nobody reported (a fork's): its commits, files and checks;
+ *   - a new base changes the diff and the commits in it;
+ *   - a moved size is the files;
+ *   - a moved counter is its part: comments the discussion, review comments the inline comments,
+ *     commits the commits;
+ *   - a moved list of requested reviewers is a review (which takes its reviewer off the list);
+ *   - an `updatedAt` that moved with nothing else in meta is something meta does not show - most
+ *     often a review with no inline comments - so the reviews.
+ *
+ * Counters not held yet (a meta part kept from before step B4a) read their parts once.
+ */
+export function metaParts(before, after) {
+  const b = before?.value;
+  const a = after?.value;
+
+  if (!b || !a) {
+    return [];
+  }
+  const parts = [];
+
+  if (b.headSha !== a.headSha) {
+    parts.push('files', 'commits', 'checks');
+  }
+  if (b.baseRef !== a.baseRef) {
+    parts.push('files', 'commits');
+  }
+  if (b.additions !== a.additions || b.deletions !== a.deletions || b.changedFiles !== a.changedFiles) {
+    parts.push('files');
+  }
+  const was = before.counts;
+  const now = after.counts || {};
+
+  if (!was) {
+    parts.push('discussion', 'comments', 'commits');
+  } else {
+    if (was.comments !== now.comments) {
+      parts.push('discussion');
+    }
+    if (was.reviewComments !== now.reviewComments) {
+      parts.push('comments');
+    }
+    if (was.commits !== now.commits) {
+      parts.push('commits');
+    }
+  }
+  if (!sameJson(b.reviewers, a.reviewers) || !sameJson(b.reviewTeams, a.reviewTeams)) {
+    parts.push('reviews');
+  }
+  if (!parts.length && b.updatedAt !== a.updatedAt) {
+    const quiet = (m) => ({
+      ...m, updatedAt: null, mergeable: null, mergeableState: null,
+    });
+
+    if (sameJson(quiet(b), quiet(a))) {
+      parts.push('reviews');
+    }
+  }
+
+  return partsUnion(parts);
+}
+
+/** Whether an item is still open: only an open one is revalidated. One not read yet counts as open. */
+export function itemOpen(item) {
+  const m = item?.detail?.meta;
+
+  if (!m) {
+    return true;
+  }
+  if (item.kind === 'issue') {
+    return String(m.state || '').toLowerCase() === 'open';
+  }
+
+  return !m.merged && m.state !== 'CLOSED';
+}
 
 /** The newest run of each check, by name: a re-run replaces the run it re-ran. */
 export function latestRuns(checkRuns) {
@@ -301,6 +535,49 @@ export function ciFromRest(checkRuns, statuses) {
   }
 
   return { pending, failing, total, failingUrl };
+}
+
+/** The conclusions a failing check is listed for: a cancelled or blocked run is not a pass either. */
+export const CI_BAD_CONCLUSIONS = ['failure', 'timed_out', 'startup_failure', 'action_required', 'cancelled'];
+
+/** The Actions job behind a check run's link, or null for a check that is not one. */
+export function ciJobId(url) {
+  const m = String(url || '').match(/\/job\/(\d+)/);
+
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * A pull request's failing checks from its held parts: what GET /github/ci/{o}/{r}/{n} answers,
+ * `{pr, sha, checks}`, in the shape it answered when it read the pull request and both check
+ * resources itself on every call (before step B4a). Each failing run with what it said of itself,
+ * then each failing status.
+ */
+export function ciFromParts(num, parts) {
+  const sha = parts?.meta?.value?.headSha || '';
+  const checks = latestRuns(parts?.checkRuns?.value)
+    .filter((r) => CI_BAD_CONCLUSIONS.includes(String(r.conclusion || '').toLowerCase()))
+    .map((r) => ({
+      id:          r.id,
+      kind:        'check',
+      name:        r.name,
+      conclusion:  r.conclusion,
+      url:         r.html_url,
+      title:       r.output?.title || null,
+      summary:     (r.output?.summary || '').slice(0, 600) || null,
+      annotations: r.output?.annotations_count || 0,
+      jobId:       ciJobId(r.details_url || r.html_url),
+    }));
+
+  for (const st of parts?.statuses?.value?.statuses || []) {
+    if (['failure', 'error'].includes(String(st.state || '').toLowerCase())) {
+      checks.push({
+        id: st.id, kind: 'status', name: st.context, conclusion: st.state, url: st.target_url, title: st.description || null, summary: null, annotations: 0, jobId: null,
+      });
+    }
+  }
+
+  return { pr: num, sha, checks };
 }
 
 /**
@@ -471,19 +748,40 @@ export function itemSummary(item, now) {
 
 // ── The clock read ───────────────────────────────────────────────────────────────────────────
 
-/** One query for many items' clocks: when each was last touched, its head, and its checks. */
-export function clockQuery(refs) {
+/**
+ * The media type the clock query is sent with. `mergeStateStatus` was introduced behind GitHub's
+ * merge-info preview; asking for the preview makes the field there whether or not it still needs
+ * asking for, and GitHub ignores a preview it no longer has. gh sends the same for the same field.
+ */
+export const CLOCK_ACCEPT = 'application/vnd.github.merge-info-preview+json';
+
+/** The fields step B4a added to the clock, which a GitHub that refuses them is asked without. */
+export const CLOCK_MERGE_FIELDS = ['mergeable', 'mergeStateStatus', 'reviewDecision'];
+
+/**
+ * One query for many items' clocks: when each was last touched, its head, its checks, and (with
+ * `merge`, since step B4a) whether it can be merged and what its reviews decided - the two things
+ * that move with no `updatedAt`, which the ten-minute revalidation used to exist for. Scalars, so
+ * they cost no rate-limit points.
+ */
+export function clockQuery(refs, { merge = true } = {}) {
+  const pull = `updatedAt state headRefOid${ merge ? ` ${ CLOCK_MERGE_FIELDS.join(' ') }` : '' }`;
   const fields = refs.map((r, i) => {
     const [owner, name] = r.repo.split('/');
 
     return `c${ i }: repository(owner: ${ JSON.stringify(owner) }, name: ${ JSON.stringify(name) }) { issueOrPullRequest(number: ${ Number(r.number) }) {
       __typename
       ... on Issue { updatedAt state }
-      ... on PullRequest { updatedAt state headRefOid commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
+      ... on PullRequest { ${ pull } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
     } }`;
   });
 
   return `query { rateLimit { remaining resetAt } ${ fields.join('\n') } }`;
+}
+
+/** Whether a failed clock query was GitHub refusing the fields step B4a added, so it is asked without them. */
+export function clockFieldsRefused(message) {
+  return new RegExp(`\\b(${ CLOCK_MERGE_FIELDS.join('|') })\\b`).test(String(message || ''));
 }
 
 export function clockOf(node) {
@@ -492,24 +790,61 @@ export function clockOf(node) {
   }
 
   return {
-    kind:      node.__typename === 'PullRequest' ? 'pr' : 'issue',
-    updatedAt: node.updatedAt || '',
-    state:     node.state || '',
-    head:      node.headRefOid || '',
-    checks:    node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state || '',
+    kind:       node.__typename === 'PullRequest' ? 'pr' : 'issue',
+    updatedAt:  node.updatedAt || '',
+    state:      node.state || '',
+    head:       node.headRefOid || '',
+    checks:     node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state || '',
+    mergeable:  node.mergeable || '',
+    mergeState: node.mergeStateStatus || '',
+    decision:   node.reviewDecision || '',
   };
+}
+
+/**
+ * The parts a clock that moved says to read, since step B4a; none when it did not move.
+ *
+ *   - a new head is a push, to the pull request's branch or a fork's: meta, files, commits, checks;
+ *   - the checks' rollup is the checks;
+ *   - the state, the mergeability, or `updatedAt` is meta - and a meta read that changed says
+ *     which other parts moved with it (metaParts), so a comment the feed has not delivered yet is
+ *     still read, from its counter;
+ *   - the review decision is the reviews, and meta for the reviewer it took off the list.
+ *
+ * Mergeability moving to UNKNOWN is GitHub working it out again (its base moved); its answer
+ * moves the clock again, and that is read. No last clock, or a different kind of item, is a full
+ * read: nothing says what happened in between.
+ */
+export function clockParts(before, after) {
+  if (!after) {
+    return [];
+  }
+  if (!before || before.kind !== after.kind) {
+    return [...PULL_PARTS];
+  }
+  const moved = (key) => (before[key] || '') !== (after[key] || '');
+  const settled = (key) => moved(key) && after[key] !== 'UNKNOWN';
+  const parts = [];
+
+  if (moved('head')) {
+    parts.push(...PUSH_PARTS);
+  }
+  if (moved('checks')) {
+    parts.push('checks');
+  }
+  if (moved('state') || moved('updatedAt') || settled('mergeable') || settled('mergeState')) {
+    parts.push('meta');
+  }
+  if (moved('decision')) {
+    parts.push('reviews', 'meta');
+  }
+
+  return partsUnion(parts);
 }
 
 /** Whether a clock says the item moved since the last one. No last clock is a yes: read it once. */
 export function clockMoved(before, after) {
-  if (!after) {
-    return false;
-  }
-  if (!before) {
-    return true;
-  }
-
-  return before.updatedAt !== after.updatedAt || before.state !== after.state || before.head !== after.head || before.checks !== after.checks;
+  return clockParts(before, after).length > 0;
 }
 
 // ── The event feed ───────────────────────────────────────────────────────────────────────────
@@ -525,7 +860,9 @@ export function newerId(a, b) {
 /**
  * What a page of a repository's events (newest first) says moved since the event `after`.
  *
- *   - `numbers`: the issues and pull requests named, each with what happened to it last.
+ *   - `numbers`: the issues and pull requests named, each with what happened to it last and
+ *     (since step B4a) `parts`, the parts every event naming it moved (eventParts), together. An
+ *     event of a type not in the map that names an issue or pull request reads all of it.
  *   - `branches`: branches pushed to - a pull request from this repository's own branch moved.
  *   - `concerns`: something new may involve the viewer (a review asked of them, an assignment) -
  *     the lists of their work want reading again sooner than their own poll would.
@@ -584,10 +921,22 @@ export function feedMoves(events, { after = '', me = '' } = {}) {
       break;
     }
     default:
+      // A type this does not know that still names an issue or a pull request: read all of it.
+      number = Number(p.pull_request?.number || p.issue?.number || p.number) || 0;
       break;
     }
-    if (number && !numbers.has(number)) {
-      numbers.set(number, { type: e.type, action: p.action || '', actor: e.actor?.login || '', at: e.created_at || '' });
+    if (!number) {
+      continue;
+    }
+    const parts = eventParts(e.type, p.action || '');
+    const held = numbers.get(number);
+
+    if (held) {
+      held.parts = partsUnion(held.parts, parts);
+    } else {
+      numbers.set(number, {
+        type: e.type, action: p.action || '', actor: e.actor?.login || '', at: e.created_at || '', parts,
+      });
     }
   }
 

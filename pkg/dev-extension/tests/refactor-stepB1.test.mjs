@@ -241,7 +241,8 @@ test('revalidation sends each part\'s ETag; unchanged parts answer 304 and the r
   await svc.detail('o/r', 5, 'pr');
   const before = gh.calls.length;
 
-  svc.state.revalidateAt = 0;
+  // Due for revalidation: since step B4a an open item is, an hour after its last whole read.
+  svc.state.items.get('o/r#5').fullAt = 0;
   svc.wanted(WANTED);
   await svc.tick();
   await settle(svc);
@@ -296,11 +297,15 @@ test('the clock: an item whose clock moved is read, one whose clock did not is n
   await settle(svc);
   assert.equal(restCalls(gh, '/repos/o/r/pulls/5').filter((c) => c.path === '/repos/o/r/pulls/5').length + restCalls(gh, '/repos/o/r/pulls/5?').length, metaReads, 'a still clock reads nothing');
 
+  // Since step B4a a moved clock reads the parts it moved: a rollup that moved is the checks alone.
+  const checkReads = restCalls(gh, '/repos/o/r/commits/abc/check-runs').length;
+
   gh.gh.clock.checks = 'FAILURE';
   svc.state.clock.nextAt = 0;
   await svc.tick();
   await settle(svc);
-  assert.ok(restCalls(gh, '/repos/o/r/pulls/5').filter((c) => c.path === '/repos/o/r/pulls/5').length > metaReads, 'a moved clock reads the item');
+  assert.ok(restCalls(gh, '/repos/o/r/commits/abc/check-runs').length > checkReads, 'a moved clock reads the item');
+  assert.equal(restCalls(gh, '/repos/o/r/pulls/5').filter((c) => c.path === '/repos/o/r/pulls/5').length, metaReads, 'and only what moved');
 });
 
 test('the feed: what it names is read, what concerns the viewer is streamed, and a quiet feed is a 304', async() => {

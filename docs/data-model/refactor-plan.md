@@ -60,7 +60,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 5 | `/vpn`, `/tools` and secrets pushed, with adaptive floors | done | 0.3.759 |
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
-| B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | doing (B1-B3 done; B4 next) | 0.3.779- |
+| B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | doing (B1-B3 done; B4a built, not released) | 0.3.779- |
 | C | ui-aggregator-api as an aggregated API that knows the caller | todo | |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
 | 10 | One Kubernetes informer in dev-api | todo | |
@@ -275,7 +275,7 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
 | B1 | The service, its install, the token reader, the GitHub client and the GitHub store moved into it; dev-api calls it for every GitHub use and follows its change stream to push the same hub topics. | dev-api's `GET /system/calls` has no `github:*` key and external-services-api's (through dev-api's `GET /system/external-services-api`) has them; My Work, Focus and a workspace page show PR data as before; a GitHub change reaches a page through the hub (below). |
 | B2 | Jira and Confluence move. | dev-api's `jira:rest` and `confluence:rest` → 0, and the service's `jira:rest GET` (and `confluence:rest GET` after a search) carry them; My Work's Jira tab, a bug workspace's stage and its triage panel read as before (below). |
 | B3 | The agents' credential helper: git and gh get credentials from the service, asked as the workspace's own account (as built, not the agent pod's: below); dev-api stops reading GH_TOKEN for a new workspace's environment. | No GH_TOKEN in a new workspace's environment or files; `git ls-remote`, `git fetch`, `gh api user` and `gh pr list` work in it; an existing workspace unchanged (below). |
-| B4 | Steps 15, 16 and 20: targeted reads, queues served from the store, the browser stops calling GitHub, store-backed events. | As written for those steps in `proposed-model.md` §6. |
+| B4 | Steps 15, 16 and 20: targeted reads, queues served from the store, the browser stops calling GitHub, store-backed events. B4a is step 15 (below); 16 and 20 follow. | As written for those steps in `proposed-model.md` §6; B4a's, without writing to GitHub, below. |
 
 ### B3, verified (0.3.782)
 
@@ -539,6 +539,129 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
   counting the answers. On an existing workspace: no `dev.rancher.io/git-credentials` label, `bin/gh` still
   the link to the shared gh, no `bin/git-credential-dev`, `.env`'s GH_TOKEN line and `.git-credentials`
   still there, and its pod and the agent pod not restarted.
+
+### B4a, as built (step 15: GitHub targeted reads)
+
+- **Where.** All of it is external-services-api's GitHub store: the pure half in `ext-api/github-store.mjs`
+  (the maps, the clock, `metaParts`, `ciFromParts`), the reading in `ext-api/github-service.mjs`. dev-api's
+  bundle did not change (one comment in its source, which the bundle strips). The page lost its two GitHub
+  lookups of a fix's pull request (below).
+- **Parts.** A pull request is read as seven parts: `meta` (`pulls/n`), `files`, `comments` (inline),
+  `discussion` (the conversation tab), `reviews`, `commits`, and `checks` (the head's check runs and its
+  combined status, read together). An issue is one GraphQL read whatever moved. Every mark on an item
+  carries the parts it names; the marks are put together until a read takes them; a read of an item with no
+  meta held, a page's read of an item nothing holds, a page's refresh and a mark whose reason is not known
+  read all seven.
+- **The event-to-part map** (`EVENT_PARTS`, `PULL_ACTION_PARTS`, `eventParts`):
+
+  | Feed event | Parts read |
+  |---|---|
+  | `IssueCommentEvent` | discussion |
+  | `PullRequestReviewEvent` | reviews, comments |
+  | `PullRequestReviewCommentEvent` | comments, reviews |
+  | `PullRequestReviewThreadEvent` | comments |
+  | `IssuesEvent` (on a pull request's number) | meta |
+  | `PushEvent` to a held pull request's own branch | meta, files, commits, checks |
+  | `PullRequestEvent` `synchronize` | meta, files, commits, checks |
+  | `PullRequestEvent` `closed`, `reopened`, `edited`, `(un)assigned`, `(un)labeled`, `review_requested`, `review_request_removed`, `ready_for_review`, `converted_to_draft`, `(de)milestoned`, `(un)locked`, `auto_merge_enabled/disabled` | meta |
+  | `PullRequestEvent` `opened`, or any action not listed | all |
+  | Any other type that names an issue or pull request | all |
+
+  Every event naming an item since the last one seen counts: their parts are put together
+  (`feedMoves(...).numbers.get(n).parts`).
+- **The clock** asks each pull request also for `mergeable`, `mergeStateStatus` and `reviewDecision`
+  (scalars, no extra rate-limit points), sent with the `merge-info-preview` media type because
+  `mergeStateStatus` was introduced behind that preview (gh sends the same). A GitHub that refuses the
+  fields fails the whole query, so the service asks again without them and keeps doing so for the life of
+  the process (`/github/status` `clock.fields: "plain"`, `plainBecause`); mergeability is then seen only by
+  the hourly revalidation. What a moved clock reads (`clockParts`): a new head, meta + files + commits +
+  checks; the rollup, checks; the state, `updatedAt` or a mergeability that settled, meta; the decision,
+  reviews + meta. Mergeability moving to UNKNOWN is GitHub recomputing after its base moved and reads
+  nothing; the answer that follows does. An item's first clock (`why: clock-first`) reads it whole, because
+  nothing says what it showed before, and schedules no recheck.
+- **What a meta read says** (`metaParts`, when the meta part came back changed): GitHub's counters are kept
+  beside it (`comments`, `review_comments`, `commits`, not in the detail, so the pushed shape is unchanged).
+  A new head reads files, commits and checks (a push to a fork, which no feed of ours carries); a new base,
+  files and commits; a moved size, files; a moved counter, its part (so a comment is read from the clock's
+  `updatedAt` within 20 s even when the feed is late); a changed list of requested reviewers, reviews; an
+  `updatedAt` that moved with nothing else in meta (a review with no inline comments), reviews.
+- **Rechecks** repeat only the parts of the read that found nothing (`recheckParts`), once, 15 s later.
+- **Revalidation** is per item: an open pull request or issue is read whole an hour after its last whole
+  read (`fullAt`, kept on disk); a closed or merged one never (the clock and the feed still watch it).
+- **Other marks.** dev-api's events poll (`POST /github/mark`, `why: events-poll`) reads meta and what meta
+  says, since what its light read compares (`updatedAt`, head, checks) is what the store's own clock reads
+  every 20 s. A write is confirmed (3, 10, 30 s) by reading only the parts its own edits touched, with meta
+  (`writeParts`; a re-run reads checks; a branch removed reads all). The viewer's pending review comments are
+  read with the reviews or the inline comments, and kept by a read of neither.
+- **`/ci` from the store.** The check-runs part keeps `id` and `output` (`title`, `summary` cut at 600,
+  `annotations_count`), the status part `id` and `description`; parts carry a `shape` (`PART_SHAPE`: meta,
+  checkRuns and statuses are 2) and one held in an older shape is read without its ETag the next time it is
+  read. `GET /github/ci/{o}/{r}/{n}` answers `{pr, sha, checks}` from the parts, in exactly the shape the
+  three live reads gave (a test runs the old code against the same fixtures): no GitHub call for a held pull
+  request whose checks have finished; while some still run, the two check resources are read again first, at
+  most every 15 s (a run that fails after another already has moves no rollup, so the clock cannot see it); a
+  pull request nothing holds is read whole and held 30 minutes, like a page's read; checks held in B1's shape
+  are read once; an issue's number is a 404. The read is the store's, as the standing owner, where it was the
+  caller's: the same person on this cluster. One check's detail and log are read live, as before.
+- **Kept on disk.** Each item's file also keeps the clock its detail is known to show (the one its last read
+  began under) and `fullAt`, and a load restores the pending review comments and an issue's read (B1 saved
+  them and did not load them, which was harmless while every read was whole). A restart reads only what moved
+  while nothing was reading.
+- **`/github/status`** gains `readsBy` (reads by reason: `clock`, `clock-first`, `feed`, `recheck`,
+  `revalidate`, `events-poll`, `confirm`, `write`, `refresh`, `asked`, `ci`, `new`), `partReads` (by part,
+  `issue` for an issue read), `parts` on each `recent` change and `waiting` item, `clock.fields` and
+  `plainBecause`, and `revalidate` `{every, open, closed, marked}`. Additive: no answer changed shape, so the
+  service stays version 3, its GitHub frames 1, and `EXT_SERVICES_SINCE` is as it was.
+- **The browser.** `linkedPullRequest` and `branchPullRequest` (github.ts, two GraphQL queries with the
+  person's token) are deleted, with `noteBranch`, which only fed the second. The rail passes the status's
+  `pr` to the PR tab (`(status && status.pr) || pr`), the tab opens its pull request when the status names
+  one later, and workspace-status.ts's own derivation (only for a dev-api that does not derive statuses)
+  takes the pull request the status last named. The status already carried it: dev-api's tick sets a fix's
+  `pr` from `linkedPullRequestOf`/`branchPullRequestOf` (every tick while there is none, every 15 minutes
+  after), with `title` and the PR link.
+- **Sizes.** dev-api unchanged at 698,055 bytes (721,890 as the PUT carries it, measured as the size test does);
+  external-services-api 138,278 (143,041), up from 127,945 (132,377).
+- **What the counter should show.** Idle, the service's GitHub calls are now the clock (3 GraphQL a
+  minute), the feeds (about one 304 a minute a repository), dev-api's events poll (GraphQL) and
+  revalidation, which falls from every held item every 10 minutes (about 9 REST calls a pull request, 1
+  GraphQL an issue) to the open ones once an hour; a hint costs the parts it names (1-4 calls, often 304s)
+  where it cost 9 and 9 again for its recheck; a red Focus card's `/ci` costs nothing where it cost 3. The
+  calls dev-api makes through the narrow routes for an open PR page (review threads, files at a ref) are not
+  this step's and still count.
+- **Rollout.** Only the service's source changes, so only external-services-api rolls (and the page bundle
+  ships); no RBAC, Deployment, route or version change; the agent seed is untouched, so agents-api is not
+  restarted and the agent pod does not roll. Every item's file predates B4a, so on its first clock each held
+  item is read whole once (about 9 REST calls a pull request, its meta and check parts without ETags because
+  their shape changed; 1 GraphQL an issue), three at a time; that is what every B1-B3 restart cost, and from
+  then on a restart costs only what moved. An older tab keeps its own linked-PR lookups until it is
+  reloaded.
+- **Rolling back** to B3: B3's service ignores the new fields in the files and parts (`clock`, `fullAt`,
+  `shape`, `counts`, the runs' `id` and `output`) and reads `/ci` live again; nothing to clean up.
+- **Not covered.** The new clock fields and the preview media type are unverified against GitHub until the
+  release; the fallback keeps the clock working if they are refused. A comment edit moves no counter and may
+  not move `updatedAt`; it is read when the feed reports it or at the hourly revalidation.
+- **To verify, passively (no activity on the owner's repositories).** Read-only, after the `dev-system` pods
+  have settled and the first-clock reads are done (`/github/status` `waiting` empty, `readsBy['clock-first']`
+  about the number of held items):
+  - **The counter:** dev-api's `GET /system/external-services-api?minutes=10`, `calls`: `github:rest GET`,
+    `github:graphql`, `github:304` a minute, against B1's 6.3, 4.3 and 3 at idle; take a second reading with a
+    workspace's PR page open.
+  - **The reads:** dev-api's `GET /github/status`: `clock.fields` is `mergeability` (else `plainBecause` says
+    why); `partReads` grows mostly in `meta`, `checks` and `discussion`, `files` and `commits` only with
+    pushes; `readsBy.revalidate` grows by about the open items an hour, `revalidate.closed` are never read.
+  - **A real change landing:** pick a held open pull request in a busy shared repository (rancher/dashboard)
+    that other people comment on, review and push to. Note its `rev` and `changedAt`
+    (`GET /github/items/{owner}/{name}/{n}`) and watch `/github/status` `recent`. Someone else's comment shows
+    as `{why: feed, parts: [discussion]}` or `{why: clock, parts: [meta, discussion]}` (whichever saw it
+    first); a review as `[comments, reviews]` (feed) or `[meta, reviews]` (clock); a push from a fork as
+    `{why: clock, parts: [meta, files, commits, checks]}`; CI finishing as `{why: clock, parts: [checks]}`; a
+    merge to the base branch as `{why: clock, parts: [meta]}` on the open pull requests whose mergeability it
+    changed. The item's `changedAt` less the comment's or review's time on GitHub is the latency (about 20 s
+    by the clock, up to about 60 s plus GitHub's event delay by the feed).
+  - **`/ci`:** with a red Focus card showing, `github:rest GET` does not move when the card or its
+    neighbours draw.
+  - **The page:** opening a fix workspace's PR tab adds no `github:graphql` to `window.__devCalls.report(5)`,
+    and the tab shows the pull request the rail's status names.
 
 ## Verification rules
 

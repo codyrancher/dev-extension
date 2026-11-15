@@ -5338,6 +5338,10 @@ export default {
         />
       </DevModal>
 
+      <!--
+        The PR panel takes the status's pull request: a fix's is the one dev-api's status names (step
+        B4a), where the panel used to ask GitHub itself which pull request closes the issue.
+      -->
       <DevModal
         v-if="modal"
         size="large"
@@ -5351,7 +5355,7 @@ export default {
         <WorkspacePr
           v-else-if="modal === 'pr'"
           :workspace="workspace"
-          :pr="pr"
+          :pr="(status && status.pr) || pr"
           :issue="issue"
         />
         <WorkspaceBrowser

@@ -21,7 +21,7 @@ import {
 import type { DiffRow } from './components/pr/diff';
 import { latestAgentReport } from './conversations';
 import { devFetch, workspaceMediaListUrl, workspaceMediaFileUrl } from './api';
-import { noteCoded, noteBranch, isBot, repoOf, STAGE_LABELS } from './workspace-status';
+import { noteCoded, isBot, repoOf, STAGE_LABELS } from './workspace-status';
 import type { WorkspaceStatus, Stage } from './workspace-status';
 import { artifactKind } from './artifact-kind';
 import { jiraDetail, jiraProposal, JIRA_BASE } from './jira';
@@ -736,10 +736,10 @@ export async function gatherEvidence(workspace: string, status: WorkspaceStatus,
       have.branch = r.v;
       have.failed = { ...have.failed, branch: !r.ok };
       // The status module learns from here whether the branch has commits (assess vs code),
-      // whatever stage's column is being composed.
+      // whatever stage's column is being composed. Not the branch's name: the pull request it became
+      // is dev-api's status's to say (step B4a).
       if (r.v) {
         noteCoded(workspace, !!r.v.commits.length);
-        noteBranch(workspace, r.v.branch);
       }
     }),
     tried('artifacts', readArtifacts(workspace)).then((r) => {

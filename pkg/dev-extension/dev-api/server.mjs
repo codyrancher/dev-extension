@@ -1393,6 +1393,8 @@ async function repoOf(url) {
 // A pull request's failing checks, one check's failure and its whole log: GitHub and nothing else,
 // so external-services-api answers them whole since step B1 (ext-api/github-service.mjs), the log
 // read and cut where it is fetched rather than passed through here. The routes pass its answers on.
+// Since step B4a the failing checks come from its store, which holds each run with its id and what
+// it said, rather than from three GitHub reads a call; one check's detail and log are still read.
 
 async function ciFailures(repo, num) {
   return githubCall(`/github/ci/${ repo }/${ num }`);

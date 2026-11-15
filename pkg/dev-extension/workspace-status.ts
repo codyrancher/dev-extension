@@ -10,7 +10,7 @@ import { reactive } from 'vue';
 import { prDetail, DEFAULT_REPO, devApi } from './reviews';
 import { jiraDetail, JIRA_BASE } from './jira';
 import { jiraStageOf } from './jira-steps.mjs';
-import { linkedPullRequest, branchPullRequest, issueBody } from './github';
+import { issueBody } from './github';
 import {
   onConversations, heardConversations, conversationsCurrent, conversationsHeard,
 } from './conversations';
@@ -384,10 +384,10 @@ function numbers(name: string): { pr: number; issue: number; bug: string } {
 /**
  * The role each workspace's Installation asks for (LABEL_ROLE), told by whoever read it: the
  * sidebar's list, the workspace's own page. `developer` makes a workspace a fix whatever it is
- * called; with no issue in its name, its PR is the one from its checkout's branch.
+ * called; with no issue in its name, its PR is the one from its checkout's branch, which dev-api's
+ * status names.
  */
 const roles: Record<string, string> = {};
-const branches: Record<string, string> = {};
 
 export function noteRole(name: string, role: string): void {
   roles[name] = role || '';
@@ -427,11 +427,6 @@ export async function workspaceRepo(store: Parameters<typeof listApps>[0], works
   const fallback = apps.find((app) => app.id === DEFAULT_APP && app.repo) || apps.find((app) => !!app.repo);
 
   return (own || fallback)?.repo || DEFAULT_REPO;
-}
-
-/** The branch a workspace's checkout is on - told by the page, which reads the checkout. */
-export function noteBranch(name: string, branch: string): void {
-  branches[name] = branch || '';
 }
 
 /** Whether a workspace is its owner's own work: named for an issue, or labelled a developer's. */
@@ -721,7 +716,10 @@ async function readWork(name: string): Promise<Partial<WorkspaceStatus>> {
     };
   }
   if (isFix(name)) {
-    const n = await (issue ? linkedPullRequest(repo, issue) : branchPullRequest(repo, branches[name] || '')).catch(() => 0);
+    // Which pull request is the fix's is dev-api's status's to say (its `pr`); this tab no longer
+    // asks GitHub (step B4a). A dev-api that does not derive statuses has said none, so a fix read
+    // here has the pull request the status last named, if any.
+    const n = Number(workspaceStatusStore.byName[name]?.pr) || 0;
     const d = n ? await prDetail(n, repo) : null;
 
     if (n) {

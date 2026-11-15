@@ -19,8 +19,10 @@
 import {
   REPO_RE, itemKey, parseItemKey, itemFileName, newItem, takeDetail, isWanted, pullPaths, checkPaths, PART_FROM, assemblePull, latestRuns, ciFromRest,
   reviewCommentFrom, writeAllowed, writeEffect, withWrites, applyToIssue, opsFor, CONFIRM_MS,
-  ISSUE_QUERY, issueDetailFrom, itemSummary, itemGen, clockQuery, clockOf, clockMoved, feedMoves,
-  CLOCK_POLL_MS, FEED_POLL_MS, REVALIDATE_MS, VIEWED_KEEP_MS, READ_CONCURRENCY, RETRY_MS, CLOCK_BATCH,
+  ISSUE_QUERY, issueDetailFrom, itemSummary, itemGen, clockQuery, clockOf, clockParts, clockFieldsRefused, feedMoves,
+  CLOCK_POLL_MS, FEED_POLL_MS, REVALIDATE_MS, VIEWED_KEEP_MS, READ_CONCURRENCY, RETRY_MS, CLOCK_BATCH, CLOCK_ACCEPT,
+  PULL_PARTS, PUSH_PARTS, partsUnion, isFullRead, partShape, partCurrent, metaCounts, metaParts, writeParts, itemOpen,
+  CI_BAD_CONCLUSIONS, ciJobId, ciFromParts,
 } from './github-store.mjs';
 import { secretFromList } from '../secret-stores.mjs';
 
@@ -308,8 +310,11 @@ export function githubService({
     return body.data;
   }
 
-  /** A reply that can be partly an error - an id that resolves to nothing - and still be the rest. */
-  async function graphqlPartial(query, variables) {
+  /**
+   * A reply that can be partly an error - an id that resolves to nothing - and still be the rest.
+   * `accept` asks for a preview's fields (the clock's, CLOCK_ACCEPT).
+   */
+  async function graphqlPartial(query, variables, accept = '') {
     const token = await githubToken('');
 
     if (!token) {
@@ -317,7 +322,9 @@ export function githubService({
     }
     const response = await fetch('https://api.github.com/graphql', {
       method:  'POST',
-      headers: { authorization: `Bearer ${ token }`, 'content-type': 'application/json', 'user-agent': 'dev-extension' },
+      headers: {
+        authorization: `Bearer ${ token }`, 'content-type': 'application/json', 'user-agent': 'dev-extension', ...(accept ? { accept } : {}),
+      },
       body:    JSON.stringify({ query, variables }),
       // A request that never answers would hold the clock for good.
       signal:  AbortSignal.timeout(60_000),
@@ -338,14 +345,10 @@ export function githubService({
   }
 
   // -- CI --------------------------------------------------------------------------------------
-
-  const BAD_CONCLUSIONS = ['failure', 'timed_out', 'startup_failure', 'action_required', 'cancelled'];
-
-  function jobIdFrom(url) {
-    const m = String(url || '').match(/\/job\/(\d+)/);
-
-    return m ? Number(m[1]) : null;
-  }
+  //
+  // A pull request's failing checks are served from the store since step B4a (ghStoreCi, with the
+  // store below), which holds each run with its id and what it said; one check's annotations and
+  // log are read when asked, as they always were, since nothing else holds them.
 
   /**
    * How much of a job's log is kept, in characters.
@@ -500,43 +503,6 @@ export function githubService({
     };
   }
 
-  async function ciFailures(repo, num) {
-    const meta = await ghRest('GET', `/repos/${ repo }/pulls/${ num }`);
-    const sha = meta.head?.sha;
-
-    if (!sha) {
-      throw new Error('No head sha on the PR');
-    }
-
-    const [checkRuns, statuses] = await Promise.all([
-      ghRest('GET', `/repos/${ repo }/commits/${ sha }/check-runs?per_page=100`).catch(() => null),
-      ghRest('GET', `/repos/${ repo }/commits/${ sha }/status`).catch(() => null),
-    ]);
-    const checks = latestRuns(checkRuns)
-      .filter((r) => BAD_CONCLUSIONS.includes(String(r.conclusion || '').toLowerCase()))
-      .map((r) => ({
-        id:          r.id,
-        kind:        'check',
-        name:        r.name,
-        conclusion:  r.conclusion,
-        url:         r.html_url,
-        title:       r.output?.title || null,
-        summary:     (r.output?.summary || '').slice(0, 600) || null,
-        annotations: r.output?.annotations_count || 0,
-        jobId:       jobIdFrom(r.details_url || r.html_url),
-      }));
-
-    for (const st of statuses?.statuses || []) {
-      if (['failure', 'error'].includes(String(st.state || '').toLowerCase())) {
-        checks.push({
-          id: st.id, kind: 'status', name: st.context, conclusion: st.state, url: st.target_url, title: st.description || null, summary: null, annotations: 0, jobId: null,
-        });
-      }
-    }
-
-    return { pr: num, sha, checks };
-  }
-
   async function ciFailureDetail(repo, num, checkId) {
     const run = await ghRest('GET', `/repos/${ repo }/check-runs/${ checkId }`);
     const raw = await ghRest('GET', `/repos/${ repo }/check-runs/${ checkId }/annotations?per_page=50`).catch(() => []);
@@ -546,7 +512,7 @@ export function githubService({
 
     annotations.sort((a, b) => (a.level === 'failure' ? 0 : 1) - (b.level === 'failure' ? 0 : 1));
 
-    const jobId = jobIdFrom(run.details_url || run.html_url);
+    const jobId = ciJobId(run.details_url || run.html_url);
     let log = null;
 
     if (jobId) {
@@ -582,7 +548,7 @@ export function githubService({
    */
   async function ciFailureLog(repo, num, checkId) {
     const run = await ghRest('GET', `/repos/${ repo }/check-runs/${ checkId }`);
-    const jobId = jobIdFrom(run.details_url || run.html_url);
+    const jobId = ciJobId(run.details_url || run.html_url);
     const about = {
       pr: num, check: checkId, name: run.name || null, url: run.html_url || null,
     };
@@ -759,7 +725,7 @@ export function githubService({
     ]) : [null, null];
     const self = prs.find((p) => p.number === num) || null;
     const failingChecks = latestRuns(checkRuns)
-      .filter((r) => BAD_CONCLUSIONS.includes(String(r.conclusion || '').toLowerCase()))
+      .filter((r) => CI_BAD_CONCLUSIONS.includes(String(r.conclusion || '').toLowerCase()))
       .map((r) => ({
         name: r.name, conclusion: r.conclusion, url: r.html_url, title: r.output?.title || null, summary: (r.output?.summary || '').slice(0, 600) || null,
       }));
@@ -804,13 +770,34 @@ export function githubService({
   // them: the two that overlap while a release rolls do so for the second or two between the new
   // one being Ready and the old one taking its SIGTERM, and the files they write are whole-or-nothing.
   // What the store holds is still decided by dev-api, which knows the workspaces (PUT /github/wanted).
+  //
+  // Since step B4a a read is of the parts that moved, not of all of them: every mark carries the
+  // parts it names (github-store.mjs says which, for each thing that moves an item), the marks on an
+  // item are put together until it is read, and a read asks for those parts and whatever its meta
+  // says moved with them. An open item is read whole once an hour; a closed one never is.
 
   const GH_STORE_DIR = dir;
   const GH_STORE_TICK_MS = 5_000;
   /** How often who wants what is worked out again: the workspace list, and the items each is about. */
   const GH_WANTED_MS = 15_000;
-  /** A read the clock or the feed asked for that found nothing new is tried once more this much later. */
+  /**
+   * A read the clock or the feed asked for that found nothing new is tried once more this much
+   * later, for the same parts: GitHub's REST answers can trail what its clock and feed already say.
+   */
   const GH_RECHECK_MS = 15_000;
+  /**
+   * How long a pull request's failing checks are answered from the store while some of them are
+   * still running, before /github/ci reads the two check resources again. A run finishing while
+   * another has already failed moves no rollup, so the clock does not see it.
+   */
+  const GH_CI_FRESH_MS = 15_000;
+  /**
+   * A mark from outside this process, by its reason, to the parts it reads. dev-api's events poll
+   * marks what its own light read saw move - `updatedAt`, the head or the checks, which this
+   * process's clock reads every twenty seconds too - so meta, and whatever meta says moved with it.
+   * A reason not here is read whole.
+   */
+  const GH_MARK_PARTS = { 'events-poll': ['meta'] };
   /** Short of GraphQL points: the clock slows to this, so the last of them are not spent here. */
   const GH_CLOCK_SLOW_MS = 2 * 60_000;
 
@@ -832,11 +819,21 @@ export function githubService({
     /** repo -> its event feed: { etag, newest, nextAt, at, error, moved } */
     feeds:        new Map(),
     clock:        { at: 0, nextAt: 0, error: '', items: 0 },
+    /** When the last revalidation was marked, and how many items it has marked. */
     revalidateAt: 0,
+    revalidated:  0,
+    /**
+     * Why the clock is asked without the fields step B4a added ('' while it asks for them): GitHub
+     * refused them once, and a clock that reads less is better than one that reads nothing.
+     */
+    clockPlain:   '',
     wantedAt:     0,
     restRate:     null,
     graphRate:    null,
     reads:        0,
+    /** Reads by what asked for them, and parts read by name, since this process started (B4a). */
+    readsBy:      {},
+    partReads:    {},
     changes:      0,
     draining:     0,
     /** The last few changes, newest first, for GET /github/status. */
@@ -864,9 +861,18 @@ export function githubService({
         continue;
       }
       // An item saved before items had a gen keeps 0, which is the same on every load and replica.
+      // Its clock, the one its kept detail is known to show (since step B4a), is where the first
+      // clock read after a restart starts from: what moved while nothing was reading is read, and no
+      // more. A file from before B4a has none, so its item is read whole once. Its last whole read
+      // was its last read before B4a, when every read was whole. The pending review's comments and
+      // the issue's own read come back too: a read of other parts is assembled with them.
       const item = Object.assign(newItem(ref.repo, ref.number), {
         kind: doc.kind || '', rev: Number(doc.rev) || 1, born: Number(doc.born) || 0, hash: doc.hash || '', detail: doc.detail, parts: doc.parts || {}, readAt: Number(doc.readAt) || 0, changedAt: Number(doc.changedAt) || 0,
+      }, {
+        pending: Array.isArray(doc.pending) ? doc.pending : [], issueRead: doc.issueRead || null, fullAt: Number(doc.fullAt ?? doc.readAt) || 0, clock: doc.clock || null, readClock: doc.clock || null,
       });
+
+      item.savedClock = JSON.stringify(doc.clock || null);
 
       // Who wants it is worked out on the first tick; until then it is kept as if a page had asked.
       item.roles.viewedUntil = Date.now() + VIEWED_KEEP_MS;
@@ -878,8 +884,9 @@ export function githubService({
   function ghStoreSave(item) {
     try {
       ghWriteDoc(`${ GH_STORE_DIR }/${ itemFileName(item.key) }`, {
-        key: item.key, repo: item.repo, number: item.number, kind: item.kind, rev: item.rev, born: item.born, hash: item.hash, detail: item.detail, parts: item.parts, pending: item.pending, issueRead: item.issueRead, readAt: item.readAt, changedAt: item.changedAt,
+        key: item.key, repo: item.repo, number: item.number, kind: item.kind, rev: item.rev, born: item.born, hash: item.hash, detail: item.detail, parts: item.parts, pending: item.pending, issueRead: item.issueRead, readAt: item.readAt, fullAt: item.fullAt || 0, changedAt: item.changedAt, clock: item.readClock || null,
       });
+      item.savedClock = JSON.stringify(item.readClock || null);
     } catch (e) {
       console.error(`[external-services-api] github store: ${ item.key } could not be saved:`, e.message || e);
     }
@@ -905,11 +912,16 @@ export function githubService({
     return item;
   }
 
-  /** Say an item wants reading. The first reason given is the one kept; it only says why. */
-  function ghStoreMark(item, why) {
+  /**
+   * Say an item wants reading, and which of its parts (all of them unless said). The first reason
+   * given is the one kept, since it only says why; the parts of every mark are kept, together, until
+   * a read takes them.
+   */
+  function ghStoreMark(item, why, parts = PULL_PARTS) {
     if (!item.dirty) {
       item.dirty = why;
     }
+    item.want = partsUnion(item.want || [], parts);
     setImmediate(ghStoreDrain);
   }
 
@@ -1034,7 +1046,7 @@ export function githubService({
       const held = ghStore.items.get(itemKey(String(ref?.repo || ''), Number(ref?.number) || 0));
 
       if (held) {
-        ghStoreMark(held, why);
+        ghStoreMark(held, why, GH_MARK_PARTS[why] || PULL_PARTS);
         marked++;
       }
     }
@@ -1042,9 +1054,31 @@ export function githubService({
     return { marked };
   }
 
+  /**
+   * The clock query for these items, with the fields step B4a added unless GitHub has refused them.
+   * A refusal is GitHub's whole answer (a field it does not know fails the query, not the field), so
+   * the query is asked again without them, and from then on for the life of this process, with the
+   * reason in GET /github/status.
+   */
+  async function ghClockAsk(refs) {
+    if (!ghStore.clockPlain) {
+      try {
+        return await graphqlPartial(clockQuery(refs), {}, CLOCK_ACCEPT);
+      } catch (e) {
+        if (!clockFieldsRefused(e?.message)) {
+          throw e;
+        }
+        ghStore.clockPlain = String(e.message).slice(0, 300);
+        console.error(`[external-services-api] github store: GitHub refused the clock's mergeability fields, so the clock reads without them: ${ ghStore.clockPlain }`);
+      }
+    }
+
+    return graphqlPartial(clockQuery(refs, { merge: false }), {});
+  }
+
   /** What an item is, when nothing has said: one clock read answers it. */
   async function ghStoreKindOf(item) {
-    const answer = await graphqlPartial(clockQuery([item]), {});
+    const answer = await ghClockAsk([item]);
     const clock = clockOf(answer.data?.c0?.issueOrPullRequest);
 
     if (!clock) {
@@ -1054,19 +1088,31 @@ export function githubService({
     item.clock = clock;
   }
 
-  /** A pull request's resources, each revalidated with its ETag; true when the detail changed. */
-  async function readPullItem(item) {
+  /**
+   * A pull request's parts, each revalidated with its ETag: those `want` names, and whatever a meta
+   * read that changed says moved with them (metaParts). An item with no meta held yet is read whole.
+   * Answers whether the detail changed and which parts were asked for.
+   *
+   * Meta goes first, with the rest asked for alongside it, because what it says decides what else
+   * is read; the checks come last, because which commit they are read for is meta's head.
+   */
+  async function readPullItem(item, want = PULL_PARTS) {
     const { repo, number } = item;
     const paths = pullPaths(repo, number);
     const parts = { ...item.parts };
+    const asked = new Set(!parts.meta || isFullRead(want) ? PULL_PARTS : want);
     const readPart = async(name, apiPath, optional) => {
-      const held = parts[name]?.path === apiPath ? parts[name] : null;
+      const had = parts[name];
+      // A part held in an older shape is read without its ETag: a 304 would keep the old shape.
+      const held = had?.path === apiPath && partCurrent(name, had) ? had : null;
 
       try {
         const got = await ghConditional(apiPath, held);
 
         if (got.status !== 304) {
-          parts[name] = { path: apiPath, etag: got.etag, value: PART_FROM[name](got.body) };
+          parts[name] = {
+            path: apiPath, etag: got.etag, shape: partShape(name), value: PART_FROM[name](got.body), ...(name === 'meta' ? { counts: metaCounts(got.body) } : {}),
+          };
         }
       } catch (e) {
         // A part that would not read this time is kept as it was and read again next time. The
@@ -1076,30 +1122,49 @@ export function githubService({
         }
       }
     };
+    const others = ['files', 'comments', 'discussion', 'reviews', 'commits'];
+    const before = parts.meta;
 
     await Promise.all([
-      readPart('meta', paths.meta, false),
-      ...['files', 'comments', 'discussion', 'reviews', 'commits'].map((name) => readPart(name, paths[name], true)),
+      ...(asked.has('meta') ? [readPart('meta', paths.meta, false)] : []),
+      ...others.filter((name) => asked.has(name)).map((name) => readPart(name, paths[name], true)),
     ]);
+    // What meta says moved that nothing named: a push to a fork, a new base, a comment the feed has
+    // not delivered yet. Read now, in the same read, so the change lands whole.
+    if (parts.meta !== before) {
+      const more = metaParts(before, parts.meta).filter((name) => !asked.has(name));
+
+      more.forEach((name) => asked.add(name));
+      await Promise.all(more.filter((name) => others.includes(name)).map((name) => readPart(name, paths[name], true)));
+    }
     const sha = parts.meta?.value?.headSha;
 
     if (sha) {
       const checks = checkPaths(repo, sha);
 
-      await Promise.all([readPart('checkRuns', checks.checkRuns, true), readPart('statuses', checks.statuses, true)]);
+      // A new head reads its checks whatever was asked: the ones held are another commit's.
+      if (asked.has('checks') || parts.checkRuns?.path !== checks.checkRuns || parts.statuses?.path !== checks.statuses) {
+        asked.add('checks');
+        await Promise.all([readPart('checkRuns', checks.checkRuns, true), readPart('statuses', checks.statuses, true)]);
+        item.checksAt = Date.now();
+      }
     } else {
       delete parts.checkRuns;
       delete parts.statuses;
     }
     item.parts = parts;
-    const values = Object.fromEntries(Object.entries(parts).map(([name, part]) => [name, part.value]));
 
-    // The comments of the token owner's own unsubmitted review, which only the review gives.
-    item.pending = (await Promise.all((values.reviews || [])
-      .filter((r) => r.state === 'PENDING')
-      .map((r) => ghConditional(`/repos/${ repo }/pulls/${ number }/reviews/${ r.id }/comments?per_page=100`, null).then((got) => got.body || []).catch(() => [])))).flat();
+    // The comments of the token owner's own unsubmitted review, which only the review gives: read
+    // with the reviews or the comments, and kept as they were by a read of neither.
+    if (asked.has('reviews') || asked.has('comments') || !Array.isArray(item.pending)) {
+      const reviews = parts.reviews?.value || [];
 
-    return ghStoreTakePull(item);
+      item.pending = (await Promise.all(reviews
+        .filter((r) => r.state === 'PENDING')
+        .map((r) => ghConditional(`/repos/${ repo }/pulls/${ number }/reviews/${ r.id }/comments?per_page=100`, null).then((got) => got.body || []).catch(() => [])))).flat();
+    }
+
+    return { changed: ghStoreTakePull(item), parts: partsUnion([...asked]) };
   }
 
   /**
@@ -1139,29 +1204,49 @@ export function githubService({
   }
 
   /**
-   * Read an item now. One read at a time per item: a second asker waits on the first. A mark that
-   * arrives while it reads is kept, so what moved during the read is read again after it.
+   * Read an item now: the parts its marks named, all of them when nothing did. One read at a time
+   * per item: a second asker waits on the first. A mark that arrives while it reads is kept, so what
+   * moved during the read is read again after it.
    */
   function ghStoreRead(item) {
     if (item.inflight) {
       return item.inflight;
     }
     const why = item.dirty || 'asked';
+    const want = item.want || PULL_PARTS;
 
     item.dirty = '';
+    item.want = null;
     item.inflight = (async() => {
       try {
+        // The clock this read is known to show: the one it began under. What moved after it is
+        // marked by the tick that saw it, and read after this.
+        let clockAtRead = item.clock;
+
         if (!item.kind) {
           await ghStoreKindOf(item);
+          clockAtRead = item.clock;
         }
-        const changed = item.kind === 'issue' ? await readIssueItem(item) : await readPullItem(item);
+        const done = item.kind === 'issue' ? { changed: await readIssueItem(item), parts: ['issue'] } : await readPullItem(item, want);
 
-        ghStore.reads++;
-        if (changed) {
-          ghStoreChanged(item, why);
-        } else if (['clock', 'feed', 'refresh'].includes(why)) {
-          // GitHub's REST answers can trail what its clock or feed already said; look once more.
-          item.recheckAt = Date.now() + GH_RECHECK_MS;
+        ghStoreCountRead(why, done.parts);
+        if (item.kind === 'issue' || isFullRead(done.parts)) {
+          item.fullAt = Date.now();
+        }
+        item.readClock = clockAtRead || item.readClock || null;
+        if (done.changed) {
+          ghStoreChanged(item, why, done.parts);
+        } else {
+          if (['clock', 'feed', 'refresh'].includes(why)) {
+            // GitHub's REST answers can trail what its clock or feed already said; look once more,
+            // at the same parts.
+            item.recheckAt = Date.now() + GH_RECHECK_MS;
+            item.recheckParts = partsUnion(item.recheckParts || [], item.kind === 'issue' ? PULL_PARTS : done.parts);
+          }
+          // Nothing to show, but the clock it shows moved: kept, so a restart does not read it again.
+          if (item.detail && JSON.stringify(item.readClock) !== item.savedClock) {
+            ghStoreSave(item);
+          }
         }
       } catch (e) {
         const before = item.error;
@@ -1169,6 +1254,7 @@ export function githubService({
         item.error = String(e?.message || e).slice(0, 300);
         item.retryAt = Date.now() + RETRY_MS;
         item.dirty = item.dirty || why;
+        item.want = partsUnion(item.want || [], want);
         // A pull request's number that answers 404 may be an issue's: found out again next time.
         if (e?.status === 404 && !item.detail) {
           item.kind = '';
@@ -1189,6 +1275,15 @@ export function githubService({
     })();
 
     return item.inflight;
+  }
+
+  /** A read done, counted by what asked for it and by the parts it read, for GET /github/status. */
+  function ghStoreCountRead(why, parts) {
+    ghStore.reads++;
+    ghStore.readsBy[why] = (ghStore.readsBy[why] || 0) + 1;
+    for (const name of parts) {
+      ghStore.partReads[name] = (ghStore.partReads[name] || 0) + 1;
+    }
   }
 
   /** The reads that are due, a few at a time, the ones a person is waiting on first. */
@@ -1218,10 +1313,12 @@ export function githubService({
    * An item moved: kept, and told to the change stream, from which dev-api pushes it to whoever
    * watches it and derives its workspaces' stages again now.
    */
-  function ghStoreChanged(item, why) {
+  function ghStoreChanged(item, why, parts = []) {
     ghStore.rev++;
     ghStore.changes++;
-    ghStore.log.unshift({ key: item.key, rev: item.rev, why, at: new Date().toISOString() });
+    ghStore.log.unshift({
+      key: item.key, rev: item.rev, why, parts, at: new Date().toISOString(),
+    });
     ghStore.log.length = Math.min(ghStore.log.length, 30);
     ghStoreSave(item);
     ghStreamSend({
@@ -1229,7 +1326,7 @@ export function githubService({
     });
   }
 
-  /** Every held item's clock, in one query a batch; an item whose clock moved is read. */
+  /** Every held item's clock, in one query a batch; an item whose clock moved has what moved read. */
   async function ghStoreClockTick() {
     const now = Date.now();
 
@@ -1244,7 +1341,7 @@ export function githubService({
     try {
       for (let i = 0; i < held.length; i += CLOCK_BATCH) {
         const batch = held.slice(i, i + CLOCK_BATCH);
-        const data = (await graphqlPartial(clockQuery(batch), {})).data || {};
+        const data = (await ghClockAsk(batch)).data || {};
 
         if (data.rateLimit) {
           ghStore.graphRate = data.rateLimit;
@@ -1258,8 +1355,12 @@ export function githubService({
           if (!item.kind) {
             item.kind = clock.kind;
           }
-          if (clockMoved(item.clock, clock)) {
-            ghStoreMark(item, 'clock');
+          const parts = clockParts(item.clock, clock);
+
+          // An item's first clock moves nothing: it is read whole because nothing says what it
+          // showed before, not because GitHub said something moved, so no recheck follows it.
+          if (parts.length) {
+            ghStoreMark(item, item.clock ? 'clock' : 'clock-first', parts);
           }
           item.clock = clock;
         });
@@ -1319,9 +1420,11 @@ export function githubService({
           const meta = item.detail?.meta || {};
           const pushed = item.kind === 'pr' && meta.headRef && moves.branches.has(meta.headRef) && (!meta.headRepo || meta.headRepo === repo);
 
-          if (moves.numbers.has(item.number) || pushed) {
+          const named = moves.numbers.get(item.number);
+
+          if (named || pushed) {
             feed.moved++;
-            ghStoreMark(item, 'feed');
+            ghStoreMark(item, 'feed', partsUnion(named?.parts || [], pushed ? PUSH_PARTS : []));
           }
         }
         // A review asked of the person, or something assigned to them: dev-api's events poll,
@@ -1347,16 +1450,22 @@ export function githubService({
       ghStore.wantedAt = now;
       await ghStoreWanted();
     }
-    if (now - ghStore.revalidateAt > REVALIDATE_MS) {
-      ghStore.revalidateAt = now;
-      for (const item of ghStore.items.values()) {
+    // Each open item whole, an hour after it was last read whole; a closed or merged one never.
+    // Per item rather than all at once, so the reads spread over the hour as the items' own did.
+    for (const item of ghStore.items.values()) {
+      if (item.detail && !item.dirty && isWanted(item, now) && itemOpen(item) && now - (item.fullAt || 0) > REVALIDATE_MS) {
+        ghStore.revalidateAt = now;
+        ghStore.revalidated++;
         ghStoreMark(item, 'revalidate');
       }
     }
     for (const item of ghStore.items.values()) {
       if (item.recheckAt && item.recheckAt <= now) {
+        const parts = item.recheckParts || PULL_PARTS;
+
         item.recheckAt = 0;
-        ghStoreMark(item, 'recheck');
+        item.recheckParts = null;
+        ghStoreMark(item, 'recheck', parts);
       }
     }
     const me = await githubViewer().catch(() => '');
@@ -1388,6 +1497,49 @@ export function githubService({
     await ghStoreRead(item);
 
     return item;
+  }
+
+  /**
+   * GET /github/ci/{o}/{r}/{n}: a pull request's failing checks, from the store since step B4a. It
+   * read the pull request and both check resources on every call before - three REST calls for each
+   * red card Focus draws, each neighbour it prefetches and each look an agent's ci-triage takes - for
+   * runs the store already held without their ids.
+   *
+   * A pull request nothing holds is read whole and held from then on, like a page's read of it, so a
+   * second look is free. Two cases read the checks first: checks held in their shape from before B4a
+   * (no ids), once; and checks still running, at most every GH_CI_FRESH_MS, because a run that fails
+   * after another already has moves no rollup and the clock would not see it.
+   */
+  async function ghStoreCi(repo, num) {
+    const item = await ghStoreDetail(repo, num, 'pr');
+
+    if (item.kind !== 'pr') {
+      throw failure(404, `${ item.key } is an issue, not a pull request: it has no checks.`);
+    }
+    const held = () => item.parts || {};
+    const old = () => !['checkRuns', 'statuses'].every((name) => partCurrent(name, held()[name]));
+    const running = (ciFromRest(held().checkRuns?.value, held().statuses?.value)?.pending || 0) > 0;
+
+    if (held().meta?.value?.headSha && (old() || (running && Date.now() - (item.checksAt || 0) > GH_CI_FRESH_MS))) {
+      // A read under way may not be of the checks; this one is, and begins after it.
+      if (item.inflight) {
+        await item.inflight.catch(() => {});
+      }
+      item.dirty = item.dirty || 'ci';
+      item.want = partsUnion(item.want || [], ['checks']);
+      await ghStoreRead(item).catch(() => {});
+      // Checks still running and held are an answer; checks without their ids are not.
+      if (old()) {
+        throw failure(502, `The checks of ${ item.key } could not be read: ${ item.error || 'GitHub did not answer' }`);
+      }
+    }
+    const answer = ciFromParts(num, held());
+
+    if (!answer.sha) {
+      throw new Error('No head sha on the PR');
+    }
+
+    return answer;
   }
 
   // ── Writes, made here and put on the store at once ────────────────────────────────────────────
@@ -1442,9 +1594,10 @@ export function githubService({
   /**
    * Put a write's effect on its item now: what it fetches to finish (a review's inline comments, read
    * fresh by their review's id), the edits held, the detail taken and pushed, and confirming reads
-   * scheduled. An item never read here is read first, and the write goes over that.
+   * scheduled. An item never read here is read first, and the write goes over that. The confirming
+   * reads are of the parts the write touched (writeParts), since step B4a.
    */
-  async function ghWriteApply(effect, what) {
+  async function ghWriteApply(effect, what, apiPath = '') {
     if (!effect.item) {
       return null;
     }
@@ -1466,8 +1619,9 @@ export function githubService({
     if (item.inflight) {
       await item.inflight.catch(() => {});
     }
-    if (!item.kind || (item.kind === 'pr' && !item.parts) || (item.kind === 'issue' && !item.issueRead)) {
+    if (!item.kind || (item.kind === 'pr' && !item.parts?.meta) || (item.kind === 'issue' && !item.issueRead)) {
       item.dirty = 'write';
+      item.want = PULL_PARTS;
       await ghStoreRead(item).catch(() => {});
     }
     const now = Date.now();
@@ -1479,8 +1633,10 @@ export function githubService({
       ghStoreChanged(item, 'write');
     }
     console.log(`[external-services-api] github: ${ what } -> ${ item.key }${ changed ? ` rev ${ item.rev }` : ' (nothing to show until GitHub reads say so)' }`);
+    const confirm = writeParts(apiPath, effect.ops);
+
     for (const ms of CONFIRM_MS) {
-      setTimeout(() => ghStoreMark(item, 'confirm'), ms).unref?.();
+      setTimeout(() => ghStoreMark(item, 'confirm', confirm), ms).unref?.();
     }
 
     return { key: item.key, rev: item.rev, changed };
@@ -1511,7 +1667,7 @@ export function githubService({
         await graphql('mutation MarkReady($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }', { id: pr.id });
       }
 
-      return { answer: { isDraft: false }, item: await ghWriteApply({ item: asked, ops: [{ part: 'meta', merge: { draft: false, state: 'OPEN' } }], fetch: [] }, 'mark ready') };
+      return { answer: { isDraft: false }, item: await ghWriteApply({ item: asked, ops: [{ part: 'meta', merge: { draft: false, state: 'OPEN' } }], fetch: [] }, 'mark ready', '') };
     }
     const method = String(body?.method || '').toUpperCase();
     const apiPath = String(body?.path || '');
@@ -1521,7 +1677,7 @@ export function githubService({
     }
     const answer = await ghRestWrite(method, apiPath, body?.body);
 
-    return { answer, item: await ghWriteApply(writeEffect(method, apiPath, body?.body, answer, asked), `${ method } ${ apiPath }`) };
+    return { answer, item: await ghWriteApply(writeEffect(method, apiPath, body?.body, answer, asked), `${ method } ${ apiPath }`, apiPath) };
   }
 
   /** Read these again now and wait for it: a page has just changed them on GitHub. */
@@ -1536,6 +1692,7 @@ export function githubService({
         await item.inflight.catch(() => {});
       }
       item.dirty = 'refresh';
+      item.want = PULL_PARTS;
       item.retryAt = 0;
       await ghStoreRead(item).catch(() => {});
 
@@ -1575,28 +1732,41 @@ export function githubService({
     };
   }
 
-  /** GET /github/status: what the loops are doing, for a person wondering why something is stale. */
+  /**
+   * GET /github/status: what the loops are doing, for a person wondering why something is stale.
+   * Since step B4a it also says what each read was for and which parts were read (`readsBy`,
+   * `partReads`, and `parts` on each `recent` change and `waiting` item), whether the clock reads
+   * mergeability (`clock.fields`), and how many items are open and so revalidated (`revalidate`).
+   */
   function ghStoreStatus() {
     ghStoreLoad();
     const now = Date.now();
     const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
+    const held = [...ghStore.items.values()].filter((item) => isWanted(item, now));
 
     return {
       running:  !!ghStore.running,
       rev:      ghStore.rev,
-      items:    [...ghStore.items.values()].filter((item) => isWanted(item, now)).length,
+      items:    held.length,
       reading:  [...ghStore.items.values()].filter((item) => item.inflight).map((item) => item.key),
-      waiting:  [...ghStore.items.values()].filter((item) => item.dirty).map((item) => ({ key: item.key, why: item.dirty, retryAt: iso(item.retryAt) })),
-      failing:  [...ghStore.items.values()].filter((item) => item.error).map((item) => ({ key: item.key, error: item.error })),
-      reads:    ghStore.reads,
-      changes:  ghStore.changes,
-      clock:    {
-        every: CLOCK_POLL_MS, at: iso(ghStore.clock.at), next: iso(ghStore.clock.nextAt), error: ghStore.clock.error, items: ghStore.clock.items,
+      waiting:  [...ghStore.items.values()].filter((item) => item.dirty).map((item) => ({
+        key: item.key, why: item.dirty, parts: item.want || PULL_PARTS, retryAt: iso(item.retryAt),
+      })),
+      failing:   [...ghStore.items.values()].filter((item) => item.error).map((item) => ({ key: item.key, error: item.error })),
+      reads:     ghStore.reads,
+      readsBy:   ghStore.readsBy,
+      partReads: ghStore.partReads,
+      changes:   ghStore.changes,
+      clock:     {
+        every: CLOCK_POLL_MS, at: iso(ghStore.clock.at), next: iso(ghStore.clock.nextAt), error: ghStore.clock.error, items: ghStore.clock.items, fields: ghStore.clockPlain ? 'plain' : 'mergeability', plainBecause: ghStore.clockPlain || '',
       },
       feeds: Object.fromEntries([...ghStore.feeds.entries()].map(([repo, f]) => [repo, {
         at: iso(f.at), next: iso(f.nextAt), error: f.error, newest: f.newest, moved: f.moved,
       }])),
       revalidated: iso(ghStore.revalidateAt),
+      revalidate:  {
+        every: REVALIDATE_MS, open: held.filter((item) => item.detail && itemOpen(item)).length, closed: held.filter((item) => item.detail && !itemOpen(item)).length, marked: ghStore.revalidated,
+      },
       rate:        { rest: ghStore.restRate, graphql: ghStore.graphRate || ghStore.headerRate || null },
       recent:      ghStore.log,
       // What dev-api last said is wanted, and when: a store holding nothing new is one nobody told.
@@ -1759,7 +1929,7 @@ export function githubService({
     rest:       ghRestAnswer,
     graphql:    ghGraphqlAnswer,
     raw:        ghRaw,
-    ci:         ciFailures,
+    ci:         ghStoreCi,
     ciDetail:   ciFailureDetail,
     ciLog:      ciFailureLog,
     dependabot: fetchDependabot,

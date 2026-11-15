@@ -37,7 +37,6 @@ import {
 } from '../reviews';
 import type { LocalComment, ReviewRun } from '../reviews';
 import { paneCommand } from '../conversations';
-import { linkedPullRequest } from '../github';
 import { workspaceRepo } from '../workspace-status';
 import { listConversations } from '../conversations';
 
@@ -46,7 +45,11 @@ type Json = any;
 
 const props = defineProps<{
   workspace: Json;
-  /** The PR number the workspace's name carries, or 0. */
+  /**
+   * The workspace's pull request, or 0: the one its name carries, else the one dev-api's status
+   * names for a fix (its `issue-<n>` branch's, or its checkout branch's). The rail passes the
+   * status's. Until step B4a this panel asked GitHub which pull request closes the issue itself.
+   */
   pr: number;
   /** The issue number it carries instead, or 0. */
   issue: number;
@@ -79,7 +82,7 @@ async function resolveNumber() {
   resolveMessage.value = '';
   try {
     await resolveRepo();
-    number.value = props.pr || (props.issue ? await linkedPullRequest(repo.value, props.issue) : 0);
+    number.value = props.pr || 0;
     if (!number.value) {
       resolveMessage.value = props.issue ? `No pull request closes #${ props.issue } yet. One will show up here when it does.` : 'This workspace has no pr-<n> or issue-<n> in its name.';
     }
@@ -221,11 +224,18 @@ function onVisibility() {
   nudge(`/my-work/pr/${ number.value }/review-run`, { force: true });
 }
 
-onMounted(async() => {
-  await resolveNumber();
-  if (!number.value) {
+/** Whether what needs the pull request has started: once, when its number is known. */
+let begun = false;
+
+/**
+ * Everything that needs the pull request's number: on mount when it is known, else when dev-api's
+ * status names it - a fix whose pull request is opened while this panel is up.
+ */
+async function begin() {
+  if (begun || !number.value || unmounted) {
     return;
   }
+  begun = true;
   restoreUiState();
   await load();
   pruneDiscussions();
@@ -287,6 +297,19 @@ onMounted(async() => {
     nearObserver.observe(el);
   }
   setTimeout(updateActiveFile, 400);
+}
+
+onMounted(async() => {
+  await resolveNumber();
+  await begin();
+});
+
+// The status names a fix's pull request later than the panel can open: taken when it does.
+watch(() => props.pr, async(pr) => {
+  if (pr && !begun && !unmounted) {
+    await resolveNumber();
+    await begin();
+  }
 });
 
 onBeforeUnmount(() => {
