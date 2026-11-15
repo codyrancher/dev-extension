@@ -64,12 +64,12 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | C | ui-aggregator-api as an aggregated API that knows the caller | done (C1-C5; C6 skipped: one person per cluster) | 0.3.786-0.3.792 |
 | 9 | Stage single writer, plus the Jira bug stage | done | 0.3.793 |
 | 10 | One Kubernetes informer in dev-api; step 9's leftovers out | done | 0.3.794 |
-| 11 | Retire the browser's reconcilers (installation stays) | built, to verify | |
+| 11 | Retire the browser's reconcilers (installation stays) | done | 0.3.795 |
 | 12 | A real Lease object; writes forwarded to the holder | todo | |
 | 13 | Prefs `PATCH` (owner on writes skipped: one person per cluster) | todo | |
 | 14 | Review doc keyed by repo, atomic submit, composed frames | todo | |
 | 17 | Identity labels and backfill | todo | |
-| 21 | One artifact keeper, hygiene | todo | |
+| 21 | One artifact keeper, hygiene; a workspace's Rancher token deleted with it | todo | |
 
 Each step's change, value, risk and verification are in `proposed-model.md` §6 (steps A, B and C are
 defined by the partition above; their verification is written into this file when they start).
@@ -3097,6 +3097,27 @@ and the aggregator's budget argued again.
   connections: recovery is the unit tests'.
 
 ## Step 11: the browser's reconcilers retired (installation stays)
+
+### 11, verified (0.3.795)
+
+- The roll: dev-api's first pass stamped all 40 Installations it renders and wrote no Bundle. Every
+  `apps-plus-*` Bundle's generation was unchanged against a snapshot taken before the install, and no
+  workspace pod was replaced by it. The Ranchers (`color`, `otter`) carry no dev-api stamp.
+  (`issue-18062` was started at the same minute, by this check's own headless tab reopening that workspace's
+  page, which prepares it; the tab is now left on `about:blank` after every roll.)
+- The token mint, with three headless tabs on My Work: tab 1 won the claim, tabs 2 and 3 were told "another
+  dashboard is minting it"; exactly one `POST /v3/tokens` and one hand-over; Rancher's list gained exactly one
+  token, `dev workspace lte-step11-check`, which the check then deleted (220 before and after). The setup
+  went to "ready". Nothing inherited the throwaway's unreachable URL in the window (closed right after the
+  mint).
+- A render-input change on the throwaway (its own `spec.values.rancherUrl`): dev-api rendered it once,
+  7.1 s after the change (5 s settle), Bundle generation 1 -> 2, and nothing more in 90 s. No tab wrote a
+  Bundle or an AppInstance at any time.
+- The throwaway's delete answered 200 and its namespace was gone in 45 s.
+- Found: Rancher holds 210 tokens described "dev workspace ...". A workspace's minted token is never deleted
+  with the workspace and has no expiry, before and after this step. Step 21 now deletes it with the
+  workspace; the existing ones are the owner's to clear.
+- Still to see: dev-api's idle stop stopping `issue-18062` about 45 minutes after its last presence.
 
 ### 11, as built
 
