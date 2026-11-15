@@ -1,8 +1,9 @@
 // external-services-api's routes, as an OpenAPI document (GET /openapi.json).
 //
-// Kept beside the routes (ext-http.mjs) and checked against them by tests/refactor-stepB1.test.mjs,
-// for the reason dev-api keeps its own: a spec kept somewhere else drifts the first time a path
-// changes. Every path but `/` and this one needs a caller's token; see caller-auth.mjs.
+// Kept beside the routes (ext-http.mjs) and checked against them by tests/refactor-stepB1.test.mjs
+// (and tests/refactor-stepB2.test.mjs for Jira's and Confluence's), for the reason dev-api keeps its
+// own: a spec kept somewhere else drifts the first time a path changes. Every path but `/` and this
+// one needs a caller's token; see caller-auth.mjs.
 
 const EXT_OPENAPI_ITEM = [
   { name: 'owner', in: 'path', required: true, schema: { type: 'string' } },
@@ -12,19 +13,21 @@ const EXT_OPENAPI_ITEM = [
 const EXT_OPENAPI_CHECK = [...EXT_OPENAPI_ITEM, { name: 'checkId', in: 'path', required: true, schema: { type: 'integer' } }];
 const EXT_OPENAPI_REPO = EXT_OPENAPI_ITEM.slice(0, 2);
 const extOpenapiJson = (description) => ({ 200: { description, content: { 'application/json': {} } } });
+const EXT_OPENAPI_JIRA_KEY = [{ name: 'key', in: 'path', required: true, schema: { type: 'string' }, description: 'An issue key, e.g. SURE-12345.' }];
 
 export const EXT_OPENAPI = {
   openapi: '3.0.3',
   info:    {
     title:       'external-services-api',
-    version:     '1',
+    version:     '2',
     description: [
       'Every outside service the Dev extension uses, and the tokens it uses them with. Since step B1 of the data-model',
       'refactor this is GitHub: the GitHub store, the writes a page makes, CI and Dependabot, and the narrow calls dev-api',
-      'composes its own answers from. In-cluster only (a ClusterIP Service in dev-system). Every route but `/` and this',
+      'composes its own answers from; since B2 (version 2) Jira, through one REST call and an attachment\'s bytes either',
+      'way, and Confluence, whole. In-cluster only (a ClusterIP Service in dev-system). Every route but `/` and this',
       'document wants `Authorization: Bearer` with a ServiceAccount token minted for the audience `external-services-api`,',
-      'of an allowed account (dev-api\'s). `x-dev-owner` and `x-dev-secret-owner` choose whose GitHub token a call is made',
-      'with, by the rule in secret-stores.mjs. No route answers with a token.',
+      'of an allowed account (dev-api\'s). `x-dev-owner` and `x-dev-secret-owner` choose whose token - GitHub\'s, Jira\'s or',
+      'Confluence\'s - a call is made with, by the rule in secret-stores.mjs. No route answers with a token.',
     ].join(' '),
   },
   components: { securitySchemes: { serviceAccount: { type: 'http', scheme: 'bearer', description: 'A ServiceAccount token for the audience external-services-api.' } } },
@@ -32,7 +35,7 @@ export const EXT_OPENAPI = {
   paths:      {
     '/': { get: { summary: 'Health; no token needed.', security: [], responses: extOpenapiJson('{api, service, version}') } },
     '/openapi.json': { get: { summary: 'This document; no token needed.', security: [], responses: extOpenapiJson('The spec.') } },
-    '/system/calls': { get: { summary: 'Outbound calls a minute, by kind: `github:*`, `k8s:*`.', parameters: [{ name: 'minutes', in: 'query', schema: { type: 'integer' } }], responses: extOpenapiJson('The call counter\'s report.') } },
+    '/system/calls': { get: { summary: 'Outbound calls a minute, by kind: `github:*`, `jira:*`, `confluence:*`, `k8s:*`.', parameters: [{ name: 'minutes', in: 'query', schema: { type: 'integer' } }], responses: extOpenapiJson('The call counter\'s report.') } },
     '/system/auth': { get: { summary: 'Who may call, how many were let in and refused, and the last refusal.', responses: extOpenapiJson('{audience, allowed, held, admitted, refused, reviews, failed, lastRefusal}') } },
     '/github/stream': { get: { summary: 'The store\'s change stream, as server-sent events: a `full` frame, then `item`, `list` and `concerns` frames, each with `rev` and `gen`.', responses: { 200: { description: 'text/event-stream' } } } },
     '/github/items': { get: { summary: 'One line per held item.', responses: extOpenapiJson('{rev, items}') } },
@@ -51,5 +54,11 @@ export const EXT_OPENAPI = {
     '/github/ci/{owner}/{name}/{num}/{checkId}/log': { get: { summary: 'The whole retained log of one check.', parameters: EXT_OPENAPI_CHECK, responses: extOpenapiJson('{pr, check, name, url, jobId, text, lines, hits, truncated}') } },
     '/github/dependabot/{owner}/{name}': { get: { summary: 'A repository\'s open Dependabot alerts, grouped, with the pull requests that fix them.', parameters: EXT_OPENAPI_REPO, responses: extOpenapiJson('{groups, prs, url, repo}') } },
     '/github/dependabot/{owner}/{name}/{num}/review-context': { get: { summary: 'What a review of one Dependabot pull request needs.', parameters: EXT_OPENAPI_ITEM, responses: extOpenapiJson('{pr, ci, bump}') } },
+    '/jira/rest': { post: { summary: 'One Jira REST call: `{method, path, body?, timeoutMs?}`, `path` under `/rest/`, GET, PUT or POST; answered whatever Jira\'s status. 400 with no JIRA_TOKEN.', responses: extOpenapiJson('{status, body}') } },
+    '/jira/attachments/{id}': { get: { summary: 'One attachment\'s bytes, typed as Jira\'s record of it says; fetched only from Jira\'s own origin.', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'The file; `x-jira-status` says Jira\'s status.' } } } },
+    '/jira/issues/{key}/attachments': { post: { summary: 'One file onto an issue: the body is its bytes (application/octet-stream), `?name=` its file name.', parameters: [...EXT_OPENAPI_JIRA_KEY, { name: 'name', in: 'query', required: true, schema: { type: 'string' } }], responses: extOpenapiJson('{status, body}') } },
+    '/confluence/search': { get: { summary: 'Search Confluence: `?q=` words, `&space=`, `&type=blogpost`, `&limit=` up to 50; or `?cql=`. 400 with no CONFLUENCE_TOKEN.', responses: extOpenapiJson('{cql, total, results: [{id, title, space, updated, url}]}') } },
+    '/confluence/pages/{pageId}': { get: { summary: 'One page, as text.', parameters: [{ name: 'pageId', in: 'path', required: true, schema: { type: 'integer' } }], responses: extOpenapiJson('{id, title, space, version, updated, url, ancestors, text, truncated}') } },
+    '/confluence/rest': { get: { summary: 'One GET of Confluence\'s own API, `?path=` under `/rest/`, answered with its JSON; its refusal is this route\'s status.', parameters: [{ name: 'path', in: 'query', required: true, schema: { type: 'string' } }], responses: extOpenapiJson('Confluence\'s JSON.') } },
   },
 };

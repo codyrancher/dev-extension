@@ -2,10 +2,11 @@
 //
 // There is one store per person (`dev-secrets-<owner>`, labelled `dev.rancher.io/kind=secrets`),
 // written by the Settings page. external-services-api reads GH_TOKEN from them, which since step B1
-// is the only process that acts on GitHub with it; dev-api reads the rest (Jira and Confluence until
-// step B2, the VPN's login, the git identity) and GH_TOKEN for one purpose left, the workspace's
-// environment, until step B3's credential helper replaces that. Both inline this module, so the two
-// cannot come to disagree about whose credential a call is made with.
+// is the only process that acts on GitHub with it, and since step B2 JIRA_TOKEN and CONFLUENCE_TOKEN
+// for the same reason; dev-api reads the rest (the VPN's login, the git identity) and GH_TOKEN for
+// one purpose left, the workspace's environment, until step B3's credential helper replaces that.
+// Both inline this module, so the two cannot come to disagree about whose credential a call is made
+// with.
 //
 // Neither service can tell which person is calling on the path a browser reaches it by: the
 // apiserver's service proxy authenticates the user and then opens its own connection. So a caller

@@ -2,10 +2,12 @@
  * What an agent asks Confluence, made into what it can read.
  *
  * The docs are on confluence.suse.com, a Confluence *Server* whose personal access token is a
- * bearer token, the way jira.suse.com's is. dev-api holds it and makes the calls, so an agent asks
- * `$CLAUDE_HARNESS_API/confluence/...` and the token never reaches a workspace.
+ * bearer token, the way jira.suse.com's is. Since step B2 of the data-model refactor
+ * external-services-api holds it and makes the calls (confluence-service.mjs), so this moved here
+ * from dev-api with them. An agent still asks `$CLAUDE_HARNESS_API/confluence/...`, which dev-api
+ * passes on, and the token never reaches a workspace or dev-api.
  *
- * Plain functions with no imports, because scripts/gen-dev-api.mjs inlines this into server.mjs;
+ * Plain functions with no imports, because scripts/gen-ext-api.mjs inlines this into server.mjs;
  * tests/confluence.test.mjs holds them.
  */
 

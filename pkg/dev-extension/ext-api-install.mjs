@@ -37,7 +37,9 @@ export function extApiObjects({ namespace, workspacesHostPath }) {
       apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'ClusterRoleBinding', metadata: { name, labels }, roleRef: roleRef('ClusterRole'), subjects,
     },
     // The per-person secret stores, which are where the tokens are: one labelled LIST of them in
-    // dev-system, so a Role there and `list` alone. Reading a Secret by name is never needed.
+    // dev-system, so a Role there and `list` alone. Reading a Secret by name is never needed. Jira's
+    // and Confluence's tokens (step B2) are keys of the same stores, so the same LIST carries them
+    // and nothing was added for them.
     role: {
       apiVersion: 'rbac.authorization.k8s.io/v1',
       kind:       'Role',

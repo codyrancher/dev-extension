@@ -682,6 +682,7 @@ export default {
       v-if="error"
       color="error"
       :label="error"
+      data-testid="jira-triage-error"
     />
 
     <template v-if="proposal">
@@ -704,7 +705,10 @@ export default {
             rel="noopener noreferrer"
             class="jira-triage__key"
           >{{ bug }}</a>
-          <span class="jira-triage__status">{{ status || 'unknown' }}</span>
+          <span
+            class="jira-triage__status"
+            data-testid="jira-triage-status"
+          >{{ status || 'unknown' }}</span>
           <span class="text-muted">{{ proposal.current.assignee || 'nobody' }}</span>
           <span
             v-if="proposal.current.team"

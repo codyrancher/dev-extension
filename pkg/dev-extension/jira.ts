@@ -4,7 +4,8 @@
 // Lifted from the harness (claude-harness/api-service/src/jira.ts), which is where this was
 // written and proven. What changed in the move is where the token lives and who holds it: the
 // harness read it from `/data/config` in a container that was one person's, and here it is
-// `JIRA_TOKEN` in the same per-person secret store the GitHub token lives in, read by dev-api.
+// `JIRA_TOKEN` in the same per-person secret store the GitHub token lives in, read since step B2 of
+// the data-model refactor by external-services-api, which makes every Jira call for dev-api.
 //
 // The calls go through dev-api rather than straight from the page, and have to: Jira Server
 // sends no CORS headers, so a browser fetch fails before it leaves. The harness made the same
@@ -207,8 +208,15 @@ async function loadCategory(cat: JiraCategory): Promise<JiraCategoryResult> {
  * queue, not the page.
  */
 export async function jiraQueue(): Promise<JiraQueue> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const me = await jira('/rest/api/2/myself').catch(() => null) as any;
+  const me: { name?: string } | null = await jira('/rest/api/2/myself').catch((e: { status?: number }) => {
+    // A 5xx is dev-api, or external-services-api behind it, not answering - a rollout's window -
+    // and not "no token": thrown, so the tab keeps the queue it has and says why (MyWork.vue).
+    if (Number(e?.status) >= 500) {
+      throw e;
+    }
+
+    return null;
+  });
 
   if (!me) {
     // No token, or Jira refused it. Either way there is nothing to show and saying which is the

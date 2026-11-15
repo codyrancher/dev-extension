@@ -6,20 +6,25 @@
 // Step B1 of the data-model refactor (docs/data-model/refactor-plan.md) made it, for GitHub: the
 // token, the client, the GitHub store and the writes a page makes all moved here from dev-api, which
 // now reaches GitHub only through this service and follows its change stream to push what moved to
-// the pages. Jira and Confluence follow in B2, and the agents' credential helper in B3.
+// the pages. Step B2 moved Jira and Confluence and their tokens the same way; the agents' credential
+// helper follows in B3.
 //
 // This file only wires it up: what reads the outside world (fetch, the apiserver, the disk) and the
 // HTTP server. What it does is in the modules beside it, which the tests run against fakes:
-//   - github-service.mjs  the token, the client, the store, CI, Dependabot, the change stream;
-//   - caller-auth.mjs     who may call (a TokenReview of the caller's ServiceAccount token);
-//   - ext-http.mjs        the routes, and the guard that no answer carries a token;
-//   - ext-openapi.mjs     the routes as an OpenAPI document.
+//   - github-service.mjs      the token, the client, the store, CI, Dependabot, the change stream;
+//   - jira-service.mjs        Jira's token, one REST call, an attachment's bytes either way;
+//   - confluence-service.mjs  Confluence's token, its search, its pages, its REST API, read-only;
+//   - caller-auth.mjs         who may call (a TokenReview of the caller's ServiceAccount token);
+//   - ext-http.mjs            the routes, and the guard that no answer carries a token;
+//   - ext-openapi.mjs         the routes as an OpenAPI document.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { githubService } from './github-service.mjs';
+import { jiraService, JIRA_BASE_DEFAULT } from './jira-service.mjs';
+import { confluenceService, CONFLUENCE_BASE_DEFAULT } from './confluence-service.mjs';
 import { callerAuth, CALLER_AUTH_ALLOWED } from './caller-auth.mjs';
 import { extHttpHandler } from './ext-http.mjs';
 import { EXT_OPENAPI } from './ext-openapi.mjs';
@@ -33,11 +38,17 @@ const NAMESPACE = process.env.DEV_SYSTEM_NAMESPACE || 'dev-system';
 const STORE_DIR = process.env.GITHUB_STORE_DIR || '/github-store/items';
 /** One LIST of the stores, shared by every key and caller for this long: a Settings save is seen within it. */
 const SECRETS_HOLD_MS = 30_000;
+/** Where Jira and Confluence are: the names dev-api read before step B2, so a Deployment that set them still points the same way. */
+const JIRA_BASE = process.env.DEV_JIRA_BASE || JIRA_BASE_DEFAULT;
+const CONFLUENCE_BASE = process.env.DEV_CONFLUENCE_BASE || CONFLUENCE_BASE_DEFAULT;
+const JIRA_HOST = new URL(JIRA_BASE).host;
+const CONFLUENCE_HOST = new URL(CONFLUENCE_BASE).host;
 
 /*
  * Every call this process makes, counted by kind a minute at a time and served on GET
  * /system/calls, as dev-api counts its own: since step B1 the `github:*` calls are counted here,
- * where they are made, and dev-api's count of them is its calls to this service.
+ * where they are made, and since B2 `jira:*` and `confluence:*` too; dev-api's count of all of
+ * them is its calls to this service.
  */
 const outboundCalls = callCounter();
 const fetchUncounted = globalThis.fetch;
@@ -55,6 +66,14 @@ function keyOfCall(method, url) {
   }
   if (u.hostname === 'api.github.com') {
     return u.pathname === '/graphql' ? 'github:graphql' : `github:rest ${ method }`;
+  }
+  // By the hosts this process was pointed at rather than by name, so a Jira somewhere else is
+  // still counted as Jira. An attachment's bytes are on Jira's host and are a Jira call too.
+  if (u.host === JIRA_HOST) {
+    return `jira:rest ${ method }`;
+  }
+  if (u.host === CONFLUENCE_HOST) {
+    return `confluence:rest ${ method }`;
   }
 
   return `http:${ u.hostname }`;
@@ -131,6 +150,22 @@ const service = githubService({
   dir:      STORE_DIR,
 });
 
+// Jira and Confluence read the same stores through the same held LIST, by the same per-caller rule.
+const jira = jiraService({
+  fetch:    countedFetch,
+  secrets:  secretStores,
+  envOwner: process.env.DEV_SECRET_OWNER || '',
+  asking:   () => asking.getStore() || {},
+  base:     JIRA_BASE,
+});
+const confluence = confluenceService({
+  fetch:    countedFetch,
+  secrets:  secretStores,
+  envOwner: process.env.DEV_SECRET_OWNER || '',
+  asking:   () => asking.getStore() || {},
+  base:     CONFLUENCE_BASE,
+});
+
 /** EXT_API_CALLERS replaces the allowlist when it names anybody; step B3 adds the agent pod's account. */
 const callers = (process.env.EXT_API_CALLERS || '').split(',').map((s) => s.trim()).filter(Boolean);
 
@@ -145,6 +180,8 @@ const auth = callerAuth({
 
 const server = http.createServer(extHttpHandler({
   service,
+  jira,
+  confluence,
   auth,
   calls:   outboundCalls,
   asking,

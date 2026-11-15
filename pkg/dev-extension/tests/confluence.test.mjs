@@ -1,11 +1,12 @@
 // What an agent's Confluence questions become. The search is spliced into CQL, so the one thing
-// that must hold is that words stay words.
+// that must hold is that words stay words. The helpers moved with the token from dev-api to
+// external-services-api in step B2 (tests/refactor-stepB2.test.mjs runs the service whole).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
   searchCql, searchLimit, pageText, pageAnswer, CONFLUENCE_LIMIT, CONFLUENCE_LIMIT_MAX, PAGE_TEXT_MAX
-} from '../dev-api/confluence.mjs';
+} from '../ext-api/confluence.mjs';
 
 const params = (o) => new URLSearchParams(o);
 
@@ -53,11 +54,15 @@ test('a long page is cut, and says it was', () => {
 
 test('the wiring: read-only, behind the stored token, and told to agents', () => {
   const server = fs.readFileSync(new URL('../dev-api/server.mjs', import.meta.url), 'utf8');
+  const service = fs.readFileSync(new URL('../ext-api/confluence-service.mjs', import.meta.url), 'utf8');
   const secrets = fs.readFileSync(new URL('../secrets.ts', import.meta.url), 'utf8');
   const doc = fs.readFileSync(new URL('../agent-seed/CLAUDE.dev.md', import.meta.url), 'utf8');
 
   assert.match(secrets, /key: +'CONFLUENCE_TOKEN'/);
-  assert.match(server, /secretFromStores\('CONFLUENCE_TOKEN'\)/);
+  // The token is external-services-api's since step B2; dev-api passes the routes on.
+  assert.match(service, /key: 'CONFLUENCE_TOKEN'/);
+  assert.doesNotMatch(server, /CONFLUENCE_TOKEN'\)/);
+  assert.doesNotMatch(service, /method: '(PUT|POST|PATCH|DELETE)'/, 'read-only');
   assert.match(server, /url\.pathname\.startsWith\('\/confluence\/rest\/'\) && req\.method === 'GET'/);
   assert.match(doc, /\/confluence\/search\?q=/);
   // The drawer's conversations read this one instead; see shell.sh.

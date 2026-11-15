@@ -85,7 +85,6 @@ import {
   strataBackupFiles, strataBackupRun, STRATA_BACKUP_EVERY_MS, STRATA_BACKUP_RETRY_MS,
 } from './strata-backup.mjs';
 import { strataHtmlToMarkdown, strataMarkdownToHtml, strataNoteLines } from './strata-markdown.mjs';
-import { searchCql, searchLimit, searchResult, pageAnswer } from './confluence.mjs';
 import { STAGING_CHARTS, IMAGE_REGISTRIES, RANCHER_REPO, stagingVersions, releasedVersions, imageExists, registryTags } from './rancher-images.mjs';
 import { callCounter, k8sCall, shapeOf, execCallKey } from '../call-counter.mjs';
 import { secretFromList } from '../secret-stores.mjs';
@@ -98,10 +97,12 @@ const ROOT = 'https://kubernetes.default.svc';
  * Every call this process makes, counted by kind a minute at a time and served on GET
  * /system/calls: the measure each step of the data-model refactor is checked against (docs/
  * data-model/refactor-plan.md, step 0). Everything outbound goes through `fetch` - the apiserver,
- * Jira, Confluence, the in-cluster services - so wrapping it once counts them all; execs are
+ * the in-cluster services, the registries - so wrapping it once counts them all; execs are
  * counted in podExec and the hub's reads and frames in pump and hubPublish. GitHub is not among
- * them since step B1: those calls are external-services-api's, counted there, and here they are
- * `http:external-services-api.dev-system.svc`. A `github:` key here would be a regression.
+ * them since step B1, nor Jira and Confluence since B2: those calls are external-services-api's,
+ * counted there, and here they are `http:external-services-api.dev-system.svc`. The keys are
+ * still named below so that a call made from here after all would be counted as what it is: a
+ * `github:`, `jira:` or `confluence:` key here would be a regression.
  */
 const outboundCalls = callCounter();
 const fetchUncounted = globalThis.fetch;
@@ -516,7 +517,11 @@ async function ownerOfCaller(req) {
  */
 const secretStores = heldFor(SECRET_STORES_HOLD_MS, () => k8s(`/api/v1/namespaces/${ NAMESPACE }/secrets?labelSelector=${ SECRET_KIND_LABEL }%3Dsecrets`));
 
-/** The rule is secret-stores.mjs's, which external-services-api reads GH_TOKEN by too. */
+/**
+ * The rule is secret-stores.mjs's, which external-services-api reads GH_TOKEN, JIRA_TOKEN and
+ * CONFLUENCE_TOKEN by. Since step B2 dev-api reads none of those three here but GH_TOKEN for a
+ * workspace's environment (workspaceGithubToken); what is left is the VPN's login and the like.
+ */
 async function secretFromStores(key, caller = '') {
   return secretFromList((await secretStores.get()).items, key, caller, process.env.DEV_SECRET_OWNER || '');
 }
@@ -530,111 +535,89 @@ async function workspaceGithubToken() {
   return secretFromStores('GH_TOKEN', '');
 }
 
-// ── Jira ────────────────────────────────────────────────────────────────────────────────────
+// ── Jira and Confluence, through external-services-api ───────────────────────────────────────
 //
-// jira.suse.com, lifted from the harness (api-service/src/jira.ts), which reached it the same
-// way: a Jira *Server* personal access token is a bearer token, not Jira Cloud's
-// `email:token` basic auth.
+// jira.suse.com and confluence.suse.com, lifted from the harness (api-service/src/jira.ts), which
+// reached them the same way: a *Server* personal access token is a bearer token, not Jira Cloud's
+// `email:token` basic auth. Neither sends CORS headers, so a browser cannot call them; the page and
+// the agents ask dev-api, by the same routes as ever.
 //
-// Proxied here rather than called from the page, for the reason the GitHub asset route exists:
-// Jira Server sends no CORS headers, so a browser fetch to it fails before it is sent. This pod
-// has the token and the page does not, which is also the arrangement the harness chose - "the
-// token never leaves this container".
+// Since step B2 of the data-model refactor dev-api holds neither token and calls neither service:
+// external-services-api does both (ext-api/jira-service.mjs, ext-api/confluence-service.mjs), as it
+// does GitHub since B1, reached with the same client. What stays here is what uses dev-api's own
+// disk - the triage records, the log of what was changed, the evidence a workspace holds - and every
+// route's path and answer, since the page and the skills call them. Confluence has nothing of the
+// kind, so its routes are passed on whole; Jira is one REST call at a time (`jiraFetch`), which is
+// what the triage code below was always written against.
 //
-// The token is read from the same per-person stores, by the same rule (secret-stores.mjs),
-// including the same limitation: a second store needs DEV_SECRET_OWNER. It moves to
-// external-services-api with Confluence's in step B2.
+// Whose token a call is made with is still dev-api's to say, by the rule GitHub's calls use
+// (githubOwner): the owner of the workspace an agent called from, '' for a page.
+
+/** jira.suse.com, for the links an answer carries; the calls themselves are external-services-api's. */
 const JIRA_BASE = process.env.DEV_JIRA_BASE || 'https://jira.suse.com';
+/**
+ * The most of one file that goes onto a ticket: external-services-api's JIRA_ATTACHMENT_MAX_BYTES,
+ * checked here before the file is read so a recording too long to send is a 413 that says so. A
+ * test keeps the two equal.
+ */
+const JIRA_ATTACHMENT_MAX = 256 * 1024 * 1024;
 
-let jiraTokenCache = { at: 0, token: '' };
-
-async function jiraToken() {
-  if (Date.now() - jiraTokenCache.at < 60_000 && jiraTokenCache.token) {
-    return jiraTokenCache.token;
-  }
-
-  const token = await secretFromStores('JIRA_TOKEN');
-
-  jiraTokenCache = { at: Date.now(), token };
-
-  return token;
+/** One call to external-services-api for Jira or Confluence (`what`), as the caller. */
+async function atlassianCall(what, path, {
+  method = 'GET', body, bytes, timeoutMs, owner,
+} = {}) {
+  return extServices.call(path, {
+    what, method, body, bytes, owner: await githubOwner(owner), ...(timeoutMs ? { timeoutMs } : {}),
+  });
 }
 
 /**
- * One Jira call, with the token attached.
+ * One Jira REST call, made by external-services-api with the caller's token.
  *
- * `pathAndQuery` is everything after the host and must start with `/rest/` - this is a proxy for
- * Jira's own API, not a general outbound fetch, and a path that does not start there is refused
- * rather than forwarded. Jira answers 204 on a successful transition, which is not JSON.
+ * The contract it had when it called Jira itself, so the triage code below did not change with the
+ * move: `pathAndQuery` is everything after the host and starts with `/rest/` (the service refuses
+ * anything else), `init.body` is the JSON to send, a 2xx answers Jira's JSON (null for a 204, a
+ * transition's answer), and anything else throws Jira's status with what Jira said. The service not
+ * answering is the 503 that says so (external-services.mjs), marked `unavailable`.
  */
 async function jiraFetch(pathAndQuery, init = {}) {
-  const token = await jiraToken();
-
-  if (!token) {
-    throw failure(400, 'No Jira token. Add JIRA_TOKEN in Settings.');
-  }
-  if (!/^\/rest\//.test(pathAndQuery)) {
-    throw failure(400, 'Only Jira REST paths can be proxied.');
-  }
-
-  const answer = await fetch(`${ JIRA_BASE }${ pathAndQuery }`, {
-    ...init,
-    headers: {
-      authorization: `Bearer ${ token }`,
-      accept:        'application/json',
-      ...(init.body ? { 'content-type': 'application/json' } : {}),
-    },
+  const sent = typeof init.body === 'string' ? JSON.parse(init.body) : init.body;
+  const answer = await atlassianCall('jira', '/jira/rest', {
+    method: 'POST',
+    body:   { method: String(init.method || 'GET').toUpperCase(), path: pathAndQuery, ...(sent !== undefined && sent !== null ? { body: sent } : {}) },
   });
 
-  if (!answer.ok) {
-    throw failure(answer.status, `Jira answered ${ answer.status }: ${ (await answer.text()).slice(0, 300) }`);
+  if (!(answer?.status >= 200 && answer.status < 300)) {
+    const said = typeof answer?.body === 'string' ? answer.body : JSON.stringify(answer?.body ?? '');
+
+    throw failure(answer?.status || 502, `Jira answered ${ answer?.status }: ${ said.slice(0, 300) }`);
   }
 
-  return answer.status === 204 ? null : answer.json();
+  return answer.body ?? null;
 }
 
-// ── Confluence, read-only ───────────────────────────────────────────────────────────
-//
-// confluence.suse.com, for the agents to look things up in. The same arrangement as Jira's just
-// above: a Server PAT is a bearer token, it lives in the stores and only this pod holds it. GET
-// only, because what was asked for is reading the docs. See dev-api/confluence.mjs.
-const CONFLUENCE_BASE = process.env.DEV_CONFLUENCE_BASE || 'https://confluence.suse.com';
+/**
+ * For the Jira reads a route can do without - the options a field may take, the link types - where
+ * Jira's refusal has always answered `fallback`. external-services-api not answering is thrown
+ * instead: the route is then the 503 that says so, rather than an answer that looks like Jira had
+ * nothing to offer.
+ */
+function jiraOr(fallback) {
+  return (e) => {
+    if (e?.unavailable) {
+      throw e;
+    }
 
-let confluenceTokenCache = { at: 0, token: '' };
-
-async function confluenceFetch(pathAndQuery) {
-  if (!(Date.now() - confluenceTokenCache.at < 60_000 && confluenceTokenCache.token)) {
-    confluenceTokenCache = { at: Date.now(), token: await secretFromStores('CONFLUENCE_TOKEN') };
-  }
-  const { token } = confluenceTokenCache;
-
-  if (!token) {
-    throw failure(400, 'No Confluence token. Add CONFLUENCE_TOKEN in Settings.');
-  }
-  if (!/^\/rest\//.test(pathAndQuery)) {
-    throw failure(400, 'Only Confluence REST paths can be proxied.');
-  }
-
-  const answer = await fetch(`${ CONFLUENCE_BASE }${ pathAndQuery }`, {
-    headers: { authorization: `Bearer ${ token }`, accept: 'application/json' },
-  });
-
-  if (!answer.ok) {
-    throw failure(answer.status, `Confluence answered ${ answer.status }: ${ (await answer.text()).slice(0, 300) }`);
-  }
-
-  return answer.json();
+    return fallback;
+  };
 }
 
-async function confluenceSearch(url) {
-  const cql = searchCql(url.searchParams);
-
-  if (!cql) {
-    throw failure(400, 'Say what to search for: ?q=<words>, optionally &space=<KEY>, or ?cql=<CQL>.');
-  }
-  const found = await confluenceFetch(`/rest/api/content/search?cql=${ encodeURIComponent(cql) }&limit=${ searchLimit(url.searchParams) }&expand=space,version`);
-
-  return { cql, total: Number(found?.totalSize ?? found?.size ?? 0), results: (found?.results || []).map((item) => searchResult(item, CONFLUENCE_BASE)) };
+/**
+ * One Confluence read, made by external-services-api with the caller's token: the search, a page,
+ * or `/confluence/rest?path=` for the rest of its API. Read-only, as it always was.
+ */
+async function confluenceCall(path) {
+  return atlassianCall('confluence', path);
 }
 
 // The versions a Rancher can be made from, for a Prime build, and whether a tag is there at all.
@@ -979,7 +962,7 @@ async function applyJiraEdits(key, edits) {
   if (edits.links?.length) {
     // Link-type names are per-instance ("Duplicates" here, "Duplicate" elsewhere) and Jira
     // rejects a near miss outright, so resolve what was asked for against the real list.
-    const known = (await jiraFetch('/rest/api/2/issueLinkType').catch(() => null))?.issueLinkTypes?.map((t) => t.name).filter(Boolean) || [];
+    const known = (await jiraFetch('/rest/api/2/issueLinkType').catch(jiraOr(null)))?.issueLinkTypes?.map((t) => t.name).filter(Boolean) || [];
     const resolveType = (want) => {
       const w = want.toLowerCase();
 
@@ -1116,7 +1099,7 @@ async function resolveJiraAssignee(key, who) {
   const want = String(who).trim();
   const lower = want.toLowerCase();
   const search = async(q) => {
-    const users = await jiraFetch(`/rest/api/2/user/assignable/search?issueKey=${ key }${ q ? `&username=${ encodeURIComponent(q) }` : '' }&maxResults=50`).catch(() => []);
+    const users = await jiraFetch(`/rest/api/2/user/assignable/search?issueKey=${ key }${ q ? `&username=${ encodeURIComponent(q) }` : '' }&maxResults=50`).catch(jiraOr([]));
 
     return (users || []).map((u) => ({ name: u.name, label: u.displayName || u.name }));
   };
@@ -1194,6 +1177,10 @@ function jiraArtifactRel(p) {
  * `!shot.png|thumbnail!` for a file that is not on the ticket yet renders as that markup,
  * verbatim, in front of the customer.
  *
+ * The file is on this pod's disk and the token is not, so the bytes go to external-services-api
+ * as they are, with the name beside them, and it makes the multipart upload Jira wants (and the
+ * no-check header without which Jira refuses one as XSRF).
+ *
  * Answers with the filename Jira stored it under, which is what the wiki markup references.
  */
 async function attachJiraFile(key, workspace, p) {
@@ -1203,27 +1190,20 @@ async function attachJiraFile(key, workspace, p) {
   if (!file) {
     throw failure(404, `No such file in ${ ws || 'the workspace' }: ${ p || '(none)' }`);
   }
-  const token = await jiraToken();
-
-  if (!token) {
-    throw failure(400, 'No Jira token. Add JIRA_TOKEN in Settings.');
-  }
   const name = path.basename(file);
-  const form = new FormData();
+  const size = fs.statSync(file).size;
 
-  form.append('file', new Blob([fs.readFileSync(file)]), name);
-  // Multipart, so content-type has to carry the boundary fetch generates - jiraFetch would
-  // force application/json, hence the direct call. Jira refuses attachment uploads without
-  // the no-check token, as XSRF protection.
-  const upstream = await fetch(`${ JIRA_BASE }/rest/api/2/issue/${ key }/attachments`, {
-    method:  'POST',
-    headers: { authorization: `Bearer ${ token }`, 'X-Atlassian-Token': 'no-check' },
-    body:    form,
+  if (size > JIRA_ATTACHMENT_MAX) {
+    throw failure(413, `${ name } is ${ size } bytes; at most ${ JIRA_ATTACHMENT_MAX } go onto a ticket from here.`);
+  }
+  const upstream = await atlassianCall('jira', `/jira/issues/${ jiraKey(key) }/attachments?name=${ encodeURIComponent(name) }`, {
+    method: 'POST', bytes: fs.readFileSync(file), timeoutMs: 125_000,
   });
-  const text = await upstream.text();
 
-  if (!upstream.ok) {
-    throw failure(upstream.status, `Jira answered ${ upstream.status }: ${ text.slice(0, 200) }`);
+  if (!(upstream?.status >= 200 && upstream.status < 300)) {
+    const said = typeof upstream?.body === 'string' ? upstream.body : JSON.stringify(upstream?.body ?? '');
+
+    throw failure(upstream?.status || 502, `Jira answered ${ upstream?.status }: ${ said.slice(0, 200) }`);
   }
   recordJiraChange({
     key, kind: 'comment', comment: `attached ${ name }`, step: 'attachment',
@@ -3781,7 +3761,7 @@ const OPENAPI = {
       get: {
         operationId: 'confluenceSearch',
         summary:     'Search confluence.suse.com.',
-        description: '`?q=` words to find, `&space=` a space key, `&type=blogpost` for blog posts, `&limit=` up to 50 (default 10); or `?cql=` for anything else. Each result has the `id` that `/confluence/pages/{id}` reads. 400 until somebody sets CONFLUENCE_TOKEN in Settings.',
+        description: '`?q=` words to find, `&space=` a space key, `&type=blogpost` for blog posts, `&limit=` up to 50 (default 10); or `?cql=` for anything else. Each result has the `id` that `/confluence/pages/{id}` reads. 400 until somebody sets CONFLUENCE_TOKEN in Settings; 503 while external-services-api, which makes the call, is not answering.',
         responses:   { 200: { description: '`{ cql, total, results: [{ id, title, space, updated, url }] }`.' } },
       },
     },
@@ -3808,7 +3788,7 @@ const OPENAPI = {
       get: {
         operationId: 'jiraAttachment',
         summary:     "One Jira attachment's bytes.",
-        description: 'The reporter\'s screenshots, HARs and logs. Fetched here with the token, because jira.suse.com wants a bearer token and a browser has no way to attach one to an <img>.',
+        description: 'The reporter\'s screenshots, HARs and logs. Fetched through here with the token (external-services-api holds it), because jira.suse.com wants a bearer token and a browser has no way to attach one to an <img>. 503 while external-services-api is not answering.',
         responses:   { 200: { description: 'The file.' } },
       },
     },
@@ -4954,7 +4934,8 @@ async function externalServicesStatus(url) {
       wantedItems: githubFollow.wantedItems,
       wantedError: githubFollow.wantedError,
     },
-    // The service's own /system/calls: where the `github:*` calls are counted since step B1.
+    // The service's own /system/calls: where the `github:*` calls are counted since step B1, and
+    // the `jira:*` and `confluence:*` since B2.
     calls: await githubCall(`/system/calls?minutes=${ minutes }`, { owner: '' }).catch((e) => ({ error: String(e?.message || e) })),
   };
 }
@@ -7744,10 +7725,10 @@ const routes = [
   // The harness's /my-work API, as far as its skills need it.
   ['GET', /^\/rancher\/versions$/, (m, url) => rancherVersions(url)],
   ['GET', /^\/rancher\/image$/, (m, url) => rancherImageCheck(url)],
-  ['GET', /^\/confluence\/search$/, (m, url) => confluenceSearch(url)],
-  ['GET', /^\/confluence\/pages\/(\d+)$/, async(m) => pageAnswer(
-    await confluenceFetch(`/rest/api/content/${ m[1] }?expand=body.view,space,version,ancestors`), CONFLUENCE_BASE,
-  )],
+  // Confluence, passed on whole to external-services-api since step B2: the query as it came, so the
+  // search's words, space, type, limit and CQL are read there, where the answer is made.
+  ['GET', /^\/confluence\/search$/, (m, url) => confluenceCall(`/confluence/search${ url.search }`)],
+  ['GET', /^\/confluence\/pages\/(\d+)$/, (m) => confluenceCall(`/confluence/pages/${ m[1] }`)],
   ['GET', /^\/my-work\/pr\/(\d+)$/, async(m, url) => prDetail(await repoOf(url), Number(m[1]))],
   /*
    * The GitHub store, which is external-services-api's since step B1 (ext-api/github-service.mjs):
@@ -8048,11 +8029,11 @@ const routes = [
   ['GET', /^\/my-work\/jira\/([A-Za-z]+-\d+)\/options$/, async(m) => {
     const key = jiraKey(m[1]);
     const [editmeta, transitions, users, resolutions, linkTypes] = await Promise.all([
-      jiraFetch(`/rest/api/2/issue/${ key }/editmeta`).catch(() => null),
-      jiraFetch(`/rest/api/2/issue/${ key }/transitions`).catch(() => null),
-      jiraFetch(`/rest/api/2/user/assignable/search?issueKey=${ key }&maxResults=50`).catch(() => []),
-      jiraFetch('/rest/api/2/resolution').catch(() => []),
-      jiraFetch('/rest/api/2/issueLinkType').catch(() => null),
+      jiraFetch(`/rest/api/2/issue/${ key }/editmeta`).catch(jiraOr(null)),
+      jiraFetch(`/rest/api/2/issue/${ key }/transitions`).catch(jiraOr(null)),
+      jiraFetch(`/rest/api/2/user/assignable/search?issueKey=${ key }&maxResults=50`).catch(jiraOr([])),
+      jiraFetch('/rest/api/2/resolution').catch(jiraOr([])),
+      jiraFetch('/rest/api/2/issueLinkType').catch(jiraOr(null)),
     ]);
     const fields = editmeta?.fields || {};
     const allowed = (id) => (fields[id]?.allowedValues || []).map((v) => v.value || v.name).filter(Boolean);
@@ -8096,6 +8077,9 @@ const routes = [
     if (!body?.toStatus && !String(body?.reason || '').trim() && !body?.comment && !body?.assignee && !hasJiraEdits(edits)) {
       throw failure(400, 'A recommendation needs at least one of reason, toStatus, assignee, comment, team, fixVersions, affectsVersions, labels, resolution or links.');
     }
+    // Filing is dev-api's own write, and an agent's conclusion is not lost because Jira, or
+    // external-services-api, could not say where the ticket stood: the status is left null, as it
+    // was when Jira was down.
     const issue = await jiraFetch(`/rest/api/2/issue/${ key }?fields=status`).catch(() => null);
     const recommendation = {
       key,
@@ -8126,7 +8110,7 @@ const routes = [
     const key = jiraKey(m[1]);
     const [issue, transitions] = await Promise.all([
       jiraFetch(`/rest/api/2/issue/${ key }?fields=status,assignee,versions,fixVersions,labels,resolution,issuelinks,${ TEAM_FIELD }`),
-      jiraFetch(`/rest/api/2/issue/${ key }/transitions`).catch(() => null),
+      jiraFetch(`/rest/api/2/issue/${ key }/transitions`).catch(jiraOr(null)),
     ]);
     const f = issue?.fields || {};
     const assignee = f.assignee?.name || null;
@@ -8134,7 +8118,7 @@ const routes = [
     const rec = jiraRecommendationOut(pendingJiraRecommendation(key), key);
 
     if (rec?.assignee) {
-      const who = await resolveJiraAssignee(key, rec.assignee).catch(() => null);
+      const who = await resolveJiraAssignee(key, rec.assignee).catch(jiraOr(null));
 
       if (who) {
         rec.assignee = who.name;
@@ -8258,7 +8242,7 @@ const routes = [
     const unassign = body?.assignee === '';
     const edits = parseJiraEdits(body);
     const rec = pendingJiraRecommendation(key);
-    const before = await jiraFetch(`/rest/api/2/issue/${ key }?fields=status,summary`).catch(() => null);
+    const before = await jiraFetch(`/rest/api/2/issue/${ key }?fields=status,summary`).catch(jiraOr(null));
 
     if (toStatus) {
       const { transitions } = await jiraFetch(`/rest/api/2/issue/${ key }/transitions`);
@@ -14494,22 +14478,25 @@ const server = http.createServer(async(req, res) => {
   // token and streamed back; `?meta=1` answers with the type alone, for choosing <img> or
   // <video> before anything is loaded. Only GitHub's own asset hosts.
   /*
-   * Jira, proxied. `/jira/rest/...` is forwarded to jira.suse.com with the token attached.
+   * Jira, proxied. `/jira/rest/...` is forwarded to jira.suse.com with the token attached - since
+   * step B2 by external-services-api, which holds the token (jiraFetch).
    *
    * The path after `/jira` is passed through whole, so this is Jira's own API rather than a
-   * hand-written subset that would need extending for every new call. `jiraFetch` refuses
-   * anything that is not a `/rest/` path, so it cannot be used to fetch arbitrary hosts.
+   * hand-written subset that would need extending for every new call. The service refuses
+   * anything that is not a `/rest/` path on Jira's own host, so it cannot be used to fetch
+   * arbitrary hosts.
    *
    * GET, PUT and POST, because triage both reads and writes: moving a bug to In Triage is a
    * POST to its transitions and PUT to its fields. DELETE is not forwarded - nothing the team
-   * does to a bug removes it.
+   * does to a bug removes it. Run as the caller (callerRequest), so an agent's call is made with
+   * its workspace owner's token, as every route in the table is.
    */
   if (url.pathname.startsWith('/jira/') && ['GET', 'PUT', 'POST'].includes(req.method)) {
     const rest = url.pathname.slice('/jira'.length) + (url.search || '');
     const body = req.method === 'GET' ? undefined : await readBody(req);
 
     try {
-      return send(res, 200, { answer: await jiraFetch(rest, { method: req.method, ...(body ? { body } : {}) }) });
+      return send(res, 200, { answer: await callerRequest.run(req, () => jiraFetch(rest, { method: req.method, ...(body ? { body } : {}) })) });
     } catch (e) {
       return send(res, e.status || 502, { error: e.message || String(e) });
     }
@@ -14521,10 +14508,13 @@ const server = http.createServer(async(req, res) => {
    * and it is the same arrangement as the GitHub asset route above: jira.suse.com wants a bearer
    * token, and a cross-site <img> carries none.
    */
-  // Confluence's own API, for what search and pages do not cover. GET only: see confluenceFetch.
+  // Confluence's own API, for what search and pages do not cover. GET only, and the path is
+  // external-services-api's to check since step B2: it holds the token (confluenceCall).
   if (url.pathname.startsWith('/confluence/rest/') && req.method === 'GET') {
     try {
-      return send(res, 200, { answer: await confluenceFetch(url.pathname.slice('/confluence'.length) + (url.search || '')) });
+      const asked = url.pathname.slice('/confluence'.length) + (url.search || '');
+
+      return send(res, 200, { answer: await callerRequest.run(req, () => confluenceCall(`/confluence/rest?path=${ encodeURIComponent(asked) }`)) });
     } catch (e) {
       return send(res, e.status || 502, { error: e.message || String(e) });
     }
@@ -14560,17 +14550,13 @@ const server = http.createServer(async(req, res) => {
 
   if (jiraAsset && req.method === 'GET') {
     try {
-      const meta = await jiraFetch(`/rest/api/2/attachment/${ jiraAsset[1] }`);
-      const token = await jiraToken();
-      const upstream = await fetch(String(meta.content || ''), { headers: { authorization: `Bearer ${ token }` } });
-
-      if (!upstream.ok) {
-        return send(res, upstream.status, { error: `Jira answered ${ upstream.status } for that attachment.` });
-      }
+      // Fetched by external-services-api with the token since step B2, and typed there as Jira's
+      // record of the attachment says; held whole here so the page gets a length, as it always did.
+      const upstream = await extServices.raw(`/jira/attachments/${ jiraAsset[1] }`, { what: 'jira', owner: await ownerOfCaller(req), timeoutMs: 125_000 });
       const body = Buffer.from(await upstream.arrayBuffer());
 
       res.writeHead(200, {
-        'content-type':                meta.mimeType || 'application/octet-stream',
+        'content-type':                upstream.headers.get('content-type') || 'application/octet-stream',
         'content-length':              body.length,
         'access-control-allow-origin': '*',
         'cache-control':               'private, max-age=300',

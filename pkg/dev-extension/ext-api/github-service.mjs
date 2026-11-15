@@ -14,6 +14,8 @@
 // GitHub: everything it touches outside itself - fetch, the secret stores, the disk, whose request
 // this is - is handed in. Inlined into server.mjs by scripts/gen-ext-api.mjs, so its top-level names
 // are the server's and a Node module cannot be imported here; `fs` and `path` come in the same way.
+// Jira and Confluence, which step B2 moved here, are their own factories beside this one
+// (jira-service.mjs, confluence-service.mjs) and borrow its `failure`.
 import {
   REPO_RE, itemKey, parseItemKey, itemFileName, newItem, takeDetail, isWanted, pullPaths, checkPaths, PART_FROM, assemblePull, latestRuns, ciFromRest,
   reviewCommentFrom, writeAllowed, writeEffect, withWrites, applyToIssue, opsFor, CONFIRM_MS,
@@ -23,9 +25,10 @@ import {
 import { secretFromList } from '../secret-stores.mjs';
 
 /**
- * The shape of what this service answers and streams, as the `x-external-services-api` header and
- * every stream frame carry it. dev-api's client (dev-api/external-services.mjs) wants the same
- * number, and a test keeps the two equal.
+ * The shape of the GitHub half of what this service answers and streams, as every stream frame
+ * carries it. Step B1 made it 1 and B2 did not change it. The service's own version - the
+ * `x-external-services-api` header, which dev-api's client reads - is ext-http.mjs's
+ * EXT_HTTP_VERSION, which moved to 2 when Jira and Confluence arrived beside this.
  */
 export const GH_SERVICE_VERSION = 1;
 

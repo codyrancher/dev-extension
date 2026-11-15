@@ -3,7 +3,8 @@
 // too large"), and a write that fails is a release that never runs (api.ts, ensureSourceConfigMap).
 // scripts/gen-ext-api.mjs ships it without its comments; this holds it under a budget, so a service
 // that outgrows the proxy is a failing test rather than a cluster that stops updating. The budget is
-// smaller than dev-api's, and leaves room for Jira and Confluence, which move here in step B2.
+// smaller than dev-api's; it left room for Jira and Confluence, which moved here in step B2, and
+// still leaves room for the agents' credential helper in B3.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

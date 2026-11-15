@@ -22,7 +22,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { fileURLToPath } from 'node:url';
 import { githubService, ghApiPath, GH_SERVICE_VERSION } from '../ext-api/github-service.mjs';
 import { callerAuth, callerAuthToken, CALLER_AUTH_AUDIENCE, CALLER_AUTH_ALLOWED } from '../ext-api/caller-auth.mjs';
-import { extHttpHandler, extHttpOwner, extHttpRoutes } from '../ext-api/ext-http.mjs';
+import { extHttpHandler, extHttpOwner, extHttpRoutes, EXT_HTTP_VERSION } from '../ext-api/ext-http.mjs';
 import { EXT_OPENAPI } from '../ext-api/ext-openapi.mjs';
 import { callCounter } from '../call-counter.mjs';
 import { itemSummary, newItem } from '../ext-api/github-store.mjs';
@@ -499,7 +499,9 @@ async function listening(svc, als, { auth } = {}) {
 }
 
 function concrete(spec) {
-  return spec.replace('{owner}', 'o').replace('{name}', 'r').replace('{num}', '5').replace('{checkId}', '42');
+  // `{key}`, `{id}` and `{pageId}` are step B2's: a Jira issue key, an attachment's id, a Confluence page's.
+  return spec.replace('{owner}', 'o').replace('{name}', 'r').replace('{num}', '5').replace('{checkId}', '42')
+    .replace('{key}', 'SURE-1').replace('{id}', '7').replace('{pageId}', '7');
 }
 
 test('no route answers with a token: every documented route, and a GitHub that says one back is withheld', async() => {
@@ -681,7 +683,8 @@ test('over HTTP: only the health check and the spec answer without a token, and 
     const health = await fetch(`${ at.url }/`);
 
     assert.equal(health.status, 200);
-    assert.equal(health.headers.get('x-external-services-api'), String(GH_SERVICE_VERSION));
+    // The service's version, which step B2 moved to 2; GitHub's frames keep GH_SERVICE_VERSION.
+    assert.equal(health.headers.get('x-external-services-api'), String(EXT_HTTP_VERSION));
     assert.equal((await fetch(`${ at.url }/openapi.json`)).status, 200);
     for (const p of ['/github/items', '/github/status', '/system/calls', '/github/viewer', '/github/stream']) {
       const resp = await fetch(`${ at.url }${ p }`);
@@ -826,8 +829,11 @@ test('an older service, a refused token and a token that cannot be minted are un
     : answerJson(res, 200, { ok: n })));
 
   try {
+    // Since step B2 an older service is unavailable for what it does not serve - Jira, from a B1
+    // service - and still answers GitHub's calls: tests/refactor-stepB2.test.mjs has the rest.
     if (EXT_SERVICES_VERSION > 1) {
-      await assert.rejects(clientOf(old.url).client.call('/x'), (e) => e.unavailable && /speaks version/.test(e.message));
+      await assert.rejects(clientOf(old.url).client.call('/x', { what: 'jira' }), (e) => e.unavailable && /speaks version/.test(e.message));
+      assert.deepEqual(await clientOf(old.url).client.call('/x'), {});
     }
     const { client, minted } = clientOf(refusing.url);
 
@@ -1195,7 +1201,8 @@ test('api.ts installs external-services-api before dev-api, through the one sour
 });
 
 test('the two services agree: the version, the audience, the allowlist names dev-api\'s account', () => {
-  assert.equal(EXT_SERVICES_VERSION, GH_SERVICE_VERSION);
+  // The service's version, which is what its header says; GH_SERVICE_VERSION is its GitHub frames' shape.
+  assert.equal(EXT_SERVICES_VERSION, EXT_HTTP_VERSION);
   assert.equal(EXT_SERVICES_AUDIENCE, CALLER_AUTH_AUDIENCE);
   assert.ok(CALLER_AUTH_ALLOWED.includes(`system:serviceaccount:dev-system:${ 'dev-api' }`));
   assert.match(slice('async function mintExtServicesToken('), /spec: \{ audiences: \[EXT_SERVICES_AUDIENCE\], expirationSeconds: EXT_SERVICES_TOKEN_SECONDS \}/);
@@ -1203,8 +1210,9 @@ test('the two services agree: the version, the audience, the allowlist names dev
 
 test('external-services-api\'s spec and its routes agree', () => {
   const table = extHttpRoutes({}, {}, {});
-  // Served by the handler itself rather than the table: they are not JSON, or need no token.
-  const imperative = [['GET', '/'], ['GET', '/openapi.json'], ['GET', '/github/stream'], ['GET', '/github/raw']];
+  // Served by the handler itself rather than the table: they are not JSON, or need no token. The
+  // last two are step B2's, a Jira attachment's bytes each way.
+  const imperative = [['GET', '/'], ['GET', '/openapi.json'], ['GET', '/github/stream'], ['GET', '/github/raw'], ['GET', '/jira/attachments/{id}'], ['POST', '/jira/issues/{key}/attachments']];
   const documented = Object.entries(EXT_OPENAPI.paths).flatMap(([p, ops]) => Object.keys(ops).map((verb) => [verb.toUpperCase(), p]));
 
   for (const [verb, spec] of documented) {

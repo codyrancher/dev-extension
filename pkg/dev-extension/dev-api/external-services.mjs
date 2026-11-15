@@ -1,19 +1,21 @@
 // external-services-api, as dev-api uses it.
 //
-// Since step B1 of the data-model refactor dev-api does not call GitHub and does not hold its token:
-// external-services-api does both (ext-api/), and dev-api reaches it over the pod network through
-// the `dev-system/external-services-api` Service the page installs beside dev-api's own. Every call
-// carries a token dev-api mints for that service's audience (the TokenRequest API, on its own
-// ServiceAccount), whose owner the service checks with a TokenReview; and the two headers that say
-// whose GitHub token the call is made with: `x-dev-owner`, the person dev-api placed its caller as,
-// and `x-dev-secret-owner`, dev-api's DEV_SECRET_OWNER.
+// Since step B1 of the data-model refactor dev-api does not call GitHub and does not hold its token,
+// and since B2 the same is true of Jira and Confluence: external-services-api does all of it
+// (ext-api/), and dev-api reaches it over the pod network through the `dev-system/external-services-api`
+// Service the page installs beside dev-api's own. Every call carries a token dev-api mints for that
+// service's audience (the TokenRequest API, on its own ServiceAccount), whose owner the service checks
+// with a TokenReview; and the two headers that say whose token - GitHub's, Jira's, Confluence's - the
+// call is made with: `x-dev-owner`, the person dev-api placed its caller as, and
+// `x-dev-secret-owner`, dev-api's DEV_SECRET_OWNER.
 //
 // The service is installed by the same page load that rolls dev-api onto this code, so there is a
-// window - seconds, usually - in which dev-api is up and it is not. A call in that window fails with
-// a 503 that says so (`unavailable` on the error), and a page shows what it last had, as it does for
-// a dev-api outage. Background work does not fail for it: `patient` waits out the window, and the
-// loops ask `waiting()` before they record a failure. There is no fallback to calling GitHub from
-// here; that code is gone from dev-api, which is the point.
+// window - seconds, usually - in which dev-api is up and it is not, or is and still runs the release
+// before (one with no Jira, say). A call in that window fails with a 503 that says so (`unavailable`
+// on the error), and a page shows what it last had, as it does for a dev-api outage. Background work
+// does not fail for it: `patient` waits out the window, and the loops ask `waiting()` before they
+// record a failure. There is no fallback to calling GitHub, Jira or Confluence from here; that code
+// is gone from dev-api, which is the point.
 //
 // Inlined into server.mjs by gen-dev-api.mjs, so every top-level name here is in the server's scope:
 // they all start with `extServices`/`EXT_SERVICES`.
@@ -21,10 +23,19 @@
 /** The Service: ext-api-install.mjs. */
 export const EXT_SERVICES_URL = 'http://external-services-api.dev-system.svc:8080';
 /**
- * The answer shape dev-api reads, as the service's `x-external-services-api` header says it. The
- * same number as GH_SERVICE_VERSION in ext-api/github-service.mjs, and a test keeps it so.
+ * The service this dev-api was built beside, as its `x-external-services-api` header says it: the
+ * same number as EXT_HTTP_VERSION in ext-api/ext-http.mjs, and a test keeps it so.
  */
-export const EXT_SERVICES_VERSION = 1;
+export const EXT_SERVICES_VERSION = 2;
+/**
+ * The oldest service that serves each outside source: GitHub since step B1 (1), Jira and Confluence
+ * since B2 (2). A call says which it is for (`what`, GitHub's when it does not), and a service older
+ * than that is unavailable for that call alone - so a B1 service a rollout has not replaced yet still
+ * answers dev-api's GitHub calls, and only Jira and Confluence wait for the new one.
+ */
+export const EXT_SERVICES_SINCE = { github: 1, jira: 2, confluence: 2 };
+/** How each is named in a 503, so the page says which outside service could not be reached. */
+const EXT_SERVICES_NAMES = { github: 'GitHub', jira: 'Jira', confluence: 'Confluence' };
 /** The audience dev-api mints its token for, and the service reviews it against. */
 export const EXT_SERVICES_AUDIENCE = 'external-services-api';
 /**
@@ -61,9 +72,12 @@ export function extServicesRetry(previousMs, lastedMs) {
   return Math.min(previousMs * 2, EXT_SERVICES_RETRY_MAX_MS);
 }
 
-/** The 503 a call answers while the service cannot be reached, marked so the loops can tell it from GitHub's. */
-export function extServicesUnavailable(reason) {
-  return Object.assign(new Error(`external-services-api is not answering (${ reason }), so GitHub cannot be reached from dev-api; trying again.`), {
+/**
+ * The 503 a call answers while the service cannot be reached, marked so the loops can tell it from
+ * the outside service's own; `what` names the one it was for.
+ */
+export function extServicesUnavailable(reason, what = 'github') {
+  return Object.assign(new Error(`external-services-api is not answering (${ reason }), so ${ EXT_SERVICES_NAMES[what] || what } cannot be reached from dev-api; trying again.`), {
     status: 503, unavailable: true,
   });
 }
@@ -97,7 +111,9 @@ export function extServicesFrames(buffer) {
  * The client. `call(path, options)` answers the JSON of a 2xx or throws the service's own error with
  * its status; `raw` hands back a 2xx Response for a body that is not JSON; `follow` holds the change
  * stream open. A call the service could not take - not reachable, not the service answering, the
- * token refused or not mintable yet - throws `extServicesUnavailable`.
+ * token refused or not mintable yet, a release too old for what it is for - throws
+ * `extServicesUnavailable`. `options.what` says what a call is for (EXT_SERVICES_SINCE), and
+ * `options.bytes` sends a body that is not JSON - a file for a Jira ticket - as it is.
  *
  * @param {{ url?: string, fetch: Function, mint: () => Promise<{ token: string, expiresAt: number }>,
  *   secretOwner?: string, now?: () => number, sleep?: (ms: number) => Promise<void>, log?: (line: string) => void }} deps
@@ -123,7 +139,7 @@ export function extServicesClient({
     },
   };
 
-  function down(reason) {
+  function down(reason, what) {
     if (!held.downSince) {
       held.downSince = now();
     }
@@ -131,7 +147,7 @@ export function extServicesClient({
     held.lastError = reason;
     held.errorAt = now();
 
-    return extServicesUnavailable(reason);
+    return extServicesUnavailable(reason, what);
   }
 
   function up(version) {
@@ -142,7 +158,7 @@ export function extServicesClient({
   }
 
   /** dev-api's token for the service, minted again ten minutes before the last one ends. */
-  async function bearer() {
+  async function bearer(what) {
     if (held.token && held.expiresAt - now() > EXT_SERVICES_TOKEN_MARGIN_MS) {
       return held.token;
     }
@@ -163,15 +179,15 @@ export function extServicesClient({
 
       return token;
     } catch (e) {
-      throw down(`dev-api could not mint its token for it: ${ String(e?.message || e).slice(0, 200) }`);
+      throw down(`dev-api could not mint its token for it: ${ String(e?.message || e).slice(0, 200) }`, what);
     }
   }
 
   /** One request, as a Response the service answered; anything else is `extServicesUnavailable`. */
   async function request(path, {
-    method = 'GET', body, owner = '', timeoutMs = 60_000, accept = 'application/json', signal,
+    method = 'GET', body, bytes, owner = '', timeoutMs = 60_000, accept = 'application/json', signal, what = 'github',
   } = {}) {
-    const token = await bearer();
+    const token = await bearer(what);
     let resp;
 
     held.calls++;
@@ -183,29 +199,38 @@ export function extServicesClient({
           accept,
           'x-dev-owner':        String(owner || ''),
           'x-dev-secret-owner': String(secretOwner || ''),
-          ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+          ...(bytes !== undefined ? { 'content-type': 'application/octet-stream' } : body !== undefined ? { 'content-type': 'application/json' } : {}),
         },
-        body:   body !== undefined ? JSON.stringify(body) : undefined,
+        body:   bytes !== undefined ? bytes : body !== undefined ? JSON.stringify(body) : undefined,
         signal: signal || AbortSignal.timeout(timeoutMs),
       });
     } catch (e) {
       const cause = e?.cause || e;
 
-      throw down(`${ cause?.code || cause?.name || 'it failed' }: ${ String(cause?.message || e?.message || e).slice(0, 160) }`);
+      throw down(`${ cause?.code || cause?.name || 'it failed' }: ${ String(cause?.message || e?.message || e).slice(0, 160) }`, what);
     }
     const version = Number(resp.headers.get('x-external-services-api')) || 0;
 
     if (!version) {
       await resp.body?.cancel().catch(() => {});
 
-      throw down(`something that is not the service answered ${ resp.status }`);
+      throw down(`something that is not the service answered ${ resp.status }`, what);
     }
-    // An older service than this dev-api reads: the page that rolled dev-api is installing the
-    // matching one, so this is the same window as no service at all.
-    if (version < EXT_SERVICES_VERSION) {
-      await resp.body?.cancel().catch(() => {});
+    /*
+     * An older service than this call needs: the page that rolled dev-api is installing the newer
+     * one, so for this call it is the same window as no service at all. Only for this call, though:
+     * the service is up and serving what its release has, so it is not marked down - that would
+     * have the GitHub loops wait out a window that is not theirs - and only noted.
+     */
+    const needs = EXT_SERVICES_SINCE[what] || EXT_SERVICES_VERSION;
 
-      throw down(`it speaks version ${ version } and dev-api wants ${ EXT_SERVICES_VERSION }`);
+    if (version < needs) {
+      await resp.body?.cancel().catch(() => {});
+      const reason = `it speaks version ${ version }, and ${ EXT_SERVICES_NAMES[what] || what } is served from version ${ needs }`;
+
+      held.lastError = reason;
+      held.errorAt = now();
+      throw extServicesUnavailable(reason, what);
     }
     // Refused - dev-api itself, by the service's caller check (`x-caller-refused`), not GitHub's own
     // 401 or 403 passed on. A token it will not take is dropped, so the next call mints another. A
@@ -217,7 +242,7 @@ export function extServicesClient({
 
       held.token = '';
       held.expiresAt = 0;
-      throw down(`it refused dev-api (${ resp.status }: ${ String(answer.error || '').slice(0, 160) })`);
+      throw down(`it refused dev-api (${ resp.status }: ${ String(answer.error || '').slice(0, 160) })`, what);
     }
     up(version);
 
@@ -366,6 +391,7 @@ export function extServicesClient({
       reachable:      held.reachable,
       version:        held.version,
       wantVersion:    EXT_SERVICES_VERSION,
+      since:          EXT_SERVICES_SINCE,
       hasToken:       !!held.token,
       tokenExpiresAt: iso(held.expiresAt),
       answeredAt:     iso(held.answeredAt),

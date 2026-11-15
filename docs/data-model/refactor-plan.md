@@ -60,7 +60,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 5 | `/vpn`, `/tools` and secrets pushed, with adaptive floors | done | 0.3.759 |
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
-| B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | doing (B1 done; B2 next) | 0.3.779- |
+| B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | doing (B1 done; B2 built, to verify) | 0.3.779- |
 | C | ui-aggregator-api as an aggregated API that knows the caller | todo | |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
 | 10 | One Kubernetes informer in dev-api | todo | |
@@ -272,7 +272,7 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
 | # | Sub-step | Verification |
 |---|---|---|
 | B1 | The service, its install, the token reader, the GitHub client and the GitHub store moved into it; dev-api calls it for every GitHub use and follows its change stream to push the same hub topics. | dev-api's `GET /system/calls` has no `github:*` key and external-services-api's (through dev-api's `GET /system/external-services-api`) has them; My Work, Focus and a workspace page show PR data as before; a GitHub change reaches a page through the hub (below). |
-| B2 | Jira and Confluence move. | dev-api's `jira:rest` and `confluence:rest` → 0. |
+| B2 | Jira and Confluence move. | dev-api's `jira:rest` and `confluence:rest` → 0, and the service's `jira:rest GET` (and `confluence:rest GET` after a search) carry them; My Work's Jira tab, a bug workspace's stage and its triage panel read as before (below). |
 | B3 | The agents' credential helper: git and gh get credentials from the service; the agent pod's account joins the allowlist; dev-api stops reading GH_TOKEN for a workspace's environment. | No GH_TOKEN in a new workspace's environment; `git fetch` and `gh pr view` work in it. |
 | B4 | Steps 15, 16 and 20: targeted reads, queues served from the store, the browser stops calling GitHub, store-backed events. | As written for those steps in `proposed-model.md` §6. |
 
@@ -337,6 +337,79 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
 - **Rolling back** to a release before B1 leaves the service running beside a dev-api that has the store
   again: delete it (`kubectl -n dev-system delete deploy,svc,cm,sa,role,rolebinding external-services-api`
   and the ClusterRole and ClusterRoleBinding of the same name).
+
+### B2, as built
+
+- **What moved.** Jira's and Confluence's tokens, clients and Confluence's answer-making
+  (`confluence.mjs`, moved from `dev-api/`) are external-services-api's: `ext-api/jira-service.mjs`
+  and `ext-api/confluence-service.mjs`, factories like `github-service.mjs`, with what they share in
+  `ext-api/atlassian.mjs` (the token reading and the path check). dev-api reads neither JIRA_TOKEN
+  nor CONFLUENCE_TOKEN and calls neither host; it still names `jira:rest` and `confluence:rest` in
+  its counters, so a call made from it after all would show as what it is.
+- **Routes, and why these.** Jira is narrow: `POST /jira/rest` (`{method, path, body?}`, GET, PUT or
+  POST under `/rest/`, answered `{status, body}` whatever Jira's status, as `/github/rest` is),
+  `GET /jira/attachments/{id}` (the bytes, streamed, typed as Jira's record says) and
+  `POST /jira/issues/{key}/attachments?name=` (the bytes as the body; the service makes the multipart
+  and the no-check header). Everything dev-api does with Jira is woven through its own disk (the
+  recommendation is read before a call and written after it, every write is logged, the evidence is a
+  workspace's file), so moving it would have meant moving the disk or splitting every triage route in
+  two; one REST call is what the triage code was always written against, and `jiraFetch` keeps that
+  contract, so the routes' code and answers did not change. Confluence is whole: `GET
+  /confluence/search`, `GET /confluence/pages/{pageId}` and `GET /confluence/rest?path=`, served as
+  dev-api served them, since nothing of it touches dev-api's disk; dev-api's routes pass them on and
+  its bundle lost the helpers. All six are in the service's OpenAPI document.
+- **Whose token.** The same per-caller rule as GitHub's (`secret-stores.mjs`), held a minute per
+  caller and standing owner. One change: before B2 dev-api read both tokens as nobody in particular;
+  now an agent's call is made with its workspace owner's token when that person's store holds one,
+  else the standing owner's, as GitHub's calls are. The `/jira/rest/...` and `/confluence/rest/...`
+  passthroughs and `/jira-attachment/...` run as the caller too.
+- **Tightened on the way.** A path that resolves outside `/rest/` on the product's own host (a `..`)
+  is refused; an attachment's bytes are fetched with the token only from Jira's own origin (the record
+  names where they are); DELETE and PATCH are not passed to Jira; a file name is one name; 256 MiB at
+  most each way, which dev-api checks before it reads a file. The page's PUT and POST through
+  `/jira/rest/...` now send their JSON (dev-api used to hand fetch the parsed object).
+- **What stayed in dev-api.** The triage steps and their routes (`/my-work/jira/*`: `jiraTeamOf`,
+  `jiraSla`, `jiraStateChecks`, recommendations, run records, the change log, the evidence read off a
+  workspace), the `/jira/rest/...` passthrough, `/jira-attachment/...` and `/confluence/*`, all at
+  their paths with their answers; `JIRA_BASE` for the links an answer carries. The one Jira hub topic,
+  `/my-work/jira/changes`, is dev-api's own log and did not change. A read a route can do without
+  (the options a field may take, the link types, the assignee search) still falls back when Jira
+  refuses it, but not when the service is not answering (`jiraOr`), so the route is the 503 rather
+  than an empty form; filing a recommendation keeps its fallback, so an agent's conclusion is not
+  lost for want of the ticket's status.
+- **Counters and version.** The service counts `jira:rest GET|PUT|POST` and `confluence:rest GET` by
+  the hosts it was pointed at (`DEV_JIRA_BASE`, `DEV_CONFLUENCE_BASE`, which it reads now; neither is
+  set on either Deployment). Its version (the `x-external-services-api` header, `EXT_HTTP_VERSION`)
+  is 2; GitHub's frames keep `GH_SERVICE_VERSION` 1. dev-api asks each answer for the version that
+  serves what it called (`EXT_SERVICES_SINCE`: GitHub 1, Jira and Confluence 2), so a B1 service
+  still answers its GitHub calls. `GET /system/external-services-api` shows `version`, `wantVersion`
+  and `since`.
+- **Install.** No new rights: the stores are read with the one labelled LIST the Role already allows,
+  which carries every key. No token in either Deployment's environment.
+- **Pages.** `devFetch`'s errors carry the status. My Work's Jira queue treats a 5xx on `/myself` as
+  the service not answering rather than "no token", and keeps the queue it had drawn under a warning
+  (`my-work-jira-error`); the triage panel already kept its proposal under its error
+  (`jira-triage-error`); a bug workspace's stage is left alone when the ticket cannot be read, as
+  before.
+- **Sizes.** dev-api ships at 686,475 bytes (709,985 as the PUT carries it), down from 689,695
+  (713,368); external-services-api at 118,199 (122,306), up from 102,083 (105,610).
+- **Rollout.** The page installs the service before it writes dev-api's source. In the window, or
+  while the service still runs B1's code: every Jira and Confluence route answers 503 ("external-
+  services-api is not answering (it speaks version 1, and Jira is served from version 2), so Jira
+  cannot be reached from dev-api; trying again", or the reason it could not be reached), GitHub's
+  routes keep working against a B1 service, and nothing is marked down for it. dev-api has no Jira or
+  Confluence work of its own in the background (the queue, a ticket's detail and the triage panel
+  are read when a page or a skill asks), so nothing waits; a page's read asks once more after a
+  503 (`devFetch`) and then shows what it had with the reason. A skill's call in the window gets the
+  503 and its reason.
+- **An old dev-api next to the new service** (its source write failed, or the roll has not happened):
+  it reads JIRA_TOKEN and CONFLUENCE_TOKEN and calls both itself, as before, and its GitHub calls work
+  against the new service, which it accepts (it wants at least 1). The service reads Jira and
+  Confluence only when asked, so nothing is read twice; dev-api's `jira:rest` stays until it rolls.
+  **An old tab next to the new dev-api** calls the same routes; its Jira queue reads a 503 in the
+  window as "no token" (the banner B2's page replaced), until it is reloaded.
+- **Rolling back** to B1 rolls the service back too (the page writes its source with dev-api's), and
+  B1's dev-api reads both tokens again; nothing is left to clean up.
 
 ## Verification rules
 

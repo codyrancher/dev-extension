@@ -888,6 +888,10 @@ export default {
      * Its own error too. Jira is reached through dev-api with a token this page cannot see, so
      * a token that has expired costs this tab and says so, rather than reading as an empty
      * queue - which is what "no bugs" and "no token" look like to each other.
+     *
+     * A queue already drawn stays drawn when a read fails, under the reason: dev-api, or
+     * external-services-api behind it (which makes the Jira calls since step B2), not answering for
+     * a rollout's few seconds is not an empty queue, and the next visit reads it again.
      */
     async refreshJira() {
       this.jiraError = '';
@@ -896,7 +900,6 @@ export default {
       try {
         this.jira = await jiraQueue();
       } catch (e) {
-        this.jira = null;
         this.jiraError = e.message || String(e);
       } finally {
         this.loadingJira = false;
@@ -2114,113 +2117,123 @@ export default {
           <span>Reading the SURE queue from Jira&hellip;</span>
         </div>
 
-        <Banner
-          v-else-if="jiraError"
-          color="warning"
-        >
-          {{ jiraError }}
-        </Banner>
-
-        <!--
-          One message for both halves of the same answer. A token that was never set and one
-          Jira has stopped accepting are indistinguishable from here, and both are fixed in the
-          same place, so saying "no token" alone would send somebody looking for a field that is
-          already filled in.
-        -->
-        <Banner
-          v-else-if="jira && !jira.configured"
-          color="info"
-        >
-          No Jira token, or Jira would not accept the one that is set. Add or replace
-          <code>JIRA_TOKEN</code> in Settings.
-        </Banner>
-
-        <template v-else-if="jira">
-          <p class="dev-my-work__jira-who">
-            <span v-if="jira.login">Signed in to Jira as {{ jira.login }}</span>
-            <a
-              :href="jira.dashboardUrl"
-              target="_blank"
-              rel="noopener noreferrer"
-            >Open the team dashboard</a>
-          </p>
-
-          <Section
-            v-for="cat in jira.categories"
-            :key="cat.id"
-            :count="cat.total"
+        <template v-else>
+          <!-- Above the queue it could not read again, which stays as it was last read. -->
+          <Banner
+            v-if="jiraError"
+            color="warning"
+            data-testid="my-work-jira-error"
           >
-            <template #title>
+            {{ jiraError }}<template v-if="jira">
+              The queue below is as it was last read.
+            </template>
+          </Banner>
+
+          <!--
+            One message for both halves of the same answer. A token that was never set and one
+            Jira has stopped accepting are indistinguishable from here, and both are fixed in the
+            same place, so saying "no token" alone would send somebody looking for a field that is
+            already filled in.
+          -->
+          <Banner
+            v-if="jira && !jira.configured"
+            color="info"
+            data-testid="my-work-jira-unconfigured"
+          >
+            No Jira token, or Jira would not accept the one that is set. Add or replace
+            <code>JIRA_TOKEN</code> in Settings.
+          </Banner>
+
+          <template v-else-if="jira">
+            <p
+              class="dev-my-work__jira-who"
+              data-testid="my-work-jira-who"
+            >
+              <span v-if="jira.login">Signed in to Jira as {{ jira.login }}</span>
               <a
-                :href="cat.url"
+                :href="jira.dashboardUrl"
                 target="_blank"
                 rel="noopener noreferrer"
-              >{{ cat.label }}</a>
-            </template>
-            <template #badges>
-              <span class="dev-my-work__jira-hint">{{ cat.hint }}</span>
-            </template>
+              >Open the team dashboard</a>
+            </p>
 
-            <Banner
-              v-if="cat.error"
-              color="warning"
+            <Section
+              v-for="cat in jira.categories"
+              :key="cat.id"
+              :count="cat.total"
             >
-              This filter could not be read: {{ cat.error }}
-            </Banner>
-
-            <p
-              v-else-if="!cat.bugs.length"
-              class="text-muted dev-my-work__jira-empty"
-            >Nothing in this queue.</p>
-
-            <DevTable
-              v-else
-              :headers="jiraHeaders"
-              :rows="cat.bugs"
-            >
-              <template #cell:bug="{ row }">
+              <template #title>
                 <a
-                  :href="row.url"
+                  :href="cat.url"
                   target="_blank"
                   rel="noopener noreferrer"
-                >{{ row.key }}</a>
+                >{{ cat.label }}</a>
               </template>
-              <template #cell:priority="{ row }">
-                {{ row.priority || '—' }}
+              <template #badges>
+                <span class="dev-my-work__jira-hint">{{ cat.hint }}</span>
               </template>
-              <template #cell:assignee="{ row }">
-                {{ row.assignee ? row.assignee.displayName : '—' }}
-              </template>
-              <!-- Business days, and red once the status's own deadline has passed. -->
-              <template #cell:age="{ row }">
-                <span
-                  :class="{ 'dev-my-work__jira-overdue': row.overdue }"
-                  :title="row.overdue ? 'Past the deadline for this status' : 'Business days since it was raised'"
-                >{{ row.ageDays }}d</span>
-              </template>
-              <!--
-                The step this bug is waiting on, as one button: a workspace named for the bug
-                and a conversation in it running that step's skill. A status no step of this
-                team's process covers - To Test, QA Working, anything downstream - gets
-                nothing rather than a button that would start the wrong step.
-              -->
-              <template #cell:triage="{ row }">
-                <AsyncButton
-                  v-if="triageLabel(row, cat)"
-                  mode="apply"
-                  :action-label="triageLabel(row, cat)"
-                  waiting-label="Opening"
-                  success-label="Opened"
-                  size="sm"
-                  @click="(done) => startTriage(row, cat, done)"
-                />
-                <span
-                  v-else
-                  class="text-muted"
-                >&mdash;</span>
-              </template>
-            </DevTable>
-          </Section>
+
+              <Banner
+                v-if="cat.error"
+                color="warning"
+              >
+                This filter could not be read: {{ cat.error }}
+              </Banner>
+
+              <p
+                v-else-if="!cat.bugs.length"
+                class="text-muted dev-my-work__jira-empty"
+              >Nothing in this queue.</p>
+
+              <DevTable
+                v-else
+                :headers="jiraHeaders"
+                :rows="cat.bugs"
+              >
+                <template #cell:bug="{ row }">
+                  <a
+                    :href="row.url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >{{ row.key }}</a>
+                </template>
+                <template #cell:priority="{ row }">
+                  {{ row.priority || '—' }}
+                </template>
+                <template #cell:assignee="{ row }">
+                  {{ row.assignee ? row.assignee.displayName : '—' }}
+                </template>
+                <!-- Business days, and red once the status's own deadline has passed. -->
+                <template #cell:age="{ row }">
+                  <span
+                    :class="{ 'dev-my-work__jira-overdue': row.overdue }"
+                    :title="row.overdue ? 'Past the deadline for this status' : 'Business days since it was raised'"
+                  >{{ row.ageDays }}d</span>
+                </template>
+                <!--
+                  The step this bug is waiting on, as one button: a workspace named for the bug
+                  and a conversation in it running that step's skill. A status no step of this
+                  team's process covers - To Test, QA Working, anything downstream - gets
+                  nothing rather than a button that would start the wrong step.
+                -->
+                <template #cell:triage="{ row }">
+                  <AsyncButton
+                    v-if="triageLabel(row, cat)"
+                    mode="apply"
+                    :action-label="triageLabel(row, cat)"
+                    waiting-label="Opening"
+                    success-label="Opened"
+                    size="sm"
+                    @click="(done) => startTriage(row, cat, done)"
+                  />
+                  <span
+                    v-else
+                    class="text-muted"
+                  >&mdash;</span>
+                </template>
+              </DevTable>
+            </Section>
+          </template>
         </template>
       </Tab>
 

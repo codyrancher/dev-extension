@@ -11,10 +11,21 @@
 // dev-api used (../secret-stores.mjs), and they are believed only from an allowed caller.
 //
 // No answer carries a token. The service never puts one in an answer, and `send` checks anyway:
-// a JSON answer holding the text of any token this process has read is refused rather than sent.
+// a JSON answer holding the text of any token this process has read - GitHub's, Jira's or
+// Confluence's - is refused rather than sent.
 //
 // Inlined into server.mjs; its top-level names start with `extHttp`/`EXT_HTTP`.
-import { GH_SERVICE_VERSION, GH_RAW_MAX_BYTES, failure } from './github-service.mjs';
+import { GH_RAW_MAX_BYTES, failure } from './github-service.mjs';
+import { JIRA_ATTACHMENT_MAX_BYTES } from './jira-service.mjs';
+
+/**
+ * The service's version, as every answer's `x-external-services-api` header and the health check
+ * say it. 1 was step B1's, GitHub alone; 2 is B2's, which added Jira and Confluence and changed
+ * nothing of GitHub's. dev-api asks an answer for the version that serves what it is calling
+ * (dev-api/external-services.mjs, EXT_SERVICES_SINCE), so a dev-api newer than this process is told
+ * plainly that Jira is not here yet rather than handed a 404 that reads like Jira's own.
+ */
+export const EXT_HTTP_VERSION = 2;
 
 /** A person's name as a store's suffix, or a store's whole name: a DNS label, a little longer. */
 const EXT_HTTP_OWNER = /^[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?$/;
@@ -32,14 +43,15 @@ export const EXT_HTTP_REFUSED = 'x-caller-refused';
 export const EXT_HTTP_BEAT_MS = 25_000;
 const EXT_HTTP_REQUEST_MS = 150_000;
 
-function extHttpBody(req) {
+/** A request's body as bytes, refused past `max`. */
+function extHttpBytes(req, max) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
 
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > EXT_HTTP_BODY_MAX) {
+      if (size > max) {
         reject(failure(413, 'That body is too large.'));
         req.destroy();
 
@@ -47,17 +59,19 @@ function extHttpBody(req) {
       }
       chunks.push(chunk);
     });
-    req.on('end', () => {
-      const text = Buffer.concat(chunks).toString('utf8');
-
-      try {
-        resolve(text ? JSON.parse(text) : {});
-      } catch {
-        reject(failure(400, 'The body is not JSON.'));
-      }
-    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
+}
+
+async function extHttpBody(req) {
+  const text = (await extHttpBytes(req, EXT_HTTP_BODY_MAX)).toString('utf8');
+
+  try {
+    return text ? JSON.parse(text) : {};
+  } catch {
+    throw failure(400, 'The body is not JSON.');
+  }
 }
 
 /** The owner a header names, or '' for one that is not a name. */
@@ -68,10 +82,11 @@ export function extHttpOwner(value) {
 }
 
 /**
- * The routes. Each answers JSON from a handler `(m, url, body)`; the stream and the raw body are
- * served by the handler factory below, since they are not JSON.
+ * The routes. Each answers JSON from a handler `(m, url, body)`; the stream and the bodies that are
+ * not JSON - GitHub's raw body, a Jira attachment's bytes either way - are served by the handler
+ * factory below. `jira` and `confluence` are their services (jira-service.mjs, confluence-service.mjs).
  */
-export function extHttpRoutes(service, auth, calls) {
+export function extHttpRoutes(service, auth, calls, jira, confluence) {
   const item = '([\\w.-]+)\\/([\\w.-]+)\\/(\\d+)';
   const re = (tail) => new RegExp(`^${ tail }$`);
 
@@ -100,24 +115,57 @@ export function extHttpRoutes(service, auth, calls) {
     ['GET', re(`\\/github\\/ci\\/${ item }\\/(\\d+)\\/log`), (m) => service.ciLog(`${ m[1] }/${ m[2] }`, Number(m[3]), Number(m[4]))],
     ['GET', re('\\/github\\/dependabot\\/([\\w.-]+)\\/([\\w.-]+)'), (m) => service.dependabot(`${ m[1] }/${ m[2] }`)],
     ['GET', re(`\\/github\\/dependabot\\/${ item }\\/review-context`), (m) => service.dependabotContext(`${ m[1] }/${ m[2] }`, Number(m[3]))],
+    // Jira, since step B2: one REST call as dev-api makes it (jira-service.mjs says why so narrow).
+    ['POST', re('\\/jira\\/rest'), (m, url, body) => jira.rest(body)],
+    // Confluence, since step B2: the routes dev-api served, whole (confluence-service.mjs).
+    ['GET', re('\\/confluence\\/search'), (m, url) => confluence.search(url.searchParams)],
+    ['GET', re('\\/confluence\\/pages\\/(\\d+)'), (m) => confluence.page(m[1])],
+    ['GET', re('\\/confluence\\/rest'), (m, url) => confluence.rest(url.searchParams.get('path'))],
   ];
+}
+
+/** The two routes that carry a Jira attachment's bytes, served by the handler rather than the table. */
+export const EXT_HTTP_JIRA_BYTES = /^\/jira\/attachments\/(\d+)$/;
+export const EXT_HTTP_JIRA_ATTACH = /^\/jira\/issues\/([A-Z]+-\d+)\/attachments$/;
+
+/**
+ * A body passed on as it comes, cut off past `max`: what a caller that goes away mid-body, or an
+ * answer longer than it said, costs is this one response.
+ */
+async function extHttpPipe(res, body, max) {
+  let sent = 0;
+
+  for await (const chunk of body) {
+    sent += chunk.length;
+    if (sent > max || res.destroyed) {
+      res.destroy();
+      await body.cancel?.().catch?.(() => {});
+
+      return;
+    }
+    res.write(chunk);
+  }
+  res.end();
 }
 
 /**
  * The request handler. `asking` is an AsyncLocalStorage the service reads whose request it is
  * serving; `openapi` is served as it is, to anybody, since it says only what the routes are.
+ * `jira` and `confluence` are step B2's services; GitHub's is `service`, as it was in B1.
  */
 export function extHttpHandler({
-  service, auth, calls, asking, openapi, log = () => {},
+  service, jira, confluence, auth, calls, asking, openapi, log = () => {},
 }) {
-  const routes = extHttpRoutes(service, auth, calls);
-  const head = { 'x-external-services-api': String(GH_SERVICE_VERSION), 'cache-control': 'no-store' };
+  const routes = extHttpRoutes(service, auth, calls, jira, confluence);
+  const head = { 'x-external-services-api': String(EXT_HTTP_VERSION), 'cache-control': 'no-store' };
+  /** Every token any of the services has read: what no answer may carry. */
+  const held = () => [service, jira, confluence].flatMap((one) => one?.tokens?.() || []);
 
   /** A JSON answer, unless it holds a token this process has read: then a 500 that says only that. */
   function send(res, status, body, extra = {}) {
     let text = JSON.stringify(body ?? null);
 
-    if (service.tokens().some((token) => text.includes(token))) {
+    if (held().some((token) => text.includes(token))) {
       log('an answer held a token and was not sent');
       status = 500;
       text = JSON.stringify({ error: 'This answer was withheld: it held a credential.' });
@@ -141,7 +189,7 @@ export function extHttpHandler({
 
       // The same guard as `send`: a frame holding a token is dropped, and the follower's next
       // full frame, or its floor's read, brings what it would have said.
-      if (service.tokens().some((token) => text.includes(token))) {
+      if (held().some((token) => text.includes(token))) {
         log('a stream frame held a token and was not sent');
 
         return;
@@ -188,19 +236,29 @@ export function extHttpHandler({
     res.writeHead(200, {
       ...head, 'content-type': upstream.headers.get('content-type') || 'application/octet-stream', 'x-github-status': String(upstream.status),
     });
-    let sent = 0;
+    await extHttpPipe(res, upstream.body, GH_RAW_MAX_BYTES);
+  }
 
-    for await (const chunk of upstream.body) {
-      sent += chunk.length;
-      if (sent > GH_RAW_MAX_BYTES || res.destroyed) {
-        res.destroy();
-        await upstream.body.cancel?.().catch?.(() => {});
+  /**
+   * GET /jira/attachments/{id}: the bytes, streamed, typed as Jira's record of the attachment says.
+   * No length is passed on: fetch has already undone any compression Jira sent, so the length
+   * Jira's header gives may not be the length of what arrives here.
+   */
+  async function jiraBytes(res, id) {
+    const got = await jira.attachment(id);
 
-        return;
-      }
-      res.write(chunk);
-    }
-    res.end();
+    res.on('error', () => {});
+    res.writeHead(200, {
+      ...head, 'content-type': got.type, 'x-jira-status': String(got.response.status),
+    });
+    await extHttpPipe(res, got.response.body, JIRA_ATTACHMENT_MAX_BYTES);
+  }
+
+  /** POST /jira/issues/{key}/attachments?name=: the request's body is the file. */
+  async function jiraUpload(req, res, key, url) {
+    const bytes = await extHttpBytes(req, JIRA_ATTACHMENT_MAX_BYTES);
+
+    return send(res, 200, await jira.attach(key, url.searchParams.get('name'), bytes));
   }
 
   return async function handle(req, res) {
@@ -215,7 +273,9 @@ export function extHttpHandler({
     try {
       // The readiness probe, and the spec: neither says anything a caller could use.
       if (req.method === 'GET' && url.pathname === '/') {
-        return send(res, 200, { api: 'ok', service: 'external-services-api', version: GH_SERVICE_VERSION });
+        return send(res, 200, {
+          api: 'ok', service: 'external-services-api', version: EXT_HTTP_VERSION, serves: ['github', 'jira', 'confluence'],
+        });
       }
       if (req.method === 'GET' && url.pathname === '/openapi.json') {
         return send(res, 200, openapi);
@@ -240,6 +300,16 @@ export function extHttpHandler({
         }
         if (req.method === 'GET' && url.pathname === '/github/raw') {
           return raw(res, url);
+        }
+        const bytesOf = req.method === 'GET' && EXT_HTTP_JIRA_BYTES.exec(url.pathname);
+
+        if (bytesOf) {
+          return jiraBytes(res, bytesOf[1]);
+        }
+        const attachTo = req.method === 'POST' && EXT_HTTP_JIRA_ATTACH.exec(url.pathname);
+
+        if (attachTo) {
+          return jiraUpload(req, res, attachTo[1], url);
         }
         for (const [method, pattern, handler] of routes) {
           const m = pattern.exec(url.pathname);

@@ -511,7 +511,9 @@ export async function devFetch(path: string, init?: RequestInit & { timeoutMs?: 
       }
     }
 
-    throw new Error(data.message || data.error || `HTTP ${ resp.status }`);
+    // The status rides along, so a caller can tell a service that is not answering (a 5xx: dev-api,
+    // or external-services-api behind it) from one that said no (Jira refusing a token is a 4xx).
+    throw Object.assign(new Error(data.message || data.error || `HTTP ${ resp.status }`), { status: resp.status });
   }
 
   return data;
@@ -2740,11 +2742,12 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
 
 /**
  * external-services-api: every outside service, and the tokens it uses them with. Since step B1 it
- * is GitHub's - the token, the client, the GitHub store - and dev-api reaches GitHub only through it
- * (ext-api/server.mjs). Installed here, beside dev-api and by the same page load, as dev-api is: a
- * ConfigMap holding its bundled source with the version label, a ServiceAccount, the RBAC it needs
- * (a Role to LIST the secret stores, a ClusterRole to review a caller's token), a Deployment, and a
- * ClusterIP Service. The bodies are ext-api-install.mjs's.
+ * is GitHub's - the token, the client, the GitHub store - and since B2 Jira's and Confluence's, and
+ * dev-api reaches all three only through it (ext-api/server.mjs). Installed here, beside dev-api and
+ * by the same page load, as dev-api is: a ConfigMap holding its bundled source with the version
+ * label, a ServiceAccount, the RBAC it needs (a Role to LIST the secret stores, a ClusterRole to
+ * review a caller's token), a Deployment, and a ClusterIP Service. The bodies are
+ * ext-api-install.mjs's.
  *
  * Quiet, like everything else this extension installs, and recorded the same way (`ensure`).
  */
