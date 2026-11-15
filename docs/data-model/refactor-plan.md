@@ -61,7 +61,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
 | B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | done in shadow (B1-B4b live; B4c's events in shadow until the switch, judged after a week of real traffic, about 2026-11-22) | 0.3.779-0.3.785 |
-| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1-C4a done; C4b built, to verify) | 0.3.786- |
+| C | ui-aggregator-api as an aggregated API that knows the caller | doing (C1-C4 done; C5 next) | 0.3.786- |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
 | 10 | One Kubernetes informer in dev-api | todo | |
 | 11 | Retire the browser's reconcilers (installation stays) | todo | |
@@ -997,6 +997,19 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
     store's will not repeat, not to be recorded twice at the boundary.
 
 ## Step C: ui-aggregator-api
+
+### C4b, verified (0.3.791)
+
+- Discovery lists the five new resources, each with only its verb. The owner's secrets and credentials were
+  only ever dry-run, and only after a throwaway Installation proved `dryRun=All` is passed through (a dry-run
+  delete answered 200 and left it standing).
+- Secret store: a dry-run patch of the owner's store answered 200 and its 11 key names were unchanged
+  after; a store named for another principal answered 403 ("not one of user-r4mdd's principals"). Cloud
+  credential `cc-48v8m`'s propagate flag, dry-run with the value it has: 200. A rancher credential with a
+  malformed body: 422, nothing left behind.
+- The throwaway Installation's real delete through `installations/<name>`: 200, its namespace gone in 45 s.
+- SubjectAccessReviews: for each of the five verbs a user with only the authenticated groups is refused and
+  `user-r4mdd` allowed. The aggregator counted six impersonated writes, all 200.
 
 ### C4a, verified (0.3.790)
 
