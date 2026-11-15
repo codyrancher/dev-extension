@@ -19,7 +19,7 @@
 // Focus.vue for the one place that asks.
 
 import {
-  DEFAULT_REPO, prDetail, forgetPrDetail, ciFailures, ciFailureDetail, artifactUrl
+  DEFAULT_REPO, prDetail, ciFailures, ciFailureDetail, artifactUrl
 } from './reviews';
 import type { LocalComment, LocalAttachment } from './reviews';
 import { issueBody } from './github';
@@ -1533,12 +1533,10 @@ export function prSummaryFrom(meta: Json, num: number, capped = false): PrSummar
 
 /**
  * One pull request's summary, read on its own - for a sheet opened over a card that never asked
- * for `pr`. `fresh` skips the few seconds `prDetail` keeps a read, which is what a write needs.
+ * for `pr`. There was a `fresh` flag to read past `prDetail`'s 25-second copy after a write; since
+ * step 14 what the page holds of a pull request is pushed, so it is as fresh as a read would be.
  */
-export async function readPrSummary(num: number, repo = DEFAULT_REPO, fresh = false): Promise<PrSummary | null> {
-  if (fresh) {
-    forgetPrDetail(num, repo);
-  }
+export async function readPrSummary(num: number, repo = DEFAULT_REPO): Promise<PrSummary | null> {
   const detail = await prDetail(num, repo).catch(() => null);
 
   return detail?.meta ? prSummaryFrom(detail.meta, num) : null;

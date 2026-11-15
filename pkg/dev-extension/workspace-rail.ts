@@ -811,6 +811,47 @@ export async function gatherEvidence(workspace: string, status: WorkspaceStatus,
   if (out) {
     out.failed = have.failed || {};
   }
+  lastSources.set(workspace, { stage, have });
+
+  return compose(status, stage, have);
+}
+
+/** What each workspace's column was last read from, by stage: what a pushed pull request is composed with. */
+const lastSources = new Map<string, { stage: Stage; have: Sources }>();
+
+/**
+ * The column again with a pushed pull request in place of the one the last read had (step 14): the
+ * item or the review document moved, and nothing else did, so nothing else is read - not the pull
+ * request, the branch, the report or the recordings. What attachments are is asked only for a link not
+ * seen before (ghAssetKind keeps its answers), and the failing checks only when the head or the
+ * failing count moved. Null when there is no read of this stage to compose with: read it instead.
+ */
+export async function recomposeEvidence(workspace: string, status: WorkspaceStatus | null, stage: Stage, d: Json): Promise<EvidenceSection[] | null> {
+  const held = lastSources.get(workspace);
+
+  if (!status || !d || !held || held.stage !== stage) {
+    return null;
+  }
+  const before = held.have.d;
+  const have: Sources = { ...held.have, d, failed: { ...held.have.failed, pr: false } };
+  const urls = [...new Set([
+    ...assetUrls(String(d.meta?.body || '')),
+    ...[...(d.reviewComments || []), ...(d.discussion || [])].flatMap((c: Json) => assetUrls(String(c.body || ''))),
+  ])].slice(0, 40).filter((u) => !(u in (have.kinds || {})));
+
+  if (urls.length) {
+    const kinds = await Promise.all(urls.map((u) => ghAssetKind(u)));
+
+    have.kinds = { ...(have.kinds || {}), ...Object.fromEntries(urls.map((u, i) => [u, kinds[i]])) };
+  }
+  const failing = Number(d.meta?.ci?.failing) || 0;
+
+  if (!failing) {
+    have.ci = null;
+  } else if (status.pr && (failing !== (Number(before?.meta?.ci?.failing) || 0) || d.meta?.headSha !== before?.meta?.headSha || !have.ci)) {
+    have.ci = await ciFailures(status.pr, repoOf(workspace)).catch(() => have.ci || null);
+  }
+  held.have = have;
 
   return compose(status, stage, have);
 }

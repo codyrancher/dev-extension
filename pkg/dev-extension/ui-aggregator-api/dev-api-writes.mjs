@@ -34,6 +34,7 @@ const UI_AGG_ROUTE_PARTS = {
   ':c':  '(?:agent(?:_[a-z0-9-]+)?-\\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\\d+)',
   ':w':  '[a-z0-9][a-z0-9-]{0,120}',
   ':n':  '\\d+',
+  ':p':  '(?:[\\w.-]+/[\\w.-]+/)?\\d+',
   ':k':  '[A-Za-z]+-\\d+',
   ':a':  '[a-z0-9-]+',
   ':r':  'r[0-9a-z]{10,24}',
@@ -53,11 +54,13 @@ const UI_AGG_ROUTE_PARTS = {
  * the workspace, which retired the browser's per-tab token mints and idle stops. Since step 13 a person's
  * preferences by key (`PATCH /prefs/<owner>`) in place of C4a's whole-field `PUT`, which a tab on an older
  * release still sends: as with the stage store's, its 404 sends it by the service proxy for one release.
+ * Since step 14 a pull request's review is named by its repository (`:p`, `<owner>/<name>/<n>`, or the
+ * number alone that a tab on an older release still sends), and its submit is one write.
  */
 export const UI_AGG_DEV_API_WRITES = [
   'POST /conversations', 'POST /conversations/refresh', 'PATCH|DELETE /conversations/:c', 'POST /conversations/:c/(start|type|keys|thinking|image|fork|queue|context)',
   'POST /workspaces', 'DELETE /workspaces/:w', 'PUT /workspaces/:w/(role|stage)', 'POST /workspaces/:w/(setup/retry|prepare|running|rancher-token(/claim)?|presence|status/refresh)',
-  'POST /my-work/pr/:n/(comments|review-run|upload)', 'PUT|DELETE /my-work/pr/:n/(comments|reply-drafts)/:n', 'POST /my-work/queue/refresh', 'PUT|DELETE /my-work/dependabot/reviews/:n',
+  'POST /my-work/pr/:p/(comments|review-run|upload|review/submit)', 'PUT|DELETE /my-work/pr/:p/(comments|reply-drafts)/:n', 'POST /my-work/queue/refresh', 'PUT|DELETE /my-work/dependabot/reviews/:n',
   'POST /my-work/jira/:k/(apply|attach|recommendation/dismiss|run/:a)', 'PUT /my-work/jira/:k/recommendation',
   'POST /github/(write|refresh)',
   'POST /automations/events/poll', 'PUT /automations/(mutes|team)', 'POST /automations/runs/:r/stop', 'POST /automations/:a/run', 'DELETE /automations/:a/runs', 'PUT|DELETE /automations/:a',

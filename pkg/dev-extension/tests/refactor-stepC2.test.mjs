@@ -49,6 +49,7 @@ import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
 import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
 import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
 import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
+import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -762,7 +763,7 @@ test('the size budget holds, and dev-api and external-services-api carry none of
   assert.ok(devApiAsSent() < 900_000, 'dev-api');
   // As B4c left it, but for C3's caller gate, C4a's callers' writes and C4b's automation writes, which
   // are measured out (tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).
-  assert.ok(devSource.length - c3Share(devSource) - C3_SCATTERED - c4Share(devSource) - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED <= 760_471, `dev-api ships at ${ devSource.length }, as B4c left it`);
+  assert.ok(devSource.length - c3Share(devSource) - C3_SCATTERED - c4Share(devSource) - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED <= 760_471, `dev-api ships at ${ devSource.length }, as B4c left it`);
   assert.ok(!devSource.includes('uiAgg') && !extSource.includes('uiAgg'));
   for (const name of ['function uiAggImpersonation(', 'function uiAggCallerClient(', 'async function uiAggScale(', 'function uiAggVouched(', 'function uiAggReadBody(']) {
     assert.ok(aggSource.includes(name), name);

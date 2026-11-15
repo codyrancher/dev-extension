@@ -53,6 +53,7 @@ import {
 import { setupSummary } from '../dev-api/workspace-setup.mjs';
 import { stageWriteRouteFor } from '../dev-api/stage-writes.mjs';
 import { prefsWritesFor } from '../dev-api/prefs-writes.mjs';
+import { reviewDocKeyed } from '../dev-api/review-docs.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { c4Share, C4_SCATTERED, C3_DEV_API } from './c4-share.mjs';
 import { c4bShare, C4B_SCATTERED } from './c4b-share.mjs';
@@ -62,6 +63,7 @@ import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
 import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
 import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
 import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
+import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkg = path.join(here, '..');
@@ -384,8 +386,11 @@ const PAGE_DEV_API_WRITES = [
   ['POST', '/workspaces/lte-c4/prepare'], ['POST', '/workspaces/lte-c4/running'], ['POST', '/workspaces/lte-c4/rancher-token'], ['POST', '/workspaces/lte-c4/status/refresh'],
   // Since step 11: a tab's claim on a token's mint, and a workspace page saying it is shown.
   ['POST', '/workspaces/lte-c4/rancher-token/claim'], ['POST', '/workspaces/issue-c4/presence'],
-  ['POST', '/my-work/pr/19838/comments'], ['PUT', '/my-work/pr/19838/comments/4'], ['DELETE', '/my-work/pr/19838/comments/4'], ['POST', '/my-work/pr/19838/review-run'],
-  ['POST', '/my-work/pr/19838/upload'], ['PUT', '/my-work/pr/19838/reply-drafts/9'], ['DELETE', '/my-work/pr/19838/reply-drafts/9'], ['POST', '/my-work/queue/refresh'],
+  // Since step 14 a review's routes name its repository (`/my-work/pr/<owner>/<name>/<n>/...`), and its submit is one write.
+  ['POST', '/my-work/pr/rancher/dashboard/19838/comments'], ['PUT', '/my-work/pr/rancher/dashboard/19838/comments/4'],
+  ['DELETE', '/my-work/pr/harvester/harvester-ui-extension/19838/comments/4'], ['POST', '/my-work/pr/rancher/dashboard/19838/review-run'],
+  ['POST', '/my-work/pr/rancher/dashboard/19838/upload'], ['PUT', '/my-work/pr/rancher/dashboard/19838/reply-drafts/9'],
+  ['DELETE', '/my-work/pr/rancher/dashboard/19838/reply-drafts/9'], ['POST', '/my-work/pr/rancher/dashboard/19838/review/submit'], ['POST', '/my-work/queue/refresh'],
   ['PUT', '/my-work/dependabot/reviews/1201'], ['DELETE', '/my-work/dependabot/reviews/1201'], ['POST', '/my-work/jira/SURE-1234/apply'], ['POST', '/my-work/jira/SURE-1234/attach'],
   ['PUT', '/my-work/jira/SURE-1234/recommendation'], ['POST', '/my-work/jira/SURE-1234/recommendation/dismiss'], ['POST', '/my-work/jira/SURE-1234/run/triage'],
   ['POST', '/github/write'], ['POST', '/github/refresh'],
@@ -470,11 +475,14 @@ test('the allowlist: every write the page makes to dev-api is in it, every entry
   for (const entry of UI_AGG_DEV_API_WRITES) {
     assert.ok(PAGE_DEV_API_WRITES.some(([method, route]) => entry.methods.includes(method) && entry.pattern.test(route)), `${ entry.methods } ${ entry.pattern } is a write the page makes`);
   }
-  // And dev-api serves each, for that method.
+  // And dev-api serves each, for that method: a review's keyed path by the number-only route its handler
+  // serves it with (step 14, reviewDocKeyed).
   const routes = devApiRoutes();
 
   for (const [method, route] of PAGE_DEV_API_WRITES) {
-    assert.ok(routes.some((r) => r.method === method && r.pattern.test(route)), `dev-api serves ${ method } ${ route }`);
+    const served = reviewDocKeyed(route)?.path || route;
+
+    assert.ok(routes.some((r) => r.method === method && r.pattern.test(served)), `dev-api serves ${ method } ${ route }`);
   }
   // What is not the page's to write through here: reads, the agents' own routes, dev-api's system
   // routes, routes the page does not use, and paths that only look like one.
@@ -488,6 +496,8 @@ test('the allowlist: every write the page makes to dev-api is in it, every entry
     // Since step 13 an older tab's whole-field PUT of the preferences goes by the service proxy.
     ['PUT', '/prefs/github-user---55104481'], ['PATCH', '/prefs/'], ['PATCH', '/prefs/Me'],
     ['PUT', '/prefs/'], ['PUT', '/prefs/Me'], ['POST', '/strata/notes/n_1/labels/l_1/x'], ['DELETE', '/my-work/jira/changes'], ['POST', '/my-work/pr/1/review'],
+    // Starting a review is a script's, keyed or not; a submit has its own path.
+    ['POST', '/my-work/pr/rancher/dashboard/1/review'], ['POST', '/my-work/pr/rancher/dashboard/1/submit'],
   ]) {
     assert.ok(!uiAggDevApiAllowed(method, route), `${ method } ${ route } is not forwarded`);
   }
@@ -776,9 +786,9 @@ test('dev-api\'s wiring: the gate\'s refusal marked, every believed write logged
   assert.equal(setupSummary({ name: 'lte-c4', by: 'user-r4mdd' }).by, 'user-r4mdd');
   assert.ok(!('by' in setupSummary({ name: 'lte-c4' })), 'nobody known: no name at all');
   assert.match(fnSlice(server, 'async function workspaceRequest('), /const record = live \? before : newSetup\(asked, \{ name, created \}\);\n\s+const by = callerWriteName\(req\);\n\n[^\n]+\n\s+if \(by\) \{\n\s+record\.by = by;\n\s+\}/);
-  // A comment submitted with a review, and the review's run.
+  // A comment submitted with a review, and the review's run (written to its repository's document since step 14).
   assert.match(server, /\['PUT', \/\^\\\/my-work\\\/pr\\\/\(\\d\+\)\\\/comments\\\/\(\\d\+\)\$\/, async\(m, url, body, req\) => \{[\s\S]*?const by = body\.submitted_at \? callerWriteName\(req\) : '';\n\n\s+if \(by\) \{\n\s+existing\.submitted_by = by;\n\s+\} else \{\n\s+delete existing\.submitted_by;/);
-  assert.match(server, /\['POST', \/\^\\\/my-work\\\/pr\\\/\(\\d\+\)\\\/review-run\$\/, async\(m, url, body, req\) => \{[\s\S]*?\.\.\.\(callerWriteName\(req\) \? \{ by: callerWriteName\(req\) \} : \{\}\),\n\s+\};\n\n\s+await writeReview\(num, 'run\.json', run\);/);
+  assert.match(server, /\['POST', \/\^\\\/my-work\\\/pr\\\/\(\\d\+\)\\\/review-run\$\/, async\(m, url, body, req\) => \{[\s\S]*?\.\.\.\(callerWriteName\(req\) \? \{ by: callerWriteName\(req\) \} : \{\}\),\n\s+\};\n\n\s+await writeReview\(repo, num, 'run\.json', run\);/);
   // The prefs route and the spec that documents it. The stage store's merge beside it stayed a release
   // after step 9 for a page on an older release, and went in step 10.
   assert.match(server, /\['PUT', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/, async\(m, url, body, req\) => callerWrites\.prefs\(m\[1\], body, req\)\],/);
@@ -1195,7 +1205,6 @@ const SITES = {
   'reviews.ts:submitReview':                          ['dev-api'],
   'reviews.ts:updateComment':                         ['dev-api'],
   'reviews.ts:updateReplyDraft':                      ['dev-api'],
-  'reviews.ts:uploadedEmbed':                         ['dev-api'],
   'skills.ts:resetPromptTemplate':                    ['dev-api'],
   'skills.ts:resetSkill':                             ['dev-api'],
   'skills.ts:savePromptTemplate':                     ['dev-api'],
@@ -1319,8 +1328,9 @@ test('every write site in the page is the install step\'s, the aggregator\'s, or
     'credential.ts:writeSecret', 'ranchers.ts:deleteRancherInstance', 'ranchers.ts:storeAgentBearer', 'ui-aggregator.ts:scaleWorkspace',
   ]);
   // Every route a dev-api site writes is one the aggregator forwards (the samples above stand for them);
-  // C4b added an automation's save and removal, step 11 a token's claim and a workspace page's presence.
-  assert.equal(PAGE_DEV_API_WRITES.length, 76);
+  // C4b added an automation's save and removal, step 11 a token's claim and a workspace page's presence,
+  // step 14 a review's submit.
+  assert.equal(PAGE_DEV_API_WRITES.length, 77);
 });
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────
@@ -1377,7 +1387,7 @@ test('the process writes to dev-api from the forwarding route alone, and the siz
   // Step 10 took the stage store's route, its spec and its half of the module out of C4a's pieces.
   assert.ok(share > 3_000 && share < 8_000, `C4a's pieces of dev-api: ${ share } bytes`);
   // C4b's automation writes came after, measured out as this measures C4a's (tests/c4b-share.mjs).
-  assert.ok(devSource.length - share - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED <= C3_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C4a's`);
+  assert.ok(devSource.length - share - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED <= C3_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C4a's`);
   // external-services-api is as B4c left it.
   const ext = read('ext-api.generated.ts');
 

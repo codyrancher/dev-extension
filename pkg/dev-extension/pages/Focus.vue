@@ -2127,7 +2127,7 @@ async function finishReview(task: FocusTask, action: CardAction) {
   const event = action.event || 'COMMENT';
 
   if (!action.withComments) {
-    const { url, unsent } = await approveWithNothing(pr);
+    const { url, unsent } = await approveWithNothing(pr, cardRepo());
 
     say(unsent
       ? `Approved ${ task.what } with nothing said. ${ unsent } finding${ unsent === 1 ? '' : 's' } stayed in the workspace unsent.`
@@ -2178,7 +2178,7 @@ function cardRepo(): string {
 }
 
 async function mergeOne(pr: number): Promise<string> {
-  const detail = await prDetail(pr).catch(() => null);
+  const detail = await prDetail(pr, cardRepo()).catch(() => null);
   const mine = String(detail?.meta?.author || '').toLowerCase() === me.value.toLowerCase();
 
   if (mine) {
@@ -2187,7 +2187,7 @@ async function mergeOne(pr: number): Promise<string> {
     return '';
   }
 
-  const { steps } = await approveAndMerge(pr);
+  const { steps } = await approveAndMerge(pr, cardRepo());
   const failed = steps.find((step) => !step.ok);
 
   return failed ? `${ failed.step }: ${ failed.note || 'failed' }` : '';
@@ -2419,12 +2419,12 @@ async function ask(task: FocusTask) {
 async function resolveNote({ note, verdict, body }: { note: ReviewNote; verdict: string; body?: string }) {
   try {
     if (verdict === 'dropped') {
-      await deleteComment(note.pr, note.commentId);
+      await deleteComment(note.pr, note.commentId, cardRepo());
       notes.value = notes.value.filter((entry) => entry.id !== note.id);
     } else if (verdict === 'edited' && body) {
-      await updateComment(note.pr, note.commentId, { body, status: 'approved' });
+      await updateComment(note.pr, note.commentId, { body, status: 'approved' }, cardRepo());
     } else if (verdict === 'good') {
-      await updateComment(note.pr, note.commentId, { status: 'approved' });
+      await updateComment(note.pr, note.commentId, { status: 'approved' }, cardRepo());
     }
   } catch (e) {
     error.value = (e as Error)?.message || String(e);

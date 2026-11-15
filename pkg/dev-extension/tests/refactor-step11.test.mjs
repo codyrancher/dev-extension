@@ -38,6 +38,7 @@ import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { step11Share, STEP11_SCATTERED, STEP10_DEV_API } from './step11-share.mjs';
 import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
 import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
+import { step14Share, STEP14_SCATTERED, STEP14_AGGREGATOR } from './step14-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -603,7 +604,8 @@ test('the wiring: Installation and App events and the lease ask for the check; t
   assert.match(api, /apiGroups: \['fleet\.cattle\.io'\], resources: \['clusters'\], verbs: \['get', 'list'\]/);
   // Renders are on /system/calls, counted since the start so one can be counted exactly.
   // Step 12 put the lease's and the forwarded writes' counters after it.
-  assert.match(server, /informer: kube\.report\(\), renders: renderReport\(\)(, lease: holderLease\.report\(\), forwarded: writeForwards\.report\(\))? \};/);
+  // Step 14 put the number-only review routes' callers after those.
+  assert.match(server, /informer: kube\.report\(\), renders: renderReport\(\)(, lease: holderLease\.report\(\), forwarded: writeForwards\.report\(\))?(, reviewAliases: reviewAliasReport\(\))? \};/);
 });
 
 // ── The token claim ─────────────────────────────────────────────────────────────────────────────
@@ -1130,13 +1132,14 @@ test('the size budgets hold: dev-api as sent, grown by step 11\'s pieces; the ag
   const agg = JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length;
 
   assert.ok(agg < 92_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
-  assert.ok(agg - 91_340 <= 40, `step 11 adds ${ agg - 91_340 } bytes to the aggregator: two alternatives in one allowlist entry`);
+  // Step 14's keyed review paths and submit are measured out (STEP14_AGGREGATOR).
+  assert.ok(agg - STEP14_AGGREGATOR - 91_340 <= 40, `step 11 adds ${ agg - STEP14_AGGREGATOR - 91_340 } bytes to the aggregator: two alternatives in one allowlist entry`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   const devSource = devApiSource();
   const share = step11Share(devSource);
 
   assert.ok(share > 12_000 && share < 20_000, `step 11's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED <= STEP10_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 11's`);
+  assert.ok(devSource.length - share - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED <= STEP10_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 11's`);
   for (const name of ['function renderFingerprint(', 'function wsRenderBundle(', 'const renderCheck = singleFlight(', 'function idleStops(', 'async function idleStopTick(', 'function setupTokenClaim(']) {
     assert.ok(devSource.includes(name), name);
   }

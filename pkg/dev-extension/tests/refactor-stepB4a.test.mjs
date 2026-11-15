@@ -1040,7 +1040,8 @@ test('dev-api is still the one that links a fix to its pull request, and /ci pas
 
   assert.match(server, /async function linkedPullRequestOf\(repo, issue\)/);
   assert.match(server, /async function branchPullRequestOf\(repo, branch\)/);
-  assert.match(server, /\['GET', \/\^\\\/my-work\\\/pr\\\/\(\\d\+\)\\\/ci\$\/, async\(m, url\) => ciFailures\(await repoOf\(url\), Number\(m\[1\]\)\)\]/);
+  // Since step 14 the repository is prRepoOf's: the keyed path's, or the number-only alias's.
+  assert.match(server, /\['GET', \/\^\\\/my-work\\\/pr\\\/\(\\d\+\)\\\/ci\$\/, async\(m, url\) => ciFailures\(await prRepoOf\(url, m\[1\]\), Number\(m\[1\]\)\)\]/);
   assert.match(server, /return githubCall\(`\/github\/ci\/\$\{ repo \}\/\$\{ num \}`\);/);
 });
 

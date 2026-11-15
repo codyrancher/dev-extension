@@ -195,7 +195,7 @@ export async function reviewNotes(
    * called again with the same list once each one has its code. One that does not still gets the
    * complete list, at the old latency, because some callers have nowhere to put a second answer.
    */
-  const comments = await listComments(pr).catch(() => [] as LocalComment[]);
+  const comments = await listComments(pr, repo).catch(() => [] as LocalComment[]);
 
   onBody?.(reviewBodyOf(comments));
 

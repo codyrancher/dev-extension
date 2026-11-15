@@ -54,6 +54,7 @@ import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
 import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
 import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
 import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
+import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -1001,7 +1002,7 @@ test('dev-api asks the gate before any route, records the believed caller on the
   assert.match(server, /review: async\(token, audience\) => \(await k8s\('\/apis\/authentication\.k8s\.io\/v1\/tokenreviews', \{[\s\S]*?spec: \{ token, audiences: \[audience\] \}/);
   // Step 10 added the informer's counters after the gate's.
   // Step 10 added the informer's line, step 11 the renders, step 12 the lease and the writes passed on.
-  assert.match(server, /return \{ \.\.\.outboundCalls\.report\(minutes\), inbound: inboundCalls\.report\(minutes\), callers: callerIdentity\.report\(\)(, informer: kube\.report\(\))?(, renders: renderReport\(\))?(, lease: holderLease\.report\(\), forwarded: writeForwards\.report\(\))? \};/);
+  assert.match(server, /return \{ \.\.\.outboundCalls\.report\(minutes\), inbound: inboundCalls\.report\(minutes\), callers: callerIdentity\.report\(\)(, informer: kube\.report\(\))?(, renders: renderReport\(\))?(, lease: holderLease\.report\(\), forwarded: writeForwards\.report\(\))?(, reviewAliases: reviewAliasReport\(\))? \};/);
   // The shipped bundle carries the gate, and still none of the aggregator's code.
   const shipped = devApiSource();
 
@@ -1056,7 +1057,7 @@ test('the size budgets hold: ui-aggregator-api under its budget as the PUT carri
   assert.ok(share > 3_000 && share < 7_000, `C3's pieces of dev-api: ${ share } bytes`);
   // C4a's callers' writes and C4b's automation writes came after, measured out as this measures C3's
   // (tests/c4-share.mjs, tests/c4b-share.mjs).
-  assert.ok(devSource.length - share - c4Share(devSource) - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED < C2_DEV_API + C3_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it C3's`);
+  assert.ok(devSource.length - share - c4Share(devSource) - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED < C2_DEV_API + C3_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it C3's`);
   assert.ok(extSource.length <= 143_846, 'external-services-api is as B4c left it');
   for (const name of ['function uiAggDevApiClient(', 'function uiAggCallerHeader(', 'async function uiAggRead(', 'function uiAggReadList(', 'function uiAggReadTarget(']) {
     assert.ok(aggSource.includes(name), name);

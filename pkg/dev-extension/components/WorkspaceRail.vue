@@ -40,7 +40,7 @@ import {
   readStatusNow, knownStatus, provisionalStatus, agentLabel, displayTone, setManualStage, clearManualStage, workspaceTitle, markSeen, noteRepo, statusNote
 } from '../workspace-status';
 import {
-  stepsFor, gatherEvidence, forgetBranch, ago, commitFiles, combinedFiles, contextRows, skillsFor, skillPrompt, skillTemplate, promptVars, expandPrompt, ACTION_TEMPLATES
+  stepsFor, gatherEvidence, recomposeEvidence, forgetBranch, ago, commitFiles, combinedFiles, contextRows, skillsFor, skillPrompt, skillTemplate, promptVars, expandPrompt, ACTION_TEMPLATES
 } from '../workspace-rail';
 import { prFile, openConversation } from '../reviews';
 import { stageAction, sayInWorkspace } from '../stage-actions';
@@ -64,8 +64,8 @@ import { watchPopouts } from '../md-popout.mjs';
 import { isLte } from '../config/constants';
 import { openDiscussions, rememberDiscussion as rememberOpenDiscussion, forgetDiscussion } from '../recent';
 import {
-  startIssueFix, startPrReview, startJiraTriage, approvePr, mergePr, attachToPr, submitReview, updateComment, deleteComment, forgetPrDetail, amendPrComment, amendPrReviewers, amendPrBody,
-  replyToComment, sendReplyDraft, discardReplyDraft, updateReplyDraft, commentOnPr, quoted, commentsRevision, githubBrowserSession, editReviewComment, deleteReviewComment, amendPrReviewComment, DEFAULT_REPO
+  startIssueFix, startPrReview, startJiraTriage, approvePr, mergePr, attachToPr, submitReview, updateComment, deleteComment, holdPr, amendPrComment, amendPrReviewers, amendPrBody,
+  replyToComment, sendReplyDraft, discardReplyDraft, updateReplyDraft, commentOnPr, quoted, githubBrowserSession, editReviewComment, deleteReviewComment, amendPrReviewComment, DEFAULT_REPO
 } from '../reviews';
 import {
   readSkill, saveSkill, readPrompts, savePromptTemplate, resetPromptTemplate
@@ -92,17 +92,6 @@ import Section from '../design/Section.vue';
 
 const STATUS_MS = 15000;
 const EVIDENCE_MS = 60000;
-/*
- * How often the comments' own change marker is asked for.
- *
- * The column is re-read on EVIDENCE_MS, which is a minute, and that is the right cadence for
- * what it costs: the pull request detail behind it is the diff, the commits and every thread.
- * But the commonest thing that happens to a finding is an agent editing it, and waiting an
- * average of thirty seconds to see that is the difference between watching a discussion and
- * refreshing a page. So the cheap question - has anything changed - is asked on its own, and the
- * expensive read happens only when the answer has moved. See commentsRevision: it is a stat.
- */
-const COMMENTS_MS = 2500;
 /**
  * The runs that file a verdict on the pull request.
  *
@@ -272,8 +261,8 @@ export default {
       settleTimer: null,
       /** Clears the `flash` an "answer this" link set. */
       flashTimer: null,
-      /** The comments' change marker as of the last read, so a change can be told from a tick. */
-      commentsAt: '',
+      /** A pushed pull request that arrived while the column was being read: composed once the read lands. */
+      prPending:  null,
       /** A GitHub read queued because the agent just stopped; cleared when the page goes. */
       agentSettleTimer: null,
       /** Which section of what came back is open over the page, by title; '' is none. */
@@ -283,9 +272,9 @@ export default {
       triageMove:  '',
       /** Stops the popout watcher over this page's comments; see md-popout.mjs. */
       stopPopouts: null,
-      // The event socket's unwatch for this column's comment marker; see watchPrComments.
-      stopComments: null,
-      // The GitHub store's subscriptions for this workspace's pull request and issue; see watchGithub.
+      // This workspace's pull request as dev-api pushes it, its item and its review document; see holdPrFrames.
+      stopPr:         null,
+      // The GitHub store's subscription for this workspace's issue; see watchGithub.
       stopGithub:     [],
       // The unwatch for the pushed workspace statuses; see mounted.
       stopStatusPush: null,
@@ -995,7 +984,7 @@ export default {
       this.liveShown = '';
       this.currentConversation = '';
       this.popped = false;
-      this.commentsAt = '';
+      this.prPending = null;
       this.load();
       this.loadConversations();
       this.refreshLive();
@@ -1047,16 +1036,13 @@ export default {
         this.loadConversations().catch(() => {});
       }
     });
-    this.$watch(() => [this.status?.pr || 0, this.repo], () => this.watchGithub(), { immediate: true });
+    this.$watch(() => [this.status?.pr || 0, this.repo], () => {
+      this.watchGithub();
+      this.holdPrFrames();
+    }, { immediate: true });
     // The column carries the one read on this page that is still an exec on a beat, the branch, so
     // it rests while nobody can see it and catches up once on their return.
     this.stopEvidenceBeat = everyWhileShown(() => this.refreshEvidence(), EVIDENCE_MS);
-    /*
-     * The comment marker arrives rather than being asked for. It used to be a stat every two
-     * and a half seconds, forever, in every tab - the cheapest request in the product and far
-     * and away the most of them.
-     */
-    this.$watch(() => this.status?.pr, (pr) => this.watchPrComments(pr), { immediate: true });
     // A way out of a comment, for the parts of one that do not fit: a table or a fenced block
     // wider than the column gets a button that opens it over the page. One watcher over the
     // page, so the evidence modal's comments are covered as they are drawn. See md-popout.mjs.
@@ -1072,7 +1058,7 @@ export default {
     document.body.style.overflow = '';
     window.removeEventListener('popstate', this.onSheetPop);
     this.stopPopouts?.();
-    this.stopComments?.();
+    this.stopPr?.();
     this.stopStatusPush?.();
     this.stopSetup?.();
     this.stopGithub.forEach((stop) => stop());
@@ -1310,10 +1296,8 @@ export default {
         }
         this.replyTo = '';
         this.replyDraft = '';
-        // A new message in a thread, rendered by GitHub: nothing here can synthesise it, so the
-        // whole detail goes and the column reads it again.
-        forgetPrDetail(this.status.pr, this.repo);
-        await this.refreshEvidence();
+        // A new message in a thread, rendered by GitHub: dev-api puts it on the item and pushes it,
+        // and the column is drawn from that push (prPushed).
       } catch (e) {
         this.error = `The reply was not posted: ${ e?.message || e }`;
       } finally {
@@ -1326,8 +1310,8 @@ export default {
      *
      * The list has to change on the press. A fresh read of the pull request is the only other
      * way to get it, and that is the commits, the diff and every comment thread for a one-field
-     * change - which is why `amendPrReviewers` exists; the next real read replaces it with
-     * GitHub's own answer. `refreshEvidence` then rebuilds the column from the amended copy.
+     * change - which is why `amendPrReviewers` exists; GitHub's own answer replaces it when its push
+     * arrives. The amend draws the column again from the amended copy (prPushed).
      *
      * And the block itself is changed first, rather than when that rebuild lands: the rebuild
      * re-reads the report, the branch and the recordings too, and draws only once enough of them
@@ -1336,8 +1320,8 @@ export default {
     async reviewersChanged(item, asked) {
       this.reviewerError = '';
       item.asked = asked;
+      // The held copy changed, which draws the column again from it (prPushed); GitHub's push follows.
       amendPrReviewers(item.pr, asked, item.repo);
-      await this.refreshEvidence();
     },
 
     /**
@@ -1564,6 +1548,13 @@ export default {
       } finally {
         if (seq === this.readSeq) {
           this.reading = false;
+          // A push that came while this read was on its way may be newer than what it composed.
+          if (this.prPending) {
+            const d = this.prPending;
+
+            this.prPending = null;
+            this.prPushed(d);
+          }
         }
       }
     },
@@ -2102,7 +2093,7 @@ export default {
       const next = before === 'approved' ? 'pending' : 'approved';
 
       c.status = next;
-      if (await this.changeComment(c, () => updateComment(this.status.pr, c.id, { status: next })) === false) {
+      if (await this.changeComment(c, () => updateComment(this.status.pr, c.id, { status: next }, this.repo)) === false) {
         c.status = before;
       }
     },
@@ -2135,7 +2126,7 @@ export default {
       if (!body) {
         return;
       }
-      if (!await this.changeComment(c, () => updateComment(this.status.pr, c.id, { body }))) {
+      if (!await this.changeComment(c, () => updateComment(this.status.pr, c.id, { body }, this.repo))) {
         return;
       }
       this.editingId = 0;
@@ -2151,7 +2142,7 @@ export default {
       })) {
         return;
       }
-      await this.changeComment(c, () => deleteComment(this.status.pr, c.id));
+      await this.changeComment(c, () => deleteComment(this.status.pr, c.id, this.repo));
     },
 
     /*
@@ -2258,11 +2249,9 @@ export default {
 
         return;
       }
-      // Freed before the rebuild rather than after it, and the rebuild is not awaited: this is
-      // what `changeComment` learned - awaiting the evidence rebuild is what made saving a
-      // comment feel slow, and the write is already done.
+      // The amend above drew the column from the held copy (prPushed): no read waits on it, which
+      // is what `changeComment` learned - awaiting a rebuild is what made saving a comment feel slow.
       this.msgBusy = 0;
-      this.refreshEvidence();
     },
 
     async dropMsg(c, t) {
@@ -2303,16 +2292,9 @@ export default {
 
         return;
       }
+      // The amend above drew the column from the held copy (prPushed), which may be smaller now: a
+      // composed column is whole, not a half-read one, so it is drawn as it is.
       this.msgBusy = 0;
-      /*
-       * `true`, because a delete can make this section smaller.
-       *
-       * `refreshEvidence` keeps what it has unless the rebuild is at least as big, which is how
-       * a half-read reload is stopped from blanking the column. Removing the only message of
-       * yours from a thread can legitimately shrink it, and without saying so the draft stayed
-       * drawn on the page after GitHub had already accepted the delete.
-       */
-      this.refreshEvidence(true);
     },
 
     toggleDiscussMsg(c, t) {
@@ -2467,8 +2449,8 @@ export default {
       }
       this.commentBusy = 0;
 
-      // Not awaited: the button is already free, and these only redraw from what is now held.
-      this.refreshEvidence();
+      // The amend above drew the column from the held copy (prPushed), and the write's own push
+      // follows it; only the stage is asked for. Not awaited: the button is already free.
       this.refreshStatus(false);
 
       return true;
@@ -2649,9 +2631,9 @@ export default {
         return;
       }
       this.closeDraft(t);
-      forgetPrDetail(this.status.pr, this.repo);
       // The button stays on Posting until the thread is redrawn with the reply in it, so the
-      // draft never sits there looking unsent after GitHub has it.
+      // draft never sits there looking unsent after GitHub has it. The reply's push and the
+      // draft's both draw the column too (prPushed); this read is the one the button waits on.
       try {
         await this.refreshEvidence(true);
       } finally {
@@ -2682,7 +2664,7 @@ export default {
       this.msgBusy = t.id;
       this.draftError(t, '');
       try {
-        await updateReplyDraft(this.status.pr, t.rd.id, body);
+        await updateReplyDraft(this.status.pr, t.rd.id, body, this.repo);
         // Drawn with the new text now, ahead of the rebuild that will say the same.
         t.rd.body = body;
         if (this.editingMsg === t.id) {
@@ -2695,9 +2677,8 @@ export default {
 
         return;
       }
+      // The review document's push draws the column with the new wording (prPushed).
       this.msgBusy = 0;
-      forgetPrDetail(this.status.pr, this.repo);
-      this.refreshEvidence();
     },
 
     async dropDraft(c, t) {
@@ -2707,9 +2688,8 @@ export default {
       this.msgBusy = t.id;
       this.draftError(t, '');
       try {
-        await discardReplyDraft(this.status.pr, t.rd.id);
+        await discardReplyDraft(this.status.pr, t.rd.id, this.repo);
         this.closeDraft(t);
-        forgetPrDetail(this.status.pr, this.repo);
         await this.refreshEvidence(true);
       } catch (e) {
         this.draftError(t, `The draft was not discarded: ${ e?.message || e }`);
@@ -2862,74 +2842,66 @@ export default {
     },
 
     /**
-     * Notice a comment that changed under us, and read the column again when one has.
-     *
-     * An agent editing a finding is the commonest thing that happens to one, and nothing told
-     * the page: it waited for the minute timer, so the edit the agent had just announced in the
-     * discussion below took up to a minute to appear above it.
-     *
-     * The marker is a stat (commentsRevision), so asking every couple of seconds costs nothing
-     * worth counting. The detail is forgotten rather than amended because what changed is not
-     * known here - a body, an attachment, a comment filed or dropped - and a fresh read is the
-     * only thing that is right for all of them. Only ever on a change, so the expensive read
-     * happens exactly as often as something happened.
-     */
-    /** Follow the marker for whichever pull request this column is now about. */
-    /**
-     * This workspace's pull request and issue, as dev-api's store pushes them. A push that is not
-     * the first is a change on GitHub - a comment, a review, a push, a check finishing - and the
-     * column is drawn again from it. The first is what the column was already drawn from.
+     * This workspace's issue, as dev-api's store pushes it. A push that is not the first is a change
+     * on GitHub, and the column is read again from it. The first is what the column was drawn from.
+     * Its pull request is followed with its review document instead (holdPrFrames).
      */
     watchGithub() {
       this.stopGithub.forEach((stop) => stop());
       this.stopGithub = [];
       const repo = this.repo;
-      const pr = this.status?.pr || 0;
       const { issue } = workspaceNumbers(this.workspace?.name || '');
-      const moved = (item, first) => {
-        if (first) {
-          return;
-        }
-        if (item.kind === 'pr') {
-          forgetPrDetail(item.number, repo);
-        }
-        this.refreshEvidence();
-      };
+
+      if (issue) {
+        this.stopGithub.push(watchGithubItem(repo, issue, (item, first) => {
+          if (!first) {
+            this.refreshEvidence();
+          }
+        }));
+      }
+    },
+
+    /**
+     * This workspace's pull request as two pushes, composed (reviews.ts, holdPr; step 14): its item
+     * when anything moves on GitHub, its review document when a finding, a drafted reply or the run
+     * changes. Each is drawn into the column from what the last read held (prPushed) - no read of the
+     * pull request, the branch or the report for it. Until step 14 an item's push threw the held
+     * pull request away and read the whole column again, and a comment's change marker, polled, did
+     * the same: once per finding a submit stamped.
+     */
+    holdPrFrames() {
+      this.stopPr?.();
+      this.stopPr = null;
+      const pr = this.status?.pr || 0;
 
       if (pr) {
-        this.stopGithub.push(watchGithubItem(repo, pr, moved));
-      }
-      if (issue) {
-        this.stopGithub.push(watchGithubItem(repo, issue, moved));
+        this.stopPr = holdPr(this.repo, pr, (d, why) => {
+          // The frames already held are what the column's read composed: nothing has moved.
+          if (why !== 'held') {
+            this.prPushed(d);
+          }
+        });
       }
     },
 
-    watchPrComments(pr) {
-      this.stopComments?.();
-      this.stopComments = null;
-      if (!pr) {
-        return;
-      }
-      this.stopComments = watch(`/my-work/pr/${ pr }/comments/revision`, (rev) => this.commentsChanged(rev), { every: COMMENTS_MS, read: () => commentsRevision(pr).catch(() => ({ at: 0, size: 0 })) });
-    },
-
-    async commentsChanged({ at = 0, size = 0 } = {}) {
+    /** The column drawn again from a pushed pull request, with everything else as the last read had it. */
+    async prPushed(d) {
       if (this.reading) {
+        this.prPending = d;
+
         return;
       }
-      const mark = `${ at }:${ size }`;
+      const stage = this.shown;
+      const sections = await recomposeEvidence(this.workspace?.name || '', this.status, stage, d);
 
-      // Nothing filed yet, or the same answer as last time.
-      if (!at || mark === this.commentsAt) {
+      if (!sections) {
+        // Nothing read yet for this stage to compose with: the read composes the pushed copy.
+        this.refreshEvidence();
+
         return;
       }
-      // The first read of a workspace is not a change; it is what there was when we arrived.
-      const first = !this.commentsAt;
-
-      this.commentsAt = mark;
-      if (!first) {
-        forgetPrDetail(this.status?.pr || 0, this.repo);
-        await this.refreshEvidence();
+      if (!this.reading && this.shown === stage && this.evidenceStage === stage) {
+        this.evidence = sections;
       }
     },
 
@@ -3487,30 +3459,20 @@ export default {
 
     /** The approval, written rather than fired: a message, and the evidence for it. */
     /**
-     * Read the PR again after changing it on GitHub, and once more in a moment.
+     * The stage again after changing the PR on GitHub, and once more in a moment.
      *
-     * Two things stood between pressing Approve and the rail saying Approved: the read of a PR
-     * is memoised for 25 seconds, so the read straight after the change returned the copy the
-     * page was already drawn from, and the page's own GitHub tick is five minutes. Approving
-     * therefore looked like nothing had happened for minutes. So the memo is dropped first,
-     * and because GitHub takes a moment to agree with itself about a review it has just
-     * accepted, the whole thing is done again a few seconds later.
+     * Until step 14 the read of a PR was memoised for 25 seconds and was dropped here first, or
+     * Approve looked like nothing for minutes. What the page holds of it is pushed now - dev-api
+     * puts the change on its store and pushes it, and a submit's stamps are one push of the review
+     * document - so there is nothing to drop: the stage is asked for, the column read once, and
+     * the stage asked for again a few seconds later, since GitHub takes a moment to agree with
+     * itself about a review it has just accepted.
      */
     async settle() {
-      const pr = this.status?.pr;
-
-      if (pr) {
-        forgetPrDetail(pr, this.repo);
-      }
       await this.refreshStatus(true);
       await this.refreshEvidence();
       clearTimeout(this.settleTimer);
-      this.settleTimer = setTimeout(() => {
-        if (pr) {
-          forgetPrDetail(pr, this.repo);
-        }
-        this.refreshStatus(true);
-      }, 6000);
+      this.settleTimer = setTimeout(() => this.refreshStatus(true), 6000);
     },
 
     /**

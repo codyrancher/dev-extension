@@ -28,15 +28,19 @@ import type { ConversationOrigin } from './agent';
 import { sessionPane } from './agent';
 import { requestWorkspace, prepareWorkspaceNow } from './workspace-service';
 import type { WorkspaceAnswer, WorkspaceRequest } from './workspace-service';
-import { rerunFailed, setIssueStatus, githubReadNow } from './github';
+import {
+  rerunFailed, setIssueStatus, githubReadNow, githubLogin
+} from './github';
 import type { GithubBoardStatus } from './github';
-import { source } from './source-cache.mjs';
 import { DEV_API_IN_CLUSTER, lteName } from './config/constants';
 import { defaultRancherValues, lastRancherValues } from './ranchers';
 import { reviewPrompt as sharedReviewPrompt, fixPrompt as sharedFixPrompt } from './review-prompt.mjs';
 import { TRIAGE_ACTIONS, jiraWorkspaceName, roleForStep } from './jira-steps.mjs';
-import { diffAnchors, resolveAnchors, lostMessage } from './review-anchors.mjs';
-import { itemOfPath, writeGithub } from './github-store';
+import {
+  itemOfPath, writeGithub, watchGithubItem, readGithubItem
+} from './github-store';
+import { watch, socketUp } from './events';
+import { prFramesFor } from './pr-frames.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -105,36 +109,36 @@ export interface ReviewRun {
 }
 
 /**
- * A PR with everything on it. Half a dozen GitHub calls behind the API, and twenty seconds on
- * a PR with sixty commits, so a read is kept for a moment and shared: the workspace status
- * and the rail's first column both ask for the same PR within seconds of each other, and
- * used to pay twice. A failed read is not kept - see source-cache.mjs, which is where that
- * rule and the three beside it now live.
+ * The pull requests this page holds, as dev-api pushes them (pr-frames.mjs, step 14): the GitHub
+ * store's item and the review document, each followed on the page's socket and composed into what
+ * GET /my-work/pr/{n} answers. This replaced a 25-second cache of that composite, which every change
+ * threw away and read again whole.
  */
-export const prDetail = source(
-  (num: number, repo: string = DEFAULT_REPO): Promise<Json> => api(`/my-work/pr/${ num }?repo=${ encodeURIComponent(repo) }`),
-  { ttl: 25_000, name: 'pr-detail', key: (num: number, repo: string = DEFAULT_REPO) => `${ repo }#${ num }` },
-) as ((num: number, repo?: string) => Promise<Json>) & {
-  forget: (num: number, repo?: string) => void;
-  amend: (change: (value: Json) => Json | undefined, num: number, repo?: string) => boolean;
-};
+const prFrames = prFramesFor({
+  watchItem: watchGithubItem,
+  watchPath: watch,
+  readItem:  readGithubItem,
+  readPath:  (path: string) => api(path),
+  viewer:    githubLogin,
+  live:      socketUp,
+});
+
+/** A pull request with everything on it: composed from the two frames, read once when nothing holds them yet. */
+export function prDetail(num: number, repo: string = DEFAULT_REPO): Promise<Json> {
+  return prFrames.read(repo, num);
+}
 
 /**
- * When this pull request's comments last changed, and how big the file is.
- *
- * A `stat` in dev-api and nothing more, so it can be asked every couple of seconds. The point is
- * what it is NOT: reading the comments themselves means reading the memoised pull request detail,
- * which carries the diff, the commits and every thread - far too much to poll. This is what lets
- * a page notice an agent's edit at once and pay for the real read only when there has been one.
- *
- * `at: 0` means nobody has filed a comment on this pull request, which is a state and not a
- * failure. `size` rides along because two edits inside the same millisecond are possible and a
- * body that changed length says so when the mtime does not.
+ * Follow a pull request: `listener(detail, why)` hears the composite every time its item or its review
+ * document is pushed (`why` says which). The answer lets go. What the rail and the PR tab draw from.
  */
-export async function commentsRevision(num: number): Promise<{ at: number; size: number }> {
-  const answer = await api(`/my-work/pr/${ num }/comments/revision`).catch(() => null);
+export function holdPr(repo: string, num: number, listener: (detail: Json, why: string) => void): () => void {
+  return prFrames.hold(repo, num, listener);
+}
 
-  return { at: Number(answer?.at) || 0, size: Number(answer?.size) || 0 };
+/** A pull request and its review, by repository: every route under it (`/my-work/pr/{owner}/{name}/{n}`). */
+function prPath(repo: string, num: number, rest = ''): string {
+  return `/my-work/pr/${ repo }/${ Number(num) }${ rest }`;
 }
 
 /**
@@ -157,12 +161,12 @@ export async function githubBrowserSession(): Promise<{ signedIn: boolean; reach
   return { signedIn: answer.signedIn !== false, reachable: answer.reachable !== false, detail: String(answer.detail || '') };
 }
 
-export async function listComments(num: number): Promise<LocalComment[]> {
-  return api(`/my-work/pr/${ num }/comments`);
+export async function listComments(num: number, repo = DEFAULT_REPO): Promise<LocalComment[]> {
+  return api(prPath(repo, num, '/comments'));
 }
 
-export async function addComment(num: number, body: string, at?: { path: string; line?: number | null; startLine?: number | null; side?: string }, author = 'you'): Promise<LocalComment> {
-  return api(`/my-work/pr/${ num }/comments`, {
+export async function addComment(num: number, body: string, at?: { path: string; line?: number | null; startLine?: number | null; side?: string }, author = 'you', repo = DEFAULT_REPO): Promise<LocalComment> {
+  return api(prPath(repo, num, '/comments'), {
     method: 'POST',
     body:   JSON.stringify({
       body, level: at?.path ? 'line' : 'pr', path: at?.path || '', line: at?.line ?? null, startLine: at?.startLine ?? null, side: at?.side || 'RIGHT', author,
@@ -171,117 +175,73 @@ export async function addComment(num: number, body: string, at?: { path: string;
 }
 
 /**
- * Forget the memoised read of a PR. Called after a comment is changed from a page that is not
- * the PR panel: the next read has to see the change, not the copy taken up to 25 seconds ago.
- */
-/**
- * A draft comment changed, in the copy of the pull request the page is already holding.
- *
- * Changing one is a local write - the comment never goes near GitHub until the review is
- * submitted - and it answers with the comment it wrote. The page used to forget the whole pull
- * request afterwards so the next read would see it, which is half a dozen GitHub calls and up
- * to twenty seconds on a large one, with the Save button disabled throughout. For one field of
- * one draft, typed by the person watching the spinner.
- *
- * `comment` null removes it, which is what deleting a finding needs. Returns whether anything
- * was held to change: nothing is invented here, so a page with no copy yet simply reads one
- * when it next asks, and gets the new text because the write has already landed on the disk.
+ * A draft comment changed, in the copy of the pull request the page holds, ahead of the push that
+ * will say the same: the write answered with the comment it wrote, so the page draws it now. `comment`
+ * null removes it. Answers whether anything was held to change.
  */
 export function amendPrComment(num: number, id: number, comment: LocalComment | null, repo = DEFAULT_REPO): boolean {
-  return prDetail.amend((detail: Json) => {
-    const held = detail?.localComments;
-
-    if (!Array.isArray(held)) {
+  return prFrames.amend(repo, num, 'review', (doc: Json) => {
+    if (!Array.isArray(doc?.comments)) {
       return undefined;
     }
-    const localComments = comment
-      ? held.map((c: LocalComment) => (c.id === id ? { ...c, ...comment } : c))
-      : held.filter((c: LocalComment) => c.id !== id);
 
-    return { ...detail, localComments };
-  }, num, repo);
+    return {
+      ...doc,
+      comments: comment ? doc.comments.map((c: LocalComment) => (c.id === id ? { ...c, ...comment } : c)) : doc.comments.filter((c: LocalComment) => c.id !== id),
+    };
+  });
 }
 
 /**
- * The same amend for a comment that lives on GitHub rather than here.
- *
- * `amendPrComment` above reaches `localComments`; a pending reply is in `reviewComments`, which
- * is GitHub's own list, and editing one had no way to show up short of forgetting the whole
- * detail and refetching the commits, the diff and every thread on the pull request to redraw one
- * paragraph. `null` removes it, the way it does above.
+ * The same for a comment that lives on GitHub rather than here: a pending reply in `reviewComments`,
+ * GitHub's own list, changed or (null) dropped in the held item until its push arrives.
  */
 export function amendPrReviewComment(num: number, id: number, body: string | null, repo = DEFAULT_REPO): boolean {
-  return prDetail.amend((detail: Json) => {
+  return prFrames.amend(repo, num, 'item', (detail: Json) => {
     const held = detail?.reviewComments;
 
     if (!Array.isArray(held)) {
       return undefined;
     }
-    const reviewComments = body === null
-      ? held.filter((c: Json) => c.id !== id)
-      : held.map((c: Json) => (c.id === id ? { ...c, body } : c));
 
-    return { ...detail, reviewComments };
-  }, num, repo);
+    return { ...detail, reviewComments: body === null ? held.filter((c: Json) => c.id !== id) : held.map((c: Json) => (c.id === id ? { ...c, body } : c)) };
+  });
 }
 
-/**
- * Who is being asked to review, in the cached detail.
- *
- * Here for the reason amendPrComment is: adding or removing a reviewer is a one-field change,
- * and forgetting the whole detail to show it would refetch the commits, the diff and every
- * comment thread on the pull request. The next real read replaces this with GitHub's own answer.
- */
+/** Who is being asked to review, in the held item, on the press: a one-field change, shown before its push. */
 export function amendPrReviewers(num: number, reviewers: string[], repo = DEFAULT_REPO): boolean {
-  return prDetail.amend((detail: Json) => {
-    if (!detail?.meta) {
-      return undefined;
-    }
-
-    return { ...detail, meta: { ...detail.meta, reviewers } };
-  }, num, repo);
+  return prFrames.amend(repo, num, 'item', (detail: Json) => (detail?.meta ? { ...detail, meta: { ...detail.meta, reviewers } } : undefined));
 }
 
-/**
- * The description, in the cached detail, as it was just written.
- *
- * For a ticked box, for the reason the two above exist: the detail is held for twenty-five seconds,
- * so the re-read after a tick was answered from the copy taken before it, and the box was drawn
- * unticked again until the copy aged out - a tick that took up to half a minute to show. The next
- * real read replaces this with GitHub's own.
- */
+/** The description as it was just written, in the held item: a ticked box drawn ticked before its push. */
 export function amendPrBody(num: number, body: string, repo = DEFAULT_REPO): boolean {
-  return prDetail.amend((detail: Json) => (detail?.meta ? { ...detail, meta: { ...detail.meta, body } } : undefined), num, repo);
+  return prFrames.amend(repo, num, 'item', (detail: Json) => (detail?.meta ? { ...detail, meta: { ...detail.meta, body } } : undefined));
 }
 
-export function forgetPrDetail(num: number, repo = DEFAULT_REPO): void {
-  prDetail.forget(num, repo);
+export async function updateComment(num: number, id: number, changes: Partial<Pick<LocalComment, 'body' | 'status' | 'line' | 'path'>> & { attachments?: { path: string; caption?: string }[] }, repo = DEFAULT_REPO): Promise<LocalComment> {
+  return api(prPath(repo, num, `/comments/${ id }`), { method: 'PUT', body: JSON.stringify(changes) });
 }
 
-export async function updateComment(num: number, id: number, changes: Partial<Pick<LocalComment, 'body' | 'status' | 'line' | 'path'>> & { attachments?: { path: string; caption?: string }[] }): Promise<LocalComment> {
-  return api(`/my-work/pr/${ num }/comments/${ id }`, { method: 'PUT', body: JSON.stringify(changes) });
+export async function deleteComment(num: number, id: number, repo = DEFAULT_REPO): Promise<void> {
+  await api(prPath(repo, num, `/comments/${ id }`), { method: 'DELETE' });
 }
 
-export async function deleteComment(num: number, id: number): Promise<void> {
-  await api(`/my-work/pr/${ num }/comments/${ id }`, { method: 'DELETE' });
+export async function reviewRun(num: number, repo = DEFAULT_REPO): Promise<ReviewRun | null> {
+  return (await api(prPath(repo, num, '/review-run')))?.run || null;
 }
 
-export async function reviewRun(num: number): Promise<ReviewRun | null> {
-  return (await api(`/my-work/pr/${ num }/review-run`))?.run || null;
-}
-
-export async function setReviewRun(num: number, state: string, note = '', project?: string): Promise<ReviewRun> {
-  return (await api(`/my-work/pr/${ num }/review-run`, { method: 'POST', body: JSON.stringify({ state, note, project }) })).run;
+export async function setReviewRun(num: number, state: string, note = '', project?: string, repo = DEFAULT_REPO): Promise<ReviewRun> {
+  return (await api(prPath(repo, num, '/review-run'), { method: 'POST', body: JSON.stringify({ state, note, project }) })).run;
 }
 
 /** A file at a ref - the PR head - for expanding the context between a diff's hunks. */
 export async function prFile(num: number, path: string, ref: string, repo = DEFAULT_REPO): Promise<string> {
-  return (await api(`/my-work/pr/${ num }/file?path=${ encodeURIComponent(path) }&ref=${ encodeURIComponent(ref) }&repo=${ encodeURIComponent(repo) }`)).content;
+  return (await api(prPath(repo, num, `/file?path=${ encodeURIComponent(path) }&ref=${ encodeURIComponent(ref) }`))).content;
 }
 
 /** The files a subset of the PR's commits changed. */
 export async function commitsDiff(num: number, shas: string[], repo = DEFAULT_REPO): Promise<{ combined: boolean; files: Json[] }> {
-  return api(`/my-work/pr/${ num }/commits-diff?shas=${ shas.join(',') }&repo=${ encodeURIComponent(repo) }`);
+  return api(prPath(repo, num, `/commits-diff?shas=${ shas.join(',') }`));
 }
 
 /** Where one attached piece of evidence can be looked at: a file in the agent's workspace, through the API. */
@@ -312,11 +272,11 @@ export interface LocalAttachment {
 }
 
 export async function ciFailures(num: number, repo = DEFAULT_REPO): Promise<Json> {
-  return api(`/my-work/pr/${ num }/ci?repo=${ encodeURIComponent(repo) }`);
+  return api(prPath(repo, num, '/ci'));
 }
 
 export async function ciFailureDetail(num: number, checkId: number, repo = DEFAULT_REPO): Promise<Json> {
-  return api(`/my-work/pr/${ num }/ci/${ checkId }?repo=${ encodeURIComponent(repo) }`);
+  return api(prPath(repo, num, `/ci/${ checkId }`));
 }
 
 /**
@@ -328,7 +288,7 @@ export async function ciFailureDetail(num: number, checkId: number, repo = DEFAU
  * the line the card marked is the line this can be opened on.
  */
 export async function ciFailureLog(num: number, checkId: number, repo = DEFAULT_REPO): Promise<Json> {
-  return api(`/my-work/pr/${ num }/ci/${ checkId }/log?repo=${ encodeURIComponent(repo) }`);
+  return api(prPath(repo, num, `/ci/${ checkId }/log`));
 }
 
 // ── GitHub, through dev-api ─────────────────────────────────────────────────────────────────
@@ -338,13 +298,10 @@ async function gh(method: string, path: string, body?: Json, item?: { repo: stri
   // whatever this page reads next - and every other page watching - already has it.
   if (method !== 'GET') {
     const target = itemOfPath(path) || item || null;
-    const answer = await writeGithub(method, path, body, target);
 
-    if (target) {
-      prDetail.forget(target.number, target.repo);
-    }
-
-    return answer;
+    // dev-api pushes the item it changed, which is what every page holding it redraws from: there is
+    // no copy here to forget since step 14 (pr-frames.mjs).
+    return writeGithub(method, path, body, target);
   }
 
   // A read made live by dev-api since step B4b, which allows the few a review and a merge make (a
@@ -357,10 +314,10 @@ async function gh(method: string, path: string, body?: Json, item?: { repo: stri
  * approving is saying there is nothing more to say.
  */
 export async function approvePr(num: number, body = '', repo = DEFAULT_REPO): Promise<{ url: string; discarded: number }> {
-  const pending = (await listComments(num)).filter((c) => !c.submitted_at);
+  const pending = (await listComments(num, repo)).filter((c) => !c.submitted_at);
 
   for (const c of pending) {
-    await deleteComment(num, c.id);
+    await deleteComment(num, c.id, repo);
   }
 
   const review = await gh('POST', `/repos/${ repo }/pulls/${ num }/reviews`, { event: 'APPROVE', ...(body ? { body } : {}) });
@@ -373,84 +330,21 @@ export async function approvePr(num: number, body = '', repo = DEFAULT_REPO): Pr
  * request for changes, or as an approval with the comments on it.
  *
  * All of them have to be approved first - that is what marking a comment good is for - and the
- * PR-level ones become the review's body while the line ones ride as inline comments. Then they
- * are stamped submitted here, so the next review starts from nothing.
- *
- * Their anchors are settled against the diff on the way - see `review-anchors.mjs` - because
- * GitHub rejects a whole review over one line it cannot place and will not say which.
+ * PR-level ones become the review's body while the line ones ride as inline comments, their anchors
+ * settled against the diff and their evidence uploaded or inlined. Since step 14 that is dev-api's,
+ * in one write (dev-api/review-submit.mjs): it posts the review and stamps every finding at once,
+ * with an idempotency key in the review, so a retry after a failure part-way finds the review it made
+ * rather than posting a second one. The answer carries the document as it now is, which the page
+ * takes at once; every other page hears it from the one push.
  */
 export async function submitReview(num: number, repo = DEFAULT_REPO, event: 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES' = 'COMMENT', note = ''): Promise<{ url: string | null; posted: number; moved: string[] }> {
-  const comments = (await listComments(num)).filter((c) => !c.submitted_at);
+  const answer = await api(prPath(repo, num, '/review/submit'), { method: 'POST', body: JSON.stringify({ event, note }) });
 
-  if (!comments.length) {
-    throw new Error('There are no comments to submit.');
+  if (answer?.review) {
+    prFrames.take(repo, num, answer.review);
   }
 
-  const pending = comments.filter((c) => c.status !== 'approved');
-
-  if (pending.length) {
-    throw new Error(`${ pending.length } comment${ pending.length === 1 ? ' is' : 's are' } still pending. Mark them good, or delete them, before submitting.`);
-  }
-
-  /*
-   * Where each comment may land, settled before anything is uploaded.
-   *
-   * GitHub takes an inline comment only on a line its diff contains, and refuses the entire
-   * review over a single miss - `422 Line could not be resolved`, naming nothing. That used to
-   * surface here as the raw 422, after the evidence had already been uploaded, with no way to
-   * tell which of five findings was the one that was one line off.
-   */
-  const files = await gh('GET', `/repos/${ repo }/pulls/${ num }/files?per_page=100`);
-  const { resolved, moved, lost } = resolveAnchors(comments, diffAnchors(files || []));
-
-  if (lost.length) {
-    throw new Error(lostMessage(lost));
-  }
-
-  // Evidence goes with the comment it belongs to. A text file - a test, a log - is read from the
-  // agent's workspace and inlined as a code block, which is how a reviewer wants to read it
-  // anyway. An image or a recording is uploaded to GitHub's user-attachments CDN through the
-  // shared browser that holds the github.com session (dev-api does the driving) and embedded, so
-  // the reviewer sees the evidence rather than a sentence naming a path only this cluster can
-  // reach.
-  //
-  // Everything is resolved before the review is posted, so an upload that fails takes the whole
-  // submit with it. That is deliberate: a review that lands with its evidence missing cannot be
-  // repaired - the comments are public by then, and re-submitting would double them.
-  const withEvidence = await Promise.all(resolved.map(async({ comment: c, anchor }) => ({ ...c, anchor, body: await bodyWithEvidence(num, c, repo) })));
-  const inline = withEvidence.filter((c) => c.path);
-  /*
-   * The review's own body: what was typed when it was submitted, then the findings that are
-   * about the pull request rather than a line of it.
-   *
-   * `note` first, because it is the thing being said about the review as a whole and the
-   * PR-level findings are evidence for it. A review could only ever say something at the top by
-   * having a finding filed with no path, which meant the one thing most reviews want to say -
-   * a sentence about the change - had to be filed as a finding first or not said at all.
-   */
-  const body = [String(note || '').trim(), ...withEvidence.filter((c) => !c.path).map((c) => c.body)]
-    .filter(Boolean)
-    .join('\n\n');
-  const review = await gh('POST', `/repos/${ repo }/pulls/${ num }/reviews`, {
-    event,
-    ...(body ? { body } : {}),
-    comments: inline.map((c) => ({
-      path: c.path,
-      line: c.anchor.line ?? undefined,
-      side: c.anchor.side,
-      ...(c.anchor.start_line ? { start_line: c.anchor.start_line, start_side: c.anchor.side } : {}),
-      body: c.body,
-    })),
-  });
-  const stamp = new Date().toISOString();
-
-  for (const c of comments) {
-    await api(`/my-work/pr/${ num }/comments/${ c.id }`, { method: 'PUT', body: JSON.stringify({ submitted_at: stamp }) });
-  }
-
-  return {
-    url: review?.html_url || null, posted: comments.length, moved,
-  };
+  return { url: answer?.url || null, posted: Number(answer?.posted) || 0, moved: Array.isArray(answer?.moved) ? answer.moved : [] };
 }
 
 /**
@@ -466,7 +360,7 @@ export async function submitReview(num: number, repo = DEFAULT_REPO, event: 'COM
  * could have read as `rm`.
  */
 export async function approveWithNothing(num: number, repo = DEFAULT_REPO): Promise<{ url: string | null; unsent: number }> {
-  const unsent = (await listComments(num).catch(() => [] as LocalComment[])).filter((c) => !c.submitted_at).length;
+  const unsent = (await listComments(num, repo).catch(() => [] as LocalComment[])).filter((c) => !c.submitted_at).length;
   const review = await gh('POST', `/repos/${ repo }/pulls/${ num }/reviews`, { event: 'APPROVE' });
 
   return { url: review?.html_url || null, unsent };
@@ -486,8 +380,6 @@ export async function reviewWithBody(num: number, repo: string, event: 'COMMENT'
     throw new Error('a comment or a request for changes needs something said in it');
   }
   const review = await gh('POST', `/repos/${ repo }/pulls/${ num }/reviews`, { event, ...(said ? { body: said } : {}) });
-
-  forgetPrDetail(num, repo);
 
   return review?.html_url || '';
 }
@@ -527,18 +419,18 @@ export interface ReplyDraft {
 export async function sendReplyDraft(num: number, draft: ReplyDraft, body = draft.body, repo = DEFAULT_REPO): Promise<{ id: number; url: string }> {
   const sent = await replyToComment(num, draft.inReplyTo, body, repo);
 
-  await discardReplyDraft(num, draft.id);
+  await discardReplyDraft(num, draft.id, repo);
 
   return sent;
 }
 
 /** Change a drafted reply's wording. It stays a draft: this posts nothing. */
-export async function updateReplyDraft(num: number, id: number, body: string): Promise<void> {
-  await api(`/my-work/pr/${ num }/reply-drafts/${ id }`, { method: 'PUT', body: JSON.stringify({ body }) });
+export async function updateReplyDraft(num: number, id: number, body: string, repo = DEFAULT_REPO): Promise<void> {
+  await api(prPath(repo, num, `/reply-drafts/${ id }`), { method: 'PUT', body: JSON.stringify({ body }) });
 }
 
-export async function discardReplyDraft(num: number, id: number): Promise<void> {
-  await api(`/my-work/pr/${ num }/reply-drafts/${ id }`, { method: 'DELETE' });
+export async function discardReplyDraft(num: number, id: number, repo = DEFAULT_REPO): Promise<void> {
+  await api(prPath(repo, num, `/reply-drafts/${ id }`), { method: 'DELETE' });
 }
 
 export async function replyToComment(num: number, commentId: number, body: string, repo = DEFAULT_REPO): Promise<{ id: number; url: string }> {
@@ -571,116 +463,6 @@ export async function commentOnPr(num: number, body: string, repo = DEFAULT_REPO
 export function quoted(body: string): string {
   return `${ String(body || '').replace(/\r/g, '').split('\n').map((line) => `> ${ line }`.trimEnd())
     .join('\n') }\n\n`;
-}
-
-const CODE_LANG: Record<string, string> = {
-  '.ts': 'ts', '.js': 'js', '.mjs': 'js', '.vue': 'vue', '.json': 'json', '.yaml': 'yaml', '.yml': 'yaml', '.sh': 'bash', '.log': 'text', '.txt': 'text', '.md': 'md',
-};
-const ATTACH_MARKER = /\[\[attach:([^\]]+)\]\]/g;
-/*
- * How much of a text attachment goes into the comment itself.
- *
- * It was 60,000 characters, which is not a quotation - it is the whole file. A GitHub comment
- * holds 65,536, so one log could fill the comment on its own and push the finding that was
- * supposed to be the point of it off the top; two of them cannot be posted at all. And a
- * reviewer opening a thread to read one sentence about one line does not want a run's entire
- * output above it.
- *
- * 4,000 is a long look at a test failure and still something a person scrolls past rather than
- * through. What does not fit is said rather than silently dropped, with the path, because the
- * file is in the workspace and can be read there.
- */
-const MAX_INLINE = 4_000;
-
-/**
- * A screenshot or a recording as markdown GitHub will render, having put the bytes on its CDN.
- *
- * The two shapes are not interchangeable: a still is markdown image syntax, and a recording is a
- * bare `user-attachments` URL on a line of its own, which GitHub turns into a player. Wrapping a
- * recording in image or link syntax is what makes it render as a dead link instead.
- */
-async function uploadedEmbed(num: number, item: LocalAttachment, repo: string): Promise<string> {
-  if (!item.found) {
-    throw new Error(`The evidence on one comment is gone: \`${ item.path }\` is no longer in the workspace. Re-record it or remove it from the comment, then submit again.`);
-  }
-
-  let href = '';
-
-  try {
-    href = (await api(`/my-work/pr/${ num }/upload`, { method: 'POST', body: JSON.stringify({ path: item.path, repo }) }) as Json).href;
-  } catch (e: unknown) {
-    throw new Error(`${ item.name } could not be uploaded to GitHub, so nothing was submitted: ${ (e as Error)?.message || e }`);
-  }
-
-  if (!href) {
-    throw new Error(`${ item.name } could not be uploaded to GitHub, so nothing was submitted.`);
-  }
-
-  // The caption is not posted. It is how the person and the agent tell two screenshots apart
-  // while they are going through them here - "before", "after in edit mode" - and on GitHub it
-  // reads as a line of our own commentary above somebody else's evidence, in italics, saying
-  // what the two pictures underneath already show. The images go up bare.
-  return item.kind === 'image' ? `![${ item.name }](${ href })` : href;
-}
-
-async function bodyWithEvidence(num: number, c: LocalComment, repo: string): Promise<string> {
-  const items = c.attachments || [];
-
-  if (!items.length) {
-    return c.body;
-  }
-
-  let body = c.body;
-  const trailing: string[] = [];
-
-  for (const item of items) {
-    const ext = item.name.slice(item.name.lastIndexOf('.')).toLowerCase();
-    let embed = '';
-
-    if (CODE_LANG[ext] && item.found) {
-      const text = await fetch(artifactUrl(num, item.path), { credentials: 'same-origin' }).then((r) => (r.ok ? r.text() : '')).catch(() => '');
-
-      if (text) {
-        const fenced = (t: string) => `\`\`\`${ CODE_LANG[ext] }\n${ t.replace(/\`\`\`/g, '\u0060\u0060\u0060') }\n\`\`\``;
-        // The tail, not the head: a log's reason for existing is at the end of it.
-        const kept = text.length <= MAX_INLINE ? text : text.slice(-MAX_INLINE);
-        const trimmed = kept.length < text.length
-          ? `_The last ${ kept.length } of ${ text.length } characters of \`${ item.name }\`; the whole file is in the workspace at \`${ item.path }\`._\n\n`
-          : '';
-
-        // Folded, so a comment is its finding with the evidence under it rather than the other
-        // way round. GitHub renders <details> in a comment and opens it on a click.
-        embed = `${ trimmed }<details><summary>${ item.name }</summary>\n\n${ fenced(kept) }\n\n</details>`;
-      }
-    }
-
-    if (!embed && (item.kind === 'image' || item.kind === 'video')) {
-      embed = await uploadedEmbed(num, item, repo);
-    }
-
-    if (!embed) {
-      // Not a caption but a stand-in: this is evidence that could not be embedded, and a
-      // comment that silently dropped it would read as an assertion with nothing behind it.
-      embed = `_${ item.kind } \`${ item.name }\`, recorded in the workspace at \`${ item.path }\`_`;
-    }
-
-    let used = false;
-
-    body = body.replace(ATTACH_MARKER, (whole, ref) => {
-      if (ref.trim() !== item.name && ref.trim() !== item.path) {
-        return whole;
-      }
-      used = true;
-
-      return embed;
-    });
-
-    if (!used) {
-      trailing.push(embed);
-    }
-  }
-
-  return trailing.length ? `${ body }\n\n${ trailing.join('\n\n') }` : body;
 }
 
 /** Squash-merge, after checking CI is not red or still running. */
@@ -892,7 +674,7 @@ export async function startPrReview(store: Store, pr: { number: number; title?: 
   });
 
   if (!started.reused) {
-    await setReviewRun(pr.number, 'starting', 'conversation opened; dev-api is setting up the workspace', started.workspace).catch(() => {});
+    await setReviewRun(pr.number, 'starting', 'conversation opened; dev-api is setting up the workspace', started.workspace, repo).catch(() => {});
   }
 
   return { workspace: started.workspace, conversation: started.conversation, created: started.created };
@@ -1219,12 +1001,12 @@ export async function sayInConversation(conversation: ProjectConversation, messa
  * End a review: the conversation and every process in it, and the run marked cancelled so the
  * panel stops waiting. The comments it filed stay.
  */
-export async function cancelReview(num: number, workspace: string, conversationId: string | null): Promise<ReviewRun> {
+export async function cancelReview(num: number, workspace: string, conversationId: string | null, repo = DEFAULT_REPO): Promise<ReviewRun> {
   if (conversationId) {
     await endConversation(workspace, conversationId).catch(() => {});
   }
 
-  return setReviewRun(num, 'cancelled', 'Cancelled - the agent and its subagents were stopped', workspace);
+  return setReviewRun(num, 'cancelled', 'Cancelled - the agent and its subagents were stopped', workspace, repo);
 }
 
 // ── Verdicts, read off a pane ───────────────────────────────────────────────────────────────
@@ -1330,7 +1112,7 @@ export { listConversations };
  * `user-attachments` is a browser flow, not an API one.
  */
 export async function attachToPr(num: number, path: string, repo = DEFAULT_REPO): Promise<{ href: string; embed: string; name: string; kind: string }> {
-  const result = await api(`/my-work/pr/${ num }/upload`, { method: 'POST', body: JSON.stringify({ path, repo }) }) as Json;
+  const result = await api(prPath(repo, num, '/upload'), { method: 'POST', body: JSON.stringify({ path, repo }) }) as Json;
   const href = result?.href || '';
 
   if (!href) {

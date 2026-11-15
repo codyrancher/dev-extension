@@ -54,6 +54,7 @@ import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
 import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
 import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
 import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
+import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { EXT_OPENAPI } from '../ext-api/ext-openapi.mjs';
 import {
@@ -1167,14 +1168,16 @@ test('an old page against this dev-api: every route and topic it uses is where i
     "['GET', /^\\/github\\/status$/, async() => githubCall('/github/status')],",
     "['POST', /^\\/github\\/write$/, async(m, url, body) => ghWrite(body)],",
     "['POST', /^\\/github\\/refresh$/,",
-    "['GET', /^\\/my-work\\/pr\\/(\\d+)$/, async(m, url) => prDetail(await repoOf(url), Number(m[1]))],",
+    // Since step 14 the composite's repository is prRepoOf's (an older page sends ?repo=, which it reads first).
+    "['GET', /^\\/my-work\\/pr\\/(\\d+)$/, async(m, url) => prDetail(await prRepoOf(url, m[1]), Number(m[1]))],",
     "['GET', /^\\/rancher\\/versions$/, (m, url) => rancherVersions(url)],",
     "['GET', /^\\/my-work\\/jira\\/changes$/,",
   ]) {
     assert.ok(server.includes(route), route);
   }
   assert.match(server, /if \(url\.pathname\.startsWith\('\/jira\/'\) && \['GET', 'PUT', 'POST'\]\.includes\(req\.method\)\) \{/, 'the Jira passthrough an old page assembles its queue through');
-  for (const topic of ['/^\\/github\\/items$/, 60_000', '/^\\/my-work\\/pr\\/\\d+$/, 30_000', '/^\\/workspaces\\/status$/, 3_000']) {
+  // The number-only composite /my-work/pr/{n} is no topic since step 14: no page, old or new, watched it.
+  for (const topic of ['/^\\/github\\/items$/, 60_000', '/^\\/workspaces\\/status$/, 3_000']) {
     assert.ok(server.includes(topic), topic);
   }
   // The new routes are beside them, documented.
@@ -1215,7 +1218,7 @@ test('both size budgets hold, and the queue\'s code is in dev-api\'s bundle and 
   // Step B4c's events shadow came after, then C3's caller gate, C4a's callers' writes and C4b's
   // automation writes, and each is measured out as B4b measured its own (tests/b4c-share.mjs,
   // tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).
-  const b4c = b4cShare(devSource) + B4C_SCATTERED + c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED + c4bShare(devSource) + C4B_SCATTERED + c5Share(devSource) + C5_SCATTERED + step9Share(devSource) + STEP9_SCATTERED + step10Share(devSource) + STEP10_SCATTERED + step11Share(devSource) + STEP11_SCATTERED + step12Share(devSource) + STEP12_SCATTERED + step13Share(devSource) + STEP13_SCATTERED;
+  const b4c = b4cShare(devSource) + B4C_SCATTERED + c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED + c4bShare(devSource) + C4B_SCATTERED + c5Share(devSource) + C5_SCATTERED + step9Share(devSource) + STEP9_SCATTERED + step10Share(devSource) + STEP10_SCATTERED + step11Share(devSource) + STEP11_SCATTERED + step12Share(devSource) + STEP12_SCATTERED + step13Share(devSource) + STEP13_SCATTERED + step14Share(devSource) + STEP14_SCATTERED;
 
   assert.ok(devSource.length - share - b4c < B4A_DEV_API + B4B_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it B4b's pieces and ${ b4c } B4c's`);
   assert.doesNotMatch(devSource, /https:\/\/api\.github\.com/, 'dev-api still calls no GitHub itself');

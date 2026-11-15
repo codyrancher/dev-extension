@@ -37,9 +37,9 @@ const review = ref('');
 const posting = ref('');
 const posted = ref('');
 
-async function load(fresh = false): Promise<void> {
+async function load(): Promise<void> {
   try {
-    const read = await readPrSummary(props.pr, props.repo, fresh);
+    const read = await readPrSummary(props.pr, props.repo);
 
     if (read) {
       summary.value = read;

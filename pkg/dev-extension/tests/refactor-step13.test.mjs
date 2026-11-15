@@ -33,6 +33,7 @@ import { newsOf } from '../dev-api/news.mjs';
 import { HUB_LINGER_MS, hubReadIn } from '../dev-api/hub-pace.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { step13Share, STEP13_SCATTERED, STEP12_DEV_API } from './step13-share.mjs';
+import { step14Share, STEP14_SCATTERED, STEP14_AGGREGATOR } from './step14-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -840,13 +841,14 @@ test('the size budgets hold: dev-api as sent, grown by step 13\'s pieces; the ag
   const agg = JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length;
 
   // `PUT /prefs/:o` became `PATCH /prefs/:o`: the one entry changed, nothing added (92,000 is its budget).
-  assert.ok(agg - 91_358 <= 2 && agg < 92_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  // Step 14's keyed review paths and submit are measured out (STEP14_AGGREGATOR).
+  assert.ok(agg - STEP14_AGGREGATOR - 91_358 <= 2 && agg < 92_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   const devSource = devApiSource();
   const share = step13Share(devSource);
 
   assert.ok(share > 6_000 && share < 11_000, `step 13's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP13_SCATTERED <= STEP12_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 13's`);
+  assert.ok(devSource.length - share - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED <= STEP12_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 13's`);
   for (const name of ['function prefsWritesFor(', 'function prefsPatchApply(', 'function prefsPatchCheck(', 'const PREFS_PATCH_FIELDS = ']) {
     assert.ok(devSource.includes(name), name);
   }

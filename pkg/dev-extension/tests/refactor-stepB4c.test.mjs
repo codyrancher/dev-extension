@@ -55,6 +55,7 @@ import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
 import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
 import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
 import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
+import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -520,7 +521,8 @@ test('the poll is as it was: its output on the fixtures and its code, against 03
     'async function lightGithubRead(':  '3bc5e34d140ad8e1a62451901c5855dba5bbc051787f604042b0f692b1054427',
     'async function recordAutoEvents(': '681a555dfa2445b008efdc1e6d1df3c3a0be4cd2165f79b8c2a574505cd0148f',
     'function autoAppend(':             '2c5ebf4c4ec7160c5420d6fb40547ef6dd3ee1446f2f1d3490c5d2ddea78ac2d',
-    'function githubFrame(':            '84cabaeeb2f8fec961370d854ef4104a79bc0243f7c91579a8f78743540a50f2',
+    // Step 14 took the number-only composite out of what a frame publishes; the shadow's part is as it was.
+    'function githubFrame(':            'e608405139c9ee89ce84f4f31aa69660f9a5e873247f3dc7baa07e8e827386ff',
   };
 
   for (const [head, pin] of Object.entries(pins)) {
@@ -797,7 +799,7 @@ test('both size budgets hold, and B4c\'s pieces are what dev-api grew by', () =>
   assert.ok(share > 20_000 && share < 34_000, `B4c's pieces: ${ share } bytes`);
   // Step C3's caller gate, C4a's callers' writes and C4b's automation writes came after, measured out as
   // this measures B4c's (tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).
-  const c3 = c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED + c4bShare(devSource) + C4B_SCATTERED + c5Share(devSource) + C5_SCATTERED + step9Share(devSource) + STEP9_SCATTERED + step10Share(devSource) + STEP10_SCATTERED + step11Share(devSource) + STEP11_SCATTERED + step12Share(devSource) + STEP12_SCATTERED + step13Share(devSource) + STEP13_SCATTERED;
+  const c3 = c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED + c4bShare(devSource) + C4B_SCATTERED + c5Share(devSource) + C5_SCATTERED + step9Share(devSource) + STEP9_SCATTERED + step10Share(devSource) + STEP10_SCATTERED + step11Share(devSource) + STEP11_SCATTERED + step12Share(devSource) + STEP12_SCATTERED + step13Share(devSource) + STEP13_SCATTERED + step14Share(devSource) + STEP14_SCATTERED;
 
   assert.ok(devSource.length - share - c3 < B4B_DEV_API + B4C_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it B4c's pieces and ${ c3 } C3's`);
 });

@@ -44,6 +44,7 @@ import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
 import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
 import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
 import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
+import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -991,7 +992,9 @@ function frameHandler() {
   };
 }
 
-test('the hub topics keep their paths: a moved pull request is its line, its item and its composite, and its workspaces\' stages', async() => {
+// Since step 14 a pull request's change is no longer published to the number-only composite /my-work/pr/{n}:
+// nothing watched it, and matched on the number alone it reached another repository's of the same number.
+test('the hub topics keep their paths: a moved pull request is its line and its item (its composite since step 14 no topic), and its workspaces\' stages', async() => {
   const { svc } = made();
   const hub = frameHandler();
   const frames = [];
@@ -1001,7 +1004,7 @@ test('the hub topics keep their paths: a moved pull request is its line, its ite
   await settle(svc);
   svc.stream((frame) => frames.push(frame));
   hub.githubFrame(frames.shift());
-  assert.deepEqual(hub.told(), ['/github/items', '/github/items/o/r/5', '/github/items/o/r/6', '/github/items/x/y/5', '/my-work/pr/5', '/my-work/pr/6'], 'a new connection reads every GitHub topic again');
+  assert.deepEqual(hub.told(), ['/github/items', '/github/items/o/r/5', '/github/items/o/r/6', '/github/items/x/y/5'], 'a new connection reads every GitHub topic again');
   assert.deepEqual(hub.moved, ['(wanted)'], 'and says who wants what again');
   hub.moved.length = 0;
 
@@ -1015,7 +1018,7 @@ test('the hub topics keep their paths: a moved pull request is its line, its ite
   const moved = frames.slice(before).find((f) => f.kind === 'item' && f.moved);
 
   hub.githubFrame(moved);
-  assert.deepEqual(hub.told(), ['/github/items', '/github/items/o/r/5', '/my-work/pr/5'], 'what ghStoreChanged published when the store was in dev-api');
+  assert.deepEqual(hub.told(), ['/github/items', '/github/items/o/r/5'], 'what ghStoreChanged published when the store was in dev-api, less the composite');
   assert.deepEqual(hub.moved, ['lte-pr-5', '(status tick)'], 'its workspace\'s stage derived again now');
 });
 
@@ -1058,10 +1061,12 @@ test('the topics\' shapes: the list and an item are the store\'s answers, passed
     assert.ok(server.includes(`${ route }${ call }`), `${ route } passes through`);
   }
   assert.match(slice('async function prDetail('), /githubCall\(`\/github\/items\/\$\{ repo \}\/\$\{ num \}\?kind=pr`\);\n\n  if \(item\.kind !== 'pr' \|\| !item\.detail\)/);
-  // The watchable list is unchanged, so a page's watch reaches the same loop with the same floors.
-  for (const watched of ["[/^\\/github\\/items$/, 60_000]", "[/^\\/github\\/items\\/[\\w.-]+\\/[\\w.-]+\\/\\d+$/, 60_000]", "[/^\\/github\\/status$/, 10_000]", "[/^\\/my-work\\/pr\\/\\d+$/, 30_000]"]) {
+  // The watchable list is unchanged, so a page's watch reaches the same loop with the same floors; the
+  // number-only composite is no topic since step 14 (no page watched it).
+  for (const watched of ["[/^\\/github\\/items$/, 60_000]", "[/^\\/github\\/items\\/[\\w.-]+\\/[\\w.-]+\\/\\d+$/, 60_000]", "[/^\\/github\\/status$/, 10_000]"]) {
     assert.ok(server.includes(watched), watched);
   }
+  assert.ok(!server.includes("[/^\\/my-work\\/pr\\/\\d+$/, 30_000]"));
 });
 
 // ── dev-api: who wants what, and waiting out the window ───────────────────────────────────────
@@ -1263,7 +1268,7 @@ test('both size budgets hold, and the GitHub code left dev-api\'s bundle', () =>
   // callers' writes and C4b the automation writes, which are measured out (tests/b4b-share.mjs,
   // tests/b4c-share.mjs, tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).
   const devSource = devApiSource();
-  const later = b4bShare(devSource) + B4B_SCATTERED + b4cShare(devSource) + B4C_SCATTERED + c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED + c4bShare(devSource) + C4B_SCATTERED + c5Share(devSource) + C5_SCATTERED + step9Share(devSource) + STEP9_SCATTERED + step10Share(devSource) + STEP10_SCATTERED + step11Share(devSource) + STEP11_SCATTERED + step12Share(devSource) + STEP12_SCATTERED + step13Share(devSource) + STEP13_SCATTERED;
+  const later = b4bShare(devSource) + B4B_SCATTERED + b4cShare(devSource) + B4C_SCATTERED + c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED + c4bShare(devSource) + C4B_SCATTERED + c5Share(devSource) + C5_SCATTERED + step9Share(devSource) + STEP9_SCATTERED + step10Share(devSource) + STEP10_SCATTERED + step11Share(devSource) + STEP11_SCATTERED + step12Share(devSource) + STEP12_SCATTERED + step13Share(devSource) + STEP13_SCATTERED + step14Share(devSource) + STEP14_SCATTERED;
 
   assert.ok(devSource.length - later < 731_082 - 30_000, 'dev-api is smaller by at least the store');
 });

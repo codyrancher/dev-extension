@@ -67,7 +67,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 11 | Retire the browser's reconcilers (installation stays) | done | 0.3.795 |
 | 12 | A real Lease object; writes forwarded to the holder | done | 0.3.796 |
 | 13 | Prefs `PATCH` (owner on writes skipped: one person per cluster) | done | 0.3.797 |
-| 14 | Review doc keyed by repo, atomic submit, composed frames | todo | |
+| 14 | Review doc keyed by repo, atomic submit, composed frames | built, to verify | |
 | 17 | Identity labels and backfill | todo | |
 | 21 | One artifact keeper, hygiene; a workspace's Rancher token deleted with it | todo | |
 
@@ -3783,6 +3783,214 @@ and the aggregator's budget argued again.
      reload). Tab A leaves; the key is deleted (one PATCH, one delete) and tab B loses it the same way. The owner's
      key names and value hashes before and after: nothing moved but that key, gone at the end. The throwaway deleted,
      and its Rancher token if a tab minted one for its setup.
+
+## Step 14: the review document keyed by repository, an atomic submit, composed frames
+
+Built as one release: 14a (the keyed store, the keyed routes and the number-only aliases), 14b (the atomic
+submit) and 14c (composed frames) each lean on the one before - the submit writes the keyed document, and the
+pages compose the keyed topic - and none of them changes a file's format, so splitting them would only have
+added a release in which pages read a topic nothing published.
+
+### 14, as built
+
+- **What was there (mapped on 0.3.797).**
+  - **The document:** `.artifacts/pr-<n>/review/` on the workspaces disk, `comments.json` (findings),
+    `replies.json` (drafted replies), `run.json` (the run). `reviewPaths` named it by the number alone and staged
+    each file as a symlink into the first workspace tree named `(^|-)pr-<n>$` (`workspaceForPr`), whatever its
+    repository. Live (2026-11-15): six Installations named for a pull request, four in rancher/dashboard, one in
+    harvester/harvester-ui-extension, one in rancher/longhorn-ui-extension, so old documents of other
+    repositories exist and cross-repository numbers are real.
+  - **Routes** (all `/my-work/pr/{n}/...`): the composite GET, `comments` GET/POST, `comments/{id}` PUT/DELETE,
+    `comments/revision` (a stat), `threads`, `reply-draft` POST, `reply-drafts` GET, `reply-drafts/{id}`
+    PUT/DELETE, `file`, `commits-diff`, `review-run` GET/POST, `review` and `review-again` (start a review),
+    `ci`, `ci/{id}`, `ci/{id}/log`, `upload`, and the imperative `artifact`. The GitHub ones took `?repo=` or the
+    calling workspace's (`repoOf`); the document ones took nothing, so every repository's #n shared one.
+  - **Topics:** `/my-work/pr/{n}` (30 s floor, no watcher, published by every item frame and every full frame),
+    `/comments` and `/comments/revision` (2.5 s), `/review-run` (5 s). No route that wrote a document published.
+  - **Callers by number:** the skills (codyrancher/ai-skills-priv: `/my-work/pr/$PR`, `/comments`,
+    `/comments/$ID`, `/reply-draft`, `/threads`, `/ci`, `/ci/<id>`), our own prompts (review-prompt.mjs, the CI
+    triage prompt, the rail's context hints), and the page.
+  - **The page:** reviews.ts' `prDetail`, a 25 s `source()` cache of the composite, with `forgetPrDetail` and four
+    `amend*`. The rail watched `/comments/revision` and, on a change or an item push, forgot the copy and ran
+    `refreshEvidence` (the report, the branch exec, the recordings, the composite GET); WorkspacePr the same, with
+    `/review-run` on its own watch; Focus's cards read `prDetail`.
+  - **The submit:** the page read the comments, the files (anchors), uploaded the evidence (`/upload`), POSTed the
+    review through `/github/write`, then PUT `submitted_at` on each finding, one request each. A closed tab or a
+    dev-api restart in that loop left the review on GitHub and the rest unsubmitted, and Submit again posted
+    those twice; each PUT moved the stat, so the rail re-read its whole column once per finding.
+  - **The status tick** read `localComments(i.pr)` by number, so a fix in repo A whose pull request is #222 took
+    its stage from repo B #222's findings.
+- **Storage** (`dev-api/review-docs.mjs`, inlined; `reviewDoc*`/`REVIEW_DOC_*`).
+  - A new document is `.artifacts/<owner>__<name>-pr-<n>/review/` (lower-cased: GitHub's names are case-blind
+    and an owner never holds `_`), with `submit.json` beside the three files.
+  - **The fallback:** `home(repo, n)` is the keyed directory when it exists; else the old `pr-<n>/review/` when it
+    belongs to `repo`; else the keyed directory, made by the first write. Whose an old document is: its run's
+    `repo` (every run written since step 14 carries it), else a claim recorded earlier, else its run's `project`
+    (the workspace it ran in) when that workspace is still there - recorded then as a claim in
+    `.artifacts/.review-legacy/pr-<n>.json`, beside the document and not in it, so the answer outlives the
+    workspace - else the one repository of the workspaces named for the number, else rancher/dashboard (what
+    every page assumed of it before). A claim is only ever written from the run's own word; the workspace guess
+    is not remembered, since a workspace may be newer than the document.
+  - **Nothing old is moved, renamed, copied or deleted.** There is no migration pass.
+  - **Writes to an old document stay where it was found** (chosen over the new place): writing it to the keyed
+    place would leave two copies of one review that diverge, the workspace's staged symlink points at the old
+    file, and a rollback to 0.3.797 reads only the old place and would lose every change made since. An old
+    document simply stops being used for new reviews; another repository's review of the same number gets its own
+    keyed document and never sees it.
+  - **Staging** goes to the workspace named for the number that works in the document's repository
+    (`workspaceOf`), no longer the first one by name.
+  - **Turns:** every write of a document (comments, drafts, the run, the submit) is a read, change and write
+    inside `reviewDocs.turn(repo, n)`, a promise chain per document; with step 12 every write is the holder's, so
+    one process's turns are every writer's but an agent editing the staged file by hand. Before, two PUTs at once
+    could lose one.
+- **Routes and aliases.**
+  - Every route under `/my-work/pr/{n}` is also served at `/my-work/pr/{owner}/{name}/{n}` (`prKeyedUrl`, in the
+    handler after step 12's forwarding hook and before every route, the imperative `artifact` too): the path is
+    rewritten to the number-only route's and the repository taken from it, whatever `?repo=` said. The owner may
+    not be all digits, so `/my-work/pr/5/ci/7` is never read as keyed; `.`/`..` segments are refused.
+  - Two new routes: `GET .../review` (the document whole: `{ repo, number, home, comments, replyDrafts, run, submit,
+    rev }`, `rev` the newest change to its files in microseconds) and `POST .../review/submit`. Their regexes take
+    the keyed form directly, because the hub reads a page's topic as it was asked for.
+  - **The number-only form is the alias** (`prRepoOf`, every `/my-work/pr` route; `repoOf` is left for
+    address-feedback and Dependabot's two): its `?repo=`, then the calling workspace's repository (a pod in
+    dev-agents is no workspace), then the only repository with a keyed document, an old document or a workspace for
+    that number, then rancher/dashboard when it is one of several or there is none; several others and no default
+    is a 409 naming the keyed path. Each use is counted on `GET /system/calls` (`reviewAliases`: route, rule,
+    caller, count, first and last) and logged once every ten minutes per route, rule and caller.
+  - **Who still calls by number:** the skills in ai-skills-priv (not changed here; resolved by their workspace,
+    which is right for them), our prompts and hints (review-prompt.mjs, the CI triage prompt, workspace-rail's and
+    WorkspaceRail's context clause, AgentEdit's placeholder: words an agent then uses from its workspace), and a tab
+    on 0.3.797 during the roll. The page itself calls by number only for `artifact`, which resolves no repository.
+    So the aliases cannot go after one release as planned unless the skills move first; the log says who is left.
+- **The hub.** `/my-work/pr/{owner}/{name}/{n}/review` is watchable on a 15 s floor; every write publishes it
+  (`writeReview` → `reviewPublish`, which also kicks the status tick) and so does the submit, once, whatever came of
+  it; `fs.watch` on the document's directory (`reviewDocWatch`, made by the topic's read, at most 200, swept each
+  minute once no page watches) publishes an agent's edit of the staged file. The number-only `/comments`,
+  `/comments/revision` and `/review-run` stay watchable for one release, for tabs on 0.3.797, and are published too.
+  `/my-work/pr/{n}` is no topic and nothing publishes it (`githubTopics` and the full frame).
+- **The submit** (`dev-api/review-submit.mjs`, inlined; `reviewSubmit*`/`REVIEW_SUBMIT_*`).
+  `POST /my-work/pr/{owner}/{name}/{n}/review/submit` `{ event, note, key? }` → `{ url, posted, moved, reviewId, key,
+  already, review }`, in the document's turn:
+  1. A pending submission in `submit.json` is settled first: without `postedAt` it never reached GitHub and is
+     dropped; with it, the pull request's reviews are read (`GET .../reviews?per_page=100&page=`, up to 30 pages,
+     through external-services-api as the caller) for one whose body carries `<!-- dev-review: <key> -->`, and if
+     none does yet, again once `postedAt` + 20 s has passed (GitHub's lists trail its writes). Found: its findings
+     are stamped with that review and nothing is posted (`already: true`). Not found: dropped, and the submit goes on.
+  2. The unsubmitted findings, all approved (else a 409, as the page said), make the key: a sha256 of the
+     repository, the number and each finding's id and filing time, so the same submission always has the same key.
+  3. `submit.json` records it pending (key, ids, event) before any GitHub call; anchors are settled against the
+     files (`review-anchors.mjs`, now inlined in dev-api too; a lost one is a 422 with `lostMessage`); the evidence
+     is inlined (a text file's tail, 4,000 characters, folded) or uploaded (`uploadToGithub`, as the page's
+     `/upload` did), and a failure there is the submit's.
+  4. `postedAt` is recorded, and the review POSTed through `ghWrite` (`/github/write`), so the store puts it on the
+     item at once, with the key at the end of its body (an HTML comment: GitHub keeps it and does not show it; the
+     page's renderMd strips it too).
+  5. Every finding sent is stamped in one write of `comments.json` (`submitted_at` GitHub's, `review_id`,
+     `review_key`, `submitted_by` as C4a's PUT did) and `submit.json` records the review as `last`.
+  A refusal (4xx), or anything that failed before the POST, clears the pending record; any other failure of the POST
+  keeps it and answers 502 "may or may not have taken the review; submitting again looks for it first". With `key`
+  naming the last submission and nothing left, the answer is that submission again (`already`). The page's
+  `submitReview` is one POST, and takes the answer's document at once.
+- **Composed frames** (`pr-frames.mjs`, page-only, its dependencies passed in).
+  - `prCompose(item, review, viewer)` is the composite's shape exactly (`{ ...item.detail, localComments,
+    replyDrafts, run, viewer }`), so stage-derive.mjs, the rail's column, the PR tab and Focus's cards read it
+    unchanged.
+  - `prFramesFor` holds pull requests: both topics followed (`watchGithubItem` and the review topic) while anything
+    uses one and a minute after (at most 12 lingering, two topics each, under dev-api's 64 a page). `hold(repo, n,
+    listener)` hears the composite on every push of either half (`why`: item, review, viewer, amend, held); `read()`
+    answers from the pushes once both have come; the first read waits up to 4 s for the subscription's own frames
+    while the socket is up (events.ts' new `socketUp`), and otherwise reads the item and the document - never the
+    composite - and shares a read in flight. A review frame is taken only when its `rev` is newer, so a frame read
+    before the page's own write cannot put the old findings back. `amend` shows a write's answer before its push;
+    `take` takes the submit's document.
+  - **reviews.ts:** `prDetail` is `prFrames.read`; `holdPr` exported; the four `amend*` work on the held frames;
+    `forgetPrDetail`, `commentsRevision`, the `source()` cache, and the page's evidence and anchor code
+    (`bodyWithEvidence`, `uploadedEmbed`) are gone. Every review route names the repository (`prPath`), so
+    `listComments`, `addComment`, `updateComment`, `deleteComment`, `reviewRun`, `setReviewRun`, `updateReplyDraft`,
+    `discardReplyDraft`, `cancelReview` take it, and their callers pass it (Focus's `cardRepo()`, the PR tab's,
+    the rail's; Focus's merge and approve now pass it too).
+  - **The rail:** `holdPrFrames` replaces the comment marker's watch and the pull request's item watch; a push is
+    drawn by `prPushed` → `recomposeEvidence` (workspace-rail.ts), which composes the column from the last read's
+    sources with the pushed composite - no read of the pull request, the branch, the report or the recordings; an
+    attachment's kind only for a link not seen before, and `/ci` only when the head or the failing count moved. A
+    push during a read is composed when it lands. The refreshes that followed an amend are gone (the amend draws).
+    A submit is one write and one push: one recompose and `settle`'s one read, where it was a read per finding.
+  - **The PR tab** (WorkspacePr): one `holdPr` in place of the comments stat, the run's watch and the item watch;
+    `load()` reads the held composite.
+  - **Focus** reads `prDetail` as before; `readPrSummary`'s `fresh` flag went (nothing to forget).
+- **The aggregator:** a part `:p` (`<owner>/<name>/<n>`, or `<n>` for an older tab) in the two review entries, and
+  `review/submit` in the first: 91,420 bytes as the PUT carries it (+60; 580 left of 92,000). Starting a review and an
+  agent's `reply-draft` stay unforwarded.
+- **Step 12:** the submit is the holder's like every other write (its line in the static list); the keyed paths are
+  forwarded as they came and rewritten where they are served.
+- **The agent seed:** CLAUDE.dev.md's paragraph on pending review comments names the keyed place, the old one's
+  fallback, `submit.json`, and the keyed routes. Text only.
+- **Sizes.** dev-api 879,423 bytes shipped (step 13: 850,495): step 14's whole pieces 28,990 (`tests/step14-share.mjs`:
+  review-docs.mjs 8,174, review-anchors.mjs 3,658, review-submit.mjs 9,559, server.mjs's `workspaceRepoOf` and
+  instance 527, the publish, keyed URL, alias, report and watch 3,639, the answer and the submit's instance 1,258, the
+  routes, spec and floor 2,175), −62 scattered (what went outweighs what was added). **311,885 as the PUT carries it**
+  (step 13: 301,029; budget 900,000). ui-aggregator-api above. external-services-api unchanged. seed/agent/boot.sh,
+  seed/terminal-tools.sh and seed/tmux.conf unchanged; no `containerPort`; no API version changed.
+- **Rollout** (the first page load of step 14's release, as admin: dev-api's source and its roll, then the aggregator).
+  1. **No file moves.** Old documents are read where they are from the first request; the first read of an old
+     document whose run names a workspace that is still there records its claim.
+  2. **A step 14 tab while dev-api is 0.3.797's** (its roll slower than the page): keyed paths are a 404 there and,
+     through a 0.3.797 aggregator, not forwarded; the review topic is "not watchable" and polled, a 404 too. The rail
+     says the pull request could not be read and asks again in seconds; nothing is written. It passes with the roll.
+  3. **A tab on 0.3.797** with step 14's dev-api: its GET of the composite, its number-only writes (the aggregator's
+     `:p` takes them) and its three number-only topics work, resolved by the alias (a page is no workspace, so the
+     only repository with the number, else the default) and logged; its submit is the old per-finding PUTs, which
+     still stamp. It reloads onto the new page.
+  4. **Skills** keep calling by number, resolved by their workspace, logged.
+- **Rolling back** to step 13: check out `e9e2fa7a`, set the next unused version, build, publish, install. Old
+  documents are where they were, with what was written to them since. Keyed documents written since step 14 are
+  invisible to 0.3.797 (it reads `pr-<n>` only): a review started after step 14 shows no findings until step 14 is
+  back, and is not lost. Leftovers, harmless: `.review-legacy/` claims, `submit.json` files, `repo` in runs.
+- **Left for the release after:** the number-only `/comments`, `/comments/revision` and `/review-run` topics and
+  `reviewPublish`'s publishes of them, and the `/comments/revision` route (TRANSITIONAL, step 14), once no tab on
+  0.3.797 is left. The number-only aliases themselves stay until the skills in ai-skills-priv call the keyed routes
+  (`reviewAliases` on `/system/calls` says when nobody else does); our own prompts can move with them.
+- **Not covered.**
+  - A submit in flight on a process that loses the lease while another process takes a retry of it: the retry
+    finds the pending record without `postedAt` (or within the settle) and could post beside the first. Writes are
+    the holder's (step 12), so this is the overlap of a roll only.
+  - A review on GitHub carrying the key that someone edited the marker out of: not found, so a retry posts again.
+  - An old document of a non-default repository whose run never named its workspace and whose workspace is gone:
+    read as rancher/dashboard's, as every page read it before.
+  - The fs.watch of a directory on a filesystem without inotify: the 15 s floor.
+  - An item push in the rail recomposes with the column's last-read report, branch and recordings; those still
+    refresh on their minute's beat and on the actions that change them.
+- **Tests** (`tests/refactor-step14.test.mjs`, 26). Two repositories with one number keep two documents; an old
+  document read for its owner and written where it was found, a snapshot of every old file (inode and content)
+  unchanged; whose an old document is, by every rule; staging by repository and never over a real file; the keyed
+  rewrite and what is never keyed; the alias rule; `prRepoOf` run for real (keyed silent, workspace, page, only,
+  409, the agent pod, the log once, the report); the routes' wiring and turns; the topic, its floor, its publishes
+  and `githubTopics` without the composite; the submit against a fake GitHub (a crash after the post and a retry
+  posts once and stamps; a list that trails the write waited out; killed before the post, refused, then posted
+  once; an answer lost and never taken, posted once after the settle; two presses at once; pending, lost anchor,
+  gone evidence, bad event; text, video and marker bodies) and its wiring and spec; composed frames (the shape, a
+  read of two halves and never the composite, pushes by half, a stale frame refused, amend and take, linger and its
+  cap, a first read waiting for the frames, a non-PR's 404); the rail making no read on an item push, and its
+  wiring; the page's call sites; the allowlist and forwarding; the sizes. Changed where step 14 legitimately changed
+  them: B1 (the composite is no topic), B4a, B4b and C3/step 11 (`prRepoOf`, the `/system/calls` line), B4c
+  (`githubFrame`'s pin), C4a (keyed page writes and the submit, `writeReview(repo, ...)`, `uploadedEmbed` gone),
+  step 12 (the submit's line), steps 10-13 (the aggregator's 62 bytes), and every dev-api pin, which now measures step
+  14's share out. **1629 tests** (step 13 left 1603).
+- **To verify,** after a page on step 14's release has loaded and the dev-system pods have settled:
+  `scratchpad/mob/step14.mjs`, run as `docker run --rm --network host -v <mob>:/m -v /tmp/claude-1000/rtok:/rtok:ro
+  node:24 node /m/step14.mjs [--read-only] [--keep] [--pr <n>]`. It never submits a review, posts a comment or
+  writes to GitHub, and never writes the owner's review documents.
+  1. **Read-only:** the version labels; the spec's keyed document and submit (whose description names the
+     idempotency key; the submit is never called); `reviewAliases`; every held or workspace-named pull request's
+     keyed document by status and where kept, and for the default repository's old ones the number-only read
+     finding as many findings (counts only).
+  2. **Writes, only to throwaways:** a number merged long ago in rancher/dashboard and one other public repository
+     (`GET /github/read`), whose documents are `none` in both and that no workspace is named for; two throwaways for
+     it (`lte-pr-<n>`, `lte-s14-pr-<n>`, no message); one tab on the first, drawer shut; one finding filed in each
+     repository's new document through the aggregator, each document holding only its own and dev-api's composite
+     counting one each; the number-only read resolving by its rule and logged; the tab drawing the finding, its edit
+     and its removal from pushes, with no GET of the composite at any point; the findings removed (the documents
+     stay, empty), the throwaways deleted, and a token proven a throwaway's deleted.
 
 ## Verification rules
 

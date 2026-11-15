@@ -12,8 +12,6 @@
 import {
   computed, onBeforeUnmount, onMounted, reactive, ref, watch, nextTick
 } from 'vue';
-import { watch as watchPath, nudge } from '../events';
-import { watchGithubItem } from '../github-store';
 import { useStore } from 'vuex';
 import { watchPopouts } from '../md-popout.mjs';
 import { movedNote } from '../review-anchors.mjs';
@@ -31,9 +29,9 @@ import PrBadge from './pr/PrBadge.vue';
 import DevDialog from './DevDialog.vue';
 import { useAsk } from './ask';
 import {
-  prDetail, listComments, addComment, updateComment, deleteComment, approvePr, submitReview, mergePr,
-  replyToComment, prFile, commitsDiff, ciFailures, ciFailureDetail, reviewRun, commentsRevision, cancelReview,
-  startPrReview, startCiTriage, forgetPrDetail, DEFAULT_REPO
+  prDetail, holdPr, addComment, updateComment, deleteComment, approvePr, submitReview, mergePr,
+  replyToComment, prFile, commitsDiff, ciFailures, ciFailureDetail, reviewRun, cancelReview,
+  startPrReview, startCiTriage, DEFAULT_REPO
 } from '../reviews';
 import type { LocalComment, ReviewRun } from '../reviews';
 import { paneCommand } from '../conversations';
@@ -108,9 +106,8 @@ const lastPicked = ref<string | null>(null);
 const combinedDiff = ref(true);
 const rangeFiles = ref<Json[] | null>(null);
 const rangeLoading = ref(false);
-let stopComments: (() => void) | null = null;
-/** The GitHub store's subscription for this pull request: a push is a change on GitHub. */
-let stopGithub: (() => void) | null = null;
+/** This pull request as dev-api pushes it: its item and its review document (holdPr, step 14). */
+let stopPr: (() => void) | null = null;
 /** Set before the hub is touched, so the awaited half of `onMounted` cannot subscribe after this is gone. */
 let unmounted = false;
 
@@ -135,31 +132,20 @@ async function load() {
 
 // ── Watching ──
 /*
- * Both of this page's reads are subscriptions on the page's one socket, pushed when dev-api sees
- * them change rather than asked for on a beat of their own.
- *
- * The two cadences below survive, because `every` is still doing work: it is the floor dev-api
- * reads the path at, and it is what this falls back to while the socket is down. So "fast while
- * an agent is filing comments, slow when nobody is" still holds - the difference is that the fast
- * case now costs one read in dev-api shared by every tab, instead of one request per tab per
- * three seconds, and a comment filed between two ticks arrives at once rather than up to twenty
- * seconds later.
+ * The pull request is followed as two pushes on the page's one socket, composed (reviews.ts, holdPr;
+ * step 14): its item, when anything moves on GitHub, and its review document, when a finding, a
+ * drafted reply or the run changes - the page's own writes and an agent's alike, the moment dev-api
+ * makes them. Until step 14 this page polled a `stat` of the comments, read them again when it moved,
+ * subscribed to the run on its own, and read the whole pull request again on every push of its item.
  */
-const COMMENT_POLL_ACTIVE_MS = 3000;
-const COMMENT_POLL_IDLE_MS = 20000;
-let commentPollMs = COMMENT_POLL_IDLE_MS;
-
 async function pollComments() {
-  if (document.hidden || !number.value) {
-    return;
-  }
   try {
-    const comments = await listComments(number.value);
+    const d = await prDetail(number.value, repo.value);
 
-    if (!sameComments(comments, localComments.value)) {
-      localComments.value = comments;
+    if (!sameComments(d.localComments || [], localComments.value)) {
+      localComments.value = d.localComments || [];
     }
-  } catch { /* transient */ }
+  } catch { /* transient: the next push says */ }
 }
 
 function sameComments(a: LocalComment[], b: LocalComment[]): boolean {
@@ -179,49 +165,18 @@ function sameComments(a: LocalComment[], b: LocalComment[]): boolean {
   return true;
 }
 
-function retimeCommentPoll() {
-  const state = run.value?.state;
-  const agentWorking = state === 'starting' || state === 'waiting-for-sidecars' || state === 'running';
-  const wanted = agentWorking ? COMMENT_POLL_ACTIVE_MS : COMMENT_POLL_IDLE_MS;
-
-  if (wanted === commentPollMs) {
-    return;
+/** A push of either half: the composite drawn, its findings and run with it, and the failing checks read when they appear. */
+function pushed(d: Json) {
+  detail.value = d;
+  if (!sameComments(d.localComments || [], localComments.value)) {
+    localComments.value = d.localComments || [];
   }
-  commentPollMs = wanted;
-  // Resubscribing is how a watch changes cadence: the floor is fixed when the first watcher
-  // joins a path, so the old subscription goes and a new one takes its place.
-  watchCommentRevision();
-}
-
-/** Subscribe to this pull request's comment revision at whatever cadence is wanted now. */
-function watchCommentRevision() {
-  const num = number.value;
-
-  stopComments?.();
-  stopComments = null;
-  if (!num || unmounted) {
-    return;
+  run.value = d.run || null;
+  if (d?.meta?.ci?.failing && !failures.value) {
+    ciFailures(number.value, repo.value).then((got) => {
+      failures.value = failures.value || got;
+    }).catch(() => {});
   }
-  stopComments = watchPath(`/my-work/pr/${ num }/comments/revision`, () => pollComments(), {
-    every: commentPollMs,
-    read:  () => commentsRevision(num).catch(() => ({ at: 0, size: 0 })),
-  });
-}
-
-function onVisibility() {
-  if (document.hidden || !number.value) {
-    return;
-  }
-  /*
-   * A tab coming back reads both once, rather than every few seconds for as long as it is open.
-   *
-   * Forced, because `pollComments` declines to run while the tab is hidden: the revision that
-   * would have told it to re-read was delivered and dropped, so the hub holds it as already
-   * seen. Without `force` this re-read compares equal to that dropped change and every comment
-   * filed while the tab was away stays off the panel until something else happens to move.
-   */
-  nudge(`/my-work/pr/${ number.value }/comments/revision`, { force: true });
-  nudge(`/my-work/pr/${ number.value }/review-run`, { force: true });
 }
 
 /** Whether what needs the pull request has started: once, when its number is known. */
@@ -251,16 +206,8 @@ async function begin() {
   if (unmounted) {
     return;
   }
-  stopRun = watchPath(`/my-work/pr/${ number.value }/review-run`, (seen) => showRun(seen), { every: 5000 });
-  watchCommentRevision();
-  // dev-api's store pushes the pull request the moment it moves on GitHub; the first push is what
-  // `load` just read. See github-store.ts.
-  stopGithub = watchGithubItem(repo.value, number.value, (item, first) => {
-    if (!first) {
-      forgetPrDetail(number.value, repo.value);
-      load();
-    }
-  });
+  // Both halves pushed from here on; the first is what `load` just read, held.
+  stopPr = holdPr(repo.value, number.value, (d) => pushed(d));
   sizeReviewPanel();
   rootObserver = new ResizeObserver(sizeReviewPanel);
   if (rootEl.value) {
@@ -273,7 +220,6 @@ async function begin() {
   narrowMq = window.matchMedia('(max-width: 760px)');
   isNarrow.value = narrowMq.matches;
   narrowMq.addEventListener('change', onNarrow);
-  document.addEventListener('visibilitychange', onVisibility);
 
   // Two screens of margin: files render before they scroll into view.
   nearObserver = new IntersectionObserver((entries) => {
@@ -314,10 +260,7 @@ watch(() => props.pr, async(pr) => {
 
 onBeforeUnmount(() => {
   unmounted = true;
-  stopRun?.();
-  stopComments?.();
-  stopGithub?.();
-  document.removeEventListener('visibilitychange', onVisibility);
+  stopPr?.();
   narrowMq?.removeEventListener('change', onNarrow);
   nearObserver?.disconnect();
   nearObserver = null;
@@ -886,7 +829,7 @@ async function addPrLevelComment() {
   }
   prLevelSaving.value = true;
   try {
-    const created = await addComment(number.value, body, undefined, 'you');
+    const created = await addComment(number.value, body, undefined, 'you', repo.value);
 
     localComments.value = [...localComments.value, created];
     prLevelDraft.value = '';
@@ -958,7 +901,6 @@ function sizeReviewPanel() {
 // The run is minutes of work in phases; the skill reports its phase to the API and the chip
 // says which, including "starting" before anything has attached to the conversation.
 const run = ref<ReviewRun | null>(null);
-let stopRun: (() => void) | null = null;
 
 const runActive = computed(() => !!run.value && ['starting', 'waiting-for-sidecars', 'running'].includes(run.value.state));
 const runIdle = computed(() => run.value?.state === 'idle');
@@ -988,14 +930,6 @@ const runLabel = computed(() => {
 });
 
 /**
- * The review run, as the socket last reported it.
- *
- * `{ run }` is the route's own answer, so the pushed value and the polling fallback are the same
- * shape and the hub can tell one from the next without this page knowing which path it arrived
- * by. A null `seen` is a read that failed; the last known run stays on screen rather than the
- * page blanking the progress bar over a transient.
- */
-/**
  * The run, read now, for the moment straight after this page started one.
  *
  * Not polling: a subscription says when something changed, and this is the one case where the
@@ -1003,17 +937,8 @@ const runLabel = computed(() => {
  */
 async function readRun() {
   try {
-    run.value = await reviewRun(number.value);
-    retimeCommentPoll();
+    run.value = await reviewRun(number.value, repo.value);
   } catch { /* transient; the subscription says so next */ }
-}
-
-function showRun(seen: Json) {
-  if (!seen) {
-    return;
-  }
-  run.value = seen.run || null;
-  retimeCommentPoll();
 }
 
 async function cancelRun() {
@@ -1027,7 +952,7 @@ async function cancelRun() {
     return;
   }
   try {
-    run.value = await cancelReview(number.value, props.workspace.name, reviewSession.value);
+    run.value = await cancelReview(number.value, props.workspace.name, reviewSession.value, repo.value);
     reviewSession.value = null;
     showReviewPanel.value = false;
     persistUiState();
@@ -1223,7 +1148,7 @@ async function toggleApprove(c: LocalComment) {
 
   swap(next);
   try {
-    const updated = await updateComment(number.value, c.id, { status: next });
+    const updated = await updateComment(number.value, c.id, { status: next }, repo.value);
 
     localComments.value = localComments.value.map((x) => (x.id === c.id ? updated : x));
   } catch (e: Json) {
@@ -1234,7 +1159,7 @@ async function toggleApprove(c: LocalComment) {
 
 async function approveAll() {
   for (const c of openComments.value.filter((x) => x.status !== 'approved')) {
-    await updateComment(number.value, c.id, { status: 'approved' }).catch(() => {});
+    await updateComment(number.value, c.id, { status: 'approved' }, repo.value).catch(() => {});
   }
   await pollComments();
 }
@@ -1602,7 +1527,7 @@ async function saveComposer() {
   try {
     const created = await addComment(number.value, body, {
       path: cmp.path, line: cmp.line, startLine: cmp.startLine ?? undefined, side: cmp.side,
-    }, 'you');
+    }, 'you', repo.value);
 
     localComments.value = [...localComments.value, created];
     cancelComposer();
@@ -1633,7 +1558,7 @@ async function saveEdit(c: LocalComment) {
     return;
   }
   try {
-    const updated = await updateComment(number.value, c.id, { body });
+    const updated = await updateComment(number.value, c.id, { body }, repo.value);
 
     localComments.value = localComments.value.map((x) => (x.id === c.id ? updated : x));
     editingId.value = null;
@@ -1646,7 +1571,7 @@ async function removeAttachment(c: LocalComment, path: string) {
   const keep = (c.attachments || []).filter((a) => a.path !== path);
 
   try {
-    const updated = await updateComment(number.value, c.id, { attachments: keep.map((a) => ({ path: a.path, caption: a.caption })) });
+    const updated = await updateComment(number.value, c.id, { attachments: keep.map((a) => ({ path: a.path, caption: a.caption })) }, repo.value);
 
     localComments.value = localComments.value.map((x) => (x.id === c.id ? updated : x));
   } catch (e: Json) {
@@ -1664,7 +1589,7 @@ async function removeComment(c: LocalComment) {
     return;
   }
   try {
-    await deleteComment(number.value, c.id);
+    await deleteComment(number.value, c.id, repo.value);
     localComments.value = localComments.value.filter((x) => x.id !== c.id);
   } catch (e: Json) {
     toast(`Delete failed: ${ e?.message || e }`, 'error');

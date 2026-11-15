@@ -632,6 +632,14 @@ export function pushed(path: string): boolean {
   return up && !!held?.seen && !held.timer;
 }
 
+/**
+ * Whether the page's socket is up, so a path just watched will arrive as a frame: what lets a reader
+ * that has just subscribed wait for its first frame rather than read the path beside it (pr-frames.mjs).
+ */
+export function socketUp(): boolean {
+  return up;
+}
+
 /** For a page that has just changed something and does not want to wait for the next read. */
 export function nudge(path: string, opts: { force?: boolean } = {}): void {
   const held = watches.get(path);

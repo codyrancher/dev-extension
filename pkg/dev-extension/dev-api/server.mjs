@@ -99,6 +99,10 @@ import { callCounter, k8sCall, shapeOf, execCallKey } from '../call-counter.mjs'
 import { callerIdentityGate } from './caller-identity.mjs';
 import { callerWritesFor, callerWriteName } from './caller-writes.mjs';
 import { prefsWritesFor } from './prefs-writes.mjs';
+import {
+  reviewDocsFor, reviewDocKeyed, reviewDocAlias, reviewDocTopic,
+} from './review-docs.mjs';
+import { reviewSubmitFor } from './review-submit.mjs';
 import { stageWriterFor, stageWriteNewer, stageWriteRouteFor } from './stage-writes.mjs';
 import { informerFor, informerSoon } from './informer.mjs';
 import { automationWritesFor } from './automation-writes.mjs';
@@ -1521,16 +1525,26 @@ async function ciFailureLog(repo, num, checkId) {
 // moment anything touched it. Caught before shipping; the lazy form cannot be ordered wrongly.
 const reviewStore = () => `${ WORKSPACES_ROOT }/.artifacts`;
 
-/** The workspace on this node for a pull request, by name. `pr-<n>`, with or without a prefix. */
-function workspaceForPr(num) {
-  const wanted = new RegExp(`(^|-)pr-${ Number(num) }$`);
+/**
+ * The repository a workspace on this node works in: its Installation's (the default when it names
+ * none), else its checkout's; '' when there is no such workspace or it cannot say. What decides
+ * which review document is staged into a workspace, and whose an old `pr-<n>` document is.
+ */
+function workspaceRepoOf(name) {
+  const inst = (kubeList('instances')?.items || []).find((i) => (i.metadata?.labels?.[LABEL_WORKSPACE] || i.metadata?.name) === name);
 
-  try {
-    return fs.readdirSync(WORKSPACES_ROOT).find((name) => !name.startsWith('.') && wanted.test(name)) || '';
-  } catch {
-    return '';
+  if (inst) {
+    return String(inst.spec?.values?.repo || '').trim() || DEFAULT_REPO;
   }
+
+  return fs.existsSync(path.join(WORKSPACES_ROOT, name)) ? treeRepo(name) : '';
 }
+
+// The review documents, keyed by repository since step 14 (review-docs.mjs): a new one under
+// `.artifacts/<owner>__<name>-pr-<n>/review/`, an old `pr-<n>` one read and written where it is.
+const reviewDocs = reviewDocsFor({
+  fs, path, root: reviewStore, workspacesRoot: () => WORKSPACES_ROOT, workspaceRepo: workspaceRepoOf, defaultRepo: DEFAULT_REPO,
+});
 
 /*
  * The dependabot triage document: which of its pull requests have been looked at.
@@ -1540,18 +1554,6 @@ function workspaceForPr(num) {
  * belongs to no pull request and no workspace, so it has no subject and nothing stages it.
  */
 const dependabotFile = () => `${ reviewStore() }/.dependabot/reviews.json`;
-
-/** The file a review document is held in, and the name the workspace stages it under. */
-function reviewPaths(num, key) {
-  const home = `${ reviewStore() }/pr-${ Number(num) }/review`;
-  const workspace = workspaceForPr(num);
-
-  return {
-    file:  `${ home }/${ key }`,
-    home,
-    staged: workspace ? `${ WORKSPACES_ROOT }/${ workspace }/artifacts/review/${ key }` : '',
-  };
-}
 
 /**
  * Read a document out of the store. The filesystem is the only place it is kept.
@@ -1572,21 +1574,10 @@ function readStoreDoc(file) {
   }
 }
 
-async function readReview(num, key) {
-  return readStoreDoc(reviewPaths(num, key).file);
+async function readReview(repo, num, key) {
+  return reviewDocs.read(repo, num, key);
 }
 
-/**
- * Write a review document, and stage it in the workspace.
- *
- * Written to a temporary name and renamed over the target, so a reader never sees half a
- * document - and so the symlink below is never pointed at a file that is mid-write.
- *
- * The staged name is a symlink and is only ever created, never written through: if something is
- * already there and is not our symlink - a real file from an older build - it is left exactly as
- * it is, because the one thing this must not do is delete somebody's unposted comments while
- * tidying up where they are kept.
- */
 /**
  * One document, written whole or not at all.
  *
@@ -1609,33 +1600,22 @@ function writeStoreDoc(file, value) {
   fs.renameSync(temp, file);
 }
 
-async function writeReview(num, key, value) {
-  const { file, staged } = reviewPaths(num, key);
-
-  writeStoreDoc(file, value);
-
-  if (staged) {
-    try {
-      fs.mkdirSync(path.dirname(staged), { recursive: true });
-
-      const already = fs.existsSync(staged) ? fs.lstatSync(staged) : null;
-
-      if (!already) {
-        fs.symlinkSync(file, staged);
-      } else if (already.isSymbolicLink() && fs.readlinkSync(staged) !== file) {
-        fs.unlinkSync(staged);
-        fs.symlinkSync(file, staged);
-      }
-    } catch { /* a workspace we cannot write into is not a reason to lose the write above */ }
-  }
+/**
+ * Write one file of `repo`'s review document for `num` where it is kept (review-docs.mjs: an old
+ * `pr-<n>` document where it was found, a new one under its repository), staged in that repository's
+ * workspace as a symlink, and tell whoever watches it.
+ */
+async function writeReview(repo, num, key, value) {
+  reviewDocs.write(repo, num, key, value);
+  reviewPublish(repo, num);
 }
 
-async function localComments(num) {
-  return (await readReview(num, 'comments.json')) || [];
+async function localComments(repo, num) {
+  return (await readReview(repo, num, 'comments.json')) || [];
 }
 
-async function saveComments(num, comments) {
-  await writeReview(num, 'comments.json', comments);
+async function saveComments(repo, num, comments) {
+  await writeReview(repo, num, 'comments.json', comments);
 }
 
 /*
@@ -1651,13 +1631,151 @@ async function saveComments(num, comments) {
  * GitHub allows one pending review per person per pull request, and the panel submits findings
  * as a fresh review - so a pending review opened for a reply made every later submit fail.
  */
-async function replyDrafts(num) {
-  return (await readReview(num, 'replies.json')) || [];
+async function replyDrafts(repo, num) {
+  return (await readReview(repo, num, 'replies.json')) || [];
 }
 
-async function saveReplyDrafts(num, drafts) {
-  await writeReview(num, 'replies.json', drafts);
+async function saveReplyDrafts(repo, num, drafts) {
+  await writeReview(repo, num, 'replies.json', drafts);
 }
+
+/**
+ * Tell whoever watches a review document that it moved: its keyed topic, the number-only topics a tab
+ * on a release before step 14 still watches (for one release), and the status tick, whose review
+ * stages are read from it. Every route that writes one says so here, so a page hears its own write
+ * and an agent's at once; review documents' fs.watch (reviewDocWatch) catches an edit made to the
+ * staged file directly.
+ */
+function reviewPublish(repo, num) {
+  const n = Number(num);
+  const topic = reviewDocTopic(repo, n).toLowerCase();
+
+  hubPublish((p) => p.toLowerCase() === topic || p === `/my-work/pr/${ n }/comments` || p === `/my-work/pr/${ n }/comments/revision` || p === `/my-work/pr/${ n }/review-run`);
+  kickStatusTick();
+}
+
+/** Keyed URLs (`/my-work/pr/{owner}/{name}/{n}/...`), rewritten to their number-only route with the repository kept. */
+const prKeyed = new WeakSet();
+
+/**
+ * A keyed path served by its number-only route (review-docs.mjs, reviewDocKeyed): the path is the
+ * route's, `?repo=` is the path's repository whatever the query said, and the URL is remembered as
+ * keyed, so prRepoOf takes the repository from it and logs nothing.
+ */
+function prKeyedUrl(url) {
+  const keyed = reviewDocKeyed(url.pathname);
+
+  if (keyed) {
+    url.pathname = keyed.path;
+    url.searchParams.set('repo', keyed.repo);
+    prKeyed.add(url);
+  }
+
+  return url;
+}
+
+/** The callers of the number-only review routes (step 14's aliases), by route, rule and caller, so they can be found and moved. */
+const reviewAliases = new Map();
+
+/**
+ * The repository a `/my-work/pr/{n}...` request is about. A keyed path names it. A number-only one is
+ * the alias, kept for one release for the skills and older tabs that call it (reviewDocAlias: its
+ * `?repo=`, the calling workspace's, the only repository with that number, the default), and logged
+ * once every ten minutes per caller and rule. A number that several repositories have, none of them
+ * the default, is a 409 that names the keyed path to ask instead.
+ */
+async function prRepoOf(url, num) {
+  if (prKeyed.has(url)) {
+    return url.searchParams.get('repo');
+  }
+  // A route that takes the keyed path as it is: the review document's, which pages watch by it.
+  const keyed = reviewDocKeyed(url.pathname);
+
+  if (keyed) {
+    return keyed.repo;
+  }
+  const req = callerRequest.getStore();
+  const seen = await callerOf(req);
+  // A pod in another dev- namespace (the agent pod's own tools, in dev-agents) is no workspace.
+  const caller = seen.workspace && !workspaceRepoOf(seen.workspace) ? { ...seen, workspace: '' } : seen;
+  const asked = url.searchParams.get('repo') || '';
+  const answer = reviewDocAlias({
+    asked, caller, candidates: REPO_NAME.test(asked) || caller.workspace ? [] : reviewDocs.reposWith(num), defaultRepo: DEFAULT_REPO,
+  });
+  const who = req?.devCaller ? `page ${ req.devCaller.username || '' }`.trim() : caller.workspace ? `workspace ${ caller.workspace }` : `address ${ String(req?.socket?.remoteAddress || '').replace(/^::ffff:/, '') || 'none' }`;
+  const route = `${ req?.method || 'GET' } ${ shapeOf(url.pathname) }`;
+  const key = `${ route } ${ answer.why } ${ who }`;
+  const held = reviewAliases.get(key) || {
+    route, why: answer.why, who, count: 0, firstAt: new Date().toISOString(), loggedAt: 0,
+  };
+
+  held.count++;
+  held.lastAt = new Date().toISOString();
+  held.repo = answer.repo;
+  reviewAliases.delete(key);
+  reviewAliases.set(key, held);
+  if (reviewAliases.size > 300) {
+    reviewAliases.delete(reviewAliases.keys().next().value);
+  }
+  if (Date.now() - held.loggedAt > 10 * 60_000) {
+    held.loggedAt = Date.now();
+    console.log(`[dev-api] a number-only review route (step 14's alias, for one release): ${ route } from ${ who }, read as ${ answer.repo || answer.candidates.join(' or ') } (${ answer.why })`);
+  }
+  if (!answer.repo) {
+    throw failure(409, `#${ num } has review documents in ${ answer.candidates.join(' and ') }: ask for /my-work/pr/<owner>/<name>/${ num }${ url.pathname.replace(/^\/my-work\/pr\/\d+/, '') } instead.`);
+  }
+
+  return answer.repo;
+}
+
+/** GET /system/calls' `reviewAliases`: who still calls the number-only review routes, newest last; review documents watched. */
+function reviewAliasReport() {
+  return { callers: [...reviewAliases.values()].map(({ loggedAt, ...seen }) => seen), watched: reviewWatchers.size };
+}
+
+/** review dir -> its watcher and the topic it publishes, while a page watches that document (reviewDocWatch). */
+const reviewWatchers = new Map();
+
+/**
+ * Watch a review document's directory while a page watches its topic, so an agent's edit to the staged
+ * file reaches the page as the routes' writes do. Made by the topic's read; closed by reviewDocUnwatch
+ * once nobody watches the topic. A directory not made yet has nothing to watch: its first write
+ * publishes, and the next read watches it.
+ */
+function reviewDocWatch(repo, num) {
+  const { dir, found } = reviewDocs.home(repo, num);
+  const topic = reviewDocTopic(repo, num).toLowerCase();
+
+  if (!found || reviewWatchers.has(dir) || reviewWatchers.size >= 200) {
+    return;
+  }
+  try {
+    let soon = null;
+    const watcher = fs.watch(dir, () => {
+      clearTimeout(soon);
+      soon = setTimeout(() => hubPublish((p) => p.toLowerCase() === topic), 200);
+    });
+
+    watcher.on('error', () => {
+      watcher.close();
+      reviewWatchers.delete(dir);
+    });
+    reviewWatchers.set(dir, { watcher, topic });
+  } catch { /* the floor reads it still */ }
+}
+
+/** Close the watchers of review documents no page watches any more. */
+function reviewDocUnwatch() {
+  for (const [dir, { watcher, topic }] of reviewWatchers) {
+    if (![...watches.values()].some((w) => w.subs.size && w.path.split('?')[0].toLowerCase() === topic)) {
+      watcher.close();
+      reviewWatchers.delete(dir);
+    }
+  }
+}
+
+// Looked at once a minute: a directory stays watched at most that long after its last page.
+setInterval(reviewDocUnwatch, 60_000).unref();
 
 /** Every review thread on the pull request, with the id a reply is filed against. */
 async function prThreads(num, repo) {
@@ -3768,7 +3886,7 @@ const OPENAPI = {
       get: {
         operationId: 'listPrComments',
         summary:     'The review comments drafted against this PR, decorated with what they point at.',
-        description: 'These are this product\'s own drafts, in a ConfigMap, not GitHub\'s - a review is written here and submitted in one go.',
+        description: 'These are this product\'s own drafts, in a file on the node, not GitHub\'s - a review is written here and submitted in one go.',
         responses:   { 200: { description: 'The comments.' } },
       },
       post: {
@@ -3912,8 +4030,24 @@ const OPENAPI = {
       post: {
         operationId: 'uploadEvidence',
         summary:     "One piece of a comment's evidence, on GitHub's CDN and ready to embed.",
-        description: 'Takes `{ path }` - a file in the agent workspace - and answers `{ href, cached, name, kind }`. The review panel asks for this as it submits, so a screenshot or a recording lands in the comment itself rather than as a sentence naming a path nobody reading the PR can reach.',
+        description: 'Takes `{ path }` - a file in the agent workspace - and answers `{ href, cached, name, kind }`. A review\'s submit uploads its evidence itself; this is for attaching a file to something else.',
         responses:   { 200: { description: 'The uploaded file.' }, 500: { description: 'No such file in the agent workspace.' } },
+      },
+    },
+    '/my-work/pr/{owner}/{name}/{num}/review': {
+      get: {
+        operationId: 'reviewDocument',
+        summary:     'The review of owner/name#num whole: `{ repo, number, home, comments, replyDrafts, run, submit, rev }`.',
+        description: 'Watchable. Every /my-work/pr/{num}/... path is served as /my-work/pr/{owner}/{name}/{num}/... too, which names the repository; the number-only form is an alias for one release, read as the calling workspace\'s repository (or the only one with that number) and logged.',
+        responses:   { 200: { description: 'The review document.' } },
+      },
+    },
+    '/my-work/pr/{owner}/{name}/{num}/review/submit': {
+      post: {
+        operationId: 'submitReview',
+        summary:     'Post the approved findings as one review and stamp them, once: `{ event, note, key? }`.',
+        description: 'event is COMMENT, APPROVE or REQUEST_CHANGES. The idempotency key (a hash of the findings sent) goes into the review body as `<!-- dev-review: key -->` and into submit.json before anything is posted; a retry after a failure looks for a review carrying it on GitHub before posting again. A 409 when nothing is left or a finding is not approved; `already` when it was found posted.',
+        responses:   { 200: { description: '{ url, posted, moved, reviewId, key, already, review }' } },
       },
     },
     '/my-work/jira/{key}/detail': {
@@ -5024,13 +5158,13 @@ const githubFollow = {
 };
 
 /**
- * The topics an item answers on: the list, its own path, and - for a change to a pull request's
- * detail - the number-only composite GET /my-work/pr/{n}, which carries the same detail.
+ * The topics an item answers on: the list and its own path. Until step 14 a pull request's change was
+ * also published to the number-only GET /my-work/pr/{n}, which nothing watched and which, matched on
+ * the number alone, would have told a watcher of another repository's pull request of the same
+ * number; pages compose that detail from this item's frame and its review document's (pr-frames.mjs).
  */
-function githubTopics(line, composite) {
-  return (pathname) => pathname === '/github/items' ||
-    pathname === `/github/items/${ line.repo }/${ line.number }` ||
-    (composite && line.kind === 'pr' && pathname === `/my-work/pr/${ line.number }`);
+function githubTopics(line) {
+  return (pathname) => pathname === '/github/items' || pathname === `/github/items/${ line.repo }/${ line.number }`;
 }
 
 /** The stages of an item's workspaces, derived again now rather than on the status tick's next pass. */
@@ -5075,7 +5209,7 @@ function githubFrame(frame) {
         githubHeld.delete(key);
       }
     }
-    hubPublish((pathname) => pathname === '/github/items' || pathname.startsWith('/github/items/') || /^\/my-work\/pr\/\d+$/.test(pathname));
+    hubPublish((pathname) => pathname === '/github/items' || pathname.startsWith('/github/items/'));
     // A service that has just started knows nothing of who wants what: said now, not in a minute.
     githubFollow.wantedText = '';
     kickGithubWanted();
@@ -5084,7 +5218,7 @@ function githubFrame(frame) {
   }
   if (frame?.kind === 'item' && frame.item?.key) {
     githubKeep(frame.item);
-    hubPublish(githubTopics(frame.item, !!frame.moved));
+    hubPublish(githubTopics(frame.item));
     if (frame.moved) {
       githubMoved(frame.item);
     }
@@ -5271,12 +5405,55 @@ async function prDetail(repo, num) {
 
   return {
     ...item.detail,
-    localComments: (await localComments(num)).map(decorate),
-    replyDrafts:   await replyDrafts(num),
-    run:           await readReview(num, 'run.json'),
+    localComments: (await localComments(repo, num)).map(decorate),
+    replyDrafts:   await replyDrafts(repo, num),
+    run:           await readReview(repo, num, 'run.json'),
     viewer:        await githubViewer(),
   };
 }
+
+/**
+ * GET /my-work/pr/{owner}/{name}/{n}/review: the review document whole - its findings dressed for a
+ * reader, the drafted replies, the run, the submission in flight and the last one made, and its `rev`.
+ * What a page composes with the item's frame; a topic, pushed by every write (reviewPublish).
+ */
+function reviewDocAnswer(repo, num) {
+  reviewDocWatch(repo, num);
+
+  return reviewDocs.doc(repo, num, decorate);
+}
+
+/**
+ * POST /my-work/pr/{owner}/{name}/{n}/review/submit: the approved findings posted as one review and
+ * stamped, exactly once (review-submit.mjs). GitHub through external-services-api as the caller; the
+ * review itself through /github/write, so the store has it at once; the evidence uploaded here.
+ */
+const reviewSubmit = reviewSubmitFor({
+  docs:     reviewDocs,
+  hash:     (text) => crypto.createHash('sha256').update(text).digest('hex'),
+  files:    (repo, num) => ghRest('GET', `/repos/${ repo }/pulls/${ num }/files?per_page=100`),
+  reviews:  (repo, num, page) => ghRest('GET', `/repos/${ repo }/pulls/${ num }/reviews?per_page=100&page=${ page }`),
+  post:     async(repo, num, body) => (await ghWrite({
+    method: 'POST', path: `/repos/${ repo }/pulls/${ num }/reviews`, body, item: { repo, number: Number(num) },
+  }))?.answer,
+  evidence: (a, num) => ({ name: String(a.path).split('/').pop(), kind: attachmentKind(a.path), file: artifactFile(a.path, num) }),
+  readText: (file, max) => {
+    const size = fs.statSync(file).size;
+    const fd = fs.openSync(file, 'r');
+
+    try {
+      const take = Math.min(size, max);
+      const buf = Buffer.alloc(take);
+
+      fs.readSync(fd, buf, 0, take, size - take);
+
+      return buf.toString('utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
+  },
+  upload:   async(file, repo, num) => (await uploadToGithub(file, `https://github.com/${ repo }/pull/${ num }`)).href,
+});
 
 const RUN_STATES = ['starting', 'waiting-for-sidecars', 'running', 'idle', 'complete', 'failed', 'cancelled'];
 
@@ -7546,7 +7723,7 @@ const routes = [
   ['GET', /^\/system\/calls$/, async(m, url) => {
     const minutes = Number(url.searchParams.get('minutes')) || 5;
 
-    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report(), renders: renderReport(), lease: holderLease.report(), forwarded: writeForwards.report() };
+    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report(), renders: renderReport(), lease: holderLease.report(), forwarded: writeForwards.report(), reviewAliases: reviewAliasReport() };
   }],
   // Whether dev-api can reach agents-api, and what it last did to keep it running.
   ['GET', /^\/system\/agents-api$/, async() => agentsApiStatus()],
@@ -7826,7 +8003,7 @@ const routes = [
       throw new Error(`No such file in the agent workspace: ${ body?.path }`);
     }
 
-    const repo = typeof body?.repo === 'string' && body.repo.includes('/') ? body.repo : await repoOf(url);
+    const repo = typeof body?.repo === 'string' && body.repo.includes('/') ? body.repo : await prRepoOf(url, num);
     const { href, cached } = await uploadToGithub(file, `https://github.com/${ repo }/pull/${ num }`);
 
     return {
@@ -8170,7 +8347,12 @@ const routes = [
   // search's words, space, type, limit and CQL are read there, where the answer is made.
   ['GET', /^\/confluence\/search$/, (m, url) => confluenceCall(`/confluence/search${ url.search }`)],
   ['GET', /^\/confluence\/pages\/(\d+)$/, (m) => confluenceCall(`/confluence/pages/${ m[1] }`)],
-  ['GET', /^\/my-work\/pr\/(\d+)$/, async(m, url) => prDetail(await repoOf(url), Number(m[1]))],
+  /*
+   * A pull request and its review, by number. Every route under /my-work/pr/{n} is served at
+   * /my-work/pr/{owner}/{name}/{n} too (step 14: prKeyedUrl), which names the repository; the
+   * number-only form is the alias the skills still call, resolved and logged by prRepoOf.
+   */
+  ['GET', /^\/my-work\/pr\/(\d+)$/, async(m, url) => prDetail(await prRepoOf(url, m[1]), Number(m[1]))],
   /*
    * The GitHub store, which is external-services-api's since step B1 (ext-api/github-service.mjs):
    * the issues and pull requests the workspaces are about, and any a page has asked for lately,
@@ -8230,113 +8412,105 @@ const routes = [
   ['GET', /^\/my-work\/queue$/, async() => myWorkQueueAnswer()],
   ['POST', /^\/my-work\/queue\/refresh$/, async() => myWorkQueueRefresh()],
   ['GET', /^\/my-work\/jira\/queue$/, async(m, url) => myWorkJiraQueue(url.searchParams.get('fresh') === '1')],
-  ['GET', /^\/my-work\/pr\/(\d+)\/comments$/, async(m) => (await localComments(Number(m[1]))).map(decorate)],
+  ['GET', /^\/my-work\/pr\/(\d+)\/comments$/, async(m, url) => (await localComments(await prRepoOf(url, m[1]), Number(m[1]))).map(decorate)],
   /*
-   * When the comments last changed, and nothing else.
-   *
-   * A finding edited by an agent - the commonest thing that happens to one - took up to a minute
-   * to appear, because the column is re-read on a 60-second timer and nothing told it sooner.
-   * The browser cannot poll the comments themselves at any speed worth having: that read goes
-   * through the memoised pull request detail, which is the diff, the commits and every thread.
-   *
-   * This is a `stat`. One syscall, no GitHub, no JSON parsed - so it can be asked every couple of
-   * seconds, and the expensive read happens only when the answer has moved. `at` is 0 for a pull
-   * request nobody has filed a comment on, which is a real state and not an error.
+   * When the comments last changed, and nothing else: a `stat`. What a page before step 14 polled
+   * to know when to read the whole pull request again; step 14's pages are pushed the review
+   * document instead (GET .../review). TRANSITIONAL (step 14): for those tabs, one release.
    */
-  ['GET', /^\/my-work\/pr\/(\d+)\/comments\/revision$/, (m) => {
-    const { file } = reviewPaths(Number(m[1]), 'comments.json');
-
-    try {
-      const stat = fs.statSync(file);
-
-      return { at: Math.round(stat.mtimeMs), size: stat.size };
-    } catch {
-      return { at: 0, size: 0 };
-    }
-  }],
+  ['GET', /^\/my-work\/pr\/(\d+)\/comments\/revision$/, async(m, url) => reviewDocs.stat(await prRepoOf(url, m[1]), Number(m[1]), 'comments.json')],
   ['POST', /^\/my-work\/pr\/(\d+)\/comments$/, async(m, url, body) => {
     const num = Number(m[1]);
+    const repo = await prRepoOf(url, num);
     const prLevel = body.level === 'pr' || !body.path;
 
     if (typeof body.body !== 'string' || !body.body.trim()) {
       throw failure(400, 'body is required');
     }
 
-    const comments = await localComments(num);
-    const id = comments.reduce((max, c) => Math.max(max, c.id), 0) + 1;
-    const now = new Date().toISOString();
-    const created = {
-      id,
-      pr:           num,
-      path:         prLevel ? '' : String(body.path),
-      line:         prLevel || !Number.isFinite(body.line) ? null : body.line,
-      start_line:   prLevel || !Number.isFinite(body.startLine) ? null : body.startLine,
-      side:         body.side === 'LEFT' ? 'LEFT' : 'RIGHT',
-      body:         body.body.trim(),
-      status:       'pending',
-      author:       typeof body.author === 'string' ? body.author.slice(0, 40) : 'agent',
-      attachments:  cleanAttachments(body.attachments),
-      created_at:   now,
-      updated_at:   now,
-      submitted_at: null,
-    };
+    return reviewDocs.turn(repo, num, async() => {
+      const comments = await localComments(repo, num);
+      const id = comments.reduce((max, c) => Math.max(max, c.id), 0) + 1;
+      const now = new Date().toISOString();
+      const created = {
+        id,
+        pr:           num,
+        path:         prLevel ? '' : String(body.path),
+        line:         prLevel || !Number.isFinite(body.line) ? null : body.line,
+        start_line:   prLevel || !Number.isFinite(body.startLine) ? null : body.startLine,
+        side:         body.side === 'LEFT' ? 'LEFT' : 'RIGHT',
+        body:         body.body.trim(),
+        status:       'pending',
+        author:       typeof body.author === 'string' ? body.author.slice(0, 40) : 'agent',
+        attachments:  cleanAttachments(body.attachments),
+        created_at:   now,
+        updated_at:   now,
+        submitted_at: null,
+      };
 
-    comments.push(created);
-    await saveComments(num, comments);
+      comments.push(created);
+      await saveComments(repo, num, comments);
 
-    return decorate(created);
+      return decorate(created);
+    });
   }],
   ['PUT', /^\/my-work\/pr\/(\d+)\/comments\/(\d+)$/, async(m, url, body, req) => {
     const num = Number(m[1]);
-    const comments = await localComments(num);
-    const existing = comments.find((c) => c.id === Number(m[2]));
+    const repo = await prRepoOf(url, num);
 
-    if (!existing) {
-      throw failure(404, 'comment not found');
-    }
+    return reviewDocs.turn(repo, num, async() => {
+      const comments = await localComments(repo, num);
+      const existing = comments.find((c) => c.id === Number(m[2]));
 
-    if (typeof body.body === 'string' && body.body.trim()) {
-      existing.body = body.body.trim();
-    }
-    if (body.status === 'approved' || body.status === 'pending') {
-      existing.status = body.status;
-    }
-    if (Number.isFinite(body.line)) {
-      existing.line = body.line;
-    }
-    if (typeof body.path === 'string') {
-      existing.path = body.path;
-    }
-    if (body.submitted_at !== undefined) {
-      existing.submitted_at = body.submitted_at;
-      // Who submitted it with their review, when known (C4a); unsubmitted, or by someone unknown, names no one.
-      const by = body.submitted_at ? callerWriteName(req) : '';
-
-      if (by) {
-        existing.submitted_by = by;
-      } else {
-        delete existing.submitted_by;
+      if (!existing) {
+        throw failure(404, 'comment not found');
       }
-    }
-    // A list replaces the evidence; an empty list detaches it all; nothing leaves it alone.
-    if (body.attachments !== undefined) {
-      existing.attachments = cleanAttachments(body.attachments);
-    }
-    existing.updated_at = new Date().toISOString();
-    await saveComments(num, comments);
 
-    return decorate(existing);
+      if (typeof body.body === 'string' && body.body.trim()) {
+        existing.body = body.body.trim();
+      }
+      if (body.status === 'approved' || body.status === 'pending') {
+        existing.status = body.status;
+      }
+      if (Number.isFinite(body.line)) {
+        existing.line = body.line;
+      }
+      if (typeof body.path === 'string') {
+        existing.path = body.path;
+      }
+      if (body.submitted_at !== undefined) {
+        existing.submitted_at = body.submitted_at;
+        // Who submitted it with their review, when known (C4a); unsubmitted, or by someone unknown, names no one.
+        const by = body.submitted_at ? callerWriteName(req) : '';
+
+        if (by) {
+          existing.submitted_by = by;
+        } else {
+          delete existing.submitted_by;
+        }
+      }
+      // A list replaces the evidence; an empty list detaches it all; nothing leaves it alone.
+      if (body.attachments !== undefined) {
+        existing.attachments = cleanAttachments(body.attachments);
+      }
+      existing.updated_at = new Date().toISOString();
+      await saveComments(repo, num, comments);
+
+      return decorate(existing);
+    });
   }],
-  ['DELETE', /^\/my-work\/pr\/(\d+)\/comments\/(\d+)$/, async(m) => {
+  ['DELETE', /^\/my-work\/pr\/(\d+)\/comments\/(\d+)$/, async(m, url) => {
     const num = Number(m[1]);
+    const repo = await prRepoOf(url, num);
 
-    await saveComments(num, (await localComments(num)).filter((c) => c.id !== Number(m[2])));
+    await reviewDocs.turn(repo, num, async() => saveComments(repo, num, (await localComments(repo, num)).filter((c) => c.id !== Number(m[2]))));
 
     return { ok: true };
   }],
-  ['GET', /^\/my-work\/pr\/(\d+)\/threads$/, async(m, url) => ({ threads: await prThreads(Number(m[1]), await repoOf(url)) })],
+  ['GET', /^\/my-work\/pr\/(\d+)\/threads$/, async(m, url) => ({ threads: await prThreads(Number(m[1]), await prRepoOf(url, m[1])) })],
   ['POST', /^\/my-work\/pr\/(\d+)\/reply-draft$/, async(m, url, body) => {
     const num = Number(m[1]);
+    const repo = await prRepoOf(url, num);
     const text = typeof body?.body === 'string' ? body.body.trim() : '';
     let commentId = Number(body?.commentId) || 0;
     const threadId = typeof body?.threadId === 'string' ? body.threadId : '';
@@ -8348,46 +8522,54 @@ const routes = [
       throw failure(400, 'commentId or threadId is required: GET /my-work/pr/<n>/threads lists both.');
     }
     if (!commentId) {
-      commentId = (await prThreads(num, await repoOf(url))).find((t) => t.threadId === threadId)?.commentId || 0;
+      commentId = (await prThreads(num, repo)).find((t) => t.threadId === threadId)?.commentId || 0;
       if (!commentId) {
         throw failure(404, `There is no review thread ${ threadId } on #${ num }.`);
       }
     }
-    const drafts = await replyDrafts(num);
-    const created = {
-      id:          drafts.reduce((max, d) => Math.max(max, d.id), 0) + 1,
-      pr:          num,
-      in_reply_to: commentId,
-      body:        text.slice(0, 60000),
-      author:      typeof body.author === 'string' ? body.author.slice(0, 40) : 'agent',
-      created_at:  new Date().toISOString(),
-    };
 
-    drafts.push(created);
-    await saveReplyDrafts(num, drafts);
+    return reviewDocs.turn(repo, num, async() => {
+      const drafts = await replyDrafts(repo, num);
+      const created = {
+        id:          drafts.reduce((max, d) => Math.max(max, d.id), 0) + 1,
+        pr:          num,
+        in_reply_to: commentId,
+        body:        text.slice(0, 60000),
+        author:      typeof body.author === 'string' ? body.author.slice(0, 40) : 'agent',
+        created_at:  new Date().toISOString(),
+      };
 
-    return { ok: true, ...created, note: 'Drafted. It shows under that thread in the workspace panel, where the person sends, edits or discards it. Nothing has been posted.' };
+      drafts.push(created);
+      await saveReplyDrafts(repo, num, drafts);
+
+      return { ok: true, ...created, note: 'Drafted. It shows under that thread in the workspace panel, where the person sends, edits or discards it. Nothing has been posted.' };
+    });
   }],
-  ['GET', /^\/my-work\/pr\/(\d+)\/reply-drafts$/, async(m) => replyDrafts(Number(m[1]))],
+  ['GET', /^\/my-work\/pr\/(\d+)\/reply-drafts$/, async(m, url) => replyDrafts(await prRepoOf(url, m[1]), Number(m[1]))],
   ['PUT', /^\/my-work\/pr\/(\d+)\/reply-drafts\/(\d+)$/, async(m, url, body) => {
     const num = Number(m[1]);
-    const drafts = await replyDrafts(num);
-    const draft = drafts.find((d) => d.id === Number(m[2]));
+    const repo = await prRepoOf(url, num);
 
-    if (!draft) {
-      throw failure(404, 'no such draft');
-    }
-    if (typeof body?.body === 'string' && body.body.trim()) {
-      draft.body = body.body.trim().slice(0, 60000);
-    }
-    await saveReplyDrafts(num, drafts);
+    return reviewDocs.turn(repo, num, async() => {
+      const drafts = await replyDrafts(repo, num);
+      const draft = drafts.find((d) => d.id === Number(m[2]));
 
-    return draft;
+      if (!draft) {
+        throw failure(404, 'no such draft');
+      }
+      if (typeof body?.body === 'string' && body.body.trim()) {
+        draft.body = body.body.trim().slice(0, 60000);
+      }
+      await saveReplyDrafts(repo, num, drafts);
+
+      return draft;
+    });
   }],
-  ['DELETE', /^\/my-work\/pr\/(\d+)\/reply-drafts\/(\d+)$/, async(m) => {
+  ['DELETE', /^\/my-work\/pr\/(\d+)\/reply-drafts\/(\d+)$/, async(m, url) => {
     const num = Number(m[1]);
+    const repo = await prRepoOf(url, num);
 
-    await saveReplyDrafts(num, (await replyDrafts(num)).filter((d) => d.id !== Number(m[2])));
+    await reviewDocs.turn(repo, num, async() => saveReplyDrafts(repo, num, (await replyDrafts(repo, num)).filter((d) => d.id !== Number(m[2]))));
 
     return { ok: true };
   }],
@@ -8400,7 +8582,7 @@ const routes = [
       throw failure(400, 'path and ref are required');
     }
 
-    const response = await githubRaw(`/repos/${ await repoOf(url) }/contents/${ encodeURI(filePath) }?ref=${ encodeURIComponent(ref) }`, 'application/vnd.github.raw').catch((e) => {
+    const response = await githubRaw(`/repos/${ await prRepoOf(url, m[1]) }/contents/${ encodeURI(filePath) }?ref=${ encodeURIComponent(ref) }`, 'application/vnd.github.raw').catch((e) => {
       throw e.github ? failure(502, `GitHub contents -> ${ e.github }`) : e;
     });
 
@@ -8409,7 +8591,7 @@ const routes = [
   // The files a subset of the PR's commits changed. A contiguous run is one compare; anything
   // else is each commit's own patch, labelled, since line numbers differ per commit.
   ['GET', /^\/my-work\/pr\/(\d+)\/commits-diff$/, async(m, url) => {
-    const repo = await repoOf(url);
+    const repo = await prRepoOf(url, m[1]);
     const num = Number(m[1]);
     const shas = (url.searchParams.get('shas') || '').split(',').map((sha) => sha.trim()).filter(Boolean);
 
@@ -8862,8 +9044,8 @@ const routes = [
 
     return { ok: true, cleared };
   }],
-  ['GET', /^\/my-work\/pr\/(\d+)\/review-run$/, async(m) => {
-    const run = await readReview(Number(m[1]), 'run.json');
+  ['GET', /^\/my-work\/pr\/(\d+)\/review-run$/, async(m, url) => {
+    const run = await readReview(await prRepoOf(url, m[1]), Number(m[1]), 'run.json');
 
     rememberReviewWorkspace(m[1], run);
 
@@ -8871,28 +9053,55 @@ const routes = [
   }],
   ['POST', /^\/my-work\/pr\/(\d+)\/review-run$/, async(m, url, body, req) => {
     const num = Number(m[1]);
+    const repo = await prRepoOf(url, num);
     const state = String(body.state || '');
 
     if (!RUN_STATES.includes(state)) {
       throw failure(400, `bad state; one of ${ RUN_STATES.join(', ') }`);
     }
 
-    const previous = (await readReview(num, 'run.json')) || {};
-    const run = {
-      pr:        num,
-      project:   typeof body.project === 'string' ? body.project : (previous.project || null),
-      state,
-      note:      typeof body.note === 'string' ? body.note.slice(0, 400) : '',
-      startedAt: previous.startedAt || new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      // Who moved the review along, when the page's request came through the aggregator (C4a).
-      ...(callerWriteName(req) ? { by: callerWriteName(req) } : {}),
-    };
+    return reviewDocs.turn(repo, num, async() => {
+      const previous = (await readReview(repo, num, 'run.json')) || {};
+      // The repository rides in the record since step 14, so an old document's owner is its own word.
+      const run = {
+        pr:        num,
+        repo,
+        project:   typeof body.project === 'string' ? body.project : (previous.project || null),
+        state,
+        note:      typeof body.note === 'string' ? body.note.slice(0, 400) : '',
+        startedAt: previous.startedAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        // Who moved the review along, when the page's request came through the aggregator (C4a).
+        ...(callerWriteName(req) ? { by: callerWriteName(req) } : {}),
+      };
 
-    await writeReview(num, 'run.json', run);
-    rememberReviewWorkspace(num, run);
+      await writeReview(repo, num, 'run.json', run);
+      rememberReviewWorkspace(num, run);
 
-    return { run };
+      return { run };
+    });
+  }],
+  /*
+   * The review document whole, and its submission (step 14): see reviewDocAnswer and reviewSubmit.
+   * Named by the repository as the page names it - the handler serves every keyed path by its
+   * number-only route (prKeyedUrl), and the hub reads a page's topic as it was asked for - and by the
+   * number alone as the alias.
+   */
+  ['GET', /^\/my-work\/pr\/(?:(?!\d+\/)[\w.-]+\/[\w.-]+\/)?(\d+)\/review$/, async(m, url) => reviewDocAnswer(await prRepoOf(url, m[1]), Number(m[1]))],
+  ['POST', /^\/my-work\/pr\/(?:(?!\d+\/)[\w.-]+\/[\w.-]+\/)?(\d+)\/review\/submit$/, async(m, url, body, req) => {
+    const num = Number(m[1]);
+    const repo = await prRepoOf(url, num);
+
+    try {
+      const done = await reviewSubmit.submit({
+        repo, num, event: String(body?.event || 'COMMENT'), note: body?.note, by: callerWriteName(req), key: body?.key,
+      });
+
+      return { ...done, review: reviewDocs.doc(repo, num, decorate) };
+    } finally {
+      // One publish for the whole submission, whatever came of it: the stamps, or the pending record.
+      reviewPublish(repo, num);
+    }
   }],
   ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,120})\/address-feedback$/, async(m, url, body) => {
     const number = Number(body?.pr || url.searchParams.get('pr') || 0);
@@ -8905,21 +9114,21 @@ const routes = [
   }],
   ['POST', /^\/my-work\/pr\/(\d+)\/review$/, async(m, url, body) => {
     try {
-      return await reviewOnce(Number(m[1]), await repoOf(url), String(body?.title || url.searchParams.get('title') || '').slice(0, 300), url.searchParams.get('start') !== '0');
+      return await reviewOnce(Number(m[1]), await prRepoOf(url, m[1]), String(body?.title || url.searchParams.get('title') || '').slice(0, 300), url.searchParams.get('start') !== '0');
     } catch (e) {
       throw failure(e.status || 500, e.message || String(e));
     }
   }],
   ['POST', /^\/my-work\/pr\/(\d+)\/review-again$/, async(m, url) => {
     try {
-      return await reviewAgainOnce(Number(m[1]), await repoOf(url), url.searchParams.get('head') || '', url.searchParams.get('start') !== '0');
+      return await reviewAgainOnce(Number(m[1]), await prRepoOf(url, m[1]), url.searchParams.get('head') || '', url.searchParams.get('start') !== '0');
     } catch (e) {
       throw failure(e.status || 500, e.message || String(e));
     }
   }],
-  ['GET', /^\/my-work\/pr\/(\d+)\/ci$/, async(m, url) => ciFailures(await repoOf(url), Number(m[1]))],
-  ['GET', /^\/my-work\/pr\/(\d+)\/ci\/(\d+)$/, async(m, url) => ciFailureDetail(await repoOf(url), Number(m[1]), Number(m[2]))],
-  ['GET', /^\/my-work\/pr\/(\d+)\/ci\/(\d+)\/log$/, async(m, url) => ciFailureLog(await repoOf(url), Number(m[1]), Number(m[2]))],
+  ['GET', /^\/my-work\/pr\/(\d+)\/ci$/, async(m, url) => ciFailures(await prRepoOf(url, m[1]), Number(m[1]))],
+  ['GET', /^\/my-work\/pr\/(\d+)\/ci\/(\d+)$/, async(m, url) => ciFailureDetail(await prRepoOf(url, m[1]), Number(m[1]), Number(m[2]))],
+  ['GET', /^\/my-work\/pr\/(\d+)\/ci\/(\d+)\/log$/, async(m, url) => ciFailureLog(await prRepoOf(url, m[1]), Number(m[1]), Number(m[2]))],
   ['GET', /^\/my-work\/dependabot$/, async(m, url) => fetchDependabot(await repoOf(url))],
   ['GET', /^\/my-work\/dependabot\/pr\/(\d+)\/review-context$/, async(m, url) => dependabotReviewContext(await repoOf(url), Number(m[1]))],
   ['GET', /^\/my-work\/dependabot\/reviews$/, () => ({ reviews: readStoreDoc(dependabotFile()) || {} })],
@@ -10035,7 +10244,11 @@ const WATCHABLE = [
   // another way (an older tab's PUT, a write the other pod made in a roll), and is as late as a tab's
   // copy of them used to be allowed to get.
   [/^\/prefs\/[a-z0-9][a-z0-9.-]{0,200}$/, 300_000],
-  [/^\/my-work\/pr\/\d+$/, 30_000],
+  // A pull request's review document, by its repository (step 14): pushed by every route that writes
+  // it and by its directory's watch (reviewPublish, reviewDocWatch), so the floor is only for an edit
+  // neither saw. The number-only three are a tab's from before step 14, for one release; GET
+  // /my-work/pr/{n} itself is no topic since step 14, since no page watched it.
+  [/^\/my-work\/pr\/[\w.-]+\/[\w.-]+\/\d+\/review$/, 15_000],
   [/^\/my-work\/pr\/\d+\/comments$/, 2_500],
   [/^\/my-work\/pr\/\d+\/comments\/revision$/, 2_500],
   [/^\/my-work\/pr\/\d+\/review-run$/, 5_000],
@@ -12559,13 +12772,16 @@ async function readWorkspaceGithub(w, i) {
   i.error = '';
 }
 
-/** The review's own comments and run record, which are on this disk and move without GitHub. */
-async function refreshLocalInputs(i) {
+/**
+ * The review's own comments and run record, which are on this disk and move without GitHub: the
+ * workspace's repository's document since step 14, never another repository's of the same number.
+ */
+async function refreshLocalInputs(i, repo) {
   if (!i.detail || !i.pr) {
     return;
   }
-  i.detail.localComments = (await localComments(i.pr).catch(() => [])).map((c) => ({ submitted_at: c.submitted_at || null }));
-  i.detail.run = await readReview(i.pr, 'run.json').catch(() => i.detail.run);
+  i.detail.localComments = (await localComments(repo, i.pr).catch(() => [])).map((c) => ({ submitted_at: c.submitted_at || null }));
+  i.detail.run = await readReview(repo, i.pr, 'run.json').catch(() => i.detail.run);
 }
 
 /**
@@ -12815,7 +13031,7 @@ const workspaceStatusTick = singleFlight(async() => {
         }
       }
     }
-    await refreshLocalInputs(i);
+    await refreshLocalInputs(i, w.repo);
     const derived = deriveWorkspaceStatus(w, i, agents[w.name] || 'none', stored, now);
 
     // Versioned against what was served (versioned-store.mjs): the same rev while nothing moves.
@@ -15145,10 +15361,10 @@ async function workspaceRequest(body, req, { wait = 0 } = {}) {
     // A review started is a review starting, on the record the review stage reads, until the
     // agent's own skill reports where it is.
     if (message?.template === 'review' && pr && (conversation.delivery === 'queued' || conversation.delivery === 'typed')) {
-      const previous = (await readReview(pr, 'run.json').catch(() => null)) || {};
+      const previous = (await readReview(repo, pr, 'run.json').catch(() => null)) || {};
 
-      await writeReview(pr, 'run.json', {
-        pr, project: name, state: 'starting', note: 'started; dev-api is setting up the workspace', startedAt: previous.startedAt || new Date().toISOString(), updatedAt: new Date().toISOString(),
+      await writeReview(repo, pr, 'run.json', {
+        pr, repo, project: name, state: 'starting', note: 'started; dev-api is setting up the workspace', startedAt: previous.startedAt || new Date().toISOString(), updatedAt: new Date().toISOString(),
       }).catch(() => {});
       rememberReviewWorkspace(pr, { project: name });
     }
@@ -16005,6 +16221,8 @@ const server = http.createServer(async(req, res) => {
   if (writeForwardWanted(req.method, url.pathname) && await holderWrite(req, res, url)) {
     return;
   }
+  // A pull request named by its repository (step 14): served by its number-only route, below.
+  prKeyedUrl(url);
 
   // The event stream: a response that never ends, so it cannot go through `send`.
   const eventStream = /^\/events\/stream\/?$/.exec(url.pathname);
