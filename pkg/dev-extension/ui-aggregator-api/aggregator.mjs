@@ -1,29 +1,29 @@
-// ui-aggregator-api, step C1: a Kubernetes aggregated API that knows who is calling, served from
-// dev-api's process on a listener of its own.
+// ui-aggregator-api: a Kubernetes aggregated API that knows who is calling (step C1).
 //
 // The owner's partition (docs/data-model/refactor-plan.md): ui-aggregator-api becomes the only thing
 // the extension talks to for extension-specific actions, registered as an APIService so the apiserver
-// authenticates the person and forwards who they are. It runs in dev-api's process as a separate
-// module with a hard boundary: it is handed what it may use and nothing else. In C1 that is `kube`
-// (dev-api's apiserver client, so its calls are counted with dev-api's own in GET /system/calls) and
-// `log`; it reads none of dev-api's stores and dev-api reads none of its state but through `status`.
-// When later steps move the page's calls here, what it needs from dev-api is added as an interface
-// handed in the same way, never as a reach into dev-api's variables.
+// authenticates the person and forwards who they are. It runs as its own process (server.mjs, its own
+// Deployment), not in dev-api's: while its APIService is unavailable, discovery of its group fails,
+// and while any group's discovery fails the namespace controller finishes no namespace deletion on
+// the cluster. So its availability must not follow dev-api's crashes and releases, and the process is
+// kept small: it needs nothing of dev-api to say who is calling. It is handed `kube` (the apiserver
+// client) and `log`; C3 adds dev-api's interface as one more argument, an HTTP client built in
+// server.mjs, never a reach into dev-api's state.
 //
 // What it does:
-//   - waits until it is installed on this cluster: the page creates the `ui-aggregator-api` Service
-//     (only on `local`, where the page's calls go), and until that exists nothing is made or served;
 //   - reads the front proxy's CA and header names (front-proxy.mjs) and keeps its CA and serving
 //     certificate (serving-cert.mjs), and the APIService's caBundle in step with them;
-//   - listens with HTTPS on UI_AGG_PORT, asking every client for a certificate and trusting only the
-//     front proxy's CA for it, and answers documents.mjs's documents to the callers it vouches for;
-//   - says all of that to dev-api's GET /system/ui-aggregator-api, which is what the page reads before
-//     it creates the APIService, so the APIService never exists before something serves it.
+//   - listens with HTTPS, asking every client for a certificate and trusting only the front proxy's CA
+//     for it, and answers documents.mjs's documents to the callers it vouches for;
+//   - answers two paths without the front proxy: `/readyz`, which is the pod's readiness (serving TLS
+//     with a certificate the APIService trusts, and not stopping), so the Service routes only to a pod
+//     that can answer; and `/status`, which the page reads through the apiserver's service proxy
+//     (which reaches only a Ready pod) before it creates the APIService with the caBundle it names.
 //
 // node:https is taken with process.getBuiltinModule for the reason x509.mjs gives.
 
 import {
-  UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_APISERVICE, UI_AGG_NAME, UI_AGG_NAMESPACE, UI_AGG_PORT, UI_AGG_SERVICE_PORT, UI_AGG_TLS_SECRET,
+  UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_APISERVICE, UI_AGG_NAME, UI_AGG_NAMESPACE, UI_AGG_PORT, UI_AGG_SERVICE_PORT, UI_AGG_TLS_SECRET, UI_AGG_READY_PATH, UI_AGG_STATE_PATH,
 } from './names.mjs';
 import {
   UI_AGG_AUTH_NAMESPACE, UI_AGG_AUTH_CONFIGMAP, uiAggFrontProxyConfig, uiAggIdentity,
@@ -36,43 +36,61 @@ import {
 const uiAggHttps = process.getBuiltinModule('node:https');
 
 /**
- * How often it looks again: the Service (installed or removed), the front proxy's settings, the
- * Secret (renewed, or replaced by the other pod of a roll) and the APIService's caBundle. Three or four
- * GETs every ten minutes; a certificate is renewed 60 days before it ends, so this is not what makes
- * renewal timely, it is what notices a change made by someone else.
+ * How often a serving process looks again: the front proxy's settings, the Secret (renewed, or
+ * replaced by the other pod of a roll) and the APIService's caBundle. Three GETs every ten minutes; a
+ * certificate is renewed 60 days before it ends, so this is not what makes renewal timely, it is what
+ * notices a change made by someone else.
  */
 export const UI_AGG_TICK_MS = 10 * 60_000;
+/** How often a process that is not serving yet tries again: its rights may land seconds after it starts. */
+export const UI_AGG_RETRY_MS = 15_000;
 /** A refusal for an untrusted certificate re-reads the front proxy's CA (it may have rotated), at most this often. */
 const UI_AGG_REREAD_MS = 60_000;
-/** A page asking for the state of a module that is not serving runs a tick first, at most this often. */
-const UI_AGG_ASK_TICK_MS = 10_000;
 
 /**
- * The module. `kube(path, init)` is the apiserver client: it answers the parsed body, or throws an
- * Error carrying the HTTP `status`. Nothing listens until `tick` finds the module installed.
+ * Whether a process should be routed to, and why not: serving TLS, with a certificate the APIService
+ * trusts when there is one, and not stopping.
+ */
+export function uiAggReadiness({ serving, draining, trusted, lastError }) {
+  if (draining) {
+    return { ready: false, why: 'stopping' };
+  }
+  if (!serving) {
+    return { ready: false, why: `not serving yet${ lastError ? `: ${ lastError }` : '' }` };
+  }
+  if (trusted === false) {
+    return { ready: false, why: 'the APIService does not trust the CA this process serves from' };
+  }
+
+  return { ready: true, why: '' };
+}
+
+/**
+ * The service. `kube(path, init)` is the apiserver client: it answers the parsed body, or throws an
+ * Error carrying the HTTP `status`. `version` is the release whose source it runs (the source
+ * ConfigMap's `version`), said in its status so the page can tell which release is serving.
  */
 export function uiAggregator({
-  kube, log = () => {}, port = UI_AGG_PORT, host = '0.0.0.0', namespace = UI_AGG_NAMESPACE, now = () => Date.now(),
+  kube, log = () => {}, port = UI_AGG_PORT, host = '0.0.0.0', namespace = UI_AGG_NAMESPACE, version = '', now = () => Date.now(),
 }) {
   const dnsNames = uiAggDnsNames(namespace);
   const secretPath = `/api/v1/namespaces/${ namespace }/secrets/${ UI_AGG_TLS_SECRET }`;
   const apiServicePath = `/apis/apiregistration.k8s.io/v1/apiservices/${ UI_AGG_APISERVICE }`;
   const state = {
-    installed:  null,
-    frontProxy: null,
-    frontAt:    0,
-    material:   null,
-    bundle:     '',
-    applied:    '',
-    apiService: { exists: null, trusted: null, patchedAt: 0 },
-    answered:   0,
-    refused:    {},
-    lastRefusal: null,
-    renewed:    null,
+    frontProxy:   null,
+    frontAt:      0,
+    material:     null,
+    bundle:       '',
+    applied:      '',
+    apiService:   { exists: null, trusted: null, patchedAt: 0 },
+    answered:     0,
+    refused:      {},
+    lastRefusal:  null,
+    renewed:      null,
     servingSince: 0,
-    checkedAt:  0,
-    lastError:  '',
-    errorAt:    0,
+    checkedAt:    0,
+    lastError:    '',
+    draining:     false,
   };
   let server = null;
   let running = null;
@@ -98,14 +116,14 @@ export function uiAggregator({
 
   /**
    * The Secret, made or renewed when it needs to be, and the APIService's caBundle brought to it.
+   * Answers a warning to report, or ''.
    *
    * Two processes run this at once during a rolling update. The Secret is written with its
    * resourceVersion (or created), so one write wins and the other gets a 409, reads the winner's and
    * uses that. The caBundle is set to what the Secret says after it is written and before the new
    * certificate goes on the listener, so the apiserver is told about a new CA before it meets a
    * certificate from it. When the caBundle cannot be set, a listener already serving a certificate the
-   * APIService trusts keeps it; one with nothing trusted to serve takes the new one, as nothing better
-   * is possible.
+   * APIService trusts keeps it; one with nothing trusted to serve takes the new one and is not Ready.
    */
   async function syncTls() {
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -136,7 +154,7 @@ export function uiAggregator({
           }
           throw e;
         }
-        state.renewed = { action: plan.action, why: plan.why, at: now() };
+        state.renewed = { action: plan.action, why: plan.why, at: new Date(now()).toISOString() };
         log(`${ plan.why }, so a new ${ plan.action === 'ca' ? 'CA and serving certificate were' : 'serving certificate was' } written to ${ namespace }/${ UI_AGG_TLS_SECRET }`);
       }
       const bundle = uiAggCaBundle(material, now());
@@ -149,14 +167,12 @@ export function uiAggregator({
           state.apiService.patchedAt = now();
           log(`the APIService ${ UI_AGG_APISERVICE }'s caBundle was brought to the CA in ${ UI_AGG_TLS_SECRET }`);
         } catch (e) {
-          // Said, and the listener still starts: a module that cannot set the caBundle (its role not
-          // yet written, say) can still serve a bundle the page set from this module's answer.
-          state.apiService.trusted = uiAggBundleTrusts(trusted, material);
           // Keep serving what the apiserver trusts, when that is what this process already serves;
           // the new certificate waits for a tick that can tell the APIService about it.
-          if (!state.apiService.trusted && server && state.material && uiAggBundleTrusts(trusted, state.material)) {
+          if (server && state.material && uiAggBundleTrusts(trusted, state.material) && !uiAggBundleTrusts(trusted, material)) {
             return `could not set the APIService's caBundle, so the new certificate waits: ${ e?.message || e }`;
           }
+          state.apiService.trusted = uiAggBundleTrusts(trusted, material);
           state.material = material;
           state.bundle = bundle;
 
@@ -178,7 +194,30 @@ export function uiAggregator({
     };
   }
 
+  function readiness() {
+    return uiAggReadiness({
+      serving: !!server, draining: state.draining, trusted: state.apiService.trusted, lastError: state.lastError,
+    });
+  }
+
+  function reply(res, status, body) {
+    res.writeHead(status, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(body));
+  }
+
   function handle(req, res) {
+    const url = new URL(req.url || '/', 'https://ui-aggregator-api');
+
+    // The two paths anyone may read: neither carries a secret, and the kubelet and the apiserver's
+    // service proxy present no client certificate.
+    if (req.method === 'GET' && url.pathname === UI_AGG_READY_PATH) {
+      const { ready, why } = readiness();
+
+      return reply(res, ready ? 200 : 503, { ready, why });
+    }
+    if (req.method === 'GET' && url.pathname === UI_AGG_STATE_PATH) {
+      return reply(res, 200, status());
+    }
     const peer = req.socket.getPeerCertificate?.() || {};
     const tls = {
       hasCertificate: Object.keys(peer).length > 0,
@@ -189,7 +228,7 @@ export function uiAggregator({
 
     if (identity.refused) {
       state.refused[identity.refused] = (state.refused[identity.refused] || 0) + 1;
-      state.lastRefusal = { why: identity.refused, at: new Date(now()).toISOString(), path: String(req.url || '').split('?')[0] };
+      state.lastRefusal = { why: identity.refused, at: new Date(now()).toISOString() };
       // The front proxy's CA may have been rotated since it was read: read it again, not too often.
       if (identity.refused === 'untrusted' && now() - rereadAt > UI_AGG_REREAD_MS) {
         rereadAt = now();
@@ -198,13 +237,11 @@ export function uiAggregator({
     } else {
       state.answered += 1;
     }
-    const url = new URL(req.url || '/', 'https://ui-aggregator-api');
     const answer = uiAggAnswer({
       method: req.method, path: url.pathname, query: url.searchParams, accept: String(req.headers.accept || ''), identity,
     });
 
-    res.writeHead(answer.status, { 'content-type': 'application/json' });
-    res.end(JSON.stringify(answer.body));
+    reply(res, answer.status, answer.body);
   }
 
   /** Start listening, or put a changed certificate or front proxy CA on the listener that is there. */
@@ -240,46 +277,25 @@ export function uiAggregator({
     log(`serving ${ UI_AGG_GROUP }/${ UI_AGG_VERSION } on :${ server.address().port }`);
   }
 
-  async function stop() {
-    const was = server;
-
-    server = null;
-    state.applied = '';
-    if (was) {
-      await new Promise((resolve) => was.close(() => resolve()));
-      log('stopped: the Service is gone');
-    }
-  }
-
   async function run() {
     try {
-      const service = await orNull(`/api/v1/namespaces/${ namespace }/services/${ UI_AGG_NAME }`);
-
-      state.installed = !!service;
-      if (!service) {
-        await stop();
-
-        return;
-      }
       await readFrontProxy();
       const warning = await syncTls();
 
       await listen();
       state.lastError = warning;
       if (warning) {
-        state.errorAt = now();
         log(warning);
       }
     } catch (e) {
       state.lastError = String(e?.message || e);
-      state.errorAt = now();
       log(state.lastError);
     } finally {
       state.checkedAt = now();
     }
   }
 
-  /** One look at everything, shared by concurrent callers. */
+  /** One look at everything, shared by concurrent callers. Never rejects. */
   function tick() {
     if (!running) {
       running = run().finally(() => {
@@ -290,33 +306,43 @@ export function uiAggregator({
     return running;
   }
 
-  /**
-   * The module's state, for dev-api's GET /system/ui-aggregator-api. `caBundle` is the CA certificate
-   * (base64 of the PEM, as an APIService carries it), which is public; no key is ever in this answer.
-   * With `ensure`, a module that is not serving looks again first, so the page that has just created
-   * the Service is answered by a module that has noticed it.
-   */
-  async function status({ ensure = false } = {}) {
-    if (ensure && !server && now() - state.checkedAt > UI_AGG_ASK_TICK_MS) {
-      let timer;
+  /** When the next look is due: soon while not serving, else on the slow clock. */
+  function nextTickMs() {
+    return server ? UI_AGG_TICK_MS : UI_AGG_RETRY_MS;
+  }
 
-      // At most eight seconds, so the page's install is answered within its own timeout either way.
-      await Promise.race([tick(), new Promise((resolve) => {
-        timer = setTimeout(resolve, 8000);
-      })]);
-      clearTimeout(timer);
+  /** Stop being Ready, so the endpoint is taken out of the Service while this keeps answering. */
+  function drain() {
+    state.draining = true;
+  }
+
+  async function stop() {
+    const was = server;
+
+    server = null;
+    state.applied = '';
+    if (was) {
+      await new Promise((resolve) => was.close(() => resolve()));
     }
+  }
+
+  /**
+   * The state, at `/status` and in the tests. `caBundle` is the CA certificate (base64 of the PEM, as
+   * an APIService carries it), which is public; no key is ever in it.
+   */
+  function status() {
     const material = state.material || {};
 
     return {
       group:        UI_AGG_GROUP,
       version:      UI_AGG_VERSION,
+      release:      version,
+      ...readiness(),
+      serving:      !!server,
+      servingSince: state.servingSince ? new Date(state.servingSince).toISOString() : '',
       apiService:   { name: UI_AGG_APISERVICE, ...state.apiService },
       service:      `${ namespace }/${ UI_AGG_NAME }:${ UI_AGG_SERVICE_PORT }`,
       port:         server ? server.address().port : port,
-      installed:    state.installed,
-      serving:      !!server,
-      servingSince: state.servingSince ? new Date(state.servingSince).toISOString() : '',
       caBundle:     server ? Buffer.from(state.bundle, 'utf8').toString('base64') : '',
       ca:           uiAggCertFacts(material['ca.crt']),
       previousCa:   uiAggCertFacts(material['ca-previous.crt']),
@@ -332,6 +358,6 @@ export function uiAggregator({
   }
 
   return {
-    tick, status, stop, handle,
+    tick, nextTickMs, drain, stop, status, handle,
   };
 }

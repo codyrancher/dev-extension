@@ -1,9 +1,9 @@
-// ui-aggregator-api's TLS: a CA and a serving certificate, made by dev-api's process and kept in a
+// ui-aggregator-api's TLS: a CA and a serving certificate, made by the process itself and kept in a
 // Secret it writes, `dev-system/ui-aggregator-api-tls`. The APIService's caBundle is the CA's
-// certificate, which the page reads from dev-api when it creates the APIService and dev-api keeps
-// current after that (aggregator.mjs).
+// certificate, which the page reads from the serving pod when it creates the APIService and the
+// process keeps current after that (aggregator.mjs).
 //
-// Why dev-api makes them, and not the page or a tool:
+// Why the process makes them, and not the page or a tool:
 //   - The private keys never leave the cluster. The page would have to make them in the browser and
 //     send them over Rancher's proxy into a Secret, and they would sit in the tab's memory meanwhile;
 //     nothing about them is in the page bundle or in a ConfigMap either way.
@@ -30,7 +30,7 @@ export const UI_AGG_CA_DAYS = 3650;
 export const UI_AGG_CA_RENEW_DAYS = 365;
 export const UI_AGG_SERVING_DAYS = 365;
 export const UI_AGG_SERVING_RENEW_DAYS = 60;
-/** Backdated, so a node whose clock is a little behind dev-api's does not see a certificate from the future. */
+/** Backdated, so an apiserver whose clock is a little behind this pod's does not see a certificate from the future. */
 const UI_AGG_BACKDATE_MS = 3_600_000;
 
 /** The names the serving certificate answers to. The aggregator dials `<service>.<namespace>.svc`. */

@@ -982,35 +982,43 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
 ui-aggregator-api becomes the only thing the extension talks to for extension-specific actions: the
 mapping and glue the UI needs, and every change to a Kubernetes resource. It is a Kubernetes aggregated
 API (an APIService), so the apiserver authenticates the person (through Rancher, which impersonates the
-logged-in Rancher user to the local apiserver) and forwards who they are; it runs in dev-api's process as
-a module with a hard boundary. Installation stays in the page.
+logged-in Rancher user to the local apiserver) and forwards who they are. Installation stays in the page.
+
+**It is its own process, not a module in dev-api's (decided 2026-11-15, before anything installed it).**
+The partition said "in one process, split when there is a reason"; C1's build found two. While the
+APIService is unavailable, discovery of its group fails, and while any group's discovery fails **the
+namespace controller finishes no namespace deletion on the cluster**: so the aggregator's availability
+must not follow dev-api's crashes and releases. And dev-api stood at 815 KB of its 900 KB budget with the
+module in it. So ui-aggregator-api has its own Deployment, ServiceAccount, source ConfigMap, bundle and
+size budget; dev-api is exactly as B4c left it. It is kept small and boring on purpose: every change rolls
+it, and a process that does not come up is the stall above.
 
 | # | Sub-step | Verification |
 |---|---|---|
-| C1 | The aggregated API, serving discovery and `whoami` from dev-api's process: front-proxy authentication, its own TLS, installed by the page; Settings shows the answer. No call moves. | The APIService is Available; `whoami` through Rancher's proxy names the Rancher user; the Settings line says so; a request without the front proxy's certificate is refused (below). |
-| C2 | Writes as the caller: an impersonating Kubernetes client in the module, and the first page write moved behind it. | The written object's `managedFields` (and the apiserver's audit, if on) name the Rancher user, not `dev-api`; a person without the right gets the apiserver's 403 through the page. |
-| C3 | dev-api's interface for the module, and the page's dev-api reads behind the aggregator. | Page `dev-api:*` calls through the service proxy → 0 for the moved routes; the same answers through `/apis/<group>/<version>/...`. |
+| C1 | The aggregated API as its own process, serving discovery and `whoami`: front-proxy authentication, its own TLS, readiness, installed by the page; Settings shows the answer. No call moves. | The APIService is Available; `whoami` through Rancher's proxy names the Rancher user; the Settings line says so; a request without the front proxy's certificate is refused (below). |
+| C2 | Writes as the caller: an impersonating Kubernetes client in the process, and the first page write moved behind it. | The written object's `managedFields` (and the apiserver's audit, if on) name the Rancher user; a person without the right gets the apiserver's 403 through the page. |
+| C3 | dev-api's interface over HTTP from the aggregator, and the page's dev-api reads behind the aggregator. | Page `dev-api:*` calls through the service proxy → 0 for the moved routes; the same answers through `/apis/<group>/<version>/...`. |
 | C4 | The page's writes: the extension's own (through dev-api's interface, with the caller) and the remaining Kubernetes writes (impersonated). | No page write through Steve or dev-api's service proxy but the install step's. |
-| C5 | Streams: the hub's pushes, the chat and the terminals as WebSocket pass-throughs through the aggregator. | Typing latency within about 50 ms of A5b's (median 7.7 ms); a chat and the sidebar update as before; reconnects after a dev-api roll. |
-| C6 | Narrow the audience: dev-api's page routes refuse callers that are not the aggregator; whoami's and the resources' RBAC per person. | A direct read of a chat through dev-api's service proxy is refused (the A3 note); a Rancher user without the role gets 403. |
+| C5 | Streams: the hub's pushes, the chat and the terminals as WebSocket pass-throughs through the aggregator. | Typing latency within about 50 ms of A5b's (median 7.7 ms); a chat and the sidebar update as before; reconnects after a roll of either. |
+| C6 | Narrow the audience: dev-api's page routes refuse callers that are not in-cluster services; per-person RBAC for the group's resources. | A direct read of a chat through dev-api's service proxy is refused (the A3 note); a Rancher user without the role gets 403. |
 
 ### C1, as built
 
-- **Where.** `ui-aggregator-api/`, one directory for the service: `names.mjs` (the group, the names and
-  ports; the page and dev-api both import it), `x509.mjs` (certificates, below), `front-proxy.mjs` (who
-  is calling), `documents.mjs` (discovery and `whoami`, pure), `serving-cert.mjs` (the TLS decisions,
-  pure) and `aggregator.mjs` (the factory: the listener, the ticks, the state). dev-api imports one
-  name, `uiAggregator`, and `scripts/server-bundle.mjs` now inlines a module one directory down
-  (`../ui-aggregator-api/x.mjs`) for it. The page: `ui-aggregator-install.mjs` (the objects and what the
-  page owns of each), `api.ts`'s `ensureUiAggregatorApi`, `ui-aggregator.ts` (the client) and an About
-  card in `pages/Settings.vue`.
-- **The boundary.** `uiAggregator({ kube, log })` is handed dev-api's apiserver client (so its calls
-  are counted in dev-api's `GET /system/calls`) and a logger, and nothing else; dev-api uses its
-  `status` (for `GET /system/ui-aggregator-api`) and its `tick`. A test fails if a module in the
-  directory imports anything but a sibling or names dev-api's state. The modules take node's crypto and
-  https with `process.getBuiltinModule`, since the bundle already imports `crypto` and a second import
-  of a name is a syntax error. C3 adds dev-api's interface as another argument, never a reach into its
-  variables.
+- **Where.** `pkg/dev-extension/ui-aggregator-api/`: `server.mjs` (the process: an apiserver client with
+  its own account, the service, a clock, a graceful stop; nothing else), `names.mjs` (the group, names,
+  ports and paths; the page imports it too), `x509.mjs` (certificates, below), `front-proxy.mjs` (who is
+  calling), `documents.mjs` (discovery and `whoami`, pure), `serving-cert.mjs` (the TLS decisions,
+  pure), `aggregator.mjs` (the service: listener, readiness, ticks, state). Packed by
+  `scripts/gen-ui-aggregator-api.mjs` through the shared packer into `ui-aggregator-api.generated.ts`
+  (`UI_AGG_SERVER`); `tests/ui-aggregator-api-size.test.mjs` holds it under 60 KB as the PUT carries it,
+  checks it has no comments and runs as a module, and that the committed bundle is current. The page:
+  `ui-aggregator-install.mjs` (the objects and what the page owns of each), `api.ts`'s
+  `ensureUiAggregatorApi`, `ui-aggregator.ts` (the client) and an About card in `pages/Settings.vue`.
+  dev-api, its bundle and `scripts/server-bundle.mjs` are unchanged from B4c.
+- **The seam for C3.** The service is `uiAggregator({ kube, log, version })`; dev-api's interface will be
+  one more argument, an HTTP client built in `server.mjs` (dev-api's Service, with a token the pod mints
+  for it), never a reach into dev-api's state. `documents.mjs`'s `uiAggAnswer` is where new resources
+  route. Not built in C1.
 - **The group: `ui.dev-extension.ourhome.dev`, version `v1alpha1`, APIService
   `v1alpha1.ui.dev-extension.ourhome.dev`.** A subdomain of the domain this cluster's Rancher is served
   from, so of one the owner controls; the product's name under it, and `ui.` for this service, so a later
@@ -1034,6 +1042,7 @@ a module with a hard boundary. Installation stays in the page.
   headers is refused too. The ConfigMap is read every ten minutes and again (at most once a minute) when
   a certificate is refused as untrusted, so a rotated front-proxy CA is picked up on the first refusal.
   No authorization of its own in C1: the apiserver has authorized the request before it forwards it.
+  Two paths answer without the front proxy, and carry nothing secret: `/readyz` and `/status` (below).
 - **Discovery and whoami** (`documents.mjs`). `/apis/<group>/<version>` is an APIResourceList with one
   resource, `whoami` (kind `WhoAmI`, cluster-scoped, verbs `get` and `list`), which `kubectl
   api-resources` lists; `/apis/<group>` is the APIGroup. The aggregator first asks `/apis` for the
@@ -1047,70 +1056,86 @@ a module with a hard boundary. Installation stays in the page.
   whoami.<group>`) answers `{kind: WhoAmI, metadata.name: <username>, status: {userInfo: {username,
   uid?, groups, extra}, frontProxy}}`, shaped like SelfSubjectReview, or a `meta.k8s.io` Table when
   kubectl asks for one; anything else is a 404, a write or a watch a 405.
-- **TLS** (`serving-cert.mjs`, `x509.mjs`). dev-api's module makes an ECDSA P-256 CA (ten years) and a
-  serving certificate (one year, for `ui-aggregator-api.dev-system.svc`, `.svc.cluster.local`,
-  `ui-aggregator-api.dev-system` and `ui-aggregator-api`; the aggregator dials `<service>.<namespace>.svc`)
-  and keeps them in the Secret `dev-system/ui-aggregator-api-tls` (type `kubernetes.io/tls`: `tls.crt`,
-  `tls.key`, `ca.crt`, `ca.key`, and `ca-previous.crt` while a replaced CA is still valid). Node has no
-  call that writes a certificate and dev-api ships as one file, so `x509.mjs` writes the DER itself
-  (basicConstraints, keyUsage, extKeyUsage, subjectAltName, key identifiers; UTCTime to 2049); a Go
-  client was checked against it (kubectl, client-go's TLS as the aggregator uses: the chain and the
-  service name verify, another name is refused, its client certificate authenticates). Made in the
-  cluster, not the page: the keys never leave it, are in no bundle and no ConfigMap, and renewal needs
-  no tab. The serving certificate is renewed from the same CA 60 days before it ends, which changes
-  nothing the apiserver holds; the CA is replaced a year before it ends, or when it is missing or
-  unusable, and the old one stays in the bundle while valid. The APIService's caBundle is the CA (and
-  the previous one): the page sets it at creation from what dev-api reports, and dev-api keeps it to
-  the Secret afterwards (it may `get` and `patch` that one APIService), patching before it serves a
-  certificate from a new CA, and serving the new certificate anyway only when there is no APIService or
-  nothing older that is trusted. Two processes in a roll: the Secret is created, or written with its
-  resourceVersion, so one wins and the other reads the winner's (a test races two). A Secret deleted
-  under a live APIService is made again with the APIService's old CA kept as the previous one. A
-  caBundle it may not set is said in its status and the listener starts anyway. `insecureSkipTLSVerify`
-  is never set (the page writes it false).
-- **Installed only where the page's calls go.** The module does nothing until the Service
-  `dev-system/ui-aggregator-api` exists (one GET every ten minutes), and the page creates that on
-  `local` only (`ensureWorkspaceApi` for the default cluster), so a downstream dev-api makes no Secret
-  and listens on nothing. When the Service goes, the next tick closes the listener.
-- **Install** (`ensureUiAggregatorApi`, from `ensureWorkspaceApi` after dev-api's own objects). The
-  cheap read first: an APIService stamped with this release or a later one ends it (one GET a load in
-  the steady state). Then, in order: a Role in dev-system (`create` secrets; `get`, `update` the TLS
-  Secret by name; `get` the Service by name) and its RoleBinding to dev-api's account; a RoleBinding in
-  kube-system, `ui-aggregator-api-auth-reader`, to `extension-apiserver-authentication-reader`; a
-  ClusterRole `ui-aggregator-api` (`get`, `patch` on its own APIService by name) and its binding; a
-  ClusterRole `ui-aggregator-api-whoami` (`get`, `list` on `whoami`) bound to `system:authenticated`,
-  since the apiserver authorizes the request before it forwards it and a whoami is the caller's own
-  identity (as SelfSubjectReview is everyone's); the Service (`https` 443 to dev-api's pods on 8443, by
-  number, since dev-api's Deployment is created once and never rewritten); and last the APIService
-  (`groupPriorityMinimum` and `versionPriority` 100, as Rancher's and metrics-server's), only once
-  `GET /system/ui-aggregator-api?ensure=1` says the module is serving, with its `caBundle`. No
-  `system:auth-delegator` (nothing makes a TokenReview or SubjectAccessReview) and no `impersonate`
-  (C2). Every object carries `app: ui-aggregator-api` and the version label; the roles, the Service and
+- **TLS** (`serving-cert.mjs`, `x509.mjs`), with the process's own account. It makes an ECDSA P-256 CA
+  (ten years) and a serving certificate (one year, for `ui-aggregator-api.dev-system.svc`,
+  `.svc.cluster.local`, `ui-aggregator-api.dev-system` and `ui-aggregator-api`; the aggregator dials
+  `<service>.<namespace>.svc`) and keeps them in the Secret `dev-system/ui-aggregator-api-tls` (type
+  `kubernetes.io/tls`: `tls.crt`, `tls.key`, `ca.crt`, `ca.key`, and `ca-previous.crt` while a replaced
+  CA is still valid). Node has no call that writes a certificate and the service ships as one file, so
+  `x509.mjs` writes the DER itself (basicConstraints, keyUsage, extKeyUsage, subjectAltName, key
+  identifiers; UTCTime to 2049); a Go client was checked against it (kubectl, client-go's TLS as the
+  aggregator uses: the chain and the service name verify, another name is refused, its client
+  certificate authenticates). Made in the cluster, not the page: the keys never leave it, are in no
+  bundle and no ConfigMap, and renewal needs no tab. The serving certificate is renewed from the same CA
+  60 days before it ends, which changes nothing the apiserver holds; the CA is replaced a year before it
+  ends, or when it is missing or unusable, and the old one stays in the bundle while valid. The
+  APIService's caBundle is the CA (and the previous one): the page sets it at creation from what the
+  serving pod reports, and the process keeps it to the Secret afterwards (it may `get` and `patch` that
+  one APIService), patching before it serves a certificate from a new CA. Two pods in a roll: the Secret
+  is created, or written with its resourceVersion, so one wins and the other reads the winner's (a test
+  races two). A Secret deleted under a live APIService is made again with the APIService's old CA kept
+  as the previous one. When the caBundle cannot be set, a pod already serving a trusted certificate keeps
+  it; one with nothing trusted is not Ready. `insecureSkipTLSVerify` is never set.
+- **Readiness and stopping.** `GET /readyz` (no client certificate) is 200 `{ready: true}` only while the
+  process serves TLS, with a certificate the APIService trusts when there is one, and is not stopping;
+  else 503 with why. The readiness probe reads it over HTTPS on the serving port (`scheme: HTTPS`,
+  `port: https`, every 5 s), so the Service routes only to a pod that can answer the aggregator. A
+  process whose rights have not landed yet retries every 15 s (`UI_AGG_RETRY_MS`) until it serves, then
+  looks every ten minutes. On SIGTERM it stops being Ready at once, keeps answering for five seconds
+  while its endpoint leaves the Service, and exits (checked against the shipped bundle). No liveness
+  probe: restarting a pod that is only slow is an outage, and the stall with it. No
+  PodDisruptionBudget: with one replica a PDB can only allow the eviction (no budget at all) or forbid
+  every node drain; this cluster is a single node, and the rolling update below is what keeps a pod
+  serving through a release. If C-later runs two replicas, add one with `minAvailable: 1`.
+- **Install** (`ensureUiAggregatorApi`, from `ensureWorkspaceApi` on `local` only, after dev-api's
+  objects, since it may wait seconds for its pod and dev-api's update should not). In order:
+  1. its source ConfigMap `dev-system/ui-aggregator-api` (`server.mjs`, `version`) through
+     `ensureSourceConfigMap`: the slim version read, a later release left alone, key by key, the label,
+     and a roll (`rollDeployment`) only when the write landed;
+  2. the cheap read: an APIService stamped with this release or a later one ends it (two small GETs a
+     load in the steady state);
+  3. the ServiceAccount `ui-aggregator-api`; a Role in dev-system (`create` secrets; `get`, `update` the
+     TLS Secret by name) and its RoleBinding; a RoleBinding in kube-system,
+     `ui-aggregator-api-auth-reader`, to `extension-apiserver-authentication-reader`; a ClusterRole
+     `ui-aggregator-api` (`get`, `patch` on its own APIService by name) and its binding; a ClusterRole
+     `ui-aggregator-api-whoami` (`get`, `list` on `whoami`) bound to `system:authenticated`, since the
+     apiserver authorizes the request before it forwards it and a whoami is the caller's own identity
+     (as SelfSubjectReview is everyone's);
+  4. the Deployment (one replica, node:24, `node /seed/server.mjs` from the ConfigMap, port `https`
+     8443, `RollingUpdate` with `maxUnavailable: 0` and `maxSurge: 1`, the readiness probe above) and the
+     Service (`https` 443 to its pods' `https`);
+  5. the APIService (`groupPriorityMinimum` and `versionPriority` 100, as Rancher's and metrics-server's),
+     **gated**: the page reads the process's `/status` through the apiserver's service proxy
+     (`/api/v1/namespaces/dev-system/services/https:ui-aggregator-api:443/proxy/status`), which needs no
+     front proxy, presents no client certificate, and reaches only a Ready endpoint ("no endpoints
+     available" otherwise). The APIService is written only when that answer says `ready`, names a
+     `caBundle`, and runs this release or a later one (`release`, the ConfigMap's `version`), with that
+     caBundle. Otherwise the reason goes to Settings' install problems ("waiting for ui-aggregator-api to
+     serve ...") and it is tried again 20, 40, 80 and 160 s later, and on the next load. So the
+     APIService never points at nothing, and is not restamped for a release whose source write failed.
+
+  No `system:auth-delegator` (nothing makes a TokenReview or SubjectAccessReview) and no `impersonate`
+  (C2). Every object carries `app: ui-aggregator-api` and the version label. The roles, the Service and
   the APIService are written through `ensureVersioned`: created when missing, left alone when a later
   release stamped them, else brought to what this release owns of them (`UI_AGG_OWNED`: the rules; the
-  Service's type, selector and ports; the APIService's spec but its caBundle, which is dev-api's unless
-  it is empty), so an older tab never writes over a newer release's objects. The bindings are
-  create-only, as everywhere else. Nothing is rolled: the module ships in dev-api's source, rolled by
-  `ensureSourceConfigMap`'s rule (only after a write that landed).
+  Service's type, selector and ports; the APIService's spec but its caBundle, which the process keeps
+  unless it is empty), so an older tab never writes over a newer release's objects. The ServiceAccount,
+  bindings and Deployment are create-only, as everywhere else.
 - **The page.** `ui-aggregator.ts` `whoami()` reads `/k8s/clusters/local/apis/<group>/<version>/whoami`
   (Rancher's proxy to the apiserver, not dev-api's service proxy, which carries no identity). Settings'
   last card, About, shows the release and "The cluster knows you as <username> (<groups>)."
   (`data-testid="settings-whoami"`, `data-state` `loading|ok|error`, `data-username`), read once after the
   page draws; a failure is said on the line ("ui-aggregator-api could not say who you are: ..."). No
   other call moved.
-- **dev-api.** `GET /system/ui-aggregator-api` (in its OpenAPI document): `installed`, `serving`,
-  `caBundle` (the CA certificate, base64; never a key), when the CA, the previous CA and the certificate
-  end and their fingerprints, `apiService.exists` and `trusted`, the front proxy's allowed names,
-  `answered` and `refused` by why, `lastRefusal`, `renewed`, `lastError`. The module ticks as the
-  process starts listening (so its HTTPS listener is up before the pod's readiness probe first passes)
-  and every ten minutes: three or four GETs (Service, ConfigMap, Secret, APIService).
-- **Sizes.** dev-api 788,030 bytes (814,776 as the PUT carries it), up from 760,471 (786,336): C1's
-  pieces are 27,469 (`tests/c1-share.mjs`, which the B1, B2, B4b and B4c size tests now measure out) and
-  90 scattered. external-services-api unchanged, 143,846 (148,799). agents-api's VERSION, `boot.sh`,
-  `terminal-tools.sh` and `tmux.conf` unchanged. C1 kept the module in dev-api's bundle, as B4b and B4c
-  (about 30 KB each) did; it leaves 85 KB under the budget. If C2-C5 take it past about 860 KB, the next
-  lever is the module's own source ConfigMap read by dev-api at start (its own PUT, its own budget), or
-  gzipping dev-api's source behind a small loader.
+- **`/status`** (no client certificate; the page's gate and the live checks): `release`, `ready` and
+  `why`, `serving`, `caBundle` (the CA certificate, base64; never a key), when the CA, the previous CA
+  and the certificate end and their fingerprints, `apiService.exists` and `trusted`, the front proxy's
+  allowed names, `answered` and `refused` by why, `lastRefusal`, `renewed`, `lastError`. Anything in the
+  cluster's pod network can read it; it holds nothing secret. dev-api has no route for it.
+- **Sizes.** ui-aggregator-api 28,100 bytes (29,079 as the PUT carries it, budget 60,000). dev-api
+  unchanged at 760,471 (786,336). external-services-api unchanged at 143,846 (148,799). The page bundle
+  carries the new source, as it carries the other two. agents-api's VERSION, `boot.sh`,
+  `terminal-tools.sh` and `tmux.conf` unchanged.
 - **What the aggregator should see from Rancher.** For the page, Rancher's `/k8s/clusters/local` proxy
   calls the local apiserver with its own account and `Impersonate-*` headers for the logged-in user, so
   the front proxy names the Rancher user. Read-only evidence: Rancher binds the owner's rights in the
@@ -1123,62 +1148,80 @@ a module with a hard boundary. Installation stays in the page.
   (`local://user-r4mdd` or `github_user://55104481`) and `username` (`admin`), perhaps `requesttokenid`
   and `requesthost`. Unsure until it is read live: whether Rancher sends the provider's group principals
   as groups for this path and which extras it sends (it impersonates the local cluster with its own
-  cluster-admin account, so no role limits them); and the exact user for a token rather than a session
-  (the same user, presumably the same groups).
-- **Rollout.** The page writes dev-api's source (rolling it when the write landed), then C1's RBAC and
-  Service, then asks dev-api. The old dev-api answers 404, so the APIService waits ("waiting for dev-api
-  to serve ui.dev-extension.ourhome.dev" in Settings' install problems) and is tried again 20, 40, 80 and
-  160 s later, and on the next load after that; the new dev-api answers at once (its `?ensure=1` looks
-  again), and the APIService is created with a caBundle that already matches, so it is Available from
-  its first check. A dev-api whose source write failed never serves it, and so never gets an APIService.
-  In the window before the APIService exists the group is simply absent: discovery, Rancher and
-  `kubectl` are unaffected, and the Settings line says "the server could not find the requested
-  resource". A dev-api roll keeps it Available: the old pod serves until the new one is Ready, and the
-  new one listens before its first readiness probe.
-- **While the APIService is unavailable** (dev-api not Ready, crash-looping, or rolled back to a release
-  without the module). Discovery of the group fails (in the aggregated document it is marked stale):
-  `kubectl api-resources` prints the rest and ends with `error: unable to retrieve the complete list of
-  server APIs: ui.dev-extension.ourhome.dev/v1alpha1: ...` and exits 1; other kubectl commands print an
-  `E... memcache.go ... couldn't get resource list for ui.dev-extension.ourhome.dev/v1alpha1` line and
-  work. The kube-apiserver logs the failing availability check. Rancher's Steve refreshes its schemas
-  from discovery and logs the failed group (in Steve's source, as remembered: `Failed to read API for
-  groups map[ui.dev-extension.ourhome.dev/v1alpha1:...]`) and carries on without it; Helm (Fleet's
-  bundles, Rancher's app installs) warns about "an orphaned API service" and carries on. The serious
-  one: **the namespace controller finishes no namespace deletion on the cluster** while any group's
-  discovery fails (it deletes the contents and requeues with `NamespaceDeletionDiscoveryFailure`), so a
-  workspace's `dev-<name>` namespace (and Rancher's or Fleet's) stays Terminating until the APIService
-  is Available again or deleted. The garbage collector logs and carries on. The page: only the Settings
-  line reads it, and it says the 503's message. dev-api: nothing depends on it.
-- **Removing it cleanly.** The APIService first, which ends any discovery failure at once: `kubectl
-  delete apiservice v1alpha1.ui.dev-extension.ourhome.dev`. Then `kubectl -n dev-system delete
-  svc,role,rolebinding ui-aggregator-api` (dev-api's module stops listening at its next tick), `kubectl
-  -n dev-system delete secret ui-aggregator-api-tls`, `kubectl -n kube-system delete rolebinding
-  ui-aggregator-api-auth-reader`, and `kubectl delete clusterrole,clusterrolebinding ui-aggregator-api
-  ui-aggregator-api-whoami`. A page on C1 or later puts it all back on its next load, so remove it after
-  rolling back. **Rolling back** to B4c: delete the APIService before or with the rollback (B4c's
-  dev-api does not listen on 8443, so the APIService would be unavailable, with the namespace-deletion
-  stall above); the rest is inert and B4c's page does not know it.
+  cluster-admin account, so no role limits them); and the exact groups for a token rather than a session.
+- **Rollout.** The first install: the page writes the source ConfigMap, the account and rights, the
+  Deployment and the Service; the pod starts (node:24 is already on the node), makes its Secret and
+  becomes Ready in seconds; the gate reads its `/status` (usually on the 20 s retry) and creates the
+  APIService with a caBundle that already matches, so it is Available from its first check. Until then
+  the group is simply absent: discovery, Rancher and `kubectl` are unaffected, and the Settings line says
+  "the server could not find the requested resource". A later release writes the new source and rolls
+  the Deployment: the new pod takes traffic only once Ready, the old one serves until then, and a new
+  pod that never becomes Ready (a bad release) leaves the old one serving and the roll stuck (the
+  Deployment's `Progressing` goes False after 600 s), not the APIService down. A dev-api release, crash
+  or rollback no longer touches it.
+- **While the APIService is unavailable** (no Ready pod: a crash loop, a deleted Deployment).
+  Discovery of the group fails (in the aggregated document it is marked stale): `kubectl api-resources`
+  prints the rest and ends with `error: unable to retrieve the complete list of server APIs:
+  ui.dev-extension.ourhome.dev/v1alpha1: ...` and exits 1; other kubectl commands print an `E...
+  memcache.go ... couldn't get resource list for ui.dev-extension.ourhome.dev/v1alpha1` line and work.
+  The kube-apiserver logs the failing availability check. Rancher's Steve refreshes its schemas from
+  discovery and logs the failed group (in Steve's source, as remembered: `Failed to read API for groups
+  map[ui.dev-extension.ourhome.dev/v1alpha1:...]`) and carries on without it; Helm (Fleet's bundles,
+  Rancher's app installs) warns about "an orphaned API service" and carries on. The serious one: **the
+  namespace controller finishes no namespace deletion on the cluster** while any group's discovery fails
+  (it deletes the contents and requeues with `NamespaceDeletionDiscoveryFailure`), so a workspace's
+  `dev-<name>` namespace (and Rancher's or Fleet's) stays Terminating until the APIService is Available
+  again or deleted. The garbage collector logs and carries on. The page: only the Settings line reads
+  it, and it says the 503's message. dev-api: nothing depends on it.
+- **Removing it, in this order** (each step leaves nothing that can break the next):
+  1. `kubectl delete apiservice v1alpha1.ui.dev-extension.ourhome.dev` - first, so discovery stops
+     including the group at once and nothing can stall on it while the rest goes;
+  2. `kubectl -n dev-system delete deployment ui-aggregator-api` - the process stops; nothing routes to
+     it any more;
+  3. `kubectl -n dev-system delete service ui-aggregator-api`;
+  4. `kubectl -n dev-system delete configmap ui-aggregator-api` and `kubectl -n dev-system delete secret
+     ui-aggregator-api-tls` - after the process, so nothing writes the Secret back;
+  5. `kubectl -n dev-system delete role,rolebinding ui-aggregator-api`, `kubectl -n kube-system delete
+     rolebinding ui-aggregator-api-auth-reader`, `kubectl delete clusterrole,clusterrolebinding
+     ui-aggregator-api ui-aggregator-api-whoami`, and last `kubectl -n dev-system delete serviceaccount
+     ui-aggregator-api`.
+
+  A page on C1 or later puts it all back on its next load, so remove it after rolling the page back.
+  **Rolling back** to B4c needs nothing: B4c's page and dev-api do not know these objects, and the
+  aggregator keeps running and Available on its own; remove it as above when wanted. Never delete the
+  Deployment (or its RBAC) and leave the APIService.
 - **Not covered.** A downstream cluster (the page talks to `local`). The Table's rows for kubectl were
   checked against the shape, not against a real `kubectl get whoami` through the apiserver.
-  `requestheader-uid-headers` is read when the apiserver publishes it (k3s 1.36 does not). The module
-  authorizes nothing itself; C6 adds per-person RBAC for the resources C3 brings.
-- **Tests** (`tests/refactor-stepC1.test.mjs`, 23). Over real TLS with certificates made in the test:
-  the allowed name with the person's headers, the availability check's identity, the aggregated
-  document's 406, no certificate, the same name from another CA, a name not allowed, no username, a
-  rotated front-proxy CA picked up after one refusal (and not re-read more than once a minute), the
-  serving certificate verified as `<service>.<namespace>.svc` and refused under another name. The
-  documents; whoami and its Table. The TLS material: nothing before the Service, two processes racing,
-  renewal under the same CA, a CA replaced with the old one trusted and the APIService told first, a
-  deleted Secret, a drifted caBundle put back, a caBundle it may not set. The install bodies, what the
-  page owns of each, and the order in api.ts; the page's client and the Settings line; the boundary;
-  the sizes; agents-api and external-services-api's versions and the agent pod's hashed files.
-- **To verify (read-only), after the `dev-system` pods have settled and a page has loaded twice** (the
-  second load, or 20-160 s after the first, creates the APIService):
+  `requestheader-uid-headers` is read when the apiserver publishes it (k3s 1.36 does not). The process
+  authorizes nothing itself; C6 adds per-person RBAC for the resources C3 brings. The Deployment is
+  create-only like the other services', so a later release that changes its spec (a second replica, a
+  probe) needs the narrow reconcile dev-api's mounts got.
+- **Tests** (`tests/refactor-stepC1.test.mjs`, 22; `tests/ui-aggregator-api-size.test.mjs`, 3). Over real
+  TLS with certificates made in the test: the allowed name with the person's headers, the availability
+  check's identity, the aggregated document's 406, no certificate, the same name from another CA, a name
+  not allowed, no username, a rotated front-proxy CA picked up after one refusal (and not re-read more
+  than once a minute), the serving certificate verified as `<service>.<namespace>.svc` and refused under
+  another name. Readiness and `/status` without a client certificate, the retry clock, and draining.
+  The documents; whoami and its Table. The TLS material: two processes racing, renewal under the same
+  CA, a CA replaced with the old one trusted and the APIService told first, a deleted Secret, a drifted
+  caBundle put back, a caBundle it may not set (and not Ready). The install bodies, what the page owns of
+  each, and the order and gate in api.ts; the page's client and the Settings line; that dev-api and
+  external-services-api carry none of it and what the process imports; the three sizes; agents-api and
+  external-services-api's versions and the agent pod's hashed files. Outside the suite, once: the shipped
+  bundle against a fake apiserver (it made its Secret, `/readyz` and `/status` answered without a
+  certificate, kubectl's Go TLS got `whoami` with the front proxy's certificate and a 401 without, and
+  SIGTERM turned `/readyz` 503 at once and exited after five seconds).
+- **To verify (read-only), after a page has loaded and the APIService exists** (the first load creates
+  it within about 20-160 s, else the second load does):
+  - **The process:** `GET /k8s/clusters/local/apis/apps/v1/namespaces/dev-system/deployments/ui-aggregator-api`:
+    `readyReplicas` 1, `updatedReplicas` 1. Its state, through the service proxy:
+    `GET /k8s/clusters/local/api/v1/namespaces/dev-system/services/https:ui-aggregator-api:443/proxy/status`:
+    `release` the installed version, `ready` true, `serving` true, `apiService.exists` and `trusted`
+    true, `lastError` empty; `/proxy/readyz` is `{"ready":true,"why":""}`.
   - **The APIService:** `GET /k8s/clusters/local/apis/apiregistration.k8s.io/v1/apiservices/v1alpha1.ui.dev-extension.ourhome.dev`:
-    `status.conditions[type=Available]` `True`, reason `Passed`; `spec.service` `dev-system/ui-aggregator-api:443`,
-    no `insecureSkipTLSVerify`, label `dev.rancher.io/version` the release. Its `spec.caBundle` equals
-    `caBundle` in dev-api's `GET /system/ui-aggregator-api`, which also says `serving: true`,
-    `installed: true`, `apiService.exists` and `trusted` true and `lastError` empty.
+    `status.conditions[type=Available]` `True`, reason `Passed`; `spec.service`
+    `dev-system/ui-aggregator-api:443`, no `insecureSkipTLSVerify`, label `dev.rancher.io/version` the
+    release; `spec.caBundle` equal to `/status`'s `caBundle`.
   - **whoami through Rancher, with the token:** `curl -s -H "Authorization: Bearer $(cat rtok)"
     https://rancher.ourhome.dev/k8s/clusters/local/apis/ui.dev-extension.ourhome.dev/v1alpha1/whoami`
     (what `kubectl get --raw /apis/ui.dev-extension.ourhome.dev/v1alpha1/whoami` sends with a Rancher
@@ -1192,47 +1235,46 @@ a module with a hard boundary. Installation stays in the page.
     certificate, with a forged header: `curl -s -H "Authorization: Bearer ..." -H 'X-Remote-User:
     forged' https://rancher.ourhome.dev/k8s/clusters/local/api/v1/namespaces/dev-system/services/https:ui-aggregator-api:443/proxy/apis/ui.dev-extension.ourhome.dev/v1alpha1/whoami`
     answers 401 with "no client certificate: this API answers only the apiserver's front proxy; call it
-    through the apiserver instead", and `refused.no-certificate` in dev-api's status goes up by one.
-  - **Nothing else moved:** no Rancher log line about the group after the APIService went Available;
-    dev-api's `GET /system/calls` shows `k8s:get` of secrets, services, configmaps and apiservices at
-    about 0.1 a minute each and no writes after the first; the Secret exists (`kubectl -n dev-system get
-    secret ui-aggregator-api-tls` shows type `kubernetes.io/tls`, 4 keys; do not print it with `-o`).
+    through the apiserver instead", and `/status`'s `refused["no-certificate"]` goes up by one.
+  - **Nothing else moved:** dev-api's `GET /system/calls` is as before (it makes no call for this); no
+    Rancher log line about the group after the APIService went Available; the Secret exists (`kubectl
+    -n dev-system get secret ui-aggregator-api-tls` shows type `kubernetes.io/tls`, 4 keys; do not print
+    it with `-o`).
 
 ### C2 onwards, proposed
 
-- **C2, writes as the caller.** The module gets an impersonating client: dev-api's apiserver client with
+- **C2, writes as the caller.** The process gets an impersonating client: its apiserver client with
   `Impersonate-User`, `-Group`, `-Uid` and `-Extra-*` set from the front proxy's identity, used for
-  nothing but a request this caller made. The ClusterRole grows `impersonate` on `users`, `groups`,
+  nothing but a request this caller made. Its ClusterRole grows `impersonate` on `users`, `groups`,
   `uids` and `userextras/*` (Kubernetes cannot narrow impersonation to "whoever is calling", so the
-  module's code is the narrowing, and every impersonated write is logged with its caller and counted).
-  First write moved: one the page makes often and can verify cheaply, a workspace's start and stop
+  code is the narrowing, and every impersonated write is logged with its caller and counted). First
+  write moved: one the page makes often and can verify cheaply, a workspace's start and stop
   (`setWorkspaceRunning`, a Deployment scale), as `POST /apis/<group>/<version>/namespaces/{ns}/workspaces/{name}/scale`
-  or the like. Check: the Deployment's `managedFields` name the person's manager and user; a user
-  without `patch deployments/scale` there gets the apiserver's 403.
-- **C3, dev-api's interface and the page's reads.** dev-api hands the module a small interface (functions
-  over what it holds: the registrar, statuses, conversations, My Work's queues), never its stores. The
-  page's reads through dev-api's service proxy move to resource-shaped GETs under the group, one area
-  at a time (the registrar and statuses first, as the most-read), each still answered by the same code.
-  A generic `proxy` subresource is the fallback for what has no shape yet. Measure page `dev-api:*`
-  against the A5c figures.
+  or the like. Check: the Deployment's `managedFields` name the person; a user without `patch
+  deployments/scale` there gets the apiserver's 403.
+- **C3, dev-api's interface over HTTP, and the page's reads.** The seam above: an HTTP client for
+  dev-api built in `server.mjs` (dev-api's Service, a token the pod mints for dev-api's audience, which
+  dev-api reviews as external-services-api reviews dev-api's), with the caller's identity in a header
+  dev-api trusts only from that account. The page's reads through dev-api's service proxy move to
+  resource-shaped GETs under the group, one area at a time (the registrar and statuses first, as the
+  most read), each still answered by dev-api's code. A dev-api that is down makes those resources 503,
+  not the APIService: the process's readiness must never depend on dev-api.
 - **C4, the page's writes.** The extension's own (conversation lifecycle, prefs, reviews, automations)
   through dev-api's interface with the caller attached (step 13's "owner on writes" falls out of it),
-  and the remaining Kubernetes writes the page makes through Steve outside the install step (Installations,
-  Settings' Secrets, scaling, deletes) through the impersonating client. Step 11 (retire the browser's
-  reconcilers) follows.
+  and the remaining Kubernetes writes the page makes through Steve outside the install step
+  (Installations, Settings' Secrets, scaling, deletes) through the impersonating client. Step 11
+  (retire the browser's reconcilers) follows.
 - **C5, streams.** The hub's pushes, the chat and the terminals become WebSocket upgrades to the
   aggregator through Rancher's proxy and the apiserver (both pass upgrades; their asks stay in a
-  base64url path segment, since an upgrade loses its query on that path), piped by the module to
-  dev-api's existing pass-throughs (A5b, A5c). Checks: A5b's typing latency, a chat's reply time, and
-  reconnecting after a dev-api roll; and that the apiserver keeps an idle upgraded connection open (the
-  terminal's own pings).
+  base64url path segment, since an upgrade loses its query on that path), piped to dev-api's existing
+  pass-throughs (A5b, A5c). Checks: A5b's typing latency, a chat's reply time, reconnecting after a roll
+  of either process, and that the apiserver keeps an idle upgraded connection open.
 - **C6, the audience.** With the page on the aggregator, dev-api's page routes on 8080 refuse callers
   other than in-cluster services (a token, as external-services-api's callers send), closing A3's
-  "the pass-through widens who can read a chat"; the module checks each resource against a per-person
-  role rather than `system:authenticated`, and the install binds it to the person who owns the cluster.
-- **When to split it out.** Its own Deployment (and its own source ConfigMap and size budget) when dev-api's
-  bundle nears the budget, or when its availability should not depend on dev-api's: while it shares the
-  process, a crash-looping dev-api is an unavailable APIService, with the namespace-deletion stall above.
+  "the pass-through widens who can read a chat"; each resource is checked against a per-person role
+  rather than `system:authenticated`, and the install binds it to the person who owns the cluster.
+- **Size.** The process should stay small; its budget is 60 KB as the PUT carries it. A step that needs
+  more says why in its notes, and raises the budget in the size test with it.
 
 ## Verification rules
 

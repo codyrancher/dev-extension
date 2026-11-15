@@ -1,5 +1,5 @@
-// Step C1 of the data-model refactor: ui-aggregator-api, a Kubernetes aggregated API served from
-// dev-api's process, that knows who is calling (docs/data-model/refactor-plan.md, "Step C").
+// Step C1 of the data-model refactor: ui-aggregator-api, a Kubernetes aggregated API that knows who is
+// calling, as a process of its own (docs/data-model/refactor-plan.md, "Step C").
 //
 // What is checked here:
 //   - the front proxy's authentication over real TLS handshakes with real certificates: the allowed
@@ -9,9 +9,10 @@
 //   - whoami, as JSON and as kubectl's Table;
 //   - the TLS material: made once, shared by two processes, renewed under the same CA, a CA replaced
 //     with the old one still trusted, and the APIService's caBundle kept to it;
+//   - readiness and the state the page gates on, both answered without the front proxy;
 //   - the install bodies, what the page owns of each, and the order the page writes them in;
 //   - the page's client and the Settings line a check reads;
-//   - the boundary between the module and dev-api, and the size budgets.
+//   - that dev-api carries none of it, what the process imports, and the three size budgets.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import https from 'node:https';
@@ -21,7 +22,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_GROUP_VERSION, UI_AGG_APISERVICE, UI_AGG_NAME, UI_AGG_TLS_SECRET, UI_AGG_PORT, UI_AGG_SERVICE_PORT, UI_AGG_CALLERS,
+  UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_GROUP_VERSION, UI_AGG_APISERVICE, UI_AGG_NAME, UI_AGG_TLS_SECRET, UI_AGG_PORT, UI_AGG_SERVICE_PORT, UI_AGG_CALLERS, UI_AGG_READY_PATH, UI_AGG_STATE_PATH,
 } from '../ui-aggregator-api/names.mjs';
 import {
   uiAggKeyPair, uiAggCertificate, uiAggKeyPem, uiAggParseCert, uiAggPemBlocks,
@@ -33,11 +34,10 @@ import {
 import {
   uiAggDnsNames, uiAggTlsPlan, uiAggIssue, uiAggCaBundle, uiAggFromSecret, uiAggSecretData, UI_AGG_SERVING_RENEW_DAYS,
 } from '../ui-aggregator-api/serving-cert.mjs';
-import { uiAggregator } from '../ui-aggregator-api/aggregator.mjs';
+import { uiAggregator, uiAggReadiness, UI_AGG_TICK_MS, UI_AGG_RETRY_MS } from '../ui-aggregator-api/aggregator.mjs';
 import {
   uiAggregatorObjects, uiAggMerge, UI_AGG_OWNED, UI_AGG_AUTH_READER,
 } from '../ui-aggregator-install.mjs';
-import { c1Share, C1_SCATTERED, B4C_DEV_API } from './c1-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -48,7 +48,6 @@ const BASE = `/apis/${ UI_AGG_GROUP }/${ UI_AGG_VERSION }`;
 const SECRET_PATH = `/api/v1/namespaces/${ NS }/secrets/${ UI_AGG_TLS_SECRET }`;
 const APISVC_PATH = `/apis/apiregistration.k8s.io/v1/apiservices/${ UI_AGG_APISERVICE }`;
 const AUTH_PATH = '/api/v1/namespaces/kube-system/configmaps/extension-apiserver-authentication';
-const SERVICE_PATH = `/api/v1/namespaces/${ NS }/services/${ UI_AGG_NAME }`;
 
 // ── Test certificates ─────────────────────────────────────────────────────────────────────────
 
@@ -95,18 +94,15 @@ function authData(ca = frontCa.pem) {
   };
 }
 
-// ── A fake apiserver, as dev-api's k8s() behaves ──────────────────────────────────────────────
+// ── A fake apiserver, as the process's kube() behaves ────────────────────────────────────────────
 
-function fakeKube({ service = true, apiService = null, auth = authData(), refuse = {} } = {}) {
+function fakeKube({ apiService = null, auth = authData(), refuse = {} } = {}) {
   const objects = new Map();
   const calls = [];
   let rv = 1;
   const keep = (at, obj) => objects.set(at, { ...obj, metadata: { ...(obj.metadata || {}), resourceVersion: String(rv++) } });
   const fail = (status, message) => Object.assign(new Error(`${ status } ${ message }`), { status });
 
-  if (service) {
-    keep(SERVICE_PATH, { kind: 'Service', metadata: { name: UI_AGG_NAME, namespace: NS } });
-  }
   keep(AUTH_PATH, { kind: 'ConfigMap', data: auth });
   if (apiService) {
     keep(APISVC_PATH, apiService);
@@ -162,7 +158,7 @@ const quiet = () => {};
 
 async function started(k, options = {}) {
   const agg = uiAggregator({
-    kube: k.kube, log: quiet, port: 0, host: '127.0.0.1', ...options,
+    kube: k.kube, log: quiet, port: 0, host: '127.0.0.1', version: '0.3.786', ...options,
   });
 
   await agg.tick();
@@ -200,8 +196,8 @@ const person = {
   'X-Remote-Extra-Request%2Fhost': 'rancher.ourhome.dev',
 };
 
-async function caOf(agg) {
-  return Buffer.from((await agg.status()).caBundle, 'base64').toString('utf8');
+function caOf(agg) {
+  return Buffer.from(agg.status().caBundle, 'base64').toString('utf8');
 }
 
 // ── The group ─────────────────────────────────────────────────────────────────────────────────
@@ -470,24 +466,58 @@ test('a rotated front proxy CA is read again after the first refusal it causes',
 
 // ── TLS material ──────────────────────────────────────────────────────────────────────────────
 
-test('nothing is made or served until the page has installed the Service, and removing it stops the listener', async() => {
-  const k = fakeKube({ service: false });
+test('readiness: Ready only while serving TLS with a trusted certificate and not stopping, answered without the front proxy', async() => {
+  assert.deepEqual(uiAggReadiness({ serving: false, lastError: '403 from /api/v1/...' }), { ready: false, why: 'not serving yet: 403 from /api/v1/...' });
+  assert.deepEqual(uiAggReadiness({ serving: true, trusted: null }), { ready: true, why: '' }, 'no APIService yet is fine');
+  assert.deepEqual(uiAggReadiness({ serving: true, trusted: true }), { ready: true, why: '' });
+  assert.equal(uiAggReadiness({ serving: true, trusted: false }).ready, false);
+  assert.deepEqual(uiAggReadiness({ serving: true, trusted: true, draining: true }), { ready: false, why: 'stopping' });
+
+  // A process whose rights have not landed is not serving, and looks again soon rather than in ten minutes.
+  const denied = fakeKube({ refuse: { GET: 403 } });
+  const waiting = uiAggregator({
+    kube: denied.kube, log: quiet, port: 0, host: '127.0.0.1',
+  });
+
+  await waiting.tick();
+  assert.equal(waiting.status().serving, false);
+  assert.equal(waiting.status().ready, false);
+  assert.match(waiting.status().why, /not serving yet: 403/);
+  assert.equal(waiting.nextTickMs(), UI_AGG_RETRY_MS);
+
+  const k = fakeKube();
   const agg = await started(k);
-  const state = await agg.status();
 
-  assert.equal(state.installed, false);
-  assert.equal(state.serving, false);
-  assert.equal(state.caBundle, '');
-  assert.deepEqual(k.calls, [`GET ${ SERVICE_PATH }`], 'one GET, no Secret, no listener');
+  try {
+    assert.equal(agg.nextTickMs(), UI_AGG_TICK_MS);
+    const { port } = agg.status();
+    const ca = await caOf(agg);
+    // The kubelet's probe: HTTPS, no client certificate.
+    const ready = await ask(port, { path: UI_AGG_READY_PATH, ca });
 
-  const on = fakeKube();
-  const running = await started(on);
+    assert.equal(ready.status, 200);
+    assert.deepEqual(ready.body, { ready: true, why: '' });
+    // The page's read through the service proxy: no client certificate either.
+    const state = await ask(port, { path: UI_AGG_STATE_PATH, ca });
 
-  assert.equal((await running.status()).serving, true);
-  on.objects.delete(SERVICE_PATH);
-  await running.tick();
-  assert.equal((await running.status()).serving, false);
-  assert.equal((await running.status()).installed, false);
+    assert.equal(state.status, 200);
+    assert.equal(state.body.ready, true);
+    assert.equal(state.body.release, '0.3.786');
+    assert.equal(Buffer.from(state.body.caBundle, 'base64').toString('utf8'), uiAggFromSecret(k.objects.get(SECRET_PATH))['ca.crt']);
+    assert.doesNotMatch(JSON.stringify(state.body), /PRIVATE KEY/);
+    // Every other path still needs the front proxy, and a write to the two is not one of them.
+    assert.equal((await ask(port, { path: `${ BASE }/whoami`, ca })).status, 401);
+    assert.equal((await ask(port, { path: '/readyz/x', ca })).status, 401);
+    // A stop: not Ready at once, still answering.
+    agg.drain();
+    const stopping = await ask(port, { path: UI_AGG_READY_PATH, ca });
+
+    assert.equal(stopping.status, 503);
+    assert.deepEqual(stopping.body, { ready: false, why: 'stopping' });
+    assert.equal((await ask(port, { client: proxy, headers: person, ca })).status, 200);
+  } finally {
+    await agg.stop();
+  }
 });
 
 test('the Secret is made once; two processes starting together (a rolling update) end up serving the same CA', async() => {
@@ -611,7 +641,7 @@ test('a Secret that was deleted is made again with the APIService\'s CA kept in 
   }
 });
 
-test('a caBundle it may not set is said, and the listener starts anyway', async() => {
+test('a caBundle it may not set is said, the listener starts anyway, and the pod is not Ready', async() => {
   const k = fakeKube({ apiService: { kind: 'APIService', spec: { caBundle: '' } }, refuse: { PATCH: 403 } });
   const agg = await started(k);
 
@@ -621,32 +651,9 @@ test('a caBundle it may not set is said, and the listener starts anyway', async(
     assert.equal(state.serving, true);
     assert.match(state.lastError, /could not set the APIService's caBundle/);
     assert.equal(state.apiService.trusted, false);
-  } finally {
-    await agg.stop();
-  }
-});
-
-test('the status the page reads names the CA it creates the APIService with, and asking with ensure looks again when not serving', async() => {
-  const k = fakeKube({ service: false });
-  let clock = Date.now();
-  const agg = uiAggregator({
-    kube: k.kube, log: quiet, port: 0, host: '127.0.0.1', now: () => clock,
-  });
-
-  try {
-    await agg.tick();
-    assert.equal((await agg.status({ ensure: true })).serving, false, 'asked again within ten seconds: no second look');
-    k.objects.set(SERVICE_PATH, { kind: 'Service', metadata: { resourceVersion: '7' } });
-    clock += 11_000;
-    const state = await agg.status({ ensure: true });
-
-    assert.equal(state.serving, true, state.lastError);
-    assert.equal(state.installed, true);
-    assert.equal(Buffer.from(state.caBundle, 'base64').toString('utf8'), uiAggFromSecret(k.objects.get(SECRET_PATH))['ca.crt']);
-    assert.equal(state.group, UI_AGG_GROUP);
-    assert.equal(state.service, `${ NS }/${ UI_AGG_NAME }:${ UI_AGG_SERVICE_PORT }`);
-    assert.equal(state.apiService.exists, false);
-    assert.ok(state.ca.sha256 && state.certificate.notAfter);
+    // Serving, but with nothing the APIService trusts: not Ready, so the Service does not route to it.
+    assert.equal(state.ready, false);
+    assert.equal((await ask(state.port, { path: UI_AGG_READY_PATH, ca: caOf(agg) })).status, 503);
   } finally {
     await agg.stop();
   }
@@ -654,32 +661,47 @@ test('the status the page reads names the CA it creates the APIService with, and
 
 // ── The install ───────────────────────────────────────────────────────────────────────────────
 
-const objects = uiAggregatorObjects({ namespace: NS, devApi: 'dev-api', devApiLabels: { app: 'dev-api' } });
+const objects = uiAggregatorObjects({ namespace: NS });
 
-test('the install bodies: a Service to dev-api\'s HTTPS port, the auth reader, its own rights, whoami for everyone, and the APIService', () => {
-  assert.deepEqual(objects.service.spec, { type: 'ClusterIP', selector: { app: 'dev-api' }, ports: [{ name: 'https', port: 443, targetPort: UI_AGG_PORT }] });
+test('the install bodies: its own account and Deployment, rights narrowed to its own objects, whoami for everyone, the Service and the APIService', () => {
+  const own = [{ kind: 'ServiceAccount', name: UI_AGG_NAME, namespace: NS }];
+
+  assert.deepEqual(objects.serviceAccount.metadata, { namespace: NS, name: UI_AGG_NAME, labels: { app: UI_AGG_NAME } });
   assert.deepEqual(objects.role.rules, [
     { apiGroups: [''], resources: ['secrets'], verbs: ['create'] },
     {
       apiGroups: [''], resources: ['secrets'], resourceNames: [UI_AGG_TLS_SECRET], verbs: ['get', 'update'],
     },
-    {
-      apiGroups: [''], resources: ['services'], resourceNames: [UI_AGG_NAME], verbs: ['get'],
-    },
   ]);
-  const devApi = [{ kind: 'ServiceAccount', name: 'dev-api', namespace: NS }];
-
-  assert.deepEqual(objects.roleBinding.subjects, devApi);
+  assert.deepEqual(objects.roleBinding.subjects, own);
   assert.deepEqual(objects.authReaderBinding.metadata, { namespace: 'kube-system', name: UI_AGG_AUTH_READER, labels: { app: UI_AGG_NAME } });
   assert.deepEqual(objects.authReaderBinding.roleRef, { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'extension-apiserver-authentication-reader' });
-  assert.deepEqual(objects.authReaderBinding.subjects, devApi);
+  assert.deepEqual(objects.authReaderBinding.subjects, own);
   assert.deepEqual(objects.clusterRole.rules, [{
     apiGroups: ['apiregistration.k8s.io'], resources: ['apiservices'], resourceNames: [UI_AGG_APISERVICE], verbs: ['get', 'patch'],
   }]);
-  assert.deepEqual(objects.clusterRoleBinding.subjects, devApi);
+  assert.deepEqual(objects.clusterRoleBinding.subjects, own);
   assert.deepEqual(objects.callersRole.rules, [{ apiGroups: [UI_AGG_GROUP], resources: ['whoami'], verbs: ['get', 'list'] }]);
   assert.equal(objects.callersRole.metadata.name, UI_AGG_CALLERS);
   assert.deepEqual(objects.callersBinding.subjects, [{ apiGroup: 'rbac.authorization.k8s.io', kind: 'Group', name: 'system:authenticated' }]);
+
+  // The Deployment: one replica, a surge and never an unavailable one, Ready by HTTPS on the serving port.
+  const { spec } = objects.deployment;
+  const pod = spec.template.spec;
+  const container = pod.containers[0];
+
+  assert.equal(spec.replicas, 1);
+  assert.deepEqual(spec.strategy, { type: 'RollingUpdate', rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } });
+  assert.deepEqual(spec.selector.matchLabels, { app: UI_AGG_NAME });
+  assert.equal(pod.serviceAccountName, UI_AGG_NAME);
+  assert.equal(container.image, 'node:24');
+  assert.deepEqual(container.command, ['node', '/seed/server.mjs']);
+  assert.deepEqual(container.ports, [{ name: 'https', containerPort: UI_AGG_PORT }]);
+  assert.deepEqual(container.readinessProbe, { httpGet: { scheme: 'HTTPS', path: UI_AGG_READY_PATH, port: 'https' }, periodSeconds: 5 });
+  assert.equal(container.livenessProbe, undefined, 'a liveness probe would restart a pod that is only slow, which is an outage');
+  assert.deepEqual(pod.volumes, [{ name: 'seed', configMap: { name: UI_AGG_NAME } }]);
+  assert.ok(container.env.some((e) => e.name === 'NODE_EXTRA_CA_CERTS'));
+  assert.deepEqual(objects.service.spec, { type: 'ClusterIP', selector: { app: UI_AGG_NAME }, ports: [{ name: 'https', port: 443, targetPort: 'https' }] });
   const apiService = objects.apiService('Q0E=');
 
   assert.deepEqual(apiService, {
@@ -690,25 +712,25 @@ test('the install bodies: a Service to dev-api\'s HTTPS port, the auth reader, i
       group: UI_AGG_GROUP, version: UI_AGG_VERSION, service: { namespace: NS, name: UI_AGG_NAME, port: 443 }, caBundle: 'Q0E=', groupPriorityMinimum: 100, versionPriority: 100,
     },
   });
-  // Every object is labelled; none grants delegation or impersonation (writes as the caller are C2's).
+  // Every object is labelled; none is dev-api's or grants delegation or impersonation; no PodDisruptionBudget.
   const all = Object.values({ ...objects, apiService }).filter((o) => o && o.kind);
   const text = JSON.stringify(all);
 
   assert.ok(all.every((o) => o.metadata.labels.app === UI_AGG_NAME));
-  assert.doesNotMatch(text, /auth-delegator|impersonate|tokenreviews|subjectaccessreviews|insecureSkipTLSVerify/);
+  assert.doesNotMatch(text, /dev-api|auth-delegator|impersonate|tokenreviews|subjectaccessreviews|insecureSkipTLSVerify|PodDisruptionBudget/);
   assert.doesNotMatch(text, /"\*"/, 'no wildcard');
 });
 
-test('what the page owns of each object ignores what the apiserver defaults and the caBundle dev-api keeps', () => {
+test('what the page owns of each object ignores what the apiserver defaults and the caBundle the process keeps', () => {
   const liveService = {
     metadata: { resourceVersion: '3' },
     spec:     {
-      clusterIP: '10.43.1.2', clusterIPs: ['10.43.1.2'], type: 'ClusterIP', sessionAffinity: 'None', selector: { app: 'dev-api' }, ports: [{ name: 'https', protocol: 'TCP', port: 443, targetPort: 8443 }],
+      clusterIP: '10.43.1.2', clusterIPs: ['10.43.1.2'], type: 'ClusterIP', sessionAffinity: 'None', selector: { app: UI_AGG_NAME }, ports: [{ name: 'https', protocol: 'TCP', port: 443, targetPort: 'https' }],
     },
   };
 
   assert.deepEqual(UI_AGG_OWNED.service(liveService), UI_AGG_OWNED.service(objects.service));
-  assert.notDeepEqual(UI_AGG_OWNED.service({ spec: { ...liveService.spec, ports: [{ name: 'https', port: 443, targetPort: 9443 }] } }), UI_AGG_OWNED.service(objects.service));
+  assert.notDeepEqual(UI_AGG_OWNED.service({ spec: { ...liveService.spec, ports: [{ name: 'https', port: 443, targetPort: 8443 }] } }), UI_AGG_OWNED.service(objects.service));
   const merged = uiAggMerge('service', liveService, objects.service);
 
   assert.equal(merged.spec.clusterIP, '10.43.1.2', 'the clusterIP is kept');
@@ -724,36 +746,41 @@ test('what the page owns of each object ignores what the apiserver defaults and 
   assert.deepEqual(UI_AGG_OWNED.apiService(live), UI_AGG_OWNED.apiService(wanted));
   assert.notDeepEqual(UI_AGG_OWNED.apiService({ spec: { ...live.spec, service: { ...live.spec.service, port: 8443 } } }), UI_AGG_OWNED.apiService(wanted));
   assert.notDeepEqual(UI_AGG_OWNED.apiService({ spec: { ...live.spec, insecureSkipTLSVerify: true } }), UI_AGG_OWNED.apiService(wanted));
-  assert.equal(uiAggMerge('apiService', live, wanted).spec.caBundle, 'TElWRQ==', 'dev-api\'s caBundle is kept');
+  assert.equal(uiAggMerge('apiService', live, wanted).spec.caBundle, 'TElWRQ==', 'the process\'s caBundle is kept');
   assert.equal(uiAggMerge('apiService', { ...live, spec: { ...live.spec, caBundle: '' } }, wanted).spec.caBundle, 'V0FOVEVE', 'an empty one is mended');
   assert.equal(uiAggMerge('apiService', { ...live, spec: { ...live.spec, insecureSkipTLSVerify: true } }, wanted).spec.insecureSkipTLSVerify, false);
 });
 
-test('the page installs in order: the cheap read, rights, the Service, and the APIService only once dev-api serves it', () => {
+test('the page installs in order: its source (rolled only on a write that landed), the cheap read, rights, the Deployment, the Service, and the APIService only once a Ready pod of this release serves it', () => {
   const api = read('api.ts');
   const fn = (name) => api.slice(api.indexOf(name), api.indexOf('\n}\n', api.indexOf(name)));
   const ensureDev = fn('export async function ensureWorkspaceApi(');
   const install = fn('export async function ensureUiAggregatorApi(');
-  const service = fn('async function ensureUiAggregatorApiService(');
+  const gate = fn('async function ensureUiAggregatorApiService(');
   const versioned = fn('async function ensureVersioned(');
 
-  // After dev-api's own objects, and on local only.
+  // On local only, after dev-api's own objects, which do not wait on it.
   assert.ok(ensureDev.indexOf('ensureUiAggregatorApi()') > ensureDev.indexOf("ensure('services', namespace, API_NAME"));
   assert.match(ensureDev, /if \(!cluster \|\| cluster === DEFAULT_CLUSTER\) \{\s+await ensureUiAggregatorApi\(\)\.catch/);
-  // The source write still decides the roll (tests/dev-api-size.test.mjs holds the helper); nothing here rolls.
-  assert.doesNotMatch(install + service, /rollDeployment|rollWorkspaceApi|ensureSourceConfigMap/);
-  // The cheap read first: an APIService stamped by this release or a later one ends it.
-  assert.match(install, /apiregistration\.k8s\.io\.apiservices\/\$\{ UI_AGG_APISERVICE \}[\s\S]*?stamped === OUR_VERSION \|\| laterThan\(stamped, OUR_VERSION\)\)\) \{\s+return;/);
-  const order = ['objects.role,', 'objects.roleBinding,', 'objects.authReaderBinding,', 'objects.clusterRole,', 'objects.clusterRoleBinding,', 'objects.callersRole,', 'objects.callersBinding,', 'objects.service,', 'ensureUiAggregatorApiService(objects, base)'];
+  // Its own source ConfigMap, through the helper every service's source goes through, rolled only when the write landed.
+  assert.match(install, /if \(await ensureSourceConfigMap\(base, namespace, UI_AGG_NAME, objects\.labels, \{ 'server\.mjs': UI_AGG_SERVER, version: OUR_VERSION \}\)\) \{\s+await rollDeployment\(namespace, UI_AGG_NAME, base\);\s+\}/);
+  assert.match(api, /import \{ UI_AGG_SERVER \} from '\.\/ui-aggregator-api\.generated';/);
+  // The cheap read after the source: an APIService stamped by this release or a later one ends it.
+  assert.ok(install.indexOf('ensureSourceConfigMap(') < install.indexOf('apiregistration.k8s.io.apiservices/'));
+  assert.match(install, /stamped === OUR_VERSION \|\| laterThan\(stamped, OUR_VERSION\)\)\) \{\s+return;/);
+  const order = ['objects.serviceAccount,', 'objects.role,', 'objects.roleBinding,', 'objects.authReaderBinding,', 'objects.clusterRole,', 'objects.clusterRoleBinding,', 'objects.callersRole,', 'objects.callersBinding,', 'objects.deployment,', 'objects.service,', 'ensureUiAggregatorApiService(objects, base)'];
 
   for (let i = 1; i < order.length; i++) {
     assert.ok(install.indexOf(order[i - 1]) > 0 && install.indexOf(order[i - 1]) < install.indexOf(order[i]), `${ order[i - 1] } before ${ order[i] }`);
   }
-  // The APIService waits for dev-api's word, and takes its caBundle from it.
-  assert.ok(service.indexOf('if (!served?.serving || !served.caBundle)') < service.indexOf("ensureVersioned('apiregistration.k8s.io.apiservices'"));
-  assert.match(service, /\$\{ UI_AGG_STATUS_PATH \}\?ensure=1/);
-  assert.match(service, /objects\.apiService\(served\.caBundle\)/);
-  assert.match(service, /UI_AGG_RETRY_S\[uiAggRetries\+\+\]/, 'asked again a bounded number of times');
+  // The gate: the process's own state through the apiserver's service proxy (a Ready endpoint, no
+  // front proxy), ready, a caBundle, and this release or a later one, before the APIService is written.
+  assert.match(gate, /services\/https:\$\{ UI_AGG_NAME \}:\$\{ UI_AGG_SERVICE_PORT \}\/proxy\$\{ UI_AGG_STATE_PATH \}/);
+  assert.ok(gate.indexOf('if (!served?.ready || !served.caBundle || !current)') < gate.indexOf("ensureVersioned('apiregistration.k8s.io.apiservices'"));
+  assert.match(gate, /release === OUR_VERSION \|\| laterThan\(release, OUR_VERSION\)/);
+  assert.match(gate, /objects\.apiService\(served\.caBundle\)/);
+  assert.match(gate, /UI_AGG_RETRY_S\[uiAggRetries\+\+\]/, 'asked again a bounded number of times');
+  assert.doesNotMatch(install + gate, /http:dev-api|PROXIED_API/, 'dev-api is not asked');
   // A later release's object is left alone; only a 404 is "missing".
   assert.match(versioned, /stamped && laterThan\(stamped, OUR_VERSION\)/);
   assert.match(versioned, /if \(e\?\.status !== 404\)/);
@@ -788,26 +815,26 @@ test('the page asks whoami through Rancher\'s proxy to the apiserver, not dev-ap
 
 // ── The boundary, and the sizes ───────────────────────────────────────────────────────────────
 
-test('the module reaches dev-api through nothing but what server.mjs hands its factory', () => {
+test('the process is its own: dev-api carries none of it, its entry imports one module and fs, and its modules only their siblings', () => {
   const dir = path.join(here, '..', 'ui-aggregator-api');
-  const server = read('dev-api/server.mjs');
+  const entry = fs.readFileSync(path.join(dir, 'server.mjs'), 'utf8');
 
-  for (const file of fs.readdirSync(dir)) {
+  for (const file of fs.readdirSync(dir).filter((f) => f !== 'server.mjs')) {
     const text = fs.readFileSync(path.join(dir, file), 'utf8');
     const imports = [...text.matchAll(/^import[\s\S]*?from '([^']+)';$/gm)].map((m) => m[1]);
 
     assert.ok(imports.every((from) => /^\.\/[\w-]+\.mjs$/.test(from)), `${ file } imports only its siblings: ${ imports }`);
-    assert.doesNotMatch(text, /\b(hubPublish|WORKSPACES_ROOT|agentsApi|extServices|outboundCalls|githubCall|automation|registrar)\b/, `${ file } names nothing of dev-api's`);
     for (const builtin of text.matchAll(/getBuiltinModule\('([^']+)'\)/g)) {
       assert.ok(['node:crypto', 'node:https'].includes(builtin[1]), builtin[1]);
     }
   }
-  assert.match(server, /^import \{ uiAggregator, UI_AGG_TICK_MS \} from '\.\.\/ui-aggregator-api\/aggregator\.mjs';$/m);
-  assert.match(server, /const uiAggregatorApi = uiAggregator\(\{ kube: k8s, log: \(line\) => console\.log\(`\[ui-aggregator-api\] \$\{ line \}`\) \}\);/);
-  assert.deepEqual([...server.matchAll(/uiAggregatorApi\.(\w+)\(/g)].map((m) => m[1]), ['status', 'tick', 'tick'], 'dev-api uses its status and its tick, nothing else');
+  assert.deepEqual([...entry.matchAll(/^import[\s\S]*?from '([^']+)';$/gm)].map((m) => m[1]), ['node:fs', './aggregator.mjs']);
+  assert.match(entry, /process\.once\('SIGTERM', \(\) => \{\s+service\.drain\(\);\s+setTimeout\(\(\) => process\.exit\(0\), 5000\);/);
+  assert.doesNotMatch(read('dev-api/server.mjs'), /ui-aggregator|uiAgg/);
+  assert.doesNotMatch(read('ext-api/server.mjs'), /ui-aggregator|uiAgg/);
 });
 
-test('both size budgets hold, and C1\'s pieces are what dev-api grew by', () => {
+test('the three size budgets hold, and dev-api did not grow', () => {
   const shipped = (file, name) => {
     const s = read(file);
 
@@ -815,20 +842,18 @@ test('both size budgets hold, and C1\'s pieces are what dev-api grew by', () => 
   };
   const devSource = shipped('dev-api.generated.ts', 'DEV_API_SERVER');
   const extSource = shipped('ext-api.generated.ts', 'EXT_API_SERVER');
-  const dev = JSON.stringify({ 'server.mjs': devSource }).length;
-  const ext = JSON.stringify({ 'server.mjs': extSource, version: '0.0.0' }).length;
+  const aggSource = shipped('ui-aggregator-api.generated.ts', 'UI_AGG_SERVER');
 
-  assert.ok(dev < 900_000, `dev-api as the PUT carries it: ${ dev }`);
-  assert.ok(ext < 350_000, `external-services-api as the PUT carries it: ${ ext }`);
-  for (const name of ['function uiAggregator(', 'function uiAggIdentity(', 'function uiAggAnswer(', 'function uiAggCertificate(', 'function uiAggTlsPlan(']) {
-    assert.ok(devSource.includes(name), name);
+  assert.ok(JSON.stringify({ 'server.mjs': devSource }).length < 900_000, 'dev-api');
+  assert.ok(JSON.stringify({ 'server.mjs': extSource, version: '0.0.0' }).length < 350_000, 'external-services-api');
+  assert.ok(JSON.stringify({ 'server.mjs': aggSource, version: '0.0.0' }).length < 60_000, 'ui-aggregator-api');
+  assert.ok(!devSource.includes('uiAgg') && !extSource.includes('uiAgg'), 'neither carries any of it');
+  // Step B4c shipped dev-api at 760,471 bytes; C1 adds nothing to it.
+  assert.ok(devSource.length <= 760_471, `dev-api ships at ${ devSource.length }`);
+  for (const name of ['function uiAggregator(', 'function uiAggIdentity(', 'function uiAggAnswer(', 'function uiAggCertificate(', 'function uiAggTlsPlan(', 'function uiAggReadiness(', 'async function kube(']) {
+    assert.ok(aggSource.includes(name), name);
   }
-  assert.ok(!extSource.includes('uiAgg'), 'external-services-api did not change');
-  assert.equal((devSource.match(/process\.getBuiltinModule\(/g) || []).length, 2, 'no import of a builtin was added to the bundle');
-  const share = c1Share(devSource);
-
-  assert.ok(share > 20_000 && share < 34_000, `C1's pieces: ${ share } bytes`);
-  assert.ok(devSource.length - share < B4C_DEV_API + C1_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it C1's pieces`);
+  assert.equal((aggSource.match(/process\.getBuiltinModule\(/g) || []).length, 2, 'the modules take their builtins without an import');
 });
 
 test('agents-api, external-services-api\'s version and the agent pod\'s hashed files are as they were', () => {

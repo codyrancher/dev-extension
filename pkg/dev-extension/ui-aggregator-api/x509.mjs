@@ -2,15 +2,16 @@
 // the apiserver (serving-cert.mjs), and in the tests the front proxy's CA and client certificates.
 //
 // Node parses certificates (crypto.X509Certificate) and makes keys, but has no call that writes a
-// certificate, and dev-api runs as one file with no node_modules. Shelling out to openssl would tie the
+// certificate, and the service runs as one file with no node_modules. Shelling out to openssl would tie the
 // service to a binary the image happens to carry; this is the DER of RFC 5280's TBSCertificate written
 // directly, ECDSA P-256 with SHA-256, with only the fields and extensions a Go TLS client (the
 // apiserver's aggregator) checks. A certificate this writes is read back by Node's own parser before
 // anything uses it (serving-cert.mjs), and the tests run a TLS handshake with it.
 //
-// Node's crypto is taken with process.getBuiltinModule rather than an import: dev-api's bundler
-// inlines this file into server.mjs, which already imports `crypto`, and a second import of the same
-// name would be a syntax error there.
+// Node's crypto is taken with process.getBuiltinModule rather than an import: the packer
+// (scripts/server-bundle.mjs) inlines this file into the server's scope and leaves an import in place,
+// so a module importing a builtin the server also imports under the same name would be a duplicate
+// declaration, a syntax error.
 
 const uiAggCrypto = process.getBuiltinModule('node:crypto');
 

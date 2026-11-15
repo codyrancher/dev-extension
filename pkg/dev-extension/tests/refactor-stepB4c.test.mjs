@@ -46,7 +46,6 @@ import {
 } from './b4c-fixtures.mjs';
 import { B4C_CORPUS, B4C_CORPUS_COUNTS } from './b4c-corpus.mjs';
 import { b4cShare, B4C_SCATTERED, B4B_DEV_API } from './b4c-share.mjs';
-import { c1Share, C1_SCATTERED } from './c1-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -784,8 +783,5 @@ test('both size budgets hold, and B4c\'s pieces are what dev-api grew by', () =>
   const share = b4cShare(devSource);
 
   assert.ok(share > 20_000 && share < 34_000, `B4c's pieces: ${ share } bytes`);
-  // Step C1's ui-aggregator-api came after, and is measured out the same way (tests/c1-share.mjs).
-  const c1 = c1Share(devSource) + C1_SCATTERED;
-
-  assert.ok(devSource.length - share - c1 < B4B_DEV_API + B4C_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it B4c's pieces and ${ c1 } C1's`);
+  assert.ok(devSource.length - share < B4B_DEV_API + B4C_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it B4c's pieces`);
 });

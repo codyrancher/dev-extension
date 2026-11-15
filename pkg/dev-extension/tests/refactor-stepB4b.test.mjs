@@ -45,7 +45,6 @@ import {
 import { EXT_HTTP_VERSION } from '../ext-api/ext-http.mjs';
 import { b4bShare, B4B_SCATTERED, B4A_DEV_API } from './b4b-share.mjs';
 import { b4cShare, B4C_SCATTERED } from './b4c-share.mjs';
-import { c1Share, C1_SCATTERED } from './c1-share.mjs';
 import { EXT_OPENAPI } from '../ext-api/ext-openapi.mjs';
 import {
   extServicesClient, EXT_SERVICES_VERSION, EXT_SERVICES_SINCE,
@@ -1206,9 +1205,8 @@ test('both size budgets hold, and the queue\'s code is in dev-api\'s bundle and 
   const share = b4bShare(devSource);
 
   assert.ok(share > 25_000 && share < 40_000, `B4b's pieces: ${ share } bytes`);
-  // Step B4c's events shadow and C1's ui-aggregator-api came after, and are measured out as B4b
-  // measured its own (tests/b4c-share.mjs, tests/c1-share.mjs).
-  const b4c = b4cShare(devSource) + B4C_SCATTERED + c1Share(devSource) + C1_SCATTERED;
+  // Step B4c's events shadow came after, and is measured out as B4b measured its own (tests/b4c-share.mjs).
+  const b4c = b4cShare(devSource) + B4C_SCATTERED;
 
   assert.ok(devSource.length - share - b4c < B4A_DEV_API + B4B_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it B4b's pieces and ${ b4c } B4c's`);
   assert.doesNotMatch(devSource, /https:\/\/api\.github\.com/, 'dev-api still calls no GitHub itself');
