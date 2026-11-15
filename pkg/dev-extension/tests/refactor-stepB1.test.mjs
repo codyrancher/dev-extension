@@ -33,6 +33,8 @@ import {
 import { extApiObjects, EXT_API_NAME, EXT_API_PORT } from '../ext-api-install.mjs';
 import { workspaceNumbers } from '../stage-derive.mjs';
 
+import { b4bShare, B4B_SCATTERED } from './b4b-share.mjs';
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
 const server = read('dev-api/server.mjs');
@@ -1244,5 +1246,8 @@ test('both size budgets hold, and the GitHub code left dev-api\'s bundle', () =>
   assert.ok(dev < 900_000, `dev-api as the PUT carries it: ${ dev }`);
   assert.ok(ext < 350_000, `external-services-api as the PUT carries it: ${ ext }`);
   // 0.3.777 shipped dev-api at 731,082 bytes (756,250 as the PUT carries it), the store and the client in it.
-  assert.ok(shipped('dev-api.generated.ts', 'DEV_API_SERVER').length < 731_082 - 30_000, 'dev-api is smaller by at least the store');
+  // Step B4b then added My Work's queues to dev-api, which are measured out (tests/b4b-share.mjs).
+  const devSource = shipped('dev-api.generated.ts', 'DEV_API_SERVER');
+
+  assert.ok(devSource.length - b4bShare(devSource) - B4B_SCATTERED < 731_082 - 30_000, 'dev-api is smaller by at least the store');
 });

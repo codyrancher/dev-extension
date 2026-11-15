@@ -36,7 +36,7 @@ export interface DevSources {
   createWorkspace(name: string, app?: string, cluster?: string): Promise<{ name: string; namespace: string }>;
   removeWorkspace(name: string): Promise<void>;
   /** The SURE queue. */
-  jiraQueue(): Promise<JiraQueue>;
+  jiraQueue(fresh?: boolean): Promise<JiraQueue>;
 }
 
 /**

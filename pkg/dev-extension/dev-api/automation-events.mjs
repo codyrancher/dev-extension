@@ -20,6 +20,8 @@
  * storing and the clock.
  */
 
+import { MY_WORK_PR_FIELDS, MY_WORK_ISSUE_FIELDS } from './my-work-queue.mjs';
+
 /** How often the assigned issues and pull requests are read. */
 export const GITHUB_POLL_MS = 3 * 60_000;
 
@@ -57,17 +59,23 @@ const ITEM_COMMON = `
   assignees(first: 10) { nodes { login } }
   comments(last: 30) { nodes { ${ COMMENT } } }`;
 
-/** One issue or pull request, with everything a diff looks at. */
+/**
+ * One issue or pull request, with everything a diff looks at - and, since step B4b, what My Work's
+ * queue draws of it (my-work-queue.mjs), which is served from these reads rather than asked of GitHub
+ * again by the page. A team asked for a review is named, for the queue's list of who was asked; it has
+ * no login, so it is never taken for the person.
+ */
 const ITEM_FIELDS = `
   __typename
-  ... on Issue { ${ ITEM_COMMON } stateReason }
+  ... on Issue { ${ ITEM_COMMON } stateReason ${ MY_WORK_ISSUE_FIELDS } }
   ... on PullRequest {
     ${ ITEM_COMMON }
     isDraft merged mergedAt mergedBy { login } headRefOid headRefName baseRefName
-    reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } } } }
+    reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { name } } } }
     reviews(last: 20) { nodes { id url state body submittedAt author { login } commit { oid } } }
     reviewThreads(last: 30) { nodes { path comments(last: 10) { nodes { ${ COMMENT } path } } } }
     commits(last: 30) { nodes { commit { oid messageHeadline committedDate author { name user { login } } statusCheckRollup { state } } } }
+    ${ MY_WORK_PR_FIELDS }
   }`;
 
 /** Just enough of an item to tell whether it moved: its clock, and a pull request's head and checks. */
@@ -129,9 +137,11 @@ export function lightClock(node) {
 
 /**
  * Which items to read whole this poll: new ones, ones whose clock moved, ones that were open and
- * are in no set now (to learn why), and on a full poll every one of them.
+ * are in no set now (to learn why), and on a full poll every one of them. `reread` names held items
+ * to read whole although nothing moved: since step B4b, ones held without the fields My Work's queue
+ * draws (myWorkShowStale), which is every item held before it, once.
  */
-export function itemsToRead(items, light, { full = false } = {}) {
+export function itemsToRead(items, light, { full = false, reread = null } = {}) {
   const ids = new Set();
   const seen = new Set();
 
@@ -142,7 +152,7 @@ export function itemsToRead(items, light, { full = false } = {}) {
     seen.add(node.id);
     const held = items?.[node.id];
 
-    if (full || !held || `${ held.updatedAt }|${ held.head }|${ held.checks }` !== lightClock(node)) {
+    if (full || !held || `${ held.updatedAt }|${ held.head }|${ held.checks }` !== lightClock(node) || (reread && reread(held))) {
       ids.add(node.id);
     }
   }

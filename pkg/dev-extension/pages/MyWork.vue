@@ -2,19 +2,20 @@
 // My Work: the harness's landing page, and the first thing a person looks for.
 //
 // Two lists, in the order the harness has them: what is waiting on you, then what you wrote.
-// Both come from one GraphQL request made by this page (see github.ts) rather than from a pod,
-// so the token is only ever in the browser of the person it belongs to.
+// Both come from dev-api's queue (GET /my-work/queue, step B4b of the data-model refactor): the
+// events poll's four searches, read every three minutes and sooner when something moves, pushed to
+// this page when they change. The page holds no GitHub token; external-services-api does.
 //
-// The token comes from the same secret store Settings writes, which is per-user: two people
-// looking at this page are looking at their own work, without either of them configuring
-// anything here.
+// The queue is the default owner's: one person per cluster, as the code has always described
+// itself. When it cannot be had - a dev-api older than this page, a poll that has stopped - the page
+// says why rather than drawing empty tables (my-work-standing.mjs).
 import { everyWhileShown } from '../read-pacing.mjs';
 import Tabbed from '@shell/components/Tabbed';
 import Tab from '@shell/components/Tabbed/Tab';
 import { Banner } from '@components/Banner';
 import { RcButton } from '@components/RcButton';
 import AsyncButton from '@shell/components/AsyncButton';
-import { myWork, ALL_SECTIONS } from '../github';
+import { readMyWorkQueue, refreshMyWorkQueue, watchMyWorkQueue } from '../github';
 // The assigned-issues table, shared with the Issue tracker page. See issue-table.js.
 import {
   issueHeadersFor, issueRowsFrom, narrowed,
@@ -33,7 +34,7 @@ import {
 import { ago as agoOf } from '../chat-state.mjs';
 import { listApps } from '../apps';
 import {
-  jiraQueue, actionForBug, TRIAGE_ACTIONS
+  jiraQueue, watchJiraQueue, actionForBug, TRIAGE_ACTIONS
 } from '../jira';
 import StageSteps from '../components/StageSteps.vue';
 import DevTable from '../components/ui/DevTable.vue';
@@ -44,8 +45,9 @@ import { stepsFor as stagesFor } from '../workspace-rail';
 import {
   issueWorkspaceName, issueWorkspaceLocation, hasIssueWorkspace
 } from '../issue-table';
-import { priorityQueue } from '../priority';
-import { workspaceStatuses, readStatusNow } from '../workspace-status';
+import { priorityQueue, rankInputs } from '../priority';
+import { readFocusConfig } from '../focus';
+import { workspaceStatuses, readStatusNow, agentOf } from '../workspace-status';
 import { readPrefs, savePrefs } from '../prefs';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE, WORKSPACE_ROUTE, DEFAULT_APP, lteName
@@ -186,13 +188,17 @@ const NARROW_JIRA_COLUMNS = ['bug', 'summary', 'status', 'age', 'triage'];
  */
 const cache = {
   work: null, apps: [], workspaces: [], alerts: [], botPrs: [], botReviews: {}, alertError: '', alertsLoaded: false, queue: [], queueLoaded: false, statuses: {},
-  /** Which `myWork` sections have actually been read, since `work` is now filled a part at a time. */
+  /** Which sections of `work` have been drawn: all of them once dev-api's queue has answered. */
   sections: {},
+  /** How the queue stood when it was last heard: see my-work-standing.mjs. */
+  queueStanding: null,
 };
 
-// How often the open page re-reads GitHub. Slower than the sidebar's five seconds: My Work is a
-// large GraphQL round trip against GitHub's rate limit, not a cheap in-cluster list, so it polls
-// on the order of a person glancing back at it rather than continuously.
+/** The four sections dev-api's queue answers at once. */
+const QUEUE_SECTIONS = ['reviewing', 'mine', 'issues', 'unassigned'];
+
+// How often the open page reads again what is not pushed to it: the advisories, the tracker's stages
+// and the Priority tab's local half. The GitHub sections and the Jira tab are pushed when they move.
 const REFRESH_MS = 30000;
 
 /**
@@ -262,19 +268,22 @@ export default {
   },
 
   async fetch() {
-    await this.refresh();
+    await this.refresh(false);
   },
 
   mounted() {
-    // Poll while the page is open, so the tables keep up without a manual Refresh. It reuses the
-    // same refresh, which writes the cache behind whatever is on screen - so a visible table is
-    // only ever replaced by newer rows, never by the spinner.
-    // Only while the tab is seen (everyWhileShown).
-    this.refreshTimer = everyWhileShown(() => this.refresh().catch(() => {}), REFRESH_MS);
+    // The queue, pushed whenever dev-api's poll moves it: the GitHub tables keep up without a timer
+    // of their own. Its first read is `fetch`'s, which says why when there is none.
+    this.unwatchQueue = watchMyWorkQueue((queue) => this.takeQueue(queue));
+    // What is not pushed is read again while the page is open, so those tables keep up without a
+    // manual Refresh: only while the tab is seen (everyWhileShown), and only the tab on screen.
+    this.refreshTimer = everyWhileShown(() => this.tick().catch(() => {}), REFRESH_MS);
   },
 
   beforeUnmount() {
     this.refreshTimer?.();
+    this.unwatchQueue?.();
+    this.unwatchJira?.();
   },
 
   data() {
@@ -321,6 +330,11 @@ export default {
        * not an empty table - it is one that has not been asked for.
        */
       sections:   { ...cache.sections },
+      /**
+       * How dev-api's GitHub queue stands: `fresh`, `stale` (drawn under a note), `setup` (no token)
+       * or `unavailable` (nothing to draw, and why). Never an empty table that means "could not read".
+       */
+      queueStanding: cache.queueStanding,
       /** The one queue: everything waiting on this person, most pressing first. See priority.ts. */
       queue:        cache.queue,
       loadingQueue: false,
@@ -487,6 +501,27 @@ export default {
     },
 
     /**
+     * What to say about the GitHub queue, when there is something: why it is not current, or why
+     * there is none. Empty when it is fresh.
+     */
+    queueNote() {
+      const standing = this.queueStanding;
+
+      if (!standing || standing.state === 'fresh') {
+        return '';
+      }
+      // Rows from before are kept on screen under the reason, so the reason says they are old.
+      const kept = standing.state === 'unavailable' && this.work ? ' What is shown was read before.' : '';
+
+      return `${ standing.note }${ kept }`;
+    },
+
+    /** Whether the GitHub half cannot be had at all: nothing from it is a finished queue. */
+    queueMissing() {
+      return !this.work && ['unavailable', 'setup'].includes(this.queueStanding?.state);
+    },
+
+    /**
      * The repository My Work is about: the one the default app clones, or the first app that
      * declares one. Apps Plus apps carry it as a `repo` value.
      */
@@ -573,7 +608,11 @@ export default {
      * to one half. So each tab reads its own, the poll refreshes whichever is showing, and the
      * Refresh button means "this tab".
      */
-    async refresh() {
+    async refresh(force) {
+      // The Refresh button passes its click, which asks dev-api to read GitHub now; a load or a tab
+      // change passes false and reads what dev-api has.
+      const now = !!force;
+
       if (this.tab === 'priority') {
         await this.refreshPriority();
 
@@ -585,7 +624,7 @@ export default {
         return;
       }
       if (this.tab === 'jira') {
-        await this.refreshJira();
+        await this.refreshJira(now);
 
         return;
       }
@@ -594,7 +633,35 @@ export default {
 
         return;
       }
-      await this.refreshSection(this.tab);
+      await this.refreshQueue(now);
+    },
+
+    /**
+     * The timer's read: only what is not pushed. The GitHub sections and the Jira tab hear dev-api
+     * when they move, so reading them again on a timer would be the polling step B4b took away.
+     */
+    async tick() {
+      if (['priority', 'dependabot', 'tracker'].includes(this.tab)) {
+        await this.refresh(false);
+      }
+    },
+
+    /**
+     * dev-api's queue, as heard: drawn when there is one, and how it stands either way. A queue that
+     * cannot be had leaves what was drawn on screen (stale, under the reason) rather than clearing it.
+     */
+    takeQueue(queue) {
+      this.queueStanding = queue.standing;
+      cache.queueStanding = queue.standing;
+      if (!queue.work) {
+        return;
+      }
+      this.work = queue.work;
+      cache.work = queue.work;
+      if (!QUEUE_SECTIONS.every((section) => this.sections[section])) {
+        this.sections = { ...this.sections, ...Object.fromEntries(QUEUE_SECTIONS.map((section) => [section, true])) };
+        cache.sections = this.sections;
+      }
     },
 
     /**
@@ -611,18 +678,18 @@ export default {
 
       try {
         const workspaces = await listAllWorkspaces().catch(() => []);
-        // Whatever the section tabs have not already read. `work` is filled a part at a time
-        // now, so "we have it" is per section - asking for all of them because one is cached
-        // would pay for the other three again, and trusting a partial `work` would rank the
-        // queue against tables that were never read.
-        const missing = ALL_SECTIONS.filter((section) => !this.sections[section]);
-        const [work, dependabot, cached] = await Promise.all([
-          missing.length
-            ? myWork(undefined, undefined, missing).then((got) => ({ ...(this.work || {}), ...got })).catch(() => this.work)
-            : Promise.resolve(this.work),
+        // The GitHub half is dev-api's queue, read once whatever the section tabs have read; Focus's
+        // config is what the deck ranks with, so this tab ranks with it too (rankInputs).
+        const [queue, dependabot, cached, focus] = await Promise.all([
+          QUEUE_SECTIONS.every((section) => this.sections[section]) ? Promise.resolve(null) : readMyWorkQueue(),
           this.alertsLoaded ? Promise.resolve(null) : dependabotData(this.repo).catch(() => null),
           workspaceStatuses(workspaces).catch(() => ({})),
+          readFocusConfig().catch(() => null),
         ]);
+
+        if (queue) {
+          this.takeQueue(queue);
+        }
 
         // The stages are the best signal this list has, and `workspaceStatuses` hands back
         // whatever has been read so far - it starts a read for the rest and returns. On a cold
@@ -637,16 +704,6 @@ export default {
           statuses[name] = await readStatusNow(name).catch(() => statuses[name]);
         }));
 
-        if (work) {
-          this.work = work;
-          cache.work = work;
-          // This tab reads every section, so the three that are one tab each are now loaded:
-          // recorded, or opening one of them afterwards would read it a second time.
-          if (missing.length) {
-            this.sections = { ...this.sections, ...Object.fromEntries(missing.map((section) => [section, true])) };
-            cache.sections = this.sections;
-          }
-        }
         if (dependabot) {
           this.alerts = (dependabot.groups || []).map((group) => ({ ...group, key: group.slug }));
           this.botPrs = (dependabot.prs || []).map((pr) => ({ ...pr, key: pr.number, repo: this.repo }));
@@ -665,14 +722,19 @@ export default {
 
         this.statuses = statuses;
         cache.statuses = statuses;
-        this.queue = priorityQueue({
-          work:        this.work,
+        this.queue = priorityQueue(rankInputs({
+          work:       this.work,
           statuses,
-          workspaces:  this.workspaces,
-          alerts:      this.alerts,
-          botPrs:      this.botPrs,
-          botReviews:  this.botReviews,
-        }).map((item, index) => ({ ...item, rank: index + 1 }));
+          workspaces: this.workspaces,
+          dependabot: { groups: this.alerts, prs: this.botPrs },
+          botReviews: this.botReviews,
+          repo:       this.repo,
+          agentOf,
+          weights:    focus?.weights,
+          tasks:      focus?.tasks,
+          repos:      focus?.repos,
+          without:    focus?.without,
+        })).map((item, index) => ({ ...item, rank: index + 1 }));
         cache.queue = this.queue;
         cache.queueLoaded = true;
         this.queueLoaded = true;
@@ -683,45 +745,33 @@ export default {
       }
     },
 
-    /** What you wrote and what is waiting on you: one GraphQL request, plus the workspace names. */
     /**
-     * One tab's own table, and nothing else.
+     * The GitHub tabs' tables: dev-api's queue, which answers every section at once, and the
+     * workspace names and apps beside it. `now` (Refresh) asks dev-api to read GitHub first.
      *
-     * This read all three at once, because all three came out of one GraphQL request. They are
-     * independent searches, so a tab now asks for its own section and merges it into `work` -
-     * which means `work` is partial, and `sections` is what says which parts of it are real.
-     *
-     * The three local reads beside it stay shared: they are in-cluster lists, they are needed by
-     * every tab, and they are what `repo` is derived from.
+     * The three local reads stay shared: they are in-cluster lists, they are needed by every tab,
+     * and they are what `repo` is derived from.
      */
-    async refreshSection(section) {
+    async refreshQueue(now = false) {
       this.error = '';
       this.loading = true;
 
       try {
-        const [work, workspaces, apps] = await Promise.all([
-          myWork(undefined, undefined, [section]),
+        const [queue, workspaces, apps] = await Promise.all([
+          now ? refreshMyWorkQueue() : readMyWorkQueue(),
           listAllWorkspaces().catch(() => []),
           listApps(this.$store).catch(() => []),
         ]);
 
         this.apps = apps;
-
-        // Merged, not replaced: the other tabs' sections are still in here, and `login` and
-        // `projectStatusError` come back with whichever section was asked for.
-        this.work = { ...(this.work || {}), ...work };
-        this.sections = { ...this.sections, [section]: true };
         this.workspaces = workspaces.map((workspace) => workspace.name);
-
         // Kept for the next visit; see the module-level cache.
         cache.apps = this.apps;
-        cache.work = this.work;
-        cache.sections = this.sections;
         cache.workspaces = this.workspaces;
+        // A queue that cannot be had keeps the last-good results on screen under the reason, rather
+        // than blanking the page; a first load with nothing cached draws the reason alone.
+        this.takeQueue(queue);
       } catch (e) {
-        // Keep the last-good results on screen rather than blanking the page: a poll that fails,
-        // or a token that flapped, should show the error beside the cached tables, not instead of
-        // them. A first load with nothing cached still falls through to the empty/error state.
         this.error = e.message || String(e);
       } finally {
         this.loading = false;
@@ -862,7 +912,7 @@ export default {
 
       try {
         if (!this.sections.issues) {
-          await this.refreshSection('issues');
+          await this.refreshQueue();
         }
 
         const [stages, prefs] = await Promise.all([
@@ -893,18 +943,31 @@ export default {
      * external-services-api behind it (which makes the Jira calls since step B2), not answering for
      * a rollout's few seconds is not an empty queue, and the next visit reads it again.
      */
-    async refreshJira() {
+    async refreshJira(now = false) {
       this.jiraError = '';
       this.loadingJira = true;
+      this.followJira();
 
       try {
-        this.jira = await jiraQueue();
+        this.jira = await jiraQueue(now);
       } catch (e) {
         this.jiraError = e.message || String(e);
       } finally {
         this.loadingJira = false;
         this.jiraLoaded = true;
       }
+    },
+
+    /**
+     * Hear the Jira queue while its tab is open: dev-api reads it once a minute for a page that
+     * watches it, and pushes it when it moved. A dev-api older than the route never pushes it, and
+     * the tab's own read (refreshJira) still works against it.
+     */
+    followJira() {
+      this.unwatchJira ||= watchJiraQueue((queue) => {
+        this.jira = queue;
+        this.jiraError = '';
+      });
     },
 
     /**
@@ -957,6 +1020,14 @@ export default {
       const name = tab?.selectedName || tab || 'daily';
 
       this.tab = tabFromHash(name);
+      // The Jira queue is pushed only while its tab is open: dev-api reads Jira once a minute for a
+      // page that watches it, and a page on another tab has no use for that.
+      if (this.tab === 'jira' && this.jiraLoaded) {
+        this.followJira();
+      } else if (this.tab !== 'jira' && this.unwatchJira) {
+        this.unwatchJira();
+        this.unwatchJira = null;
+      }
 
       const loaded = {
         dependabot: this.alertsLoaded, priority: this.queueLoaded, jira: this.jiraLoaded, tracker: this.trackerLoaded,
@@ -1460,6 +1531,28 @@ export default {
       :label="notice"
       @close="notice = ''"
     />
+    <!--
+      How dev-api's GitHub queue stands, when it is not simply current: late, failing, not served yet
+      by an older dev-api, or never read for want of a token. Over the tables it last drew, or where
+      they would be - never in place of a reason, an empty table.
+    -->
+    <Banner
+      v-if="queueNote"
+      color="warning"
+      data-testid="my-work-queue-standing"
+    >
+      <div class="dev-my-work__error">
+        <span>{{ queueNote }}</span>
+        <RcButton
+          v-if="queueStanding && queueStanding.state === 'setup'"
+          variant="secondary"
+          size="small"
+          @click="$router.push(settingsTo)"
+        >
+          Go to Settings
+        </RcButton>
+      </div>
+    </Banner>
     <Banner
       v-if="error"
       ref="banner"
@@ -2501,7 +2594,7 @@ export default {
             :rows="queue"
             :rows-per-page="25"
             default-sort-by="rank"
-            empty="Nothing is waiting on you."
+            :empty="queueMissing ? 'Nothing from your workspaces or the advisories, and the GitHub half could not be read: see above.' : 'Nothing is waiting on you.'"
           >
             <template #cell:rank="{ row }">
               <span class="text-muted">{{ row.rank }}</span>

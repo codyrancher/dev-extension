@@ -1151,13 +1151,15 @@ test('the install: a ClusterRole of its own to read an Installation, bound to th
   }
 });
 
-test('the version: the service says 3 and serves the credentials from 3; GitHub, Jira and Confluence keep theirs; the routes are documented', () => {
-  assert.equal(EXT_HTTP_VERSION, 3);
+test('the version: the service says 3 or later and serves the credentials from 3; GitHub, Jira and Confluence keep theirs; the routes are documented', () => {
+  // Step B4b moved it to 4 for an issue's board status (tests/refactor-stepB4b.test.mjs); the
+  // credentials are still served from 3, and nothing before them moved.
+  assert.ok(EXT_HTTP_VERSION >= 3);
   assert.equal(EXT_SERVICES_VERSION, EXT_HTTP_VERSION);
-  assert.deepEqual(EXT_SERVICES_SINCE, {
-    github: 1, jira: 2, confluence: 2, credentials: 3,
+  assert.deepEqual({ ...EXT_SERVICES_SINCE, issueStatus: undefined }, {
+    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: undefined,
   });
-  assert.equal(EXT_OPENAPI.info.version, '3');
+  assert.equal(EXT_OPENAPI.info.version, String(EXT_HTTP_VERSION));
   for (const [p, verb] of [[CRED_GIT_PATH, 'post'], [CRED_GH_PATH, 'get'], [CRED_WHOAMI_PATH, 'get'], ['/system/credentials', 'get']]) {
     assert.ok(EXT_OPENAPI.paths[p]?.[verb], `${ verb } ${ p }`);
   }

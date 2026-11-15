@@ -60,7 +60,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 5 | `/vpn`, `/tools` and secrets pushed, with adaptive floors | done | 0.3.759 |
 | 6 | Versioned status document and one `versionedStore` | done | 0.3.760 |
 | A | agents-api: state-api grown up, over HTTP; absorbs 7, 8, 18 and 19 | done | 0.3.761-0.3.778 |
-| B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | doing (B1-B3 done; B4a built, not released) | 0.3.779- |
+| B | external-services-api, and the agents' credential helper; absorbs 15, 16 and 20 | doing (B1-B3 done; B4a and B4b built, not released) | 0.3.779- |
 | C | ui-aggregator-api as an aggregated API that knows the caller | todo | |
 | 9 | Stage single writer, plus the Jira bug stage | todo | |
 | 10 | One Kubernetes informer in dev-api | todo | |
@@ -275,7 +275,7 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
 | B1 | The service, its install, the token reader, the GitHub client and the GitHub store moved into it; dev-api calls it for every GitHub use and follows its change stream to push the same hub topics. | dev-api's `GET /system/calls` has no `github:*` key and external-services-api's (through dev-api's `GET /system/external-services-api`) has them; My Work, Focus and a workspace page show PR data as before; a GitHub change reaches a page through the hub (below). |
 | B2 | Jira and Confluence move. | dev-api's `jira:rest` and `confluence:rest` → 0, and the service's `jira:rest GET` (and `confluence:rest GET` after a search) carry them; My Work's Jira tab, a bug workspace's stage and its triage panel read as before (below). |
 | B3 | The agents' credential helper: git and gh get credentials from the service, asked as the workspace's own account (as built, not the agent pod's: below); dev-api stops reading GH_TOKEN for a new workspace's environment. | No GH_TOKEN in a new workspace's environment or files; `git ls-remote`, `git fetch`, `gh api user` and `gh pr list` work in it; an existing workspace unchanged (below). |
-| B4 | Steps 15, 16 and 20: targeted reads, queues served from the store, the browser stops calling GitHub, store-backed events. B4a is step 15 (below); 16 and 20 follow. | As written for those steps in `proposed-model.md` §6; B4a's, without writing to GitHub, below. |
+| B4 | Steps 15, 16 and 20: targeted reads, queues served from the store, the browser stops calling GitHub, store-backed events. B4a is step 15, B4b step 16 (below); 20 follows. | As written for those steps in `proposed-model.md` §6; B4a's and B4b's, without writing to GitHub, below. |
 
 ### B3, verified (0.3.782)
 
@@ -662,6 +662,127 @@ left alone, key by key, the label, no `last-applied`, and a roll only when the w
     neighbours draw.
   - **The page:** opening a fix workspace's PR tab adds no `github:graphql` to `window.__devCalls.report(5)`,
     and the tab shows the pull request the rail's status names.
+
+### B4b, as built (step 16: queues from dev-api; the browser stops calling GitHub)
+
+- **Where.** dev-api: `dev-api/my-work-queue.mjs` (pure: the display fields, the grouping, the poll's
+  standing, the read allowlist; and `myWorkReads`, a factory over `graphqlPartial` and `ghRest` holding
+  the side reads, the pickers and the tracked issues) and a "My Work's queues" section of `server.mjs`
+  (the routes' bodies, the publish, the Jira queue's hold). `jira-queue.mjs` (package root) is the Jira
+  queue's one definition, which dev-api and the page both build it with. external-services-api: the
+  `set-issue-status` write (`ext-api/github-service.mjs`, `ghIssueStatusMove`). The page: `github.ts`
+  reads everything from dev-api, `my-work-standing.mjs` says how a queue stands, `priority.ts` has
+  `rankInputs`.
+- **The GitHub queue, `GET /my-work/queue`.** The events poll's answer. Its four searches (`assigned`,
+  `requested`, `reviewed`, `authored`: `watchQueries`, unchanged, the same `user-review-requested`,
+  `-author` and `archived:false` My Work used) decide who is in which section, in each search's own
+  order (`lightGithubRead` now keeps `order`, saved as `auto.state.github.members`). Its whole read of an
+  item (`GITHUB_NODES_QUERY`) gained what a row draws: the decision, the closing issue, the size,
+  `bodyText`, `latestReviews`, the head commit's checks one by one (aliased `myWorkHead: commits(last: 1)`),
+  a team asked for review by name, and for an issue its milestone and the `ASSIGNED_EVENT`s.
+  `myWorkShow` folds those into the item's snapshot as `show` after each round; an item held without
+  them (every item held before B4b) is read whole once (`itemsToRead`'s `reread: myWorkShowStale`),
+  which is not counted as moved, so it marks nothing and moves no stage. `myWorkQueue` assembles:
+  `{shape: 1, login, checkedAt, poll: {state, reason}, counts, reviewing, mine, issues, unassigned,
+  unassignedError, projectStatusError, missing}`. `reviewing` is `requested` then `reviewed`, each item
+  once (the request wins, `reviewRequested` says which), none of the person's own; `mine` is
+  `authored`; `issues` the issues of `assigned`, each with its board status; rows in exactly the shape
+  `GithubPr` and `GithubIssue` had (checks deduplicated to each check's latest attempt, failing runs
+  by workflow run). `poll.state` is `ok`, `late` (no answer for ten minutes), `failing`, `waiting`
+  (external-services-api in a rollout's window) or `never` (no sets yet), with no clock in the reason,
+  so time alone is not news; `missing` counts rows drawn without their fields or not held at all.
+- **The side reads, five minutes.** The unassigned pool (`repo:rancher/dashboard ... no:assignee
+  sort:created-desc`, a hundred) and the assigned issues' board statuses (`assignee:@me`, read:project
+  scope, a missing scope said by name) are the page's own queries, read by dev-api as nobody in
+  particular (the poll's identity) and held five minutes (a failure one), read first when never read,
+  else served held and read again behind; one that brings something new pushes the queue.
+- **The push.** The topic `/my-work/queue` (floor a minute): published after every poll
+  (`myWorkQueuePublish` in its `finally`), when a side read moves, and after a board status is set; the
+  hub sends only what moved. The poll itself is woken, as before, by the store's `concerns` frames, and
+  now also within 5 s of any page write through `/github/write` (`myWorkWritten`; not while waiting out
+  a rate limit), so a merged pull request leaves My Work in seconds. `POST /my-work/queue/refresh` (My
+  Work's Refresh) polls now on the lease holder and reads the side reads again.
+- **The Jira queue, `GET /my-work/jira/queue`.** `myself` and one search per filter through
+  `jiraFetch`, held a minute and shared (`?fresh=1` for Refresh), in the shape `jiraQueue()` returned; a
+  4xx from `myself` is `configured: false`, anything else is thrown (the 503 that says so). Watchable
+  (floor a minute): My Work's Jira tab watches it while open. B2 had left this to the page.
+- **One ranking.** `rankInputs()` (priority.ts) builds `priorityQueue`'s input for both My Work's
+  Priority tab and Focus: the queue scoped to Focus's `repos`/`without` (filtered, since dev-api's queue
+  is every repository and up to 500 a search), statuses with the agent as it is now (`agentOf`), the
+  advisories and bumps, Focus's weights and manual tasks. `weightOf(rule, weights)` is pure: the
+  module-level `weights` each call used to overwrite is gone, and `released` and `manualItem` take
+  Focus's weights. So the Priority tab is the deck's order before the deck's own filters.
+- **The browser's GitHub calls, removed** (all through dev-api now): the queue's five searches and the
+  board-status query (`myWork`, `issueStatuses`), `setIssueStatus`'s query and mutation (now
+  `/github/write` `{action: 'set-issue-status', item, wanted}`), `reviewerPool` and
+  `collaboratorIdentities` (`GET /github/collaborators`), `searchGithubUsers` (`GET /github/users`),
+  `rancherReleases` (`GET /github/releases`), `githubLogin` (`GET /github/viewer`), `issuesByNumber`
+  (`GET /github/issues`), `prBodyNow` and reviews.ts's reads for a review's anchors and a merge's
+  checks (`GET /github/read`, live, allowlisted: a pull request, its files, a commit's check runs and
+  status), and the unused `pullRequest`. `api.ts`'s `githubToken()` is gone. **Kept:** Settings shows
+  and saves `GH_TOKEN` (`secretValue`, generic), and `migrateGithubToken`, which only Settings calls,
+  reads it once to fold the old Secret in. There is no Settings token check today, so the page makes no
+  call to api.github.com at all; `tests/refactor-stepB4b.test.mjs` lists every remaining direct call or
+  token read in the page's sources and allows only those.
+- **New dev-api routes** (all in its OpenAPI document): `GET /my-work/queue`, `POST
+  /my-work/queue/refresh`, `GET /my-work/jira/queue`, `GET /github/viewer`, `GET /github/read?path=`,
+  `GET /github/collaborators?repo=` (10 min), `GET /github/users?q=&limit=` (10 min), `GET
+  /github/releases?repo=&limit=` (10 min), `GET /github/issues?repo=&numbers=` (1 min). No existing
+  route, answer or topic changed; `/github/write` gained the action.
+- **Version.** external-services-api 4 (`EXT_HTTP_VERSION`), for `set-issue-status` only:
+  `EXT_SERVICES_SINCE.issueStatus` 4, so a B4a service answers a board status with the 503 "it speaks
+  version 3, and an issue's board status is served from version 4" and everything else as before. Its
+  GitHub frames stay 1. agents-api's VERSION and the agent pod's hashed files are unchanged.
+- **Sizes.** dev-api 729,818 bytes (754,659 as the PUT carries it), up from 698,055 (721,890): B4b's
+  pieces are 30,471 (`tests/b4b-share.mjs`, which the B1 and B2 size tests now measure out, as B2's
+  measures B3's helper out). external-services-api 142,248 (147,137), up from 138,278 (143,041).
+- **What changes for the person.** The GitHub tables update when dev-api's poll moves them (every 3
+  minutes, sooner on a feed's concern or a page's write) rather than on the page's 30 s timer while it
+  was open; a check that fails while the rollup was already red is seen at the next whole read (the
+  poll's every fifth, 15 minutes) rather than in 30 s. A pull request section with more than 25 items
+  shows all of them (the page asked for 25). The Priority tab ranks with Focus's weights, tasks and repositories.
+- **Rollout.** The page writes external-services-api first, then dev-api. **A new page meeting an old
+  dev-api** (404 on the new routes): My Work shows "The in-cluster API (dev-api) is older than this page
+  and does not serve the queue yet ..." over the tables it drew on an earlier visit, or where they
+  would be, never empty tables; the Priority tab's empty text says GitHub's half could not be read;
+  Focus's empty deck says "The queue is not available" with the reason (and its header says so over
+  a non-empty deck). The Jira tab assembles its queue itself through the `/jira/rest/...` passthrough,
+  as before. In the same window the pickers offer no suggestions (a typed login still works), the
+  create form offers only the floating Rancher tags, followed issues drop out of the tracker, a review
+  cannot be submitted and a checklist box cannot be ticked (their live reads 404), and a board status
+  is not set (the fix still starts and says why). **A new dev-api before the new service** answers a
+  board status with the version 503; everything else works against a B4a service. **An old page against
+  the new dev-api** keeps calling GitHub itself, as it did; every route and topic it uses is unchanged
+  (the Jira passthrough included). On its first poll the new dev-api reads every held item whole once
+  (about one GraphQL call per 25 items) and the queue says `never` until then, a few seconds after
+  start (or until the old process's lease runs out, up to 45 s).
+- **Rolling back** to B4a: B4a's dev-api ignores `members` and `show` in `state.json` (its next poll
+  drops `members`; `show` rides along unread), and B4a's page calls GitHub itself again. A B4b service
+  next to a B4a dev-api serves it as before. Nothing to clean up.
+- **To verify (read-only), after the `dev-system` pods have settled.** Before the release, note today's My
+  Work: each section's count and its PR and issue links (Reviewing, My PRs, Issues, and the Priority
+  tab's top rows). After it, from the page:
+  - **The same set.** My Work's Reviewing, My PRs and Issues tables list the same PR and issue links as
+    before (in a different order where a table sorts by its own columns); a pull request section that
+    had exactly 25 before may now have more, which is GitHub's own count. `GET /my-work/queue`'s `counts` should
+    equal the four searches GitHub answers directly (`assignee:<login> is:open archived:false`,
+    `user-review-requested:<login> -author:<login> is:open is:pr archived:false`, `reviewed-by:<login>
+    -author:<login> is:open is:pr archived:false`, `author:<login> is:open is:pr archived:false`), and
+    `reviewing` + `mine` + `issues` the links those searches return (issues: the `assigned` ones that are
+    issues; `reviewing` less the person's own); `missing` 0 and `poll.state` `ok`.
+  - **No GitHub from the page.** With My Work and then Focus open for a few minutes,
+    `window.__devCalls.report(5)` shows no `github:` key at all (before B4b: `github:graphql` from
+    every My Work and Focus load and its 30 s timer, and `github:rest GET` from the pickers).
+  - **The counters.** dev-api's `GET /system/calls` still has no `github:*` key; `GET
+    /system/external-services-api?minutes=10` shows the poll's `github:graphql` (a light read every 3
+    minutes, plus whole reads of what moved) and about two more every five minutes while My Work or
+    Focus is open (the pool and the board statuses).
+  - **The push.** On Focus, the deck's GitHub cards change without a reload within about three minutes of
+    a change on GitHub (a review requested of the person, their pull request merged); My Work's tables
+    the same. A board status set by Start fix shows in the Issues table at once.
+  - **Jira.** My Work's Jira tab draws the same categories, counts and links as before, and dev-api's
+    `GET /system/external-services-api` counts its `jira:rest GET` about six a minute while the tab is
+    open and none after leaving it.
 
 ## Verification rules
 

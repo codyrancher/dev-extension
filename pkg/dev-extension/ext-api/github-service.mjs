@@ -41,6 +41,97 @@ export const GH_RAW_MAX_BYTES = 64 * 1024 * 1024;
 /** Entries one PUT /github/wanted or POST /github/mark may carry: past any real set of workspaces. */
 const GH_WANTED_MAX = 5_000;
 
+/**
+ * The board columns a fix moves its issue to, in the order they are tried: what the page's
+ * `setIssueStatus` asked for before step B4b, when it called GitHub itself with the person's token.
+ */
+export const GH_ISSUE_STATUS_WANTED = ['working', 'in progress'];
+
+/**
+ * What setting an issue's board Status needs: the project, the item, the Status field and its
+ * options, and where the issue is now. Moved here from the page in step B4b, word for word.
+ */
+export const GH_ISSUE_STATUS_QUERY = `
+  query IssueStatusFields($owner: String!, $name: String!, $number: Int!) {
+    repository(owner: $owner, name: $name) {
+      issue(number: $number) {
+        projectItems(first: 10) {
+          nodes {
+            id
+            fieldValueByName(name: "Status") {
+              ... on ProjectV2ItemFieldSingleSelectValue { optionId name color }
+            }
+            project {
+              id
+              title
+              url
+              field(name: "Status") {
+                ... on ProjectV2SingleSelectField { id options { id name color } }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+`;
+
+export const GH_SET_ISSUE_STATUS = `
+  mutation SetIssueStatus($projectId: ID!, $itemId: ID!, $fieldId: ID!, $optionId: String!) {
+    updateProjectV2ItemFieldValue(input: {
+      projectId: $projectId, itemId: $itemId, fieldId: $fieldId,
+      value: { singleSelectOptionId: $optionId }
+    }) { projectV2Item { id } }
+  }
+`;
+
+/**
+ * Where an issue's board Status should go, from its project items (GH_ISSUE_STATUS_QUERY's), to the
+ * first of `wanted` its board offers - matched on the name, case-insensitive, because a board names
+ * its "working" column whatever it likes. Forward only: a board's options are its columns in order,
+ * so an issue already at or past the one wanted (Review, QA, Done) stays where it is, and one with no
+ * Status counts as before every column. Answers `{status, write}` - the status it ends up with
+ * (`changed` says whether this moves it) and the mutation's variables, null when nothing moves - or
+ * null when no board of its has a Status field offering any of `wanted`, which is not an error.
+ */
+export function ghIssueStatusMove(items, wanted = GH_ISSUE_STATUS_WANTED) {
+  const targets = wanted.map((name) => String(name).toLowerCase());
+
+  for (const item of items || []) {
+    const field = item?.project?.field;
+    const options = field?.options || [];
+    const at = options.findIndex((candidate) => targets.includes(String(candidate.name).toLowerCase()));
+
+    if (!field?.id || at < 0) {
+      continue;
+    }
+    const option = options[at];
+    const project = { project: item.project.title || '', url: item.project.url || '' };
+    const now = item.fieldValueByName;
+    const nowAt = now?.optionId ? options.findIndex((candidate) => candidate.id === now.optionId) : -1;
+
+    if (nowAt >= at) {
+      return {
+        status: {
+          name: now.name || options[nowAt].name, color: now.color || options[nowAt].color || 'GRAY', ...project, changed: false,
+        },
+        write: null,
+      };
+    }
+
+    return {
+      status: {
+        name: option.name, color: option.color || 'GRAY', ...project, changed: true,
+      },
+      write: {
+        projectId: item.project.id, itemId: item.id, fieldId: field.id, optionId: option.id,
+      },
+    };
+  }
+
+  return null;
+}
+
 export function failure(status, message) {
   const error = new Error(message);
 
@@ -1643,15 +1734,60 @@ export function githubService({
   }
 
   /**
+   * Move an issue's board Status forward to the first of `wanted` its board offers (ghIssueStatusMove),
+   * as the caller: the page's own GraphQL before step B4b, made here so the page needs no token.
+   * Answers the status it ends up with, or null for an issue on no board that offers any of them.
+   * Nothing of the store moves: a board's Status is not part of an issue as the store holds it.
+   */
+  async function ghSetIssueStatus(asked, wanted) {
+    const [owner, name] = asked.repo.split('/');
+
+    // Checked first, as a REST write checks it: without one GitHub's answer has no data and no
+    // errors, which would read as an issue on no board rather than as nothing having been asked.
+    if (!await githubToken()) {
+      throw failure(503, 'No GitHub token is set. Add one in the Dev extension\'s Settings.');
+    }
+    const said = (e) => failure(502, `GitHub would not ${ e.what } the board status of ${ asked.repo }#${ asked.number }: ${ String(e?.message || e).slice(0, 300) }`);
+    const items = await graphql(GH_ISSUE_STATUS_QUERY, { owner, name, number: asked.number })
+      .then((data) => data?.repository?.issue?.projectItems?.nodes || [])
+      .catch((e) => {
+        throw said(Object.assign(e, { what: 'read' }));
+      });
+    const move = ghIssueStatusMove(items, wanted);
+
+    if (move?.write) {
+      await graphql(GH_SET_ISSUE_STATUS, move.write).catch((e) => {
+        throw said(Object.assign(e, { what: 'set' }));
+      });
+      console.log(`[external-services-api] github: board status -> ${ asked.repo }#${ asked.number } ${ move.status.name }`);
+    }
+
+    return move ? move.status : null;
+  }
+
+  /**
    * POST /github/write: a page's change to GitHub, made here. `{method, path, body, item?}` for a REST
    * write on the allowed list (GITHUB_WRITES), where `item` {repo, number} names the pull request or
-   * issue when the path does not; or `{action: 'mark-ready', item}`. Answers `{answer, item}`: GitHub's
-   * own answer, and the store item's revision after the write went on it.
+   * issue when the path does not; `{action: 'mark-ready', item}`; or, since step B4b,
+   * `{action: 'set-issue-status', item, wanted?}`, the one GraphQL mutation a page makes. Answers
+   * `{answer, item}`: GitHub's own answer (the board status, for the last), and the store item's
+   * revision after the write went on it (null for a board status, which the store does not hold).
    */
   async function ghWrite(body) {
     const asked = body?.item && REPO_RE.test(String(body.item.repo || '')) && Number(body.item.number) > 0
       ? { repo: String(body.item.repo), number: Number(body.item.number) }
       : null;
+
+    if (body?.action === 'set-issue-status') {
+      if (!asked) {
+        throw failure(400, 'Say which issue: {"action": "set-issue-status", "item": {"repo": "owner/name", "number": 1}, "wanted": ["working", "in progress"]}.');
+      }
+      const wanted = Array.isArray(body.wanted) && body.wanted.length
+        ? body.wanted.map((w) => String(w).slice(0, 100)).slice(0, 10)
+        : GH_ISSUE_STATUS_WANTED;
+
+      return { answer: await ghSetIssueStatus(asked, wanted), item: null };
+    }
 
     if (body?.action === 'mark-ready') {
       if (!asked) {

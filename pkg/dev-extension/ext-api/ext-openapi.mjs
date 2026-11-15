@@ -19,7 +19,7 @@ export const EXT_OPENAPI = {
   openapi: '3.0.3',
   info:    {
     title:       'external-services-api',
-    version:     '3',
+    version:     '4',
     description: [
       'Every outside service the Dev extension uses, and the tokens it uses them with. Since step B1 of the data-model',
       'refactor this is GitHub: the GitHub store, the writes a page makes, CI and Dependabot, and the narrow calls dev-api',
@@ -47,7 +47,7 @@ export const EXT_OPENAPI = {
     '/github/items': { get: { summary: 'One line per held item.', responses: extOpenapiJson('{rev, items}') } },
     '/github/items/{owner}/{name}/{num}': { get: { summary: 'One item whole, read now when it is not held. Being asked keeps it held for 30 minutes.', parameters: [...EXT_OPENAPI_ITEM, { name: 'kind', in: 'query', schema: { type: 'string', enum: ['pr', 'issue'] } }], responses: extOpenapiJson('{key, repo, number, kind, rev, gen, checkedAt, changedAt, error, detail}') } },
     '/github/status': { get: { summary: 'What the store\'s loops are doing, and what each read was for and which parts it read.', responses: extOpenapiJson('{running, rev, items, reads, readsBy, partReads, clock, feeds, revalidate, rate, wanted, recent...}') } },
-    '/github/write': { post: { summary: 'A page\'s change to GitHub, from the allowed list, put on the store at once.', responses: extOpenapiJson('{answer, item}') } },
+    '/github/write': { post: { summary: 'A page\'s change to GitHub, from the allowed list, put on the store at once; or `{action: \'mark-ready\'|\'set-issue-status\', item, wanted?}`.', responses: extOpenapiJson('{answer, item}') } },
     '/github/refresh': { post: { summary: 'Read these items again now: `{items: [{repo, number}]}`.', responses: extOpenapiJson('{items: [{key, rev, changed, error}]}') } },
     '/github/wanted': { put: { summary: 'dev-api\'s word on who wants what: `{items: [{repo, number, kind, workspace}], watch: [{repo, number, roles}]}`.', responses: extOpenapiJson('{items, watch, held}') } },
     '/github/mark': { post: { summary: 'Held items something else saw move, read again: `{items: [{repo, number}], why}`.', responses: extOpenapiJson('{marked}') } },

@@ -31,12 +31,13 @@ import {
  * The service's version, as every answer's `x-external-services-api` header and the health check
  * say it. 1 was step B1's, GitHub alone; 2 is B2's, which added Jira and Confluence and changed
  * nothing of GitHub's; 3 is B3's, which added the workspaces' credential routes and changed nothing
- * else. dev-api asks an answer for the version that serves what it is calling
+ * else; 4 is B4b's, whose `/github/write` also sets an issue's board status (`set-issue-status`),
+ * which a B3 service would refuse as a write it does not make. dev-api asks an answer for the version that serves what it is calling
  * (dev-api/external-services.mjs, EXT_SERVICES_SINCE), so a dev-api newer than this process is told
  * plainly that Jira is not here yet rather than handed a 404 that reads like Jira's own; a
  * workspace's helper reads the same header when it is refused, to say the service is older than it.
  */
-export const EXT_HTTP_VERSION = 3;
+export const EXT_HTTP_VERSION = 4;
 
 /** A person's name as a store's suffix, or a store's whole name: a DNS label, a little longer. */
 const EXT_HTTP_OWNER = /^[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?$/;

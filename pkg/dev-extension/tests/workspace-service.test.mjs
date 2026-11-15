@@ -952,7 +952,9 @@ test('every GitHub write a page makes goes through dev-api, which puts it on the
   const gh = reviews.slice(reviews.indexOf('async function gh('), reviews.indexOf('\n}\n', reviews.indexOf('async function gh(')));
   const rest = github.slice(github.indexOf('async function rest('), github.indexOf('\n}\n', github.indexOf('async function rest(')));
 
-  assert.ok(gh.indexOf("method !== 'GET'") < gh.indexOf('fetch(`https://api.github.com'), 'a change never reaches the direct fetch');
+  // Since step B4b a read is dev-api's too (GET /github/read): the page calls GitHub for nothing.
+  assert.doesNotMatch(gh + rest, /fetch\(/, 'no direct fetch at all');
+  assert.ok(gh.indexOf("method !== 'GET'") < gh.indexOf('return githubReadNow(path);'), 'a change is a write, a read is dev-api\'s');
   assert.match(gh, /writeGithub\(method, path, body, target\)/);
   assert.match(rest, /writeGithub\(method, path, body, itemOfPath\(path\)\)/);
   assert.match(github.slice(github.indexOf('export async function rerunFailed(')), /^[\s\S]{0,400}writeGithub\('POST'/);

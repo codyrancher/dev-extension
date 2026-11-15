@@ -53,7 +53,7 @@ import type {
   FocusConfig, FocusState, FocusTask, CardAction, ManualTask, FocusKind, WeightRow
 } from '../focus';
 import { useStore } from 'vuex';
-import { priorityQueue } from '../priority';
+import { priorityQueue, rankInputs } from '../priority';
 import type { PriorityItem } from '../priority';
 import { listAllWorkspaces, currentOwner, workspaceProxyUrl } from '../api';
 import type { DevWorkspace } from '../api';
@@ -63,8 +63,9 @@ import {
 } from '../config/constants';
 import type { RancherTarget } from '../ranchers';
 import {
-  myWork, assignToMe, requestReviewers, describePr, markReadyForReview, setIssueStatus
+  readMyWorkQueue, watchMyWorkQueue, scopedWork, assignToMe, requestReviewers, describePr, markReadyForReview, setIssueStatus
 } from '../github';
+import type { GithubQueue } from '../github';
 import { cardRow, stagePrompt, sayInWorkspace } from '../stage-actions';
 import { holdPlace } from '../deck-place.mjs';
 import type { StageRowItem } from '../stage-actions';
@@ -343,6 +344,13 @@ const readingNow = ref(false);
  * The queue is built from GitHub, so no token means nothing was ever read.
  */
 const setupNeeded = ref('');
+
+/**
+ * Why the GitHub half of the deck cannot be had, when it cannot: a dev-api older than this page, a
+ * poll that has never answered (my-work-standing.mjs). An empty deck then says this rather than that
+ * the work is finished.
+ */
+const queueUnavailable = ref('');
 
 /**
  * To Settings, where the token goes.
@@ -1001,6 +1009,15 @@ watch(heldNow, (now, before) => {
 /** Set by each `load`: one workspace read again, and the queue ranked again with it. */
 let rereadOne: ((name: string) => Promise<void>) | null = null;
 
+/** Set by each `load`: dev-api's GitHub queue as pushed, ranked again with what that load read. */
+let queuePushed: ((queue: GithubQueue) => void) | null = null;
+
+/** What a queue says about the deck: the setup it needs, or why it cannot be had. */
+function heardQueue(queue: GithubQueue) {
+  setupNeeded.value = queue.standing.state === 'setup' ? queue.standing.note : '';
+  queueUnavailable.value = queue.standing.state === 'unavailable' ? queue.standing.note : '';
+}
+
 async function rereadWorkspace(name: string) {
   if (rereadOne) {
     await rereadOne(name).catch(() => undefined);
@@ -1177,25 +1194,19 @@ async function load() {
     const names = workspaces.map((workspace) => workspace.name);
 
     /*
-     * GitHub's three reads, started and deliberately not waited for.
+     * The three reads the queue is built from besides the workspaces', started and deliberately not
+     * waited for: nothing local needs them, so they run while the rest of this happens.
      *
-     * The search behind `myWork` is the whole of this page's load: measured at 364KB in 7.7s, and
-     * the queue is built from it, so the deck was gated on it however early `loading` was flipped.
-     * Nothing local needs it, so it runs while the rest of this happens.
+     * The queue is dev-api's since step B4b (GET /my-work/queue), the events poll's searches: one
+     * in-cluster read where the page's own searches were this load's slowest (364KB in 7.7s), and
+     * pushed when it moves (below). A queue that cannot be had is not "nothing waiting": no token is
+     * the setup the deck asks for, and anything else - a dev-api older than this page - is said where
+     * the empty state would be.
      */
-    const workSoon = myWork(cfg.repos, cfg.without).catch((e) => {
-      /*
-       * The one failure that is not a failure: nothing has been set up yet.
-       *
-       * `myWork` throws with that sentence when there is no token, and everything downstream
-       * treats a null as "nothing waiting" - so a fresh install was told it was finished. The
-       * deck says what is missing instead; see `setupNeeded`.
-       */
-      if (/no github token/i.test(String((e as Error)?.message || e))) {
-        setupNeeded.value = 'The queue is built from GitHub, and no token is set yet. Add one and this fills with what is waiting on you.';
-      }
+    const workSoon = readMyWorkQueue().then((queue) => {
+      heardQueue(queue);
 
-      return null;
+      return scopedWork(queue, cfg.repos, cfg.without);
     });
     const dependSoon = dependabotData(DEFAULT_REPO).catch(() => null);
     const botReviewsSoon = dependabotReviews().catch(() => ({}));
@@ -1206,28 +1217,25 @@ async function load() {
 
     spaceStatus.value = statuses as Record<string, Json>;
 
-    /* The ranking, from whatever is known at the time it is called. */
-    const rank = (known: Record<string, Json>, found: Json, dependabot: Json, botReviews: Json) => priorityQueue({
+    /*
+     * The ranking, from whatever is known at the time it is called: rankInputs, which My Work's Priority tab ranks with too (priority.ts), with this
+     * deck's config. The agent is read at ranking time (`agentOf`), not the one that came with the
+     * status: `statuses` is a copy taken once, an agent moves far more often than the work it is on,
+     * and the rules that read it are the loudest here - a question outranks everything.
+     */
+    const rank = (known: Record<string, Json>, found: Json, dependabot: Json, botReviews: Json) => priorityQueue(rankInputs({
       work:       found,
-      /*
-       * The agent state read at ranking time, not the one that came with the status.
-       *
-       * `statuses` is a copy taken once, and an agent moves far more often than the work it is
-       * working on: it starts, it asks something, it stops. Ranking the copy meant the deck kept
-       * whatever was true when the page loaded - and since a cold load is the case where the
-       * least is known, a reload was ranked as though every agent were absent, for good. The
-       * rules that read `agent` are the loudest ones here (a question outranks everything), so
-       * this is the difference between a card and no card, not a reordering.
-       */
-      statuses:   Object.fromEntries(Object.entries(known)
-        .map(([name, status]) => [name, { ...(status as Record<string, unknown>), agent: agentOf(name) }])) as Record<string, never>,
+      statuses:   known as Record<string, WorkspaceStatus>,
       workspaces: names,
-      alerts:     (dependabot?.groups || []).map((group: Record<string, unknown>) => ({ ...group, key: group.slug })),
-      botPrs:     (dependabot?.prs || []).map((pr: Record<string, unknown>) => ({ ...pr, key: pr.number, repo: DEFAULT_REPO })),
+      dependabot,
       botReviews,
+      repo:       DEFAULT_REPO,
+      agentOf,
       weights:    cfg.weights,
-      extra:      (cfg.tasks || []).map(manualItem),
-    });
+      tasks:      cfg.tasks,
+      repos:      cfg.repos,
+      without:    cfg.without,
+    }));
 
     /* Put the card the URL asked for on top, if it is in the queue we have. */
     const askedFor = () => {
@@ -1309,6 +1317,18 @@ async function load() {
       statuses[name] = await readStatusNow(name).catch(() => statuses[name]);
       spaceStatus.value = { ...statuses } as Record<string, Json>;
       reRank();
+    };
+    // The queue as dev-api pushes it when its poll moves it: ranked again now, with this load's other
+    // reads. One that cannot be had leaves the deck as it was, under the reason.
+    queuePushed = (queue: GithubQueue) => {
+      heardQueue(queue);
+      const scoped = scopedWork(queue, cfg.repos, cfg.without);
+
+      if (scoped) {
+        lastWork = scoped;
+        work.value = scoped;
+        reRank();
+      }
     };
 
     work.value = found;
@@ -1427,6 +1447,19 @@ onMounted(() => {
 onBeforeUnmount(() => {
   unfollow?.();
   unfollow = null;
+});
+
+/* dev-api's GitHub queue, pushed whenever its poll moves it: the deck is ranked again then. */
+let unwatchQueue: (() => void) | null = null;
+
+onMounted(() => {
+  unwatchQueue = watchMyWorkQueue((queue) => queuePushed?.(queue));
+});
+
+onBeforeUnmount(() => {
+  unwatchQueue?.();
+  unwatchQueue = null;
+  queuePushed = null;
 });
 
 /* ── Turning the deck ─────────────────────────────────────────────────────────────────────── */
@@ -2441,7 +2474,7 @@ async function addTask() {
 
     await saveFocusConfig({ tasks });
     config.value = { ...config.value, tasks };
-    items.value = [...items.value, manualItem(task)].sort((a, b) => b.score - a.score);
+    items.value = [...items.value, manualItem(task, config.value.weights)].sort((a, b) => b.score - a.score);
     blankDraft();
     panel.value = '';
     say('Added to the queue.');
@@ -2599,6 +2632,7 @@ async function onChatOpen(open: boolean) {
       -->
       <p class="focus__count">
         <template v-if="loading">Gathering what needs you…</template>
+        <template v-else-if="queueUnavailable && deck.length">GitHub's half is not available</template>
         <template v-else-if="!deck.length">Nothing in the deck</template>
         <template v-else-if="snoozedCount">{{ snoozedCount }} put off</template>
       </p>
@@ -2704,6 +2738,7 @@ async function onChatOpen(open: boolean) {
           :reading="readingNow"
           :loading="settling"
           :setup="setupNeeded"
+          :unavailable="queueUnavailable"
           @settings="toSettings"
           @prompt-save="savePromptFor($event)"
           @prompt-reset="resetPromptFor($event)"

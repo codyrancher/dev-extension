@@ -24,7 +24,7 @@
 import { devApi } from './reviews';
 import { readPrefs, savePrefs } from './prefs';
 import type { FocusPrefs } from './prefs';
-import { RULES, weightOf } from './priority';
+import { RULES, weightOf, manualTaskItem } from './priority';
 import type { PriorityItem, Weights } from './priority';
 import type { Artifact } from './focus-artifacts';
 import type { ConversationSnapshot } from './conversations';
@@ -253,9 +253,9 @@ export interface FocusConfig {
    *
    * The searches the queue is built from are personal, not repository-scoped - `author:@me` means
    * something everywhere - so without this the deck carries work from every repository the person
-   * has ever touched. See `repoScope` in github.ts, which puts these into the query rather than
-   * filtering the answer: the page size is 25 a search, so an unscoped search can fill all 25
-   * with work from elsewhere and the ones that matter never arrive.
+   * has ever touched. Applied to dev-api's queue since step B4b (my-work-standing.mjs, scopeWork,
+   * through priority.ts's rankInputs): that queue reads up to five hundred of each search, so
+   * filtering it loses nothing, where the page's own searches of twenty-five had to be scoped.
    */
   repos: string[];
   /**
@@ -266,9 +266,7 @@ export interface FocusConfig {
    * deck is drawing from five and exactly one of them is noise. This is "not that one", which
    * is the shape the complaint actually has.
    *
-   * Applied in the query rather than filtered afterwards: `-repo:` is GitHub's own, so an
-   * excluded repository costs nothing to carry and cannot arrive in a page of results that
-   * then has to be thinned.
+   * Filtered out of dev-api's queue since step B4b, as `repos` is.
    */
   without: string[];
 }
@@ -412,20 +410,9 @@ export function cardFor(cards: CardDef[], rule: string): CardDef {
     };
 }
 
-/** A manual task as the queue sees it. */
-export function manualItem(task: ManualTask): PriorityItem {
-  return {
-    key:       `manual:${ task.id }`,
-    what:      'Yours',
-    title:     task.title,
-    needs:     task.needs,
-    why:       task.why,
-    workspace: task.workspace || '',
-    url:       task.url || '',
-    rule:      'manual',
-    score:     Number.isFinite(task.score) ? task.score : weightOf('manual'),
-    since:     task.created || '',
-  };
+/** A manual task as the queue sees it, worth what `weights` say a manual task is unless it says itself. */
+export function manualItem(task: ManualTask, weights: Weights = {}): PriorityItem {
+  return manualTaskItem(task, weights);
 }
 
 /**
@@ -477,7 +464,7 @@ export function agentNews(key: string, state: FocusState, agents: ConversationSn
  * endings want different things of you - a question is answered here, a stop is read - and because
  * a stop that is a dead pane is a different sentence again.
  */
-function released(item: PriorityItem, state: FocusState, agents: ConversationSnapshot | null): PriorityItem {
+function released(item: PriorityItem, state: FocusState, agents: ConversationSnapshot | null, weights: Weights = {}): PriorityItem {
   const held = state.awaiting?.[item.key];
   const now = held && agents?.conversations?.[held.conversation];
 
@@ -507,7 +494,7 @@ function released(item: PriorityItem, state: FocusState, agents: ConversationSna
     why:   (asking
       ? (now.message || 'the agent asked something and stopped until it hears back')
       : (now.state === 'finished' ? 'the agent stopped and its pane has gone' : 'the agent you set working here finished while you were away')) + extra,
-    score: weightOf(asking ? 'agent-question' : 'agent-stopped'),
+    score: weightOf(asking ? 'agent-question' : 'agent-stopped', weights),
   };
 }
 
@@ -523,7 +510,7 @@ export function focusDeck(items: PriorityItem[], config: FocusConfig, state: Foc
     })
     // Set an agent working and the card goes; it comes back when the agent stops. See awaitingAgent.
     .filter((item) => !awaitingAgent(item.key, state, agents, now))
-    .map((item) => released(item, state, agents))
+    .map((item) => released(item, state, agents, config.weights))
     .map((item) => {
       const card = cardFor(config.cards, item.rule);
       const since = Date.parse(item.since || '');

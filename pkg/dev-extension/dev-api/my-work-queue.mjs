@@ -1,0 +1,636 @@
+/**
+ * My Work's GitHub queue, as dev-api serves it (step B4b of the data-model refactor, proposed-model.md
+ * step 16): what is waiting on the person, grouped by their part in it, with what a row draws.
+ *
+ * Until B4b the page asked GitHub for this itself, with the person's own token: five searches every
+ * thirty seconds while My Work was open, the same searches again for Focus, and a board-status query
+ * beside them. dev-api already asked GitHub the same four questions every three minutes - the events
+ * poll's sets (automation-events.mjs, watchQueries) - so the two kept separate answers to "what was I
+ * asked to review", read on separate clocks with separate tokens. Now there is one answer: the poll's
+ * own searches decide who is in which section, the poll's whole read of each item carries the fields
+ * a row draws (`myWorkShow`, kept on the item's snapshot as `show`), and the route assembles them
+ * (`myWorkQueue`). What the poll does not ask - the repository's unassigned issues and the board
+ * statuses of the assigned ones - is read here as the page read it, and held five minutes.
+ *
+ * The pickers (a repository's collaborators, a search of GitHub's users, a repository's releases),
+ * the tracker's named issues and the few live reads a page still needs (a pull request's description
+ * as it is this moment, its files, its head's checks) are here too, each cached as its use allows,
+ * so the page needs no GitHub token for any of them.
+ *
+ * Pure but for `myWorkReads`, a factory over the two calls it is given, so `node --test` reaches all
+ * of it (tests/refactor-stepB4b.test.mjs). Inlined into server.mjs by gen-dev-api.mjs: every top-level
+ * name starts with `myWork`/`MY_WORK` so it cannot meet one of the server's.
+ */
+
+/** The shape of GET /my-work/queue; a page that does not know it says so rather than drawing it wrong. */
+export const MY_WORK_QUEUE_SHAPE = 1;
+
+/**
+ * Which fields an item's `show` was built with. An item held with an older one is read whole on the
+ * next poll (`myWorkShowStale`), which is how the items held before B4b got theirs.
+ */
+export const MY_WORK_SHOW_VERSION = 1;
+
+/** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
+export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
+
+/** The repository the unassigned pool is read from: `no:assignee` means nothing on its own. */
+export const MY_WORK_POOL_REPO = 'rancher/dashboard';
+
+/** The pool and the board statuses, held this long: the poll does not ask for them. */
+export const MY_WORK_SIDE_MS = 5 * 60_000;
+
+/** A side read that failed is asked again sooner than one that answered. */
+export const MY_WORK_SIDE_RETRY_MS = 60_000;
+
+/** The poll runs every three minutes; one this much older than its last answer has stopped. */
+export const MY_WORK_LATE_MS = 10 * 60_000;
+
+/** The pickers change when people join a team or a release ships: ten minutes is fresh enough. */
+export const MY_WORK_PICKER_MS = 10 * 60_000;
+
+/** The tracker's named issues: a minute, as long as a page's poll of them was. */
+export const MY_WORK_TRACKED_MS = 60_000;
+
+/** How many of each list a page shows; the pool was asked for a hundred and still is. */
+export const MY_WORK_POOL_PAGE = 100;
+
+/**
+ * What the poll's whole read of a pull request adds for the queue, beside what its events need.
+ *
+ * Every field the page's own query asked for (github.ts before B4b, PR_FRAGMENT) that the poll's
+ * query did not already carry: the decision, the closing issue, the size, the description's first
+ * part, the reviews by author, and the head commit's checks one by one - under an alias, because the
+ * poll's own `commits(last: 30)` is what its push events are read from, and a hundred checks on each
+ * of thirty commits would be most of a query's budget. No backticks: this lives in a template literal.
+ */
+export const MY_WORK_PR_FIELDS = `
+    reviewDecision changedFiles additions deletions bodyText
+    closingIssuesReferences(first: 1) { nodes { number url } }
+    latestReviews(first: 20) { nodes { author { login } submittedAt } }
+    myWorkHead: commits(last: 1) {
+      nodes {
+        commit {
+          committedDate
+          statusCheckRollup {
+            state
+            contexts(first: 100) {
+              totalCount
+              nodes {
+                __typename
+                ... on CheckRun { name conclusion startedAt completedAt checkSuite { workflowRun { databaseId url } } }
+                ... on StatusContext { context state createdAt }
+              }
+            }
+          }
+        }
+      }
+    }`;
+
+/**
+ * And of an issue: its milestone, and when it became the person's - which only the timeline records,
+ * filtered to the one event type and read from the end, since the last assignment is the one that
+ * counts. An issue older than the timeline has none and reads as unknown rather than as the epoch.
+ */
+export const MY_WORK_ISSUE_FIELDS = `
+    milestone { title url dueOn }
+    timelineItems(last: 20, itemTypes: [ASSIGNED_EVENT]) { nodes { ... on AssignedEvent { createdAt assignee { ... on User { login } } } } }`;
+
+/** One issue as the pool and the tracker draw it. */
+const MY_WORK_ISSUE_ROW = `
+          number title url createdAt
+          repository { nameWithOwner }
+          labels(first: 10) { nodes { name } }
+          milestone { title url dueOn }`;
+
+/**
+ * Work nobody has picked up, in the repository this product is for, newest first: the page's own
+ * search before B4b, word for word, read here and held MY_WORK_SIDE_MS.
+ */
+export const MY_WORK_POOL_QUERY = `query MyWorkPool($issues: Int!) {
+  unassigned: search(query: "repo:${ MY_WORK_POOL_REPO } is:open is:issue no:assignee archived:false sort:created-desc", type: ISSUE, first: $issues) {
+    nodes { ... on Issue { ${ MY_WORK_ISSUE_ROW } comments { totalCount } } }
+  }
+}`;
+
+/**
+ * Where each assigned issue sits on its project board. A query of its own, as it was in the page:
+ * board fields need the read:project scope, and GitHub fails a whole query for a token without it -
+ * asked separately, a missing scope costs the one column.
+ */
+export const MY_WORK_BOARDS_QUERY = `query MyWorkBoards($issues: Int!) {
+  issues: search(query: "is:open is:issue assignee:@me archived:false", type: ISSUE, first: $issues) {
+    nodes {
+      ... on Issue {
+        number
+        repository { nameWithOwner }
+        projectItems(first: 5) {
+          nodes {
+            project { title url }
+            fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name color } }
+          }
+        }
+      }
+    }
+  }
+}`;
+
+/** Named issues of one repository, aliased into one query: the tracker's followed issues. */
+export function myWorkTrackedQuery(numbers) {
+  const fields = numbers.map((n) => `i${ Number(n) }: issue(number: ${ Number(n) }) { ...tracked }`).join('\n    ');
+
+  return `fragment tracked on Issue {
+  ${ MY_WORK_ISSUE_ROW } state
+}
+query MyWorkTracked($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    ${ fields }
+  }
+}`;
+}
+
+const myWorkNodes = (conn) => (Array.isArray(conn?.nodes) ? conn.nodes.filter(Boolean) : []);
+const myWorkSame = (a, b) => !!a && !!b && String(a).toLowerCase() === String(b).toLowerCase();
+
+/**
+ * The head commit's checks, one per name: its latest attempt. GitHub's rollup lists superseded runs
+ * beside their re-runs, so counting the raw list reports failures that no longer exist.
+ */
+function myWorkLatestContexts(rollup) {
+  const latest = new Map();
+
+  for (const context of myWorkNodes(rollup?.contexts)) {
+    const name = context.name || context.context || '';
+    const at = context.completedAt || context.startedAt || context.createdAt || '';
+    const seen = latest.get(name);
+
+    if (!seen || at >= seen.at) {
+      latest.set(name, { at, context });
+    }
+  }
+
+  return [...latest.values()].map((entry) => entry.context);
+}
+
+/**
+ * `{state, failing, pending, total}` of a head commit's rollup, or null where GitHub has none. The
+ * state is worked out from the deduplicated counts, not taken from the rollup, whose verdict lags
+ * for a status re-posted green after a red - the page's rule before B4b, kept.
+ */
+export function myWorkChecks(rollup) {
+  if (!rollup) {
+    return null;
+  }
+  const contexts = myWorkLatestContexts(rollup);
+  let failing = 0;
+  let pending = 0;
+
+  for (const context of contexts) {
+    const outcome = context.__typename === 'CheckRun' ? context.conclusion : context.state;
+
+    if (!outcome || outcome === 'PENDING') {
+      pending += 1;
+    } else if (['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED'].includes(outcome)) {
+      failing += 1;
+    }
+  }
+
+  return {
+    state: failing ? 'FAILURE' : pending ? 'PENDING' : 'SUCCESS', failing, pending, total: contexts.length,
+  };
+}
+
+/** The workflow runs behind the failing checks, once each: one rerun covers every failed job in a run. */
+export function myWorkRuns(rollup) {
+  const runs = new Map();
+
+  for (const context of myWorkLatestContexts(rollup)) {
+    const failed = context.__typename === 'CheckRun' && ['FAILURE', 'TIMED_OUT', 'CANCELLED', 'STARTUP_FAILURE'].includes(context.conclusion);
+    const run = context.checkSuite?.workflowRun;
+
+    if (failed && run?.databaseId) {
+      runs.set(run.databaseId, { id: run.databaseId, url: run.url });
+    }
+  }
+
+  return [...runs.values()];
+}
+
+/**
+ * What a row draws of one item that the poll's snapshot does not already keep, from the poll's whole
+ * read of it (`node`) as `me`. Kept on the snapshot as `show` and carried until the item is read again.
+ */
+export function myWorkShow(node, me = '') {
+  if (node?.__typename === 'PullRequest') {
+    const rollup = myWorkNodes(node.myWorkHead)[0]?.commit?.statusCheckRollup || null;
+    const commits = myWorkNodes(node.commits).map((c) => c.commit).filter(Boolean);
+    const talk = myWorkNodes(node.comments);
+    const mine = myWorkNodes(node.latestReviews).find((r) => myWorkSame(r.author?.login, me));
+
+    return {
+      v:              MY_WORK_SHOW_VERSION,
+      author:         String(node.author?.login || ''),
+      createdAt:      String(node.createdAt || ''),
+      reviewDecision: String(node.reviewDecision || ''),
+      issue:          myWorkNodes(node.closingIssuesReferences)[0] ? { number: Number(myWorkNodes(node.closingIssuesReferences)[0].number), url: String(myWorkNodes(node.closingIssuesReferences)[0].url || '') } : null,
+      stat:           node.changedFiles === undefined || node.changedFiles === null
+        ? null
+        : { files: node.changedFiles || 0, added: node.additions || 0, removed: node.deletions || 0 },
+      checks:         myWorkChecks(rollup),
+      runs:           myWorkRuns(rollup),
+      // When its head was committed, for "pushed since my review" without counting comments.
+      pushedAt:       String(myWorkNodes(node.myWorkHead)[0]?.commit?.committedDate || commits[commits.length - 1]?.committedDate || ''),
+      reviewedAt:     String(mine?.submittedAt || ''),
+      commentedAt:    String(talk[talk.length - 1]?.createdAt || ''),
+      reviewers:      myWorkNodes(node.reviewRequests).map((r) => String(r.requestedReviewer?.login || r.requestedReviewer?.name || '')).filter(Boolean),
+      // Enough to tell a description from the absence of one, which is all anything reads of it.
+      body:           String(node.bodyText || '').slice(0, 1000),
+    };
+  }
+  const assigned = myWorkNodes(node?.timelineItems).filter((e) => myWorkSame(e?.assignee?.login, me));
+
+  return {
+    v:            MY_WORK_SHOW_VERSION,
+    createdAt:    String(node?.createdAt || ''),
+    labels:       myWorkNodes(node?.labels).slice(0, 10).map((l) => String(l.name || '')).filter(Boolean),
+    milestone:    String(node?.milestone?.title || ''),
+    milestoneUrl: String(node?.milestone?.url || ''),
+    milestoneDue: String(node?.milestone?.dueOn || ''),
+    assignedAt:   assigned.length ? String(assigned[assigned.length - 1].createdAt || '') : '',
+  };
+}
+
+/** Whether a held item has to be read whole again for what a row draws: none kept, or an older shape. */
+export function myWorkShowStale(held) {
+  return held?.show?.v !== MY_WORK_SHOW_VERSION;
+}
+
+/** One issue of the pool or the tracker, in the shape the assigned issues are drawn in. */
+export function myWorkIssueOf(node) {
+  const repo = String(node?.repository?.nameWithOwner || '');
+
+  return {
+    key:           `${ repo }#${ node.number }`,
+    number:        Number(node.number),
+    url:           String(node.url || ''),
+    title:         String(node.title || ''),
+    repo,
+    labels:        myWorkNodes(node.labels).map((l) => String(l.name || '')),
+    createdAt:     String(node.createdAt || ''),
+    milestone:     String(node.milestone?.title || ''),
+    milestoneUrl:  String(node.milestone?.url || ''),
+    milestoneDue:  String(node.milestone?.dueOn || ''),
+    ...(node.state ? { state: String(node.state) } : {}),
+    // Nobody's to date: these are not the person's, or not yet.
+    assignedAt:    '',
+    projectStatus: null,
+    ...(node.comments && Number.isFinite(node.comments.totalCount) ? { comments: node.comments.totalCount } : {}),
+  };
+}
+
+/** The board status of each assigned issue, by `owner/name#n`: the first board with a Status set. */
+export function myWorkBoardsOf(data) {
+  const found = {};
+
+  for (const node of myWorkNodes(data?.issues)) {
+    if (!node?.number) {
+      continue;
+    }
+    for (const item of myWorkNodes(node.projectItems)) {
+      const value = item?.fieldValueByName;
+
+      if (value?.name) {
+        found[`${ node.repository?.nameWithOwner || '' }#${ node.number }`] = {
+          name: String(value.name), color: String(value.color || 'GRAY'), project: String(item.project?.title || ''), url: String(item.project?.url || ''),
+        };
+        break;
+      }
+    }
+  }
+
+  return found;
+}
+
+/** Why the board statuses could not be read, as the page said it: a missing scope by name. */
+export function myWorkBoardsError(message) {
+  return /read:project/.test(String(message))
+    ? 'The GitHub token needs the read:project scope to show board status.'
+    : `Board status unavailable: ${ String(message || '').slice(0, 200) }`;
+}
+
+/**
+ * Where the poll stands, as a word and a reason, from its status record (`auto.state.status.github`)
+ * and when it last answered. `ok`; `late` (no answer for MY_WORK_LATE_MS); `failing` (its last try
+ * failed, and what it says is what it last read); `waiting` (external-services-api is not answering
+ * in a rollout's window); `never` (nothing read since B4b: no sets yet). Times are left out of the
+ * reason on purpose: the hub pushes a path when its answer moves, and a clock in it would move it on
+ * every read.
+ */
+export function myWorkPollState(status, polledAt, members, now = Date.now()) {
+  const said = String(status?.error || status?.waiting || '').slice(0, 300);
+
+  if (!members) {
+    return { state: 'never', reason: said || 'dev-api has not read your GitHub work yet; it does within seconds of starting.' };
+  }
+  // `waiting` is cleared by the poll's next answer or failure, so while it is set it is the latest word.
+  if (status?.waiting) {
+    return { state: 'waiting', reason: String(status.waiting).slice(0, 300) };
+  }
+  if (status && status.ok === false) {
+    return { state: 'failing', reason: said || 'GitHub could not be read.' };
+  }
+  const at = Date.parse(polledAt || '') || 0;
+
+  if (!at || now - at > MY_WORK_LATE_MS) {
+    return { state: 'late', reason: 'dev-api\'s GitHub poll has not answered for over ten minutes.' };
+  }
+
+  return { state: 'ok', reason: '' };
+}
+
+/**
+ * GET /my-work/queue: the four searches' items, grouped as My Work draws them, with what each row
+ * shows. `github` is the poll's snapshot (`auto.state.github`: items by id, `members` in each set's
+ * search order, `polledAt`, `login`), `status` its status record; `pool` and `boards` the side reads
+ * as `myWorkReads` holds them.
+ *
+ * - `reviewing`: asked to review (`requested`) then reviewed and still open (`reviewed`), each once,
+ *   the request first, none of the person's own; `reviewRequested` says which search it came from.
+ * - `mine`: `authored`. `issues`: the issues of `assigned`, each with its board status.
+ * - `unassigned`: the pool. `counts`: what each search said it held, for comparing with GitHub.
+ * - `missing`: members drawn without their row fields (an item the poll has not read whole yet), or
+ *   not drawn at all (one it could not read) - never silently fewer rows.
+ */
+export function myWorkQueue({
+  github, status, pool = {}, boards = {}, now = Date.now(),
+}) {
+  const items = github?.items || {};
+  const members = github?.members && typeof github.members === 'object' ? github.members : null;
+  const login = String(github?.login || status?.login || '');
+  let missing = 0;
+  const held = (id) => {
+    const s = items[id];
+
+    if (!s) {
+      missing++;
+
+      return null;
+    }
+    if (myWorkShowStale(s)) {
+      missing++;
+    }
+
+    return s;
+  };
+  const prRow = (s, requested) => {
+    const show = s.show || {};
+
+    return {
+      key:            `${ s.repo }#${ s.number }`,
+      number:         s.number,
+      url:            s.url,
+      title:          s.title,
+      repo:           s.repo,
+      author:         show.author || '',
+      draft:          !!s.draft,
+      stat:           show.stat ?? null,
+      approved:       show.reviewDecision === 'APPROVED',
+      reviewDecision: show.reviewDecision || '',
+      issue:          show.issue ?? null,
+      checks:         show.checks ?? null,
+      runs:           show.runs || [],
+      createdAt:      show.createdAt || '',
+      updatedAt:      s.updatedAt || '',
+      pushedAt:       show.pushedAt || '',
+      reviewedAt:     show.reviewedAt || '',
+      reviewRequested: requested,
+      commentedAt:    show.commentedAt || '',
+      reviewers:      show.reviewers || [],
+      body:           show.body || '',
+    };
+  };
+  const ids = (set) => (Array.isArray(members?.[set]) ? members[set] : []);
+  const seen = new Set();
+  const reviewing = [];
+
+  for (const [set, requested] of [['requested', true], ['reviewed', false]]) {
+    for (const id of ids(set)) {
+      if (seen.has(id)) {
+        continue;
+      }
+      seen.add(id);
+      const s = held(id);
+
+      if (s && s.kind === 'pr' && !(login && myWorkSame(s.show?.author, login))) {
+        reviewing.push(prRow(s, requested));
+      }
+    }
+  }
+  const mine = ids('authored').map(held).filter((s) => s && s.kind === 'pr').map((s) => prRow(s, false));
+  const issues = ids('assigned').map((id) => items[id]).filter((s) => s && s.kind === 'issue').map((s) => {
+    if (myWorkShowStale(s)) {
+      missing++;
+    }
+    const show = s.show || {};
+    const key = `${ s.repo }#${ s.number }`;
+
+    return {
+      key,
+      number:        s.number,
+      url:           s.url,
+      title:         s.title,
+      repo:          s.repo,
+      labels:        show.labels || s.labels || [],
+      createdAt:     show.createdAt || '',
+      milestone:     show.milestone || '',
+      milestoneUrl:  show.milestoneUrl || '',
+      milestoneDue:  show.milestoneDue || '',
+      assignedAt:    show.assignedAt || '',
+      projectStatus: boards.map?.[key] || null,
+    };
+  });
+
+  missing += ids('assigned').filter((id) => !items[id]).length;
+
+  return {
+    shape:              MY_WORK_QUEUE_SHAPE,
+    login,
+    // When the poll last answered: not news (news.mjs), so it is carried and never pushed for itself.
+    checkedAt:          github?.polledAt || null,
+    poll:               myWorkPollState(status, github?.polledAt, members, now),
+    counts:             Object.fromEntries(MY_WORK_SETS.map((set) => [set, Number(status?.counts?.[set] ?? ids(set).length) || 0])),
+    reviewing,
+    mine,
+    issues,
+    unassigned:         Array.isArray(pool.list) ? pool.list : [],
+    unassignedError:    pool.error || '',
+    projectStatusError: boards.error || '',
+    missing,
+  };
+}
+
+/**
+ * The reads a page used to make of GitHub with its own token, made here through external-services-api
+ * and held as long as each one's use allows. `graphql(query, variables)` answers GitHub's whole body
+ * (dev-api's `graphqlPartial`, as nobody in particular - the same person the poll reads as);
+ * `rest(path)` answers a GET's JSON or throws (`ghRest`, as the caller). `changed` is told when a side
+ * read brings something new, so the queue's topic is pushed.
+ *
+ * Every cache is one entry per question; an answer in flight is shared by whoever asks meanwhile.
+ */
+export function myWorkReads({
+  graphql, rest, now = () => Date.now(), changed = () => {},
+}) {
+  const side = { pool: { at: 0, list: null, error: '', text: '' }, boards: { at: 0, map: null, error: '', text: '' } };
+  const flights = new Map();
+  const held = new Map();
+
+  /** One answer per key at a time. */
+  function once(key, fn) {
+    if (!flights.has(key)) {
+      flights.set(key, Promise.resolve().then(fn).finally(() => flights.delete(key)));
+    }
+
+    return flights.get(key);
+  }
+
+  /** A cached read: the answer while it is younger than `ttl`, else asked again. Failures are not held. */
+  async function cached(key, ttl, fn) {
+    const hit = held.get(key);
+
+    if (hit && now() - hit.at < ttl) {
+      return hit.value;
+    }
+    const value = await once(key, fn);
+
+    held.set(key, { at: now(), value });
+    // A long tail of one-off searches is not worth keeping: the oldest go past a couple of hundred.
+    if (held.size > 200) {
+      held.delete(held.keys().next().value);
+    }
+
+    return value;
+  }
+
+  async function readSide(name) {
+    const entry = side[name];
+
+    try {
+      const body = await graphql(name === 'pool' ? MY_WORK_POOL_QUERY : MY_WORK_BOARDS_QUERY, { issues: MY_WORK_POOL_PAGE });
+
+      if (body?.errors?.length) {
+        throw new Error(body.errors.map((e) => e.message).join(' '));
+      }
+      if (name === 'pool') {
+        entry.list = myWorkNodes(body?.data?.unassigned).filter((n) => n?.number).map(myWorkIssueOf);
+      } else {
+        entry.map = myWorkBoardsOf(body?.data);
+      }
+      entry.error = '';
+    } catch (e) {
+      entry.error = name === 'boards' ? myWorkBoardsError(e?.message || e) : `The unassigned issues could not be read: ${ String(e?.message || e).slice(0, 200) }`;
+    }
+    entry.at = now();
+    const text = JSON.stringify([entry.list, entry.map, entry.error]);
+
+    if (text !== entry.text) {
+      entry.text = text;
+      changed(name);
+    }
+  }
+
+  /**
+   * The pool and the boards for an answer now. Never read: read first, so a first answer is whole.
+   * Stale (MY_WORK_SIDE_MS, or MY_WORK_SIDE_RETRY_MS after a failure): what is held, and read again
+   * behind it - `changed` says when it lands. `force`: read again and wait, for a page's Refresh.
+   */
+  async function sides({ force = false } = {}) {
+    const due = (entry) => force || !entry.at || now() - entry.at > (entry.error ? MY_WORK_SIDE_RETRY_MS : MY_WORK_SIDE_MS);
+    const waits = [];
+
+    for (const name of ['pool', 'boards']) {
+      const entry = side[name];
+
+      if (!due(entry)) {
+        continue;
+      }
+      const reading = once(`side:${ name }`, () => readSide(name));
+
+      if (force || !entry.at) {
+        waits.push(reading);
+      } else {
+        reading.catch(() => {});
+      }
+    }
+    await Promise.all(waits);
+
+    return { pool: { list: side.pool.list, error: side.pool.error }, boards: { map: side.boards.map, error: side.boards.error } };
+  }
+
+  /** A board status written from here (a fix started): shown now, not at the next read. */
+  function boardMoved(repo, number, status) {
+    if (!status) {
+      return;
+    }
+    side.boards.map = { ...(side.boards.map || {}), [`${ repo }#${ Number(number) }`]: status };
+    side.boards.text = '';
+    changed('boards');
+  }
+
+  const identity = (row, from) => ({ login: String(row?.login || ''), avatar: String(row?.avatar_url || ''), from });
+
+  return {
+    sides,
+    boardMoved,
+    /** Collaborators with push: the people GitHub will let be asked for a review. One page of a hundred. */
+    collaborators: (repo) => cached(`collaborators:${ repo }`, MY_WORK_PICKER_MS, async() => {
+      const rows = await rest(`/repos/${ repo }/collaborators?permission=push&per_page=100`);
+
+      return (Array.isArray(rows) ? rows : []).map((r) => identity(r, 'collaborator')).filter((i) => i.login);
+    }),
+    /** Anyone on GitHub whose login has `q` in it. */
+    users: (q, limit) => cached(`users:${ q.toLowerCase() }:${ limit }`, MY_WORK_PICKER_MS, async() => {
+      const found = await rest(`/search/users?q=${ encodeURIComponent(`${ q } in:login`) }&per_page=${ limit }`);
+
+      return (Array.isArray(found?.items) ? found.items : []).map((r) => identity(r, 'search')).filter((i) => i.login);
+    }),
+    /** A repository's releases, newest first, drafts left out. */
+    releases: (repo, limit) => cached(`releases:${ repo }:${ limit }`, MY_WORK_PICKER_MS, async() => {
+      const rows = await rest(`/repos/${ repo }/releases?per_page=${ limit }`);
+
+      return (Array.isArray(rows) ? rows : [])
+        .filter((row) => !row?.draft && row?.tag_name)
+        .map((row) => ({ tag: String(row.tag_name), prerelease: !!row.prerelease, at: String(row.published_at || '') }));
+    }),
+    /** Named issues of one repository; one that resolves to nothing (deleted, unseen) is left out. */
+    tracked: (repo, numbers) => cached(`tracked:${ repo }:${ numbers.join(',') }`, MY_WORK_TRACKED_MS, async() => {
+      const [owner, name] = repo.split('/');
+      const body = await graphql(myWorkTrackedQuery(numbers), { owner, name });
+
+      if (!body?.data && body?.errors?.length) {
+        throw new Error(body.errors.map((e) => e.message).join(' '));
+      }
+
+      return numbers.map((n) => body?.data?.repository?.[`i${ n }`]).filter(Boolean).map(myWorkIssueOf);
+    }),
+  };
+}
+
+/**
+ * The GitHub GETs a page may have dev-api make live for it (GET /github/read?path=), and nothing else:
+ * a pull request (its description as it is now, before a box in it is ticked; its head before a
+ * merge), its files (a review's anchors), and a commit's check runs and combined status (a merge's
+ * last look). Answers the path to read, or '' when it is not one of them.
+ */
+export function myWorkReadPath(asked) {
+  const p = String(asked || '');
+  const repo = '[\\w.-]+\\/[\\w.-]+';
+  const allowed = [
+    new RegExp(`^\\/repos\\/${ repo }\\/pulls\\/\\d+$`),
+    new RegExp(`^\\/repos\\/${ repo }\\/pulls\\/\\d+\\/files(\\?per_page=\\d{1,3})?$`),
+    new RegExp(`^\\/repos\\/${ repo }\\/commits\\/[0-9a-f]{7,40}\\/check-runs(\\?per_page=\\d{1,3})?$`),
+    new RegExp(`^\\/repos\\/${ repo }\\/commits\\/[0-9a-f]{7,40}\\/status$`),
+  ];
+
+  return p.length < 300 && !p.includes('..') && allowed.some((re) => re.test(p)) ? p : '';
+}

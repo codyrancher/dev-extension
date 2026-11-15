@@ -206,3 +206,16 @@ export async function writeGithub(method: string, path: string, body?: unknown, 
 export async function markReady(repo: string, number: number): Promise<void> {
   await devFetch(`${ DEV_API }/github/write`, { method: 'POST', body: JSON.stringify({ action: 'mark-ready', item: { repo, number } }), timeoutMs: 120_000 });
 }
+
+/**
+ * Move an issue's board Status forward to the first of `wanted` its board offers, through dev-api
+ * (`set-issue-status`, since step B4b), which shows it on My Work's queue at once. Answers the status
+ * it ends up with, or null for an issue on no such board; throws GitHub's refusal as it was.
+ */
+export async function setBoardStatus(repo: string, number: number, wanted: string[]): Promise<Json> {
+  const answer = await devFetch(`${ DEV_API }/github/write`, {
+    method: 'POST', body: JSON.stringify({ action: 'set-issue-status', item: { repo, number }, wanted }), timeoutMs: 120_000,
+  });
+
+  return answer?.answer ?? null;
+}

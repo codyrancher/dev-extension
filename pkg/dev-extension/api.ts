@@ -1962,16 +1962,10 @@ function decodeSecret(value: string): string {
   return new TextDecoder().decode(bytes);
 }
 
-/**
- * The GitHub token, for the caller to send. Never rendered and never logged.
- *
- * Out of the one store rather than the hand-made `github-token` Secret that used to hold it: the
- * migration folded that one in as `GH_TOKEN` and deleted it, so there is one place a secret
- * lives. See migrateGithubToken.
- */
-export async function githubToken(): Promise<string> {
-  return secretValue('GH_TOKEN');
-}
+// The GitHub token is not read by any page but Settings since step B4b of the data-model refactor:
+// every GitHub read and write is dev-api's, made by external-services-api, which holds the token.
+// Settings reads it to show it (secretValue) and folds the old `github-token` Secret into the store
+// (migrateGithubToken); tests/refactor-stepB4b.test.mjs fails on a read anywhere else.
 
 /** What the shared claude login is, without the tokens: enough to say whose it is. */
 export interface ClaudeIdentity {

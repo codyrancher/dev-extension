@@ -19,7 +19,7 @@
 // the local store is the in-cluster API's ConfigMaps rather than the harness's sqlite.
 
 import {
-  devFetch, clusterBase, githubToken, listAllWorkspaces
+  devFetch, clusterBase, listAllWorkspaces
 } from './api';
 import {
   listConversations, endConversation, queuePrompt, conversationHandle, Attachment, ProjectConversation
@@ -28,7 +28,7 @@ import type { ConversationOrigin } from './agent';
 import { sessionPane } from './agent';
 import { requestWorkspace, prepareWorkspaceNow } from './workspace-service';
 import type { WorkspaceAnswer, WorkspaceRequest } from './workspace-service';
-import { rerunFailed, setIssueStatus } from './github';
+import { rerunFailed, setIssueStatus, githubReadNow } from './github';
 import type { GithubBoardStatus } from './github';
 import { source } from './source-cache.mjs';
 import { DEV_API_IN_CLUSTER, lteName } from './config/constants';
@@ -331,7 +331,7 @@ export async function ciFailureLog(num: number, checkId: number, repo = DEFAULT_
   return api(`/my-work/pr/${ num }/ci/${ checkId }/log?repo=${ encodeURIComponent(repo) }`);
 }
 
-// ── GitHub, from the browser ────────────────────────────────────────────────────────────────
+// ── GitHub, through dev-api ─────────────────────────────────────────────────────────────────
 
 async function gh(method: string, path: string, body?: Json, item?: { repo: string; number: number } | null): Promise<Json> {
   // A change is dev-api's to make: it puts GitHub's answer on its store at once and pushes it, so
@@ -346,26 +346,10 @@ async function gh(method: string, path: string, body?: Json, item?: { repo: stri
 
     return answer;
   }
-  const token = await githubToken();
 
-  if (!token) {
-    throw new Error('No GitHub token is set. Add one in Settings.');
-  }
-
-  const response = await fetch(`https://api.github.com${ path }`, {
-    method,
-    headers: {
-      authorization: `Bearer ${ token }`,
-      accept:        'application/vnd.github+json',
-    },
-  });
-  const text = await response.text();
-
-  if (!response.ok) {
-    throw new Error(`GitHub ${ method } ${ path } answered ${ response.status }: ${ text.slice(0, 300) }`);
-  }
-
-  return text ? JSON.parse(text) : null;
+  // A read made live by dev-api since step B4b, which allows the few a review and a merge make (a
+  // pull request, its files, a commit's checks): the page holds no GitHub token to make it with.
+  return githubReadNow(path);
 }
 
 /**

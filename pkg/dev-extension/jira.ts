@@ -11,6 +11,10 @@
 // sends no CORS headers, so a browser fetch fails before it leaves. The harness made the same
 // choice for the same reason, and put it better - "the token never leaves this container".
 import { devApi } from './reviews';
+import { watch } from './events';
+import {
+  JIRA_QUEUE_CATEGORIES, JIRA_QUEUE_DASHBOARD, jiraQueueRead
+} from './jira-queue.mjs';
 
 export {
   TRIAGE_ACTIONS, actionForStatus, actionForBug, jiraWorkspaceName, jiraStageOf, roleForStep
@@ -19,17 +23,7 @@ export {
 export const JIRA_BASE = 'https://jira.suse.com';
 
 /** Jira's own dashboard for this queue, for the "open it where it lives" link. */
-export const DASHBOARD_URL = `${ JIRA_BASE }/secure/Dashboard.jspa?selectPageId=57330`;
-
-/**
- * Review and triage deadlines, in business days.
- *
- * Business days because the process document is explicit that weekends do not count - a bug
- * raised on Friday is not overdue on Monday. `Waiting for Reporter` has no deadline of its
- * own: those are stuck by judgement rather than by a clock, so they are surfaced without one.
- */
-const REVIEW_SLA_DAYS = 3;
-const TRIAGE_SLA_DAYS = 5;
+export const DASHBOARD_URL = `${ JIRA_BASE }${ JIRA_QUEUE_DASHBOARD }`;
 
 export interface JiraCategory {
   id: string;
@@ -42,35 +36,12 @@ export interface JiraCategory {
   needsProject: boolean;
 }
 
-/** The queues the team owns, in the order the process walks them. */
-export const CATEGORIES: JiraCategory[] = [
-  {
-    id: 'new', label: 'New Bugs', filterId: 124181,
-    hint: 'Unresolved UI team bugs still in New - review within 3 business days',
-    action: 'review', needsProject: false,
-  },
-  {
-    id: 'review', label: 'To Review', filterId: 124180,
-    hint: 'In Triage: reviewed, waiting on an engineer to reproduce',
-    action: 'reproduce', needsProject: true,
-  },
-  {
-    id: 'waiting', label: 'Waiting for Reporter', filterId: 146480,
-    hint: 'Parked on the reporter - watch for the ones going stale',
-    action: 'unstick', needsProject: false,
-  },
-  {
-    id: 'todo', label: 'To Do', filterId: 143481,
-    hint: 'To Prioritize / Prioritized / Needs Sign Off, minus backend-blocked',
-    action: 'fix', needsProject: true,
-  },
-  {
-    // Mixed statuses, so each row gets the step its own state is waiting on.
-    id: 'all', label: 'All Team Bugs', filterId: 124380,
-    hint: 'Every unresolved UI team bug',
-    action: null, needsProject: true,
-  },
-];
+/**
+ * The queues the team owns, in the order the process walks them: jira-queue.mjs's, which dev-api
+ * builds the queue from too. Review and triage deadlines are business days, because the process
+ * document is explicit that weekends do not count; `Waiting for Reporter` has none of its own.
+ */
+export const CATEGORIES: JiraCategory[] = JIRA_QUEUE_CATEGORIES;
 
 export interface JiraBug {
   key: string;
@@ -105,10 +76,7 @@ export interface JiraQueue {
   categories: JiraCategoryResult[];
 }
 
-/** The fields a row needs, named so Jira does not send the whole issue for each of two hundred. */
-const FIELDS = 'summary,status,assignee,reporter,created,updated,priority,versions,fixVersions,labels';
-
-/** One Jira REST call, through dev-api, which holds the token. */
+/** One Jira REST call, through dev-api's `/jira/rest/...`, which external-services-api makes with the token. */
 async function jira(pathAndQuery: string): Promise<Record<string, never>> {
   const { answer } = await devApi(`/jira${ pathAndQuery }`);
 
@@ -147,98 +115,37 @@ export function businessDaysSince(iso: string): number {
   return days;
 }
 
-function slaFor(status: string): number | null {
-  if (status === 'New') {
-    return REVIEW_SLA_DAYS;
-  }
-
-  return status === 'In Triage' ? TRIAGE_SLA_DAYS : null;
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function toBug(issue: any): JiraBug {
-  const f = issue.fields || {};
-  const status = f.status?.name || 'Unknown';
-  const created = f.created || '';
-  const ageDays = businessDaysSince(created);
-  const sla = slaFor(status);
-
-  return {
-    key:             issue.key,
-    url:             `${ JIRA_BASE }/browse/${ issue.key }`,
-    summary:         f.summary || '',
-    status,
-    priority:        f.priority?.name || null,
-    assignee:        f.assignee ? { name: f.assignee.name, displayName: f.assignee.displayName || f.assignee.name } : null,
-    reporter:        f.reporter?.name || null,
-    created,
-    updated:         f.updated || '',
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    affectsVersions: (f.versions || []).map((v: any) => v.name),
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    fixVersions:     (f.fixVersions || []).map((v: any) => v.name),
-    labels:          f.labels || [],
-    ageDays,
-    overdue:         sla !== null && ageDays > sla,
-  };
-}
-
-async function loadCategory(cat: JiraCategory): Promise<JiraCategoryResult> {
-  const search = await jira(
-    `/rest/api/2/search?jql=${ encodeURIComponent(`filter = ${ cat.filterId }`) }&maxResults=200&fields=${ FIELDS }`,
-  ) as Record<string, never>;
-  const issues = (search as { issues?: unknown[] }).issues || [];
-
-  return {
-    ...cat,
-    url:   `${ JIRA_BASE }/issues/?filter=${ cat.filterId }`,
-    total: (search as { total?: number }).total ?? issues.length,
-    bugs:  issues.map(toBug),
-  };
-}
-
 /**
- * The whole queue: one search per filter, in parallel.
+ * The whole queue, from dev-api (GET /my-work/jira/queue): `myself` and one search per filter, read
+ * there once a minute for every page since step B4b rather than by each page. Five searches rather
+ * than one big one, because the filters *are* the buckets - the team maintains them in Jira - and a
+ * filter that fails takes only its own row.
  *
- * Five small searches rather than one big one, because the filters *are* the buckets - the team
- * maintains them in Jira - and deriving the buckets back out of a combined result would be this
- * code disagreeing with Jira about what each queue contains.
- *
- * A filter that fails takes only its own row: a saved filter somebody renamed should cost that
- * queue, not the page.
+ * A dev-api older than the route answers 404, and then the page assembles it itself as it did
+ * before, through dev-api's Jira passthrough and the same jira-queue.mjs, so the tab works while a
+ * rollout has not reached dev-api yet. A 5xx - dev-api, or external-services-api behind it, not
+ * answering - is thrown, so the tab keeps the queue it has and says why (MyWork.vue).
  */
-export async function jiraQueue(): Promise<JiraQueue> {
-  const me: { name?: string } | null = await jira('/rest/api/2/myself').catch((e: { status?: number }) => {
-    // A 5xx is dev-api, or external-services-api behind it, not answering - a rollout's window -
-    // and not "no token": thrown, so the tab keeps the queue it has and says why (MyWork.vue).
-    if (Number(e?.status) >= 500) {
+export async function jiraQueue(fresh = false): Promise<JiraQueue> {
+  try {
+    // `fresh`: a person's Refresh, which reads Jira now rather than take the minute-old answer.
+    return await devApi(`/my-work/jira/queue${ fresh ? '?fresh=1' : '' }`);
+  } catch (e) {
+    if (Number((e as { status?: number })?.status) !== 404) {
       throw e;
     }
-
-    return null;
-  });
-
-  if (!me) {
-    // No token, or Jira refused it. Either way there is nothing to show and saying which is the
-    // settings page's job, not this one's.
-    return {
-      login: null, dashboardUrl: DASHBOARD_URL, configured: false, categories: [],
-    };
   }
 
-  const categories = await Promise.all(CATEGORIES.map(async(cat) => {
-    try {
-      return await loadCategory(cat);
-    } catch (e) {
-      return {
-        ...cat, url: `${ JIRA_BASE }/issues/?filter=${ cat.filterId }`, total: 0, bugs: [], error: String((e as Error)?.message || e),
-      };
-    }
-  }));
+  return jiraQueueRead({ jira, base: JIRA_BASE, daysSince: businessDaysSince }) as Promise<JiraQueue>;
+}
 
-  return {
-    login: me?.name || null, dashboardUrl: DASHBOARD_URL, configured: true, categories,
-  };
+/** Hear the Jira queue each time dev-api reads it with something new, pushed on the page's socket. */
+export function watchJiraQueue(onQueue: (queue: JiraQueue) => void): () => void {
+  return watch('/my-work/jira/queue', (value: JiraQueue) => {
+    if (value && Array.isArray(value.categories)) {
+      onQueue(value);
+    }
+  }, { every: 60_000 });
 }
 
 /** A comment on the ticket, an attachment, the fields, and what the process says is missing. */

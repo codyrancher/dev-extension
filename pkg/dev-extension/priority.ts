@@ -23,6 +23,8 @@
 
 import type { GithubWork, GithubPr, GithubIssue } from './github';
 import type { WorkspaceStatus } from './workspace-status';
+import type { ManualTask } from './focus';
+import { scopeWork } from './my-work-standing.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -240,14 +242,20 @@ export const RULES: Record<string, PriorityRule> = {
 /** The weights in play: what the table says, with anything the person has changed on top. */
 export type Weights = Record<string, number>;
 
-let weights: Weights = {};
-
-/** What one rule is worth right now. */
-export function weightOf(rule: string): number {
-  const over = weights[rule];
+/**
+ * What one rule is worth under `weights`: the person's own figure where they set one, else the
+ * table's. Handed the weights rather than reading them from the module, which it did until step B4b:
+ * each `priorityQueue` call set a module-level copy, so a ranking made with no weights (My Work's)
+ * changed what the next reader of it (Focus's released cards, its manual tasks) was told.
+ */
+export function weightOf(rule: string, weights: Weights = {}): number {
+  const over = weights?.[rule];
 
   return Number.isFinite(over) ? Number(over) : RULES[rule]?.score ?? 0;
 }
+
+/** What each rule is worth, as the rules below read it. */
+type Worth = (rule: string) => number;
 
 /**
  * The stages at which a *fix* wants its person, and what it wants.
@@ -336,7 +344,7 @@ function label(status: WorkspaceStatus, name: string): { what: string; url: stri
  * waiting on it. Where the stage says nothing - a workspace of no known kind has no stage at all
  * - the agent's state is the whole of what can be said, and the question is the card.
  */
-function fromWorkspaces(statuses: Record<string, WorkspaceStatus>): PriorityItem[] {
+function fromWorkspaces(statuses: Record<string, WorkspaceStatus>, worth: Worth): PriorityItem[] {
   const out: PriorityItem[] = [];
 
   for (const [name, status] of Object.entries(statuses || {})) {
@@ -371,7 +379,7 @@ function fromWorkspaces(statuses: Record<string, WorkspaceStatus>): PriorityItem
       const round = status.round > 1 ? ` (round ${ status.round })` : '';
 
       out.push({
-        ...base, needs: `${ rule.needs }${ round }`, why: rule.why, rule: rule.rule, score: weightOf(rule.rule),
+        ...base, needs: `${ rule.needs }${ round }`, why: rule.why, rule: rule.rule, score: worth(rule.rule),
       });
       continue;
     }
@@ -390,7 +398,7 @@ function fromWorkspaces(statuses: Record<string, WorkspaceStatus>): PriorityItem
         needs: 'Answer the agent',
         why:   'the agent asked something and stopped until it hears back',
         rule:  'agent-question',
-        score: weightOf('agent-question'),
+        score: worth('agent-question'),
       });
       continue;
     }
@@ -411,7 +419,7 @@ function fromWorkspaces(statuses: Record<string, WorkspaceStatus>): PriorityItem
       const which = coded ? NO_PR : STALLED;
 
       out.push({
-        ...base, ...which, score: weightOf(which.rule),
+        ...base, ...which, score: worth(which.rule),
       });
     }
   }
@@ -426,7 +434,7 @@ function fromWorkspaces(statuses: Record<string, WorkspaceStatus>): PriorityItem
  * half; a PR you have reviewed and that has since been pushed to is the follow-up look that
  * nobody else can do either.
  */
-function fromReviewing(prs: GithubPr[], seen: Set<number>): PriorityItem[] {
+function fromReviewing(prs: GithubPr[], seen: Set<number>, worth: Worth): PriorityItem[] {
   const out: PriorityItem[] = [];
 
   for (const pr of prs || []) {
@@ -464,7 +472,7 @@ function fromReviewing(prs: GithubPr[], seen: Set<number>): PriorityItem[] {
         needs:     'Review the new commits',
         why:       `${ pr.author } pushed after your review`,
         rule:      'reviewing-pushed',
-        score:     weightOf('reviewing-pushed'),
+        score:     worth('reviewing-pushed'),
         // The whole point of this rule, and the one thing its card could not draw. See `newSince`.
         newSince:  pr.reviewedAt || '',
       });
@@ -474,7 +482,7 @@ function fromReviewing(prs: GithubPr[], seen: Set<number>): PriorityItem[] {
         needs: 'Review it',
         why:   pr.reviewRequested ? 'you were asked for a review and have not given one' : 'it is waiting on a review of yours',
         rule:  pr.reviewRequested ? 'reviewing-asked' : 'reviewing-open',
-        score: weightOf(pr.reviewRequested ? 'reviewing-asked' : 'reviewing-open'),
+        score: worth(pr.reviewRequested ? 'reviewing-asked' : 'reviewing-open'),
       });
     }
     // A review given, nothing pushed since: it is the author's move, not yours.
@@ -501,7 +509,7 @@ function thin(body: string): boolean {
   return String(body || '').trim().length < 200;
 }
 
-function fromMine(prs: GithubPr[], seen: Set<number>): PriorityItem[] {
+function fromMine(prs: GithubPr[], seen: Set<number>, worth: Worth): PriorityItem[] {
   const out: PriorityItem[] = [];
 
   for (const pr of prs || []) {
@@ -515,7 +523,7 @@ function fromMine(prs: GithubPr[], seen: Set<number>): PriorityItem[] {
 
     if (pr.approved && !pr.draft) {
       out.push({
-        ...base, needs: 'Merge it', why: 'approved and still open', rule: 'mine-approved', score: weightOf('mine-approved'),
+        ...base, needs: 'Merge it', why: 'approved and still open', rule: 'mine-approved', score: worth('mine-approved'),
       });
     } else if (pr.checks?.failing) {
       /*
@@ -532,7 +540,7 @@ function fromMine(prs: GithubPr[], seen: Set<number>): PriorityItem[] {
         needs: 'Fix the build',
         why:   'the build is failing',
         rule:  'mine-red',
-        score: weightOf('mine-red'),
+        score: worth('mine-red'),
       });
     } else if (pr.draft && pr.checks && !pr.checks.pending && !pr.checks.failing) {
       out.push({
@@ -540,7 +548,7 @@ function fromMine(prs: GithubPr[], seen: Set<number>): PriorityItem[] {
         needs: 'Mark it ready for review',
         why:   'still a draft with a green build',
         rule:  'mine-draft-green',
-        score: weightOf('mine-draft-green'),
+        score: worth('mine-draft-green'),
       });
     } else if (!pr.draft && !pr.reviewers.length && !pr.approved) {
       // Open, nobody asked, and not already approved: it is waiting on you to ask somebody.
@@ -549,7 +557,7 @@ function fromMine(prs: GithubPr[], seen: Set<number>): PriorityItem[] {
         needs: 'Ask somebody to review it',
         why:   'open with nobody asked to look at it',
         rule:  'mine-unasked',
-        score: weightOf('mine-unasked'),
+        score: worth('mine-unasked'),
       });
     } else if (!pr.draft && thin(pr.body)) {
       out.push({
@@ -557,7 +565,7 @@ function fromMine(prs: GithubPr[], seen: Set<number>): PriorityItem[] {
         needs: 'Say what it does',
         why:   pr.body.trim() ? 'the description is a line long' : 'it has no description',
         rule:  'mine-thin',
-        score: weightOf('mine-thin'),
+        score: worth('mine-thin'),
       });
     }
   }
@@ -572,7 +580,7 @@ function fromMine(prs: GithubPr[], seen: Set<number>): PriorityItem[] {
  * before its artifacts arrive; the issues themselves are read as an artifact (focus-artifacts.ts,
  * `pool`) because a list of thirty is not something to put in a queue item.
  */
-function fromPool(issues: GithubIssue[]): PriorityItem[] {
+function fromPool(issues: GithubIssue[], worth: Worth): PriorityItem[] {
   if (!issues.length) {
     return [];
   }
@@ -597,7 +605,7 @@ function fromPool(issues: GithubIssue[]): PriorityItem[] {
     url:       `https://github.com/${ issues[0].repo }/issues?q=is%3Aopen+is%3Aissue+no%3Aassignee`,
     since:     '',
     rule:      'pick-up',
-    score:     weightOf('pick-up'),
+    score:     worth('pick-up'),
   }];
 }
 
@@ -609,7 +617,7 @@ function fromPool(issues: GithubIssue[]): PriorityItem[] {
  * board says it is being worked on while nothing is working on it - you moved it and then
  * nothing happened, which is exactly the thing that gets forgotten.
  */
-function fromIssues(issues: GithubIssue[], workspaces: Set<string>): PriorityItem[] {
+function fromIssues(issues: GithubIssue[], workspaces: Set<string>, worth: Worth): PriorityItem[] {
   const out: PriorityItem[] = [];
   const working = /(in progress|working|doing|started)/i;
 
@@ -629,7 +637,7 @@ function fromIssues(issues: GithubIssue[], workspaces: Set<string>): PriorityIte
       needs:     'Start the fix',
       why:       `its board says ${ name } and nothing is running`,
       rule:      'issue-started',
-      score:     weightOf('issue-started'),
+      score:     worth('issue-started'),
       since:     issue.createdAt || '',
     });
   }
@@ -647,7 +655,7 @@ function fromIssues(issues: GithubIssue[], workspaces: Set<string>): PriorityIte
  * The shape is dev-api's grouped one (`/my-work/dependabot`), where one advisory carries every
  * alert it raised - `ghsaId`, `patchedVersion`, `packages`, `prs` - and not github.ts's.
  */
-function fromAlerts(alerts: Json[], workspaces: Set<string>): PriorityItem[] {
+function fromAlerts(alerts: Json[], workspaces: Set<string>, worth: Worth): PriorityItem[] {
   const band = (severity: string) => `advisory-${ ['critical', 'high', 'medium', 'low'].includes(severity) ? severity : 'low' }`;
 
   return (alerts || [])
@@ -665,7 +673,7 @@ function fromAlerts(alerts: Json[], workspaces: Set<string>): PriorityItem[] {
       rule:      band(String(alert.severity).toLowerCase()),
       // No patch is worse to be told about and less to do about it, so it sits just below one
       // that can simply be taken.
-      score:     weightOf(band(String(alert.severity).toLowerCase())) + (alert.patchedVersion ? 0 : -3),
+      score:     worth(band(String(alert.severity).toLowerCase())) + (alert.patchedVersion ? 0 : -3),
     }));
 }
 
@@ -696,7 +704,7 @@ const botGreen = (pr: Json) => Boolean(pr.ci) && !pr.ci.failing && !pr.ci.pendin
  * One reviewed to MERGE or STOP is still its own card: a decision has been made about it and the
  * card is about that decision. A review still running wants nothing yet.
  */
-function fromBotPrs(prs: Json[], reviews: Json): PriorityItem[] {
+function fromBotPrs(prs: Json[], reviews: Json, worth: Worth): PriorityItem[] {
   const byBump = new Map<string, Json>();
 
   for (const pr of [...(prs || [])].sort((a, b) => Number(a.number) - Number(b.number))) {
@@ -719,11 +727,11 @@ function fromBotPrs(prs: Json[], reviews: Json): PriorityItem[] {
 
     if (review?.verdict === 'MERGE') {
       out.push({
-        ...base, needs: 'Approve and merge', why: 'reviewed and cleared', rule: 'bot-cleared', score: weightOf('bot-cleared'),
+        ...base, needs: 'Approve and merge', why: 'reviewed and cleared', rule: 'bot-cleared', score: worth('bot-cleared'),
       });
     } else if (review?.verdict === 'STOP') {
       out.push({
-        ...base, needs: 'Read why it was stopped', why: review.reason || 'the review said stop', rule: 'bot-stopped', score: weightOf('bot-stopped'),
+        ...base, needs: 'Read why it was stopped', why: review.reason || 'the review said stop', rule: 'bot-stopped', score: worth('bot-stopped'),
       });
     } else if (!review) {
       pile.push(pr);
@@ -752,7 +760,7 @@ function fromBotPrs(prs: Json[], reviews: Json): PriorityItem[] {
       needs:     'Review the bump',
       why:       green ? 'green build, not reviewed' : 'build not green, not reviewed',
       rule:      green ? 'bot-green' : 'bot-red',
-      score:     weightOf(green ? 'bot-green' : 'bot-red'),
+      score:     worth(green ? 'bot-green' : 'bot-red'),
     });
   } else if (pile.length) {
     const oldest = pile
@@ -785,7 +793,7 @@ function fromBotPrs(prs: Json[], reviews: Json): PriorityItem[] {
       url:       String(pile[0].url || '').replace(/\/pull\/\d+.*$/, '/pulls?q=is%3Apr+is%3Aopen+author%3Aapp%2Fdependabot'),
       since:     oldest ? new Date(oldest).toISOString() : '',
       rule:      'bot-pile',
-      score:     weightOf('bot-pile'),
+      score:     worth('bot-pile'),
     });
   }
 
@@ -818,10 +826,8 @@ export function priorityQueue(input: {
   /** Tasks written by hand rather than read off anything. See focus.ts. */
   extra?: PriorityItem[];
 }): PriorityItem[] {
-  // Set for the length of this call: every rule reads it through weightOf, and passing a map
-  // down eight functions to be consulted once each is noise in all eight.
-  weights = input.weights || {};
-  const fromWs = fromWorkspaces(input.statuses);
+  const worth: Worth = (rule) => weightOf(rule, input.weights);
+  const fromWs = fromWorkspaces(input.statuses, worth);
   // The PR numbers a workspace already speaks for, so GitHub does not say it again in other
   // words. A workspace that wants nothing still counts: it means the work is in hand.
   const claimed = new Set(Object.values(input.statuses || {}).map((s) => s.pr).filter(Boolean));
@@ -829,12 +835,81 @@ export function priorityQueue(input: {
 
   return [
     ...fromWs,
-    ...fromReviewing(input.work?.reviewing || [], claimed),
-    ...fromMine(input.work?.mine || [], claimed),
-    ...fromIssues(input.work?.issues || [], names),
-    ...fromPool(input.work?.unassigned || []),
-    ...fromAlerts(input.alerts || [], names),
-    ...fromBotPrs(input.botPrs || [], input.botReviews || {}),
+    ...fromReviewing(input.work?.reviewing || [], claimed, worth),
+    ...fromMine(input.work?.mine || [], claimed, worth),
+    ...fromIssues(input.work?.issues || [], names, worth),
+    ...fromPool(input.work?.unassigned || [], worth),
+    ...fromAlerts(input.alerts || [], names, worth),
+    ...fromBotPrs(input.botPrs || [], input.botReviews || {}, worth),
     ...(input.extra || []),
   ].sort((a, b) => b.score - a.score || waiting(b) - waiting(a) || a.what.localeCompare(b.what));
+}
+
+/** A task written by hand, as the queue sees it: its own score if it set one, else the `manual` rule's. */
+export function manualTaskItem(task: ManualTask, weights: Weights = {}): PriorityItem {
+  return {
+    key:       `manual:${ task.id }`,
+    what:      'Yours',
+    title:     task.title,
+    needs:     task.needs,
+    why:       task.why,
+    workspace: task.workspace || '',
+    url:       task.url || '',
+    rule:      'manual',
+    score:     Number.isFinite(task.score) ? task.score : weightOf('manual', weights),
+    since:     task.created || '',
+  };
+}
+
+/** What both pages rank from. Everything is optional but the work and the statuses. */
+export interface RankSources {
+  /** My Work's queue (github.ts, GithubWork), or null while it cannot be had. */
+  work: GithubWork | null;
+  /** The workspaces' statuses as last read. */
+  statuses: Record<string, WorkspaceStatus>;
+  /** The workspaces there are, by name or as listed. */
+  workspaces: (string | { name: string })[];
+  /** dev-api's `/my-work/dependabot`: the advisories as `groups`, the bot's pull requests as `prs`. */
+  dependabot?: { groups?: Json[]; prs?: Json[] } | null;
+  /** The Dependabot reviews, by pull request number. */
+  botReviews?: Json;
+  /** The repository the Dependabot rows are about. */
+  repo: string;
+  /**
+   * Each workspace's agent as it is now (workspace-status.ts, agentOf), over the one its status
+   * was read with: an agent moves far more often than the work it is on, and the loudest rules
+   * (a question outranks everything) read it.
+   */
+  agentOf?: (name: string) => string;
+  /** Focus's config: what the person changed a rule to be worth, and the tasks they wrote. */
+  weights?: Weights;
+  tasks?: ManualTask[];
+  /** And where the queue may look: `repos` an allow-list (empty is everywhere), `without` never. */
+  repos?: string[];
+  without?: string[];
+}
+
+/**
+ * The one way My Work's Priority tab and the Focus deck turn what they read into `priorityQueue`'s
+ * input (step B4b; critique-consistency.md item 14). They built it separately, and differently: My
+ * Work ranked with no weights, no manual tasks, no repository scope and the agent its status was
+ * read with, Focus with all four and the agent as it is now - two orders for one queue. Both call
+ * this, with Focus's config, so the Priority tab is the deck's order before the deck's own filters
+ * (snoozed, done, pinned, waiting on an agent). Pure.
+ */
+export function rankInputs(sources: RankSources): Parameters<typeof priorityQueue>[0] {
+  const weights = sources.weights || {};
+  const statuses = Object.fromEntries(Object.entries(sources.statuses || {})
+    .map(([name, status]) => [name, sources.agentOf ? { ...status, agent: sources.agentOf(name) } : status])) as Record<string, WorkspaceStatus>;
+
+  return {
+    work:       scopeWork(sources.work, sources.repos, sources.without) as GithubWork | null,
+    statuses,
+    workspaces: (sources.workspaces || []).map((w) => (typeof w === 'string' ? w : w.name)),
+    alerts:     (sources.dependabot?.groups || []).map((group: Json) => ({ ...group, key: group.slug })),
+    botPrs:     (sources.dependabot?.prs || []).map((pr: Json) => ({ ...pr, key: pr.number, repo: sources.repo })),
+    botReviews: sources.botReviews || {},
+    weights,
+    extra:      (sources.tasks || []).map((task) => manualTaskItem(task, weights)),
+  };
 }

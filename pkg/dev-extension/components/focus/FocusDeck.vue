@@ -64,6 +64,8 @@ const props = defineProps<{
    * one claiming you are done.
    */
   setup?: string;
+  /** Why the GitHub queue cannot be had, when it cannot: an empty deck is then not a finished one. */
+  unavailable?: string;
   quiet?: boolean;
   /**
    * ...and that card is landing on top of this deck, so the top card is not drawn at all. The one
@@ -783,6 +785,19 @@ watch(() => props.index, () => {
         <h2>Not connected yet</h2>
         <p>{{ setup }}</p>
         <button type="button" class="deck__go" @click="emit('settings')">Open Settings</button>
+      </div>
+
+      <!--
+        Not readable, which is not the same as nothing waiting either.
+
+        The queue is dev-api's since step B4b, and a dev-api older than this page does not serve it
+        yet; nothing the deck could draw from GitHub was read, so the congratulations below would be
+        a guess. This says why instead.
+      -->
+      <div v-else-if="unavailable" :key="'unavailable'" class="deck__empty deck__empty--setup" data-testid="focus-queue-unavailable">
+        <span class="deck__empty-mark deck__empty-mark--setup"><AppIcon name="settings" :size="28" /></span>
+        <h2>The queue is not available</h2>
+        <p>{{ unavailable }}</p>
       </div>
 
       <!--

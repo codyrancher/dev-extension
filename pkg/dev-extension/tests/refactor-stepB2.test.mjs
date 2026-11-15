@@ -36,6 +36,8 @@ import {
 } from '../dev-api/external-services.mjs';
 import { extApiObjects } from '../ext-api-install.mjs';
 
+import { b4bShare, B4B_SCATTERED } from './b4b-share.mjs';
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
 const server = read('dev-api/server.mjs');
@@ -845,10 +847,15 @@ test('the page: a queue already drawn stays drawn when the service is not answer
   const jira = read('jira.ts');
   const page = read('pages/MyWork.vue');
   const api = read('api.ts');
-  const refresh = page.slice(page.indexOf('async refreshJira() {'), page.indexOf('\n    },\n', page.indexOf('async refreshJira() {')));
+  const refresh = page.slice(page.indexOf('async refreshJira('), page.indexOf('\n    },\n', page.indexOf('async refreshJira(')));
+
+  assert.ok(refresh.includes('jiraQueue('), 'the tab\'s read is found');
 
   assert.match(api, /throw Object\.assign\(new Error\(data\.message \|\| data\.error \|\| `HTTP \$\{ resp\.status \}`\), \{ status: resp\.status \}\);/);
-  assert.match(jira, /if \(Number\(e\?\.status\) >= 500\) \{\n\s+throw e;\n\s+\}\n\n\s+return null;/);
+  // Since step B4b the queue is assembled by jira-queue.mjs, in dev-api and (for a dev-api older than
+  // its route) in the page: a refusal of myself (4xx) is "no token", anything else is thrown.
+  assert.match(read('jira-queue.mjs'), /if \(e\?\.unavailable \|\| !\(Number\(e\?\.status\) >= 400 && Number\(e\?\.status\) < 500\)\) \{\n\s+throw e;\n\s+\}\n\n\s+return null;/);
+  assert.match(jira, /if \(Number\(\(e as \{ status\?: number \}\)\?\.status\) !== 404\) \{\n\s+throw e;\n\s+\}/);
   assert.doesNotMatch(refresh, /this\.jira = null/, 'an error does not throw away what was drawn');
   assert.match(page, /v-if="jiraError"\n\s+color="warning"\n\s+data-testid="my-work-jira-error"/);
   assert.match(page, /data-testid="my-work-jira-who"/);
@@ -881,7 +888,9 @@ test('both size budgets hold, and Jira and Confluence moved from one bundle to t
   // Step B3 then added the workspaces' credential helper, which dev-api lays out, so that is
   // measured out of it here (tests/refactor-stepB3.test.mjs holds the B3 sizes).
   const b3 = devSource.slice(devSource.indexOf('const CREDENTIAL_HELPER_LABEL'), devSource.indexOf('echo CREDENTIAL-OK'));
+  // And step B4b added My Work's queues, measured out the same way (tests/b4b-share.mjs).
+  const b4b = b4bShare(devSource) + B4B_SCATTERED;
 
   assert.ok(b3.length > 1000, 'the credential section is found');
-  assert.ok(devSource.length - b3.length < 688_823, `dev-api ships at ${ devSource.length }, ${ b3.length } of it step B3's helper`);
+  assert.ok(devSource.length - b3.length - b4b < 688_823, `dev-api ships at ${ devSource.length }, ${ b3.length } of it step B3's helper and ${ b4b } step B4b's queues`);
 });

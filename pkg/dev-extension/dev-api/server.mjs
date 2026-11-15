@@ -94,6 +94,10 @@ import { secretFromList } from '../secret-stores.mjs';
 import {
   extServicesClient, extServicesRetry, EXT_SERVICES_AUDIENCE, EXT_SERVICES_TOKEN_SECONDS, EXT_SERVICES_URL,
 } from './external-services.mjs';
+import {
+  MY_WORK_SETS, myWorkShow, myWorkShowStale, myWorkQueue, myWorkReads, myWorkReadPath,
+} from './my-work-queue.mjs';
+import { jiraQueueRead } from '../jira-queue.mjs';
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = 'https://kubernetes.default.svc';
@@ -1277,13 +1281,14 @@ async function githubOwner(asked) {
 /**
  * One call to external-services-api, as the caller unless `owner` says otherwise. `patient` waits
  * out a rollout's window (EXT_SERVICES_PATIENCE_MS) instead of failing in it: for the callers
- * nobody is waiting on.
+ * nobody is waiting on. `what` names a call a newer service serves than GitHub's own (an issue's
+ * board status, since step B4b), so an older one is the 503 that says so.
  */
 async function githubCall(path, {
-  method = 'GET', body, owner, patient = false, timeoutMs,
+  method = 'GET', body, owner, patient = false, timeoutMs, what,
 } = {}) {
   return extServices.call(path, {
-    method, body, owner: await githubOwner(owner), patient, ...(timeoutMs ? { timeoutMs } : {}),
+    method, body, owner: await githubOwner(owner), patient, ...(timeoutMs ? { timeoutMs } : {}), ...(what ? { what } : {}),
   });
 }
 
@@ -2955,7 +2960,10 @@ const OPENAPI = {
         description: [
           '`{method, path, body?, item?}` for one of the REST writes a page makes (GITHUB_WRITES in',
           'ext-api/github-store.mjs) - `item` {repo, number} names the pull request or issue when the path',
-          'does not - or `{action: "mark-ready", item}`. GitHub\'s answer goes onto the item at once and',
+          'does not - or `{action: "mark-ready", item}`, or `{action: "set-issue-status", item, wanted?}`',
+          '(since step B4b: an issue\'s board Status moved forward to the first of `wanted` its board offers,',
+          'by default Working or In Progress; the answer is the status it ends up with, null for an issue on no',
+          'such board, and 503 while external-services-api is older than version 4). GitHub\'s answer goes onto the item at once and',
           'is pushed to every page watching it; the write is held over reads that trail it, and the item',
           'is read again over the next half minute. Answers `{answer, item}`: GitHub\'s own answer and the',
           'item\'s revision. A refusal is GitHub\'s status and words.',
@@ -3480,6 +3488,78 @@ const OPENAPI = {
         responses:   { 200: { description: 'The session.' } },
       },
     },
+    '/github/viewer': {
+      get: {
+        operationId: 'githubViewer',
+        summary:     'Whose GitHub token the caller\'s calls are made with.',
+        description: 'The login only, never the token: what decides whether a pull request is the caller\'s own. Held a minute.',
+        responses:   { 200: { description: '`{ login }`, \'\' when GitHub would not say.' } },
+      },
+    },
+    '/github/read': {
+      get: {
+        operationId: 'githubRead',
+        summary:     'One of the few GitHub reads a page makes live: a pull request, its files, a commit\'s check runs or status.',
+        description: '`?path=/repos/owner/name/pulls/1`, `.../pulls/1/files?per_page=100`, `.../commits/<sha>/check-runs?per_page=100` or `.../commits/<sha>/status`, read now as the caller and answered as GitHub answered it. Anything else is a 403. For a description as it is this moment, a review\'s anchors and a merge\'s last look at CI.',
+        responses:   { 200: { description: 'GitHub\'s JSON.' }, 403: { description: 'Not one of those reads.' } },
+      },
+    },
+    '/github/collaborators': {
+      get: {
+        operationId: 'githubCollaborators',
+        summary:     'A repository\'s collaborators with push: the people a review can be asked of.',
+        description: '`?repo=owner/name`. One page of a hundred, held ten minutes.',
+        responses:   { 200: { description: '`{ repo, collaborators: [{ login, avatar, from }] }`.' } },
+      },
+    },
+    '/github/users': {
+      get: {
+        operationId: 'githubUsers',
+        summary:     'GitHub accounts whose login has `q` in it, for a login picker.',
+        description: '`?q=` two characters or more of a login, `&limit=` up to 30 (default 8). Held ten minutes per question.',
+        responses:   { 200: { description: '`{ q, users: [{ login, avatar, from }] }`.' } },
+      },
+    },
+    '/github/releases': {
+      get: {
+        operationId: 'githubReleases',
+        summary:     'A repository\'s releases, newest first, drafts left out.',
+        description: '`?repo=owner/name&limit=` up to 100 (default 30). Held ten minutes. The create form\'s Rancher versions are rancher/rancher\'s.',
+        responses:   { 200: { description: '`{ repo, releases: [{ tag, prerelease, at }] }`.' } },
+      },
+    },
+    '/github/issues': {
+      get: {
+        operationId: 'githubIssues',
+        summary:     'Named issues of one repository, as My Work\'s tracker draws them.',
+        description: '`?repo=owner/name&numbers=1,2,3` (a hundred at most). One that is deleted or cannot be seen is left out. Held a minute.',
+        responses:   { 200: { description: '`{ repo, issues: [{ key, number, url, title, repo, labels, createdAt, milestone, milestoneUrl, milestoneDue, state, assignedAt, projectStatus }] }`.' } },
+      },
+    },
+    '/my-work/queue': {
+      get: {
+        operationId: 'myWorkQueue',
+        summary:     'What is waiting on the person on GitHub, grouped as My Work draws it.',
+        description: [
+          'The events poll\'s four searches (asked to review, reviewed and still open, written, assigned),',
+          'read every three minutes and sooner when an event feed or a write says something moved, with',
+          'what each row draws: `reviewing` (asked, then reviewed; `reviewRequested` says which), `mine`,',
+          '`issues` (with their board status) and `unassigned` (rancher/dashboard\'s open issues nobody has),',
+          'the last two held five minutes. `poll` says whether the answer is current: `ok`, `late`, `failing`,',
+          '`waiting` or `never`, with why. `counts` is what each search said it held; `missing` is rows drawn',
+          'without their fields or not at all. Watchable: pushed when it moves.',
+        ].join('\n'),
+        responses:   { 200: { description: '`{ shape, login, checkedAt, poll: { state, reason }, counts, reviewing, mine, issues, unassigned, unassignedError, projectStatusError, missing }`.' } },
+      },
+    },
+    '/my-work/queue/refresh': {
+      post: {
+        operationId: 'myWorkQueueRefresh',
+        summary:     'Read GitHub for the queue now, and answer it.',
+        description: 'The poll runs now (on the process that records events; another asks it to), and the unassigned issues and board statuses are read again.',
+        responses:   { 200: { description: 'The queue, as GET /my-work/queue.' } },
+      },
+    },
     '/my-work/pr/{num}': {
       parameters: [{
         name: 'num', in: 'path', required: true, schema: { type: 'integer' },
@@ -3805,6 +3885,14 @@ const OPENAPI = {
         summary:     "One Jira attachment's bytes.",
         description: 'The reporter\'s screenshots, HARs and logs. Fetched through here with the token (external-services-api holds it), because jira.suse.com wants a bearer token and a browser has no way to attach one to an <img>. 503 while external-services-api is not answering.',
         responses:   { 200: { description: 'The file.' } },
+      },
+    },
+    '/my-work/jira/queue': {
+      get: {
+        operationId: 'jiraQueue',
+        summary:     'The SURE bugs the UI team owns, by the team\'s saved filters.',
+        description: '`myself` and one search per filter (New, To Review, Waiting for Reporter, To Do, All), held a minute and shared; `?fresh=1` reads them again now. `configured` is false when there is no Jira token or Jira refused it; a filter that fails carries its own `error`. 503 while external-services-api is not answering. Watchable.',
+        responses:   { 200: { description: '`{ login, dashboardUrl, configured, categories: [{ id, label, filterId, hint, action, needsProject, url, total, bugs, error? }] }`.' } },
       },
     },
     '/my-work/jira/changes': {
@@ -4929,7 +5017,11 @@ function kickGithubWanted() {
  * there before any read - see ghWrite in ext-api/github-service.mjs. As the caller.
  */
 async function ghWrite(body) {
-  return githubCall('/github/write', { method: 'POST', body, timeoutMs: 125_000 });
+  const answer = await githubCall('/github/write', { method: 'POST', body, timeoutMs: 125_000, ...(body?.action === 'set-issue-status' ? { what: 'issueStatus' } : {}) });
+
+  myWorkWritten(body, answer);
+
+  return answer;
 }
 
 /** GET /system/external-services-api: what dev-api sees of the service, and what the service counts. */
@@ -7775,6 +7867,38 @@ const routes = [
   }],
   // Whether evidence can be uploaded at all, before a review is submitted rather than after.
   ['GET', /^\/github\/session$/, () => githubBrowserSession()],
+  /*
+   * The GitHub reads a page made itself, with the person's token, until step B4b: whose token it is,
+   * the pickers (a repository's collaborators, a search of GitHub's users, a repository's releases),
+   * the tracker's named issues, and the few live reads a review or a merge makes. Through
+   * external-services-api, as the caller; the pickers held ten minutes and the issues one
+   * (myWorkReads), the live reads not at all. The page needs no GitHub token for any of them.
+   */
+  ['GET', /^\/github\/viewer$/, async() => ({ login: await githubViewer() })],
+  ['GET', /^\/github\/read$/, async(m, url) => githubReadFor(url)],
+  ['GET', /^\/github\/collaborators$/, async(m, url) => {
+    const repo = myWorkRepoParam(url);
+
+    return { repo, collaborators: await myWorkSide.collaborators(repo) };
+  }],
+  ['GET', /^\/github\/users$/, async(m, url) => {
+    const q = String(url.searchParams.get('q') || '').trim().replace(/^@/, '');
+    const limit = Math.min(Math.max(Math.floor(Number(url.searchParams.get('limit')) || 8), 1), 30);
+
+    // Two characters at least, and only what a login can hold: anything else finds nobody worth offering.
+    return { q, users: q.length >= 2 && /^[A-Za-z0-9-]+$/.test(q) ? await myWorkSide.users(q, limit) : [] };
+  }],
+  ['GET', /^\/github\/releases$/, async(m, url) => {
+    const repo = myWorkRepoParam(url);
+    const limit = Math.min(Math.max(Math.floor(Number(url.searchParams.get('limit')) || 30), 1), 100);
+
+    return { repo, releases: await myWorkSide.releases(repo, limit) };
+  }],
+  ['GET', /^\/github\/issues$/, async(m, url) => githubIssuesFor(url)],
+  // My Work's queues, served here since step B4b: GitHub's from the events poll, Jira's held a minute.
+  ['GET', /^\/my-work\/queue$/, async() => myWorkQueueAnswer()],
+  ['POST', /^\/my-work\/queue\/refresh$/, async() => myWorkQueueRefresh()],
+  ['GET', /^\/my-work\/jira\/queue$/, async(m, url) => myWorkJiraQueue(url.searchParams.get('fresh') === '1')],
   ['GET', /^\/my-work\/pr\/(\d+)\/comments$/, async(m) => (await localComments(Number(m[1]))).map(decorate)],
   /*
    * When the comments last changed, and nothing else.
@@ -9444,6 +9568,11 @@ const WATCHABLE = [
   [/^\/github\/items$/, 60_000],
   [/^\/github\/items\/[\w.-]+\/[\w.-]+\/\d+$/, 60_000],
   [/^\/github\/status$/, 10_000],
+  // My Work's queues (step B4b). The GitHub one is pushed when the events poll or a side read moves
+  // it (myWorkQueuePublish); the minute is the floor, and how soon a late poll is said. The Jira one
+  // is read again when its minute's hold has run out, while a page watches it.
+  [/^\/my-work\/queue$/, 60_000],
+  [/^\/my-work\/jira\/queue$/, 60_000],
   // Workspace setups: pushed as each one moves (wsSetupPublish); the floor is for another replica's.
   [/^\/workspaces\/setup$/, 15_000],
   [/^\/workspaces\/[a-z0-9-]+\/setup$/, 15_000],
@@ -10523,18 +10652,25 @@ async function lightGithubRead(me) {
   const nodes = new Map();
   const hints = {};
   const counts = {};
+  // Each set's items in the order its search gave them: My Work's sections since step B4b, which
+  // are these four searches and draw in their order.
+  const order = {};
 
   for (const set of Object.keys(queries)) {
     let page = first[set];
     let pages = 1;
 
     counts[set] = page?.issueCount ?? 0;
+    order[set] = [];
     for (;;) {
       for (const node of page?.nodes || []) {
         if (!node?.id) {
           continue;
         }
         nodes.set(node.id, node);
+        if (!hints[node.id]?.[set]) {
+          order[set].push(node.id);
+        }
         hints[node.id] = { ...(hints[node.id] || {}), [set]: true };
       }
       // Five pages is five hundred items in one set, which is past anything one person is part of
@@ -10571,7 +10707,9 @@ async function lightGithubRead(me) {
   }
   counts.workspaces = extra.length;
 
-  return { nodes: [...nodes.values()], hints, counts };
+  return {
+    nodes: [...nodes.values()], hints, counts, order,
+  };
 }
 
 /**
@@ -10608,10 +10746,11 @@ async function pollGithubEvents(force = false) {
     const now = new Date().toISOString();
     const light = await lightGithubRead(me);
     const full = auto.polls % FULL_EVERY === 0;
-    const ids = itemsToRead(held.items, light.nodes, { full });
-    // What actually moved, as opposed to what a full poll reads anyway: those workspaces' pull
-    // requests are read again for their stage. A full poll is not a reason to.
-    const moved = new Set(full ? itemsToRead(held.items, light.nodes) : ids);
+    // Also every item held without what My Work's queue draws of it (step B4b): read whole once.
+    const ids = itemsToRead(held.items, light.nodes, { full, reread: myWorkShowStale });
+    // What actually moved, as opposed to what a full poll, or one filling in the queue's fields, reads
+    // anyway: those workspaces' pull requests are read again for their stage. Neither is a reason to.
+    const moved = new Set(itemsToRead(held.items, light.nodes));
     const nodes = [];
     const gone = [];
 
@@ -10651,8 +10790,15 @@ async function pollGithubEvents(force = false) {
       me, now, gone, hints
     });
 
+    // What My Work's queue draws of each item read whole, kept beside what its diff keeps; an item
+    // not read this poll keeps what it had (githubRound carries it as it was).
+    for (const node of nodes) {
+      if (round.items[node.id]) {
+        round.items[node.id] = { ...round.items[node.id], show: myWorkShow(node, me) };
+      }
+    }
     auto.state.github = {
-      items: round.items, baselined: round.baselined, sets: round.sets, polledAt: now, login: me,
+      items: round.items, baselined: round.baselined, sets: round.sets, polledAt: now, login: me, members: Object.fromEntries(MY_WORK_SETS.map((set) => [set, light.order?.[set] || []])),
     };
     await recordAutoEvents(round.events);
     auto.state.status.github = {
@@ -10667,8 +10813,9 @@ async function pollGithubEvents(force = false) {
       waitOut = true;
       auto.state.status.github = { ...status, polling: false, waiting: String(e.message).slice(0, 300) };
     } else {
+      // `waiting: ''`: a failure is the latest word, over any wait before it (myWorkPollState).
       auto.state.status.github = {
-        ...status, polling: false, ok: false, error: String(e?.message || e).slice(0, 300), at: new Date().toISOString(),
+        ...status, polling: false, ok: false, error: String(e?.message || e).slice(0, 300), waiting: '', at: new Date().toISOString(),
       };
     }
   } finally {
@@ -10681,7 +10828,134 @@ async function pollGithubEvents(force = false) {
     auto.state.status.github.next = new Date(auto.pollNext).toISOString();
     delete auto.state.status.github.polling;
     autoSaveState();
+    // My Work's queue is this poll's answer: its pages are told now. The hub sends only what moved.
+    myWorkQueuePublish();
   }
+}
+
+// ── My Work's queues ────────────────────────────────────────────────────────────────────────
+//
+// Step B4b of the data-model refactor (proposed-model.md, step 16): My Work and Focus read the
+// person's GitHub queue from here rather than asking GitHub themselves with the person's token, and
+// My Work's Jira queue is assembled here once a minute for every page rather than by each page.
+//
+// The GitHub queue is the events poll's answer (pollGithubEvents above): its four searches decide who
+// is in which section, and its whole read of each item carries what a row draws. So the queue and
+// the automations agree on what "asked to review" means, and a page is pushed the queue when the poll
+// moves it rather than reading it on a timer. What the poll does not ask - the unassigned pool and the
+// board statuses - is read as the page read it, held five minutes (my-work-queue.mjs, myWorkReads),
+// with the pickers and the few live reads a page still needs. One person per cluster, as the code has
+// always described itself (refactor-plan.md, the owner's open questions): one watch set, one queue.
+
+/** The side reads and the pickers, through external-services-api; a side read that moves the queue pushes it. */
+const myWorkSide = myWorkReads({
+  graphql: (query, variables) => graphqlPartial(query, variables),
+  rest:    (apiPath) => ghRest('GET', apiPath),
+  changed: () => myWorkQueuePublish(),
+});
+
+/** Tell every page watching My Work's GitHub queue to read it again; the hub sends only what moved. */
+function myWorkQueuePublish() {
+  hubPublish((pathname) => pathname === '/my-work/queue');
+}
+
+/** GET /my-work/queue: the poll's snapshot as My Work's sections (myWorkQueue), from any process. */
+async function myWorkQueueAnswer() {
+  autoFresh();
+  const { pool, boards } = await myWorkSide.sides();
+
+  return myWorkQueue({ github: auto.state?.github, status: auto.state?.status?.github, pool, boards });
+}
+
+/**
+ * POST /my-work/queue/refresh: a page's Refresh. The poll reads GitHub now (the lease holder's; any
+ * other process asks it, as POST /automations/events/poll does) and the side reads are read again.
+ */
+async function myWorkQueueRefresh() {
+  autoFresh();
+  if (auto.holder) {
+    await pollGithubEvents(true);
+  } else {
+    auto.pollNext = 0;
+  }
+  await myWorkSide.sides({ force: true });
+  myWorkQueuePublish();
+
+  return myWorkQueueAnswer();
+}
+
+/**
+ * A page changed something on GitHub (POST /github/write): the poll looks again within seconds rather
+ * than in up to three minutes, so a merged pull request leaves My Work as soon as GitHub says so. A
+ * board status the write set is shown at once.
+ */
+function myWorkWritten(body, answer) {
+  // Not while the poll is waiting out a short rate limit: that wait is the dashboard's own reads' margin.
+  if (!(auto.rate?.remaining < 200)) {
+    auto.pollNext = Math.min(auto.pollNext, Date.now() + MY_WORK_WRITE_POLL_MS);
+  }
+  if (body?.action === 'set-issue-status' && answer?.answer) {
+    myWorkSide.boardMoved(String(body.item?.repo || ''), Number(body.item?.number), answer.answer);
+  }
+}
+
+/** How soon after a page's write the poll looks: long enough for GitHub's search to have it. */
+const MY_WORK_WRITE_POLL_MS = 5_000;
+
+/** The Jira queue, held a minute and shared: what one read of myself and the five filters said. */
+const JIRA_QUEUE_HOLD_MS = 60_000;
+const jiraQueueHeld = { at: 0, answer: null, flight: null };
+
+/**
+ * GET /my-work/jira/queue: `myself` and one search per filter (jira-queue.mjs), through
+ * external-services-api, held JIRA_QUEUE_HOLD_MS for every page; `?fresh=1` reads it again now. A
+ * read that fails is thrown, not held, so the page keeps the queue it drew and says why.
+ */
+async function myWorkJiraQueue(fresh = false) {
+  if (!fresh && jiraQueueHeld.answer && Date.now() - jiraQueueHeld.at < JIRA_QUEUE_HOLD_MS) {
+    return jiraQueueHeld.answer;
+  }
+  jiraQueueHeld.flight ||= jiraQueueRead({ jira: (pathAndQuery) => jiraFetch(pathAndQuery), base: JIRA_BASE, daysSince: businessDaysSince })
+    .then((answer) => {
+      Object.assign(jiraQueueHeld, { at: Date.now(), answer });
+
+      return answer;
+    })
+    .finally(() => {
+      jiraQueueHeld.flight = null;
+    });
+
+  return jiraQueueHeld.flight;
+}
+
+/** `?repo=owner/name`, or the 400 that says what is wanted. */
+function myWorkRepoParam(url, fallback = '') {
+  const repo = url.searchParams.get('repo') || fallback;
+
+  if (!REPO_NAME.test(repo)) {
+    throw failure(400, '?repo=owner/name is wanted.');
+  }
+
+  return repo;
+}
+
+/** GET /github/read?path=: one of the few GitHub reads a page makes live (myWorkReadPath), as the caller. */
+async function githubReadFor(url) {
+  const apiPath = myWorkReadPath(url.searchParams.get('path'));
+
+  if (!apiPath) {
+    throw failure(403, 'dev-api reads only a pull request, its files, and a commit\'s check runs and status for a page: ?path=/repos/owner/name/pulls/1.');
+  }
+
+  return ghRest('GET', apiPath);
+}
+
+/** GET /github/issues?repo=&numbers=: named issues of one repository, as the tracker draws them. */
+async function githubIssuesFor(url) {
+  const repo = myWorkRepoParam(url);
+  const numbers = [...new Set(String(url.searchParams.get('numbers') || '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 100);
+
+  return { repo, issues: numbers.length ? await myWorkSide.tracked(repo, numbers) : [] };
 }
 
 /** What is kept of the stage store: the fields an event names, not everything a record holds. */
