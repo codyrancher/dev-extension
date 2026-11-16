@@ -1649,6 +1649,22 @@ read `/live` yet. A live tab's login page lacks `design/login.css` (the phone la
 product starts before the sign-in. A Developer Load of another stable version on a started page is refused by
 the first-claim rule, where before it started a second product on top.
 
+#### Phase 2, verified (0.3.805)
+
+- The Chrome rig (`scripts/livedev-p2-rig.sh`) rerun before the release: all 15 scenarios hold - exactly one product per page in both
+  load orders and after a second `loadPlugins`, the declining bundle with no timers, styles or plugin calls.
+- Live, a stable tab: My Work drew its rows, Focus its deck (6 cards), `__devChannel` `{active: stable, wanted: stable}`, no pill; a
+  finding filed on throwaway `lte-pr-110` moved the rail 0 -> 1 in 253 ms with `prFrames()` moving; a scratch conversation's terminal
+  echoed 10/10 keystrokes (median 9 ms); `__devCalls.report(5)` 46.6/min against 0.3.804's 46.4, every group within noise.
+- `?dev-channel=live` with no live plugin: `sessionStorage` live, `__devChannel` falls back with "the live build is not running", the pill
+  says so with Stable ↩; My Work drew; the rail moved 1 -> 2 in 251 ms; the terminal echoed 10/10 (median 8 ms); the channel held across
+  the workspace pages and a reload. Stable ↩: one reload, a stable tab with no pill.
+- **Found:** the `?dev-channel=` parameter is NOT stripped from the address in the real dashboard (the router writes its first address
+  back; the second strip on `router.isReady()` does not take). Harmless now; in Phase 3 it would turn a fallback reload of a live build
+  that throws into a loop (the parameter re-sets live and clears the note on every load). Phase 3 fixes it first, and every fallback
+  reload drops the parameter. (The script's Focus route-change check found no Focus link; three of its four failures follow from that.)
+- Not run: the `--signin` check (it mints and logs out test tokens); the rig covers the sequence with the shell's own loader code.
+
 ### Phase 3: the live plugin, the wrapper and the switch
 
 - **Changes:** dev-api writes UIPlugin `dev-extension-live` when the slot's first build is ok, rewrites its endpoint on a new binding, and
