@@ -3,3 +3,6 @@ dist-pkg/
 # A workspace's layout (ai-skills-priv's layout.mjs) writes its skills, rules and settings into the
 # checkout's .claude/, and they belong to the workspace, not to this repository.
 .claude/
+# build-pkg.sh links the shell into the package while it builds, and the extension-live tool keeps that link for
+# as long as it watches; it is a link into node_modules, never source.
+pkg/dev-extension/.shell

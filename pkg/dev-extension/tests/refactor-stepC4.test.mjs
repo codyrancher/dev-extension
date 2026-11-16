@@ -67,6 +67,7 @@ import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
 import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
 import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
 import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs';
+import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkg = path.join(here, '..');
@@ -1370,7 +1371,7 @@ test('the process writes to dev-api from the forwarding route alone, and the siz
   // step 21 its prefs PUT, the instance it was made from and its spec.
   assert.ok(share > 1_000 && share < 8_000, `C4a's pieces of dev-api: ${ share } bytes`);
   // C4b's automation writes came after, measured out as this measures C4a's (tests/c4b-share.mjs).
-  assert.ok(devSource.length - share - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED <= C3_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C4a's`);
+  assert.ok(devSource.length - share - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED <= C3_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C4a's`);
   // external-services-api is as B4c left it.
   const ext = read('ext-api.generated.ts');
 

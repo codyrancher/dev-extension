@@ -90,6 +90,9 @@ import { withoutReviewAction } from '../automation-scripts.mjs';
 import { VPN_NAME, VPN_CONTROL_PORT, vpnObjects } from '../vpn-pod.mjs';
 import { TOOL_LIMITS, toolLimit, toolSlotRefusal } from '../tool-limits.mjs';
 import {
+  LIVE_SLOT_KIND, LIVE_SLOT_IDLE_MS, liveSlotBinding, liveSlotUrl, liveSlotRecord, liveSlotStartRefusal, liveSlotHoldRefusal, liveSlotRetry, liveSlotFollow,
+} from './live-slot.mjs';
+import {
   strataInit, strataNotes, strataNote, strataCreateNote, strataUpdateNote, strataDeleteNote, strataRestoreNote,
   strataLabels, strataCreateLabel, strataUpdateLabel, strataDeleteLabel, strataAddNoteLabel, strataRemoveNoteLabel,
   strataLineLabels, strataAddLineLabel, strataLabelLines, strataRemoveLineLabel, strataAddImage, strataImage,
@@ -2694,6 +2697,34 @@ const OPENAPI = {
         operationId: 'toolLogs',
         summary:     'What the tool\'s pod has printed. `?tail=` to bound it.',
         responses:   { 200: { description: 'The log.' } },
+      },
+    },
+    /*
+     * The live slot (live dev, Phase 1): the one `extension-live` tool, which builds this extension from a
+     * dev-extension-priv workspace and serves its last good build. `bin/live` reads these.
+     */
+    '/live': {
+      get: {
+        operationId: 'liveSlot',
+        summary:     'Who holds the live slot, what its tool is doing, and where its build is.',
+        description: [
+          '`state` is off (nothing holds it), starting, waiting (for the workspace\'s install, or the load gate),',
+          'building, ok, failed (the build before it is still served), or stopping. `build` is the tool\'s own',
+          'status: `build` the last attempt, `current` the newest good build, `serving` what its entry serves (a',
+          'held build while a hold lasts), `startedAt` when the last attempt started, `ms` how long it took, the',
+          'first `errors`, and the commit (`sha`, `dirty`). Pushed on the hub as the tool reports each build.',
+          'The owner starts and stops the slot with POST and DELETE /tools/{workspace}/extension-live from the',
+          'dashboard; a start from a workspace is refused.',
+        ].join('\n'),
+        responses: { 200: { description: 'The slot, or `state: off`.' } },
+      },
+    },
+    '/live/hold/{minutes}': {
+      post: {
+        operationId: 'liveSlotHold',
+        summary:     'Keep serving the build served now while you measure it: 1 to 30 minutes, 0 lets go.',
+        description: 'From the slot\'s own workspace, or a page. The tool\'s lease is made to outlast the hold.',
+        responses:   { 200: { description: 'The slot, with `build.hold`.' }, 409: { description: 'Nothing holds the slot.' } },
       },
     },
     '/skills': {
@@ -5524,17 +5555,20 @@ const DEFAULT_LEASE_MINUTES = 90;
 // longer is renewed, which costs one command and means somebody said so twice.
 const MAX_LEASE_MINUTES = 8 * 60;
 
-/** The Apps the pod-backed tools are rendered from. `browser` has no pod; see below. */
+/**
+ * The Apps the pod-backed tools are rendered from. `browser` has no pod; see below. `extension-live` is the
+ * live build of this extension (live dev, Phase 1): one for the cluster, started by the owner only (startTool).
+ */
 const TOOL_APPS = {
-  'dev-server': 'lte-dev-server', storybook: 'lte-storybook', rancher: 'lte-rancher', firefox: 'lte-firefox',
+  'dev-server': 'lte-dev-server', storybook: 'lte-storybook', rancher: 'lte-rancher', firefox: 'lte-firefox', [LIVE_SLOT_KIND]: 'lte-extension-live',
 };
 const TOOL_KINDS = [...Object.keys(TOOL_APPS), 'browser', 'rancher-master'];
 /** Where each tool answers, which is also what its Service publishes. */
 const TOOL_PORTS = {
-  'dev-server': 8005, storybook: 6006, rancher: 443, firefox: 3000,
+  'dev-server': 8005, storybook: 6006, rancher: 443, firefox: 3000, [LIVE_SLOT_KIND]: 80,
 };
 const TOOL_SCHEMES = {
-  'dev-server': 'https', storybook: 'http', rancher: 'https', firefox: 'http',
+  'dev-server': 'https', storybook: 'http', rancher: 'https', firefox: 'http', [LIVE_SLOT_KIND]: 'http',
 };
 /**
  * Where a tool is driven, when that is somewhere other than where it is read.
@@ -5867,7 +5901,9 @@ async function toolLogs(workspace, kind, tail = 60) {
   }
 
   const lines = Math.min(Math.max(Number(tail) || 60, 1), 2000);
-  const log = await k8sText(`/api/v1/namespaces/${ namespace }/pods/${ pod.metadata.name }/log?tailLines=${ lines }`).catch((e) => `could not read the log: ${ e.message }`);
+  // The live build's pod has two containers, and a pod log of more than one must name which: the build's is the one worth reading.
+  const container = kind === LIVE_SLOT_KIND ? '&container=build' : '';
+  const log = await k8sText(`/api/v1/namespaces/${ namespace }/pods/${ pod.metadata.name }/log?tailLines=${ lines }${ container }`).catch((e) => `could not read the log: ${ e.message }`);
 
   return { kind, workspace, pod: pod.metadata.name, log };
 }
@@ -5905,12 +5941,17 @@ async function toolHolders(kind) {
 }
 
 async function toolsOf(workspace) {
-  return Promise.all(TOOL_KINDS.map((kind) => toolState(workspace, kind).catch((e) => ({ kind, workspace, error: e.message }))));
+  const tools = await Promise.all(TOOL_KINDS.map((kind) => toolState(workspace, kind).catch((e) => ({ kind, workspace, error: e.message }))));
+
+  // The live slot is one for the cluster and the owner's to start, so a workspace lists it only while it holds
+  // it: `tools` in every other workspace would otherwise offer an agent a tool it can never start.
+  return tools.filter((tool) => tool.kind !== LIVE_SLOT_KIND || tool.running);
 }
 
-/** A workspace's tools moved (every workspace's, with none named): its watched /tools path reads now. */
+/** A workspace's tools moved (every workspace's, with none named): its watched /tools path reads now, and /live. */
 function toolsMoved(workspace = '') {
   hubPublish((p) => (workspace ? p === `/tools/${ workspace }` : p.startsWith('/tools/')));
+  liveSlotMoved();
 }
 
 /**
@@ -5919,7 +5960,7 @@ function toolsMoved(workspace = '') {
  * Idempotent on purpose: an agent that asks twice, or a page whose button was pressed twice,
  * should get the tool and a fresh lease rather than an error about a namespace that exists.
  */
-async function startTool(workspace, kind, body = {}) {
+async function startTool(workspace, kind, body = {}, req = null) {
   if (!TOOL_KINDS.includes(kind)) {
     throw failure(400, `There is no ${ kind } tool. There is ${ TOOL_KINDS.join(', ') }.`);
   }
@@ -5928,6 +5969,17 @@ async function startTool(workspace, kind, body = {}) {
 
   if (!instance) {
     throw failure(404, `There is no workspace called ${ workspace } to attach a tool to.`);
+  }
+  // The live slot is the owner's to bind (decision 3): from a page, through the aggregator, on a checkout of
+  // this extension. Asked before the ceiling, so an agent is told why, not who holds it.
+  if (kind === LIVE_SLOT_KIND) {
+    const refused = liveSlotStartRefusal({
+      fromPage: !!req?.devCaller, callerWorkspace: req?.devCaller ? '' : (await callerOf(req)).workspace, workspace, repo: instance.spec?.values?.repo || '',
+    });
+
+    if (refused) {
+      throw failure(refused.status, refused.message);
+    }
   }
 
   if (kind === 'browser') {
@@ -6134,6 +6186,172 @@ async function reapTools() {
     }
   }
 
+}
+
+// -- The live slot (live dev, Phase 1) --------------------------------------------------------
+//
+// One `extension-live` tool for the whole cluster builds this extension from a dev-extension-priv workspace and
+// serves its last good build (lte.ts, extensionLiveToolApp). GET /live says who holds it, what the tool is doing
+// and where its build is. The build's state comes from the tool's own /events, followed over one connection by
+// every process, as each follows external-services-api's stream, so each process pushes /live to the pages on
+// its own hub. Nothing is followed while nothing holds the slot. The pieces are live-slot.mjs's.
+
+/** This process's view of the slot's build: the namespace it follows, the last status it said, the connection. */
+const liveSlotHeld = {
+  namespace: '', status: null, open: false, since: '', frames: 0, ended: '', wake: null, stop: null,
+};
+
+/** Who holds the slot, from the informer's copy; undefined while it has none, so the caller may LIST. */
+function liveSlotNow() {
+  const listed = kubeList('toolNamespaces');
+
+  return listed ? liveSlotBinding(listed.items) : undefined;
+}
+
+async function liveSlotBound() {
+  const now = liveSlotNow();
+
+  if (now !== undefined) {
+    return now;
+  }
+  const list = await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(`${ LABEL_TOOL }=${ LIVE_SLOT_KIND }`) }`).catch(() => null);
+
+  return list ? liveSlotBinding(list.items) : null;
+}
+
+/** The tool's server, inside the cluster. */
+function liveSlotServer(binding) {
+  return liveSlotUrl(binding.namespace, TOOL_PORTS[LIVE_SLOT_KIND]);
+}
+
+/** Wait `ms`, or until the tool namespaces move (liveSlotMoved), whichever is first. */
+function liveSlotWait(ms) {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      liveSlotHeld.wake = null;
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+
+    liveSlotHeld.wake = done;
+  });
+}
+
+/**
+ * The tool namespaces moved: /live is read again, the follower looks again, and a connection to a tool that is
+ * no longer the slot's (stopped, going, or another workspace's) is closed.
+ */
+function liveSlotMoved() {
+  const now = liveSlotNow();
+
+  if (liveSlotHeld.stop && (!now || now.removing || now.namespace !== liveSlotHeld.namespace)) {
+    liveSlotHeld.stop.abort();
+  }
+  liveSlotHeld.wake?.();
+  hubPublish((p) => p === '/live');
+}
+
+/** A status the followed tool said. */
+function liveSlotFrame(namespace, frame) {
+  if (namespace !== liveSlotHeld.namespace) {
+    return;
+  }
+  liveSlotHeld.status = frame;
+  liveSlotHeld.frames++;
+  hubPublish((p) => p === '/live');
+}
+
+/** The tool's /events, followed for as long as this process runs and the slot is held. */
+async function followLiveSlot() {
+  let retryMs = 0;
+
+  for (;;) {
+    const binding = liveSlotNow();
+
+    if (!binding || binding.removing) {
+      if (liveSlotHeld.namespace) {
+        Object.assign(liveSlotHeld, {
+          namespace: '', status: null, open: false, since: '', frames: 0, ended: '',
+        });
+        hubPublish((p) => p === '/live');
+      }
+      retryMs = 0;
+      await liveSlotWait(LIVE_SLOT_IDLE_MS);
+      continue;
+    }
+    if (binding.namespace !== liveSlotHeld.namespace) {
+      Object.assign(liveSlotHeld, {
+        namespace: binding.namespace, status: null, frames: 0, ended: '',
+      });
+    }
+    const stop = new AbortController();
+    const opened = Date.now();
+
+    Object.assign(liveSlotHeld, { stop, open: true, since: new Date(opened).toISOString() });
+    const why = await liveSlotFollow({
+      url: `${ liveSlotServer(binding) }/events`, get: fetch, signal: stop.signal, onFrame: (frame) => liveSlotFrame(binding.namespace, frame),
+    });
+
+    Object.assign(liveSlotHeld, { stop: null, open: false, ended: why });
+    hubPublish((p) => p === '/live');
+    retryMs = liveSlotRetry(retryMs, Date.now() - opened);
+    await liveSlotWait(retryMs);
+  }
+}
+
+/** GET /live. A process that has not heard the tool yet asks its /status once, so the answer is never blank. */
+async function liveSlotAnswer() {
+  const binding = await liveSlotBound();
+  const tool = binding ? await podTool(binding.workspace, LIVE_SLOT_KIND).catch(() => null) : null;
+  let status = binding && liveSlotHeld.namespace === binding.namespace ? liveSlotHeld.status : null;
+
+  if (binding && !status && tool?.ready) {
+    status = await fetch(`${ liveSlotServer(binding) }/status`, { signal: AbortSignal.timeout(3000) })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+  }
+
+  return liveSlotRecord({
+    binding, tool, status, following: liveSlotHeld.namespace === binding?.namespace ? liveSlotHeld : null,
+  });
+}
+
+/**
+ * POST /live/hold/<minutes>: keep serving the build served now while an agent measures it (0 lets go). From the
+ * slot's own workspace or a page; passed to the holder like any write. The lease is made to outlast the hold.
+ */
+async function liveSlotHold(minutes, req) {
+  const refused = liveSlotHoldRefusal(minutes);
+
+  if (refused) {
+    throw failure(400, refused);
+  }
+  const binding = await liveSlotBound();
+
+  if (!binding || binding.removing) {
+    throw failure(409, 'Nothing holds the live slot: the owner starts extension-live from the dashboard.');
+  }
+  const caller = req?.devCaller ? '' : (await callerOf(req)).workspace;
+
+  if (caller && caller !== binding.workspace) {
+    throw failure(403, `The live slot is ${ binding.workspace }'s; hold it from there.`);
+  }
+  const answer = await fetch(`${ liveSlotServer(binding) }/hold/${ minutes }`, { method: 'POST', signal: AbortSignal.timeout(5000) })
+    .catch((e) => {
+      throw failure(503, `The live build's server is not answering: ${ e.message || e }`);
+    });
+  const said = await answer.json().catch(() => null);
+
+  if (!answer.ok) {
+    throw failure(answer.status === 409 || answer.status === 400 ? answer.status : 502, String(said?.error || `the live build's server answered ${ answer.status }`));
+  }
+  if (minutes && !(Date.parse(binding.expires || '') >= Date.now() + (minutes + 5) * 60_000)) {
+    await renewTool(binding.workspace, LIVE_SLOT_KIND, minutes + 5);
+  }
+  liveSlotFrame(binding.namespace, said);
+
+  return liveSlotAnswer();
 }
 
 // -- HTTP ------------------------------------------------------------------------------------
@@ -8343,10 +8561,13 @@ const routes = [
     return { installed: false };
   }],
   ['GET', /^\/tools\/([a-z0-9-]+)\/([a-z-]+)$/, async(m) => toolState(m[1], m[2])],
-  ['POST', /^\/tools\/([a-z0-9-]+)\/([a-z-]+)$/, async(m, url, body) => startTool(m[1], m[2], body)],
+  ['POST', /^\/tools\/([a-z0-9-]+)\/([a-z-]+)$/, async(m, url, body, req) => startTool(m[1], m[2], body, req)],
   ['POST', /^\/tools\/([a-z0-9-]+)\/([a-z-]+)\/renew$/, async(m, url, body) => renewTool(m[1], m[2], body?.minutes)],
   ['GET', /^\/tools\/([a-z0-9-]+)\/([a-z-]+)\/logs$/, async(m, url) => toolLogs(m[1], m[2], url.searchParams.get('tail'))],
   ['DELETE', /^\/tools\/([a-z0-9-]+)\/([a-z-]+)$/, async(m) => stopTool(m[1], m[2])],
+  // The live slot (live dev, Phase 1): who holds it, the tool, and its build; and a hold on the build served now.
+  ['GET', /^\/live$/, async() => liveSlotAnswer()],
+  ['POST', /^\/live\/hold\/(\d{1,3})$/, async(m, url, body, req) => liveSlotHold(Number(m[1]), req)],
 
   // The harness's /my-work API, as far as its skills need it.
   ['GET', /^\/rancher\/versions$/, (m, url) => rancherVersions(url)],
@@ -10250,6 +10471,9 @@ const WATCHABLE = [
   // Published by start, stop, renew and the reaper (toolsMoved); read often only while a leased
   // tool is coming up or going, which nothing announces.
   [/^\/tools\/[a-z0-9-]+$/, toolsWatchEvery],
+  // The live slot: pushed by every status the tool says and by the tool namespaces moving (liveSlotMoved), so
+  // the floor is only for a change neither announced.
+  [/^\/live$/, 30_000],
   [/^\/focus$/, 10_000],
   // A person's preferences: pushed by every PATCH (step 13), so the floor is only for a change that came
   // another way (a hand edit, a write the other pod made in a roll), and is as late as a tab's
@@ -17204,6 +17428,8 @@ server.listen(PORT, () => {
   // stream, to push what moved to the pages on its own hub, and the one holding the lease says who
   // wants what. See followGithub.
   setTimeout(() => followGithub().catch((e) => console.error('[dev-api] external-services-api\'s change stream stopped:', e.message || e)), 4_000);
+  // The live slot's build, followed by every process while the slot is held (followLiveSlot); idle otherwise.
+  setTimeout(() => followLiveSlot().catch((e) => console.error('[dev-api] the live slot\'s follower stopped:', e.message || e)), 6_000);
   setTimeout(kickGithubWanted, 10_000);
   setInterval(kickGithubWanted, GITHUB_WANTED_MS);
   // Workspace setups: anything a restart interrupted is picked up where it was, then every few seconds.

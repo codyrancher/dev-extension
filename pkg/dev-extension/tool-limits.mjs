@@ -10,8 +10,17 @@
  * start, the Tools page reads the same numbers for its "2 of 3 in use", and node --test loads it.
  */
 
-/** Ceilings, by tool kind. A kind not listed has none. */
-export const TOOL_LIMITS = { 'dev-server': 3 };
+/**
+ * Ceilings, by tool kind. A kind not listed has none.
+ *
+ * `extension-live` is the live build of the Dev extension (docs/live-dev/plan.md, Phase 1): one for the whole
+ * cluster, and a slot of its own outside the agents' three dev servers, so an experiment never waits on them
+ * and they never wait on it (the owner's decisions 2 and 8).
+ */
+export const TOOL_LIMITS = { 'dev-server': 3, 'extension-live': 1 };
+
+/** What a refusal calls each kind with a ceiling, in the plural it takes. */
+const TOOL_LIMIT_LABELS = { 'dev-server': 'dev servers', 'extension-live': 'live builds' };
 
 /** The ceiling for a kind, or 0 for none. */
 export function toolLimit(kind) {
@@ -47,12 +56,17 @@ export function toolSlotRefusal(kind, workspace, holders = [], now = Date.now())
   if (!limit || holders.some((h) => h.workspace === workspace) || holders.length < limit) {
     return '';
   }
-  const label = kind === 'dev-server' ? 'dev servers' : `${ kind } tools`;
+  const label = TOOL_LIMIT_LABELS[kind] || `${ kind } tools`;
   const who = holders
     .slice()
     .sort((a, b) => (Date.parse(a.expires) || Infinity) - (Date.parse(b.expires) || Infinity))
     .map((h) => `${ h.workspace } (lease ends ${ leaseLeft(h.expires, now) })`)
     .join(', ');
+
+  // One slot reads as one: "All 1 live builds are in use" would be the sentence a person stops at.
+  if (limit === 1) {
+    return `The ${ kind } slot is in use: ${ who }. Only one runs at a time, cluster-wide: stop that one first (DELETE /tools/<its workspace>/${ kind }), or wait for its lease to end.`;
+  }
 
   return `All ${ limit } ${ label } are in use: ${ who }. One has to be stopped first - \`tools stop ${ kind }\` in its workspace, or Stop on the Tools page - or wait for a lease to end.`;
 }

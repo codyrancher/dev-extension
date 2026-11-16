@@ -64,6 +64,8 @@ function asConcrete(spec) {
     .replace(/\{key\}/g, 'SURE-1')
     .replace(/\{attachmentId\}/g, '7')
     .replace(/\{pageId\}/g, '7')
+    // A hold's length is whole minutes in the route (live dev, Phase 1).
+    .replace(/\{minutes\}/g, '10')
     // Any other placeholder, camelCase included - `{checkId}` is one, and a lower-case-only
     // pattern silently left it in the path and then called the route missing.
     .replace(/\{[A-Za-z]+\}/g, 'thing');

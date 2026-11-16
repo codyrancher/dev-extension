@@ -36,6 +36,7 @@ import { uiAggDevApiUrl } from '../ui-aggregator-write.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { step21Share, STEP21_SCATTERED, STEP17_DEV_API } from './step21-share.mjs';
 import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs';
+import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -864,7 +865,7 @@ test('the sizes: dev-api as sent under its budget and grown by step 21\'s pieces
   const share = step21Share(devSource);
 
   assert.ok(share > 4_000 && share < 8_000, `step 21's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED <= STEP17_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 21's`);
+  assert.ok(devSource.length - share - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED <= STEP17_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 21's`);
   for (const name of ['function tokenRevokeFor(', 'function wsTokensHeld(', 'function wsKept(', 'async function captureArtifacts(', 'async function removeInside(']) {
     assert.ok(devSource.includes(name), name);
   }

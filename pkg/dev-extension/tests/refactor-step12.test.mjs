@@ -38,6 +38,7 @@ import { step14Share, STEP14_SCATTERED, STEP14_AGGREGATOR } from './step14-share
 import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
 import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
 import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs';
+import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -1106,6 +1107,8 @@ const WRITES = [
   ['POST /strata/notes/n-1/labels', true], ['DELETE /strata/notes/n-1/labels/l-1', true], ['POST /strata/notes/n-1/line-labels', true], ['POST /strata/notes/n-1/images', true],
   ['POST /strata/labels', true], ['PUT /strata/labels/l-1', true], ['DELETE /strata/labels/l-1', true],
   ['DELETE /strata/line-labels/l-1', true], ['DELETE /strata/images/i-1', true], ['POST /strata/backup', true],
+  // Live dev, Phase 1: an agent's hold on the live build, made by the holder like any write.
+  ['POST /live/hold/10', true],
 ];
 
 test('the static list of the writes the holder makes, against every write route server.mjs serves', () => {
@@ -1199,7 +1202,7 @@ test('the size budgets hold: dev-api as sent, grown by step 12\'s pieces; the ag
   const share = step12Share(devSource);
 
   assert.ok(share > 15_000 && share < 24_000, `step 12's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED <= STEP11_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 12's`);
+  assert.ok(devSource.length - share - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED <= STEP11_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 12's`);
   for (const name of ['function holderLeaseKeeper(', 'function writeForwardSend(', 'async function holderWrite(', 'function holderTook(', 'function holderLost(why) {']) {
     assert.ok(devSource.includes(name), name);
   }

@@ -26,6 +26,11 @@ import {
   WORKSPACE_PORT_ANNOTATION, WORKSPACE_SCHEME_ANNOTATION, DEV_API_IN_CLUSTER,
 } from './config/constants';
 import { WORKSPACE_VUE_CONFIG } from './workspace-config';
+// Before './api' on purpose: tests/livedev-phase0b.test.mjs runs this file's body from the line after that
+// import, with the names it uses given, so an import below it would be a statement it cannot run.
+import {
+  LIVE_TOOL_KIND, LIVE_SERVE_PORT, LIVE_SERVICE_PORT, LIVE_CONFIG_MAP, LIVE_CONFIG_PATH, liveConfigFiles,
+} from './live-tool.mjs';
 import { GITHUB_BROWSER_CDP } from './api';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -385,8 +390,11 @@ function toolService(kind: string, port: number): Json {
   });
 }
 
-/** The pod template every tool's Deployment shares: one replica, replaced rather than rolled. */
-function toolDeployment(kind: string, spec: Json): Json {
+/**
+ * The pod template every tool's Deployment shares: one replica, replaced rather than rolled. `annotations` go
+ * on the pod template, and only when given, so the tools that pass none render exactly as they always have.
+ */
+function toolDeployment(kind: string, spec: Json, annotations?: Record<string, string>): Json {
   return template('deployment.json', {
     apiVersion: 'apps/v1',
     kind:       'Deployment',
@@ -395,7 +403,7 @@ function toolDeployment(kind: string, spec: Json): Json {
       replicas: 1,
       selector: { matchLabels: { app: '${namespace}' } },
       strategy: { type: 'Recreate' },
-      template: { metadata: { labels: { app: '${namespace}', ...toolLabels(kind) } }, spec },
+      template: { metadata: { labels: { app: '${namespace}', ...toolLabels(kind) }, ...(annotations ? { annotations } : {}) }, spec },
     },
   });
 }
@@ -878,9 +886,131 @@ function rancherToolApp(): Json {
   };
 }
 
+/** What an agent and dev-api are told about the live build's server: its routes, all reached in the cluster. */
+function extensionLiveSpec(): string {
+  return [
+    'openapi: 3.1.0',
+    'info:',
+    '  title: Dev extension, live build',
+    '  version: "1"',
+    '  description: |',
+    '    The Dev extension built from this workspace\'s checkout (pkg/dev-extension) with webpack --watch,',
+    '    and its last good build served. One for the whole cluster: the owner starts it from the dashboard,',
+    '    and an agent reads it (dev-api\'s GET /live, or `live` in the workspace) and never starts it.',
+    '    Parameters are in the path, never the query.',
+    'servers:',
+    `  - url: http://<namespace>.<namespace>.svc:${ LIVE_SERVICE_PORT }`,
+    `    description: The tool's ClusterIP Service; the pod listens on ${ LIVE_SERVE_PORT }. Not on the node.`,
+    'paths:',
+    '  /entry.js:',
+    '    get:',
+    '      summary: The build being served, wrapped so a tab whose channel is not live runs none of it. no-cache, with an ETag.',
+    '  /status:',
+    '    get:',
+    '      summary: "{state: waiting|building|ok|failed, build, current, serving, startedAt, ms, errors, warnings, sha, dirty, hold}"',
+    '  /events:',
+    '    get:',
+    '      summary: The same status, as server-sent events, whenever it moves.',
+    '  /log/{lines}:',
+    '    get:',
+    '      summary: The end of the build\'s log.',
+    '  /hold/{minutes}:',
+    '    post:',
+    '      summary: Keep serving the build served now while you measure it; 0 lets go, 30 at most.',
+  ].join('\n');
+}
+
+/**
+ * The Dev extension itself, built live from a dev-extension-priv workspace (docs/live-dev/plan.md, §6.1).
+ *
+ * New in Phase 1, and an App of its own rather than a change to any other: a change to an App's spec renders
+ * every Installation of it again (step 11), and this reaches no tab yet. Two containers in one pod. `build`
+ * runs webpack --watch over the checkout as a UMD library, niced and behind the load gate, and installs
+ * nothing (it waits for the workspace's own install); LiveDonePlugin keeps each good build and names it
+ * current only once it is written and checked. `serve` hands out the current build, its chunks and its status,
+ * which dev-api follows for GET /live. Its Service is ClusterIP (decision F): the apiserver's proxy and dev-api
+ * are all that reach it, and a NodePort would put POST /hold on the node with nothing in front of it.
+ *
+ * No containerPort, as anywhere new in this product: the Service names the port by number, the probe too.
+ */
+function extensionLiveToolApp(): Json {
+  const files: Record<string, string> = liveConfigFiles();
+  // Both write to the tree's .live: the build its builds and status, the server only its hold (hold.json), which
+  // the build's sweep reads so a held build keeps its files.
+  const mounts = [
+    { name: 'work', mountPath: '/workspaces' },
+    { name: 'live-config', mountPath: LIVE_CONFIG_PATH, readOnly: true },
+  ];
+  const asOwner = (command: string) => ['/bin/sh', '-c', `exec setpriv --reuid=1000 --regid=1000 --init-groups ${ command }`];
+  // On the pod, so a start after a release that changed the files replaces the pod onto them; a start that
+  // changed nothing leaves the pod as it is.
+  const filesPrint = fingerprint(Object.keys(files).sort().map((k) => `${ k }\n${ files[k] }`).join('\n'));
+
+  return {
+    apiVersion: 'appsplus.io/v1alpha1',
+    kind:       'App',
+    metadata:   toolMeta(TOOL_APPS[LIVE_TOOL_KIND], true, extensionLiveSpec()),
+    spec:       {
+      description: 'The Dev extension built live from a dev-extension-priv workspace\'s checkout, with its last good build served for a live tab. One for the whole cluster, started by the owner and leased like any tool.',
+      values:      { workspace: '', image: 'node:24' },
+      valueLabels: { workspace: 'Workspace whose checkout it builds', image: 'Container image' },
+      templates:   [
+        toolNamespaceTemplate(LIVE_TOOL_KIND, LIVE_SERVICE_PORT, 'http'),
+        template('config.json', {
+          apiVersion: 'v1',
+          kind:       'ConfigMap',
+          metadata:   { name: LIVE_CONFIG_MAP, namespace: '${namespace}', labels: toolLabels(LIVE_TOOL_KIND) },
+          data:       files,
+        }),
+        toolDeployment(LIVE_TOOL_KIND, {
+          containers: [
+            {
+              name:       'build',
+              image:      '${image}',
+              // One library build of one package, not a dashboard: asked for well under the dev server's, and
+              // held to two cores so it can never take the node's. The memory ceiling is a first figure for
+              // Phase 1's check to measure; a webpack killed at its ceiling leaves the slot building forever.
+              resources:  { requests: { cpu: '500m', memory: '1536Mi' }, limits: { cpu: '2', memory: '4Gi' } },
+              command:    asOwner(`/bin/sh ${ LIVE_CONFIG_PATH }/build.sh`),
+              env:        [
+                { name: 'LIVE_WORKSPACE', value: '${workspace}' },
+                { name: 'NODE_OPTIONS', value: '--max_old_space_size=3072' },
+              ],
+              volumeMounts: mounts,
+            },
+            {
+              name:           'serve',
+              image:          '${image}',
+              resources:      { requests: { cpu: '10m', memory: '64Mi' }, limits: { cpu: '500m', memory: '512Mi' } },
+              command:        asOwner(`node ${ LIVE_CONFIG_PATH }/serve.js`),
+              env:            [
+                { name: 'LIVE_DIR', value: '/workspaces/${workspace}/.live' },
+                { name: 'LIVE_PORT', value: String(LIVE_SERVE_PORT) },
+              ],
+              volumeMounts:   mounts,
+              readinessProbe: {
+                httpGet: { path: '/healthz', port: LIVE_SERVE_PORT }, initialDelaySeconds: 2, periodSeconds: 5, failureThreshold: 3,
+              },
+            },
+          ],
+          volumes: [WORK_VOLUME, { name: 'live-config', configMap: { name: LIVE_CONFIG_MAP } }],
+        }, { 'dev.rancher.io/config': filesPrint }),
+        template('service.json', {
+          apiVersion: 'v1',
+          kind:       'Service',
+          metadata:   { name: '${namespace}', namespace: '${namespace}', labels: toolLabels(LIVE_TOOL_KIND) },
+          spec:       {
+            type: 'ClusterIP', selector: { app: '${namespace}' }, ports: [{ name: 'http', port: LIVE_SERVICE_PORT, targetPort: LIVE_SERVE_PORT }],
+          },
+        }),
+      ],
+    },
+  };
+}
+
 /** Every App this arrangement adds: the workspace, and the tools it can attach. */
 export function lteApps(): Json[] {
-  return [lteWorkspaceApp(), devServerToolApp(), storybookToolApp(), rancherToolApp(), firefoxToolApp()];
+  return [lteWorkspaceApp(), devServerToolApp(), storybookToolApp(), rancherToolApp(), firefoxToolApp(), extensionLiveToolApp()];
 }
 
 /** The same FNV the rest of this product fingerprints definitions with (apps.ts). */

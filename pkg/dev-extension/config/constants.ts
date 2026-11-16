@@ -229,12 +229,17 @@ export function isLte(name: string): boolean {
 export const TOOL_KINDS = ['dev-server', 'storybook', 'rancher', 'browser', 'firefox', 'rancher-master'] as const;
 export type ToolKind = typeof TOOL_KINDS[number];
 
-/** The Apps the pod-backed tools are rendered from, by kind. */
+/**
+ * The Apps the pod-backed tools are rendered from, by kind. `extension-live` (live dev, Phase 1) builds the
+ * Dev extension from a dev-extension-priv workspace; it is not in TOOL_KINDS, so no page offers it to every
+ * workspace: the owner starts it from the dashboard, and an agent never does.
+ */
 export const TOOL_APPS: Record<string, string> = {
-  'dev-server': 'lte-dev-server',
-  storybook:    'lte-storybook',
-  rancher:      'lte-rancher',
-  firefox:      'lte-firefox',
+  'dev-server':     'lte-dev-server',
+  storybook:        'lte-storybook',
+  rancher:          'lte-rancher',
+  firefox:          'lte-firefox',
+  'extension-live': 'lte-extension-live',
 };
 
 /** On a tool's namespace and objects: which tool it is, and whose. */

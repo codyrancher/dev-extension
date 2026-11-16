@@ -16,8 +16,9 @@ to run; the rules below still say what a workspace must never do.
   namespace and little else.
 - **The tree's own `CLAUDE.md`** (one directory up) is laid out by ai-skills-priv's layout.mjs for
   rancher/dashboard. Where it and this file disagree about this repository, this file is right.
-- **Nothing here is live.** An edit changes this checkout and nothing else. The cluster runs the
-  release the owner last shipped; dev-api answers at `$CLAUDE_HARNESS_API`, with its routes in
+- **Nothing here is live in a tab.** An edit changes this checkout, and the live build below when the
+  owner has started it on this workspace; no tab loads that build yet. The cluster runs the release the
+  owner last shipped; dev-api answers at `$CLAUDE_HARNESS_API`, with its routes in
   `$CLAUDE_HARNESS_API/openapi.json`.
 
 ## Where things are (from the checkout)
@@ -81,7 +82,7 @@ server's one scope. So:
 
 ## How to test
 
-`node --test pkg/dev-extension/tests/*.test.mjs` (`yarn test` is the same): 1,669 tests at 0.3.802,
+`node --test pkg/dev-extension/tests/*.test.mjs` (`yarn test` is the same): 1,707 tests at live dev's Phase 1,
 about a minute. Run the affected file first: `node --test pkg/dev-extension/tests/<name>.test.mjs`.
 
 The size budgets, as the page's PUT carries each source through Rancher's proxy, which refuses a body
@@ -128,11 +129,21 @@ methods, which Chrome refuses ("Illegal invocation") and node allows (refactor-p
   (about 2026-11-22): `tests/refactor-stepB4c.test.mjs` pins them.
 - Anything you try that writes uses a scratch workspace or conversation, never the owner's.
 
-## Coming with live dev (not here yet)
+## Live dev (Phase 1 of `docs/live-dev/plan.md`)
 
-`docs/live-dev/plan.md` describes it; none of it exists today. Phase 1 adds an `extension-live` tool
-that builds this checkout's `pkg/dev-extension` with webpack `--watch` in a pod of its own and serves
-the last good build, and `bin/live` to read and wait on it (`live`, `live wait`, `live log`,
-`live url`, `live hold`, `live ship`). Later phases add a second UIPlugin so one tab can load the
-branch's build, and a Live tab in the drawer where the owner asks, watches and ships. An agent reads
-and waits on the slot; it never starts it, switches a tab or ships.
+The `extension-live` tool builds a workspace's `pkg/dev-extension` with webpack `--watch` in a pod of its
+own (`dev-<workspace>-extension-live`) and serves the last good build. One runs for the whole cluster, and
+only the owner starts it, from the dashboard's road (`POST /tools/<workspace>/extension-live` through
+ui-aggregator-api); a start from inside a workspace is refused. When it is on yours:
+- `curl -s $CLAUDE_HARNESS_API/live` says who holds it and where its build is: `state` (waiting, building,
+  ok, failed), `build.build` (the last attempt), `build.serving`, `build.startedAt` and the first `errors`.
+  A save is built again in seconds; a failed build leaves the one before it served.
+- The build writes into the tree's `.live/` (its log is `.live/build.log`), and links
+  `pkg/dev-extension/.shell`, which git ignores. Leave both alone.
+- `curl -s -X POST $CLAUDE_HARNESS_API/live/hold/10` keeps the build served now for ten minutes while you
+  measure it; `/live/hold/0` lets go.
+
+Not here yet: `bin/live` (`live`, `live wait`, `live log`, `live url`, `live hold`) from ai-skills-priv,
+a second UIPlugin so one tab can load the branch's build, and a Live tab in the drawer where the owner
+asks, watches and ships. An agent reads and waits on the slot; it never starts it, switches a tab or
+ships.

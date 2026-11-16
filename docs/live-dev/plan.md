@@ -1124,6 +1124,309 @@ A dev-api release: dev-api clones nothing itself, but it writes what the workspa
 - **What could break:** no tab changes. The node is loaded during a cold build (niced and gated). The App appears in Apps Plus.
   **Rollback:** stop the tool; for the release, publish 0.3.802's code as the next version (the refactor's recipe). The App is left, harmless; delete it by hand.
 
+#### Phase 1, as built (2026-11-15; committed on `mine-step`, not pushed, not released, not live-checked yet)
+
+One release, not split: the App is new and nothing existing changes, and dev-api's additions do nothing while
+nothing holds the slot. Reaches no tab: no page offers Start yet, and nothing loads the build.
+
+**The App, `lte-extension-live`** (lte.ts `extensionLiveToolApp()`, last in `lteApps()`; the page's `ensureDefaultApp`
+creates it on the first load of the release). dev-api renders it into `dev-<ws>-extension-live` like any tool:
+- the Namespace: the tool labels, `dev.rancher.io/port: "80"`, `scheme: http`; renderTool adds the lease and the
+  owner reference as for every tool;
+- ConfigMap `live-config`: `vue.config.js`, `package.json`, `live-done-plugin.js`, `serve.js`, `build.sh` (32,613
+  bytes). They are kept as text in `pkg/dev-extension/live-tool.mjs`, a plain module, so the tests write each to
+  disk and run it as the pod does. None holds a backtick or a `${`, so dev-api's substitution leaves them whole;
+- a Deployment (Recreate), its pod annotated `dev.rancher.io/config: <fingerprint of the files>` so a start after a
+  release that changed them replaces the pod. Two containers, both node:24 and both started as uid 1000 with
+  `setpriv`, both mounting the workspaces hostPath and the ConfigMap at `/live-config`:
+  - `build`: `build.sh`; requests 500m / 1536Mi, limits 2 cpu / 4Gi, `NODE_OPTIONS=--max_old_space_size=3072`.
+    The plan's 3Gi is raised to 4Gi because a webpack killed at its ceiling would leave the slot `building`
+    for good; the local spike's working set was about 0.9 GiB, and the live check reads the real peak;
+  - `serve`: `serve.js` on 8080; requests 10m / 64Mi, limits 500m / 512Mi; readiness `GET /healthz` on 8080;
+- a **ClusterIP** Service (decision F), port 80 to 8080 by number. **No `containerPort` anywhere.** Note that the
+  dev-server tool does declare one (a named `http` port its Service targets by name); this App follows
+  `dev-agents/agents-api`'s Service instead, which targets a number with no `containerPort`.
+
+**The builds live in the workspace's tree, `/workspaces/<ws>/.live/`,** not §6.1's `/workspaces/.live/`: for the
+seconds a stopped tool takes to go, a new one can overlap it, and the tree's deletion takes the builds with it.
+`builds/<n>/{entry.js,build.json}`, `files/` (chunks, fonts, images, shared by every kept build), `current.json`,
+`status.json`, `hold.json`, `build.log`, and `staging/` (webpack's own output, never served).
+
+**How the build waits** (`build.sh`):
+- it installs nothing. It waits, polling every 15 s, for `.install-done` *and* `node_modules/.bin/vue-cli-service`
+  in the checkout: `.install-done` is written after the hard-linked copy or the install has finished, so a
+  half-copied node_modules is never read. Status `waiting "the workspace is installing its dependencies"`;
+- it links `pkg/dev-extension/.shell` as build-pkg.sh does, and adds `/pkg/dev-extension/.shell` to the checkout's
+  `.git/info/exclude` once (and `.gitignore` names it, for clones made from this commit on), so `git add -A` never
+  commits it. LiveDonePlugin makes the link again if build-pkg.sh took it away mid-watch;
+- the load gate, apps.ts's: while the one-minute `/proc/loadavg` is over 1.5 x `nproc`, it waits up to five
+  minutes, with status `waiting "the node is busy (load L on C cores) ..."`;
+- then `nice -n 15 ionice -c 3 vue-cli-service build --mode production --target lib index.ts --name
+  dev-extension-live-1.0.0 --formats umd --dest <tree>/.live/staging --no-clean --watch --silent`, from
+  `pkg/dev-extension`, with `VUE_CLI_SERVICE_CONFIG_PATH=/live-config/vue.config.js`, in a `setsid` group the
+  container's TERM stops, its output in `.live/build.log` and the pod's log. Two things the spike found that the
+  plan's command lacked: **vue-cli builds a `--watch` in development mode unless `--mode production` is given**,
+  and its minimist reads `--silent index.ts` as `silent: 'index.ts'`, so the entry comes straight after
+  `--target lib`, as in build-pkg.sh;
+- vue-cli ends its watch when the first build of a run fails. build.sh then reports the stop (a run that ended
+  before webpack said anything, or was killed, is `failed` with the end of the log, exit 137 named as memory),
+  and starts again after a change under `pkg/dev-extension` made since that run began.
+
+**The wrapper `vue.config.js`** requires the package's own config from the checkout and changes on top of it:
+`parallel: false` (thread-loader would start a worker per node core inside a two-core pod), `productionSourceMap:
+false`, the `webpack-bundle-analyzer` and `fork-ts-checker` plugins removed, `process.env.DEV_CHANNEL = "live"` in
+the define plugin, `cache: {type: 'memory'}` (production mode keeps no cache between watch builds otherwise, and
+every save would be a cold build), `devtool: false`, `minimize: false`, performance hints off, `watchOptions
+{ignored: /node_modules/, aggregateTimeout: 1500}`, and LiveDonePlugin. **A deviation from §6.1:** type errors are
+not reported at all in Phase 1 (the checker is a second program over the package and the shell on every save,
+with a heap of its own); the release build still blocks on them.
+
+**The last good build** (LiveDonePlugin):
+- `compiler.options.output.chunkFilename = 'chunks/[name].[contenthash:8].js'`, set in the plugin's `apply`,
+  because vue-cli's library target sets `chunkFilename` after every user hook (resolveLibConfig.js);
+- every compile is numbered, failed ones too (`#n` is one past every number used); `building` at `watchRun` with
+  `startedAt`;
+- the files are read at `processAssets` stage REPORT + 1, after the content hashes are made real, because webpack
+  replaces each file's text with its size once it has written it;
+- clean to webpack: the entry to `builds/<n>/entry.js`, every other file into `files/` (a name already there is the
+  same bytes and left alone), the demo page and maps never; then `node --check` and a check that it assigns
+  `["dev-extension-live-1.0.0"]`; then `build.json` and, by a rename, `current.json`; status `ok` with `ms`, `sha`
+  and `dirty` (git with `GIT_OPTIONAL_LOCKS=0`). A build that fails the check is removed and reported `failed`;
+- webpack's errors: status `failed` with the first five (colour stripped, the file relative to the checkout);
+  `current` untouched;
+- the sweep after each good build keeps the ten newest, the current and a held one (`hold.json`), and the files
+  their `build.json` names.
+
+**The server** (`serve.js`): `GET /entry.js` is §6.3's wrapper around the served build, `window.__devLiveConfig =
+{"build":n,"sha":...,"backends":{}}` first, `no-cache`, a strong ETag (sha-256 of the bytes served), a 304 on it
+(also weakened, or in a list), gzip when asked (`Vary: Accept-Encoding`), 503 until a first build; every other file
+`public, max-age=31536000, immutable`, `.tmp` and anything outside `files/` refused; `GET /status`, `GET /events`
+(the status at once and on every change, read every second; a comment every 15 s), `GET /log/<n>`, `POST
+/hold/<0..30>` (a hold kept again keeps its build; `hold.json`, so the sweep keeps the held build's files), `GET
+/healthz`. Parameters in the path only.
+
+**tool-limits.mjs:** `TOOL_LIMITS = { 'dev-server': 3, 'extension-live': 1 }`; a slot of one is refused as "The
+extension-live slot is in use: <ws> (lease ends in N min). Only one runs at a time, cluster-wide: ...".
+
+**dev-api** (`dev-api/live-slot.mjs`, inlined; and server.mjs):
+- the kind in `TOOL_APPS`, `TOOL_PORTS` (80) and `TOOL_SCHEMES` (http); `toolLogs` names `container=build` (a pod
+  of two containers needs one named); a workspace's `/tools/<ws>` lists the slot only while it holds it, so `tools`
+  elsewhere offers nothing an agent cannot start;
+- **the start refused from a workspace:** `startTool(…, req)`; for `extension-live`, before the ceiling: 403 when
+  the call came from a workspace's pod (`callerOf`), 403 when no person was vouched for by the aggregator
+  (`req.devCaller`: the service-proxy road says nobody), 409 when the workspace is not a checkout of
+  codyrancher/dev-extension-priv. Then the ceiling's 409 naming the holder;
+- **`GET /live`:** `{kind, state, limit, bound, tool, build, following}`. `state` is off, starting, waiting,
+  building, ok, failed or stopping; `build` is the tool's status read field by field (bounded: five errors of
+  2,000 characters, a sha only if it is one); `tool` is podTool's, with `entry` the proxy path of `entry.js`. A
+  `WATCHABLE` topic with a 30 s floor, published on every status frame and every tool namespace move;
+- **the feed:** `followLiveSlot`, in every process, started at listen: idle (30 s, woken by the informer's
+  `toolNamespaces` events through `toolsMoved`) while nothing holds the slot; otherwise one SSE connection to
+  `http://<ns>.<ns>.svc:80/events`, taken for dead after 45 s of silence, opened again after 1 s doubling to 10 s,
+  closed when the binding goes or changes. A process that has heard nothing yet asks `/status` once;
+- **`POST /live/hold/<0..30>`:** an agent's route, passed to the holder like any write (step 12's list gains it;
+  not on the aggregator's allowlist, which needs nothing for Phase 1: `POST|DELETE /tools/:w/:a` and `/renew`
+  already forward Start, Stop and renew). From the slot's own workspace or a page; it renews the tool's lease to
+  outlast the hold;
+- the OpenAPI document gains `/live` and `/live/hold/{minutes}`.
+
+**The page:** `config/constants.ts`'s `TOOL_APPS` names the kind, and `TOOL_KINDS`, `TOOL_ORDER` and `TOOLS_SHOWN` do
+not, so no page offers it on every workspace. lte.ts's import of live-tool.mjs sits above `./api`, where the Phase
+0b test's run of the file's body begins. `pkg/dev-extension/CLAUDE.md`'s live dev section now says what an agent in
+the slot's workspace sees. The page bundle grows by about the files' text (5,367,226 bytes minified as built).
+
+**Existing Apps unchanged, the proof:** each App's definition fingerprint (apps.ts `definitionVersion`, computed from
+the source in `tests/livedev-phase1.test.mjs`) equals the `dev.rancher.io/definition-by` stamp on the cluster's App,
+read with GETs on 2026-11-15: `lte-workspace` `0.3.532|cd06f021`, `lte-dev-server` `0.3.677|b8192775`,
+`lte-storybook` `0.3.478|3bf55518`, `lte-rancher` `0.3.242|bfee3766`, `lte-firefox` `0.3.453|aa7204e5`. So
+`ensureDefaultApp` rewrites none of them, and no Installation renders again; `lte-workspace`'s render fingerprint
+for an Installation is still `1.2b95de70.14d398f6`. `toolDeployment`'s new pod annotations are emitted only when
+given.
+
+**Measured locally (Appendix B Phase 1 (a) and (b), answered in docker, not in the cluster):** the real build of this
+checkout with the wrapper config, in a copy with `node_modules` linked, at `--cpus 2 --memory 4g`:
+- cold: 23.0 s in webpack, 25 s wall; one warning;
+- a one-line save: 0.7 s in webpack, ok 1.1 s after the save; one save can be two builds (an editor's write and
+  rename; `sed -i` made #2 and #3);
+- a syntax error: `failed` 29 ms after the save, the first error `[tsl] ERROR in .../index.ts(117,23) TS1109:
+  Expression expected.`, then babel's;
+- the entry 12,651,714 bytes unminified; six chunks under content-hash names (`96`, `287`, `293`, `789`, and the
+  named `strata` and `xterm`), with `fonts/` and `img/`: `files/` 5.7 MB; `staging/` 18 MB; the runtime's chunk URL
+  is `"chunks/" + ({"436":"strata","935":"xterm"}[chunkId] || chunkId) + "." + {...hashes}[chunkId] + ".js"`;
+- `--no-clean` with `--watch` leaves `staging/` alone, as expected; nothing reads it;
+- about 0.9 GiB in the container's memory after four builds (the kernel, 5.15, has no `memory.peak`; the live
+  check reads the kubelet's).
+
+So the 10-20 s target holds with room; the cluster's figure, under its own load, is the live check's to say.
+
+**Tests:** `tests/livedev-phase1.test.mjs`, 28 tests: the App's objects as dev-api renders them; every existing App's
+fingerprint against the cluster's stamp; `TOOL_LIMITS`; the start refused from a workspace (startTool from
+server.mjs, run); `/live`'s shape, the SSE parser, the binding, the follower (server.mjs's own, run against the real
+serve script) and the cold `/status` read; LiveDonePlugin over a fake build directory (the flip, the failures, the
+sweep with a hold, git, the command); the serve script (headers, ETag and 304, gzip, immutable, the wrapper run in a
+VM context for a stable and a live tab, the hold); `build.sh` run with a fake `vue-cli-service` (the link, the
+exclude, the arguments, nice 15, idle I/O, the restart after a change, TERM) and waiting on the install and the load
+gate; the wrapper config over the package's real one; the size. `tests/livedev-p1-share.mjs` measures Phase 1's
+pieces out of dev-api for the 19 tests that pin its size; step 12's write list and openapi.test.mjs's placeholders
+gained a line each. 1,709 of 1,709 pass (1,681 before).
+
+**Sizes:** dev-api is 916,398 bytes unpacked (+14,628: 13,341 in its whole pieces, 1,287 scattered) and 325,521 as
+the PUT carries it (+5,436 on 0.3.803's 320,085, of 900,000). external-services-api and ui-aggregator-api are unchanged
+(the aggregator keeps its 580 bytes).
+
+**Rollout:** the owner pushes `main` and releases with `publish-local.sh`. dev-api's pod rolls; the first page load
+of the release creates the App. Nothing starts until the owner starts the slot (until Phase 4, by the live check's
+`POST devapis/tools/proxy/<ws>/extension-live`, which is what the page's `startTool` sends). **Rollback:** stop the
+tool (`DELETE` the same path; its namespace goes); for the release, publish 0.3.803's code as the next version. The
+App is left behind, harmless (dev-api's `startTool` of a kind it no longer knows answers 400); delete it by hand.
+
+**The live check** is `scratchpad/mob/livep1.mjs` (written, not run): `--read-only`, `--exec`, `--second`, `--hold`,
+`--keep`, `--anyway`, `--setup-minutes`, `--build-minutes`. Read-only first (Phase 1 in the installed dev-api, the
+App, `/tools`' limits, `/live` off, the guard), then a throwaway `lte-dx-p1-check` made as Phase 0's was; the start
+through the aggregator; `/tools` and `/live` going building then `ok #1`, with the kubelet's summary sampled through
+the cold build; `entry.js` through the service proxy (200, `window.__devLiveConfig = {"build":1`, `no-cache`, an
+ETag, then a 304: Appendix B (c)), a chunk it names with `immutable`; with `--exec`, a read-only `git status` and
+`.shell` check, then a comment appended to `index.ts` (timed from the save to `/status` and to `/live`; #1's chunk
+still answers), a syntax error (`failed` with the first error, `entry.js` a 304 on the last good ETag), the line
+taken out (ok again), and `tools start` from inside the workspace refused; `--hold` holds from inside; `--second`
+makes a second throwaway whose start is refused naming the first; then the stop (the tool's namespace gone, `/live`
+off) and the delete. One save can be two builds, so it waits for the tool to settle before it reads what is
+served.
+
+**`bin/live`, proposed for ai-skills-priv** (not applied: Phase 1 does not change that repository). A file of the
+seed, `rancher-dashboard/seed/bin/live`, laid out only in a workspace of codyrancher/dev-extension-priv. Tried in
+docker against a fake `/live`:
+
+```bash
+#!/bin/bash
+# The live build of the Dev extension, for a workspace of codyrancher/dev-extension-priv. Laid out by the seed
+# (layout.mjs) only in such a workspace; that repository's docs/live-dev/plan.md says what the slot is.
+#
+#   live              who holds the slot, the build's state and what is served
+#   live wait [min]   wait for a build that started after your last save in pkg/dev-extension (10 min by
+#                     default); print it, and exit 0 when it is ok, 1 when it failed
+#   live log [n]      the end of the build's log (default 60 lines)
+#   live url          where the build is served: in the cluster, and the path through Rancher
+#   live hold [min]   keep serving the build served now while you measure it (default 10, 30 at most; 0 lets go)
+#
+# Reading and waiting only. The owner starts and stops the slot and switches a tab to the live build; an agent
+# never does (the owner's decision 3), and dev-api refuses a start from a workspace.
+set -o pipefail
+API=${CLAUDE_HARNESS_API:-${HARNESS_API:-http://dev-api.dev-system.svc:8080}}
+WSD=${WSD:-/workspaces/${PROJECT_NAME:-$HARNESS_PROJECT}}
+WS=$(basename "$WSD")
+PKG=$WSD/dashboard/pkg/dev-extension
+LIVE=$WSD/.live
+
+# --fail-with-body, not -f: the answer is the part that says why (bin/tools does the same).
+slot() { curl -sS --fail-with-body -m 30 "$API/live"; }
+
+# node rather than jq, as bin/tools: node is the image, jq arrives with the toolbelt.
+show() {
+  node -e '
+    let s = ""; process.stdin.on("data", (d) => s += d).on("end", () => {
+      let j; try { j = JSON.parse(s); } catch { console.error(s.slice(0, 400)); process.exit(1); }
+      if (j.error) { console.error(j.error); process.exit(1); }
+      if (j.state === "off") { console.log("live: nothing holds the slot; the owner starts it from the dashboard"); return; }
+      const b = j.build || {};
+      const who = j.bound && j.bound.workspace === process.argv[1] ? "this workspace" : (j.bound || {}).workspace;
+      const left = Date.parse((j.bound || {}).expires || "") - Date.now();
+      console.log("live: " + j.state + ", held by " + who + (Number.isFinite(left) ? ", lease ends in " + Math.max(0, Math.round(left / 60000)) + " min" : ""));
+      if (b.build) {
+        console.log("  build #" + b.build + " " + b.state + (b.ms ? " in " + (b.ms / 1000).toFixed(1) + " s" : "") + "; serving #" + (b.serving || "none") +
+          (b.hold ? " (held until " + b.hold.until + ")" : "") + (b.sha ? " at " + b.sha.slice(0, 8) + (b.dirty ? " with changes" : "") : ""));
+      }
+      if (b.why) console.log("  " + b.why);
+      for (const e of b.errors || []) console.log("  " + (e.file ? e.file + ": " : "") + String(e.message).split("\n").slice(0, 8).join("\n    "));
+    })' "$WS"
+}
+
+# Done means: a build that started after the newest file under the package was written has finished. The tool
+# pod and this one are on the same node, so their clocks agree; webpack waits 1.5 s after a save before it
+# starts, so a build that includes the save always started after it.
+wait_build() {
+  local minutes=${1:-10} newest deadline out word
+  newest=$(find "$PKG" -name node_modules -prune -o -name .shell -prune -o -type f -printf '%T@\n' 2>/dev/null | sort -n | tail -1)
+  deadline=$(( $(date +%s) + minutes * 60 ))
+  while :; do
+    out=$(slot) || { echo "$out" >&2; exit 1; }
+    word=$(printf '%s' "$out" | node -e '
+      let s = ""; process.stdin.on("data", (d) => s += d).on("end", () => {
+        const j = JSON.parse(s); const b = j.build || {};
+        if (j.state === "off") { console.log("off"); return; }
+        if (!j.bound || j.bound.workspace !== process.argv[2]) { console.log("other " + (j.bound || {}).workspace); return; }
+        const started = Date.parse(b.startedAt || "") / 1000;
+        console.log((b.state === "ok" || b.state === "failed") && started >= Number(process.argv[1] || 0) ? b.state : "wait");
+      })' "$newest" "$WS")
+    case "$word" in
+      ok) printf '%s' "$out" | show; exit 0 ;;
+      failed) printf '%s' "$out" | show; exit 1 ;;
+      off) echo "live: nothing holds the slot; the owner starts it from the dashboard" >&2; exit 2 ;;
+      other*) echo "live: the slot is held by ${word#other }, not by this workspace" >&2; exit 2 ;;
+    esac
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+      echo "live: no build that includes your last save finished in $minutes min" >&2
+      printf '%s' "$out" | show
+      exit 3
+    fi
+    sleep 2
+  done
+}
+
+case "${1:-status}" in
+  status|ls|"") slot | show ;;
+  wait) wait_build "${2:-10}" ;;
+  log|logs)
+    if [ -f "$LIVE/build.log" ]; then tail -n "${2:-60}" "$LIVE/build.log"; else echo "live: no build log here; the slot is not on this workspace" >&2; exit 2; fi ;;
+  url)
+    slot | node -e '
+      let s = ""; process.stdin.on("data", (d) => s += d).on("end", () => {
+        const j = JSON.parse(s);
+        if (!j.tool || !j.tool.url) { console.error("live: nothing holds the slot"); process.exit(2); }
+        console.log("in the cluster:  " + j.tool.url + "/entry.js   (and /status, /events, /log/<n>)");
+        console.log("through Rancher: <rancher>" + j.tool.entry);
+      })' ;;
+  hold)
+    M=${2:-10}
+    case "$M" in *[!0-9]*|"") echo "usage: live hold [minutes, 0 to 30]" >&2; exit 2 ;; esac
+    curl -sS --fail-with-body -m 30 -X POST "$API/live/hold/$M" | show ;;
+  *) sed -n "2,14p" "$0" ;;
+esac
+```
+
+And the hook in `rancher-dashboard/seed/layout.mjs` (at `3e85831`), so `bin/live` reaches only a workspace whose
+checkout is this repository:
+
+```diff
+@@ const BIN = `${ ROOT }/bin`;
+ const roots = [ROOT, WORKDIR];
++// The Dev extension's own repository, whose workspaces get bin/live: the live slot builds that checkout's
++// pkg/dev-extension, so anywhere else the command would only say that nothing there can hold it.
++const liveRepo = (() => {
++  try {
++    return /[/:]codyrancher\/dev-extension-priv(\.git)?$/.test(execFileSync('git', ['-C', WORKDIR, 'config', '--get', 'remote.origin.url'], { encoding: 'utf8' }).trim());
++  } catch {
++    return false;
++  }
++})();
+@@ for (const [rel, raw] of Object.entries(seed)) {
+   } else if (rel === 'bin/browser.mjs' || rel === 'bin/axtree.mjs') {
+     dests = [path.join(ROOT, path.basename(rel))];
++  } else if (rel === 'bin/live') {
++    // Laid out where it means something, and taken back from a tree that is no longer such a checkout.
++    dests = liveRepo ? [path.join(ROOT, 'bin', 'live')] : [];
++    if (!liveRepo) {
++      fs.rmSync(path.join(ROOT, 'bin', 'live'), { force: true });
++    }
+   } else if (rel.startsWith('bin/')) {
+```
+
+The `.local/bin` links after `bin/tools` pick it up as they do every file in `bin/`. `.claude/rules/live.md` (what is
+live and what is ship-only, `live wait` before any check) comes with Phase 3, when a tab can load the build.
+
+**Left for later phases:** the live UIPlugin and dev-api's patch and delete of it, a visible live tab renewing the
+lease, the reload prompt (Phase 3, 4); type errors in the status; the release Job sharing the slot (Phase 5b).
+
 ### Phase 2: the entry gate
 
 - **Changes:** `index.ts` becomes the gate, its body moves to `main.ts`, the logic to `channel.ts`; `DEV_CHANNEL` defined `'stable'` in the
