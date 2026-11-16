@@ -1,2 +1,5 @@
 node_modules/
 dist-pkg/
+# A workspace's layout (ai-skills-priv's layout.mjs) writes its skills, rules and settings into the
+# checkout's .claude/, and they belong to the workspace, not to this repository.
+.claude/

@@ -961,6 +961,56 @@ public path) before any tab depends on them. Ship stays the workstation flow unt
   - Delete it: the answer's `tokens` shows its Rancher token deleted (step 21), and its namespace is gone in 45 s.
 - **What could break:** nothing of the owner's. **Rollback:** revert the commit.
 
+#### Phase 0, as built (2026-11-15; committed on `mine-step`, not pushed, not live-checked yet)
+
+- **`pkg/dev-extension/CLAUDE.md`** is rewritten for an agent in an `lte-` checkout of dev-extension-priv, in 138 lines: where it is (the
+  checkout is `/workspaces/<ws>/dashboard` for every repository, the pod runs nothing, the tree root's CLAUDE.md is layout.mjs's
+  rancher/dashboard text and this file overrides it about this repository); where things are (the page, dev-api with the Lease and write
+  forwarding, ui-aggregator-api as the trust base, external-services-api, the agent seed, the generated files, `docs/`); the seven generators,
+  `--check`, and the inlining rules (unique top-level names, no `import { a as b }`, only `node:` imports left); how to test (1,669 tests,
+  the budgets: dev-api 900,000 as sent and 3,000,000 unpacked, ui-aggregator-api 92,000, external-services-api 350,000, and the OpenAPI and
+  allowlist tests); that page code runs in Chrome (step 14's lesson, never a host function as a property); the rules (no publish-local.sh
+  or install-local.sh from a workspace, never the public repository, the three hashed seed files, no new `containerPort`, comments that
+  say why, no webpack in the workspace pod, B4c's pinned files, scratch objects for writes); and live dev as coming, not present. Every
+  path and command in it was checked against `cf39dac2`. No test reads it, so nothing pins it; the suite is 1,669 of 1,669 as before.
+- **`.gitignore`** names `.claude/`, with a comment saying why.
+- **The live check** is `scratchpad/mob/livep0.mjs` (`--read-only`, `--exec`, `--keep`, `--setup-minutes`), written and not yet run.
+- **Found while building it, read-only** (code at `cf39dac2`, GETs on the cluster):
+  1. **A private repository cannot be cloned by an `lte-` workspace today, so this check will most likely stop at the setup's `pod`
+     step.** The `lte-workspace` App's init clones any repository that is not `*/dashboard` with `git ls-remote` and `git fetch --depth 1`
+     over anonymous HTTPS (lte.ts, LTE_SCRIPT; the live App's templates say the same and mention no credential). The git credential helper
+     (B3) is laid out by `prepare`, which runs only after the `pod` step has waited for that clone, and no workspace namespace has the
+     `dev-secrets` Secret the App's `envFrom` names. dev-extension-priv is private, so git fails with "could not read Username". The
+     container does not stop: every step of its init is one `&&`/`||` list, where `set -e` does not apply (checked with dash), so it runs
+     on past the clone and sleeps on an empty `git init`, Running and never Ready. dev-api's `pod` step then waits 20 minutes an attempt.
+     The `.git` it leaves also skips the clone on any later start, so the workspace has to be deleted with its tree. None of the 35
+     workspace Installations is of a private repository (31 rancher/dashboard, one each of harvester-ui-extension and longhorn-ui-extension,
+     two previews). The fix is page code and so a release, outside Phase 0: for example the init leaving a repository with no store to
+     `prepare`, which clones after laying out the helper. livep0.mjs reads the pod's log while it is not Ready, says so, and goes on to the
+     delete.
+  2. **`GET /workspaces/for` cannot find a workspace of kind `other`.** It needs exactly one of `pr`, `issue` or `bug` and answers 400 to
+     `?repo=` alone. A workspace on this repository is found by the Installations' label selector
+     `dev.rancher.io/repo=codyrancher__dev-extension-priv`, or by /registrar's `repo` and `identity`, which is what livep0.mjs checks.
+  3. **The Create Workspace dialog has no repository field.** It sends `{ name, app, title: '', rancherUrl, role }` (rancherUrl only when a
+     Rancher is starred) through CreateWorkspaceModal.vue, api.ts `createWorkspace` and `requestWorkspace`, so a workspace on another
+     repository cannot be made from it. livep0.mjs sends that body with `repo` added, through `devapis/workspaces/proxy` as the dialog's
+     write goes: `lte-dx-p0-check`, `lte-workspace`, role `other`.
+  4. **Where the checkout and its dependencies are.** `/workspaces/<ws>/dashboard` for every repository (lte.ts, workspace-provision.mjs
+     `checkoutScript`, agents-api's `paneWorkdir`, branch-state.mjs). Its `node_modules` is its own, hard-linked with
+     `/workspaces/.shared/template/<first 12 of sha1(yarn.lock)>/node_modules`, and the readiness probe is `.install-done` in the checkout.
+     `node_modules/.bin/vue-cli-service` comes from @rancher/shell 3.0.11's `@vue/cli-service` 5.0.8, so the path Phase 1 waits on is right.
+  5. **`.claude/` is already excluded in a prepared checkout.** `checkoutScript` writes `.claude/` (and `.mcp.json`, `.vscode/`,
+     `.install-done`, `.claude.json`) into `.git/info/exclude`, so §10's untracked seed files appear only before a `prepare`. The
+     `.gitignore` line still covers a checkout `prepare` has not reached and a clone made by hand, and it travels with the repository.
+  6. **No read-only route returns a checkout's file.** dev-api serves `<ws>/artifacts` only, and agents-api's `/conversations/read` gives
+     the checkout's file list (`what=files`) and a command's file. So the CLAUDE.md text in the checkout and `git status --porcelain` are
+     livep0's optional `--exec`: one read-only exec as uid 1000 with `GIT_OPTIONAL_LOCKS=0`. Without it, the file list and the scratch
+     conversation's answer are the evidence.
+  7. **claude reads a subdirectory's CLAUDE.md only when it reads files there.** A conversation starts at the checkout's root, where this
+     repository has no CLAUDE.md, under the tree root's rancher/dashboard one. The scratch conversation sees the package's guidance once it
+     reads anything under `pkg/dev-extension/`. If its answer comes from the dashboard text instead, the fix is §10's per-repository root
+     in ai-skills-priv, or a root CLAUDE.md here that imports the package's (`@pkg/dev-extension/CLAUDE.md`).
+
 ### Phase 1: the build slot, reaching no tab
 
 - **Changes:**

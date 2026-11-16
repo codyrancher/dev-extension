@@ -1,166 +1,138 @@
-# DevExtension, from inside the pod
+# dev-extension, from an lte- workspace
 
-You are running in the pod that serves this extension, in the tree it serves. `/app` is a
-whole Rancher dashboard build with this package (`/app/pkg/dev-extension`) compiled into it,
-and `vue-cli-service serve` is watching it. Every file you save here is recompiled and
-pushed into the browser over the hot-reload socket, usually within a few seconds. That
-includes `/app/node_modules/@rancher/shell`, which is watched too, so the login page, the
-nav and the rest of the dashboard are editable the same way.
+This is written for an agent in a leased workspace (`lte-<name>`) whose checkout is
+codyrancher/dev-extension-priv. On the owner's workstation the owner's own instructions decide what
+to run; the rules below still say what a workspace must never do.
 
-So: edit files and look at the result. There is no build step to run and no server to
-restart, and restarting the dev server is the one thing that will interrupt the person
-watching it.
+## What is around you
 
-- `pkg/dev-extension/` is this extension: `product.ts` (nav entries), `routing/index.ts`,
-  `pages/`, `models/` (overrides of the shell's models, which win over the shell's own).
-- It registers one product, `dev`: the Claude Harness rebuilt on Kubernetes: a workspace is a namespace with a Deployment and a Service,
-  started and stopped by scaling, with a terminal on the pod's exec subresource. Its
-  Kubernetes calls are in `api.ts`, what each workspace runs is the Apps Plus app it was
-  made from (see `apps.ts`), and the terminal is `components/DevTerminal.vue`, which will point at any pod given a
-  namespace, labels, a container and an argv.
-- The `dev` product's nav is Workspaces, My Work, Conversations, Settings, Automations. There is no terminal of
-  its own: Extension Studio's drawer (Ctrl+Shift+`) is the global terminal, and a workspace's
-  conversations run in that same agent pod. There is no
-  Templates page: a template is an Apps Plus app, and a workspace is an Installation of one
-  (`apps.ts` says how, and why it goes through Apps Plus's own store models). The App a fresh
-  Rancher gets, `rancher-dev`, is created there if missing. A workspace
-  opens as tabs (Conversations, PR, Browser; a preview shows Preview and PR) at
-  `/dev/c/_/workspaces/<name>#<tab>`; the tab is the hash rather than a path segment, and
-  `pages/WorkspaceDetail.vue` says at the top why that is not cosmetic. My Work and
-  Settings are deliberately empty pages describing what they are waiting on, which is a GitHub
-  token in a Secret and shared claude credentials.
-- Editing anything in `pod/` needs three steps, and the third is the one that gets forgotten:
-  edit it in the repo, regenerate the seed, then `scripts/apply-dev-extension-seed.mjs` to put
-  it in the ConfigMap this pod mounts at `/seed`. Without the third it only reaches a fresh pod;
-  patched by hand instead, the extension writes its own copy back over it on the next load.
-- The harness calls a workspace a project. This does not, because Rancher's own nav already
-  uses that word for a group of namespaces in a cluster. The `dev-` namespace prefix is
-  unchanged by that: it names the product, not the concept.
-- The dashboard is reached through the Kubernetes service proxy, not on its own port. Never
-  hardcode a hostname; every URL the build hands out is derived from the proxy path in
-  `/app/vue.config.js`.
-- `yarn` is available. Adding a dependency means an install in here, which is slow and
-  survives only as long as this pod's `/app` does.
+- **The tree** is `/workspaces/$PROJECT_NAME`. **The checkout is `/workspaces/$PROJECT_NAME/dashboard`**
+  whatever the repository: the name is the App's (`lte.ts`), kept for every repository. Its
+  `node_modules` is in the checkout too, sharing hard links with
+  `/workspaces/.shared/template/<yarn.lock hash>/node_modules`, and `.install-done` there says the
+  install finished.
+- **The workspace pod runs nothing** (`sleep infinity`). You run in the agent pod, and each command is
+  sent into the workspace pod by the tree's `bin/dev-shell`. Its ServiceAccount can edit its own
+  namespace and little else.
+- **The tree's own `CLAUDE.md`** (one directory up) is laid out by ai-skills-priv's layout.mjs for
+  rancher/dashboard. Where it and this file disagree about this repository, this file is right.
+- **Nothing here is live.** An edit changes this checkout and nothing else. The cluster runs the
+  release the owner last shipped; dev-api answers at `$CLAUDE_HARNESS_API`, with its routes in
+  `$CLAUDE_HARNESS_API/openapi.json`.
 
-## What you can reach from here
+## Where things are (from the checkout)
 
-This pod runs as the `barn-extension` ServiceAccount, bound to **cluster-admin**, and `kubectl`
-is installed. So every resource in the cluster this Rancher manages is readable and writable
-from a terminal in here, including Rancher's own, which are CRDs in the same apiserver:
+After this list, a path is under `pkg/dev-extension/` unless it starts with `cards/`, `docs/` or
+`scripts/`.
 
-```bash
-kubectl get settings.management.cattle.io      # what Rancher is configured to do
-kubectl get projects.management.cattle.io -A   # its grouping of namespaces
-kubectl get clusterrepos.catalog.cattle.io     # where its Apps come from
-kubectl get uiplugins.catalog.cattle.io -A     # extensions installed into its UI
-kubectl api-resources | grep cattle.io         # the rest, and there is a lot of it
-```
+- `pkg/dev-extension/`: **the page**, Vue 3 and TypeScript: `index.ts` (the plugin's entry),
+  `product.ts` (the nav), `routing/index.ts`, `pages/`, `components/`, `models/`, `design/` (read its
+  README before laying anything out). The plain `*.mjs` beside them are modules node tests can load,
+  and some are shared with the services below.
+- `pkg/dev-extension/dev-api/`: **dev-api**, the in-cluster API in `dev-system`: the Kubernetes layer
+  (one informer), the workspace service (`POST /workspaces`), conversations through agents-api, and the
+  hub that pushes to pages. One process holds the Lease `dev-system/dev-api-holder` and does the
+  holder-only work (`auto.holder`); any other process passes its writes to the holder
+  (`write-forward.mjs`). `tests/openapi.test.mjs` holds its route table and its spec equal.
+- `pkg/dev-extension/ui-aggregator-api/`: **ui-aggregator-api**, the aggregated API the page writes
+  through: `devapis/<area>/proxy` forwards an allowlist of the page's writes to dev-api as the person
+  (`dev-api-writes.mjs`), and `streams/<kind>/proxy` passes the sockets through. It may impersonate
+  anyone, and while its APIService is down no namespace on the cluster finishes deleting.
+- `pkg/dev-extension/ext-api/`: **external-services-api**, GitHub, Jira and Confluence. It holds the
+  tokens, and answers the workspaces' git credential helper.
+- `pkg/dev-extension/seed/`: **the agent seed**, the agent pod's flat `/seed`. `seed/agent/` holds the
+  pod's own files: `boot.sh`, `sessions.sh`, and `state-api.mjs`, which is agents-api on 8111.
+  `pkg/dev-extension/agent-seed/CLAUDE.dev.md` is what a workspace's CLAUDE.md says about this
+  environment.
+- `cards/` (at the repository's root): the Focus cards, each a module.
+- `pkg/dev-extension/*.generated.ts`: **generated**, packed copies of the above that the page ships and
+  writes into ConfigMaps. Never edit one by hand; run its generator.
+- `docs/`: `data-model/refactor-plan.md` (how the services came to be as they are, each step's checks
+  and sizes), `live-dev/plan.md` (live dev, below), `conversation-watcher.md`, `focus-load-time.md`.
+- `scripts/`: the generators, the owner's `publish-local.sh` and `install-local.sh`, and the Focus
+  design checks.
 
-That is deliberate: an extension is mostly a UI over those resources and cannot be tried from a
-pane that gets 403 to every question about them. It is also a live Rancher somebody is looking
-at, so read freely and say what you are about to change before you change it.
+## After a change: the generators
 
-The dashboard's own components are the best documentation available and they are already here:
-`/app/node_modules/@rancher/shell/components` and `.../components/form`. `SortableTable`,
-`LabeledSelect`, `AsyncButton`, `Banner`, `AppModal` and `Card` cover most of what a page needs.
-The published docs are at <https://extensions.rancher.io/extensions/next/home>.
+Run from the checkout's root. Each writes the same bytes for the same source, so when unsure run all
+seven.
 
-## The browser you can look at it in
+| Changed | Run | Writes |
+|---|---|---|
+| `dev-api/`, or a `pkg/dev-extension/*.mjs` it imports | `node scripts/gen-dev-api.mjs` | `dev-api.generated.ts` |
+| `ext-api/`, or a module it imports | `node scripts/gen-ext-api.mjs` | `ext-api.generated.ts` |
+| `ui-aggregator-api/` | `node scripts/gen-ui-aggregator-api.mjs` | `ui-aggregator-api.generated.ts` |
+| `seed/`, or a module in gen-seed.mjs's `SHARED` | `node scripts/gen-seed.mjs` | `seed.generated.ts` |
+| `agent-seed/` | `node scripts/gen-agent-seed.mjs` | `agent-seed.generated.ts` |
+| `cards/` | `node scripts/gen-cards.mjs` | `cards.generated.ts` |
+| `certs/control.mjs` | `node scripts/gen-certs.mjs` | `certs.generated.ts` |
 
-Editing here is only half a loop. The other half is a Chromium in this namespace with its
-DevTools protocol open, so you can open the page you just changed and see what it did rather
-than describing what it should have done. One browser serves every extension in here, and
-somebody may be watching it, so leave it somewhere sensible and expect tabs you did not open.
+The first four take `--check`, which writes nothing and fails when the committed file is stale; the
+tests run it.
 
-**Where to point it.** `https://$NODE_IP$DEV_PROXY_PATH/` - both are set on this pod.
-`DEV_PROXY_PATH` is the service-proxy path this dev server is reached at, and it is
-root-relative, which means nothing to something driving a browser from outside a page: it has
-to be made absolute. `NODE_IP` is what it is absolute against, and it is Rancher's address
-because this cluster is k3s inside the Rancher container - the node and Rancher are one
-address. Never write a hostname in yourself; those two are the whole URL.
+The three services are packed by `scripts/server-bundle.mjs`, which pastes each local module into the
+server's one scope. So:
+- a local import is `import { a, b } from './x.mjs';` (or `'../x.mjs'`): single quotes, a semicolon,
+  no default import, and **no `import { a as b }`**, because the pasted module never defines `b`;
+- **every top-level name must be unique across the bundle.** A module prefixes its own, as
+  `token-revoke.mjs` does with `tokenRevoke` and `TOKEN_REVOKE_`;
+- only `node:` imports may be left, and dev-api never uses `import.meta`, `__dirname` or `__filename`,
+  because it runs from a copy its loader writes.
 
-**Where the browser is, and the one trap in it.** `$BARN_BROWSER_SERVICE` names the Service
-(`barn-browser`) and `$BARN_BROWSER_CDP_PORT` its port. You have to resolve that name to an
-address yourself:
+## How to test
 
-```bash
-CDP="http://$(kubectl -n barn get svc "$BARN_BROWSER_SERVICE" -o jsonpath='{.spec.clusterIP}'):$BARN_BROWSER_CDP_PORT"
-```
+`node --test pkg/dev-extension/tests/*.test.mjs` (`yarn test` is the same): 1,669 tests at 0.3.802,
+about a minute. Run the affected file first: `node --test pkg/dev-extension/tests/<name>.test.mjs`.
 
-Chromium validates the `Host` header on the debugging port and answers anything that is not an
-IP or `localhost` with a 403, so `http://barn-browser:9222` fails and the ClusterIP works. This
-is also why there is no environment variable holding a ready-made CDP URL: one would look like
-an endpoint and behave like a bug. A pod older than the browser has neither variable; the
-Service is `barn-browser` on 9222 either way.
+The size budgets, as the page's PUT carries each source through Rancher's proxy, which refuses a body
+over 1 MiB and leaves the service on its old source:
+- **dev-api: 900,000 bytes as sent** (its loader, its gzipped server and the agent seed; about 320,000
+  today), and 3,000,000 for the unpacked server (`dev-api-size.test.mjs`);
+- **ui-aggregator-api: 92,000** (91,420 today, so a change there must take out about what it adds;
+  `ui-aggregator-api-size.test.mjs`);
+- external-services-api: 350,000 (about 149,000 today; `ext-api-size.test.mjs`).
 
-### Getting past the login page
+Two tests catch most surprises: `openapi.test.mjs` (a dev-api route is in the spec, and the reverse)
+and `refactor-stepC4.test.mjs` (every write the page makes to dev-api is on the aggregator's allowlist,
+so a new page write costs aggregator bytes).
 
-A fresh profile has no Rancher session, so the first navigation lands on Rancher's login page
-rather than your dashboard. Rancher's session is a cookie whose value is an API token, so mint
-one from the endpoint the rest of this product uses:
+## Page code runs in Chrome
 
-```bash
-curl -sk -X POST "https://$NODE_IP/v3-public/localProviders/local?action=login" \
-  -H 'Content-Type: application/json' \
-  -d '{"username":"admin","password":"<the admin password>"}' | jq -r .token
-```
+The node tests do not run the page. 0.3.798 passed 1,629 of them while every pull request view was
+broken in Chrome: `pr-frames.mjs` kept `{ set: setTimeout, clear: clearTimeout }` and called them as
+methods, which Chrome refuses ("Illegal invocation") and node allows (refactor-plan.md, "14, found in
+0.3.798's live check" and "14, verified").
+- **Never call a browser host function as an object property**: `setTimeout`, `fetch`,
+  `requestAnimationFrame` and the rest are called plainly, or kept bound.
+- Page code that may behave differently in node and in Chrome gets a rig that runs it Chrome's way, as
+  `tests/step14-page-rig.mjs` does.
+- A page change is checked in Chrome, first showing the changed view with real content in it. Until
+  live dev exists, that happens after the owner ships it, so say what you could not check.
 
-That token is the whole value of the `R_SESS` cookie. Set it over CDP (`Network.setCookie`,
-domain `$NODE_IP`) before navigating, and the dashboard loads logged in.
+## Rules
 
-The password is the one thing this pod is not given. If you have not been told it, ask - do not
-guess, and do not go fishing for it in Secrets you happen to be able to read. The alternative
-that needs no password is to log in once by hand in the browser's own web UI: the session lives
-in the profile and lasts until that pod restarts, which is usually longer than the work.
+- **Never run `scripts/publish-local.sh` or `scripts/install-local.sh` from a workspace.** They publish
+  and install into the cluster everyone uses; shipping is the owner's.
+- **Never push to the public codyrancher/dev-extension.** This repository is dev-extension-priv; push
+  to it only when the person asks.
+- **Don't change `seed/agent/boot.sh`, `seed/terminal-tools.sh` or `seed/tmux.conf`.** They are hashed
+  into the agent pod's template (`agentBootVersion` in `agent.ts`), so a change rolls the pod and ends
+  every conversation in it, this one included. Tests pin their hashes.
+- **No new `containerPort`.** A Service reaches a port without one, and adding one to a pod's
+  template rolls that pod.
+- **Comments are full sentences that say why.** What the code does is the code's job.
+- No dev server or webpack in the workspace pod (`yarn dev`, `yarn build`, `vue-cli-service serve`): it
+  is meant to run nothing, webpack there has OOM-killed workspace pods before, and many at once starve
+  the node. The live build will be a tool with a pod of its own (below).
+- `dev-api/automation-events.mjs` and the automation poll stay byte for byte until step B4c's switch
+  (about 2026-11-22): `tests/refactor-stepB4c.test.mjs` pins them.
+- Anything you try that writes uses a scratch workspace or conversation, never the owner's.
 
-### Driving it
+## Coming with live dev (not here yet)
 
-Node 24 is what runs here and it has `fetch` and `WebSocket` built in, so this needs no install
-- which matters, because `yarn add` in this pod is slow and survives only as long as `/app`.
-
-```js
-const cdp = process.env.CDP;                       // resolved as above
-const url = `https://${ process.env.NODE_IP }${ process.env.DEV_PROXY_PATH }/`;
-
-// A tab of your own rather than the one somebody is looking at.
-const tab = await (await fetch(`${ cdp }/json/new?${ encodeURIComponent(url) }`, { method: 'PUT' })).json();
-
-// The websocket URL comes back with 127.0.0.1 in it, because that is the address Chromium
-// thinks it is on: it binds CDP to loopback and a forwarder in the pod republishes it. Point
-// it back at the address you reached it on or the connection is refused.
-const ws = new WebSocket(tab.webSocketDebuggerUrl.replace('ws://127.0.0.1:9222', cdp.replace('http://', 'ws://')));
-let id = 0;
-
-await new Promise((ok) => { ws.onopen = ok; });
-const send = (method, params = {}) => ws.send(JSON.stringify({ id: ++id, method, params }));
-
-// Console output and page errors are most of what you are looking for: a change that failed to
-// compile shows up here long before it shows up in a picture.
-ws.onmessage = (e) => console.log(e.data.slice(0, 400));
-send('Runtime.enable');
-send('Log.enable');
-```
-
-`Page.captureScreenshot` returns base64 PNG when you want a picture rather than a log. It works
-with nobody watching because a keepalive service in that pod holds the display open; without it
-the display collapses to 1x1 and the call hangs rather than failing, which is worth knowing if
-screenshots ever start timing out.
-
-Two things about this dev server in particular:
-
-- **A save is not instant.** The compile is a few seconds and the result is pushed to the page
-  over the hot-reload socket. Navigating immediately after a save shows you the old page or a
-  half-compiled one, so wait for the recompile rather than racing it.
-- **Hot reload needs the session too.** That socket rides the same proxy, so it works on every
-  page you are logged in for and not on the login page. A page that never updates is usually a
-  page that is not logged in.
-
-## This tree is not the repo
-
-Nothing here is checked out from git and nothing syncs back. The repo copy lives in
-`pkg/barn/dev-extension/` in the barn repo, and it is what a fresh pod is
-seeded from, so a change that should outlive this pod has to be copied back there (and the
-seed regenerated with `node scripts/gen-dev-extension-seed.mjs`).
-
-If you are asked to make a change permanent and you cannot reach the repo, say so rather
-than assuming the edit will survive.
+`docs/live-dev/plan.md` describes it; none of it exists today. Phase 1 adds an `extension-live` tool
+that builds this checkout's `pkg/dev-extension` with webpack `--watch` in a pod of its own and serves
+the last good build, and `bin/live` to read and wait on it (`live`, `live wait`, `live log`,
+`live url`, `live hold`, `live ship`). Later phases add a second UIPlugin so one tab can load the
+branch's build, and a Live tab in the drawer where the owner asks, watches and ships. An agent reads
+and waits on the slot; it never starts it, switches a tab or ships.
