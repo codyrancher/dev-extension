@@ -16,10 +16,10 @@ to run; the rules below still say what a workspace must never do.
   namespace and little else.
 - **The tree's own `CLAUDE.md`** (one directory up) is laid out by ai-skills-priv's layout.mjs for
   rancher/dashboard. Where it and this file disagree about this repository, this file is right.
-- **Nothing here is live in a tab.** An edit changes this checkout, and the live build below when the
-  owner has started it on this workspace; no tab loads that build yet. The cluster runs the release the
-  owner last shipped; dev-api answers at `$CLAUDE_HARNESS_API`, with its routes in
-  `$CLAUDE_HARNESS_API/openapi.json`.
+- **Only a live tab runs your edit.** An edit changes this checkout, and the live build below when the
+  owner has started it on this workspace; a tab loads that build only when its channel is live
+  (`?dev-channel=live`). Every other tab, and every service, runs the release the owner last shipped;
+  dev-api answers at `$CLAUDE_HARNESS_API`, with its routes in `$CLAUDE_HARNESS_API/openapi.json`.
 
 ## Where things are (from the checkout)
 
@@ -82,7 +82,7 @@ server's one scope. So:
 
 ## How to test
 
-`node --test pkg/dev-extension/tests/*.test.mjs` (`yarn test` is the same): 1,730 tests at live dev's Phase 2,
+`node --test pkg/dev-extension/tests/*.test.mjs` (`yarn test` is the same): 1,751 tests at live dev's Phase 3,
 about a minute. Run the affected file first: `node --test pkg/dev-extension/tests/<name>.test.mjs`.
 
 The size budgets, as the page's PUT carries each source through Rancher's proxy, which refuses a body
@@ -109,8 +109,9 @@ methods, which Chrome refuses ("Illegal invocation") and node allows (refactor-p
   `tests/step14-page-rig.mjs` does. A change to `index.ts`, `channel.ts` or how the product starts runs
   `scripts/livedev-p2-rig.sh`: the real bundles in headless Chrome through the shell's own plugin loader
   (docker only; it found a bug the node tests could not: `window[id]` answers with the element of that id).
-- A page change is checked in Chrome, first showing the changed view with real content in it. Until
-  live dev exists, that happens after the owner ships it, so say what you could not check.
+- A page change is checked in Chrome, first showing the changed view with real content in it: in a live
+  tab of your own once the slot serves your build (below), else after the owner ships it, so say what you
+  could not check. Services and the seed are never live: they change by shipping.
 
 ## Rules
 
@@ -135,7 +136,7 @@ methods, which Chrome refuses ("Illegal invocation") and node allows (refactor-p
   `CHANNEL` from `channel.ts`: a branch's version can be higher than the release's, so the version order
   would let it win. A new installer gets the same first line; `tests/livedev-phase2.test.mjs` holds it.
 
-## Live dev (Phases 1 and 2 of `docs/live-dev/plan.md`)
+## Live dev (Phases 1 to 3 of `docs/live-dev/plan.md`)
 
 The `extension-live` tool builds a workspace's `pkg/dev-extension` with webpack `--watch` in a pod of its
 own (`dev-<workspace>-extension-live`) and serves the last good build. One runs for the whole cluster, and
@@ -149,13 +150,15 @@ ui-aggregator-api); a start from inside a workspace is refused. When it is on yo
 - `curl -s -X POST $CLAUDE_HARNESS_API/live/hold/10` keeps the build served now for ten minutes while you
   measure it; `/live/hold/0` lets go.
 
-Every tab passes the entry gate (Phase 2). A tab's channel is `sessionStorage['dev.channel']`; `?dev-channel=live`
-or `stable` sets it and is taken off the URL. `window.__devChannel` says `{active, wanted, fallback}`: which
-build started its product, which one the tab wants, and why it is not the one it wants. With no live plugin,
-a live tab starts stable and its pill (bottom left, plain DOM) says the live build is not running; Stable ↩
-switches the tab back.
+While the slot serves a build, UIPlugin `dev-extension-live` (made by the owner's tab, moved and deleted by
+dev-api) makes every tab load it; the served wrapper runs it only in a live tab. A tab's channel is
+`sessionStorage['dev.channel']`; `?dev-channel=live` or `stable` sets it and is taken off the URL.
+`window.__devChannel` says `{active, wanted, build, fallback, failed}`: which build started its product, the
+live build's number, and why a live tab is showing stable. To check your change: wait for the build that has
+it (`live wait`, or `/live` above), hold it, open a tab of your own at `<page>?dev-channel=live` in the shared
+browser (never one of the owner's), and assert `active: 'live'` and `build` first. A build that throws while
+it starts sends the tab back to stable with the reason in `__devChannel.fallback` and the pill (bottom left);
+it stays stable until it is asked for live again. Nothing reloads by itself: the pill says `#n ready`.
 
-Not here yet: `bin/live` (`live`, `live wait`, `live log`, `live url`, `live hold`) from ai-skills-priv,
-a second UIPlugin so one tab can load the branch's build, and a Live tab in the drawer where the owner
-asks, watches and ships. An agent reads and waits on the slot; it never starts it, switches a tab or
-ships.
+Not here yet: a Live tab in the drawer where the owner asks, watches and ships (Phase 4). An agent reads and
+waits on the slot; it never starts it, switches the owner's tabs or ships.

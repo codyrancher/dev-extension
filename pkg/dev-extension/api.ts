@@ -40,6 +40,7 @@ import { AGENT_SEED } from './agent-seed.generated';
 import { identityOf, identityRow } from './workspace-identity.mjs';
 import { browserFallbackDue } from './dev-api/housekeeping.mjs';
 import { HOLDER_LEASE_NAME } from './dev-api/holder-lease.mjs';
+import { LIVE_PLUGIN_NAMESPACE, LIVE_PLUGIN_RULES } from './live-plugin.mjs';
 import { note } from './dev-log.mjs';
 import { source } from './source-cache.mjs';
 import { runningPods, forgetPod } from './pod-memo.mjs';
@@ -2569,6 +2570,30 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
     roleRef:    { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: API_NAME },
     subjects:   [{ kind: 'ServiceAccount', name: API_NAME, namespace }],
   });
+
+  /*
+   * Live dev, Phase 3 (decision A): the live UIPlugin, `dev-extension-live` in cattle-ui-plugin-system, is made by a
+   * person's tab (live-feed.ts), and dev-api only moves it to a new binding and deletes it when the slot goes,
+   * which its sweep must be able to do with no page open. So dev-api gets get, patch and delete on that one name
+   * (live-plugin.mjs's LIVE_PLUGIN_RULES), and no create: a create cannot be narrowed by name, and would let its
+   * account put a script into every Rancher page. Only on the local cluster, where the slot and Rancher's
+   * extensions are; a downstream has neither.
+   */
+  if (!cluster || cluster === DEFAULT_CLUSTER) {
+    await ensureApiRules('rbac.authorization.k8s.io.roles', `${ LIVE_PLUGIN_NAMESPACE }/${ API_NAME }`, {
+      apiVersion: 'rbac.authorization.k8s.io/v1',
+      kind:       'Role',
+      metadata:   { namespace: LIVE_PLUGIN_NAMESPACE, name: API_NAME, labels },
+      rules:      LIVE_PLUGIN_RULES,
+    });
+    await ensureApi('rbac.authorization.k8s.io.rolebindings', LIVE_PLUGIN_NAMESPACE, API_NAME, {
+      apiVersion: 'rbac.authorization.k8s.io/v1',
+      kind:       'RoleBinding',
+      metadata:   { namespace: LIVE_PLUGIN_NAMESPACE, name: API_NAME, labels },
+      roleRef:    { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: API_NAME },
+      subjects:   [{ kind: 'ServiceAccount', name: API_NAME, namespace }],
+    });
+  }
 
   // The script, rewritten whenever it differs, so an edit in this repo reaches a service that
   // already exists. It carries no templates of its own any more: those are Apps Plus apps, which

@@ -13,7 +13,14 @@
  *   then taken off the URL. localStorage would switch every tab at once.
  * - One bundle per page: whichever claims the page first starts its product, and the other returns.
  * - The way back lives in the stable bundle: a live tab's pill is plain DOM drawn by the stable bundle's
- *   gate, so a live build that cannot start does not take its own escape hatch down with it.
+ *   gate, so a live build that cannot start does not take its own escape hatch down with it. The same
+ *   pill offers an admin's stable tab the way in (Live, Open live tab) while the live plugin is on the page,
+ *   and in a live tab says when a newer build is ready (the live product's news, tellPill); nothing
+ *   reloads by itself (decision 6).
+ *
+ * The parameter is taken out of the shell's first route as well as the address bar, and every reload the
+ * gate makes is marked, so a parameter left in an address can never ask for live again on the reload that
+ * was meant to leave it (Phase 3's first fix).
  *
  * Page code that Chrome runs. Every browser function here is called as itself or on the object it
  * belongs to (`window.sessionStorage.getItem`, `window.location.reload`), never kept as a property of
@@ -43,6 +50,20 @@ export const FALLBACK_KEY = 'dev.channel.fallback';
 
 /** The query parameter that sets the channel: an Open live tab link carries `?dev-channel=live`. */
 export const CHANNEL_PARAM = 'dev-channel';
+
+/**
+ * When the gate last reloaded this tab, in sessionStorage, for the load that follows: a `?dev-channel=` still in
+ * the address then is a leftover of the load that reloaded, not a new ask, so it is taken off and not obeyed.
+ * Without this, a live build that claims the page and throws would reload to stable and the leftover parameter
+ * would ask for live again, and clear the fallback note, on every load (found in Phase 2's live check).
+ */
+export const RELOAD_KEY = 'dev.channel.reload';
+
+/** How long the reload marker speaks for: a reload is seconds, so an older one belongs to a load the gate never reached. */
+export const RELOAD_FRESH_MS = 60_000;
+
+/** The event the live product sends the pill the slot's news on (live-feed.ts): a new build, a failed one, a stop. */
+export const NEWS_EVENT = 'dev-extension:live-news';
 
 /**
  * The live plugin's script, which is also its UMD global: Rancher gives a plugin's script the id
@@ -77,6 +98,21 @@ interface ChannelState {
   wanted: Channel;
   fallback?: string;
   failed?: string;
+  /** The live build this page runs, as the served wrapper numbered it: set when the live bundle claims the page. */
+  build?: number;
+  /** What the slot last said, for the pill (tellPill): kept here so a pill drawn after the news still has it. */
+  news?: LiveNews;
+}
+
+/**
+ * The slot's news, as the live product hands it to the pill: the build the tool serves now, the newest compile and
+ * how it went, and whether the slot is still held at all. Nothing else of the slot's record reaches the pill.
+ */
+export interface LiveNews {
+  serving: number;
+  build: number;
+  state: string;
+  held: boolean;
 }
 
 /** What a check reads: `window.__devChannel`, a frozen copy. */
@@ -134,6 +170,9 @@ function channelView(state: ChannelState): ChannelView {
   }
   if (state.failed) {
     view.failed = state.failed;
+  }
+  if (state.build) {
+    view.build = state.build;
   }
 
   return Object.freeze(view);
@@ -193,12 +232,88 @@ export function stripChannelParam(): void {
   }
 }
 
+/** A path, query and hash (`/a/b?x=1#c`) without `dev-channel` in its query, the rest as it was. */
+export function withoutChannelParamIn(fullPath: string): string {
+  const text = String(fullPath || '');
+  const hashAt = text.indexOf('#');
+  const head = hashAt < 0 ? text : text.slice(0, hashAt);
+  const hash = hashAt < 0 ? '' : text.slice(hashAt);
+  const queryAt = head.indexOf('?');
+
+  if (queryAt < 0) {
+    return text;
+  }
+
+  return `${ head.slice(0, queryAt) }${ withoutChannelParam(head.slice(queryAt)) }${ hash }`;
+}
+
+/**
+ * Take the parameter out of the route the shell is about to navigate to first.
+ *
+ * Shell 3.0.11 resolves the address before any plugin runs (initialize/app-extended.js: `context.route` is
+ * `router.resolve()` of the location), waits for every plugin to load, and only then makes its first navigation,
+ * a replace to that route's `fullPath`. So stripping the address bar alone did not last: that navigation wrote the
+ * parameter back, and the router kept it in its current route for every later navigation that carries the query
+ * (Phase 2's live check). Changed here, the router never holds the parameter at all. `internal.app` is the object
+ * the shell keeps its router and that context on; the route is a plain copy the shell made for this.
+ */
+function stripPendingRoute(internal: Any): void {
+  const context = internal?.app?.context;
+  const route = context?.route;
+
+  if (!route || typeof route !== 'object' || typeof route.fullPath !== 'string') {
+    return;
+  }
+  route.fullPath = withoutChannelParamIn(route.fullPath);
+  if (typeof route.href === 'string') {
+    route.href = withoutChannelParamIn(route.href);
+  }
+  if (route.query && typeof route.query === 'object' && Object.prototype.hasOwnProperty.call(route.query, CHANNEL_PARAM)) {
+    const query = { ...route.query };
+
+    delete query[CHANNEL_PARAM];
+    route.query = query;
+    if (context.query && typeof context.query === 'object') {
+      context.query = query;
+    }
+  }
+}
+
+/**
+ * Whether the gate reloaded this tab within RELOAD_FRESH_MS, read once: the marker is removed as it is read, so it
+ * speaks for exactly the load after the reload.
+ */
+function takeReloadMark(): boolean {
+  try {
+    const at = Number(window.sessionStorage.getItem(RELOAD_KEY)) || 0;
+
+    if (at) {
+      window.sessionStorage.removeItem(RELOAD_KEY);
+    }
+
+    return at > 0 && Date.now() - at < RELOAD_FRESH_MS;
+  } catch (e) {
+    return false;
+  }
+}
+
+/** Mark the reload the gate is about to make (takeReloadMark reads it on the next load). */
+function markReload(): void {
+  try {
+    window.sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+  } catch (e) {
+    // Without storage there is no channel to undo either: the tab is stable.
+  }
+}
+
 /**
  * Read `?dev-channel=` once: save what it asks for, forget an old fallback (asking again is the retry),
- * and take it off the URL. Whatever it says, the parameter goes, so a reload of the page cannot repeat
- * an old request over what the tab has since been switched to.
+ * and take it off the URL and out of the route the shell will navigate to first. Whatever it says, the
+ * parameter goes, so a reload of the page cannot repeat an old request over what the tab has since been
+ * switched to. On the load right after the gate's own reload it is not obeyed either: it can only be a
+ * leftover of the load that reloaded.
  */
-function takeChannelParam(): boolean {
+function takeChannelParam(internal?: Any): boolean {
   let search = '';
 
   try {
@@ -206,12 +321,14 @@ function takeChannelParam(): boolean {
   } catch (e) {
     return false;
   }
+  const reloaded = takeReloadMark();
+
   if (!new RegExp(`(^|[?&])${ CHANNEL_PARAM }(=|&|$)`).test(search)) {
     return false;
   }
   const asked = channelParam(search);
 
-  if (asked) {
+  if (asked && !reloaded) {
     try {
       window.sessionStorage.setItem(CHANNEL_KEY, asked);
       window.sessionStorage.removeItem(FALLBACK_KEY);
@@ -220,6 +337,11 @@ function takeChannelParam(): boolean {
     }
   }
   stripChannelParam();
+  try {
+    stripPendingRoute(internal);
+  } catch (e) {
+    // A shell that keeps its first route elsewhere: the strip after its first navigation still runs.
+  }
 
   return true;
 }
@@ -249,7 +371,7 @@ export function storedFallback(): string {
 export function wantedChannel(internal?: Any): Channel {
   const state = shared();
 
-  if (takeChannelParam()) {
+  if (takeChannelParam(internal)) {
     stripAfterRouter(internal);
   }
   state.wanted = storedChannel();
@@ -362,17 +484,51 @@ function liveFailureReason(): string {
 
 /**
  * Reload the page as it is, without `?dev-channel=`: a parameter left in the URL would ask for the
- * channel again and undo the switch or the fallback the reload is for.
+ * channel again and undo the switch or the fallback the reload is for. Every reload the gate makes comes
+ * through here, and is marked first (markReload), so the next load does not obey a parameter that something
+ * wrote back into the address after the gate had taken it off.
  */
 export function reloadPage(): void {
   const { pathname, search, hash } = window.location;
   const next = withoutChannelParam(search);
 
+  markReload();
   if (next === search) {
     window.location.reload();
   } else {
     window.location.replace(`${ pathname }${ next }${ hash }`);
   }
+}
+
+/**
+ * The address of this page in a live tab: the URL as it is now, with `?dev-channel=live` (any other
+ * `dev-channel` taken out first), the hash kept.
+ */
+export function liveTabUrl(): string {
+  const { pathname, search, hash } = window.location;
+  const rest = withoutChannelParam(search);
+
+  return `${ pathname }${ rest ? `${ rest }&` : '?' }${ CHANNEL_PARAM }=live${ hash }`;
+}
+
+/**
+ * The pill's Open live tab: this page in a new tab, live. `noopener`, so the new tab starts with storage of
+ * its own (Chrome copies sessionStorage into a tab its opener can reach), and the parameter is what makes it
+ * live; this tab stays as it is.
+ */
+function openLiveTab(): void {
+  window.open(liveTabUrl(), '_blank', 'noopener');
+}
+
+/** The pill's Live, in a stable tab: this tab goes live, with one reload. */
+function switchToLive(): void {
+  try {
+    window.sessionStorage.setItem(CHANNEL_KEY, 'live');
+    window.sessionStorage.removeItem(FALLBACK_KEY);
+  } catch (e) {
+    // Storage that refuses writes cannot hold a channel; the reload shows stable, and Open live tab still works.
+  }
+  reloadPage();
 }
 
 /** The pill's Stable ↩: this tab goes back to stable, for good, with one reload. */
@@ -425,13 +581,14 @@ function fallBackByReload(why: string): void {
 }
 
 /**
- * Wait for a live script that is on the page and has not run, at most LIVE_WAIT_MS.
+ * Wait for a live script that is on the page and has not run, at most LIVE_WAIT_MS, and fall back to
+ * stable by one reload if it does not start (plan §6.4's watchLiveOrFallBack).
  *
  * Listened for rather than polled: Rancher sets the script's `onload` before it adds the element, so
  * a listener added now runs after Rancher's own, which is where the live plugin starts. The one timer
  * is the bound, and it goes the moment the script answers.
  */
-function awaitLive(): void {
+export function watchLiveOrFallBack(): void {
   const script = document.getElementById(LIVE_SCRIPT_ID);
 
   if (!script) {
@@ -472,7 +629,7 @@ function settleLive(): void {
     drawPill('live');
   } else if (outcome === 'pending') {
     drawPill('waiting');
-    awaitLive();
+    watchLiveOrFallBack();
   } else {
     fallBackByReload(outcome === 'absent' ? NOT_RUNNING : liveFailureReason());
   }
@@ -536,7 +693,7 @@ export function stableStepsAside(internal: Any): boolean {
   }
   if (outcome === 'pending') {
     drawPill('waiting');
-    awaitLive();
+    watchLiveOrFallBack();
 
     return true;
   }
@@ -551,15 +708,25 @@ export function stableStepsAside(internal: Any): boolean {
  *
  * A stable tab must never be left without its product by the gate itself, which is the one piece of
  * code every tab runs. So anything that goes wrong in here starts stable, unless the live bundle
- * already has the page.
+ * already has the page. A stable tab on a page the live plugin is on also gets the pill's offer to go
+ * live (offerLive), once the shell says the person is an admin.
  */
 export function stableMayStart(internal?: Any): boolean {
   try {
     if (wantedChannel(internal) === 'live' && stableStepsAside(internal)) {
       return false;
     }
+    const mine = claimPage('stable');
 
-    return claimPage('stable');
+    if (mine && shared().wanted === 'stable') {
+      try {
+        offerLive(internal);
+      } catch (e) {
+        // The offer is a convenience; the product starts without it.
+      }
+    }
+
+    return mine;
   } catch (e) {
     try {
       const state = shared();
@@ -579,19 +746,121 @@ export function stableMayStart(internal?: Any): boolean {
 /**
  * The live bundle's decision, the second line behind the served wrapper (§6.3, rule 2): it starts only
  * in a tab that wants live, has not fallen back, and whose page stable has not claimed. Anything that
- * goes wrong in here leaves the page to stable.
+ * goes wrong in here leaves the page to stable. On a claim the page records which build it runs, as the
+ * wrapper numbered it, so a check reads `__devChannel.build` rather than trusting a URL.
  */
 export function liveMayStart(internal?: Any): boolean {
   try {
-    return wantedChannel(internal) === 'live' && !storedFallback() && claimPage('live');
+    if (wantedChannel(internal) !== 'live' || storedFallback()) {
+      return false;
+    }
+    // Read before the claim: nothing may throw between claiming the page and starting on it, or stable would
+    // step aside for a live product that never started.
+    let build = 0;
+
+    try {
+      build = Number((window as Any).__devLiveConfig?.build) || 0;
+    } catch (e) {
+      build = 0;
+    }
+    if (!claimPage('live')) {
+      return false;
+    }
+    if (build > 0) {
+      shared().build = build;
+    }
+
+    return true;
   } catch (e) {
     return false;
   }
 }
 
+/**
+ * Whether the shell says this person is a Rancher admin: shell 3.0.11's isAdminUser, the same five schemas
+ * that can be PUT, read here without importing the shell (the gate imports nothing that runs). The schemas
+ * arrive after the boot, so the answer starts as no and the caller watches it.
+ */
+const ADMIN_SCHEMAS = ['management.cattle.io.setting', 'management.cattle.io.feature', 'catalog.cattle.io.app', 'catalog.cattle.io.clusterrepo', 'catalog.cattle.io.operation'];
+
+function adminNow(getters: Any): boolean {
+  const schemaFor = getters?.['management/schemaFor'];
+
+  if (typeof schemaFor !== 'function') {
+    return false;
+  }
+
+  return ADMIN_SCHEMAS.every((type) => ((schemaFor(type)?.resourceMethods || []) as string[]).includes('PUT'));
+}
+
+/**
+ * In a stable tab, the pill's offer to go live: only on a page the live plugin is on (its script, or the config
+ * the served wrapper set as it ran), and only for an admin (decision 5), which the shell knows once its schemas
+ * have loaded: watched on the store, no timer. A live script that fails to load takes the offer away with it.
+ */
+function offerLive(internal: Any): void {
+  const script = document.getElementById(LIVE_SCRIPT_ID);
+
+  if (!script && !(window as Any).__devLiveConfig) {
+    return;
+  }
+  const store = internal?.store;
+  const offer = () => {
+    if (shared().active === 'stable' && !document.getElementById(PILL_ID)) {
+      drawPill('stable');
+    }
+  };
+
+  if (script) {
+    // The offer names the live build once its script has run (the wrapper sets the config first thing), and goes
+    // when the script does not load.
+    script.addEventListener('load', () => {
+      const el = document.getElementById(PILL_ID);
+
+      if (el && el.dataset.state === 'stable') {
+        drawPill('stable');
+      }
+    });
+    script.addEventListener('error', () => {
+      const el = document.getElementById(PILL_ID);
+
+      if (el && el.dataset.state === 'stable') {
+        el.remove();
+      }
+    });
+  }
+  if (adminNow(store?.getters)) {
+    offer();
+
+    return;
+  }
+  if (!store || typeof store.watch !== 'function') {
+    return;
+  }
+  const stop = store.watch((_state: Any, getters: Any) => adminNow(getters), (now: boolean) => {
+    if (now) {
+      stop();
+      offer();
+    }
+  });
+}
+
+/**
+ * The live product's news for the pill (live-feed.ts): what the slot serves now, its newest compile, and
+ * whether it is still held. Kept on the page's shared state, so a pill drawn later still has it, and
+ * announced, so the stable gate's pill (the way back lives in the stable bundle) draws it. The live product
+ * never draws the pill itself: a branch that breaks this file must not take the way back down with it.
+ */
+export function tellPill(news: LiveNews): void {
+  shared().news = {
+    serving: Number(news?.serving) || 0, build: Number(news?.build) || 0, state: String(news?.state || ''), held: !!news?.held,
+  };
+  window.dispatchEvent(new CustomEvent(NEWS_EVENT));
+}
+
 // ── The pill ─────────────────────────────────────────────────────────────────────────────────────
 
-type PillState = 'signin' | 'waiting' | 'live' | 'off' | 'fallback' | 'stuck';
+type PillState = 'signin' | 'waiting' | 'live' | 'off' | 'fallback' | 'stuck' | 'stable';
 
 const PILL_TEXT: Record<PillState, string> = {
   signin:   'LIVE · the live build starts after sign-in',
@@ -600,10 +869,61 @@ const PILL_TEXT: Record<PillState, string> = {
   off:      'STABLE · ',
   fallback: 'STABLE · ',
   stuck:    'LIVE failed · ',
+  stable:   'STABLE',
 };
 
 /**
- * The pill, in the bottom-left corner of a live tab: what the tab runs, and the way back.
+ * What a live tab's pill says, from the build it runs and the slot's news: `LIVE #44`; `LIVE #44 · #45 ready`
+ * when the tool serves a newer build (decision 6: nothing reloads by itself, the pill offers it);
+ * `LIVE #44 · #45 failed` when the newest compile failed and #44 is still what is served; `LIVE #44 · #45
+ * building`; `LIVE #44 · the live slot stopped`. `ready` is the build a reload would get, or 0.
+ */
+export function liveLine(running: number, news?: LiveNews | null): { text: string; ready: number } {
+  const head = running ? `LIVE #${ running }` : 'LIVE';
+
+  if (!news) {
+    return { text: head, ready: 0 };
+  }
+  if (!news.held) {
+    return { text: `${ head } · the live slot stopped`, ready: 0 };
+  }
+  if (news.serving > running && running) {
+    return { text: `${ head } · #${ news.serving } ready`, ready: news.serving };
+  }
+  if (news.build > running && running && news.state === 'failed') {
+    return { text: `${ head } · #${ news.build } failed`, ready: 0 };
+  }
+  if (news.build > running && running && news.state === 'building') {
+    return { text: `${ head } · #${ news.build } building`, ready: 0 };
+  }
+
+  return { text: head, ready: 0 };
+}
+
+/** Whether the pill listens for the live product's news yet: once per page. */
+let hearing = false;
+
+function hearNews(): void {
+  if (hearing) {
+    return;
+  }
+  hearing = true;
+  try {
+    window.addEventListener(NEWS_EVENT, () => {
+      const el = document.getElementById(PILL_ID);
+
+      if (el && el.dataset.state === 'live') {
+        drawPill('live');
+      }
+    });
+  } catch (e) {
+    // A page that cannot listen still has its pill and the way back; it only misses the news.
+  }
+}
+
+/**
+ * The pill, in the bottom-left corner: in a live tab, what the tab runs and the way back; in an admin's
+ * stable tab on a page the live plugin is on, the way to live.
  *
  * Plain DOM with inline styles, no Vue and no stylesheet: it belongs to the stable bundle's gate, which
  * must draw it without starting the product, and without leaving a `<style>` on a page the live
@@ -627,8 +947,8 @@ function drawPill(pill: PillState, why = ''): void {
     ].join(';');
     host.appendChild(el);
   }
-  const build = (window as Any).__devLiveConfig?.build;
-  const text = pill === 'live' && build ? `LIVE #${ build }` : `${ PILL_TEXT[pill] }${ why }`;
+  const running = Number(shared().build || (window as Any).__devLiveConfig?.build) || 0;
+  const line = pill === 'live' ? liveLine(running, shared().news) : { text: `${ PILL_TEXT[pill] }${ pill === 'stable' && running ? ` · live #${ running }` : why }`, ready: 0 };
 
   el.dataset.state = pill;
   el.style.background = pill === 'live' || pill === 'waiting' || pill === 'signin' ? '#b5179e' : '#5c5c70';
@@ -636,9 +956,21 @@ function drawPill(pill: PillState, why = ''): void {
   const label = document.createElement('span');
 
   label.dataset.part = 'text';
-  label.textContent = text;
+  label.textContent = line.text;
   label.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
   el.appendChild(label);
+  if (pill === 'stable') {
+    el.appendChild(pillButton('live', 'Live', switchToLive));
+    el.appendChild(pillButton('open', 'Open live tab', openLiveTab));
+
+    return;
+  }
+  if (pill === 'live') {
+    hearNews();
+    if (line.ready) {
+      el.appendChild(pillButton('reload', 'Reload', reloadPage));
+    }
+  }
   if (pill === 'fallback') {
     el.appendChild(pillButton('retry', 'Retry live', retryLive));
   }
@@ -658,11 +990,14 @@ function pillButton(action: string, text: string, then: () => void): HTMLButtonE
 }
 
 /**
- * After a live tab's page has settled, take `?dev-channel=` off the URL again.
+ * After the shell's router has made its first navigation, make sure the parameter is gone from both the
+ * router and the address bar.
  *
- * The shell's router reads the address when it is made, before any plugin runs, and its first
- * navigation writes that address back, parameter and all. So the gate strips it at once (for the
- * other bundle, which reads the same URL) and again when the router is ready.
+ * stripPendingRoute normally keeps the router from ever taking it. Where it could not (a shell that keeps its
+ * first route somewhere else, or a second load of the plugins after a local login, when the router has already
+ * navigated), the router's current route still carries it, and any later navigation that keeps the query (a
+ * list's filter, the shell's applyQuery) would write it back: so it is replaced through the router itself, which
+ * moves its state and the address together. Otherwise only the address bar is put right.
  */
 export function stripAfterRouter(internal: Any): void {
   const router = internal?.app?.router;
@@ -670,5 +1005,16 @@ export function stripAfterRouter(internal: Any): void {
   if (!router || typeof router.isReady !== 'function') {
     return;
   }
-  router.isReady().then(() => stripChannelParam(), () => undefined);
+  router.isReady().then(() => {
+    const current = router.currentRoute?.value;
+
+    if (current?.query && Object.prototype.hasOwnProperty.call(current.query, CHANNEL_PARAM)) {
+      const query = { ...current.query };
+
+      delete query[CHANNEL_PARAM];
+      Promise.resolve(router.replace({ path: current.path, query, hash: current.hash })).catch(() => undefined);
+    } else {
+      stripChannelParam();
+    }
+  }, () => undefined);
 }

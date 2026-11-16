@@ -4020,6 +4020,7 @@ export default {
         :workspace="workspace.name"
         :idle-stage="idleStage"
         :server="!leased"
+        :repo="repo"
         @notice="notice = $event"
         @error="noteError"
       />

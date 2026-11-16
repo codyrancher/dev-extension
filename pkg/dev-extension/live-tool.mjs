@@ -519,15 +519,28 @@ const TYPES = {
 
 // The wrapper around the build (plan §6.3, rule 2). Every tab loads the live plugin's entry while the slot is
 // up, so the decision whether this tab runs the branch's code is made here, in code that is this server's and
-// not the branch's: a tab whose channel is not live gets an empty plugin and evaluates none of the build. The
-// rule is the page's wantedChannel(), read without writing: the URL first, then this tab's sessionStorage.
+// not the branch's: a tab that will not start the live product gets an empty plugin and evaluates none of the
+// build. The rule is the page gate's (channel.ts), read without writing anything:
+//   - a ?dev-channel= in the address asks for that channel, and asking for live again is the retry: the gate
+//     forgets the fallback note for it. Unless the gate reloaded this tab a moment ago (dev.channel.reload, a
+//     minute at most): then the parameter is a leftover of the load that reloaded, and is not obeyed;
+//   - otherwise this tab's sessionStorage: live, and not fallen back (dev.channel.fallback). A tab that fell back
+//     runs stable until the person asks for live again, so the branch that failed it is not even evaluated.
+// The last dev-channel in the address counts, as the gate reads it. Storage that refuses means stable.
 const HEAD = [
   '(function () {',
   '  var want = \'stable\';',
   '  try {',
-  '    var q = /[?&]dev-channel=(live|stable)\\b/.exec(location.search);',
-  '    want = q ? q[1] : (sessionStorage.getItem(\'dev.channel\') || \'stable\');',
-  '  } catch (e) {}',
+  '    var asked = \'\', m, re = /(?:^|[?&])dev-channel=([^&]*)/g;',
+  '    while ((m = re.exec(location.search))) { asked = m[1]; }',
+  '    var at = Number(sessionStorage.getItem(\'dev.channel.reload\')) || 0;',
+  '    var leftover = at > 0 && Date.now() - at < 60000;',
+  '    if ((asked === \'live\' || asked === \'stable\') && !leftover) {',
+  '      want = asked;',
+  '    } else {',
+  '      want = sessionStorage.getItem(\'dev.channel\') === \'live\' && !sessionStorage.getItem(\'dev.channel.fallback\') ? \'live\' : \'stable\';',
+  '    }',
+  '  } catch (e) { want = \'stable\'; }',
   '  if (want !== \'live\') {',
   '    window[' + JSON.stringify(LIBRARY) + '] = { default: function () {} };',
   '    return;',

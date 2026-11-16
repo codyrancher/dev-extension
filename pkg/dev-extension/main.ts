@@ -30,6 +30,7 @@ import { installBrowserApi } from './public-api';
 import { countPageCalls } from './page-calls';
 import { keepThemeLocal } from './theme-local';
 import { whenLoggedIn } from './dashboard-app';
+import { startLiveFeed } from './live-feed';
 
 // Init the package
 export default function(plugin: IPlugin): void {
@@ -58,6 +59,11 @@ export default function(plugin: IPlugin): void {
 
   // And the chord that opens a terminal into it, from any page in Rancher.
   registerAgentOverlay();
+
+  // The live slot (live-feed.ts): in a live tab, the pill's news and the slot's lease; in an admin's stable tab,
+  // the live UIPlugin once a slot serves its first build and none is there. After sign-in, like the agent: the
+  // login page has nobody to ask for.
+  whenLoggedIn(startLiveFeed);
 
   // The theme belongs to this browser, not to the account every agent is signed in as. See
   // theme-pref.mjs: without this, an agent checking a bug in light mode turns the person's own

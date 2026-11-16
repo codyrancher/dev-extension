@@ -38,7 +38,7 @@ const STATE = Symbol.for('dev-extension.channel');
  * as it would in Chrome, and not only there.
  */
 function browser({ url = '/dashboard/home', storage = {}, refuseStorage = false } = {}) {
-  const log = { replaced: [], reloads: 0, navigations: [], timers: [], cleared: [], writes: [] };
+  const log = { replaced: [], reloads: 0, navigations: [], timers: [], cleared: [], writes: [], opened: [] };
   const illegal = (name) => new TypeError(`Failed to execute '${ name }': Illegal invocation`);
   const store = new Map(Object.entries(storage));
   const sessionStorage = {
@@ -199,7 +199,44 @@ function browser({ url = '/dashboard/home', storage = {}, refuseStorage = false 
   };
   // A page answers window[id] with the element of that id until something assigns the name: Chrome's
   // named access, which the gate has to tell from a plugin's global.
-  const window = new Proxy({ sessionStorage, location, history }, {
+  // The window's own events (Phase 3's news for the pill) and window.open (Open live tab), refusing a wrong `this`.
+  const windowListeners = {};
+  const windowOwn = {
+    sessionStorage,
+    location,
+    history,
+    addEventListener(type, fn) {
+      if (this !== window) {
+        throw illegal('addEventListener');
+      }
+      (windowListeners[type] = windowListeners[type] || []).push(fn);
+    },
+    removeEventListener(type, fn) {
+      if (this !== window) {
+        throw illegal('removeEventListener');
+      }
+      windowListeners[type] = (windowListeners[type] || []).filter((f) => f !== fn);
+    },
+    dispatchEvent(event) {
+      if (this !== window) {
+        throw illegal('dispatchEvent');
+      }
+      for (const fn of [...(windowListeners[event.type] || [])]) {
+        fn(event);
+      }
+
+      return true;
+    },
+    open(url, target, features) {
+      if (this !== window) {
+        throw illegal('open');
+      }
+      log.opened.push({ url, target, features });
+
+      return null;
+    },
+  };
+  const window = new Proxy(windowOwn, {
     get: (target, key) => (key in target || typeof key !== 'string' ? target[key] : elements.get(key)),
   });
 
@@ -918,10 +955,10 @@ test('every install and reconciler site of step C4\'s table, and every entry poi
   assert.deepEqual(silent.sort(), [
     'api.ts:ensure', 'api.ts:ensureGithubBrowser', 'api.ts:ensureRules', 'api.ts:ensureSourceConfigMap', 'api.ts:ensureVersioned',
     'api.ts:reconcileApiMounts', 'api.ts:rollDeployment', 'apps-plus.ts:ensureAppsPlusCrds', 'apps.ts:ensureDefaultApp', 'apps.ts:stampRendered',
-    'certs.ts:ensureCertController', 'certs.ts:ensureOn', 'ensure.ts:replaceIfStale', 'models/appsplus.io.appinstance.js:applyClusterDocument',
+    'certs.ts:ensureCertController', 'certs.ts:ensureOn', 'ensure.ts:replaceIfStale', 'live-feed.ts:createLivePlugin', 'models/appsplus.io.appinstance.js:applyClusterDocument',
     'models/appsplus.io.appinstance.js:pruneBundles', 'models/appsplus.io.appinstance.js:writeBundle', 'pod.ts:createIfAbsent',
     'ranchers.ts:ensureRancherHosts',
-  ], 'C4\'s install and reconciler sites, as Phase 2 found them: a new one is held below like these');
+  ], 'C4\'s install and reconciler sites, as Phase 2 found them and Phase 3 added (the live UIPlugin): a new one is held below like these');
   for (const key of [...silent, ...ENTRY_POINTS]) {
     const [file, name] = key.split(':');
 

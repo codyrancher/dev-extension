@@ -37,6 +37,7 @@ import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
 import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
 import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs';
 import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
+import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
 import { identityOf, identityRow } from '../workspace-identity.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -590,6 +591,9 @@ async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {
   const deps = {
     kube,
     k8s,
+    // Live dev Phase 3: the sweep keeps the live UIPlugin in line with the slot (tests/livedev-phase3.test.mjs).
+    liveSlotPluginKeep: async() => undefined,
+    LIVE_SLOT_KIND:     'extension-live',
     informerSoon,
     singleFlight,
     terminalsToRepair,
@@ -1054,7 +1058,7 @@ test('the size budgets hold: dev-api as sent, grown by step 10\'s pieces; the ag
   const share = step10Share(devSource);
 
   assert.ok(share > 12_000 && share < 22_000, `step 10's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED <= STEP9_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 10's`);
+  assert.ok(devSource.length - share - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED <= STEP9_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 10's`);
   for (const name of ['function informerFor(', 'function informerSoon(', 'function watchKubernetes(', 'function registrarDownstream(']) {
     assert.ok(devSource.includes(name), name);
   }

@@ -93,6 +93,9 @@ import {
   LIVE_SLOT_KIND, LIVE_SLOT_IDLE_MS, liveSlotBinding, liveSlotUrl, liveSlotRecord, liveSlotStartRefusal, liveSlotHoldRefusal, liveSlotRetry, liveSlotFollow,
 } from './live-slot.mjs';
 import {
+  LIVE_PLUGIN_NAME, LIVE_PLUGIN_NAMESPACE, livePluginState, livePluginAction,
+} from '../live-plugin.mjs';
+import {
   strataInit, strataNotes, strataNote, strataCreateNote, strataUpdateNote, strataDeleteNote, strataRestoreNote,
   strataLabels, strataCreateLabel, strataUpdateLabel, strataDeleteLabel, strataAddNoteLabel, strataRemoveNoteLabel,
   strataLineLabels, strataAddLineLabel, strataLabelLines, strataRemoveLineLabel, strataAddImage, strataImage,
@@ -2714,7 +2717,8 @@ const OPENAPI = {
           'held build while a hold lasts), `startedAt` when the last attempt started, `ms` how long it took, the',
           'first `errors`, and the commit (`sha`, `dirty`). Pushed on the hub as the tool reports each build.',
           'The owner starts and stops the slot with POST and DELETE /tools/{workspace}/extension-live from the',
-          'dashboard; a start from a workspace is refused.',
+          'dashboard; a start from a workspace is refused. `plugin` is the live UIPlugin while the slot is held:',
+          'absent (a person\'s tab creates it once a build is served), present, stale (dev-api moves it), unknown.',
         ].join('\n'),
         responses: { 200: { description: 'The slot, or `state: off`.' } },
       },
@@ -6037,7 +6041,13 @@ async function startTool(workspace, kind, body = {}, req = null) {
         throw failure(409, refusal);
       }
 
-      return renderTool(workspace, kind, app, owner, body).finally(() => toolsMoved(workspace));
+      return renderTool(workspace, kind, app, owner, body).finally(() => toolsMoved(workspace)).then(async(tool) => {
+        if (kind === LIVE_SLOT_KIND) {
+          await liveSlotPluginKeep({ binding: { workspace, namespace: toolNs(workspace, kind), removing: false } });
+        }
+
+        return tool;
+      });
     });
   }
 
@@ -6135,6 +6145,9 @@ async function stopTool(workspace, kind) {
   });
   toolsMoved(workspace);
   console.log(`[dev-api] released the ${ kind } tool for ${ workspace }`);
+  if (kind === LIVE_SLOT_KIND) {
+    await liveSlotPluginKeep({ gone: toolNs(workspace, kind) });
+  }
 
   return { kind, workspace, running: false };
 }
@@ -6159,6 +6172,7 @@ async function reapTools() {
 
   const namespaces = kubeList('toolNamespaces') || await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`).catch(() => null);
   const now = Date.now();
+  let liveGone = '';
 
   for (const ns of namespaces?.items || []) {
     if (ns.metadata?.deletionTimestamp) {
@@ -6184,8 +6198,12 @@ async function reapTools() {
     if (owner) {
       toolsMoved(owner);
     }
+    if (kind === LIVE_SLOT_KIND) {
+      liveGone = ns.metadata.name;
+    }
   }
-
+  // The live UIPlugin goes with its tool, and one left with no slot at all (a stop dev-api never saw) goes too.
+  await liveSlotPluginKeep({ gone: liveGone });
 }
 
 // -- The live slot (live dev, Phase 1) --------------------------------------------------------
@@ -6312,9 +6330,12 @@ async function liveSlotAnswer() {
       .catch(() => null);
   }
 
-  return liveSlotRecord({
-    binding, tool, status, following: liveSlotHeld.namespace === binding?.namespace ? liveSlotHeld : null,
-  });
+  return {
+    ...liveSlotRecord({
+      binding, tool, status, following: liveSlotHeld.namespace === binding?.namespace ? liveSlotHeld : null,
+    }),
+    plugin: binding ? livePluginState(await liveSlotPluginRead(), binding) : '',
+  };
 }
 
 /**
@@ -6352,6 +6373,53 @@ async function liveSlotHold(minutes, req) {
   liveSlotFrame(binding.namespace, said);
 
   return liveSlotAnswer();
+}
+
+// -- The live UIPlugin (live dev, Phase 3) -----------------------------------------------------
+//
+// Decision A: a person's tab creates UIPlugin `dev-extension-live` (live-feed.ts), once the slot serves a build.
+// dev-api never creates it. It patches it to a new binding and deletes it when the slot goes - a stop, the
+// lease's sweep, a workspace deleted - by name, with the Role the page installs in cattle-ui-plugin-system (get,
+// patch and delete on that one name). What to do is live-plugin.mjs's livePluginAction.
+
+/** The live UIPlugin as the apiserver has it: the object, null when there is none, undefined when it could not be read. */
+async function liveSlotPluginRead() {
+  return k8s(`/apis/catalog.cattle.io/v1/namespaces/${ LIVE_PLUGIN_NAMESPACE }/uiplugins/${ LIVE_PLUGIN_NAME }`).catch((e) => (e.status === 404 ? null : undefined));
+}
+
+/**
+ * Bring the live UIPlugin in line with the slot: delete it when nothing holds the slot, or when `gone` (a tool
+ * namespace just deleted, which the informer may still show) is the slot's; patch its endpoint and version to the
+ * slot's tool when it points elsewhere. `binding` is the slot as the caller knows it, for a start whose namespace
+ * the informer has not seen yet. On the Lease holder only, the one writer (step 12): a start and a stop are writes,
+ * which are passed to the holder anyway, and the sweep runs in every process.
+ */
+async function liveSlotPluginKeep({ gone = '', binding: known } = {}) {
+  if (!auto.holder) {
+    return;
+  }
+  const plugin = await liveSlotPluginRead();
+
+  if (!plugin) {
+    return;
+  }
+  const binding = known !== undefined ? known : await liveSlotBound();
+  const action = livePluginAction({ binding, plugin, gone });
+  const path = `/apis/catalog.cattle.io/v1/namespaces/${ LIVE_PLUGIN_NAMESPACE }/uiplugins/${ LIVE_PLUGIN_NAME }`;
+
+  if (action.act === 'none') {
+    return;
+  }
+  await k8s(path, action.act === 'delete' ? { method: 'DELETE' } : { method: 'PATCH', body: JSON.stringify(action.patch) })
+    .then(() => {
+      console.log(`[dev-api] live UIPlugin ${ action.act === 'delete' ? 'deleted' : 'moved' }: ${ action.why }`);
+      hubPublish((p) => p === '/live');
+    })
+    .catch((e) => {
+      if (e.status !== 404) {
+        console.error(`[dev-api] live UIPlugin: could not ${ action.act } it (${ action.why }):`, e.message || e);
+      }
+    });
 }
 
 // -- HTTP ------------------------------------------------------------------------------------

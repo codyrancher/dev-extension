@@ -10,6 +10,12 @@ import { DEFAULT_LEASE_MINUTES, TOOL_KINDS, ToolKind } from './config/constants'
 
 export type { ToolKind };
 
+/**
+ * A kind the tool routes take: every kind a workspace is offered, and `extension-live`, the live build of this
+ * extension, which only the owner starts and only on a workspace of its own repository (live-feed.ts).
+ */
+export type AnyToolKind = ToolKind | 'extension-live';
+
 export interface Tool {
   kind: ToolKind;
   workspace: string;
@@ -129,19 +135,19 @@ export async function allTools(): Promise<Tool[]> {
   return (await devApi('/tools').catch(() => null))?.tools || [];
 }
 
-export async function startTool(workspace: string, kind: ToolKind, minutes = DEFAULT_LEASE_MINUTES, values: Record<string, unknown> = {}): Promise<Tool> {
+export async function startTool(workspace: string, kind: AnyToolKind, minutes = DEFAULT_LEASE_MINUTES, values: Record<string, unknown> = {}): Promise<Tool> {
   return devApi(`/tools/${ encodeURIComponent(workspace) }/${ kind }`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ minutes, values }),
   });
 }
 
-export async function renewTool(workspace: string, kind: ToolKind, minutes = DEFAULT_LEASE_MINUTES): Promise<Tool> {
+export async function renewTool(workspace: string, kind: AnyToolKind, minutes = DEFAULT_LEASE_MINUTES): Promise<Tool> {
   return devApi(`/tools/${ encodeURIComponent(workspace) }/${ kind }/renew`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ minutes }),
   });
 }
 
-export async function stopTool(workspace: string, kind: ToolKind): Promise<void> {
+export async function stopTool(workspace: string, kind: AnyToolKind): Promise<void> {
   await devApi(`/tools/${ encodeURIComponent(workspace) }/${ kind }`, { method: 'DELETE' });
 }
 

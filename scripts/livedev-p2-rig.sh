@@ -6,15 +6,25 @@
 #   stable   the release build, `yarn build-pkg dev-extension`, from the working tree;
 #   live     the same tree built with the extension-live tool's own config (live-tool.mjs), so CHANNEL is
 #            'live'; served raw, and through the tool's real serve.js wrapper;
-#   base     the release build of the commit before the gate, for the registrations a stable tab makes today.
+#   base     the release build of the commit before the gate, for the registrations a stable tab makes today;
+#   p2       the release build of Phase 2 as released (the commit before Phase 3's live-plugin.mjs), on which the
+#            rig shows the URL parameter written back by the shell's router: the bug Phase 3 fixes first.
+#
+# Since Phase 3 the page also runs vue-router (its global build from this checkout) the way shell 3.0.11's
+# extendApp drives it: the address resolved before any plugin runs, the first navigation a replace to that route
+# after every plugin has loaded, and a later navigation that keeps the query (the shell's applyQuery). The live
+# entry is also served from a second copy of the build whose number the rig moves (#1 to #2), with a stand-in for
+# dev-api's GET /live, for "#2 ready".
 #
 # Everything runs in docker: the builds in node:24, Chrome in the Playwright image (its Chromium, driven over
 # CDP by tests/livedev-p2-rig.mjs with node's own WebSocket; no npm install). Nothing touches a cluster.
 #
-#   scripts/livedev-p2-rig.sh [--base <commit>] [--out <dir>] [--reuse] [--only <scenario,...>]
+#   scripts/livedev-p2-rig.sh [--base <commit>] [--p2 <commit>] [--out <dir>] [--reuse] [--only <scenario,...>]
 #
 #   --base   the commit to build the baseline from; by default the parent of the commit that added
 #            pkg/dev-extension/channel.ts, or HEAD while that is not committed yet
+#   --p2     the commit to build Phase 2's bundle from; by default the parent of the commit that added
+#            pkg/dev-extension/live-plugin.mjs, or HEAD while that is not committed yet
 #   --out    where the builds and rig-results.json go (default: a new directory under $TMPDIR)
 #   --reuse  keep the builds already in --out and only run the rig
 #   --only   run just these scenarios (their names, as the rig prints them)
@@ -27,16 +37,18 @@ NODE_IMAGE=node:24
 # Pinned, and older than two weeks: Chromium 131 (Playwright's chromium-1148) and node 22.11.
 CHROME_IMAGE=mcr.microsoft.com/playwright:v1.49.0-jammy
 BASE=""
+P2=""
 OUT=""
 REUSE=""
 ONLY=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --base) BASE=$2; shift 2 ;;
+    --p2) P2=$2; shift 2 ;;
     --out) OUT=$2; shift 2 ;;
     --reuse) REUSE=1; shift ;;
     --only) ONLY=$2; shift 2 ;;
-    *) sed -n '2,25p' "$0"; exit 2 ;;
+    *) sed -n '2,36p' "$0"; exit 2 ;;
   esac
 done
 if [ -z "$BASE" ]; then
@@ -45,16 +57,23 @@ if [ -z "$BASE" ]; then
   BASE=${BASE:-HEAD}
 fi
 BASE_SHA=$(git -C "$REPO" rev-parse --verify "$BASE^{commit}")
+if [ -z "$P2" ]; then
+  added=$(git -C "$REPO" log --diff-filter=A --format=%H -1 -- pkg/dev-extension/live-plugin.mjs)
+  P2=${added:+$added^}
+  P2=${P2:-HEAD}
+fi
+P2_SHA=$(git -C "$REPO" rev-parse --verify "$P2^{commit}")
 OUT=${OUT:-$(mktemp -d "${TMPDIR:-/tmp}/livedev-p2-rig.XXXXXX")}
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 VERSION=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$REPO/pkg/dev-extension/package.json")
-echo "rig: stable and live from the working tree ($VERSION), base from $BASE_SHA; out $OUT"
+echo "rig: stable and live from the working tree ($VERSION), base from $BASE_SHA, Phase 2 from $P2_SHA; out $OUT"
 
-if [ -z "$REUSE" ] || [ ! -f "$OUT/stable/dev-extension-$VERSION.umd.min.js" ]; then
-  rm -rf "$OUT/stable" "$OUT/live" "$OUT/live-config" "$OUT/base" "$OUT/base-tree"
-  mkdir -p "$OUT/base-tree"
+if [ -z "$REUSE" ] || [ ! -f "$OUT/stable/dev-extension-$VERSION.umd.min.js" ] || [ ! -f "$OUT/p2/dev-extension-$VERSION.umd.min.js" ]; then
+  rm -rf "$OUT/stable" "$OUT/live" "$OUT/live-config" "$OUT/base" "$OUT/base-tree" "$OUT/p2" "$OUT/p2-tree"
+  mkdir -p "$OUT/base-tree" "$OUT/p2-tree"
   git -C "$REPO" archive "$BASE_SHA" | tar -x -C "$OUT/base-tree"
+  git -C "$REPO" archive "$P2_SHA" | tar -x -C "$OUT/p2-tree"
 
   # The stable build: the release's own command, which writes dist-pkg/ as every release build does.
   docker run --rm -v "$REPO:/app" -v "$OUT:/out" -w /app "$NODE_IMAGE" sh -c "
@@ -79,14 +98,18 @@ if [ -z "$REUSE" ] || [ ! -f "$OUT/stable/dev-extension-$VERSION.umd.min.js" ]; 
     exit \$code" || { echo "rig: the live build failed: $OUT/live-build.log"; exit 2; }
 
   # The baseline: the same command in a copy of the commit before the gate, with this checkout's node_modules.
-  docker run --rm -v "$REPO:/app" -v "$OUT:/out" -w /out/base-tree "$NODE_IMAGE" sh -c "
-    ln -sfn /app/node_modules node_modules
-    yarn build-pkg dev-extension > /out/base-build.log 2>&1 || exit 2
-    cp -a dist-pkg/dev-extension-$VERSION /out/base" || { echo "rig: the base build failed: $OUT/base-build.log"; exit 2; }
+  # And Phase 2's bundle the same way. Each is built under this tree's version, so the rig names them alike.
+  for tree in base p2; do
+    docker run --rm -v "$REPO:/app" -v "$OUT:/out" -w /out/$tree-tree "$NODE_IMAGE" sh -c "
+      ln -sfn /app/node_modules node_modules
+      sed -i 's/^  \"version\": \".*\",$/  \"version\": \"$VERSION\",/' pkg/dev-extension/package.json
+      yarn build-pkg dev-extension > /out/$tree-build.log 2>&1 || exit 2
+      cp -a dist-pkg/dev-extension-$VERSION /out/$tree" || { echo "rig: the $tree build failed: $OUT/$tree-build.log"; exit 2; }
+  done
 fi
 
 set +e
-docker run --rm -v "$REPO:/app:ro" -v "$OUT:/out" -e RIG_ONLY="$ONLY" -e RIG_VERSION="$VERSION" -e RIG_BASE="$BASE_SHA" "$CHROME_IMAGE" \
+docker run --rm -v "$REPO:/app:ro" -v "$OUT:/out" -e RIG_ONLY="$ONLY" -e RIG_VERSION="$VERSION" -e RIG_BASE="$BASE_SHA" -e RIG_P2="$P2_SHA" "$CHROME_IMAGE" \
   node /app/pkg/dev-extension/tests/livedev-p2-rig.mjs --out /out --modules /app/node_modules
 code=$?
 # The containers ran as root: hand the results back to whoever ran this.

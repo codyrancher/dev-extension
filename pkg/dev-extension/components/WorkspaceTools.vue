@@ -25,6 +25,12 @@ import {
 import { listRanchers } from '../ranchers';
 import { devServerState, stopDevServer, startDevServer } from '../workspace-tools';
 import { watch } from '../events';
+import { isAdminUser } from '@shell/store/type-map';
+import { startLiveSlot } from '../live-feed';
+import { liveTabUrl } from '../channel';
+import { LIVE_PLUGIN_REPOS } from '../live-plugin.mjs';
+import { LIVE_TOOL_KIND } from '../live-tool.mjs';
+import { identitySameRepo } from '../workspace-identity.mjs';
 
 export default {
   name: 'WorkspaceTools',
@@ -64,6 +70,15 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /**
+     * The repository the workspace is a checkout of. A checkout of this extension's own repository is where the
+     * live slot is started (docs/live-dev/plan.md, Phase 3), so its strip carries one more entry, the live build.
+     */
+    repo: {
+      type:    String,
+      default: '',
+    },
   },
 
   emits: ['notice', 'error'],
@@ -102,6 +117,9 @@ export default {
        * bar says what there IS now; what can be done about one of them is a press away.
        */
       open:      '',
+      /** The live slot's record (dev-api's GET /live), for a checkout of this extension; null elsewhere. */
+      live:      null,
+      stopLive:  null,
     };
   },
 
@@ -211,6 +229,43 @@ export default {
       }];
     },
 
+    /**
+     * Whether this workspace can hold the live slot: a checkout of this extension's repository, looked at by an
+     * admin (decision 5: the live build is the owner's, and only an admin's tabs are offered it).
+     */
+    liveHere() {
+      return LIVE_PLUGIN_REPOS.some((repo) => identitySameRepo(repo, this.repo)) && isAdminUser(this.$store.getters);
+    },
+
+    /**
+     * The live build, as an entry of the strip: whether this workspace holds the slot, another does, or nobody,
+     * and what its build is doing. One for the whole cluster (decision 8), so the entry says who has it.
+     */
+    liveEntry() {
+      const record = this.live || {};
+      const bound = record.bound || null;
+      const mine = !!bound && bound.workspace === this.workspace;
+      const build = record.build || {};
+      let state = 'not running';
+
+      if (bound && !mine) {
+        state = `held by ${ bound.workspace }`;
+      } else if (mine) {
+        state = build.serving ? `${ record.state } · serving #${ build.serving }` : (record.state || 'starting');
+      }
+
+      return {
+        id:    'live',
+        kind:  LIVE_TOOL_KIND,
+        label: 'Live build',
+        icon:  'icon-refresh',
+        what:  'This checkout\'s pkg/dev-extension, built on every save and loaded by any tab you switch to live. One for the whole cluster.',
+        up:    mine,
+        state,
+        live:  { record, bound, mine, build, other: !!bound && !mine },
+      };
+    },
+
     entries() {
       return [
         ...this.selfRows,
@@ -220,6 +275,7 @@ export default {
         ...(this.server ? [] : this.rows).map((row) => ({
           id: `tool:${ row.kind }`, kind: row.kind, label: row.label, icon: row.icon, what: row.what, up: !!row.tool.running, state: row.state, tool: row,
         })),
+        ...(this.liveHere && !this.server ? [this.liveEntry] : []),
       ];
     },
 
@@ -232,6 +288,22 @@ export default {
   watch: {
     idleStage() {
       this.releaseForStage();
+    },
+
+    /**
+     * The live slot, only where it can be started: pushed by every build status and every move of the tool. A
+     * watch rather than a look at mount, because whether this person is an admin is known only once the shell's
+     * schemas have arrived.
+     */
+    liveHere: {
+      immediate: true,
+      handler(here) {
+        if (here && !this.stopLive) {
+          this.stopLive = watch('/live', (record) => {
+            this.live = record || null;
+          }, { every: 30000 });
+        }
+      },
     },
   },
 
@@ -262,6 +334,7 @@ export default {
 
   beforeUnmount() {
     this.stopTools?.();
+    this.stopLive?.();
   },
 
   methods: {
@@ -515,6 +588,52 @@ export default {
 
     replace(tool) {
       this.tools = [...this.tools.filter((t) => t.kind !== tool.kind), tool];
+    },
+
+    /**
+     * Start the live slot on this workspace (decision A): the tool through ui-aggregator-api, then this tab creates
+     * the live UIPlugin, as you, once the first build is served (live-feed.ts).
+     */
+    async startLive() {
+      this.busy = LIVE_TOOL_KIND;
+      try {
+        await startLiveSlot(this.workspace);
+        this.$emit('notice', `The live build is starting: the first build takes a minute or two. Every tab loads it once it is served; Open live tab switches one.`);
+      } catch (e) {
+        this.$emit('error', e);
+      } finally {
+        this.busy = '';
+      }
+    },
+
+    /** Stop it: the tool goes, and dev-api deletes the live UIPlugin with it, so every tab is back to stable alone. */
+    async stopLiveSlot() {
+      this.busy = LIVE_TOOL_KIND;
+      try {
+        await stopTool(this.workspace, LIVE_TOOL_KIND);
+        this.$emit('notice', 'The live build is stopped. Live tabs go back to stable on their next load.');
+      } catch (e) {
+        this.$emit('error', e);
+      } finally {
+        this.busy = '';
+      }
+    },
+
+    /** Another lease's worth for the slot. A visible live tab renews it by itself. */
+    async renewLive() {
+      this.busy = LIVE_TOOL_KIND;
+      try {
+        await renewTool(this.workspace, LIVE_TOOL_KIND, DEFAULT_LEASE_MINUTES);
+      } catch (e) {
+        this.$emit('error', e);
+      } finally {
+        this.busy = '';
+      }
+    },
+
+    /** This page in a new tab that runs the live build (the pill's Open live tab, from here). */
+    openLiveTab() {
+      window.open(liveTabUrl(), '_blank', 'noopener');
     },
 
     /** Release the dev server for a stage that cannot use it, once per visit. */
@@ -802,6 +921,76 @@ export default {
         </div>
       </div>
 
+      <!--
+        The live build (live dev, Phase 3): who holds the one slot, what its build is doing, and Start, Stop,
+        Renew and Open live tab. Start and Stop are the tool routes; the live UIPlugin follows them.
+      -->
+      <div
+        v-else-if="opened.live"
+        class="workspace-tools__panel"
+        data-testid="live-slot"
+      >
+        <p class="workspace-tools__what">{{ opened.what }}</p>
+        <Facts>
+          <dt>State</dt>
+          <dd data-testid="live-slot-state">{{ opened.state }}</dd>
+          <template v-if="opened.live.mine && opened.live.build.build">
+            <dt>Newest build</dt>
+            <dd>#{{ opened.live.build.build }} {{ opened.live.build.state }}<template v-if="opened.live.build.ms"> in {{ (opened.live.build.ms / 1000).toFixed(1) }} s</template></dd>
+          </template>
+          <template v-if="opened.live.mine && (opened.live.build.errors || []).length">
+            <dt>First error</dt>
+            <dd class="workspace-tools__live-error">{{ opened.live.build.errors[0].file ? `${ opened.live.build.errors[0].file }: ` : '' }}{{ opened.live.build.errors[0].message }}</dd>
+          </template>
+          <template v-if="opened.live.bound && opened.live.bound.expires">
+            <dt>Lease ends</dt>
+            <dd>{{ new Date(opened.live.bound.expires).toLocaleTimeString() }}</dd>
+          </template>
+        </Facts>
+        <div class="workspace-tools__actions">
+          <template v-if="opened.live.mine">
+            <button
+              v-if="opened.live.build.serving"
+              type="button"
+              class="btn role-primary btn-sm"
+              data-testid="live-slot-open"
+              @click="openLiveTab"
+            >
+              Open live tab
+            </button>
+            <button
+              type="button"
+              class="btn role-secondary btn-sm"
+              :disabled="!!busy"
+              :title="`Another ${ leaseMinutes() } minutes. A live tab you are looking at renews it by itself.`"
+              @click="renewLive"
+            >
+              Renew the lease
+            </button>
+            <button
+              type="button"
+              class="btn role-secondary btn-sm workspace-tools__danger"
+              :disabled="!!busy"
+              title="Stop the live build. The live UIPlugin goes with it, and every tab is back to the released bundle alone."
+              data-testid="live-slot-stop"
+              @click="stopLiveSlot"
+            >
+              Stop
+            </button>
+          </template>
+          <button
+            v-else-if="!opened.live.other"
+            type="button"
+            class="btn role-primary btn-sm"
+            :disabled="!!busy"
+            data-testid="live-slot-start"
+            @click="startLive"
+          >
+            {{ busy === opened.kind ? 'Starting…' : 'Start the live build' }}
+          </button>
+        </div>
+      </div>
+
       <!-- A leased tool: whether it is attached, and the lease. -->
       <div
         v-else-if="opened.tool"
@@ -1010,6 +1199,14 @@ export default {
     color:        var(--error);
     border-color: var(--error);
   }
+}
+
+/* The build's first error: a compiler's message, kept to its lines. Top level, as above. */
+.workspace-tools__live-error {
+  font-family: monospace;
+  font-size:   12px;
+  white-space: pre-wrap;
+  word-break:  break-word;
 }
 
 /* Taking a public address down is not the same weight as opening it. */

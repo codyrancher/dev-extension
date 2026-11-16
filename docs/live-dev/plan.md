@@ -1683,6 +1683,281 @@ the first-claim rule, where before it started a second product on top.
 - **What could break:** every tab downloads the live entry while the slot is up (decision 10); a wrong stable-side gate. **Rollback:** Stop
   (the UIPlugin goes); by hand, delete `uiplugin/dev-extension-live` in `cattle-ui-plugin-system`; the release recipe.
 
+#### Phase 3, as built (2026-11-16; committed on `mine-step`, not pushed, not released, not live-checked yet)
+
+One release, page code and dev-api: the URL fix, the live UIPlugin (decision A, which overrides the "dev-api writes
+UIPlugin" of the Changes line above), the served wrapper's fallback check, the pill and the switch. No change to
+ui-aggregator-api (its 580 bytes are untouched), external-services-api, the agent seed, the workspace App or the
+other tool Apps; the live tool's App changes (its `serve.js`).
+
+**First, the URL fix.** Phase 2's live check found `?dev-channel=` left in the real dashboard's address.
+- **Why it stayed** (shell 3.0.11, read in `node_modules`): `initialize/app-extended.js` resolves the address into
+  `appPartials.context.route` (a plain copy of `router.resolve()`) *before* any plugin runs, awaits every plugin
+  (the extension boot is one of the injected plugins), and only then makes its first navigation, a replace to
+  `context.route.fullPath`. So that navigation wrote the parameter back, and the router kept it in its current route:
+  Phase 2's strip on `router.isReady()` cleaned the address bar, and the next navigation that keeps the query (the
+  shell's `applyQuery`, a list's filter) wrote it back again. The rig reproduces exactly this on Phase 2's bundle.
+- **The fix, three lines deep** (channel.ts):
+  1. `stripPendingRoute`: when the gate takes the parameter it also takes it out of `internal.app.context.route`
+     (`fullPath`, `href`, `query`) and `context.query`, so the shell's first navigation goes to the address without
+     it and the router never holds it;
+  2. `stripAfterRouter`, after the router's first navigation: if the router's current route still has it (a shell
+     that keeps its first route elsewhere, or the second `loadPlugins` after a local login, when the router has
+     already navigated), it is replaced *through the router* (`router.replace({path, query, hash})`), which moves
+     the router's state and the address together; otherwise only the address bar;
+  3. every reload the gate makes (`reloadPage`: the fallback, Stable ↩, Retry live, Live, Reload) writes
+     `sessionStorage['dev.channel.reload'] = now` first, goes to the address without the parameter, and the next
+     load's first gate reads and removes the marker: a `?dev-channel=` on that load (within 60 s) is taken off and
+     **not obeyed**, so it can never re-set live and clear the fallback note. The served wrapper reads the same marker.
+- **Proven:** in node (`livedev-phase3.test.mjs`: the pending route, the router replace, the marker, and a live build
+  that claims and throws with the parameter still in the next load's address: one reload, stable with the reason, no
+  second reload); in Chrome (the rig, with vue-router 4's own global build driven as `extendApp` drives it):
+  `url-router-p2` on Phase 2's bundle (`9ee308fe`) ends at `?dev-channel=live&keep=1&rig=1` with the router holding
+  the parameter, `url-router` on this tree at `?keep=1&rig=1` with a first navigation of `/rig/page.html?keep=1`;
+  `live-throws-stable-first` and `-live-first`: exactly two boots after 8 s more, stable, the reason in the pill and
+  `__devChannel`, no parameter. What the rig cannot model: Rancher's own guards and pages (which one wrote the
+  address back in the real dashboard was not identified; the fix does not depend on it), an SSO bounce, a cluster
+  switch. The live check reads the address after load, and counts the frame's navigations on a throw at init.
+
+**The live UIPlugin (decision A).**
+- **The body** (`live-plugin.mjs`, a plain module the page bundles and dev-api inlines): `catalog.cattle.io/v1`
+  `UIPlugin` `cattle-ui-plugin-system/dev-extension-live`, labelled `dev.rancher.io/live: "true"`; `spec.plugin`:
+  `name: dev-extension-live`, `version: 1.0.0`, `endpoint:
+  /k8s/clusters/local/api/v1/namespaces/<tool ns>/services/http:<tool ns>:80/proxy/entry.js`, `noCache: true`,
+  `noAuth: false`, `metadata: {direct: "true", developer: "true", catalog.cattle.io/ui-extensions-version` and
+  `rancher-version` from package.json's `rancher.annotations`, `catalog.cattle.io/display-name: "Dev Extension
+  (live)"}`.
+  - With `direct: "true"` shell 3.0.11's `loadPluginAsync` uses `endpoint` itself as the script's `src`, so the
+    browser fetches it from Rancher's origin with the session cookie, and the build's chunks are fetched beside it
+    (`.../proxy/chunks/...`, the UMD's automatic public path; proven in Phase 1).
+  - **The version is the build's library's**, `1.0.0` of `dev-extension-live-1.0.0`, and does not move per build:
+    Rancher's loader waits for `window[`${name}-${version}`]`, so a version moved per build would name a global no
+    build defines; and Rancher's Extensions page compares name and version of the listed plugins and would offer
+    "reload" in every tab that has it open, on every save. A new build changes the served entry, not the CR; the
+    tab learns its number from the wrapper (`__devLiveConfig.build`) and the slot's from `/live`. A test holds
+    `${name}-${version}` equal to `LIVE_LIBRARY`.
+- **Who creates it:** the person's tab, through Steve (`POST /k8s/clusters/local/v1/catalog.cattle.io.uiplugins`),
+  as the page's installers write (`live-feed.ts:createLivePlugin`, `install` in step C4's table, silent in a live
+  build), **once the slot serves a build** (before that every tab would load a 503) and only when dev-api's `/live`
+  says `plugin: absent`; one ask per binding per tab; a 409 is an answer (another tab got there first).
+  - **Start** (`startLiveSlot`): the workspace's Tools strip, for a workspace whose repository is
+    codyrancher/dev-extension-priv and an admin (decision 5), has a "Live build" entry: who holds the slot, the
+    build, its first error, the lease, and Start, Stop, Renew the lease and Open live tab. Start is `POST
+    /tools/<ws>/extension-live` through the aggregator (the route it already forwards); the tab then follows `/live`
+    and creates the CR when the first build is served.
+  - **A slot started with no tab open** (the live check's scripted start, or a tab closed before the first build)
+    waits for one: every admin's stable tab follows `/live` on dev-api's hub (`live-feed.ts`, started after sign-in;
+    no timer: the hub pushes, events.ts polls only with no socket, every 30 s) and the first to see `bound`, a served
+    build and `plugin: absent` creates it. With no admin page open, no tab loads the build, and a live tab says "the
+    live build is not running".
+- **dev-api patches and deletes it, by name only, on the Lease holder** (`liveSlotPluginKeep`, the decision is
+  `livePluginAction`): read by name (404 is "none"); none there, nothing (never a create); no slot, a slot going, or
+  the slot whose tool was just stopped (`gone`: the informer may not show it yet), `DELETE`; a slot elsewhere, or a
+  version that is not the build's, a merge `PATCH` of `spec.plugin.endpoint` and `version` and nothing else. Called
+  from `stopTool` (with `gone`), from `reapTools` every sweep (with a reaped live tool's namespace as `gone`, and so
+  deleting a CR left with no slot at all), and from `startTool` after a render (with the new binding, since the
+  informer may not have it). `/live` gains `plugin: absent | present | stale | unknown`, read only while the slot is
+  held. The sweep's read is one GET a minute on the holder, kept even with no slot held: a UIPlugin left behind is
+  a failed script on every page until it goes.
+- **The Role** (installed by the page in `ensureWorkspaceApi`, local cluster only, with `ensureRules` and
+  `ensure`): `Role cattle-ui-plugin-system/dev-api` with one rule, `{apiGroups: [catalog.cattle.io], resourceNames:
+  [dev-extension-live], resources: [uiplugins], verbs: [delete, get, patch]}` (keys as Steve returns them), and
+  `RoleBinding cattle-ui-plugin-system/dev-api` to `ServiceAccount dev-system/dev-api`. **No `create`**, no `list`,
+  and dev-api's ClusterRole still has no `catalog.cattle.io` rule.
+
+**The wrapper reads the fallback note** (`live-tool.mjs`, the tool's `serve.js`): a tab runs the build only when
+the gate will start it: a `?dev-channel=` asks (the last one counts, only `live` or `stable`), unless the reload marker
+is under a minute old; otherwise `dev.channel` is `live` *and* no `dev.channel.fallback` is noted. Anything else, or
+storage that throws, gets the empty plugin. So a tab that fell back evaluates none of the branch's code (the rig's
+`wrapped-fallen-back`: no `webpackChunkdev_extension_live_1_0_0` on the window). It is in the tool's ConfigMap, so the
+pod's config fingerprint moves and the next start after the release replaces the pod; no slot runs now.
+
+**The pill** (channel.ts, plain DOM, the stable bundle's):
+- **A stable tab** on a page the live plugin is on (its script element, or the wrapper's config), for an admin (the
+  shell's five PUT-able schemas, read without importing the shell, watched on the store until they arrive): `STABLE ·
+  live #n` with **Live** (this tab goes live: channel set, one reload) and **Open live tab** (`window.open(<this page
+  with ?dev-channel=live>, '_blank', 'noopener')`: the new tab starts with storage of its own, the parameter makes it
+  live, this tab is untouched). A live script that fails to load takes the offer away. A non-admin's tab: no pill.
+- **A live tab:** `LIVE #n` (`__devChannel.build`, now part of the view) with Stable ↩; when the live product hears the
+  slot (`live-feed.ts` watches `/live` and calls `tellPill`, which puts the news on the page's shared state and sends
+  `dev-extension:live-news`; the stable gate's listener draws), `LIVE #n · #m ready` with **Reload**, `· #m failed`
+  (the tab stays on #n), `· #m building`, `· the live slot stopped`. Nothing reloads by itself (decision 6). The live
+  product never draws the pill: a branch that breaks its own channel.ts does not take the way back with it.
+- **`watchLiveOrFallBack`** is Phase 2's bounded wait, renamed to the plan's name and exported.
+- **The lease:** a visible live tab renews the slot through `POST /tools/<ws>/extension-live/renew` (the aggregator
+  forwards it) when the lease has under 60 minutes left, at most every 5 minutes (`liveRenewDue`): on each `/live`
+  frame, on becoming visible, and on a 5-minute beat that exists only while the tab is visible. A hidden tab, a stable
+  tab, and a live build whose product did not start never renew.
+
+**Minify the live build? No.** Measured in docker on this tree with the tool's own config, `--cpus 2 --memory 4g`, a
+`--watch` run each, three one-line saves to `index.ts` each, timed from the save to `status.json` saying ok:
+
+| | cold | one-line save (to ok) | webpack's own | entry | gzip -6 (as serve.js sends it) | `files/` |
+|---|---|---|---|---|---|---|
+| unminified (as built) | 15.9 s | 4.0-4.3 s | 2.1-2.5 s | 12,709,300 | 3,097,243 | 5.5 MB |
+| `minimize: true` (terser) | 39.7 s | 15.5-16.0 s | 13.7-14.3 s | 5,390,417 | 1,631,612 | 3.9 MB |
+
+Minifying takes a one-line save past the 10 s bound (about 15.5 s before `/live` even pushes it, against 4 s), for
+1.47 MB less on the wire per live-tab load: a fraction of a second on the LAN this cluster serves. terser re-minifies
+the whole 12.7 MB entry on every save (its cache is keyed by the entry's content), and no faster minifier is in the
+checkout (no esbuild or swc). So the live build stays unminified; a cheaper wire is Phase 8's stub loader, or brotli in
+`serve.js` if a slow link ever matters.
+
+**The Chrome rig, extended** (`scripts/livedev-p2-rig.sh`, `tests/livedev-p2-rig.mjs`): it now also builds Phase 2's
+bundle (`--p2`, by default the commit before `live-plugin.mjs` was added) under this tree's version (the base and p2
+trees are stamped with it, so `dist-pkg/dev-extension-<v>` is found whatever their own version); the page runs
+vue-router 4.6.4's global build as shell 3.0.11's `extendApp` drives it (the address resolved onto the context before
+the plugins, the first navigation a replace to it after them, and with `laterQuery` a navigation that keeps the query);
+the store answers `management/schemaFor` for an admin; a scenario can seed sessionStorage, make a bundle's
+`addProduct` throw, and run a flow of its own (`script`/`verify`). A second `serve.js` over a copy of the live build
+whose number the rig moves, and a stand-in for dev-api's `GET /live` and the renew route, serve "#2 ready".
+**Results (Chromium 131, shell 3.0.11's loader, base `be6b8105`, Phase 2 `9ee308fe`): all 22 scenarios hold**, the 15
+of Phase 2 as before (with the router model; `wrapped-live` now `{active, wanted, build: 1}` and `LIVE #1`) and:
+
+| Scenario | What it shows |
+|---|---|
+| `wrapped-fallen-back` | a tab that fell back, live entry through the wrapper: stable, pill fallback with the reason, the empty plugin, no live webpack runtime |
+| `url-router-p2` | Phase 2's bundle: first navigation `/rig/page.html?dev-channel=live&keep=1`, router holds it, address ends `?dev-channel=live&keep=1&rig=1` (the bug) |
+| `url-router` | this tree: first navigation `/rig/page.html?keep=1`, router never holds it, address `?keep=1&rig=1` |
+| `live-throws-stable-first`, `-live-first` | `?dev-channel=live`, the live product throws at `addProduct`: boots 2 (and still 2 after 8 s more), one product (stable), `fallback: "the live build failed to start: ..."`, pill fallback with Retry live and Stable ↩, address without the parameter |
+| `pill-offer-open-live` | an admin's stable tab: `STABLE · live #1` [Live] [Open live tab], no live runtime; Open live tab: a new tab, `{active: live, wanted: live, build: 1}`, `LIVE #1`, its address clean, the first tab untouched; Live: one reload, live; Stable ↩: one reload, stable with the offer again |
+| `live-news` | a live tab `LIVE #1`, visible; it renews the lease (the aggregator's road, then dev-api's); the slot moves to #2: `LIVE #1 · #2 ready` [Reload] 102 ms after the read, no reload by itself for 3 s; Reload: one reload, `LIVE #2`, `build: 2`; the only writes were the renewals |
+
+**Tests:** `tests/livedev-phase3.test.mjs`, 21 tests: the URL fix (the pending route, the router replace, the marker,
+the throw-at-init loop with the parameter still in the next address); the UIPlugin body, its endpoint against
+dev-api's proxy path and the shell's direct load; a tab's create (live-feed.ts run over stubs of the page's roads:
+once per binding, only once served, 409 is present, silent in a live build, admin only, Start then follow); dev-api's
+action table and `liveSlotPluginKeep` run against a fake apiserver (patch, delete on stop, the start's binding, none
+there, not the holder: nothing; no UIPlugin path in server.mjs but the one name); the stop, sweep and start call
+sites; the Role's rules and its install; `liveRenewDue` and the wiring (renew while visible only, never from a stable
+tab or a fallen-back one); the wrapper run in a VM (live, stable, fallen back, retry, the marker, a stale marker, the
+last parameter, an unknown value, refusing storage); the pill's offer, Open live tab and Live, and `LIVE #7 · #8
+building / failed`, `#9 ready` with Reload, `the live slot stopped`; no host function kept as a property in
+live-feed.ts and channel.ts; no aggregator change; the size. `tests/livedev-p3-share.mjs` measures Phase 3's pieces of
+dev-api for the 20 tests that pin its size. Adjusted: Phase 1's start harness and `/live` answer stub the new names;
+step 10's sweep harness stubs `liveSlotPluginKeep`; Phase 2's stand-in window has `addEventListener`,
+`dispatchEvent` and `open`, and its pinned list of install sites gains `live-feed.ts:createLivePlugin` (also in
+`page-write-sites.mjs`). **1,751 of 1,751 pass** (1,730 before).
+
+**Sizes:** dev-api 921,645 bytes unpacked (+5,247: 4,411 in its whole pieces, 836 scattered) and 327,253 as the PUT
+carries it (+1,732 on 325,521, of 900,000). ui-aggregator-api (91,420 as sent, 580 left) and external-services-api
+unchanged, byte for byte. The page's main file 5,390,550 bytes minified (+15,556 on Phase 2's 5,374,994): the pill and
+the URL fix in channel.ts, live-feed, live-plugin, and the Tools entry. The live entry 12,709,300 bytes unminified.
+
+**Rollout:** the owner pushes `main` and releases with `publish-local.sh`. dev-api's pod rolls (its source changed);
+the first admin page of the release writes the Role and RoleBinding in `cattle-ui-plugin-system` and the new
+`lte-extension-live` App definition (only that App; the others' fingerprints are unchanged). Nothing else happens
+until the owner presses Start on a dev-extension-priv workspace's Tools. **Rollback:** Stop (dev-api deletes the
+UIPlugin; every tab is back to the released bundle alone on its next load); by hand, `kubectl -n cattle-ui-plugin-system
+delete uiplugin dev-extension-live`; for the release, publish 0.3.805's code as the next version. The Role and binding
+are left behind, harmless (they grant only get, patch and delete on that one name); delete them by hand. A live tab
+left over goes back with Stable ↩, `?dev-channel=stable`, or `?safemode`.
+
+**The live check** is `scratchpad/mob/livep3.mjs` (written, not run): `--read-only`, `--exec`, `--flips`, `--keep`,
+`--anyway`, `--setup-minutes`, `--build-minutes`. Read-only first (Phase 3 in the installed bundle and dev-api, the
+Role and its binding, the App's wrapper, no UIPlugin, `/live` off, the throwaways' names free); then a throwaway
+`lte-dx-p3-check` on dev-extension-priv; the slot started by driving the page's own Start (the Tools strip's "Live
+build"), `/live` to ok #1, the CR created by the tab (timed from ok #1; its body), `/v1/uiplugins` listing it (timed
+from its creation, Appendix B (a)) and what the anonymous listing shows (B (b)); with `--exec` a `data-testid=
+"live-marker"` made at product start in the throwaway's `main.ts`; a stable tab with the offer, no marker, entry.js
+fetched and no live runtime; Open live tab: `{active: 'live', wanted: 'live', build: n}`, the marker, My Work, Focus
+after a route change, a review rail moving on a filed finding, a scratch conversation's terminal echoing; ten flips each
+way with the UIPlugin, the Role and dev-api's ConfigMap unchanged; with `--exec` a syntax error (the pill's `#m failed`,
+still LIVE #n after a reload), the fix (`#k ready`, nothing reloading by itself, Reload to #k), a throw at init with
+`?dev-channel=live` (exactly one reload by the frame's navigations, the reason, no parameter, no further reload in 20
+s; then the throw removed and Retry live); Stop from the page (the CR deleted by dev-api, timed; the namespace gone;
+the live tab stable at once with no reload; the Extensions page with no growl); then the cleanup (Stop, the CR if
+left, findings, throwaways, tokens proven this run's, the new tab closed, tab A on about:blank). Not covered: a local
+sign-in with the channel live (Phase 2's `--signin` pattern applies unchanged).
+
+**`.claude/rules/live.md`, proposed for ai-skills-priv** (not applied: Phase 3 does not change that repository). A rule of
+the seed, `rancher-dashboard/seed/rules/live.md`, laid out by layout.mjs only where `bin/live` is (a checkout of
+codyrancher/dev-extension-priv; the same `liveRepo` test as `bin/live`'s hook below):
+
+```markdown
+# The live build of this extension
+
+This workspace is a checkout of codyrancher/dev-extension-priv. While the owner holds the live slot on it, every
+save under `pkg/dev-extension/` is built again in seconds and served to any browser tab whose channel is live.
+
+## What is live, and what is not
+
+- **Live:** the page bundle, `pkg/dev-extension` as the release builds it (unminified). A tab runs it only when its
+  channel is live: `sessionStorage['dev.channel']`, set by `?dev-channel=live`. Every other tab runs the release.
+- **Ship only:** every service and seed - dev-api, external-services-api, ui-aggregator-api, agents-api and the
+  agent seed (`boot.sh`, `terminal-tools.sh`, `tmux.conf` and the pane scripts above all), `render-core.mjs`, and
+  anything an installer writes. A live build installs and reconciles nothing, by design: a change there is
+  checked with `node --test` and reaches the cluster when the owner ships it. Say so in your report.
+- `dev-api/automation-events.mjs` and the other B4c-pinned files stay byte for byte until that switch.
+
+## Before any check
+
+1. `live wait`: it returns when a build that started after your last save has finished. Exit 0 is ok; exit 1 is a
+   failed build (the build before it is still served), with the first errors printed. Fix those first.
+2. `live hold 10` while you measure, so a save of yours (or the owner's) does not change the build under you;
+   `live hold 0` when you are done.
+3. Only then open a tab.
+
+## How to check a change in a live tab
+
+1. A tab of your own in the shared browser, never one of the owner's: `node $WS/bin/browser.mjs --new-tab
+   "<rancher>/dashboard/<page>?dev-channel=live"` (`live url <page>` prints it). The channel is per tab
+   (sessionStorage), so only that tab is live.
+2. Install your probe with `Page.addScriptToEvaluateOnNewDocument`, or wait about 40 s before the first evaluate:
+   the dashboard's boot holds the main thread.
+3. First assert where you are: `window.__devChannel.active === 'live'` and `window.__devChannel.build` is the
+   build `live wait` printed. A tab with `fallback` set is running stable, and says why: a build that throws
+   while it starts sends the tab back to stable with the reason, once, and it stays stable until asked for live
+   again (`?dev-channel=live`).
+4. Show the positive case first: the changed view drawing real content (rows, a finding, a reply), not a view
+   that is empty either way. Then the rest. The usual rules hold: select by `data-key`, the drawer keeps hidden
+   tabs mounted, never `Emulation.setDeviceMetricsOverride`, an `AbortSignal.timeout` on every fetch, scratch
+   workspaces and conversations for anything that writes, read the thinking toggle first and restore it.
+5. Close your tab, `live hold 0`, and report the build number you checked.
+
+## Never
+
+- start, stop or renew the slot (`tools start extension-live` from here is refused), switch the owner's tabs, or
+  ship: those are the owner's (decision 3);
+- touch UIPlugin `dev-extension-live` or anything in `cattle-ui-plugin-system`;
+- run webpack, `yarn build-pkg`, `publish-local.sh` or `install-local.sh` here.
+```
+
+**`bin/live`, Phase 3's patch to Phase 1's proposal** (above, "Phase 1, as built"): `live` says whether the live
+UIPlugin is there, and `live url <page>` prints a live-tab address for a page, so an agent never builds one by hand.
+
+```diff
+@@ show() {
+       if (b.why) console.log("  " + b.why);
++      // Phase 3: whether tabs can load the build yet (the owner's tab makes the UIPlugin once a build is served).
++      if (j.plugin) console.log("  live UIPlugin: " + (j.plugin === "present" ? "there: a tab with ?dev-channel=live runs this build" : j.plugin === "absent" ? "not yet: the owner's next page makes it" : j.plugin));
+       for (const e of b.errors || []) console.log("  " + (e.file ? e.file + ": " : "") + String(e.message).split("\n").slice(0, 8).join("\n    "));
+@@
+-#   live url          where the build is served: in the cluster, and the path through Rancher
++#   live url [page]   where the build is served: in the cluster, and the path through Rancher; with a dashboard
++#                     page (dev/c/_/my-work), the address of that page in a live tab
+@@
+   url)
+-    slot | node -e '
++    slot | node -e '
+       let s = ""; process.stdin.on("data", (d) => s += d).on("end", () => {
+         const j = JSON.parse(s);
+         if (!j.tool || !j.tool.url) { console.error("live: nothing holds the slot"); process.exit(2); }
+         console.log("in the cluster:  " + j.tool.url + "/entry.js   (and /status, /events, /log/<n>)");
+         console.log("through Rancher: <rancher>" + j.tool.entry);
+-      })' ;;
++        const page = String(process.argv[1] || "").replace(/^\/+/, "").replace(/^dashboard\//, "");
++        if (page) {
++          // The parameter sets the tab's channel and is taken off the address; the tab stays live until Stable.
++          const sep = page.includes("?") ? "&" : "?";
++          console.log("a live tab:      <rancher>/dashboard/" + page + sep + "dev-channel=live   (open it with bin/browser.mjs --new-tab)");
++        }
++      })' "${2:-}" ;;
+```
+
+**Left for later phases:** the Live tab in the drawer and its reload prompt (Phase 4: the pill is the prompt for now);
+type errors in the build's status; the release Job sharing the slot (5b); a faster wire (Phase 8's stub loader).
+
 ### Phase 4: the Live tab in the drawer
 
 - **Changes:** `components/AgentPanel.vue` gains the pinned tab; `GlobalConversations.vue` the row; Ask, Build log, Changes, the reload

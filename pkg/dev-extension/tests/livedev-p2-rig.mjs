@@ -19,6 +19,16 @@
 // from its own path), every <style> with the bundle that made it, what each bundle's plugin object was
 // asked to register, page errors, and every write the page sent. Then it reads window.__devChannel, the
 // pill, the URL and sessionStorage.
+//
+// Since live dev Phase 3 the page also runs vue-router, from this checkout's global build, the way shell
+// 3.0.11's extendApp drives it (initialize/app-extended.js): the address resolved and kept on the context
+// before any plugin runs, the first navigation a replace to that route's fullPath once every plugin has
+// loaded, and, where a scenario asks, a later navigation that keeps the query (the shell's applyQuery). That
+// is the order that wrote `?dev-channel=` back in the real dashboard (Phase 2's live check). What the rig does
+// not model: Rancher's own guards and pages (which of them wrote the address back there was never read), an
+// SSO bounce, a cluster switch. Phase 3's scenarios are flows of their own (`script`): the URL against Phase 2's
+// bundle and this tree's, a live product that throws at init, the wrapper in a fallen-back tab, the pill's
+// offer and Open live tab, and "#2 ready" from a stand-in for dev-api's GET /live.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -34,6 +44,8 @@ const VERSION = process.env.RIG_VERSION || JSON.parse(fs.readFileSync(path.join(
 const ONLY = (process.env.RIG_ONLY || '').split(',').filter(Boolean);
 const PORT = 18300;
 const SERVE_PORT = 18321;
+// A second serve.js over a copy of the live build, whose number Phase 3's "#2 ready" moves.
+const NEWS_PORT = 18322;
 const CDP_PORT = 9555;
 const ORIGIN = `http://127.0.0.1:${ PORT }`;
 const STABLE_ID = `dev-extension-${ VERSION }`;
@@ -61,15 +73,19 @@ const shellVersion = JSON.parse(fs.readFileSync(path.join(MODULES, '@rancher/she
  */
 const SHELL_JS = String.raw`(function () {
   'use strict';
-  const S = window.__rigScenario;
-  const rig = window.__rig;
+  // A tab the page opened itself (Open live tab) has no instrumentation of its own: it reads the scenario the
+  // first tab left in this context's localStorage, and keeps a record of its own.
+  const S = window.__rigScenario || JSON.parse(localStorage.getItem('rig.scenario') || '{}');
+  const rig = window.__rig || (window.__rig = { timers: [], cleared: [], plugins: {}, applied: [], dispatched: [], committed: [], loaded: [], loadErrors: [], errors: [] });
   const UI_PLUGIN_BASE_URL = '/v1/uiplugins';
   const DEVELOPER_LOAD_NAME_SUFFIX = '-developer-load';
   let _lastLoaded = 0;
   const plugins = {};
   const auth = { loggedIn: false, fromHeader: null };
   const watchers = [];
-  const getters = new Proxy({}, { get: (t, key) => (key === 'auth/loggedIn' ? auth.loggedIn : key === 'auth/fromHeader' ? auth.fromHeader : undefined) });
+  // isAdminUser's five schemas, each PUT-able, where the scenario's person is an admin (Phase 3's pill offer).
+  const schemaFor = (type) => ({ id: type, resourceMethods: ['GET', 'PUT', 'DELETE'] });
+  const getters = new Proxy({}, { get: (t, key) => (key === 'auth/loggedIn' ? auth.loggedIn : key === 'auth/fromHeader' ? auth.fromHeader : key === 'management/schemaFor' && S.admin ? schemaFor : undefined) });
   const store = {
     getters,
     state: {},
@@ -108,13 +124,25 @@ const SHELL_JS = String.raw`(function () {
         get(t, key) {
           if (key in t) return t[key];
           if (typeof key === 'symbol' || key === 'then' || key === 'toJSON') return undefined;
-          return (...args) => { calls.push([String(key)].concat(args.map((a) => summary(a, 0)))); };
+          return (...args) => {
+            // A product that throws while it starts (Phase 3): the scenario names the bundle and the call.
+            if (S.throwIn && S.throwIn.id === id && S.throwIn.call === String(key)) throw new Error('the rig made ' + S.throwIn.call + ' throw');
+            calls.push([String(key)].concat(args.map((a) => summary(a, 0))));
+          };
         },
         set(t, key, value) { calls.push(['set ' + String(key), summary(value, 0)]); t[key] = value; return true; },
       });
     }
   }
-  const app = { router: null };
+  // The shell's router (config/router/index.js), and extendApp's context: the address resolved before any
+  // plugin runs, as a plain copy (initialize/entry-helpers.js getRouteData).
+  const VR = window.VueRouter;
+  const router = VR.createRouter({ history: VR.createWebHistory('/'), routes: [{ path: '/:all(.*)*', name: 'all', component: { render: () => null } }] });
+  const resolved = router.resolve(location.pathname + location.search + location.hash);
+  const context = { route: { ...resolved, meta: [] } };
+  context.query = context.route.query;
+  const app = { router, store, context };
+  rig.router = router;
   const $extension = {
     internal() {
       return { app, store, $axios: null, redirect() {}, plugins: this };
@@ -146,9 +174,21 @@ const SHELL_JS = String.raw`(function () {
     // The listing's answer carries X-Api-Cattle-Auth, which the store keeps before any plugin runs.
     auth.fromHeader = signedIn ? 'true' : 'false';
     await loadPlugins(signedIn ? S.listing.signedIn : S.listing.anonymous);
+    // extendApp's first navigation, after every plugin: a replace to the route it resolved before them.
+    rig.firstNavigation = context.route.fullPath;
+    try {
+      await router.replace(context.route.fullPath);
+    } catch (e) {
+      rig.loadErrors.push('first navigation: ' + String(e && e.message));
+    }
     mount();
     // The router's first navigation: its guard marks a person with a session signed in.
     if (signedIn) setAuth({ loggedIn: true });
+    // A later navigation that keeps the query, as the shell's applyQuery does: what the router holds comes back.
+    if (S.laterQuery) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await router.replace({ query: { ...router.currentRoute.value.query, rig: '1' } }).catch(() => {});
+    }
     window.__rigBooted = true;
   }
   // pages/auth/login.vue, a local login: the session, the second loadPlugins, then the navigation.
@@ -167,11 +207,19 @@ const SHELL_JS = String.raw`(function () {
 function instrument(scenario) {
   return `(() => {
   window.__rigScenario = ${ JSON.stringify(scenario) };
+  try { localStorage.setItem('rig.scenario', JSON.stringify(window.__rigScenario)); } catch (e) {}
+  // What the tab held before the scenario (a fallback noted on an earlier load): written once, on the first document.
+  try {
+    if (!sessionStorage.getItem('rig.seeded')) {
+      sessionStorage.setItem('rig.seeded', '1');
+      for (const [k, v] of Object.entries(window.__rigScenario.seed || {})) sessionStorage.setItem(k, v);
+    }
+  } catch (e) {}
   const rig = window.__rig = { timers: [], cleared: [], plugins: {}, applied: [], dispatched: [], committed: [], loaded: [], loadErrors: [], errors: [] };
   Error.stackTraceLimit = 100;
   // Which bundle is on the stack: each is served from a path of its own.
   const by = () => {
-    const m = /\\/plugin\\/(stable|base)\\/|\\/(live|live-raw|live-declining)\\//.exec(String(new Error().stack || ''));
+    const m = /\\/plugin\\/(stable|base|p2)\\/|\\/(live|live-raw|live-declining|live-news)\\//.exec(String(new Error().stack || ''));
     return m ? (m[1] || 'live') : 'page';
   };
   // Kept one by one and called with the caller's own this, so a call Chrome would refuse is still refused.
@@ -202,11 +250,45 @@ function instrument(scenario) {
 const requests = [];
 const TYPES = { '.js': 'application/javascript; charset=utf-8', '.html': 'text/html; charset=utf-8', '.json': 'application/json', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml', '.png': 'image/png', '.ttf': 'font/ttf' };
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>gate rig</title>
-<script src="/rig/vendor/vue.js"></script><script src="/rig/vendor/js-yaml.js"></script><script src="/rig/vendor/jszip.js"></script>
+<script src="/rig/vendor/vue.js"></script><script src="/rig/vendor/vue-router.js"></script><script src="/rig/vendor/js-yaml.js"></script><script src="/rig/vendor/jszip.js"></script>
 <script>window.__jsyaml = window.jsyaml; window.__jszip = window.JSZip;</script>
 </head><body><div id="app"></div><script src="/rig/shell.js"></script></body></html>`;
 // A live entry that runs and never claims the page: what a live build whose gate declines looks like to the stable gate.
 const DECLINING = `window[${ JSON.stringify(LIVE_ID) }] = { default: function () {} };`;
+// dev-api's service-proxy road, as the page's DEV_API names it, and the GET /live the rig answers there.
+const DEV_API = '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
+let rigLive = null;
+const NEWS_DIR = path.join(OUT, 'live-news');
+const NEWS_NS = 'dev-lte-rig-extension-live';
+
+/** A /live record of the rig's slot: serving `serving`, its lease ending in `minutes`. */
+function slotRecord(serving, minutes = 30) {
+  return {
+    kind:  'extension-live',
+    state: 'ok',
+    limit: 1,
+    bound: {
+      workspace: 'lte-rig', namespace: NEWS_NS, since: '', expires: new Date(Date.now() + minutes * 60_000).toISOString(), removing: false,
+    },
+    tool:  { namespace: NEWS_NS, entry: `/k8s/clusters/local/api/v1/namespaces/${ NEWS_NS }/services/http:${ NEWS_NS }:80/proxy/entry.js` },
+    build: {
+      state: 'ok', build: serving, current: serving, serving,
+    },
+    plugin: 'present',
+  };
+}
+
+/** Lay the news copy's build `n` as its current one: the same code under a new number, as a save that changed nothing would. */
+function newsBuild(n) {
+  const from = path.join(OUT, 'live', 'builds', String(currentLive()));
+  const to = path.join(NEWS_DIR, 'builds', String(n));
+
+  fs.mkdirSync(to, { recursive: true });
+  fs.copyFileSync(path.join(from, 'entry.js'), path.join(to, 'entry.js'));
+  fs.writeFileSync(path.join(to, 'build.json'), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(from, 'build.json'), 'utf8')), build: n }));
+  fs.writeFileSync(path.join(NEWS_DIR, 'current.json'), JSON.stringify({ build: n }));
+  fs.writeFileSync(path.join(NEWS_DIR, 'status.json'), JSON.stringify({ state: 'ok', build: n }));
+}
 const currentLive = () => JSON.parse(fs.readFileSync(path.join(OUT, 'live', 'current.json'), 'utf8')).build;
 
 function sendFile(res, file) {
@@ -236,6 +318,8 @@ const server = http.createServer(async(req, res) => {
     res.end(SHELL_JS);
   } else if (p === '/rig/vendor/vue.js') {
     sendFile(res, path.join(MODULES, 'vue/dist/vue.global.prod.js'));
+  } else if (p === '/rig/vendor/vue-router.js') {
+    sendFile(res, path.join(MODULES, 'vue-router/dist/vue-router.global.prod.js'));
   } else if (p === '/rig/vendor/js-yaml.js') {
     sendFile(res, path.join(MODULES, 'js-yaml/dist/js-yaml.min.js'));
   } else if (p === '/rig/vendor/jszip.js') {
@@ -244,6 +328,26 @@ const server = http.createServer(async(req, res) => {
     sendFile(res, path.join(OUT, 'stable', path.basename(p)));
   } else if (p.startsWith(`/v1/uiplugins/dev-extension/${ VERSION }/plugin/base/`)) {
     sendFile(res, path.join(OUT, 'base', path.basename(p)));
+  } else if (p.startsWith(`/v1/uiplugins/dev-extension/${ VERSION }/plugin/p2/`)) {
+    sendFile(res, path.join(OUT, 'p2', path.basename(p)));
+  } else if (p === `${ DEV_API }/live`) {
+    // dev-api's GET /live, as the scenario sets it: what the live product's feed reads with no socket.
+    requests.push({ method: req.method, path: p, at: Date.now() });
+    res.writeHead(rigLive ? 200 : 404, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(rigLive || { error: 'no slot here' }));
+  } else if (req.method === 'POST' && /\/tools\/[a-z0-9-]+\/extension-live\/renew$/.test(p)) {
+    // The slot's lease, renewed by a visible live tab: through the aggregator's road (404 here), then dev-api's.
+    requests.push({ method: req.method, path: p, at: Date.now() });
+    res.writeHead(p.includes('/devapis/') ? 404 : 200, { 'content-type': 'application/json' });
+    res.end('{}');
+  } else if (p.startsWith('/live-news/')) {
+    const upstream = http.request({ host: '127.0.0.1', port: NEWS_PORT, path: p.slice('/live-news'.length), method: req.method, headers: { 'accept-encoding': 'identity' } }, (up) => {
+      res.writeHead(up.statusCode, up.headers);
+      up.pipe(res);
+    });
+
+    upstream.on('error', () => res.writeHead(502).end());
+    upstream.end();
   } else if (p === '/live-raw/entry.js') {
     sendFile(res, path.join(OUT, 'live', 'builds', String(currentLive()), 'entry.js'));
   } else if (p.startsWith('/live-raw/')) {
@@ -426,14 +530,150 @@ const SCENARIOS = [
     reloads: 1, channel: { active: 'stable', wanted: 'stable' }, pill: null, stored: 'stable',
   },
   {
-    name: 'wrapped-stable', why: 'a stable tab with the live entry served by the tool\'s own serve.js wrapper: the branch\'s code is not even evaluated',
+    name: 'wrapped-stable', why: 'a stable tab with the live entry served by the tool\'s own serve.js wrapper: the branch\'s code is not even evaluated (and a non-admin gets no offer)',
     signedIn: true, listing: { signedIn: [stableEntry(0), liveEntry(0, 'live')] }, one: 'stable', other: 'live',
-    channel: { active: 'stable', wanted: 'stable' }, pill: null, wrapperEmpty: true,
+    channel: { active: 'stable', wanted: 'stable' }, pill: null, wrapperEmpty: true, liveRuntime: false,
   },
   {
     name: 'wrapped-live', why: 'a live tab through the serve.js wrapper: live starts, the pill says its build',
     signedIn: true, query: '?dev-channel=live', listing: { signedIn: [stableEntry(0), liveEntry(SLOW, 'live')] }, one: 'live', other: 'stable',
-    channel: { active: 'live', wanted: 'live' }, pill: 'live', pillText: 'LIVE #', watchdogCleared: true, writes: 'none',
+    channel: { active: 'live', wanted: 'live', build: 1 }, pill: 'live', pillText: 'LIVE #1', watchdogCleared: true, writes: 'none', liveRuntime: true,
+  },
+  // ── Phase 3 ──────────────────────────────────────────────────────────────────────────────────────
+  {
+    name: 'wrapped-fallen-back', why: 'a live tab that fell back on an earlier load, the live entry through the wrapper: the wrapper declines, none of the branch\'s code is evaluated',
+    signedIn: true, seed: { 'dev.channel': 'live', 'dev.channel.fallback': 'an earlier failure' }, listing: { signedIn: [stableEntry(0), liveEntry(0, 'live')] }, one: 'stable', other: 'live',
+    channel: { active: 'stable', wanted: 'live', fallback: 'an earlier failure' }, pill: 'fallback', pillText: 'an earlier failure', wrapperEmpty: true, liveRuntime: false,
+  },
+  {
+    name: 'url-router-p2', why: 'Phase 2 as released, ?dev-channel=live&keep=1, no live plugin: the shell\'s router writes the parameter back (the bug, reproduced in the model)',
+    signedIn: true, query: '?dev-channel=live&keep=1', laterQuery: true, listing: { signedIn: [stableEntry(0, 'p2')] },
+    script: async({ load }) => ({ after: await load() }),
+    verify: (out, expect) => {
+      expect(/dev-channel=live/.test(out.after.firstNavigation || ''), `the shell's first navigation carries the parameter (${ out.after.firstNavigation })`);
+      expect(out.after.routerQuery?.['dev-channel'] === 'live', `the router holds it (${ JSON.stringify(out.after.routerQuery) })`);
+      expect(/dev-channel=live/.test(out.after.url), `a later navigation that keeps the query writes it back into the address (${ out.after.url })`);
+    },
+  },
+  {
+    name: 'url-router', why: 'this tree, the same: the parameter is out of the route the shell navigates to first, so its router never holds it',
+    signedIn: true, query: '?dev-channel=live&keep=1', laterQuery: true, listing: { signedIn: [stableEntry(0)] },
+    script: async({ load }) => ({ after: await load() }),
+    verify: (out, expect) => {
+      expect(out.after.firstNavigation === '/rig/page.html?keep=1', `the first navigation without it (${ out.after.firstNavigation })`);
+      expect(out.after.routerQuery && !('dev-channel' in out.after.routerQuery) && out.after.routerQuery.keep === '1', `the router never held it (${ JSON.stringify(out.after.routerQuery) })`);
+      expect(out.after.url === '/rig/page.html?keep=1&rig=1', `the address after a later navigation keeps the rest and not it (${ out.after.url })`);
+      expect(JSON.stringify(out.after.channel) === JSON.stringify({ active: 'stable', wanted: 'live', fallback: NOT_RUNNING }), `__devChannel ${ JSON.stringify(out.after.channel) }`);
+      expect(out.after.stored.channel === 'live', 'the channel kept in sessionStorage');
+    },
+  },
+  ...['stable', 'live'].map((first) => ({
+    name: `live-throws-${ first }-first`,
+    why:  `?dev-channel=live, a live product that claims the page and throws at init, ${ first } downloaded first: one reload, then stable with the reason, and no loop`,
+    signedIn: true, query: '?dev-channel=live', throwIn: { id: LIVE_ID, call: 'addProduct' },
+    listing: { signedIn: first === 'stable' ? [stableEntry(0), liveEntry(SLOW)] : [stableEntry(SLOW), liveEntry(0)] },
+    script: async({ load, page, snap }) => {
+      const first_ = await load({ boots: 2 });
+
+      // Long enough for a loop to show itself: a second reload would have happened by now.
+      await wait(8000);
+
+      return { first: first_, after: await snap(), boots: await page.js('Number(sessionStorage.getItem(\'rig.boots\'))') };
+    },
+    verify: (out, expect) => {
+      const a = out.after;
+      const products = Object.entries(a.plugins).filter(([, calls]) => calls.some((c) => c[0] === 'addProduct')).map(([id]) => bundleOf(id));
+
+      expect(out.boots === 2, `exactly one reload (boots ${ out.boots })`);
+      expect(JSON.stringify(products) === '["stable"]', `one product, stable's (${ JSON.stringify(products) })`);
+      expect(a.channel?.active === 'stable' && a.channel?.wanted === 'live' && /^the live build failed to start: the rig made addProduct throw/.test(a.channel?.fallback || ''), `__devChannel ${ JSON.stringify(a.channel) }`);
+      expect(a.pill?.state === 'fallback' && a.pill.buttons.includes('retry') && a.pill.buttons.includes('stable'), `the pill: ${ JSON.stringify(a.pill) }`);
+      expect(a.url === '/rig/page.html', `no parameter in the address (${ a.url })`);
+      expect(/^the live build failed to start/.test(a.stored.fallback || ''), 'the reason kept');
+      expect(!(a.firstNavigation || '').includes('dev-channel'), 'the router never held it');
+    },
+  })),
+  {
+    name: 'pill-offer-open-live', why: 'an admin\'s stable tab with the live plugin: the pill offers Live and Open live tab; Open live tab is a new live tab on #1; Live, then Stable ↩, each one reload',
+    signedIn: true, admin: true, listing: { signedIn: [stableEntry(0), liveEntry(0, 'live')] },
+    script: async({ load, page, snap, opened, booted }) => {
+      const before = await load();
+
+      // A press, as Chrome counts one: window.open without a user gesture would meet the popup blocker.
+      await page.send('Runtime.evaluate', { expression: 'document.querySelector(\'#dev-channel-pill [data-action="open"]\').click()', userGesture: true });
+      const other = await opened();
+      const otherBooted = other ? await other.until('window.__rigBooted === true && !!window.__devChannel && !!window.__devChannel.active', 30_000) : -1;
+
+      await wait(1500);
+      const inNew = other ? await other.js(SNAPSHOT) : null;
+      const stillStable = await snap();
+
+      await page.js('document.querySelector(\'#dev-channel-pill [data-action="live"]\').click()');
+      const live = await booted(2);
+
+      await page.js('document.querySelector(\'#dev-channel-pill [data-action="stable"]\').click()');
+      const back = await booted(3);
+
+      return {
+        before, inNew, otherBooted, stillStable, live, back,
+      };
+    },
+    verify: (out, expect) => {
+      const products = (s) => Object.entries(s?.plugins || {}).filter(([, calls]) => calls.some((c) => c[0] === 'addProduct')).map(([id]) => bundleOf(id));
+
+      expect(out.before.pill?.state === 'stable' && out.before.pill.text === 'STABLE · live #1' && JSON.stringify(out.before.pill.buttons) === '["live","open"]', `the offer: ${ JSON.stringify(out.before.pill) }`);
+      expect(JSON.stringify(out.before.channel) === JSON.stringify({ active: 'stable', wanted: 'stable' }) && !out.before.liveRuntime, 'a stable tab, the branch not evaluated');
+      expect(out.inNew && out.otherBooted >= 0, 'Open live tab opened a tab');
+      expect(JSON.stringify(out.inNew?.channel) === JSON.stringify({ active: 'live', wanted: 'live', build: 1 }), `the new tab is live on #1: ${ JSON.stringify(out.inNew?.channel) }`);
+      expect(out.inNew?.pill?.state === 'live' && out.inNew.pill.text === 'LIVE #1', `its pill: ${ JSON.stringify(out.inNew?.pill) }`);
+      expect(out.inNew?.url === '/rig/page.html' && JSON.stringify(products(out.inNew)) === '["live"]', `its address without the parameter (${ out.inNew?.url }), its product live's (${ JSON.stringify(products(out.inNew)) })`);
+      expect(out.stillStable.stored.channel === null && out.stillStable.boots === 1, 'this tab stayed as it was');
+      expect(out.live?.boots === 2 && JSON.stringify(out.live.channel) === JSON.stringify({ active: 'live', wanted: 'live', build: 1 }) && out.live.pill?.text === 'LIVE #1', `Live: one reload, live on #1 (${ JSON.stringify(out.live?.channel) }, ${ JSON.stringify(out.live?.pill) })`);
+      expect(out.back?.boots === 3 && JSON.stringify(out.back.channel) === JSON.stringify({ active: 'stable', wanted: 'stable' }) && out.back.pill?.state === 'stable', `Stable ↩: one reload, stable, the offer again (${ JSON.stringify(out.back?.channel) }, ${ JSON.stringify(out.back?.pill) })`);
+    },
+  },
+  {
+    name: 'live-news', why: 'a live tab on #1: the slot serves #2 and the tab hears it from GET /live: "#2 ready", no reload by itself; Reload gives LIVE #2; the visible tab renews the lease',
+    signedIn: true, query: '?dev-channel=live', listing: { signedIn: [stableEntry(0), liveEntry(0, 'live-news')] },
+    before: () => {
+      fs.rmSync(NEWS_DIR, { recursive: true, force: true });
+      fs.mkdirSync(NEWS_DIR, { recursive: true });
+      fs.cpSync(path.join(OUT, 'live', 'files'), path.join(NEWS_DIR, 'files'), { recursive: true });
+      newsBuild(1);
+      rigLive = slotRecord(1);
+    },
+    script: async({ load, page, snap, booted }) => {
+      const one = await load();
+      const renewedAt = await until(() => requests.some((r) => r.method === 'POST' && /\/renew$/.test(r.path)), 15_000);
+
+      newsBuild(2);
+      rigLive = slotRecord(2);
+      // What a page does when it comes back into view with no socket: it reads what it watches (events.ts).
+      await page.js('document.dispatchEvent(new Event(\'visibilitychange\')); true');
+      const heard = await page.until('(document.querySelector(\'#dev-channel-pill [data-part=text]\') || {}).textContent === \'LIVE #1 · #2 ready\'', 20_000);
+
+      await wait(3000);
+      const ready = await snap();
+
+      await page.js('document.querySelector(\'#dev-channel-pill [data-action="reload"]\').click()');
+      const two = await booted(2);
+
+      rigLive = null;
+
+      return {
+        one, renewedAt, heard, ready, two,
+      };
+    },
+    verify: (out, expect) => {
+      expect(out.one.pill?.text === 'LIVE #1' && out.one.channel?.build === 1, `LIVE #1 (${ JSON.stringify(out.one.pill) }, ${ JSON.stringify(out.one.channel) })`);
+      expect(out.one.visibility === 'visible', `the tab is visible (${ out.one.visibility })`);
+      expect(out.renewedAt >= 0, 'the visible live tab renewed the slot\'s lease');
+      expect(out.heard >= 0, `"#2 ready" heard from GET /live (${ out.heard } ms)`);
+      expect(JSON.stringify(out.ready.pill?.buttons) === '["reload","stable"]' && out.ready.boots === 1, `ready, and nothing reloaded by itself (${ JSON.stringify(out.ready.pill) }, boots ${ out.ready.boots })`);
+      expect(out.two?.boots === 2 && out.two.pill?.text === 'LIVE #2' && JSON.stringify(out.two.channel) === JSON.stringify({ active: 'live', wanted: 'live', build: 2 }), `Reload: LIVE #2 (${ JSON.stringify(out.two?.pill) }, ${ JSON.stringify(out.two?.channel) })`);
+      // The renewal through the aggregator's road (devapis/tools/proxy/<ws>/...), which the rig answers 404, then dev-api's.
+      expect(out.writes.length > 0 && out.writes.every((w) => /^POST .*\/lte-rig\/extension-live\/renew$/.test(w)), `the only writes are the lease's renewal (${ JSON.stringify(out.writes) })`);
+    },
   },
 ];
 
@@ -453,12 +693,110 @@ const SNAPSHOT = `(() => {
     errors: r.errors || [], loaded: r.loaded || [], loadErrors: r.loadErrors || [],
     liveGlobal: window[${ JSON.stringify(LIVE_ID) }] ? Object.keys(window[${ JSON.stringify(LIVE_ID) }]).sort().join(',') : null,
     liveDefault: window[${ JSON.stringify(LIVE_ID) }] ? String(window[${ JSON.stringify(LIVE_ID) }].default).replace(/\s+/g, ' ').slice(0, 60) : null,
+    // The live build's webpack runtime leaves its chunk-loading array on the window: proof its code ran.
+    liveRuntime: Object.keys(window).some((k) => /^webpackChunkdev_extension_live/.test(k)),
+    firstNavigation: r.firstNavigation || null,
+    routerQuery: r.router ? JSON.parse(JSON.stringify(r.router.currentRoute.value.query)) : null,
+    visibility: document.visibilityState,
   };
 })()`;
 
 const bundleOf = (id) => (id === LIVE_ID ? 'live' : 'stable');
 
+/** What the page is told about the scenario: its listing and the shell's and the person's particulars. */
+function scenarioOf(sc) {
+  return {
+    signedIn: sc.signedIn, listing: { anonymous: [], signedIn: [], ...sc.listing }, seed: sc.seed || null, admin: !!sc.admin, throwIn: sc.throwIn || null, laterQuery: !!sc.laterQuery,
+  };
+}
+
+/** Wait for `test` (a function here, not in the page) to hold, up to `ms`: how long it took, or -1. */
+async function until(test, ms) {
+  const t0 = Date.now();
+
+  while (Date.now() - t0 < ms) {
+    if (test()) {
+      return Date.now() - t0;
+    }
+    await wait(100);
+  }
+
+  return -1;
+}
+
+/** The page targets Chrome has made, for a tab the page opens itself (Open live tab). */
+const created = [];
+
+/**
+ * A Phase 3 scenario: a flow of its own (`sc.script`), handed the page and the steps every flow takes - load the
+ * page and wait for the boots, read the snapshot, wait for a reload, find a tab the page opened - and judged by
+ * `sc.verify`.
+ */
+async function runFlow(browser, sc) {
+  const { browserContextId } = await browser.send('Target.createBrowserContext');
+  const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank', browserContextId });
+  const { sessionId } = await browser.send('Target.attachToTarget', { targetId, flatten: true });
+  const page = pageOf(browser, sessionId);
+  const console_ = [];
+
+  browser.on((m) => {
+    if (m.sessionId === sessionId && m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') {
+      console_.push(m.params.args.map((a) => a.value ?? a.description ?? '').join(' ').slice(0, 300));
+    }
+  });
+  sc.before?.();
+  await page.send('Page.enable');
+  await page.send('Runtime.enable');
+  // A tab in front of someone: events.ts reads nothing for a hidden one, and the lease is a visible tab's to renew.
+  await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: instrument(scenarioOf(sc)) });
+  requests.length = 0;
+  const t0 = Date.now();
+  const snap = () => page.js(SNAPSHOT);
+  const booted = async(n) => {
+    await page.until(`Number(sessionStorage.getItem('rig.boots')) >= ${ n } && window.__rigBooted === true`, 40_000);
+    await wait(2000);
+
+    return snap();
+  };
+  const load = async({ boots = 1 } = {}) => {
+    await page.send('Page.navigate', { url: `${ ORIGIN }/rig/page.html${ sc.query || '' }` });
+
+    return booted(boots);
+  };
+  const opened = async() => {
+    const seen = created.length;
+    let found = null;
+
+    await until(() => {
+      found = created.slice(0).find((t) => t.browserContextId === browserContextId && t.type === 'page' && t.targetId !== targetId);
+
+      return !!found || created.length < seen;
+    }, 15_000);
+    if (!found) {
+      return null;
+    }
+    const attached = await browser.send('Target.attachToTarget', { targetId: found.targetId, flatten: true });
+    const other = pageOf(browser, attached.sessionId);
+
+    await other.send('Runtime.enable');
+
+    return other;
+  };
+  const out = { name: sc.name, why: sc.why, ...(await sc.script({ load, page, snap, booted, opened })) };
+
+  out.ms = Date.now() - t0;
+  out.writes = requests.filter((r) => r.method !== 'GET' && r.method !== 'HEAD').map((r) => `${ r.method } ${ r.path }`);
+  out.consoleErrors = console_;
+  await browser.send('Target.disposeBrowserContext', { browserContextId });
+
+  return out;
+}
+
 async function runScenario(browser, sc) {
+  if (sc.script) {
+    return runFlow(browser, sc);
+  }
   const { browserContextId } = await browser.send('Target.createBrowserContext');
   const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank', browserContextId });
   const { sessionId } = await browser.send('Target.attachToTarget', { targetId, flatten: true });
@@ -472,7 +810,7 @@ async function runScenario(browser, sc) {
   });
   await page.send('Page.enable');
   await page.send('Runtime.enable');
-  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: instrument({ signedIn: sc.signedIn, listing: { anonymous: [], signedIn: [], ...sc.listing } }) });
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: instrument(scenarioOf(sc)) });
   requests.length = 0;
   const t0 = Date.now();
 
@@ -520,6 +858,15 @@ function judge(sc, out, base) {
       fails.push(what);
     }
   };
+
+  if (sc.verify) {
+    sc.verify(out, check);
+    const snaps = Object.values(out).filter((v) => v && typeof v === 'object' && Array.isArray(v.errors));
+
+    check(!snaps.some((v) => v.errors.some((e) => /Illegal invocation/.test(e.what))) && !out.consoleErrors.some((e) => /Illegal invocation/.test(e)), 'no "Illegal invocation"');
+
+    return fails;
+  }
   const s = out.after;
 
   if (!s) {
@@ -597,6 +944,9 @@ function judge(sc, out, base) {
     check(r && r.stored.channel === 'live', 'after a reload, sessionStorage still says live');
     check(r && r.pill?.state === sc.pill, 'after a reload, the same pill');
   }
+  if ('liveRuntime' in sc) {
+    check(s.liveRuntime === sc.liveRuntime, `the live build's runtime ${ sc.liveRuntime ? 'ran' : 'never ran' } (got ${ s.liveRuntime })`);
+  }
   if (sc.wrapperEmpty) {
     check(s.liveGlobal === 'default' && s.liveDefault === 'function () {}', `the wrapper gave the stable tab an empty live plugin (global ${ s.liveGlobal }: ${ s.liveDefault })`);
   }
@@ -622,6 +972,11 @@ await new Promise((resolve) => server.listen(PORT, '127.0.0.1', resolve));
 const serve = spawn(process.execPath, [path.join(OUT, 'live-config', 'serve.js')], {
   env: { ...process.env, LIVE_DIR: path.join(OUT, 'live'), LIVE_PORT: String(SERVE_PORT) }, stdio: ['ignore', 'ignore', 'inherit'],
 });
+
+fs.mkdirSync(NEWS_DIR, { recursive: true });
+const newsServe = spawn(process.execPath, [path.join(OUT, 'live-config', 'serve.js')], {
+  env: { ...process.env, LIVE_DIR: NEWS_DIR, LIVE_PORT: String(NEWS_PORT) }, stdio: ['ignore', 'ignore', 'inherit'],
+});
 const chrome = spawn(CHROME, ['--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', `--remote-debugging-port=${ CDP_PORT }`,
   '--user-data-dir=/tmp/rig-chrome', '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
 let version = null;
@@ -635,6 +990,13 @@ if (!version) {
   process.exit(2);
 }
 const browser = await cdp(version.webSocketDebuggerUrl);
+
+browser.on((m) => {
+  if (m.method === 'Target.targetCreated') {
+    created.push(m.params.targetInfo);
+  }
+});
+await browser.send('Target.setDiscoverTargets', { discover: true });
 const results = [];
 let failed = 0;
 let base = null;
@@ -657,6 +1019,21 @@ for (const sc of SCENARIOS) {
   const s = out.after || {};
 
   console.log(`${ fails.length ? 'FAIL' : 'ok  ' } ${ sc.name }: ${ sc.why }`);
+  if (sc.script) {
+    // A flow: each snapshot it took, in order, then what it wrote.
+    for (const [key, v] of Object.entries(out)) {
+      if (v && typeof v === 'object' && 'channel' in v && 'pill' in v) {
+        console.log(`       ${ key }: url ${ v.url } | __devChannel ${ JSON.stringify(v.channel) } | pill ${ v.pill ? `${ v.pill.state } "${ v.pill.text }" ${ JSON.stringify(v.pill.buttons) }` : 'none' } | boots ${ v.boots } | first navigation ${ v.firstNavigation } | live runtime ${ v.liveRuntime }`);
+      } else if (typeof v === 'number') {
+        console.log(`       ${ key }: ${ v }`);
+      }
+    }
+    console.log(`       writes ${ JSON.stringify(out.writes) } | ${ out.ms } ms`);
+    for (const f of fails) {
+      console.log(`       ✖ ${ f }`);
+    }
+    continue;
+  }
   console.log(`       products ${ JSON.stringify(out.products) } | __devChannel ${ JSON.stringify(s.channel) } | pill ${ s.pill ? `${ s.pill.state } "${ s.pill.text }"` : 'none' } | url ${ s.url } | reloads ${ (s.boots || 1) - 1 }`);
   console.log(`       timers by bundle ${ JSON.stringify(out.timersByBundle) }${ out.otherTimers ? ` (${ sc.other }: ${ JSON.stringify(out.otherTimers) })` : '' } | <style> by bundle ${ JSON.stringify(out.stylesByBundle) } | writes ${ out.writes.length } | load order ${ JSON.stringify((s.loaded || []).map((id) => (sc.one === 'base' ? 'base' : bundleOf(id)))) } | ${ out.ms } ms`);
   if (out.baseCalls) {
@@ -674,5 +1051,6 @@ console.log(failed ? `rig: ${ failed } of ${ results.length } scenarios did not 
 browser.close();
 chrome.kill('SIGKILL');
 serve.kill('SIGKILL');
+newsServe.kill('SIGKILL');
 server.close();
 process.exit(failed ? 1 : 0);

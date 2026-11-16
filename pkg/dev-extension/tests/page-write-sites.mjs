@@ -159,6 +159,8 @@ export const SITES = {
   'jira.ts:attachToJira':                             ['dev-api'],
   'jira.ts:dismissJiraRecommendation':                ['dev-api'],
   'jira.ts:jiraApply':                                ['dev-api'],
+  // Live dev Phase 3, decision A: the live UIPlugin, created by a person's tab through Steve, never by dev-api.
+  'live-feed.ts:createLivePlugin':                    ['install'],
   'models/appsplus.io.app.js:save':                   ['apps-plus'],
   'models/appsplus.io.appinstance.js:applyClusterDocument': ['reconciler'],
   'models/appsplus.io.appinstance.js:pruneBundles':   ['reconciler'],
