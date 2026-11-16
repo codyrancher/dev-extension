@@ -82,12 +82,12 @@ server's one scope. So:
 
 ## How to test
 
-`node --test pkg/dev-extension/tests/*.test.mjs` (`yarn test` is the same): 1,799 tests at live dev's Phase 5a,
-about a minute. Run the affected file first: `node --test pkg/dev-extension/tests/<name>.test.mjs`.
+`node --test pkg/dev-extension/tests/*.test.mjs` (`yarn test` is the same): 1,817 tests at live dev's Phase 5b,
+about a minute and a half. Run the affected file first: `node --test pkg/dev-extension/tests/<name>.test.mjs`.
 
 The size budgets, as the page's PUT carries each source through Rancher's proxy, which refuses a body
 over 1 MiB and leaves the service on its old source:
-- **dev-api: 900,000 bytes as sent** (its loader, its gzipped server and the agent seed; about 333,000
+- **dev-api: 900,000 bytes as sent** (its loader, its gzipped server and the agent seed; about 348,000
   today), and 3,000,000 for the unpacked server (`dev-api-size.test.mjs`);
 - **ui-aggregator-api: 92,000** (91,420 today, so a change there must take out about what it adds;
   `ui-aggregator-api-size.test.mjs`);
@@ -146,7 +146,7 @@ methods, which Chrome refuses ("Illegal invocation") and node allows (refactor-p
   page function that calls `laterThan`, `olderThan` or `shouldRewrite` must be one of the functions that
   ask the pin.
 
-## Live dev (Phases 1 to 4 of `docs/live-dev/plan.md`)
+## Live dev (Phases 1 to 5b of `docs/live-dev/plan.md`)
 
 The `extension-live` tool builds a workspace's `pkg/dev-extension` with webpack `--watch` in a pod of its
 own (`dev-<workspace>-extension-live`) and serves the last good build. One runs for the whole cluster, and
@@ -174,7 +174,16 @@ admins only); it is drawn by whichever build runs the tab, so the pill stays the
 
 The drawer has a pinned Live tab (`LivePanel.vue`, admins only; the phone list's Live row opens the same): the Dev
 menu's section, Ask (a question to this workspace's conversation, through dev-api's POST /workspaces, with a context
-line), the build's log, the branch's changes against origin/main, and Ship (Phase 5). A question from it reaches you
+line), the build's log, the branch's changes against origin/main, and Ship. A question from it reaches you
 here with that context line. In this workspace `live` (bin/live) reads and waits on the slot, and
 `.claude/rules/live.md` says how to check a change in a live tab of your own. An agent never starts the slot,
-switches the owner's tabs or ships.
+switches the owner's tabs or ships on its own.
+
+**Ship** (Phase 5b) is the owner's: it sends you dev-api's `ship` message, the release checklist. Follow it as it
+says, in order, and stop at the first step that fails: rebase on origin/main, every generator with nothing stale,
+the tests, the version one patch above main's and the charts index's newest, one commit, `git push origin HEAD:main`,
+then `POST $CLAUDE_HARNESS_API/live/shipped {"sha": ...}` from here. dev-api's release runner then builds that commit
+in Job `dev-release-<version>` in this workspace's namespace, as this workspace's account: the tests, `build-pkg`,
+`scripts/release-site.sh`, and a push of `charts`, but only if the commit is on main. `/live`'s `release` follows
+it. Nothing is installed by it: the owner installs. Never ship without that message, and never run
+publish-local.sh or install-local.sh.

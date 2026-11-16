@@ -40,7 +40,8 @@
 //
 // Since live dev Phase 4 the terminal drawer is opened by its own chord (overlay.ts, as a person presses it), so its
 // pinned Live tab runs as the bundle has it: the section, Ask's request on the wire, the build log, Changes and Ship
-// drawn in Chrome, and a tab hidden by the page's own visibility reading nothing.
+// drawn in Chrome, and a tab hidden by the page's own visibility reading nothing. Since Phase 5b Ship is a button: its
+// request on the wire, and the release as /live's `release` moves (`drawer-ship`).
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -1230,12 +1231,112 @@ const SCENARIOS = [
       expect(out.asked.note === 'Sent to Live dev: its agent starts with it.' && out.asked.conversation === RIG_ASKED, `the conversation it went to is drawn (${ out.asked.note }, ${ out.asked.conversation })`);
       expect(out.log.log?.first === 'pkg/dev-extension/index.ts: Unexpected token (3:28)' && /^#2 failed: pkg\/dev-extension\/index\.ts: Unexpected token/.test(out.log.log.banner) && out.log.log.lines === 4, `Build log: the first error marked, /live's above it (${ JSON.stringify(out.log.log) })`);
       expect(out.changes.ms >= 0 && /no running pod|could not|not/i.test(out.changes.changes || ''), `Changes drew, and with no workspace pod in the rig says why there is nothing (${ out.changes.changes })`);
-      expect(/^Ship comes in Phase 5/.test(out.ship.ship) && !out.ship.shipButtons, `Ship: the placeholder, nothing to press (${ out.ship.ship.slice(0, 40) })`);
+      // Phase 5b made Ship a button; pressing it is drawer-ship's.
+      expect(/^Ship sends lte-rig's agent the release checklist/.test(out.ship.ship) && out.ship.shipButtons === 1 && out.ship.shipTitle === 'Nothing shipped yet', `Ship: the button and no release yet (${ out.ship.ship.slice(0, 60) }, ${ out.ship.shipTitle })`);
       expect(out.hiddenReads.length === 0, `hidden: no read for 13 s, past the drawer's 12 s beat (${ JSON.stringify(out.hiddenReads) })`);
       expect(/^Live #1/.test(out.hiddenSnap.live?.title || ''), `hidden: still saying #1 (${ out.hiddenSnap.live?.title })`);
       expect(out.back.ms >= 0 && /^Live #3/.test(out.back.live?.title || '') && out.back.log?.lines === 5 && !out.back.log.first, `seen again: #3, and the log read again, its newest compile ok so nothing marked (${ JSON.stringify(out.back.live) }, ${ JSON.stringify(out.back.log) })`);
       expect(out.after.boots === 1 && out.after.channel?.active === 'stable', 'nothing reloaded');
       expect(!out.consoleErrors.some((e) => /\[Vue warn\]|Error/.test(e)) && !(out.after.errors || []).some((e) => e.kind === 'error' || e.kind === 'rejection' && /Live|live-|drawer/i.test(e.what)), `no page or Vue errors from the drawer (${ JSON.stringify(out.consoleErrors.slice(0, 3)) } ${ JSON.stringify((out.after.errors || []).slice(0, 3)) })`);
+    },
+  },
+  // ── Phase 5b ─────────────────────────────────────────────────────────────────────────────────────
+  {
+    name: 'drawer-ship', why: 'an admin\'s stable tab while the slot serves #2: the Live tab\'s Ship is one POST /workspaces with the ship template, says where it went, and draws the release from /live\'s `release` as the runner moves it (building, failed, ready), not offered again while one is on its way; nothing reloads',
+    signedIn: true, admin: true, listing: { signedIn: [stableEntry(0), liveEntry(0, 'live')] },
+    before: () => {
+      rigLive = slot({ serving: 2 });
+      rigLive.release = { state: 'idle' };
+      rigRegistrar = [RIG_EXPERIMENT];
+      rigLog = '[extension-live] #2 ok in 6.1 s';
+    },
+    script: async({ load, page, snap }) => {
+      const release = (r) => {
+        rigLive = { ...rigLive, release: r };
+      };
+      // /live read again as a tab coming back reads it: the rig has no hub to push it.
+      const reread = async() => {
+        await page.js(HIDE);
+        await wait(300);
+        await page.js(SHOW);
+      };
+
+      await load();
+      await page.js('window.rigMountShell()');
+      await page.js('window.rigRouterContext()');
+      await page.js(CHORD);
+      await page.until('!!document.querySelector(\'[data-testid="live-panel"]\')', 15_000);
+      await page.js(VISIBLE);
+      await drawerWait(page, (d) => d.live?.kind === 'serving' && d.ask, 15_000);
+      await page.js(press('live-view-ship'));
+      const idle = await drawerWait(page, (d) => !!d.shipSend, 5_000);
+      const from = requests.length;
+
+      await page.js(press('live-ship-send'));
+      const sent = await drawerWait(page, (d) => /^Sent the ship checklist/.test(d.shipNote), 10_000);
+      const bodies = requests.slice(from).filter((r) => r.method === 'POST' && /\/workspaces$|\/devapis\/workspaces\/proxy$/.test(r.path)).map((r) => ({ path: r.path, body: r.body }));
+
+      release({
+        state: 'building', version: '0.3.812', sha: 'a'.repeat(40), job: 'dev-release-0-3-812', namespace: 'dev-lte-rig', step: 'build', outcome: 'building',
+        steps: [{ name: 'fetch', state: 'ok' }, { name: 'build', state: 'running' }, { name: 'site', state: 'waiting' }, { name: 'push', state: 'waiting' }],
+        log: '== fetch ==\n[release] checked out aaaa: Release 0.3.812\n== build ==\n[release] tests: node --test pkg/dev-extension/tests/*.test.mjs',
+      });
+      await reread();
+      const building = await drawerWait(page, (d) => d.shipState === 'building', 10_000);
+      // Pressed while it builds: nothing sent.
+      const during = requests.length;
+
+      await page.js(press('live-ship-send'));
+      await wait(500);
+      const pressedWhileBusy = requests.slice(during).filter((r) => r.method === 'POST').length;
+
+      release({
+        state: 'failed', version: '0.3.812', sha: 'a'.repeat(40), job: 'dev-release-0-3-812', namespace: 'dev-lte-rig', step: 'build', outcome: 'failed', why: 'the tests failed (exit 1): nothing was published.',
+        steps: [{ name: 'fetch', state: 'ok' }, { name: 'build', state: 'failed' }, { name: 'site', state: 'waiting' }, { name: 'push', state: 'waiting' }],
+        log: '== build ==\nℹ fail 1\n✖ failing tests:\n✖ two\n[release] FAILED: the tests failed (exit 1); nothing was published',
+      });
+      await reread();
+      const failed = await drawerWait(page, (d) => d.shipState === 'failed', 10_000);
+
+      release({
+        state: 'ready', version: '0.3.813', sha: 'b'.repeat(40), job: 'dev-release-0-3-813', namespace: 'dev-lte-rig', outcome: 'ready', why: 'dev-extension-repo lists 0.3.813. Install it from the workstation: scripts/install-local.sh 0.3.813.',
+        steps: [{ name: 'fetch', state: 'ok' }, { name: 'build', state: 'ok' }, { name: 'site', state: 'ok' }, { name: 'push', state: 'ok' }], log: '[release] pushed charts: dev-extension 0.3.813',
+      });
+      await reread();
+      const ready = await drawerWait(page, (d) => d.shipState === 'ready', 10_000);
+      const after = await snap();
+
+      rigLive = null;
+      rigRegistrar = [];
+
+      return {
+        idle, sent, bodies, building, pressedWhileBusy, failed, ready, after,
+      };
+    },
+    verify: (out, expect) => {
+      expect(out.idle.ms >= 0 && out.idle.shipSend?.text === 'Ship' && !out.idle.shipSend.disabled && out.idle.shipTitle === 'Nothing shipped yet', `Ship offered, no release yet (${ JSON.stringify(out.idle.shipSend) }, ${ out.idle.shipTitle })`);
+      expect(out.bodies.length === 2 && out.bodies[0].path.includes('/devapis/') && !out.bodies[1].path.includes('/devapis/') && out.bodies[0].body === out.bodies[1].body, `one Ship: the aggregator's road (404 here), then dev-api's, the same body (${ JSON.stringify(out.bodies.map((b) => b.path)) })`);
+      let body = null;
+
+      try {
+        body = JSON.parse(out.bodies[1]?.body || 'null');
+      } catch (e) {
+        body = null;
+      }
+      expect(JSON.stringify(body) === JSON.stringify({
+        name: 'lte-rig', create: false, message: {
+          title: 'Live dev', template: 'ship', from: 'live', find: 'any', open: 'send',
+        },
+      }), `the ship template on the wire, no words of the page's own (${ JSON.stringify(body) })`);
+      expect(out.sent.shipNote === 'Sent the ship checklist to Live dev: its agent starts with it. The release below follows what its agent pushes.', `where it went (${ out.sent.shipNote })`);
+      expect(out.building.ms >= 0 && out.building.shipTitle === 'Building 0.3.812 · install, test, build' && out.building.shipSend?.disabled === true
+        && JSON.stringify(out.building.shipSteps) === JSON.stringify(['fetch:ok', 'build:running', 'site:waiting', 'push:waiting']) && /\[release\] tests: node --test/.test(out.building.shipLog), `building: the step, the steps, the log, Ship not offered (${ out.building.shipTitle }, ${ JSON.stringify(out.building.shipSteps) })`);
+      expect(out.pressedWhileBusy === 0, `pressed while building: nothing sent (${ out.pressedWhileBusy })`);
+      expect(out.failed.ms >= 0 && out.failed.shipTitle === '0.3.812 failed: nothing was published' && out.failed.shipDetail === 'the tests failed (exit 1): nothing was published.' && /\[release\] FAILED: the tests failed/.test(out.failed.shipLog) && out.failed.shipSend?.disabled === false, `failed: why, the log, Ship offered again (${ out.failed.shipTitle }, ${ out.failed.shipDetail })`);
+      expect(out.ready.ms >= 0 && out.ready.shipTitle === '0.3.813 ready to install' && /scripts\/install-local\.sh 0\.3\.813/.test(out.ready.shipDetail), `ready: the install is the workstation's (${ out.ready.shipTitle }, ${ out.ready.shipDetail })`);
+      expect(out.ready.buttonHeights.length > 0 && out.ready.buttonHeights.every((h) => h <= 34), `no button at Rancher's 40px line-height (${ JSON.stringify(out.ready.buttonHeights) })`);
+      expect(out.after.boots === 1 && out.after.channel?.active === 'stable', 'nothing reloaded');
+      expect(!out.consoleErrors.some((e) => /\[Vue warn\]|Error/.test(e)) && !(out.after.errors || []).some((e) => e.kind === 'error' || e.kind === 'rejection' && /Live|live-|drawer|ship/i.test(e.what)), `no page or Vue errors from the drawer (${ JSON.stringify(out.consoleErrors.slice(0, 3)) } ${ JSON.stringify((out.after.errors || []).slice(0, 3)) })`);
     },
   },
 ];
@@ -1328,6 +1429,15 @@ const DRAWER = `(() => {
     changes: shown(panel && panel.querySelector('[data-testid="live-changes"]')) ? text(panel.querySelector('[data-testid="live-changes"]')).slice(0, 200) : null,
     ship: shown(ship) ? text(ship) : '',
     shipButtons: ship ? ship.parentElement.querySelectorAll('button').length : 0,
+    // Phase 5b: the Ship button, what it said, and the release as /live's \`release\` has it.
+    shipSend: (() => { const b = panel && panel.querySelector('[data-testid="live-ship-send"]'); return b ? { text: text(b), disabled: b.disabled } : null; })(),
+    shipNote: text(panel && panel.querySelector('[data-testid="live-ship-note"]')),
+    shipError: text(panel && panel.querySelector('[data-testid="live-ship-error"]')),
+    shipState: (panel && panel.querySelector('[data-testid="live-ship-release"]') || { dataset: {} }).dataset.state || '',
+    shipTitle: text(panel && panel.querySelector('[data-testid="live-ship-title"]')),
+    shipDetail: text(panel && panel.querySelector('[data-testid="live-ship-detail"]')),
+    shipSteps: panel ? [...panel.querySelectorAll('[data-testid="live-ship-steps"] li')].map((li) => li.dataset.step + ':' + li.dataset.state) : [],
+    shipLog: text(panel && panel.querySelector('[data-testid="live-ship-log"]')),
     buttonHeights: panel ? [...panel.querySelectorAll('button')].filter(shown).map((b) => Math.round(b.getBoundingClientRect().height)) : [],
   };
 })()`;

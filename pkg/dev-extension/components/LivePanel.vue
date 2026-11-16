@@ -8,7 +8,10 @@
 //   ships (decision 3).
 // - **Ask:** a question to the experiment's conversation in the slot's workspace, with a context line (where the
 //   person is, which build this tab runs); the conversation is drawn under it, chat first as everywhere else.
-// - **Build log**, **Changes** and **Ship** (a placeholder until Phase 5).
+// - **Build log**, **Changes** and **Ship** (Phase 5b): Ship sends the experiment's agent dev-api's `ship` template (the
+//   release checklist, ending with its push to main and POST /live/shipped), as Ask sends a question, and draws the
+//   release dev-api's runner then builds and publishes from /live's `release`. It installs nothing: that is still
+//   install-local.sh's, from the workstation, until Phase 5c.
 //
 // What the tab does is pushed, not polled: the section follows /live on dev-api's hub, and the log, the diff and the
 // conversations are read when somebody looks and again when the slot reports a new build. Nothing here keeps a timer;
@@ -17,10 +20,10 @@ import LiveMenu from './LiveMenu.vue';
 import LiveChanges from './LiveChanges.vue';
 import PodTerminal from './PodTerminal';
 import {
-  askLive, readLiveLog, liveConversations, liveConversationCommand, LIVE_RELEASE,
+  askLive, shipLive, readLiveLog, liveConversations, liveConversationCommand, LIVE_RELEASE,
 } from '../live-tab';
 import {
-  liveAskContext, liveConversationOf, liveFirstError, liveLogView, liveRouteOf, liveSaveStamp, liveStamp,
+  liveAskContext, liveConversationOf, liveFirstError, liveLogView, liveReleaseView, liveRouteOf, liveSaveStamp, liveStamp,
   LIVE_ASK_TITLE, LIVE_VIEWS,
 } from '../live-panel.mjs';
 import { liveTabOf } from '../live-menu.mjs';
@@ -83,6 +86,10 @@ export default {
       logAt:      '',
       logLoading: false,
       logError:   '',
+
+      shipping:  false,
+      shipError: '',
+      shipNote:  '',
     };
   },
 
@@ -137,6 +144,11 @@ export default {
     firstError() {
       return liveFirstError(this.record);
     },
+
+    /** The release dev-api's runner is on, from /live's `release`: pushed, so nothing here reads it. */
+    release() {
+      return liveReleaseView(this.record?.release);
+    },
   },
 
   watch: {
@@ -163,6 +175,8 @@ export default {
       this.logAt = '';
       this.askNote = '';
       this.askError = '';
+      this.shipNote = '';
+      this.shipError = '';
       this.refresh();
     },
   },
@@ -285,6 +299,34 @@ export default {
         this.askError = e?.message || String(e);
       } finally {
         this.asking = false;
+      }
+    },
+
+    /**
+     * Ship: dev-api's `ship` template to the experiment's conversation (live-tab.ts shipLive). The agent does the rest,
+     * and the release's progress arrives on /live; the conversation is drawn so its steps can be watched.
+     */
+    async ship() {
+      const workspace = this.workspace;
+
+      if (!workspace || this.shipping || this.release.busy) {
+        return;
+      }
+      this.shipping = true;
+      this.shipError = '';
+      this.shipNote = '';
+      try {
+        const went = (await shipLive(workspace))?.conversation;
+
+        if (went?.id) {
+          this.conversationId = went.id;
+          this.shipNote = `Sent the ship checklist to ${ went.title || LIVE_ASK_TITLE }${ DELIVERED[went.delivery] ? `: ${ DELIVERED[went.delivery] }` : '' }. The release below follows what its agent pushes.`;
+        }
+        await this.readConversations(true);
+      } catch (e) {
+        this.shipError = e?.message || String(e);
+      } finally {
+        this.shipping = false;
       }
     },
   },
@@ -458,14 +500,82 @@ export default {
           v-else-if="pane === 'ship'"
           class="live-panel__scroll"
         >
-          <p
+          <div
             class="live-panel__ship"
             data-testid="live-ship"
           >
-            Ship comes in Phase 5: a checklist (the generators fresh, the tests, the size budgets, the version, rebased on
-            main), then the release built and published from here, and installed by your open tab. Until then, ship from
-            the workstation as before.
-          </p>
+            <p class="live-panel__note">
+              Ship sends {{ workspace }}'s agent the release checklist: rebase on main, the generators, the tests, a
+              version bump, a push to main. dev-api then builds and publishes that commit in the cluster. Installing it is
+              still yours: scripts/install-local.sh from the workstation.
+            </p>
+            <div class="live-panel__ship-row">
+              <button
+                type="button"
+                class="live-panel__send"
+                data-testid="live-ship-send"
+                :disabled="shipping || release.busy"
+                :title="release.busy ? 'A release is on its way: one at a time' : `Send ${ workspace }'s agent the ship checklist`"
+                @click="ship"
+              >
+                {{ shipping ? 'Sending…' : 'Ship' }}
+              </button>
+              <span
+                v-if="shipError"
+                class="live-panel__error"
+                role="alert"
+                data-testid="live-ship-error"
+              >{{ shipError }}</span>
+              <span
+                v-else-if="shipNote"
+                class="live-panel__note"
+                data-testid="live-ship-note"
+              >{{ shipNote }}</span>
+            </div>
+            <div
+              class="live-panel__release"
+              data-testid="live-ship-release"
+              :data-state="release.state"
+            >
+              <div class="live-panel__release-head">
+                <span
+                  class="live-panel__dot"
+                  :class="`live-panel__dot--${ release.tone }`"
+                />
+                <span data-testid="live-ship-title">{{ release.title }}</span>
+                <span
+                  v-if="release.sha"
+                  class="live-panel__note"
+                >{{ release.sha }}</span>
+              </div>
+              <p
+                v-if="release.detail"
+                class="live-panel__note"
+                data-testid="live-ship-detail"
+              >
+                {{ release.detail }}
+              </p>
+              <ol
+                v-if="release.steps.length"
+                class="live-panel__steps"
+                data-testid="live-ship-steps"
+              >
+                <li
+                  v-for="step in release.steps"
+                  :key="step.name"
+                  :data-state="step.state"
+                  :data-step="step.name"
+                >
+                  {{ step.label }}: {{ step.state }}
+                </li>
+              </ol>
+              <pre
+                v-if="release.log"
+                class="live-panel__log"
+                data-testid="live-ship-log"
+              >{{ release.log }}</pre>
+            </div>
+          </div>
         </div>
       </div>
     </template>
@@ -660,10 +770,59 @@ export default {
   &__error { color: var(--error); }
 
   &__ship {
-    padding:     var(--dev-space-3);
-    border:      1px dashed var(--border);
-    border-radius: var(--dev-r-ctl);
-    color:       var(--body-text);
+    display:        flex;
+    flex-direction: column;
+    gap:            var(--dev-space-3);
+    color:          var(--body-text);
+  }
+
+  &__ship-row {
+    display:     flex;
+    align-items: center;
+    flex-wrap:   wrap;
+    gap:         var(--dev-space-3);
+  }
+
+  &__release {
+    display:        flex;
+    flex-direction: column;
+    gap:            var(--dev-space-2);
+    padding:        var(--dev-space-3);
+    border:         1px solid var(--border);
+    border-radius:  var(--dev-r-ctl);
+  }
+
+  &__release-head {
+    display:     flex;
+    align-items: center;
+    gap:         var(--dev-space-2);
+    font-size:   13px;
+    font-weight: 600;
+  }
+
+  // The tab header's and the Dev menu's colours: the same thing said in the same colour wherever it is said.
+  &__dot {
+    flex:          0 0 8px;
+    width:         8px;
+    height:        8px;
+    border-radius: 50%;
+    background:    var(--muted);
+
+    &--busy { background: var(--warning); }
+    &--ok { background: var(--success); }
+    &--failed { background: var(--error); }
+  }
+
+  &__steps {
+    margin:       0;
+    padding-left: var(--dev-space-5, 20px);
+    font-size:    12px;
+    line-height:  1.5;
+
+    li[data-state='running'] { font-weight: 600; }
+    li[data-state='ok'] { color: var(--success); }
+    li[data-state='failed'] { color: var(--error); }
+    li[data-state='waiting'] { color: var(--muted); }
   }
 }
 

@@ -39,6 +39,7 @@ import { SITES } from './page-write-sites.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { livedevP3Share, LIVEDEV_P3_SCATTERED, LIVEDEV_P1_DEV_API } from './livedev-p3-share.mjs';
 import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
+import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
 import { shellStore } from './shell-store.mjs';
 import { page, chromeTimers } from './live-page.mjs';
 
@@ -845,9 +846,9 @@ test('the sizes: dev-api as sent under its budget, grown by Phase 3\'s pieces an
 
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   // About 332,600 since Phase 5a, whose pieces are measured out below as well.
-  assert.ok(devApiAsSent() < 340_000, `about 327,300 (${ devApiAsSent() })`);
+  assert.ok(devApiAsSent() < 355_000, `about 327,300, and about 348,400 since Phase 5b (${ devApiAsSent() })`);
   assert.ok(share > 3_000 && share < 6_000, `Phase 3's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED <= LIVEDEV_P1_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 3's`);
+  assert.ok(devSource.length - share - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED <= LIVEDEV_P1_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 3's`);
   // The page's pieces are not in dev-api: no tab code, no create.
   assert.ok(!devSource.includes('createLivePlugin') && !devSource.includes('liveRenewDue'));
 });

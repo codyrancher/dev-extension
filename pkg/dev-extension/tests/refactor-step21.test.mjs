@@ -39,6 +39,7 @@ import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs'
 import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
 import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
 import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
+import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -862,12 +863,12 @@ test('the sizes: dev-api as sent under its budget and grown by step 21\'s pieces
 
   assert.equal(agg, 91_420, 'ui-aggregator-api as the PUT carries it, as step 14 left it: 580 bytes left of 92,000');
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
-  assert.ok(devApiAsSent() < 340_000, 'about 318,000 as step 17 left it, about 332,600 since live dev\'s Phase 5a');
+  assert.ok(devApiAsSent() < 355_000, 'about 318,000 as step 17 left it, about 332,600 since live dev\'s Phase 5a, about 348,400 since its Phase 5b');
   const devSource = devApiSource();
   const share = step21Share(devSource);
 
   assert.ok(share > 4_000 && share < 8_000, `step 21's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED <= STEP17_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 21's`);
+  assert.ok(devSource.length - share - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED <= STEP17_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 21's`);
   for (const name of ['function tokenRevokeFor(', 'function wsTokensHeld(', 'function wsKept(', 'async function captureArtifacts(', 'async function removeInside(']) {
     assert.ok(devSource.includes(name), name);
   }

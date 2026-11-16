@@ -46,6 +46,7 @@ import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { livedevP1Share, LIVEDEV_P1_SCATTERED, LIVEDEV_P0B_DEV_API } from './livedev-p1-share.mjs';
 import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
 import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
+import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -830,6 +831,8 @@ test('GET /live asks the tool\'s /status once when this process has heard nothin
     // Phase 3's field, read for real in tests/livedev-phase3.test.mjs.
     liveSlotPluginRead: async() => null,
     livePluginState:    () => 'absent',
+    // Phase 5b's release field, read for real in tests/livedev-phase5b.test.mjs.
+    releaseRunnerAnswer: async() => ({ state: 'idle' }),
     fetch:        async(url) => {
       asked.push(url);
 
@@ -1081,7 +1084,9 @@ test('the build script, run with a fake vue-cli-service: the link and its exclud
     assert.equal(cwd, path.join(root, 'pkg', 'dev-extension'));
     assert.equal(args, `build --mode production --target lib index.ts --name dev-extension-live-1.0.0 --formats umd --dest ${ live }/staging --no-clean --watch --silent`);
     assert.equal(configPath, path.join(cfg, 'vue.config.js'));
-    assert.equal(Number(niceness), 15);
+    // Fifteen above whatever this test runs at, which the kernel holds at 19: live dev's release Job (Phase 5b)
+    // runs the whole suite at nice 19, where the build script's own `nice -n 15` can go no further.
+    assert.equal(Number(niceness), Math.min(os.getPriority() + 15, 19));
     assert.equal(ioClass, 'idle');
     assert.equal(fs.readlinkSync(path.join(root, 'pkg', 'dev-extension', '.shell')), path.join(root, 'node_modules', '@rancher', 'shell'));
     assert.equal(fs.readFileSync(path.join(root, '.git', 'info', 'exclude'), 'utf8'), '/pkg/dev-extension/.shell\n');
@@ -1221,9 +1226,9 @@ test('dev-api stays under its budget, grown by Phase 1\'s pieces and little else
   const share = livedevP1Share(devSource);
 
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
-  assert.ok(devApiAsSent() < 340_000, 'about 325,500, and about 332,600 since Phase 5a');
+  assert.ok(devApiAsSent() < 355_000, 'about 325,500, about 332,600 since Phase 5a, and about 348,400 since Phase 5b');
   assert.ok(share > 10_000 && share < 16_000, `Phase 1's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED <= LIVEDEV_P0B_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 1's`);
+  assert.ok(devSource.length - share - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED <= LIVEDEV_P0B_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 1's`);
   for (const name of ['async function followLiveSlot(', 'async function liveSlotAnswer(', 'async function liveSlotHold(', 'function liveSlotStartRefusal(', 'async function liveSlotFollow(']) {
     assert.ok(devSource.includes(name), name);
   }

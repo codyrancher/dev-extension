@@ -37,6 +37,8 @@ export interface FirstMessage {
   find?: 'title' | 'any' | 'none';
   /** When the found one is running: 'send' (default) types it in, 'leave' leaves it, 'new' starts one beside it. */
   open?: 'send' | 'leave' | 'new';
+  /** Instead of `prompt`, words dev-api writes itself (workspace-setup.mjs MESSAGE_TEMPLATES): live dev's Ship sends 'ship'. */
+  template?: string;
 }
 
 export interface WorkspaceRequest {

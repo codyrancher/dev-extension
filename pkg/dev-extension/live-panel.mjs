@@ -29,7 +29,10 @@ export const LIVE_LOG_LINES = 400;
 /** The most of the branch's diff the workspace sends back, so a branch that rewrote a generated file stays drawable. */
 export const LIVE_DIFF_MAX = 1_500_000;
 
-/** The tab's views, in the order the switch draws them. Ship is Phase 5's, and only says so. */
+/** The end of the release Job's log the Ship view draws: its outcome and the failing tests' report fit. */
+export const LIVE_RELEASE_LOG_LINES = 60;
+
+/** The tab's views, in the order the switch draws them. */
 export const LIVE_VIEWS = [
   { id: 'conversation', label: 'Conversation' },
   { id: 'log', label: 'Build log' },
@@ -109,6 +112,85 @@ export function liveAskRequest({ workspace = '', question = '', context = '' } =
       find:    'any',
       open:    'send',
     },
+  };
+}
+
+/**
+ * What Ship asks dev-api for (live dev, Phase 5b): the `ship` message template, which dev-api writes (the release
+ * checklist: rebase, generators, tests, the version bump, the push to main, then POST /live/shipped), said to the
+ * experiment's conversation the way Ask says a question, through POST /workspaces. Null with no workspace.
+ */
+export function liveShipRequest({ workspace = '' } = {}) {
+  const name = String(workspace || '').trim();
+
+  if (!name) {
+    return null;
+  }
+
+  return {
+    name,
+    create:  false,
+    message: {
+      title: LIVE_ASK_TITLE, template: 'ship', from: LIVE_ASK_FROM, find: 'any', open: 'send',
+    },
+  };
+}
+
+/** How each of the Job's steps is named where the Ship view lists them. */
+const LIVE_RELEASE_STEPS = {
+  fetch: 'fetch the commit', build: 'install, test, build', site: 'lay out the charts site', push: 'push charts',
+};
+
+/**
+ * The release's progress as the Ship view draws it, from /live's `release` (dev-api's release runner): `{ state,
+ * tone, title, detail, steps, log, busy }`. `busy` while a release is queued, waiting or building, when Ship is not
+ * offered again; `tone` the dot's colour, as the tab's other dots.
+ */
+export function liveReleaseView(release) {
+  const r = release && typeof release === 'object' ? release : {};
+  const state = String(r.state || 'idle');
+  const short = (sha) => String(sha || '').slice(0, 12);
+  const version = String(r.version || '');
+  const pending = r.pending || null;
+  let title = 'Nothing shipped yet';
+  let tone = 'off';
+
+  if (state === 'queued') {
+    title = `Shipped ${ short(pending?.sha) }: reading its version`;
+    tone = 'busy';
+  } else if (state === 'waiting') {
+    title = `${ pending?.version || 'A release' } from ${ short(pending?.sha) } waits`;
+    tone = 'busy';
+  } else if (state === 'building') {
+    title = `Building ${ version }${ r.step ? ` · ${ LIVE_RELEASE_STEPS[r.step] || r.step }` : '' }`;
+    tone = 'busy';
+  } else if (state === 'published') {
+    title = `${ version } published`;
+    tone = 'busy';
+  } else if (state === 'ready') {
+    title = `${ version } ready to install`;
+    tone = 'ok';
+  } else if (state === 'failed') {
+    title = `${ version } failed: nothing was published`;
+    tone = 'failed';
+  } else if (state === 'skipped' || state === 'dropped') {
+    title = `Nothing published${ version ? ` for ${ version }` : '' }`;
+    tone = 'off';
+  }
+  const detail = ['queued', 'waiting'].includes(state) ? String(pending?.why || '') : String(r.why || '');
+  const lines = String(r.log || '').split('\n');
+
+  return {
+    state,
+    tone,
+    title,
+    detail,
+    sha:   short(['queued', 'waiting'].includes(state) ? pending?.sha : r.sha),
+    job:   String(r.job || ''),
+    where: r.namespace ? `${ r.job } in ${ r.namespace }` : '',
+    steps: (Array.isArray(r.steps) ? r.steps : []).map((step) => ({ name: step.name, state: step.state, label: LIVE_RELEASE_STEPS[step.name] || step.name })),
+    log:   ['building', 'failed', 'published', 'ready'].includes(state) ? lines.slice(-LIVE_RELEASE_LOG_LINES).join('\n') : '',
+    busy:  ['queued', 'waiting', 'building'].includes(state),
   };
 }
 

@@ -2410,6 +2410,225 @@ another (Settings and the Dev menu say "pinned ... this release", nothing held b
 - **What could break:** `charts` is force-pushed with 10 versions, so a wrong layout drops versions. **Rollback:** publish from the
   workstation as today; the `refactor-backup-charts` tag holds the old layout.
 
+#### Phase 5b, as built (2026-11-16; committed on `mine-step`, not pushed, not released, not live-checked yet)
+
+One release: dev-api (a module, a route, the runner on the holder, the `ship` template), the Live tab's Ship, and two scripts.
+No external-services-api or ui-aggregator-api change (their generated files did not move; the aggregator keeps its 580 bytes:
+Ship is `POST /workspaces`, already on its allowlist, and `/live/shipped` is an agent's, straight from its pod), no seed, no
+workspace or tool App spec, no RBAC. The Job installs nothing; installing stays `install-local.sh`'s until 5c.
+
+**`scripts/release-site.sh`** is `publish-local.sh`'s middle, moved whole: the plugin's layout (`extensions/<pkg>/<v>/plugin`,
+`files.txt`, `<v>.tgz`), the chart from `scripts/chart-template`, `helm package`, keeping `KEEP` versions, `helm repo index`, and the
+one commit on a fresh `charts` branch. `release-site.sh <work> <root> <version>`, with `PKG`, `REPO_URL`, `KEEP`, `HELM` (the helm
+command, run from `<work>` with paths relative to it, so publish-local's `docker run -v $WORK:/w -w /w alpine/helm:3.16.3` and a
+native helm are the same) and `GIT_NAME`/`GIT_EMAIL`. It reaches no network: the callers fetch `charts` and push the commit their own
+ways. `publish-local.sh` keeps its build, its fetch, its `DOCKER`, its push and every line it prints; its middle is one call.
+- **The proof** (`tests/livedev-phase5b.test.mjs`, harness `tests/livedev-p5b-site.mjs`): `publish-local.sh` as it was (`git show
+  33c6c0e1:scripts/publish-local.sh`) and as it is, each run whole in a throwaway checkout whose `origin` is a local bare repository
+  holding `charts`, its `DOCKER` pointed at a stand-in that runs helm in the mounted directory (the one line changed, the same in both
+  copies), push included into that local repository: the same site file for file (a `.tgz` by its entries, the index but for helm's
+  `generated` and `created` times and the new chart's digest, since helm stamps its tarball with the clock), the same output and the
+  same commit (no parent, author, message). In the suite with a stand-in helm over a branch the old script made (three versions, then a
+  fourth dropping the first, and a version published again). **Over the real branch, read-only** (`git clone --depth 1 --branch charts`
+  into the scratchpad, no push anywhere), in docker with the alpine/helm image's own helm binary: 0.3.811 again with the real
+  `dist-pkg/dev-extension-0.3.811` (the same version, as the owner asked): the same 1,662 files, 10 versions listed; and a new 0.3.812:
+  the same 1,509 files, 0.3.800 dropped, 0.3.801 to 0.3.812 listed. 2 min 21 s each.
+- **The Job's way:** the dry Job below pushed a site identical, byte for byte but for helm's clock, to what `publish-local.sh` as it
+  was makes from the same build over the same real branch run in a container (1,662 files either way, 0.3.800 dropped). On the
+  owner's workstation two things differ, and Rancher reads neither: `files.txt` lists its lines in en_US.UTF-8 order (GNU sort under
+  the workstation's LANG) where the Job's busybox sorts bytewise, and `<v>.tgz`'s directories are 775 (umask 002) where the Job's are
+  755. The same files with the same bytes either way.
+
+**The `ship` template** (`releaseRunnerShipPrompt`, `MESSAGE_TEMPLATES` gains `ship`): dev-api writes it in `templatePrompt`, for a
+workspace whose repository is codyrancher/dev-extension-priv only (another is a 400), with main's version (GitHub, as nobody in
+particular) and the charts index's newest read as it is sent. Its words, in order: commit any uncommitted work; `git fetch origin main &&
+git rebase origin/main`; every `scripts/gen-*.mjs`, then `git status --porcelain` must print nothing (a file it names was stale: stop);
+`node --test pkg/dev-extension/tests/*.test.mjs`; the version one patch above the higher of main's (`git show origin/main:...`) and the
+index's newest (`release.index.newest` on `/live`), "when this was sent: main 0.3.811, the index 0.3.812, so 0.3.813; read both again
+after the rebase"; that change alone as "Release <v>" with the checkout's own identity (the owner's `GIT_NAME`/`GIT_EMAIL`, which
+provisioning sets) and no Co-Authored-By line; `git push origin HEAD:main` (refused: reset the bump and start again at the rebase); then
+`POST $CLAUDE_HARNESS_API/live/shipped` with `$(git rev-parse HEAD)`, reporting the version, the sha and the answer's note. "Stop at
+the first step that fails, say which and why, and push nothing", and never publish-local.sh or install-local.sh. The package's
+CLAUDE.md says the same for the experiment's agent.
+
+**`POST /live/shipped {sha}`**: a write, so passed to the Lease holder like `/live/hold` (step 12's list gains it). Taken only from
+the pod of the workspace that holds the live slot (`callerOf`); a page through the aggregator, the service proxy, another workspace or
+no slot are 403/409, a short or malformed sha 400. The sha is kept (`releaseRunnerTake`: newest last, the same sha once, an older one
+still waiting superseded, ten remembered), then the runner looks once or twice (20 s at most) so the answer's `note` says what it will do
+("Building 0.3.812 from 1a2b... in Job dev-release-0-3-812 (dev-lte-...)", "Nothing is built for ...: the charts index lists 0.3.812
+already", "Taken: the runner reads ...'s version from GitHub", ...), with `release` as on `/live`.
+
+**The runner** (`dev-api/release-runner.mjs` the rules, inlined; `server.mjs` the loop), on the Lease holder only, one look at a time:
+- **What it keeps:** `/dev-workspaces/.release/runner.json` (the shipped shas, the current or last release, the history, main's head
+  as last read), written whole by a rename and only when it changed, each write pushed on `/live`; and the lock,
+  `/dev-workspaces/.release/lock.json`, made with an exclusive create (`wx`), so of two processes or two looks one holds it. Phase 5a's
+  sweep takes only version-named directories, so both are left alone.
+- **The decision** (`releaseRunnerDecide`, the newest shipped sha still waiting): a lock held is `follow`; nothing waiting is
+  `idle`; a version not read yet is `read` (`pkg/dev-extension/package.json` at the sha, through external-services-api's
+  `GET /github/raw`); GitHub not having it is asked again every 15 s for two minutes, then on the backstop, and dropped after 30
+  minutes; an index it cannot read is `wait`; a version not above the index's newest is `skip`, said; otherwise `start`.
+- **Decision E:** only a sha `/live/shipped` brought is ever built; the decision is not even told about main. **The backstop**
+  (`setInterval(releaseRunnerKick, 3 min)`, and once 20 s after start, for a release a restart left) looks again, and reads `main`'s
+  head through external-services-api's `GET /github/raw?path=/repos/.../commits/main` (accept `application/vnd.github.sha`, the
+  route dev-api already reads the skills repository's head by) only while a shipped sha waits; it is shown beside it, never a reason to
+  build. A workstation push to main with a newer version makes no Job.
+- **A deviation from §8, said:** the version is read at the shipped sha, not at main's head, and whether the sha is on main is decided
+  by the Job's last step, at the moment it pushes, rather than before building. So a workstation push landing on top of a Ship changes
+  nothing, and a branch's commit can be built and tested (the live check's safe negative) and is never published.
+- **Starting** takes the lock (`{version, sha, workspace, namespace, job, by, at}`), then POSTs the Job to
+  `/apis/batch/v1/namespaces/dev-<ws>/jobs`. A finished Job of the same name (a branch's test of that version, a failed try) is deleted
+  first; one still running with no lock is nobody's to stop, so the release fails, said. A Job that cannot be made lets the lock go.
+- **Following** (every 3 s while locked): the Job, its pod (`job-name=`), each step's state from the pod's container statuses, and each
+  step's log (`pods/<pod>/log?container=<step>&tailLines=400`; a finished step's once more, then kept), joined `== step ==` and cut to
+  the newest 160 lines and 24,000 bytes. Ended: the lock goes, and the release is `published` (then `ready` once dev-extension-repo's
+  index lists the version, read every 5 s for three minutes, with "Install it from the workstation: scripts/install-local.sh <v>") or
+  `failed` with why: the log's own `[release] FAILED:` line, else the step and its exit (OOMKilled said as memory), else the Job's
+  condition (its deadline). A Job gone from under its lock is failed once the lock is two minutes old. The apiserver away is waited out.
+- A holder change mid-release: the Job runs on; the new holder follows it from the lock at its next look (the backstop, three
+  minutes at most). holderTook is not touched, so step 12's tests of it stand.
+
+**The Job** (`releaseRunnerJob`), `dev-release-<v with dashes>` (a pod's name is its hostname, which wants a DNS label), in
+`dev-<ws>`, labels `app: dev-release`, `dev.rancher.io/release`, `dev.rancher.io/workspace`, the sha in an annotation:
+- `serviceAccountName: dev-workspace`, `automountServiceAccountToken: false`; the account's token, the CA and the namespace projected
+  at the default path into `fetch` and `push` only, where B3's helper reads them. **No token is in the Job**: the helper is
+  `credentialHelperSource({service})`, dev-api's own copy of the code (not the workspace tree's file, which its agent can edit), as an
+  environment value; every variable is named in the test. The steps that run the branch's code (the install's scripts, the tests, the
+  build, release-site.sh) have no token to mint one from. The experiment's agent can get its owner's token in its own workspace
+  anyway, so the Job adds nothing to what an experiment can do.
+- `runAsUser/Group/fsGroup 1000`, `runAsNonRoot`, `restartPolicy: Never`, `backoffLimit: 0`, `activeDeadlineSeconds: 2700`,
+  `ttlSecondsAfterFinished: 86400`, `enableServiceLinks: false`; an emptyDir `/release` (6Gi), and the workspaces' yarn cache
+  (`/var/lib/rancher/dev-workspaces/.shared/yarn`, hostPath `Directory`) in `build` alone.
+- **Images, pinned by digest and at least two weeks old:** `node:24.21.0-bookworm@sha256:64af3819...` (built 2026-09-19; the node:24
+  this machine has, node 24.21.0 and git 2.39; B3's helper is a node program, which alpine/git cannot run, so the git steps are node's)
+  and `alpine/helm:3.16.3@sha256:ed9dfc49...` (built 2024-12-08; publish-local's tag, with bash, git and busybox).
+- **The steps** (bash, static text; what varies is in the environment; every outcome line starts `[release] `, and a failure says
+  `FAILED: <why>; nothing was published`):
+  1. `fetch` (node): B3's helper in its own HOME's `.gitconfig` for github.com; `credentials: <whoami>` (who the service takes the Job
+     for, no token); `git fetch --depth 1 origin <sha>` into `/release/src`, checked out, checked to be the sha and to name the version
+     the runner read; `charts`' head (`ls-remote --exit-code`: absent is a first publish, unreadable fails) fetched at depth 1 into
+     `/release/charts`, its sha kept, its tree archived into `/release/work/site`.
+  2. `build` (node): the load gate (apps.ts's and the live tool's: one-minute load over 1.5 x cores; waits up to ten minutes, then goes
+     at the lowest priority), then `nice -n 19 ionice -c 3` for `yarn install --frozen-lockfile` from the shared cache, `node --test
+     pkg/dev-extension/tests/*.test.mjs` (the counts in the log; on a failure the report's `✖ failing tests:` section, 150 lines at
+     most) and `yarn build-pkg dev-extension` (minified, failing on errors), its `.umd.min.js` checked. Each command's whole output in
+     `/release/logs/`, not `/tmp`, because the tests this runs run these scripts too.
+  3. `site` (alpine/helm): the commit's own `scripts/release-site.sh /release/work /release/src <v>`, `KEEP=10`,
+     `REPO_URL=http://10.43.200.80`, the commit's author the owner's `GIT_NAME`/`GIT_EMAIL` from the secret stores.
+  4. `push` (node): `main` fetched commits-only (`--filter=tree:0`, under a second); the sha must be main's or its ancestor
+     (`merge-base --is-ancestor`), else FAILED "not on main"; then `git push --force-with-lease=charts:<the head fetch saw>` of the one
+     commit, so a workstation publish in between is refused rather than dropped, with `core.hooksPath=/dev/null`, and the fetched
+     branch's objects as the site's alternates so only the new version's objects travel. **Two differences from publish-local's push,
+     said:** the lease, and the alternates; the branch it leaves is the same single commit.
+- **Measured** (this machine is the node: 12 cores, 62 GiB): this repository's own install, tests and build-pkg in the pinned node image
+  at nice 19 under a three-core quota, sampled from the container's cgroup every half second. Cache warm: install 17.8 s (working set
+  0.8 GiB), tests 93 s (1,799, 0.4 GiB, about half a core: they wait more than they compute), build-pkg 44 s (4.0 GiB, 2.2 cores on
+  average, the quota touched). Cache cold: install 37 s (1.0 GiB), build-pkg 62 s (**6.85 GiB**: its thread-loader and terser start a
+  worker per core the node has, whatever the quota). **Limits from that:** `build` requests 1 cpu / 2Gi, limits 3 cpu / 10Gi (half
+  again over the worst build seen); `fetch` and `push` 100m / 256Mi to 1 cpu / 2Gi; `site` 100m / 256Mi to 1 cpu / 1Gi.
+  **The dry Job** (scratchpad `p5b/dry/run.sh`: the four scripts as the spec carries them, each in its pinned image under its
+  limits, as uid 1000, one directory as the emptyDir, a local bare repository standing in for GitHub with `main` the working tree
+  as a commit naming 0.3.812 and `charts` the real branch; no credential helper, which a local path does not ask for) ran end to end
+  while the node was loaded far past the gate by the cluster's own workloads (one-minute load 1,000 to 4,700): fetch 8.5 s (113 MiB);
+  build 1,233 s, of which the gate's ten minutes and then, at the lowest priority, install 62 s, the tests 114 s (1,817 of 1,817 pass,
+  4 skipped for a checkout with no history) and build-pkg 385 s (peak working set 5.3 GiB, inside its 10Gi); site 17 s (122 MiB);
+  push 15 s (354 MiB): `[release] pushed charts: dev-extension 0.3.812`, `charts` one commit listing 0.3.801 to 0.3.812. The
+  emptyDir held 1.4 GB of its 6Gi. So the limits hold under load, and the gate waits its ten minutes and then goes, as designed.
+- Two test runs in one container would have collided: one Phase 1 test asserted the live tool's `nice -n 15` as an absolute 15, and
+  under the Job's nice 19 it reads 19. It now asserts `min(its own niceness + 15, 19)`.
+
+**`/live`'s `release`** (`releaseRunnerView`; every process reads the holder's files, and the index as last read, five minutes at
+most, with no time in it so a read that found the same versions pushes nothing): `state` idle, queued (a shipped sha, its version not
+read), waiting (read; `pending.why`), building (`job`, `namespace`, `step`, `steps` with each state, exit and times, `log`), published,
+ready (`listedAt`), failed (`why`), skipped or dropped; `outcome` the release record's own word; `pending`; the last five `shipped`;
+`lock`; `index` (`newest`, `versions`, `error`); `main` (`sha`, `at`); `history`. The OpenAPI document gains `/live/shipped` and says
+`release` on `/live`.
+
+**The Live tab's Ship** (LivePanel.vue, rules in live-panel.mjs, road in live-tab.ts): in place of the placeholder, inside the
+section's own `menu.show && workspace` block (so admins only, and only while a workspace holds the slot), a line on what Ship does
+and that installing stays the owner's, a **Ship** button, and the release from `/live`'s `release`: a dot and a title ("Nothing
+shipped yet", "Shipped 1a2b...: reading its version", "Building 0.3.812 · install, test, build", "0.3.812 published", "0.3.812
+ready to install", "0.3.812 failed: nothing was published", "Nothing published for 0.3.811"), the why, the four steps, and the newest
+60 lines of the log. Ship sends `liveShipRequest`: `POST /workspaces` (through ui-aggregator-api, as Ask) with `{name, create: false,
+message: {title: 'Live dev', template: 'ship', from: 'live', find: 'any', open: 'send'}}`, so the words are dev-api's; it says where
+it went and draws that conversation. It is not offered while a release is queued, waiting or building; one press sends once. Nothing
+here keeps a timer or reads: the release arrives on `/live`, which the section already follows.
+
+**RBAC: nothing added.** dev-api's account is bound to cluster-wide `edit` (`dev-api-edit`), which already creates, reads and
+deletes Jobs and reads pods and their logs in every workspace namespace; the Job is made by dev-api in the experiment's namespace, as the
+share builder's is by the page. The Job's account is the workspace's `dev-workspace`, which the workspace App binds to `edit` in its
+own namespace; the Job needs exactly one thing of it: `create serviceaccounts/token` on itself, for the helper's TokenRequest (audience
+external-services-api, ten minutes), which that binding already grants and the workspace's own helper already uses. The Job makes
+no other apiserver call; external-services-api reads the workspace's Installation for the owner itself (B3), and dev-api reads the Job.
+
+**Tests** (1,817, up from 1,799; `tests/livedev-phase5b.test.mjs`, 18): the equivalence above and release-site.sh as publish-local's
+middle; the template's words in order, its numbers, accepted by `setupRequest`, and dev-api's branch for it; `/live/shipped`
+forwarded, routed, documented and refused as above; **the runner run from server.mjs** over a fake cluster, GitHub, index, clock and
+hub: a sha newer than the index takes the lock and makes the Job in `dev-<ws>` as `dev-workspace` with the helper's text and the
+owner's identity, its pod's steps and logs streamed into `/live` (a look that changed nothing pushes nothing), published, then ready;
+a failing step (the log's FAILED line as why; out of memory; the deadline); only what an experiment shipped (a newer main from the
+workstation: no Job and no GitHub read at all; another workspace, a page, refused; not the holder: taken and nothing run); not newer,
+older, the index unreadable (waits, then builds), GitHub lagging (15 s, then built), dropped after 30 minutes, the backstop's clock;
+one at a time (a second Ship waits, a third supersedes it, two looks are one, the lock's exclusive create, the newest built after the
+first ends); a Job gone from under its lock, one of the same name replaced, one running refused, the apiserver away; **the Job's
+spec** (namespace, account, no token anywhere and the token in fetch and push alone, the pinned images, the limits, nice and the gate,
+the yarn cache, nothing that installs); **the four steps' scripts run as they are** against local repositories standing in for GitHub,
+with stand-ins for yarn and the tests: the exact sha checked out and charts fetched, the build niced to 19 with the gate, the site laid
+out by the real release-site.sh, charts pushed as one commit with the alternates; and a branch's commit refused at the push, a failing
+test (its report in the log, nothing built), charts moved since fetch (the lease refuses, the other publish kept), a wrong version, an
+unknown sha; `/live`'s nine states and what the Ship view draws of each; Ship on the wire (live-tab.ts run); the Ship view (one press,
+one send, where it went, not offered while busy, a refusal said, inside the admin's block); the sizes. Earlier tests: the size pins of
+every step and phase measure Phase 5b out (`tests/livedev-p5b-share.mjs`, 38,578 bytes whole and 2,244 scattered, held at
+2,400); the "< 340,000 as sent" pins are 355,000; step 12's write list gains `POST /live/shipped`; Phase 4's placeholder
+check now only finds Ship's view; Phase 1's GET /live stub gains the release field and its nice check is relative. While the node
+was loaded by the cluster's own workloads (one-minute load 1,000 to 3,000) two to four existing timing tests failed in a full run
+(state-api, refactor-stepA5c, vpn-pod: files this phase does not touch), a different few each time, passing alone and on `33c6c0e1`
+alike; the last full run, at load 270, passed 1,817 of 1,817.
+
+**The Chrome rig** ((`scripts/livedev-p2-rig.sh`, the real bundles in headless Chrome 131): **all 30 scenarios hold**. The 29
+before as they were, but for drawer-live's look at Ship, which now finds the button and "Nothing shipped yet" where it found the
+placeholder. The 30th, `drawer-ship`, positive first: an admin's stable tab while the slot serves #2, the drawer opened by its chord,
+the Ship view: **Ship** offered, no release; pressed: one POST /workspaces through the aggregator's road (404 in the rig) and then
+dev-api's, the same body, exactly `{name: 'lte-rig', create: false, message: {title: 'Live dev', template: 'ship', from: 'live', find:
+'any', open: 'send'}}`, and "Sent the ship checklist to Live dev: its agent starts with it."; then `/live`'s `release` moved by the
+rig's stand-in (read again as a tab coming back reads it): building ("Building 0.3.812 · install, test, build", the four steps
+`fetch:ok build:running site:waiting push:waiting`, the log, Ship not offered, and a press then sends nothing), failed (the why, the
+FAILED line in the log, Ship offered again), ready ("0.3.813 ready to install", install-local.sh named); no button at Rancher's 40px
+line-height, no reload, no page or Vue error.)
+
+**Sizes:** dev-api as sent 348,453 bytes (332,605 at 0.3.811; budget 900,000), unpacked 977,867 (937,045): 38,578 in its whole
+pieces (release-runner.mjs 25,172, the server's block 13,406), 2,244 scattered. ui-aggregator-api 91,420 and
+external-services-api 143,846 unchanged. The page's main file 5,469,415 bytes minified, +21,719 on `33c6c0e1` built the same way (5,447,696): the Ship view and its rules, and dev-api's payload, which the page carries, 15,848 bytes bigger.
+
+**Rollout:** the owner pushes `main` and releases with `publish-local.sh` (now through release-site.sh) and `install-local.sh`, as
+usual. The first page load of the release rolls dev-api (its source changed); nothing runs until an experiment ships, and the Live
+tab's Ship replaces its placeholder. **Rollback:** publish from the workstation as before (`publish-local.sh` is unchanged in what it
+publishes); for the release, the release recipe (publish 0.3.811's code as the next version). `charts`: the owner tags its head
+`live-backup-charts` before the live check; a release the runner published is one force-pushed commit like any, so the tag (or
+`refactor-backup-charts`) restores the layout before it. Delete `lock.json` to free a lock a broken runner left; `runner.json` can go
+whole at any time.
+
+**The live check** (`scratchpad/mob/livep5b.mjs`, written, not run): `--read-only`, `--go`, `--via-agent`, `--no-negative`, `--keep`,
+`--anyway`, `--setup-minutes`, `--release-minutes`, `--agent-minutes`. **With `--go` it pushes a real version-bump commit to
+dev-extension-priv's `main` (pkg/dev-extension/package.json alone, one patch above max(main, the index)) and the runner publishes a
+real release of it to `charts`**; without `--go` it stops after the read-only checks and says what it would do. Read-only first:
+dev-api's release and that its ConfigMap's server has the runner, `/live`'s `release` idle with no lock, the index as
+dev-extension-repo serves it, the slot free, the throwaway's name free. Then the throwaway `lte-dx-p5b-check` (a tab open for its
+Rancher token), the slot started on it through the aggregator; Ship as `--exec` does it by default (in the checkout, as its user with
+its own helper: rebased on origin/main, the version bumped, one commit, `git push origin HEAD:main`, `POST /live/shipped` from inside
+the pod) or `--via-agent` (the button's request through the aggregator, and the agent does the checklist, tests included); the
+answer building; the lock and Job in the throwaway's namespace; the Job's spec as the apiserver has it; the Job's pod sampled every
+3 s from the kubelet's summary; the release ready, the log ending with the charts push, `index.yaml` listing the version (and how long
+after the push), every earlier version still listed but the oldest when there were ten, the Job's time, each step's and each step's
+peak memory; main at the shipped sha. Then the negative on branch `livep5b-negative` of the same throwaway (the script refuses any
+other ref; never main): a commit one patch above with a test that fails, pushed to that branch, `/live/shipped`: the Job's tests fail,
+`/live` says failed with the tests as why and the failing test's name in its log, the index does not list it, `charts` and main are as
+they were. Cleanup in a finally: the remote branch deleted, the slot stopped, the throwaway deleted with its tree (its namespace takes
+the release Jobs), the throwaway's tokens this run made deleted, the tab on about:blank.
+
+**Not built, left:** §12's pausing of the live watch for the release's minutes (SIGSTOP of its webpack): the Job is niced and gated
+instead; the release drawn when no workspace holds the slot (the Ship view is under the slot's section); 5c's install hand-off,
+verification and pin rollback.
+
 ### Phase 5c: install hand-off, verification, automatic rollback
 
 - **Changes:** the page's claim, forceUpdate and upgrade loop as the person; the runner's verification and the pin it writes on failure.

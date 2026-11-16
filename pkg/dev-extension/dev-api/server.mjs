@@ -63,7 +63,7 @@ import {
   rancherTokenScript, firstWorkingTokenScript, environmentScript, checkoutScript, repoFromGitConfig,
 } from '../workspace-provision.mjs';
 import {
-  credentialScript, credentialHelperWanted, CREDENTIAL_HELPER_LABEL, CREDENTIAL_HELPER_VALUE, CREDENTIAL_HELPER_NAME, credentialEarlyWanted, credentialLayEarly,
+  credentialScript, credentialHelperWanted, CREDENTIAL_HELPER_LABEL, CREDENTIAL_HELPER_VALUE, CREDENTIAL_HELPER_NAME, credentialEarlyWanted, credentialLayEarly, credentialHelperSource,
 } from '../workspace-credential.mjs';
 import {
   reviewPrompt, reviewAgainPrompt, fixPrompt, ANSWER_FEEDBACK_TEMPLATE, expandTemplate
@@ -129,6 +129,12 @@ import {
   RELEASE_COPY_DIR, RELEASE_COPY_KEEP, RELEASE_COPY_EVERY_MS, RELEASE_COPY_SERVICES, RELEASE_COPY_LABEL, RELEASE_COPY_VERSION,
   releaseCopyMount, releaseCopyRunning, releaseCopyOfConfigMap, releaseCopyHas, releaseCopyKeep, releaseCopySweep, releaseCopyList,
 } from './release-copies.mjs';
+import {
+  RELEASE_RUNNER_REPO, RELEASE_RUNNER_PKG, RELEASE_RUNNER_LOCK, RELEASE_RUNNER_STATE, RELEASE_RUNNER_INDEX, RELEASE_RUNNER_BACKSTOP_MS, RELEASE_RUNNER_FOLLOW_MS,
+  RELEASE_RUNNER_LISTED_MS, RELEASE_RUNNER_HISTORY_MAX, releaseRunnerVersions, releaseRunnerJobName, releaseRunnerShipPrompt, releaseRunnerShippedRefusal,
+  releaseRunnerTake, releaseRunnerDecide, releaseRunnerLockStale, releaseRunnerJob, releaseRunnerSteps, releaseRunnerOutcome, releaseRunnerLog,
+  releaseRunnerView, releaseRunnerNote,
+} from './release-runner.mjs';
 import {
   extServicesClient, extServicesRetry, EXT_SERVICES_AUDIENCE, EXT_SERVICES_TOKEN_SECONDS, EXT_SERVICES_URL,
 } from './external-services.mjs';
@@ -2654,7 +2660,7 @@ const OPENAPI = {
                       cli:          { type: 'string', enum: ['', 'agy'] },
                       find:         { type: 'string', enum: ['title', 'any', 'none'] },
                       open:         { type: 'string', enum: ['send', 'leave', 'new'] },
-                      template:     { type: 'string', enum: MESSAGE_TEMPLATES, description: 'Instead of prompt: a first message dev-api writes for `pr` (for `fix`, `issue`), with the person\'s edits.' },
+                      template:     { type: 'string', enum: MESSAGE_TEMPLATES, description: 'Instead of prompt: a first message dev-api writes for `pr` (for `fix`, `issue`), with the person\'s edits; `ship` is live dev\'s release checklist, for an experiment.' },
                       pr:           { type: 'integer', description: 'The pull request a template is about; the workspace\'s own by default.' },
                       issue:        { type: 'integer', description: 'The issue a `fix` is about; the workspace\'s own by default.' },
                       newTitle:     { type: 'string', description: 'What a conversation made new is called, when it differs from `title`.' },
@@ -2881,8 +2887,26 @@ const OPENAPI = {
           'The owner starts and stops the slot with POST and DELETE /tools/{workspace}/extension-live from the',
           'dashboard; a start from a workspace is refused. `plugin` is the live UIPlugin while the slot is held:',
           'absent (a person\'s tab creates it once a build is served), present, stale (dev-api moves it), unknown.',
+          '`release` is the release runner\'s (Phase 5b), held or not: `state` idle, queued or waiting (a shipped sha',
+          'in `pending`), building (the Job\'s `steps` and the end of its `log`), published, ready (the charts index',
+          'lists it), failed (`why`), skipped or dropped; `index.newest` is the newest version the charts index lists.',
         ].join('\n'),
         responses: { 200: { description: 'The slot, or `state: off`.' } },
+      },
+    },
+    '/live/shipped': {
+      post: {
+        operationId: 'liveShipped',
+        summary:     'Ship pushed main: build and publish this commit as a release.',
+        description: [
+          'The `ship` message template\'s last step, `{"sha": "<the commit pushed to main>"}`, from the pod of the',
+          'workspace that holds the live slot (any other caller is refused). dev-api\'s release runner reads the',
+          'version the commit names and, when it is newer than the charts index\'s newest, builds it in Job',
+          'dev-release-<version> in that workspace\'s namespace: the tests, build-pkg, the charts site, and a push of',
+          '`charts` only if the commit is on main. It installs nothing. The answer is `release` (as on GET /live) and',
+          '`note`, a sentence on what the runner will do.',
+        ].join('\n'),
+        responses: { 200: { description: '{ release, note }' }, 400: { description: 'Not a whole sha.' }, 403: { description: 'Not from the slot\'s workspace.' }, 409: { description: 'Nothing holds the slot.' } },
       },
     },
     '/live/hold/{minutes}': {
@@ -6516,6 +6540,8 @@ async function liveSlotAnswer() {
       binding, tool, status, following: liveSlotHeld.namespace === binding?.namespace ? liveSlotHeld : null,
     }),
     plugin: binding ? livePluginState(await liveSlotPluginRead(), binding) : '',
+    // Live dev Phase 5b: the release runner's record, whether or not anything holds the slot.
+    release: await releaseRunnerAnswer(),
   };
 }
 
@@ -6601,6 +6627,356 @@ async function liveSlotPluginKeep({ gone = '', binding: known } = {}) {
         console.error(`[dev-api] live UIPlugin: could not ${ action.act } it (${ action.why }):`, e.message || e);
       }
     });
+}
+
+// -- The release runner (live dev, Phase 5b) ---------------------------------------------------
+//
+// The owner's Ship has the experiment's agent push `main` with a version bump and then say so: POST /live/shipped
+// {sha}, from the pod of the workspace that holds the live slot, passed to the Lease holder like any write. The
+// holder takes the release lock and makes Job `dev-release-<v>` in that workspace's namespace, as its own account,
+// which fetches the sha, tests and builds it, lays out the charts site with scripts/release-site.sh and pushes
+// `charts`. It installs nothing: that is install-local.sh's until Phase 5c. GET /live carries the runner's record as
+// `release`, the Job's steps and the end of its log included. The rules are release-runner.mjs's; what is kept is
+// two small files beside the source copies, `lock.json` and `runner.json`, so a holder that takes over mid-release
+// follows the same Job.
+
+const RELEASE_RUNNER_LOCK_FILE = path.join(RELEASE_ROOT, RELEASE_RUNNER_LOCK);
+const RELEASE_RUNNER_STATE_FILE = path.join(RELEASE_ROOT, RELEASE_RUNNER_STATE);
+
+/** This process's runner: the look running and whether another was asked for meanwhile, its timer, the index as last read, the Job's logs by step. */
+const releaseRunnerHeld = {
+  running: null, again: false, timer: null, index: null, indexAt: 0, logs: {}, logsFor: '', saved: '',
+};
+
+function releaseRunnerRead(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function releaseRunnerLoad() {
+  const state = releaseRunnerRead(RELEASE_RUNNER_STATE_FILE);
+
+  return state && typeof state === 'object' && Array.isArray(state.shipped) ? state : {
+    shipped: [], release: null, history: [], main: null,
+  };
+}
+
+/** The runner's record, written whole by a rename and pushed to the pages that follow /live; nothing when nothing moved. */
+function releaseRunnerSave(state) {
+  const text = JSON.stringify(state);
+
+  if (text === releaseRunnerHeld.saved) {
+    return;
+  }
+  fs.mkdirSync(RELEASE_ROOT, { recursive: true });
+  const tmp = `${ RELEASE_RUNNER_STATE_FILE }.${ process.pid }.tmp`;
+
+  fs.writeFileSync(tmp, text);
+  fs.renameSync(tmp, RELEASE_RUNNER_STATE_FILE);
+  releaseRunnerHeld.saved = text;
+  hubPublish((p) => p === '/live');
+}
+
+/** The release lock: an exclusive create, so of two processes, or two looks, only one ever holds it. */
+function releaseRunnerLockTake(lock) {
+  fs.mkdirSync(RELEASE_ROOT, { recursive: true });
+  try {
+    fs.writeFileSync(RELEASE_RUNNER_LOCK_FILE, JSON.stringify(lock), { flag: 'wx' });
+
+    return true;
+  } catch (e) {
+    if (e.code === 'EEXIST') {
+      return false;
+    }
+    throw e;
+  }
+}
+
+/** The versions dev-extension-repo's index lists, newest first; held five minutes unless `fresh`. */
+async function releaseRunnerIndex({ fresh = false } = {}) {
+  if (!fresh && releaseRunnerHeld.index && Date.now() - releaseRunnerHeld.indexAt < 5 * 60_000) {
+    return releaseRunnerHeld.index;
+  }
+  const index = await fetch(RELEASE_RUNNER_INDEX, { signal: AbortSignal.timeout(5000) })
+    .then(async(r) => {
+      if (!r.ok) {
+        throw new Error(`it answered ${ r.status }`);
+      }
+      const versions = releaseRunnerVersions(await r.text());
+
+      return { versions, newest: versions[0] || '', error: '' };
+    })
+    .catch((e) => ({ versions: [], newest: '', error: String(e?.message || e).slice(0, 200) }));
+
+  Object.assign(releaseRunnerHeld, { index, indexAt: Date.now() });
+
+  return index;
+}
+
+/** The version pkg/dev-extension/package.json names at `ref`, from GitHub through external-services-api, as nobody in particular. */
+async function releaseRunnerVersionAt(ref) {
+  const resp = await githubRaw(`/repos/${ RELEASE_RUNNER_REPO }/contents/pkg/${ RELEASE_RUNNER_PKG }/package.json?ref=${ encodeURIComponent(ref) }`, 'application/vnd.github.raw', { owner: '' });
+
+  return String(JSON.parse(await resp.text())?.version || '');
+}
+
+/** Look again in `ms`: a pass already waiting is replaced, so there is one timer. */
+function releaseRunnerKick(ms = 0) {
+  clearTimeout(releaseRunnerHeld.timer);
+  releaseRunnerHeld.timer = setTimeout(() => releaseRunnerPass().catch((e) => console.error('[dev-api] release runner:', e.message || e)), ms);
+}
+
+/** One look, on the Lease holder only and one at a time: a look asked for while one runs runs after it. */
+function releaseRunnerPass() {
+  if (!auto.holder) {
+    return Promise.resolve();
+  }
+  if (releaseRunnerHeld.running) {
+    releaseRunnerHeld.again = true;
+
+    return releaseRunnerHeld.running;
+  }
+  releaseRunnerHeld.running = releaseRunnerLook().finally(() => {
+    releaseRunnerHeld.running = null;
+    if (releaseRunnerHeld.again) {
+      releaseRunnerHeld.again = false;
+      releaseRunnerKick();
+    }
+  });
+
+  return releaseRunnerHeld.running;
+}
+
+/** A release taken up: the one before it goes to the history, in a line. */
+function releaseRunnerBegin(state, release) {
+  const last = state.release;
+
+  if (last?.version) {
+    state.history = [...(state.history || []), {
+      version: last.version, sha: last.sha, state: last.state, why: last.why, at: last.finishedAt || last.startedAt || '',
+    }].slice(-RELEASE_RUNNER_HISTORY_MAX);
+  }
+  state.release = release;
+}
+
+async function releaseRunnerLook() {
+  const state = releaseRunnerLoad();
+  const lock = releaseRunnerRead(RELEASE_RUNNER_LOCK_FILE);
+  const now = new Date().toISOString();
+
+  if (lock) {
+    await releaseRunnerFollow(state, lock);
+    releaseRunnerSave(state);
+
+    return;
+  }
+  // Pushed and not listed yet: dev-extension-repo is read until it lists the version, for a few minutes.
+  if (state.release?.state === 'published' && !state.release.listGaveUp) {
+    const index = await releaseRunnerIndex({ fresh: true });
+
+    if (index.versions.includes(state.release.version)) {
+      Object.assign(state.release, { state: 'ready', listedAt: now, why: `dev-extension-repo lists ${ state.release.version }. Install it from the workstation: scripts/install-local.sh ${ state.release.version }.` });
+    } else if (Date.now() - Date.parse(state.release.finishedAt || now) > RELEASE_RUNNER_LISTED_MS) {
+      Object.assign(state.release, { listGaveUp: true, why: `charts was pushed, but dev-extension-repo has not listed ${ state.release.version } in ${ RELEASE_RUNNER_LISTED_MS / 60_000 } minutes: its sync may be stuck.` });
+    } else {
+      releaseRunnerKick(5_000);
+    }
+    releaseRunnerSave(state);
+  }
+  if (!state.shipped.some((e) => e.state === 'pending')) {
+    return;
+  }
+  // The backstop's read of main's head, while a shipped sha waits: shown beside it, never a reason to build.
+  const head = await githubRaw(`/repos/${ RELEASE_RUNNER_REPO }/commits/main`, 'application/vnd.github.sha', { owner: '' }).then((r) => r.text()).catch(() => '');
+
+  if (/^[0-9a-f]{40}$/.test(head.trim()) && state.main?.sha !== head.trim()) {
+    state.main = { sha: head.trim(), at: now };
+  }
+  const decision = releaseRunnerDecide({ state, index: await releaseRunnerIndex({ fresh: true }) });
+  const entry = decision.entry;
+
+  if (decision.act === 'read') {
+    try {
+      entry.version = await releaseRunnerVersionAt(entry.sha);
+      entry.why = '';
+      releaseRunnerKick();
+    } catch (e) {
+      entry.tries = (entry.tries || 0) + 1;
+      entry.why = `GitHub did not give its package.json (${ String(e?.message || e).slice(0, 160) }); asked again`;
+      // A push GitHub has not caught up with is seconds; past two minutes the backstop asks.
+      releaseRunnerKick(entry.tries < 8 ? 15_000 : RELEASE_RUNNER_BACKSTOP_MS);
+    }
+  } else if (decision.act === 'drop' || decision.act === 'skip') {
+    Object.assign(entry, { state: decision.act === 'drop' ? 'dropped' : 'skipped', why: decision.why });
+    releaseRunnerBegin(state, {
+      state: entry.state, version: entry.version, sha: entry.sha, workspace: entry.workspace, why: decision.why, finishedAt: now,
+    });
+    console.log(`[dev-api] release runner: ${ entry.sha.slice(0, 12) } ${ entry.state }: ${ decision.why }`);
+  } else if (decision.act === 'wait') {
+    entry.why = decision.why;
+    releaseRunnerKick(30_000);
+  } else if (decision.act === 'start') {
+    await releaseRunnerStart(state, entry);
+    releaseRunnerKick(RELEASE_RUNNER_FOLLOW_MS);
+  }
+  releaseRunnerSave(state);
+}
+
+/** Take the lock and make the Job; a Job that cannot be made lets the lock go again and says why. */
+async function releaseRunnerStart(state, entry) {
+  const namespace = `dev-${ entry.workspace }`;
+  const lock = {
+    version: entry.version, sha: entry.sha, workspace: entry.workspace, namespace, job: releaseRunnerJobName(entry.version), by: AUTO_HOST, at: new Date().toISOString(),
+  };
+
+  if (!releaseRunnerLockTake(lock)) {
+    return;
+  }
+  entry.state = 'started';
+  entry.why = '';
+  releaseRunnerBegin(state, {
+    state: 'building', version: lock.version, sha: lock.sha, workspace: lock.workspace, namespace, job: lock.job, step: 'fetch', steps: [], why: 'the Job is being made', startedAt: lock.at, log: '',
+  });
+  Object.assign(releaseRunnerHeld, { logs: {}, logsFor: '' });
+  try {
+    const job = releaseRunnerJob({
+      version:  lock.version,
+      sha:      lock.sha,
+      workspace: lock.workspace,
+      helper:   credentialHelperSource({ service: EXT_SERVICES_URL }),
+      gitName:  await secretFromStores('GIT_NAME').catch(() => ''),
+      gitEmail: await secretFromStores('GIT_EMAIL').catch(() => ''),
+    });
+    const at = `/apis/batch/v1/namespaces/${ namespace }/jobs`;
+
+    await k8s(at, { method: 'POST', body: JSON.stringify(job) }).catch(async(e) => {
+      if (e.status !== 409) {
+        throw e;
+      }
+      // One of this name from before (a branch's test of the same version, a failed try): Jobs are not replaced, so a
+      // finished one is deleted first. One still running is not this runner's to stop.
+      const old = await k8s(`${ at }/${ lock.job }`);
+
+      if (old?.status?.active) {
+        throw failure(409, `${ lock.job } is still running in ${ namespace }, and no lock says whose`);
+      }
+      await k8s(`${ at }/${ lock.job }?propagationPolicy=Background`, { method: 'DELETE' }).catch(() => {});
+      for (let i = 0; i < 30 && await k8s(`${ at }/${ lock.job }`).then(() => true, () => false); i++) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+
+      return k8s(at, { method: 'POST', body: JSON.stringify(job) });
+    });
+    state.release.why = 'the Job is starting';
+    console.log(`[dev-api] release runner: ${ lock.version } from ${ lock.sha.slice(0, 12) }: Job ${ lock.job } in ${ namespace }`);
+  } catch (e) {
+    fs.rmSync(RELEASE_RUNNER_LOCK_FILE, { force: true });
+    Object.assign(state.release, { state: 'failed', why: `The Job could not be made: ${ String(e?.message || e).slice(0, 300) }. Nothing was published.`, finishedAt: new Date().toISOString() });
+  }
+}
+
+/**
+ * Read the locked release's Job: its pod's steps, each step's log (a finished step's once more, then kept), and its
+ * outcome. Finished, the lock is let go and the record says how it ended; gone, likewise, once the lock is old enough
+ * that the Job should have been there.
+ */
+async function releaseRunnerFollow(state, lock) {
+  const job = await k8s(`/apis/batch/v1/namespaces/${ lock.namespace }/jobs/${ lock.job }`).catch((e) => (e.status === 404 ? null : undefined));
+
+  if (state.release?.job !== lock.job || state.release?.sha !== lock.sha) {
+    releaseRunnerBegin(state, {
+      state: 'building', version: lock.version, sha: lock.sha, workspace: lock.workspace, namespace: lock.namespace, job: lock.job, step: '', steps: [], why: '', startedAt: lock.at, log: '',
+    });
+  }
+  if (job === undefined) {
+    releaseRunnerKick(RELEASE_RUNNER_FOLLOW_MS * 3);
+
+    return;
+  }
+  if (!job) {
+    if (!releaseRunnerLockStale(lock)) {
+      releaseRunnerKick(RELEASE_RUNNER_FOLLOW_MS);
+
+      return;
+    }
+    fs.rmSync(RELEASE_RUNNER_LOCK_FILE, { force: true });
+    Object.assign(state.release, { state: 'failed', why: `Job ${ lock.job } is gone from ${ lock.namespace } (the workspace deleted, or the Job by hand): nothing was published.`, finishedAt: new Date().toISOString() });
+
+    return;
+  }
+  const pods = await k8s(`/api/v1/namespaces/${ lock.namespace }/pods?labelSelector=${ encodeURIComponent(`job-name=${ lock.job }`) }`).catch(() => null);
+  const pod = (pods?.items || []).sort((a, b) => String(b.metadata?.creationTimestamp).localeCompare(String(a.metadata?.creationTimestamp)))[0] || null;
+  const steps = releaseRunnerSteps(pod);
+
+  if (pod && releaseRunnerHeld.logsFor !== pod.metadata.name) {
+    Object.assign(releaseRunnerHeld, { logs: {}, logsFor: pod.metadata.name });
+  }
+  for (const step of steps) {
+    if (!pod || step.state === 'waiting' || releaseRunnerHeld.logs[step.name]?.final) {
+      continue;
+    }
+    const text = await k8sText(`/api/v1/namespaces/${ lock.namespace }/pods/${ pod.metadata.name }/log?container=${ step.name }&tailLines=400`).catch(() => null);
+
+    if (text !== null) {
+      releaseRunnerHeld.logs[step.name] = { text, final: step.state !== 'running' };
+    }
+  }
+  const log = releaseRunnerLog(Object.fromEntries(Object.entries(releaseRunnerHeld.logs).map(([name, l]) => [name, l.text])));
+  const { outcome, why } = releaseRunnerOutcome(job, steps, log.text);
+  const current = steps.find((s) => s.state === 'running') || [...steps].reverse().find((s) => s.state !== 'waiting');
+
+  Object.assign(state.release, {
+    steps, step: current?.name || '', log: log.text, logCut: log.cut,
+  });
+  if (outcome === 'running') {
+    Object.assign(state.release, { state: 'building', why: current ? `${ current.name }: ${ current.state }` : 'waiting for its pod' });
+    releaseRunnerKick(RELEASE_RUNNER_FOLLOW_MS);
+
+    return;
+  }
+  fs.rmSync(RELEASE_RUNNER_LOCK_FILE, { force: true });
+  Object.assign(state.release, { state: outcome === 'succeeded' ? 'published' : 'failed', why: outcome === 'succeeded' ? 'charts is pushed; waiting for dev-extension-repo to list it' : why, finishedAt: new Date().toISOString() });
+  console.log(`[dev-api] release runner: ${ lock.version } ${ state.release.state }${ why ? `: ${ why }` : '' }`);
+  releaseRunnerKick(outcome === 'succeeded' ? 5_000 : 0);
+}
+
+/** GET /live's `release`, in every process: the holder's record off the disk, the lock, and the index as last read. */
+async function releaseRunnerAnswer() {
+  return releaseRunnerView({ state: releaseRunnerLoad(), lock: releaseRunnerRead(RELEASE_RUNNER_LOCK_FILE), index: await releaseRunnerIndex() });
+}
+
+/**
+ * POST /live/shipped {sha}: the experiment's agent has pushed main (the `ship` template's last step). Taken from the
+ * slot's own workspace only, then looked at once or twice, so the answer says what the runner will do with it.
+ */
+async function releaseRunnerShipped(body, req) {
+  const sha = String(body?.sha || '').trim().toLowerCase();
+  const workspace = req?.devCaller ? '' : (await callerOf(req)).workspace;
+  const refused = releaseRunnerShippedRefusal({ sha, binding: await liveSlotBound(), callerWorkspace: workspace });
+
+  if (refused) {
+    throw failure(refused.status, refused.message);
+  }
+  const taken = releaseRunnerTake(releaseRunnerLoad(), { sha, workspace, at: new Date().toISOString() });
+
+  releaseRunnerSave(taken.state);
+  console.log(`[dev-api] release runner: ${ workspace } shipped ${ sha.slice(0, 12) }${ taken.added ? '' : ' (again)' }`);
+  const until = Date.now() + 20_000;
+
+  for (let i = 0; i < 3 && Date.now() < until; i++) {
+    await Promise.race([releaseRunnerPass(), new Promise((resolve) => setTimeout(resolve, Math.max(0, until - Date.now())))]);
+    const entry = releaseRunnerLoad().shipped.find((e) => e.sha === sha);
+
+    if (!entry || entry.state !== 'pending' || entry.why) {
+      break;
+    }
+  }
+  const release = await releaseRunnerAnswer();
+
+  return { release, note: releaseRunnerNote(release, sha) };
 }
 
 // -- HTTP ------------------------------------------------------------------------------------
@@ -8823,6 +9199,8 @@ const routes = [
   // The live slot (live dev, Phase 1): who holds it, the tool, and its build; and a hold on the build served now.
   ['GET', /^\/live$/, async() => liveSlotAnswer()],
   ['POST', /^\/live\/hold\/(\d{1,3})$/, async(m, url, body, req) => liveSlotHold(Number(m[1]), req)],
+  // Live dev Phase 5b: an experiment's Ship pushed main; the release runner builds and publishes it.
+  ['POST', /^\/live\/shipped$/, async(m, url, body, req) => releaseRunnerShipped(body, req)],
 
   // The harness's /my-work API, as far as its skills need it.
   ['GET', /^\/rancher\/versions$/, (m, url) => rancherVersions(url)],
@@ -15937,6 +16315,15 @@ async function wsSetupSettled(name, timeoutMs = WS_POD_WAIT_MS + 10 * 60_000) {
 async function templatePrompt(template, {
   repo, pr, issue, workspace,
 }) {
+  if (template === 'ship') {
+    // Live dev Phase 5b: the Live tab's Ship, for an experiment, with the two versions its bump is above as read now.
+    if (repo !== RELEASE_RUNNER_REPO) {
+      throw failure(400, `A "ship" message is for a checkout of ${ RELEASE_RUNNER_REPO }, and ${ workspace } is one of ${ repo }.`);
+    }
+    const [main, index] = await Promise.all([releaseRunnerVersionAt('main').catch(() => ''), releaseRunnerIndex({ fresh: true })]);
+
+    return releaseRunnerShipPrompt({ workspace, main, newest: index.newest });
+  }
   if (template === 'fix') {
     if (!(issue > 0)) {
       throw failure(400, 'A "fix" message is about an issue: send "issue", or name the workspace for one.');
@@ -17690,6 +18077,10 @@ server.listen(PORT, () => {
   setInterval(() => releaseCopyTick().catch((e) => console.error('[dev-api] release tick failed:', e.message || e)), RELEASE_COPY_EVERY_MS);
   // The live slot's build, followed by every process while the slot is held (followLiveSlot); idle otherwise.
   setTimeout(() => followLiveSlot().catch((e) => console.error('[dev-api] the live slot\'s follower stopped:', e.message || e)), 6_000);
+  // Live dev Phase 5b: the release runner, on the holder: a release a restart interrupted is followed again soon after
+  // the Lease is taken, and the backstop looks at what an experiment shipped every few minutes.
+  setTimeout(releaseRunnerKick, 20_000);
+  setInterval(releaseRunnerKick, RELEASE_RUNNER_BACKSTOP_MS);
   setTimeout(kickGithubWanted, 10_000);
   setInterval(kickGithubWanted, GITHUB_WANTED_MS);
   // Workspace setups: anything a restart interrupted is picked up where it was, then every few seconds.

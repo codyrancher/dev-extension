@@ -795,8 +795,8 @@ test('the phone list: a Live row that opens the same view as a layer, back closi
   assert.deepEqual(LIVE_VIEWS.map((v) => v.id), ['conversation', 'log', 'changes', 'ship']);
   const panelVue = read('components/LivePanel.vue');
 
-  assert.match(panelVue, /data-testid="live-ship"\n\s+>\n\s+Ship comes in Phase 5/, 'Ship says Phase 5');
-  assert.doesNotMatch(panelVue.slice(panelVue.indexOf('data-testid="live-ship"'), panelVue.indexOf('</template>', panelVue.indexOf('data-testid="live-ship"'))), /<button|@click/, 'and has nothing to press');
+  // Ship was a placeholder here until live dev's Phase 5b made it the button (tests/livedev-phase5b.test.mjs).
+  assert.match(panelVue, /data-testid="live-ship"\n\s+>/, 'Ship has its view');
   // The section is LiveMenu itself, inline: the Dev menu's states and moves, not a copy of them.
   assert.match(panelVue, /<LiveMenu\n\s+class="live-panel__menu"\n\s+inline\n\s+@view="onView"\n\s+@record="onRecord"/);
   assert.doesNotMatch(scriptOf(panelVue).replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, ''), /liveMenuView|startLiveSlot|stopLiveSlot|switchToLive|backToStable|reloadPage|watch as watchApi/, 'no second copy of the section\'s rules or moves, and no second /live watch');

@@ -33,6 +33,7 @@ import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs'
 import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
 import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
 import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
+import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -949,7 +950,7 @@ test('the sizes: dev-api as sent under its budget and grown by step 17\'s pieces
   const share = step17Share(devSource);
 
   assert.ok(share > 10_000 && share < 25_000, `step 17's pieces are ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED <= STEP14_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 17's`);
+  assert.ok(devSource.length - share - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED <= STEP14_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 17's`);
   // The module is inlined once, and the bundle's names are unique.
   assert.equal((devSource.match(/\nfunction identityOf\(/g) || []).length, 1);
   assert.ok(identitySameRepo('A/B', 'a/b'));

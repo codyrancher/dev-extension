@@ -15,6 +15,10 @@
 # One commit, force-pushed, so the branch's history does not grow by ~32 MB a version: the newest
 # KEEP versions are all it ever holds. The chart's endpoints name REPO_URL, which is where Rancher
 # downloads the plugin from when it installs it.
+#
+# The layout and that commit are scripts/release-site.sh's, which live dev's release Job runs too
+# (docs/live-dev/plan.md, Phase 5b), so a release published from an experiment is laid out by the
+# same code as one published from here.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -43,45 +47,10 @@ if git -C "$ROOT" fetch -q origin charts 2>/dev/null; then
   git -C "$ROOT" archive FETCH_HEAD | tar -x -C "$SITE"
 fi
 
-# The plugin: extensions/<pkg>/<v>/plugin/*, files.txt, and <v>.tgz for the compressed endpoint.
-EXT=$SITE/extensions/$PKG
-rm -rf "${EXT:?}/$V" "$EXT/$V.tgz"
-mkdir -p "$EXT/$V/plugin"
-cp -R "$ROOT/dist-pkg/$PKG-$V/." "$EXT/$V/plugin/"
-rm -f "$EXT/$V/plugin/report.html"
-(cd "$EXT/$V" && find plugin -type f | sort > files.txt)
-tar -czf "$EXT/$V.tgz" -C "$EXT" "$V"
-
-# The chart, from scripts/chart-template with the version and REPO_URL filled in.
-CHART=$WORK/chart/$PKG
-mkdir -p "$CHART"
-cp -R "$ROOT/scripts/chart-template/." "$CHART/"
-rm -f "$CHART/icon.svg"
-sed -i "s#__VERSION__#$V#g; s#__REPO_URL__#$REPO_URL#g" "$CHART/Chart.yaml" "$CHART/values.yaml"
-cp "$ROOT/scripts/chart-template/icon.svg" "$SITE/icon.svg"
-mkdir -p "$SITE/assets/$PKG"
-HELM="$DOCKER run --rm --user $(id -u):$(id -g) -v $WORK:/w -w /w alpine/helm:3.16.3"
-$HELM package "chart/$PKG" -d "site/assets/$PKG" >/dev/null
-
-# Keep the newest KEEP versions.
-versions=$(ls "$SITE/assets/$PKG" | sed -n "s/^$PKG-\(.*\)\.tgz$/\1/p" | sort -V)
-drop=$(echo "$versions" | head -n -"$KEEP")
-for old in $drop; do
-  rm -rf "${EXT:?}/$old" "$EXT/$old.tgz" "$SITE/assets/$PKG/$PKG-$old.tgz"
-done
-
-# The index, from what is there, with relative URLs (the ClusterRepo's URL is their base).
-$HELM repo index "site/assets/$PKG" --url "assets/$PKG" >/dev/null
-mv "$SITE/assets/$PKG/index.yaml" "$SITE/index.yaml"
-listed=$(grep -c '^    version:' "$SITE/index.yaml" || true)
-grep -q "^    version: $V$" "$SITE/index.yaml" || { echo "index.yaml does not list $V" >&2; exit 1; }
-echo "index lists $listed version(s): $(ls "$SITE/assets/$PKG" | sed -n "s/^$PKG-\(.*\)\.tgz$/\1/p" | sort -V | tr '\n' ' ')"
+# The rest of the site, and its one commit: scripts/release-site.sh, which live dev's release Job runs too.
+HELM="$DOCKER run --rm --user $(id -u):$(id -g) -v $WORK:/w -w /w alpine/helm:3.16.3" PKG=$PKG REPO_URL=$REPO_URL KEEP=$KEEP \
+  GIT_NAME="$(git -C "$ROOT" config user.name)" GIT_EMAIL="$(git -C "$ROOT" config user.email)" "$ROOT/scripts/release-site.sh" "$WORK" "$ROOT" "$V"
 
 # One commit, force-pushed.
-git -C "$SITE" init -q
-git -C "$SITE" checkout -q -b charts
-git -C "$SITE" add -A
-git -C "$SITE" -c user.name="$(git -C "$ROOT" config user.name)" -c user.email="$(git -C "$ROOT" config user.email)" \
-  commit -q -m "$PKG $V (keeps $KEEP versions)"
 git -C "$SITE" push -q -f "$(git -C "$ROOT" remote get-url origin)" charts:charts
 echo "pushed charts: $PKG $V; dev-extension-repo serves it within ~15 s"

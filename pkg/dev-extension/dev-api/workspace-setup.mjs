@@ -70,9 +70,10 @@ const SETUP_CLIS = ['', 'agy'];
  * The first messages dev-api writes itself, from the prompts the person can edit: what the review,
  * review-the-new-commits and address-the-feedback buttons say, and My Work's "Start fix". A script
  * names one rather than carrying a copy of the words, which would go stale the first time the
- * prompt is edited.
+ * prompt is edited. And live dev's Ship (Phase 5b): the release checklist, for an experiment's
+ * conversation (dev-api/release-runner.mjs).
  */
-export const MESSAGE_TEMPLATES = ['review', 'review-again', 'address-feedback', 'fix'];
+export const MESSAGE_TEMPLATES = ['review', 'review-again', 'address-feedback', 'fix', 'ship'];
 
 function setupBad(message) {
   const error = new Error(message);

@@ -26,6 +26,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipBase64 } from '../../../scripts/server-bundle.mjs';
 import { DEV_API_LOADER, devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { livedevP5aShare, LIVEDEV_P5A_SCATTERED, LIVEDEV_P4_DEV_API } from './livedev-p5a-share.mjs';
+import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
 import { pageFiles, ENCLOSING, NOT_A_NAME, WRITE_SITE, SITES } from './page-write-sites.mjs';
 import {
   RELEASE_COPY_DIR, RELEASE_COPY_KEEP, RELEASE_COPY_SERVICES, RELEASE_COPY_MANIFEST, RELEASE_COPY_LEFTOVER_MS, RELEASE_COPY_EVERY_MS,
@@ -983,12 +984,12 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5a\'s piece
 
   assert.equal(JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length, 91_420, 'ui-aggregator-api as the PUT carries it: 580 bytes left of 92,000, untouched');
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
-  assert.ok(devApiAsSent() < 340_000, `about 332,600 (${ devApiAsSent() })`);
+  assert.ok(devApiAsSent() < 355_000, `about 332,600, and about 348,400 since Phase 5b (${ devApiAsSent() })`);
   const devSource = devApiSource();
   const share = livedevP5aShare(devSource);
 
   assert.ok(share > 10_000 && share < 16_000, `Phase 5a's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - LIVEDEV_P5A_SCATTERED <= LIVEDEV_P4_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 5a's`);
+  assert.ok(devSource.length - share - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED <= LIVEDEV_P4_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 5a's`);
   assert.ok(DEV_API_LOADER.length < 4_000, `the loader is ${ DEV_API_LOADER.length } bytes`);
   for (const name of ['function releaseCopyMount(', 'function releaseCopyKeep(', 'function releaseCopySweep(', 'function releaseCopyList(', 'async function releaseCopyTick(', 'function releaseCopyAnswer(']) {
     assert.ok(devSource.includes(name), name);
