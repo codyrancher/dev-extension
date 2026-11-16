@@ -36,6 +36,7 @@ import { step13Share, STEP13_SCATTERED, STEP12_DEV_API } from './step13-share.mj
 import { step14Share, STEP14_SCATTERED, STEP14_AGGREGATOR } from './step14-share.mjs';
 import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
 import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
+import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -851,7 +852,7 @@ test('the size budgets hold: dev-api as sent, grown by step 13\'s pieces; the ag
   const share = step13Share(devSource);
 
   assert.ok(share > 6_000 && share < 11_000, `step 13's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED <= STEP12_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 13's`);
+  assert.ok(devSource.length - share - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED <= STEP12_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 13's`);
   for (const name of ['function prefsWritesFor(', 'function prefsPatchApply(', 'function prefsPatchCheck(', 'const PREFS_PATCH_FIELDS = ']) {
     assert.ok(devSource.includes(name), name);
   }

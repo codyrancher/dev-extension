@@ -63,7 +63,7 @@ import {
   rancherTokenScript, firstWorkingTokenScript, environmentScript, checkoutScript, repoFromGitConfig,
 } from '../workspace-provision.mjs';
 import {
-  credentialScript, credentialHelperWanted, CREDENTIAL_HELPER_LABEL, CREDENTIAL_HELPER_VALUE, CREDENTIAL_HELPER_NAME,
+  credentialScript, credentialHelperWanted, CREDENTIAL_HELPER_LABEL, CREDENTIAL_HELPER_VALUE, CREDENTIAL_HELPER_NAME, credentialEarlyWanted, credentialLayEarly,
 } from '../workspace-credential.mjs';
 import {
   reviewPrompt, reviewAgainPrompt, fixPrompt, ANSWER_FEEDBACK_TEMPLATE, expandTemplate
@@ -14535,48 +14535,82 @@ async function wsMakeInstallation(name, asked, owner, instances) {
   const recent = ownWorkspaces(instances)[0];
   const rancherUrl = asked.rancherUrl || String(recent?.spec?.values?.rancherUrl || '');
   const who = owner || String(recent?.metadata?.labels?.['dev.rancher.io/owner'] || '');
+  const labels = {
+    [LABEL_WORKSPACE]: name,
+    [LABEL_APP]:       app,
+    [LABEL_CLUSTER]:   'local',
+    ...(who ? { 'dev.rancher.io/owner': who } : {}),
+    ...(asked.role ? { [LABEL_ROLE]: asked.role } : {}),
+    // Step B3: its git and gh ask external-services-api for GitHub's token; none is written into
+    // it. Said here, where the workspace is made, because this is the one moment that knows it is
+    // new: a workspace made before B3 has no label and is provisioned as it always was.
+    [CREDENTIAL_HELPER_LABEL]: CREDENTIAL_HELPER_VALUE,
+    // Step 17: what it is for - its kind, its pull request, issue or bug, its repository, whether it
+    // is leased - from what the request says it is for (its context, else the name it asked for,
+    // not a name of its own setupPlace gave it), so nothing reads it out of the name again.
+    ...identityLabels({
+      name: asked.name || name, app, repo: asked.repo || DEFAULT_REPO, context: asked.context,
+    }),
+  };
+  // Live dev, Phase 0b: the helper its pod's first clone needs, in its tree before anything can render
+  // that pod (workspace-credential.mjs, credentialLayEarly). A tree laid out for an Installation that
+  // was then refused is taken away again, so the name asked for next time starts from nothing.
+  const early = credentialEarlyWanted({ app, labels }) ? await wsCredentialsEarly(name) : '';
 
-  await create(INSTANCES, {
-    apiVersion: 'appsplus.io/v1alpha1',
-    kind:       'AppInstance',
-    metadata:   {
-      name,
-      labels: {
-        [LABEL_WORKSPACE]: name,
-        [LABEL_APP]:       app,
-        [LABEL_CLUSTER]:   'local',
-        ...(who ? { 'dev.rancher.io/owner': who } : {}),
-        ...(asked.role ? { [LABEL_ROLE]: asked.role } : {}),
-        // Step B3: its git and gh ask external-services-api for GitHub's token; none is written into
-        // it. Said here, where the workspace is made, because this is the one moment that knows it is
-        // new: a workspace made before B3 has no label and is provisioned as it always was.
-        [CREDENTIAL_HELPER_LABEL]: CREDENTIAL_HELPER_VALUE,
-        // Step 17: what it is for - its kind, its pull request, issue or bug, its repository, whether it
-        // is leased - from what the request says it is for (its context, else the name it asked for,
-        // not a name of its own setupPlace gave it), so nothing reads it out of the name again.
-        ...identityLabels({
-          name: asked.name || name, app, repo: asked.repo || DEFAULT_REPO, context: asked.context,
-        }),
+  try {
+    await create(INSTANCES, {
+      apiVersion: 'appsplus.io/v1alpha1',
+      kind:       'AppInstance',
+      metadata:   {
+        name,
+        labels,
+        // So a delete waits for the Bundle to go, and finishDeletes lets it go once it has.
+        finalizers: [CLEANUP_FINALIZER],
       },
-      // So a delete waits for the Bundle to go, and finishDeletes lets it go once it has.
-      finalizers: [CLEANUP_FINALIZER],
-    },
-    spec: {
-      app,
-      namespace:        `dev-${ name }`,
-      targets:          [{ clusterName: 'local' }],
-      /*
-       * The repository is written only when it is not the default, the rule the page followed: an
-       * ordinary dashboard workspace's values stay what omission already said.
-       */
-      values:           {
-        ...(rancherUrl ? { rancherUrl } : {}), ...(asked.repo && asked.repo !== DEFAULT_REPO ? { repo: asked.repo } : {}), hostCluster: 'local',
+      spec: {
+        app,
+        namespace:        `dev-${ name }`,
+        targets:          [{ clusterName: 'local' }],
+        /*
+         * The repository is written only when it is not the default, the rule the page followed: an
+         * ordinary dashboard workspace's values stay what omission already said.
+         */
+        values:           {
+          ...(rancherUrl ? { rancherUrl } : {}), ...(asked.repo && asked.repo !== DEFAULT_REPO ? { repo: asked.repo } : {}), hostCluster: 'local',
+        },
+        provisionCluster: { enabled: false },
       },
-      provisionCluster: { enabled: false },
-    },
-  });
+    });
+  } catch (e) {
+    if (early === 'laid') {
+      await removeInside(housekeepingDeps, WORKSPACES_ROOT, name).catch(() => false);
+    }
+    throw e;
+  }
 
   return k8s(`${ INSTANCES }/${ name }`);
+}
+
+/**
+ * A new workspace's credential helper and the ~/.gitconfig naming it, written into its tree before its
+ * Installation is made, so the App's clone of a private repository asks for a token rather than being
+ * refused (workspace-credential.mjs). Answers what credentialLayEarly did, or '' when it failed: the
+ * workspace is still made, as it was before Phase 0b, and prepare lays the helper out later.
+ */
+async function wsCredentialsEarly(name) {
+  try {
+    const laid = await credentialLayEarly({
+      fs, path, root: WORKSPACES_ROOT, workspace: name, service: EXT_SERVICES_URL,
+    });
+
+    console.log(`[dev-api] workspace ${ name }: ${ laid === 'laid' ? 'its credential helper is laid out for its first clone' : 'it has a tree already, so its credential helper waits for prepare' }`);
+
+    return laid;
+  } catch (e) {
+    console.log(`[dev-api] workspace ${ name }: its credential helper could not be laid out before its pod (${ String(e?.message || e).slice(0, 160) }); a private repository's clone will be refused`);
+
+    return '';
+  }
 }
 
 // -- Rendering: dev-api is the one renderer of every Installation that does not provision a cluster --

@@ -29,6 +29,7 @@ import { issueStage } from '../issue-stage.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { step17Share, STEP17_SCATTERED, STEP14_DEV_API } from './step17-share.mjs';
 import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
+import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -390,6 +391,12 @@ function requests(initial = []) {
     LABEL_ROLE:              'dev.rancher.io/role',
     CREDENTIAL_HELPER_LABEL: 'dev.rancher.io/git-credentials',
     CREDENTIAL_HELPER_VALUE: 'helper',
+    // Live dev, Phase 0b: the helper laid out before the Installation (tests/livedev-phase0b.test.mjs).
+    credentialEarlyWanted:   () => true,
+    wsCredentialsEarly:      async() => 'laid',
+    removeInside:            async() => true,
+    housekeepingDeps:        {},
+    WORKSPACES_ROOT:         '/dev-workspaces',
     CLEANUP_FINALIZER:       'appsplus.io/cleanup',
     PREVIEW_APP:             'dashboard-preview',
     LTE_APP:                 'lte-workspace',
@@ -939,7 +946,7 @@ test('the sizes: dev-api as sent under its budget and grown by step 17\'s pieces
   const share = step17Share(devSource);
 
   assert.ok(share > 10_000 && share < 25_000, `step 17's pieces are ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED <= STEP14_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 17's`);
+  assert.ok(devSource.length - share - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED <= STEP14_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 17's`);
   // The module is inlined once, and the bundle's names are unique.
   assert.equal((devSource.match(/\nfunction identityOf\(/g) || []).length, 1);
   assert.ok(identitySameRepo('A/B', 'a/b'));

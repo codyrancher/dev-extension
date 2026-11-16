@@ -23,7 +23,7 @@ What moved most, in one line each:
    must not carry `app: dev-api`, the holder must believe its forwarded writes (today it would read them as a
    workspace named `system`), and its writes run stable code unless the owner lets named routes run live.
 5. **The two hazards the plan was to fix first:** the agent seed's version order landed in 0.3.780;
-   `pkg/dev-extension/CLAUDE.md` is still Extension Studio's text.
+   `pkg/dev-extension/CLAUDE.md` was still Extension Studio's text, and Phase 0 (`12d43e10`) rewrote it.
 6. **The phases are reordered** into small releases: the build slot first with nothing reaching a tab, then the
    gate, then the live plugin, the drawer, Ship in three steps, and the backends last.
 
@@ -128,8 +128,9 @@ flowchart LR
   its Deployment carry the release that wrote them, and an older tab leaves a later release's alone. A live build
   must still install nothing (§6.3): it is compiled from a branch whose version may already be higher than
   stable's, and then every version comparison would let it win.
-- **Still open: `pkg/dev-extension/CLAUDE.md` is Extension Studio's guide.** It says "`vue-cli-service serve` is watching
-  /app" and "Extension Studio's drawer (Ctrl+Shift+`) is the global terminal". Phase 0 rewrites it.
+- **Done: `pkg/dev-extension/CLAUDE.md` is rewritten** for an agent in an `lte-` checkout of dev-extension-priv (Phase 0,
+  `12d43e10`); it was Extension Studio's guide ("`vue-cli-service serve` is watching /app"). Since Phase 0b the repository's
+  root `CLAUDE.md` imports it, so a conversation, which starts at the checkout's root, reads it from its first turn.
 
 ---
 
@@ -987,7 +988,7 @@ public path) before any tab depends on them. Ship stays the workstation flow unt
      workspace Installations is of a private repository (31 rancher/dashboard, one each of harvester-ui-extension and longhorn-ui-extension,
      two previews). The fix is page code and so a release, outside Phase 0: for example the init leaving a repository with no store to
      `prepare`, which clones after laying out the helper. livep0.mjs reads the pod's log while it is not Ready, says so, and goes on to the
-     delete.
+     delete. **Fixed by Phase 0b (below), with no change to the App.**
   2. **`GET /workspaces/for` cannot find a workspace of kind `other`.** It needs exactly one of `pr`, `issue` or `bug` and answers 400 to
      `?repo=` alone. A workspace on this repository is found by the Installations' label selector
      `dev.rancher.io/repo=codyrancher__dev-extension-priv`, or by /registrar's `repo` and `identity`, which is what livep0.mjs checks.
@@ -1009,7 +1010,81 @@ public path) before any tab depends on them. Ship stays the workstation flow unt
   7. **claude reads a subdirectory's CLAUDE.md only when it reads files there.** A conversation starts at the checkout's root, where this
      repository has no CLAUDE.md, under the tree root's rancher/dashboard one. The scratch conversation sees the package's guidance once it
      reads anything under `pkg/dev-extension/`. If its answer comes from the dashboard text instead, the fix is §10's per-repository root
-     in ai-skills-priv, or a root CLAUDE.md here that imports the package's (`@pkg/dev-extension/CLAUDE.md`).
+     in ai-skills-priv, or a root CLAUDE.md here that imports the package's (`@pkg/dev-extension/CLAUDE.md`). **Phase 0b adds that root
+     CLAUDE.md.**
+
+#### Phase 0b, as built (2026-11-15; committed on `mine-step`, not pushed, not released, not live-checked yet)
+
+A dev-api release: dev-api clones nothing itself, but it writes what the workspace App's own clone needs before that clone runs.
+
+- **The design, with no change to the App.** Changing the `lte-workspace` App's init would re-render every Installation of it (step 11)
+  and restart all 33 workspace pods. Instead `wsMakeInstallation`, before it creates the Installation, has `wsCredentialsEarly` write two
+  files into the new tree through dev-api's own mount of the disk (`/dev-workspaces/<ws>`, which the pods see as `/workspaces/<ws>`):
+  - `bin/git-credential-dev`: `credentialHelperSource({ service: EXT_SERVICES_URL })` as prepare's heredoc leaves it, mode 0755;
+  - `.home/.gitconfig`: `[credential "https://github.com"]` with the cleared helper list and then that helper, mode 0644, the bytes
+    prepare's three `git config --global` calls write into a new file (git 2.39.5, node:24's);
+  - both owned by uid 1000 (`workspace-credential.mjs`: `credentialEarlyWanted`, `credentialGitconfig`, `credentialEarlyFiles`,
+    `credentialLayEarly`).
+
+  The App's init runs git as uid 1000 with `HOME=$WS/.home`, so its `git ls-remote` and `git fetch` call the helper when GitHub answers
+  401, and only then: a public repository, and the dashboard store's local fetch, never call it. No token is written anywhere; the helper
+  mints one per call, as it does after prepare.
+  - **Who gets it:** an Installation labelled for the helper (B3, which is every one dev-api makes) of `lte-workspace` or `rancher-dev`,
+    whose pods clone as uid 1000 with that HOME. Not a preview, which builds under `/work/.home`, and not a Rancher.
+  - **Only a new tree.** `credentialLayEarly` makes the tree as root at 0700, writes each file new (`wx`), then gives them to uid 1000 with
+    prepare's modes, the tree last. Every workspace pod's user is uid 1000 on one shared disk, so nothing another workspace could plant is
+    ever written through. A tree that is there already is left to prepare, which writes as the pane's user. A failure removes what it
+    made, is logged, and the workspace is made as before Phase 0b. An Installation the apiserver then refuses takes the tree back
+    (`removeInside`), so the same name asked again starts clean.
+  - **Prepare afterwards** is unchanged, and idempotent over it: `mv` replaces the helper and the config section is unset and written
+    again. With the seed's `core.hooksPath` written between (layout.mjs), the result is byte for byte what prepare leaves on a tree it
+    laid out alone, however often it runs. `wsCredentialHelper` already reads the helper in the tree as "has the helper", as the label says.
+- **The helper retries its mint** (`credentialHelperMain`): a 403, 429 or 5xx from the apiserver, or no answer, is asked again twice, 1 s
+  and then 2 s later (the service call already waited this way), and then it says what it said before. A workspace with the helper gets
+  this version the next time prepare runs; nothing restarts for it.
+- **The race (the RoleBinding that lets `dev-workspace` mint) cannot bite:**
+  - Fleet (`fleet-agent` v0.16.1 here) applies a Bundle as a Helm release, and Helm creates the objects in kind order (ServiceAccount,
+    then RoleBinding, then Deployment), waiting for each kind's creates before it starts the next. The objects are labelled
+    `managed-by: Helm`, with manager `fleetagent`. On lte-pr-1253, lte-issue-13537, lte-pr-19838 and lte-pr-19 the ServiceAccount, the
+    RoleBinding, the Deployment and its first ReplicaSet all carry the same second.
+  - dev-api's `namespace` step also creates the same RoleBinding.
+  - Before the helper runs, the pod needs its ReplicaSet, scheduling, a sandbox, a container start and the root half of the init, and then
+    GitHub's first 401: seconds. The authorizer takes milliseconds to see a binding, and the retry covers what is left.
+  - node is `/usr/local/bin/node` in node:24 (the helper's `#!/usr/bin/env node`), and the account's token is mounted (B3's test pins
+    `serviceAccountName: dev-workspace` with no automount opt-out in both Apps).
+- **The App is unchanged, so nothing renders again.** `lte.ts`, `apps.ts`, `config/constants.ts`, `api.ts`, `render-core.mjs` and
+  `render-bundles.mjs` are untouched. The render fingerprint computed from the source equals the `dev.rancher.io/rendered-inputs` stamp
+  on all 31 `lte-workspace` Installations read on 2026-11-15 (the App's half is `2b95de70`), and the test pins two of them.
+- **The stuck state** (an empty `.git`, never Ready, never cloned again) does not matter today: none of the 42 Installations is of a
+  private repository, and none carries the helper label yet. After Phase 0b it can still happen when the helper fails at the first clone:
+  external-services-api down for longer than its retries, no GitHub token saved for the owner, or one that cannot reach the repository.
+  The way out is still to delete the workspace with its tree and make it again.
+- **The repository's root `CLAUDE.md`** is one line saying what this repository is, then `@pkg/dev-extension/CLAUDE.md`. A conversation
+  starts at the checkout's root, so claude loads it and the import from the first turn, beside the tree root's dashboard text one
+  directory up (finding 7). Nothing in a workspace writes there:
+  - layout.mjs writes `CLAUDE.md` only at the tree's root;
+  - a workspace pane's shell.sh leaves the checkout's alone (`SHELL_PREFIX`);
+  - `checkoutScript` excludes only its own files.
+
+  A rancher/dashboard checkout never has this file.
+- **Tests:** `tests/livedev-phase0b.test.mjs`, 12 tests: the files (names, owner, mode, prepare's bytes), the gate, the order in
+  `wsMakeInstallation` and the take-back, no token, prepare's idempotence with real git, the App's fingerprint, the helper's retry
+  against a fake apiserver, the root CLAUDE.md, and the size. `tests/livedev-p0b-share.mjs` measures Phase 0b's pieces out of dev-api for
+  the 18 refactor tests that pin its size, as each step since B4b did. step 17's harness of `wsMakeInstallation` stubs the two new names.
+  1,681 of 1,681 pass.
+- **Sizes:** dev-api is 901,770 bytes unpacked (+3,494: 2,823 in its whole pieces, 671 scattered) and 320,085 as the PUT carries it
+  (+1,292, of 900,000). external-services-api and ui-aggregator-api are unchanged.
+- **Rollout:** the owner pushes `main` and releases with `publish-local.sh`. Only dev-api's pod rolls. Workspaces made after it get the
+  files; existing ones are untouched, and get the retrying helper the next time prepare runs. **Rollback:** revert and release again.
+  Trees made in between hold exactly what prepare writes anyway.
+- **The live check** is livep0.mjs, updated:
+  - it stops before making anything unless the installed dev-api ships `wsCredentialsEarly` (read from its ConfigMap; `--anyway` to go
+    on);
+  - it checks the Installation's `git-credentials=helper` label, dev-api's log line for the throwaway, and the root CLAUDE.md in the
+    checkout's files;
+  - with `--exec`, it reads the import line, the helper's owner and mode, git's helpers for github.com, origin's URL, and a count (never
+    the text) of token-shaped strings in `~/.gitconfig` and `.git/config`;
+  - a refused clone is reported with the helper's own `git-credential-dev:` lines.
 
 ### Phase 1: the build slot, reaching no tab
 

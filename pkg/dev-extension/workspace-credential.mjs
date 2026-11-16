@@ -22,7 +22,9 @@
 // webpack cannot resolve. dev-api is the only thing that provisions a workspace and the only importer
 // of this; scripts/gen-dev-api.mjs inlines it, so its top-level names start with `credential` or
 // `CREDENTIAL_`, or say what they are (ghWrapperSource).
-import { BIN, SHARED_TOOLS, GH_VERSION } from './workspace-provision.mjs';
+import {
+  BIN, SHARED_TOOLS, GH_VERSION, workspaceTree,
+} from './workspace-provision.mjs';
 
 /** On a workspace's Installation, written when dev-api makes it: its git and gh get the token on demand. */
 export const CREDENTIAL_HELPER_LABEL = 'dev.rancher.io/git-credentials';
@@ -176,24 +178,36 @@ export async function credentialHelperMain(service, apiserver, saDir) {
 
   // A token for the service's audience alone, ten minutes long (the least the apiserver mints), used
   // for this one request: it is no use against the apiserver, and it is dropped with the process.
-  try {
-    const answer = await call(`${ base }/api/v1/namespaces/${ encodeURIComponent(namespace) }/serviceaccounts/${ encodeURIComponent(account) }/token`, {
-      method:  'POST',
-      headers: { authorization: `Bearer ${ own }`, 'content-type': 'application/json' },
-      payload: JSON.stringify({ apiVersion: 'authentication.k8s.io/v1', kind: 'TokenRequest', spec: { audiences: ['external-services-api'], expirationSeconds: 600 } }),
-      ca,
-    });
+  //
+  // A refusal or no answer is asked again twice, a second and then two apart, before it is said. A new
+  // workspace's first clone runs this seconds after the Bundle that holds both the pod and the
+  // RoleBinding letting its account mint was applied (dev-api lays the helper out before the pod
+  // exists), and an authorizer that has not seen the binding yet answers 403 until it has; an apiserver
+  // restarting answers nothing for as long.
+  for (let tries = 1; ; tries++) {
+    let answer;
 
     try {
-      minted = answer.status < 300 ? String(JSON.parse(answer.text)?.status?.token || '') : '';
-    } catch { /* said below */ }
-    if (!minted) {
-      say(`the apiserver would not mint a token for ${ namespace }/${ account } (${ answer.status }).`);
-
-      return 1;
+      answer = await call(`${ base }/api/v1/namespaces/${ encodeURIComponent(namespace) }/serviceaccounts/${ encodeURIComponent(account) }/token`, {
+        method:  'POST',
+        headers: { authorization: `Bearer ${ own }`, 'content-type': 'application/json' },
+        payload: JSON.stringify({ apiVersion: 'authentication.k8s.io/v1', kind: 'TokenRequest', spec: { audiences: ['external-services-api'], expirationSeconds: 600 } }),
+        ca,
+      });
+    } catch (e) {
+      answer = { status: 0, text: '', error: e.message };
     }
-  } catch (e) {
-    say(`the apiserver could not be asked for a token: ${ e.message }`);
+    try {
+      minted = answer.status < 300 && answer.status > 0 ? String(JSON.parse(answer.text)?.status?.token || '') : '';
+    } catch { /* said below */ }
+    if (minted) {
+      break;
+    }
+    if ([0, 403, 429, 500, 502, 503, 504].includes(answer.status) && tries < 3) {
+      await new Promise((resolve) => setTimeout(resolve, tries * 1000));
+      continue;
+    }
+    say(answer.status ? `the apiserver would not mint a token for ${ namespace }/${ account } (${ answer.status }).` : `the apiserver could not be asked for a token: ${ answer.error }`);
 
     return 1;
   }
@@ -324,4 +338,99 @@ export function credentialScript({ service, gh = `${ SHARED_TOOLS }/gh-${ GH_VER
     `git config --global --add credential.https://github.com.helper ${ helper }`,
     'echo CREDENTIAL-OK',
   ].join('\n');
+}
+
+// -- Before the pod: the helper for a new workspace's first clone (live dev, Phase 0b) -------------
+//
+// The workspace App's init clones any repository that is not rancher/dashboard itself, over https,
+// before anything has prepared the pod; prepare lays the helper out only once the pod is Ready, and the
+// pod is Ready only once the clone and the install are done. A public repository needs no credential,
+// so nobody noticed: a private one (codyrancher/dev-extension-priv) was refused, and the pod slept on an
+// empty checkout that no later start clones again. Changing the App would re-render every workspace's
+// Bundle and restart every workspace pod, so dev-api writes the two files the clone needs into the new
+// tree itself, through its own mount of the workspaces disk, before the Installation exists: the helper,
+// and the workspace's ~/.gitconfig naming it for github.com. The App's own `git ls-remote` and `git fetch`
+// then ask for a token when GitHub asks for one, and only then; no token is written anywhere.
+
+/** The pane's user in every workspace pod (`node` in node:24), who owns what is laid out for it. */
+export const CREDENTIAL_TREE_UID = 1000;
+
+/**
+ * The workspace Apps whose pod clones as that user with its HOME at `<tree>/.home`, the tree being
+ * `/workspaces/<name>`: the leased workspace and the all-in-one one before it (lte.ts, apps.ts). A
+ * preview builds under another HOME, and a Rancher is not a checkout.
+ */
+export const CREDENTIAL_EARLY_APPS = ['lte-workspace', 'rancher-dev'];
+
+/** Whether a workspace about to be made gets the helper before its pod: one of those Apps, labelled for the helper. */
+export function credentialEarlyWanted({ app, labels }) {
+  return CREDENTIAL_EARLY_APPS.includes(app) && labels?.[CREDENTIAL_HELPER_LABEL] === CREDENTIAL_HELPER_VALUE;
+}
+
+/** ~/.gitconfig as credentialScript's three `git config --global` calls leave a new one, byte for byte. */
+export function credentialGitconfig(helper) {
+  return `[credential "https://github.com"]\n\thelper = \n\thelper = ${ helper }\n`;
+}
+
+/**
+ * The files, relative to the tree, with the mode and the text credentialScript leaves them with: the
+ * helper as its heredoc writes it (the source and the line the heredoc ends with), and the config naming
+ * the helper where the pod sees it (`tree`, `/workspaces/<name>`).
+ */
+export function credentialEarlyFiles({ tree, service }) {
+  return [
+    { path: `bin/${ CREDENTIAL_HELPER_NAME }`, mode: 0o755, text: `${ credentialHelperSource({ service }) }\n` },
+    { path: '.home/.gitconfig', mode: 0o644, text: credentialGitconfig(`${ tree }/bin/${ CREDENTIAL_HELPER_NAME }`) },
+  ];
+}
+
+/**
+ * The files written into a tree that does not exist yet, under `root` (dev-api's mount of the disk the
+ * pods see at /workspaces). Answers 'laid', or 'exists' and writes nothing when the tree is there
+ * already: what is in it may be anyone's, and root writing into it could be steered by a link, so it is
+ * left to prepare, which writes as the pane's user. Throws on any other failure, having removed what it
+ * made.
+ *
+ * Everything is made by root inside a tree only root can enter until the last step, each file new
+ * (`wx`), then given to the pane's user with prepare's modes, the tree last: no other workspace's user,
+ * all of which share the disk, can put anything in the way while it is written.
+ */
+export async function credentialLayEarly({
+  fs, path, root, workspace, service, tree = workspaceTree(workspace), uid = CREDENTIAL_TREE_UID, gid = CREDENTIAL_TREE_UID,
+}) {
+  const at = path.join(root, workspace);
+
+  if (!workspace || workspace.startsWith('.') || path.dirname(at) !== path.normalize(root)) {
+    throw new Error(`"${ workspace }" is not a workspace's tree`);
+  }
+  try {
+    await fs.promises.mkdir(at, { mode: 0o700 });
+  } catch (e) {
+    if (e.code === 'EEXIST') {
+      return 'exists';
+    }
+    throw e;
+  }
+  try {
+    await fs.promises.chmod(at, 0o700);
+    for (const dir of ['bin', '.home']) {
+      await fs.promises.mkdir(path.join(at, dir), { mode: 0o700 });
+    }
+    for (const file of credentialEarlyFiles({ tree, service })) {
+      const where = path.join(at, file.path);
+
+      await fs.promises.writeFile(where, file.text, { flag: 'wx', mode: 0o600 });
+      await fs.promises.chown(where, uid, gid);
+      await fs.promises.chmod(where, file.mode);
+    }
+    for (const dir of ['bin', '.home', '']) {
+      await fs.promises.chown(path.join(at, dir), uid, gid);
+      await fs.promises.chmod(path.join(at, dir), 0o755);
+    }
+  } catch (e) {
+    await fs.promises.rm(at, { recursive: true, force: true }).catch(() => {});
+    throw e;
+  }
+
+  return 'laid';
 }
