@@ -38,6 +38,14 @@ export const PR_FRAMES_FIRST_WAIT_MS = 4_000;
 /** The review document's cadence when there is no socket and the page polls it instead. */
 export const PR_FRAMES_REVIEW_EVERY_MS = 15_000;
 
+/**
+ * The page's timers, each called as a plain function. Not `{ set: setTimeout, clear: clearTimeout }`:
+ * called as a method, `timers.clear(id)`, Chrome's own throws "Illegal invocation" (its `this` must be the
+ * window), where node's does not mind. That shipped in 0.3.798: `hold` threw after it had subscribed, so
+ * every page held both frames and drew neither, and every read of a pull request was rejected.
+ */
+const PR_FRAMES_TIMERS = { set: (fn, ms) => setTimeout(fn, ms), clear: (id) => clearTimeout(id) };
+
 /** The review document's topic: its own GET path. dev-api/review-docs.mjs's reviewDocTopic, on the page. */
 export function prFramesReviewPath(repo, num) {
   return `/my-work/pr/${ repo }/${ Number(num) }/review`;
@@ -78,7 +86,7 @@ export function prCompose(item, review, viewer) {
  */
 export function prFramesFor({
   watchItem, watchPath, readItem, readPath, viewer, live = () => false, lingerMs = PR_FRAMES_LINGER_MS, lingerMax = PR_FRAMES_LINGER_MAX,
-  firstWaitMs = PR_FRAMES_FIRST_WAIT_MS, timers = { set: setTimeout, clear: clearTimeout }, now = () => Date.now(),
+  firstWaitMs = PR_FRAMES_FIRST_WAIT_MS, timers = PR_FRAMES_TIMERS, now = () => Date.now(),
 }) {
   /** repo#n -> what is held of it: both frames, who listens, how it is followed. */
   const held = new Map();

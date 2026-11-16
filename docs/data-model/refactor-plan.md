@@ -3791,6 +3791,21 @@ submit) and 14c (composed frames) each lean on the one before - the submit write
 pages compose the keyed topic - and none of them changes a file's format, so splitting them would only have
 added a release in which pages read a topic nothing published.
 
+### 14, found in 0.3.798's live check: no finding drawn on any page
+
+- **What:** `pr-frames.mjs` kept its timers as `{ set: setTimeout, clear: clearTimeout }` and called them as
+  methods. Chrome throws "Illegal invocation" for that (the timer's `this` must be the window); node does not. So
+  on every page `hold` threw right after subscribing - both frames arrived and were held, with no listener - and
+  `read` (every `prDetail`) was rejected: every review and fix workspace's rail showed no findings and "The pull
+  request could not be read", the PR tab its error, Focus's cards no pull request. dev-api was right throughout.
+- **Why the tests missed it:** every page test ran in node, whose timers do not check `this`; pr-frames' own
+  tests passed fake timers, and the rest stubbed pr-frames out.
+- **Fixed:** the timers are called as plain functions (`PR_FRAMES_TIMERS`). `tests/step14-page-rig.mjs` runs the
+  page's chain for real with Chrome's kind of timers - events.ts' socket and watch, github-store.ts, pr-frames.mjs,
+  reviews.ts' wiring as written, workspace-rail.ts' column - fed the hub's `{ t, r, d }` frames; the step 14 test
+  runs it in a child process (it fails with "Illegal invocation" on 0.3.798's code) and holds the page's code to no
+  timer kept as a value.
+
 ### 14, as built
 
 - **What was there (mapped on 0.3.797).**
@@ -3970,7 +3985,7 @@ added a release in which pages read a topic nothing published.
   - The fs.watch of a directory on a filesystem without inotify: the 15 s floor.
   - An item push in the rail recomposes with the column's last-read report, branch and recordings; those still
     refresh on their minute's beat and on the actions that change them.
-- **Tests** (`tests/refactor-step14.test.mjs`, 27). Two repositories with one number keep two documents; an old
+- **Tests** (`tests/refactor-step14.test.mjs`, 28). Two repositories with one number keep two documents; an old
   document read for its owner and written where it was found, a snapshot of every old file (inode and content)
   unchanged; whose an old document is, by every rule; staging by repository and never over a real file; the keyed
   rewrite and what is never keyed; the alias rule; `prRepoOf` run for real (keyed silent, workspace, page, only,
@@ -3981,12 +3996,12 @@ added a release in which pages read a topic nothing published.
   gone evidence, bad event; text, video and marker bodies) and its wiring and spec; composed frames (the shape, a
   read of two halves and never the composite, pushes by half, a stale frame refused, amend and take, linger and its
   cap, a first read waiting for the frames, a non-PR's 404, the probe's counts and the attributes a check finds the
-  findings view by); the rail making no read on an item push, and its
+  findings view by); the page's chain as Chrome runs it (above); the rail making no read on an item push, and its
   wiring; the page's call sites; the allowlist and forwarding; the sizes. Changed where step 14 legitimately changed
   them: B1 (the composite is no topic), B4a, B4b and C3/step 11 (`prRepoOf`, the `/system/calls` line), B4c
   (`githubFrame`'s pin), C4a (keyed page writes and the submit, `writeReview(repo, ...)`, `uploadedEmbed` gone),
   step 12 (the submit's line), steps 10-13 (the aggregator's 62 bytes), and every dev-api pin, which now measures step
-  14's share out. **1630 tests** (step 13 left 1603).
+  14's share out. **1631 tests** (step 13 left 1603).
 - **To verify,** after a page on step 14's release has loaded and the dev-system pods have settled:
   `scratchpad/mob/step14.mjs`, run as `docker run --rm --network host -v <mob>:/m -v /tmp/claude-1000/rtok:/rtok:ro
   node:24 node /m/step14.mjs [--read-only] [--keep] [--pr <n>]`. It never submits a review, posts a comment or

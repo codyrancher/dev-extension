@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   reviewDocsFor, reviewDocKeyed, reviewDocAlias, reviewDocTopic, reviewDocSlug, reviewDocRepoOk, REVIEW_DOC_FILES,
@@ -942,6 +943,48 @@ test('the probe: window.__devCalls.prFrames() says, per pull request held, its f
   // A review's findings are the `findings` stage's section, counted in its title (what the check reads).
   assert.match(read('workspace-rail.ts'), /sections\.push\(\{ id: 'findings', title: `Findings \(\$\{ pending\.length \} to go through\)`/);
   assert.match(read('workspace-rail.ts'), /export const REVIEW_STEPS: RailStep\[\] = \['agent', 'findings', 'submitted', 'response', 'approved'\]/);
+});
+
+/*
+ * 0.3.798 drew no finding on any page: pr-frames called its timers as methods (`timers.clear(...)`), which
+ * Chrome refuses ("Illegal invocation") and node does not, so `hold` threw once it had subscribed and every
+ * read of a pull request was rejected, while every test above passed. This runs the page's chain for real
+ * with Chrome's kind of timers (tests/step14-page-rig.mjs, in a child process for its browser globals).
+ */
+test('the page as Chrome runs it: the hub\'s frames through events.ts, github-store.ts, pr-frames.mjs and reviews.ts\' wiring to the rail\'s column - a push draws the finding, nothing is read', () => {
+  const run = spawnSync(process.execPath, ['--no-warnings', path.join(here, 'step14-page-rig.mjs')], { encoding: 'utf8', timeout: 60_000 });
+  const out = JSON.parse(String(run.stdout || '').trim().split('\n').at(-1) || 'null');
+
+  assert.ok(out, `the rig said nothing: ${ String(run.stderr || '').slice(0, 400) }`);
+  assert.deepEqual(out.errors, [], 'no "Illegal invocation", or anything else');
+  assert.deepEqual(out.steps, [
+    { step: 'socket', up: true, sockets: 1 },
+    { step: 'column at load', findings: 'Findings (0 to go through)', heard: [['item', 0]] },
+    {
+      step: 'after the push', heard: [['item', 0], ['review', 1]], recomposed: 'Findings (1 to go through)', column: 'Findings (1 to go through)',
+    },
+  ]);
+  assert.deepEqual(out.reads, [], 'no HTTP read of the item, the document or the composite: the frames are enough');
+  assert.deepEqual(out.subscribed.at(-1), ['/github/items/rancher/dashboard/60', '/my-work/pr/rancher/dashboard/60/review', '/registrar']);
+  assert.equal(out.probe.length, 1);
+  assert.deepEqual({ listeners: out.probe[0].listeners, findings: out.probe[0].review.findings }, { listeners: 1, findings: 1 });
+  // And nowhere on the page is a timer kept as a value to be called as a method.
+  const pageFiles = (dir) => fs.readdirSync(path.join(PKG, dir), { withFileTypes: true }).flatMap((e) => {
+    const rel = path.join(dir, e.name);
+
+    if (e.isDirectory()) {
+      return ['node_modules', 'tests', 'dev-api', 'ext-api', 'ui-aggregator-api', 'seed', 'agent-seed', 'builder'].includes(e.name) ? [] : pageFiles(rel);
+    }
+
+    return /\.(ts|mjs|js|vue)$/.test(e.name) && !/generated/.test(e.name) ? [rel] : [];
+  });
+
+  for (const file of pageFiles('.')) {
+    const code = read(file).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+
+    assert.doesNotMatch(code, /:\s*(set|clear)(Timeout|Interval)\s*[,}]|=\s*(set|clear)(Timeout|Interval)\s*[,;]/, file);
+  }
+  assert.match(read('pr-frames.mjs'), /const PR_FRAMES_TIMERS = \{ set: \(fn, ms\) => setTimeout\(fn, ms\), clear: \(id\) => clearTimeout\(id\) \};/);
 });
 
 // ── The allowlist, forwarding and sizes ─────────────────────────────────────────────────────────
