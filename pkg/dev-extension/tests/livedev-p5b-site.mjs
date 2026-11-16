@@ -242,9 +242,27 @@ export function fakeBuild(dir, version) {
   }
 }
 
+/**
+ * git with none of the machine's own configuration: an experiment workspace sets a global `core.hooksPath` whose
+ * commit-msg hook is `#!/usr/bin/env node`, which found these tests' stand-in node first on the PATH and failed every
+ * commit (the first Ship's step 4, 2026-11-16). So a scratch HOME (its own empty ~/.gitconfig, which the Job's steps
+ * still write with `git config --global`, as in the Job), no inherited GIT_CONFIG_GLOBAL, and no system file. Every
+ * repository here is a scratch one, configured by its test.
+ */
+function gitSealed(env) {
+  const sealed = {
+    ...process.env, HOME: GIT_HOME, XDG_CONFIG_HOME: path.join(GIT_HOME, '.config'), GIT_CONFIG_NOSYSTEM: '1',
+  };
+
+  delete sealed.GIT_CONFIG_GLOBAL;
+
+  return { ...sealed, ...env };
+}
+const GIT_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'livedev-p5b-home-'));
+
 function sh(cwd, script, env = {}) {
   const r = spawnSync('bash', ['-c', script], {
-    cwd, env: { ...process.env, ...env }, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+    cwd, env: gitSealed(env), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
   });
 
   if (r.status !== 0) {
