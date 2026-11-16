@@ -29,6 +29,14 @@
 // SSO bounce, a cluster switch. Phase 3's scenarios are flows of their own (`script`): the URL against Phase 2's
 // bundle and this tree's, a live product that throws at init, the wrapper in a fallen-back tab, the pill's
 // offer and Open live tab, and "#2 ready" from a stand-in for dev-api's GET /live.
+//
+// Since live dev Phase 3b the store has the shell's reactivity (see SHELL_JS): the root state's managementReady is
+// reactive and set by a loadManagement that follows the first navigation, and the schemas isAdminUser reads are not
+// reactive through `management/schemaFor`, which throws before they load. On that model Phase 3's bundle (0.3.806)
+// never offers live, as it did not in Rancher (`pill-offer-p3`). And the page mounts the Dev product's own page
+// template, DevShell.vue, from the routes the product that started registered (rigMountShell), so the dropdown's Live
+// section is driven as the bundle has it: Start through the tools route, the UIPlugin made once, the switch into a
+// live tab and back, and nothing for a non-admin or past a phone's width.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -81,39 +89,52 @@ const SHELL_JS = String.raw`(function () {
   const DEVELOPER_LOAD_NAME_SUFFIX = '-developer-load';
   let _lastLoaded = 0;
   const plugins = {};
-  const auth = { loggedIn: false, fromHeader: null };
-  const watchers = [];
-  // isAdminUser's five schemas, each PUT-able, where the scenario's person is an admin (Phase 3's pill offer).
-  const schemaFor = (type) => ({ id: type, resourceMethods: ['GET', 'PUT', 'DELETE'] });
-  const getters = new Proxy({}, { get: (t, key) => (key === 'auth/loggedIn' ? auth.loggedIn : key === 'auth/fromHeader' ? auth.fromHeader : key === 'management/schemaFor' && S.admin ? schemaFor : undefined) });
+  // The store, with the shell's reactivity (live dev Phase 3b): Vuex 4's store.watch is Vue's watch over the store's
+  // state and getters, so this is too, on the page's own Vue. The root state's managementReady and the auth module's
+  // state are reactive, as the shell's are. Before loadManagement, management/schemaFor throws, as the shell's does:
+  // the gate runs before it, and that throw is what took 0.3.806's offer away. After it, what that function-valued
+  // getter reads is kept here outside anything reactive, the worst the shell's schema cache could do, so only a
+  // watcher of a reactive value passes. The stand-in this replaces answered at once and re-ran every watcher on any
+  // change, which is why 0.3.806's pill passed here and drew nothing in Rancher.
+  const V = window.Vue;
+  const ADMIN_SCHEMAS = ['management.cattle.io.setting', 'management.cattle.io.feature', 'catalog.cattle.io.app', 'catalog.cattle.io.clusterrepo', 'catalog.cattle.io.operation'];
+  const auth = V.reactive({ loggedIn: false, fromHeader: null });
+  const rootState = V.reactive({ managementReady: false });
+  let schemas = null;
+  const schemaFor = (type) => {
+    if (!schemas) throw new Error("Schemas aren't loaded yet");
+    return schemas.get(type);
+  };
+  const rancherById = (type, id) => (type === 'principal' ? { id, loginName: S.admin ? 'rig-admin' : 'rig-user' } : null);
+  const getters = new Proxy({}, {
+    get: (t, key) => (key === 'auth/loggedIn' ? auth.loggedIn : key === 'auth/fromHeader' ? auth.fromHeader : key === 'management/schemaFor' ? schemaFor
+      : key === 'auth/principalId' ? 'local://u-rig' : key === 'rancher/byId' ? rancherById : undefined),
+  });
   const store = {
     getters,
-    state: {},
-    watch(fn, cb) {
-      const w = { fn, cb, last: fn(store.state, getters) };
-      watchers.push(w);
-      return () => { const at = watchers.indexOf(w); if (at >= 0) watchers.splice(at, 1); };
-    },
+    state: rootState,
+    watch(fn, cb, options) { return V.watch(() => fn(rootState, getters), cb, Object.assign({}, options)); },
     dispatch(type) { rig.dispatched.push(String(type)); return Promise.resolve(); },
     commit(type) { rig.committed.push(String(type)); },
   };
-  // Vue runs a watcher's callback after the change, in a microtask: so does this.
   function setAuth(patch) {
     Object.assign(auth, patch);
-    Promise.resolve().then(() => {
-      for (const w of watchers.slice()) {
-        const now = w.fn(store.state, getters);
-        if (now !== w.last) { const was = w.last; w.last = now; w.cb(now, was); }
-      }
-    });
   }
+  // loadManagement, as the shell's guards start it on the first navigation: the schemas, then managementReady.
+  function loadManagement() {
+    schemas = new Map(ADMIN_SCHEMAS.map((type) => [type, { id: type, resourceMethods: S.admin ? ['GET', 'PUT', 'DELETE'] : ['GET'] }]));
+    rootState.managementReady = true;
+  }
+  // What the live diagnostic on 0.3.806 read: the store says ready, and the five schemas say admin.
+  rig.store = () => ({ managementReady: rootState.managementReady, admin: !!schemas && ADMIN_SCHEMAS.every((t) => schemas.get(t).resourceMethods.includes('PUT')) });
   function summary(value, depth) {
     if (typeof value === 'function') return 'fn';
     if (!value || typeof value !== 'object') return value === undefined ? 'undefined' : value;
     if (depth > 3) return '…';
     if (Array.isArray(value)) return value.map((v) => summary(v, depth + 1));
     const out = {};
-    for (const key of Object.keys(value).sort()) out[key] = summary(value[key], depth + 1);
+    // A component's scope id is a hash of its file, not something it registers: a change to the file moves it.
+    for (const key of Object.keys(value).sort()) out[key] = key === '__scopeId' ? 'scope id' : summary(value[key], depth + 1);
     return out;
   }
   class Plugin {
@@ -128,6 +149,8 @@ const SHELL_JS = String.raw`(function () {
             // A product that throws while it starts (Phase 3): the scenario names the bundle and the call.
             if (S.throwIn && S.throwIn.id === id && S.throwIn.call === String(key)) throw new Error('the rig made ' + S.throwIn.call + ' throw');
             calls.push([String(key)].concat(args.map((a) => summary(a, 0))));
+            // The routes themselves, for rigMountShell (Phase 3b): the product's page template is one of them.
+            if (key === 'addRoutes') (rig.routes = rig.routes || {})[id] = args[0];
           };
         },
         set(t, key, value) { calls.push(['set ' + String(key), summary(value, 0)]); t[key] = value; return true; },
@@ -182,8 +205,12 @@ const SHELL_JS = String.raw`(function () {
       rig.loadErrors.push('first navigation: ' + String(e && e.message));
     }
     mount();
-    // The router's first navigation: its guard marks a person with a session signed in.
-    if (signedIn) setAuth({ loggedIn: true });
+    // The router's first navigation: its guard marks a person with a session signed in, and the clusters guard starts
+    // loadManagement, whose schemas arrive a moment later.
+    if (signedIn) {
+      setAuth({ loggedIn: true });
+      setTimeout(loadManagement, 150);
+    }
     // A later navigation that keeps the query, as the shell's applyQuery does: what the router holds comes back.
     if (S.laterQuery) {
       await new Promise((resolve) => setTimeout(resolve, 300));
@@ -197,7 +224,34 @@ const SHELL_JS = String.raw`(function () {
     auth.fromHeader = 'true';
     await loadPlugins(S.listing.signedIn);
     setAuth({ loggedIn: true });
+    setTimeout(loadManagement, 150);
     window.__rigLoggedIn = true;
+  };
+  /*
+   * The Dev product's page template, mounted the way the shell mounts a route's component (Phase 3b): DevShell.vue, as
+   * the product that started on this page registered it through addRoutes, in an app of the page's own Vue with this
+   * store and this router, so its dropdown and the Live section in it are the bundle's own code in Chrome. Its routes
+   * join the router so the menu's links resolve; their pages, and DevShell's heavy children (the sidebar, the
+   * terminal drawer, the growls), are stand-ins that draw nothing. Answers what it did.
+   */
+  window.rigMountShell = function () {
+    const [owner] = Object.keys(rig.routes || {});
+    const top = owner && rig.routes[owner].map((r) => r.route || r).find((r) => r.component && r.component.name === 'DevShell');
+    if (!top) return 'no DevShell among the routes';
+    const Stub = { render: () => null };
+    const strip = (r) => ({ ...r, component: Stub, children: (r.children || []).map(strip) });
+    if (!router.hasRoute(top.name)) router.addRoute(strip(top));
+    const Shell = { ...top.component, components: { ...top.component.components } };
+    for (const name of ['WindowManager', 'ActionMenu', 'PromptRemove', 'ModalManager', 'GrowlManager', 'DevSidebar', 'GlobalConversations', 'CreateWorkspaceModal', 'VpnLogin']) Shell.components[name] = Stub;
+    const host = document.createElement('div');
+    host.id = 'rig-shell';
+    document.body.appendChild(host);
+    const shellApp = V.createApp(Shell);
+    shellApp.config.globalProperties.$store = store;
+    shellApp.config.errorHandler = (err) => rig.errors.push({ kind: 'vue', what: String(err && (err.stack || err.message) || err).slice(0, 300) });
+    shellApp.use(router);
+    shellApp.mount(host);
+    return 'mounted ' + owner;
   };
   boot();
 })();
@@ -219,7 +273,7 @@ function instrument(scenario) {
   Error.stackTraceLimit = 100;
   // Which bundle is on the stack: each is served from a path of its own.
   const by = () => {
-    const m = /\\/plugin\\/(stable|base|p2)\\/|\\/(live|live-raw|live-declining|live-news)\\//.exec(String(new Error().stack || ''));
+    const m = /\\/plugin\\/(stable|base|p2|p3)\\/|\\/(live|live-raw|live-declining|live-news)\\//.exec(String(new Error().stack || ''));
     return m ? (m[1] || 'live') : 'page';
   };
   // Kept one by one and called with the caller's own this, so a call Chrome would refuse is still refused.
@@ -249,7 +303,7 @@ function instrument(scenario) {
 
 const requests = [];
 const TYPES = { '.js': 'application/javascript; charset=utf-8', '.html': 'text/html; charset=utf-8', '.json': 'application/json', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml', '.png': 'image/png', '.ttf': 'font/ttf' };
-const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>gate rig</title>
+const PAGE = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>gate rig</title>
 <script src="/rig/vendor/vue.js"></script><script src="/rig/vendor/vue-router.js"></script><script src="/rig/vendor/js-yaml.js"></script><script src="/rig/vendor/jszip.js"></script>
 <script>window.__jsyaml = window.jsyaml; window.__jszip = window.JSZip;</script>
 </head><body><div id="app"></div><script src="/rig/shell.js"></script></body></html>`;
@@ -260,22 +314,41 @@ const DEV_API = '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:
 let rigLive = null;
 const NEWS_DIR = path.join(OUT, 'live-news');
 const NEWS_NS = 'dev-lte-rig-extension-live';
+// dev-api's /registrar as the rig answers it: the workspaces the Dev menu's Live section offers to start on.
+let rigRegistrar = [];
+const RIG_EXPERIMENT = {
+  name: 'lte-rig', repo: 'codyrancher/dev-extension-priv', app: 'lte-workspace', identity: { kind: 'other', leased: true }, cluster: 'local', namespace: 'dev-lte-rig', state: 'running',
+};
+const RIG_OTHER = {
+  name: 'lte-pr-1', repo: 'rancher/dashboard', app: 'lte-workspace', identity: { kind: 'review', pr: 1, leased: true }, cluster: 'local', namespace: 'dev-lte-pr-1', state: 'running',
+};
+/** /live with nothing holding the slot. */
+const SLOT_OFF = {
+  kind: 'extension-live', state: 'off', limit: 1, bound: null, tool: null, build: null, following: null, plugin: 'absent',
+};
 
-/** A /live record of the rig's slot: serving `serving`, its lease ending in `minutes`. */
-function slotRecord(serving, minutes = 30) {
+/** A /live record of the rig's slot: the build served, the newest compile and its state, the UIPlugin as dev-api read it. */
+function slot({
+  serving = 1, build = serving, state = 'ok', plugin = 'present', minutes = 30,
+} = {}) {
   return {
     kind:  'extension-live',
-    state: 'ok',
+    state,
     limit: 1,
     bound: {
       workspace: 'lte-rig', namespace: NEWS_NS, since: '', expires: new Date(Date.now() + minutes * 60_000).toISOString(), removing: false,
     },
     tool:  { namespace: NEWS_NS, entry: `/k8s/clusters/local/api/v1/namespaces/${ NEWS_NS }/services/http:${ NEWS_NS }:80/proxy/entry.js` },
     build: {
-      state: 'ok', build: serving, current: serving, serving,
+      state, build, current: serving, serving,
     },
-    plugin: 'present',
+    plugin,
   };
+}
+
+/** A /live record of the rig's slot: serving `serving`, its lease ending in `minutes`. */
+function slotRecord(serving, minutes = 30) {
+  return slot({ serving, minutes });
 }
 
 /** Lay the news copy's build `n` as its current one: the same code under a new number, as a save that changed nothing would. */
@@ -330,6 +403,8 @@ const server = http.createServer(async(req, res) => {
     sendFile(res, path.join(OUT, 'base', path.basename(p)));
   } else if (p.startsWith(`/v1/uiplugins/dev-extension/${ VERSION }/plugin/p2/`)) {
     sendFile(res, path.join(OUT, 'p2', path.basename(p)));
+  } else if (p.startsWith(`/v1/uiplugins/dev-extension/${ VERSION }/plugin/p3/`)) {
+    sendFile(res, path.join(OUT, 'p3', path.basename(p)));
   } else if (p === `${ DEV_API }/live`) {
     // dev-api's GET /live, as the scenario sets it: what the live product's feed reads with no socket.
     requests.push({ method: req.method, path: p, at: Date.now() });
@@ -339,6 +414,25 @@ const server = http.createServer(async(req, res) => {
     // The slot's lease, renewed by a visible live tab: through the aggregator's road (404 here), then dev-api's.
     requests.push({ method: req.method, path: p, at: Date.now() });
     res.writeHead(p.includes('/devapis/') ? 404 : 200, { 'content-type': 'application/json' });
+    res.end('{}');
+  } else if (p === `${ DEV_API }/registrar`) {
+    // The workspace list, as the page reads it when the aggregator is not there (the rig answers that road 404).
+    requests.push({ method: req.method, path: p, at: Date.now() });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({
+      rev: 1, changedAt: new Date().toISOString(), checkedAt: new Date().toISOString(), workspaces: rigRegistrar,
+    }));
+  } else if ((req.method === 'POST' || req.method === 'DELETE') && /\/tools\/[a-z0-9-]+\/extension-live$/.test(p)) {
+    // The slot's start and stop (Phase 3b's menu): through the aggregator's road (404 here), then dev-api's.
+    requests.push({ method: req.method, path: p, at: Date.now() });
+    const viaAggregator = p.includes('/devapis/');
+
+    res.writeHead(viaAggregator ? 404 : 200, { 'content-type': 'application/json' });
+    res.end(viaAggregator ? '{"error":"the rig serves nothing here"}' : JSON.stringify({ kind: 'extension-live', workspace: /\/tools\/([a-z0-9-]+)\//.exec(p)[1], running: req.method === 'POST' }));
+  } else if (req.method === 'POST' && p === '/k8s/clusters/local/v1/catalog.cattle.io.uiplugins') {
+    // The live UIPlugin, made by the tab as the person, through Steve (decision A).
+    requests.push({ method: req.method, path: p, at: Date.now() });
+    res.writeHead(201, { 'content-type': 'application/json' });
     res.end('{}');
   } else if (p.startsWith('/live-news/')) {
     const upstream = http.request({ host: '127.0.0.1', port: NEWS_PORT, path: p.slice('/live-news'.length), method: req.method, headers: { 'accept-encoding': 'identity' } }, (up) => {
@@ -630,6 +724,9 @@ const SCENARIOS = [
       expect(out.stillStable.stored.channel === null && out.stillStable.boots === 1, 'this tab stayed as it was');
       expect(out.live?.boots === 2 && JSON.stringify(out.live.channel) === JSON.stringify({ active: 'live', wanted: 'live', build: 1 }) && out.live.pill?.text === 'LIVE #1', `Live: one reload, live on #1 (${ JSON.stringify(out.live?.channel) }, ${ JSON.stringify(out.live?.pill) })`);
       expect(out.back?.boots === 3 && JSON.stringify(out.back.channel) === JSON.stringify({ active: 'stable', wanted: 'stable' }) && out.back.pill?.state === 'stable', `Stable ↩: one reload, stable, the offer again (${ JSON.stringify(out.back?.channel) }, ${ JSON.stringify(out.back?.pill) })`);
+      // Phase 3b: the offer came after the store loaded the admin's schemas, and the stable tab follows the slot.
+      expect(out.before.store?.managementReady && out.before.store?.admin, `the store loaded the admin's schemas (${ JSON.stringify(out.before.store) })`);
+      expect(out.liveReads > 0, `the stable tab follows /live (${ out.liveReads } reads)`);
     },
   },
   {
@@ -675,6 +772,199 @@ const SCENARIOS = [
       expect(out.writes.length > 0 && out.writes.every((w) => /^POST .*\/lte-rig\/extension-live\/renew$/.test(w)), `the only writes are the lease's renewal (${ JSON.stringify(out.writes) })`);
     },
   },
+  // ── Phase 3b ─────────────────────────────────────────────────────────────────────────────────────
+  {
+    name: 'pill-offer-p3', why: 'Phase 3 as released (0.3.806), an admin\'s stable tab with the live plugin: the store loads the admin\'s schemas and the pill never offers live (the bug, reproduced in the model)',
+    signedIn: true, admin: true, listing: { signedIn: [stableEntry(0, 'p3'), liveEntry(0, 'live')] },
+    script: async({ load }) => ({ after: await load() }),
+    verify: (out, expect) => {
+      expect(out.after.store?.managementReady && out.after.store?.admin, `the store is ready and its five schemas say admin, as the live diagnostic read them (${ JSON.stringify(out.after.store) })`);
+      expect(JSON.stringify(out.after.channel) === JSON.stringify({ active: 'stable', wanted: 'stable' }), `a stable tab (${ JSON.stringify(out.after.channel) })`);
+      expect(out.after.pill === null, `no offer (${ JSON.stringify(out.after.pill) })`);
+    },
+  },
+  {
+    name: 'menu-start', why: 'an admin\'s stable tab, nothing holding the slot: the Dev menu\'s Live section offers the experiment; Start is one start through the tools route; the section follows /live through building #1 to ok #1; the tab makes the UIPlugin once; then Switch is offered; Stop is one stop',
+    signedIn: true, admin: true, listing: { signedIn: [stableEntry(0)] },
+    before: () => {
+      rigLive = SLOT_OFF;
+      rigRegistrar = [RIG_EXPERIMENT, RIG_OTHER];
+    },
+    script: async({ load, page, snap }) => {
+      const before = await load();
+      const mounted = await openMenu(page);
+
+      await page.js(VISIBLE);
+      const idle = await menuWait(page, (m) => m.live?.kind === 'idle' && m.live.starts.length > 0, 15_000);
+      const pressed = await page.js(press('dev-menu-live-start', '[data-workspace="lte-rig"]'));
+      const startedIn = await until(() => requests.some((r) => r.method === 'POST' && /\/tools\/lte-rig\/extension-live$/.test(r.path) && !r.path.includes('/devapis/')), 10_000);
+      const starting = await page.js(MENU);
+
+      rigLive = slot({
+        serving: 0, build: 1, state: 'building', plugin: 'absent',
+      });
+      await page.js(VISIBLE);
+      const building = await menuWait(page, (m) => m.live?.kind === 'building', 10_000);
+
+      rigLive = slot({ serving: 1, plugin: 'absent' });
+      await page.js(VISIBLE);
+      const createdIn = await until(() => requests.some((r) => r.method === 'POST' && r.path === '/k8s/clusters/local/v1/catalog.cattle.io.uiplugins'), 10_000);
+      const making = await menuWait(page, (m) => /making the live UIPlugin/.test(m.live?.detail || ''), 10_000);
+
+      rigLive = slot({ serving: 1, plugin: 'present' });
+      await page.js(VISIBLE);
+      const served = await menuWait(page, (m) => m.live?.actions.includes('switch'), 10_000);
+
+      await wait(1500);
+      const stopped = await page.js(press('dev-menu-live-stop'));
+      const stoppedIn = await until(() => requests.some((r) => r.method === 'DELETE' && /\/tools\/lte-rig\/extension-live$/.test(r.path) && !r.path.includes('/devapis/')), 10_000);
+
+      rigLive = null;
+      rigRegistrar = [];
+
+      return {
+        before, mounted, idle, pressed, startedIn, starting, building, createdIn, making, served, stopped, stoppedIn, after: await snap(),
+      };
+    },
+    verify: (out, expect) => {
+      const writesTo = (re) => out.writes.filter((w) => re.test(w));
+
+      expect(out.mounted === `mounted ${ STABLE_ID }`, `DevShell from the stable product (${ out.mounted })`);
+      expect(out.idle.live?.kind === 'idle' && out.idle.live.state === 'Start live dev' && JSON.stringify(out.idle.live.starts) === '["lte-rig"]' && JSON.stringify(out.idle.live.actions) === '["new"]', `idle: the experiment of this repository only, and New experiment (${ JSON.stringify(out.idle.live) })`);
+      expect(out.idle.items.includes('Focus') && out.idle.items.includes('Back to Rancher'), `the menu's own entries around it (${ JSON.stringify(out.idle.items) })`);
+      expect(out.pressed && out.startedIn >= 0, 'Start pressed, and the start reached dev-api');
+      expect(out.starting.live?.kind === 'starting' && out.starting.live.state === 'Live · lte-rig', `starting (${ JSON.stringify(out.starting.live) })`);
+      const starts = writesTo(/^POST .*\/tools\/(proxy\/)?lte-rig\/extension-live$/);
+
+      expect(starts.length === 2 && starts[0].includes('/devapis/') && !starts[1].includes('/devapis/'), `one start: the aggregator's road (404 here), then dev-api's (${ JSON.stringify(starts) })`);
+      expect(out.building.live?.detail === 'building #1' && out.building.ms >= 0, `building #1 (${ JSON.stringify(out.building.live) })`);
+      expect(writesTo(/^POST \/k8s\/clusters\/local\/v1\/catalog\.cattle\.io\.uiplugins$/).length === 1 && out.createdIn >= 0, 'the tab made the live UIPlugin once');
+      expect(out.making.live?.state === 'Live #1 · lte-rig' && !out.making.live.actions.includes('switch'), `ok #1, no switch until the UIPlugin is there (${ JSON.stringify(out.making.live) })`);
+      expect(out.served.live?.detail === 'ok #1' && JSON.stringify(out.served.live.actions) === '["switch","open","workspace","stop"]', `served: Switch, Open live tab, the workspace, Stop (${ JSON.stringify(out.served.live) })`);
+      const stops = writesTo(/^DELETE .*\/tools\/(proxy\/)?lte-rig\/extension-live$/);
+
+      expect(out.stopped && stops.length === 2 && stops[0].includes('/devapis/') && !stops[1].includes('/devapis/'), `one stop, the same two roads (${ JSON.stringify(stops) })`);
+      expect(out.after.boots === 1 && out.after.channel?.active === 'stable', 'nothing reloaded');
+      expect(!(out.after.errors || []).some((e) => e.kind === 'vue'), `no Vue errors (${ JSON.stringify((out.after.errors || []).filter((e) => e.kind === 'vue')) })`);
+    },
+  },
+  {
+    name: 'menu-switch', why: 'an admin\'s stable tab while the slot serves #1: the Dev menu says Live #1 · lte-rig; Switch this tab to live is one reload into live; the live product\'s menu says Live #1, then "#2 ready · reload" without reloading; Back to stable is one reload into stable',
+    signedIn: true, admin: true, listing: { signedIn: [stableEntry(0), liveEntry(0, 'live')] },
+    before: () => {
+      rigLive = slot({ serving: 1 });
+      rigRegistrar = [RIG_EXPERIMENT];
+    },
+    script: async({ load, page, snap, booted }) => {
+      const stable = await load();
+      const mounted = await openMenu(page);
+
+      await page.js(VISIBLE);
+      const offered = await menuWait(page, (m) => m.live?.actions.includes('switch'), 15_000);
+      const pressed = await page.js(press('dev-menu-live-switch'));
+      const live = await booted(2);
+      const liveMounted = await openMenu(page);
+      const liveMenu = await menuWait(page, (m) => m.live?.kind === 'live-tab', 15_000);
+
+      rigLive = slot({ serving: 2 });
+      await page.js(VISIBLE);
+      const ready = await menuWait(page, (m) => m.live?.detail === '#2 ready', 15_000);
+
+      await wait(3000);
+      const waited = await snap();
+      const back = await page.js(press('dev-menu-live-stable'));
+      const stableAgain = await booted(3);
+      const againMounted = await openMenu(page);
+
+      await page.js(VISIBLE);
+      const again = await menuWait(page, (m) => m.live?.kind === 'serving', 15_000);
+
+      rigLive = null;
+      rigRegistrar = [];
+
+      return {
+        stable, mounted, offered, pressed, live, liveMounted, liveMenu, ready, waited, back, stableAgain, againMounted, again,
+      };
+    },
+    verify: (out, expect) => {
+      expect(out.mounted === `mounted ${ STABLE_ID }` && out.liveMounted === `mounted ${ LIVE_ID }` && out.againMounted === `mounted ${ STABLE_ID }`, `DevShell from each tab's own product (${ out.mounted }, ${ out.liveMounted }, ${ out.againMounted })`);
+      expect(out.offered.live?.state === 'Live #1 · lte-rig' && out.offered.live.detail === 'ok #1' && JSON.stringify(out.offered.live.actions) === '["switch","open","workspace","stop"]', `the stable tab's section (${ JSON.stringify(out.offered.live) })`);
+      expect(out.pressed && out.live?.boots === 2 && JSON.stringify(out.live.channel) === JSON.stringify({ active: 'live', wanted: 'live', build: 1 }) && out.live.url === '/rig/page.html', `Switch this tab to live: one reload, live on #1, no parameter (${ JSON.stringify(out.live?.channel) }, ${ out.live?.url })`);
+      expect(out.live?.pill?.state === 'live' && out.live.stored.channel === 'live', 'the pill says LIVE, the tab keeps the channel');
+      expect(out.liveMenu.live?.state === 'Live #1' && JSON.stringify(out.liveMenu.live.actions) === '["stable"]', `the live product's section (${ JSON.stringify(out.liveMenu.live) })`);
+      expect(JSON.stringify(out.ready.live?.actions) === '["reload","stable"]' && out.ready.items.includes('#2 ready · reload'), `"#2 ready · reload" (${ JSON.stringify(out.ready.live) })`);
+      expect(out.waited.boots === 2, `nothing reloaded by itself (boots ${ out.waited.boots })`);
+      expect(out.back && out.stableAgain?.boots === 3 && JSON.stringify(out.stableAgain.channel) === JSON.stringify({ active: 'stable', wanted: 'stable' }) && out.stableAgain.stored.channel === 'stable', `Back to stable: one reload, stable (${ JSON.stringify(out.stableAgain?.channel) })`);
+      expect(out.again.live?.kind === 'serving', 'the stable tab\'s section again');
+      expect(!out.writes.some((w) => /\/tools\/(proxy\/)?lte-rig\/extension-live$|uiplugins/.test(w)), `the switches wrote nothing of the slot's (${ JSON.stringify(out.writes.filter((w) => /tools|uiplugins/.test(w))) })`);
+      expect(![out.stable, out.live, out.waited, out.stableAgain].some((v) => (v?.errors || []).some((e) => e.kind === 'vue')), 'no Vue errors');
+    },
+  },
+  {
+    name: 'menu-non-admin', why: 'a non-admin\'s stable tab with the live plugin: the Dev menu opens with its entries and no Live section, and nothing follows /live',
+    signedIn: true, listing: { signedIn: [stableEntry(0), liveEntry(0, 'live')] },
+    before: () => {
+      rigLive = slot({ serving: 1 });
+      rigRegistrar = [RIG_EXPERIMENT];
+    },
+    script: async({ load, page }) => {
+      const after = await load();
+      const mounted = await openMenu(page);
+
+      await page.js(VISIBLE);
+      await wait(2000);
+      const menu = await page.js(MENU);
+
+      rigLive = null;
+      rigRegistrar = [];
+
+      return { after, mounted, menu };
+    },
+    verify: (out, expect) => {
+      expect(out.mounted === `mounted ${ STABLE_ID }`, `DevShell mounted (${ out.mounted })`);
+      expect(out.menu.open && out.menu.items.includes('Focus') && out.menu.items.includes('Back to Rancher'), `the menu opened with its entries, the positive case first (${ JSON.stringify(out.menu.items) })`);
+      expect(out.menu.live === null, `no Live section (${ JSON.stringify(out.menu.live) })`);
+      expect(out.after.pill === null && out.after.store?.managementReady && !out.after.store?.admin, `no pill; the store loaded, not an admin (${ JSON.stringify(out.after.store) })`);
+      expect(out.liveReads === 0, `nothing follows /live (${ out.liveReads } reads)`);
+    },
+  },
+  {
+    name: 'menu-phone', why: 'the same at a phone\'s width (390 px): the menu and its Live section inside the window, every row at least 44 px and all one height',
+    signedIn: true, admin: true, listing: { signedIn: [stableEntry(0), liveEntry(0, 'live')] },
+    before: () => {
+      rigLive = slot({
+        serving: 3, build: 4, state: 'failed', plugin: 'present',
+      });
+      rigLive.build.errors = [{ file: 'pkg/dev-extension/components/SomeVeryLongComponentNameThatWouldWidenAMenu.vue', message: 'Unexpected token, expected "," (123:45) in a line long enough to need wrapping on a phone' }];
+      rigRegistrar = [RIG_EXPERIMENT];
+    },
+    script: async({ load, page }) => {
+      await page.send('Emulation.setDeviceMetricsOverride', {
+        width: 390, height: 844, deviceScaleFactor: 2, mobile: true,
+      });
+      await load();
+      await openMenu(page);
+      await page.js(VISIBLE);
+      const menu = await menuWait(page, (m) => m.live?.kind === 'serving', 15_000);
+
+      await page.send('Emulation.clearDeviceMetricsOverride');
+      rigLive = null;
+      rigRegistrar = [];
+
+      return { menu };
+    },
+    verify: (out, expect) => {
+      const m = out.menu;
+
+      expect(m.viewport === 390 && m.live, `the section at 390 px (${ m.viewport })`);
+      expect(m.panel && m.panel.left >= 0 && m.panel.right <= 390, `the menu inside the window (${ JSON.stringify(m.panel) })`);
+      expect(m.live?.rect.right <= 390 && m.live?.wider === 0, `nothing in the section past the window's edge (${ JSON.stringify(m.live?.rect) }, ${ m.live?.wider } wider)`);
+      // One height for every row, the link as well as the buttons: an anchor is content-box unless told, and was 56 px here.
+      expect(m.live?.rows.length >= 4 && m.live.rows.every((h) => h >= 44) && new Set(m.live.rows).size === 1, `every row at least 44 px, all one height (${ JSON.stringify(m.live?.rows) })`);
+      expect(m.heights.length >= 7 && new Set(m.heights).size === 1 && m.heights[0] >= 44, `the menu's own rows the same: Dev, Focus, Back to Rancher and the Live rows (${ JSON.stringify(m.items) } ${ JSON.stringify(m.heights) })`);
+      expect(/^ok #3 · #4 failed: pkg\/dev-extension\/components\/SomeVery/.test(m.live?.detail || ''), `the failed compile's first error, wrapped (${ m.live?.detail })`);
+    },
+  },
 ];
 
 const SNAPSHOT = `(() => {
@@ -698,8 +988,63 @@ const SNAPSHOT = `(() => {
     firstNavigation: r.firstNavigation || null,
     routerQuery: r.router ? JSON.parse(JSON.stringify(r.router.currentRoute.value.query)) : null,
     visibility: document.visibilityState,
+    store: r.store ? r.store() : null,
   };
 })()`;
+
+/** The Dev dropdown, as a person sees it (Phase 3b): its entries, its place, and the Live section's state and moves. */
+const MENU = `(() => {
+  const menu = document.querySelector('[data-testid="dev-menu"]');
+  const live = document.querySelector('[data-testid="dev-menu-live"]');
+  const rect = (el) => { const r = el.getBoundingClientRect(); return { left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width), height: Math.round(r.height) }; };
+  const text = (el) => (el ? el.textContent.trim().replace(/\\s+/g, ' ') : '');
+  return {
+    open: !!menu,
+    items: menu ? [...menu.querySelectorAll('a, button')].map(text) : [],
+    heights: menu ? [...menu.querySelectorAll('a, button')].map((e) => rect(e).height) : [],
+    panel: menu ? rect(menu) : null,
+    viewport: window.innerWidth,
+    live: live ? {
+      kind: live.dataset.kind,
+      state: text(live.querySelector('[data-testid="dev-menu-live-state"]')),
+      detail: text(live.querySelector('[data-testid="dev-menu-live-detail"]')),
+      starts: [...live.querySelectorAll('[data-testid="dev-menu-live-start"]')].map((b) => b.dataset.workspace),
+      actions: [...live.querySelectorAll('a[data-testid], button[data-testid]')].map((e) => e.dataset.testid.replace('dev-menu-live-', '')).filter((a) => a !== 'start'),
+      rows: [...live.querySelectorAll('.live-menu__item')].map((e) => rect(e).height),
+      rect: rect(live),
+      wider: [...live.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > window.innerWidth + 0.5).length,
+    } : null,
+  };
+})()`;
+const VISIBLE = 'document.dispatchEvent(new Event(\'visibilitychange\')); true';
+const press = (testid, extra = '') => `(() => { const b = document.querySelector('[data-testid="${ testid }"]${ extra }'); if (!b) return false; b.click(); return true; })()`;
+
+/** Mount DevShell from the product that started, and open its dropdown. What rigMountShell said. */
+async function openMenu(page) {
+  const mounted = await page.js('window.rigMountShell()');
+
+  await page.until('!!document.querySelector(\'[data-testid="dev-menu-toggle"]\')', 10_000);
+  await page.js(press('dev-menu-toggle'));
+  await page.until('!!document.querySelector(\'[data-testid="dev-menu"]\')', 10_000);
+
+  return mounted;
+}
+
+/** The dropdown once `test` holds of it, within `ms`; `ms` in the answer is how long it took, or -1. */
+async function menuWait(page, test, ms) {
+  const t0 = Date.now();
+  let menu = null;
+
+  while (Date.now() - t0 < ms) {
+    menu = await page.js(MENU);
+    if (menu && test(menu)) {
+      return { ...menu, ms: Date.now() - t0 };
+    }
+    await wait(150);
+  }
+
+  return { ...(menu || {}), ms: -1 };
+}
 
 const bundleOf = (id) => (id === LIVE_ID ? 'live' : 'stable');
 
@@ -744,6 +1089,8 @@ async function runFlow(browser, sc) {
       console_.push(m.params.args.map((a) => a.value ?? a.description ?? '').join(' ').slice(0, 300));
     }
   });
+  rigLive = null;
+  rigRegistrar = [];
   sc.before?.();
   await page.send('Page.enable');
   await page.send('Runtime.enable');
@@ -787,6 +1134,8 @@ async function runFlow(browser, sc) {
 
   out.ms = Date.now() - t0;
   out.writes = requests.filter((r) => r.method !== 'GET' && r.method !== 'HEAD').map((r) => `${ r.method } ${ r.path }`);
+  // How often the page read dev-api's /live: a stable tab reads it only when it follows the slot (an admin's).
+  out.liveReads = requests.filter((r) => r.method === 'GET' && r.path === `${ DEV_API }/live`).length;
   out.consoleErrors = console_;
   await browser.send('Target.disposeBrowserContext', { browserContextId });
 

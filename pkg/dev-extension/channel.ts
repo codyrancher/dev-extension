@@ -16,7 +16,9 @@
  *   gate, so a live build that cannot start does not take its own escape hatch down with it. The same
  *   pill offers an admin's stable tab the way in (Live, Open live tab) while the live plugin is on the page,
  *   and in a live tab says when a newer build is ready (the live product's news, tellPill); nothing
- *   reloads by itself (decision 6).
+ *   reloads by itself (decision 6). The Dev menu's Live section (components/LiveMenu.vue) offers the same
+ *   switches through the functions exported here; it is a convenience drawn by whichever product runs, so
+ *   the pill stays the guaranteed way back.
  *
  * The parameter is taken out of the shell's first route as well as the address bar, and every reload the
  * gate makes is marked, so a parameter left in an address can never ask for live again on the reload that
@@ -423,7 +425,9 @@ export function signedIn(internal: Any): boolean {
 }
 
 /**
- * Run `then` once the shell marks somebody signed in, watching its store rather than polling.
+ * Run `then` once the shell marks somebody signed in, watching its store rather than polling. `auth/loggedIn`
+ * is a value getter over the auth module's reactive state, so a watcher of it runs again when it moves (unlike
+ * one through a function-valued getter: see whenManagementReady).
  *
  * After a local login the shell loads the plugins a second time and only then navigates; its router
  * guard marks the person signed in during that navigation (shell 3.0.11, pages/auth/login.vue and
@@ -512,16 +516,19 @@ export function liveTabUrl(): string {
 }
 
 /**
- * The pill's Open live tab: this page in a new tab, live. `noopener`, so the new tab starts with storage of
- * its own (Chrome copies sessionStorage into a tab its opener can reach), and the parameter is what makes it
- * live; this tab stays as it is.
+ * The pill's Open live tab, and the Dev menu's: this page in a new tab, live. `noopener`, so the new tab starts
+ * with storage of its own (Chrome copies sessionStorage into a tab its opener can reach), and the parameter is
+ * what makes it live; this tab stays as it is.
  */
-function openLiveTab(): void {
+export function openLiveTab(): void {
   window.open(liveTabUrl(), '_blank', 'noopener');
 }
 
-/** The pill's Live, in a stable tab: this tab goes live, with one reload. */
-function switchToLive(): void {
+/**
+ * The pill's Live, and the Dev menu's "Switch this tab to live", in a stable tab: this tab goes live, with one
+ * reload and no URL parameter (the channel is set here, in this tab's storage).
+ */
+export function switchToLive(): void {
   try {
     window.sessionStorage.setItem(CHANNEL_KEY, 'live');
     window.sessionStorage.removeItem(FALLBACK_KEY);
@@ -531,8 +538,8 @@ function switchToLive(): void {
   reloadPage();
 }
 
-/** The pill's Stable ↩: this tab goes back to stable, for good, with one reload. */
-function backToStable(): void {
+/** The pill's Stable ↩, and the Dev menu's "Back to stable": this tab goes back to stable, for good, with one reload. */
+export function backToStable(): void {
   try {
     window.sessionStorage.setItem(CHANNEL_KEY, 'stable');
     window.sessionStorage.removeItem(FALLBACK_KEY);
@@ -778,25 +785,63 @@ export function liveMayStart(internal?: Any): boolean {
 
 /**
  * Whether the shell says this person is a Rancher admin: shell 3.0.11's isAdminUser, the same five schemas
- * that can be PUT, read here without importing the shell (the gate imports nothing that runs). The schemas
- * arrive after the boot, so the answer starts as no and the caller watches it.
+ * that can be PUT, read here without importing the shell (the gate imports nothing that runs). Asked only once
+ * the shell has loaded them (whenManagementReady): before that its `schemaFor` throws "Schemas aren't loaded
+ * yet", which is a no here too.
  */
 const ADMIN_SCHEMAS = ['management.cattle.io.setting', 'management.cattle.io.feature', 'catalog.cattle.io.app', 'catalog.cattle.io.clusterrepo', 'catalog.cattle.io.operation'];
 
 function adminNow(getters: Any): boolean {
-  const schemaFor = getters?.['management/schemaFor'];
+  try {
+    const schemaFor = getters?.['management/schemaFor'];
 
-  if (typeof schemaFor !== 'function') {
+    if (typeof schemaFor !== 'function') {
+      return false;
+    }
+
+    return ADMIN_SCHEMAS.every((type) => ((schemaFor(type)?.resourceMethods || []) as string[]).includes('PUT'));
+  } catch (e) {
     return false;
   }
+}
 
-  return ADMIN_SCHEMAS.every((type) => ((schemaFor(type)?.resourceMethods || []) as string[]).includes('PUT'));
+/**
+ * Run `then` once, when the shell has loaded its management store: now if it has, else when it does.
+ *
+ * Watched on the shell's own reactive flag, the root state's `managementReady` (shell 3.0.11's store/index.js,
+ * committed true by loadManagement once the schemas are in), and never on what the schemas say. Rancher's
+ * `management/schemaFor` is a getter whose value is a function, and the gate runs before loadManagement: asked
+ * then, it throws ("Schemas aren't loaded yet"). In 0.3.806 that throw left the pill's offer before its watcher
+ * was set (stableMayStart swallowed it), so the real dashboard drew no offer, while the rig's stand-in, which
+ * answered at once and re-ran every watcher on any change, passed. Whether a watcher through that getter would
+ * run again when the schemas arrive depends on how the shell caches them, which nothing here should lean on;
+ * the flag is the shell's own word that they are in. Whoever asks whether the person is an admin asks once,
+ * here, after it. No timer.
+ */
+export function whenManagementReady(store: Any, then: () => void): void {
+  if (!store) {
+    return;
+  }
+  if (store.state?.managementReady) {
+    then();
+
+    return;
+  }
+  if (typeof store.watch !== 'function') {
+    return;
+  }
+  const stop = store.watch((state: Any) => !!state?.managementReady, (ready: boolean) => {
+    if (ready) {
+      stop();
+      then();
+    }
+  });
 }
 
 /**
  * In a stable tab, the pill's offer to go live: only on a page the live plugin is on (its script, or the config
- * the served wrapper set as it ran), and only for an admin (decision 5), which the shell knows once its schemas
- * have loaded: watched on the store, no timer. A live script that fails to load takes the offer away with it.
+ * the served wrapper set as it ran), and only for an admin (decision 5), which the shell knows once its
+ * management store has loaded (whenManagementReady). A live script that fails to load takes the offer away with it.
  */
 function offerLive(internal: Any): void {
   const script = document.getElementById(LIVE_SCRIPT_ID);
@@ -829,17 +874,8 @@ function offerLive(internal: Any): void {
       }
     });
   }
-  if (adminNow(store?.getters)) {
-    offer();
-
-    return;
-  }
-  if (!store || typeof store.watch !== 'function') {
-    return;
-  }
-  const stop = store.watch((_state: Any, getters: Any) => adminNow(getters), (now: boolean) => {
-    if (now) {
-      stop();
+  whenManagementReady(store, () => {
+    if (adminNow(store.getters)) {
       offer();
     }
   });

@@ -26,7 +26,7 @@ import { listRanchers } from '../ranchers';
 import { devServerState, stopDevServer, startDevServer } from '../workspace-tools';
 import { watch } from '../events';
 import { isAdminUser } from '@shell/store/type-map';
-import { startLiveSlot } from '../live-feed';
+import { startLiveSlot, stopLiveSlot } from '../live-feed';
 import { liveTabUrl } from '../channel';
 import { LIVE_PLUGIN_REPOS } from '../live-plugin.mjs';
 import { LIVE_TOOL_KIND } from '../live-tool.mjs';
@@ -607,10 +607,10 @@ export default {
     },
 
     /** Stop it: the tool goes, and dev-api deletes the live UIPlugin with it, so every tab is back to stable alone. */
-    async stopLiveSlot() {
+    async stopLive() {
       this.busy = LIVE_TOOL_KIND;
       try {
-        await stopTool(this.workspace, LIVE_TOOL_KIND);
+        await stopLiveSlot(this.workspace);
         this.$emit('notice', 'The live build is stopped. Live tabs go back to stable on their next load.');
       } catch (e) {
         this.$emit('error', e);
@@ -973,7 +973,7 @@ export default {
               :disabled="!!busy"
               title="Stop the live build. The live UIPlugin goes with it, and every tab is back to the released bundle alone."
               data-testid="live-slot-stop"
-              @click="stopLiveSlot"
+              @click="stopLive"
             >
               Stop
             </button>

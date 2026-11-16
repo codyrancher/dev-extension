@@ -25,6 +25,7 @@ import FocusMark from '../components/FocusMark.vue';
 import VpnLogin from '../components/VpnLogin.vue';
 import CreateWorkspaceModal from '../components/CreateWorkspaceModal.vue';
 import DevPopover from '../components/DevPopover.vue';
+import LiveMenu from '../components/LiveMenu.vue';
 import { createWorkspaceAsk, closeCreateWorkspace } from '../create-workspace';
 import { watch as watchApi } from '../events';
 import { VPN_PATH } from '../vpn';
@@ -37,7 +38,7 @@ export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, GlobalConversations, ClaudeLogo, FocusMark, VpnLogin, CreateWorkspaceModal, DevPopover
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, GlobalConversations, ClaudeLogo, FocusMark, VpnLogin, CreateWorkspaceModal, DevPopover, LiveMenu
   },
 
   data() {
@@ -241,6 +242,11 @@ export default {
               >
                 <FocusMark class="dev-top__item-mark" /> Focus
               </router-link>
+              <!--
+                Live dev, for an admin (decision 5): start it on an experiment, switch this tab, stop it.
+                It draws nothing for anyone else. A convenience in either build; the pill is the way back.
+              -->
+              <LiveMenu @close="menu = false" />
               <span
                 v-if="principal && principal.loginName"
                 class="dev-top__who"
@@ -457,9 +463,15 @@ export default {
     display:     flex;
     align-items: center;
     gap:         var(--dev-space-3);
+    // A link and a button the same height: an anchor is content-box unless told, so its padding went on top of the
+    // phone's 44 px.
+    box-sizing:  border-box;
     width:       100%;
     padding:     var(--dev-space-3) var(--dev-space-4);
     min-height:  0;
+    // Rancher's global button rule sets a 40px line-height, which made Back to Rancher twice the height of the
+    // links above it; the Live section's rows (LiveMenu.vue) say the same.
+    line-height: 1.4;
     border:      0;
     background:  transparent;
     color:       var(--body-text);
@@ -549,6 +561,9 @@ export default {
 
     &__burger { display: flex; }
     &__where { display: block; }
+    // The menu's rows, big enough for a thumb. The popover is teleported out of `.dev-root`, so mobile.css's rules
+    // do not reach it; this file's scoped ones do.
+    &__item { min-height: 44px; }
   }
 
   .dev-nav {

@@ -82,7 +82,7 @@ server's one scope. So:
 
 ## How to test
 
-`node --test pkg/dev-extension/tests/*.test.mjs` (`yarn test` is the same): 1,751 tests at live dev's Phase 3,
+`node --test pkg/dev-extension/tests/*.test.mjs` (`yarn test` is the same): 1,766 tests at live dev's Phase 3b,
 about a minute. Run the affected file first: `node --test pkg/dev-extension/tests/<name>.test.mjs`.
 
 The size budgets, as the page's PUT carries each source through Rancher's proxy, which refuses a body
@@ -109,6 +109,11 @@ methods, which Chrome refuses ("Illegal invocation") and node allows (refactor-p
   `tests/step14-page-rig.mjs` does. A change to `index.ts`, `channel.ts` or how the product starts runs
   `scripts/livedev-p2-rig.sh`: the real bundles in headless Chrome through the shell's own plugin loader
   (docker only; it found a bug the node tests could not: `window[id]` answers with the element of that id).
+- **Watch the shell's store on a reactive value**, never through a function-valued getter. Anything through
+  `management/schemaFor` (`isAdminUser(getters)`) throws until `loadManagement` has run, which is after every
+  plugin has started, and whether a watcher of it runs again is the shell's schema cache's business; 0.3.806's
+  pill offered nothing for that reason. Wait on `state.managementReady` (`whenManagementReady` in `channel.ts`),
+  then ask once. `tests/shell-store.mjs` and the rig model the store at its worst: schemas not reactive.
 - A page change is checked in Chrome, first showing the changed view with real content in it: in a live
   tab of your own once the slot serves your build (below), else after the owner ships it, so say what you
   could not check. Services and the seed are never live: they change by shipping.
@@ -136,7 +141,7 @@ methods, which Chrome refuses ("Illegal invocation") and node allows (refactor-p
   `CHANNEL` from `channel.ts`: a branch's version can be higher than the release's, so the version order
   would let it win. A new installer gets the same first line; `tests/livedev-phase2.test.mjs` holds it.
 
-## Live dev (Phases 1 to 3 of `docs/live-dev/plan.md`)
+## Live dev (Phases 1 to 3b of `docs/live-dev/plan.md`)
 
 The `extension-live` tool builds a workspace's `pkg/dev-extension` with webpack `--watch` in a pod of its
 own (`dev-<workspace>-extension-live`) and serves the last good build. One runs for the whole cluster, and
@@ -159,6 +164,8 @@ it (`live wait`, or `/live` above), hold it, open a tab of your own at `<page>?d
 browser (never one of the owner's), and assert `active: 'live'` and `build` first. A build that throws while
 it starts sends the tab back to stable with the reason in `__devChannel.fallback` and the pill (bottom left);
 it stays stable until it is asked for live again. Nothing reloads by itself: the pill says `#n ready`.
+The owner also starts, switches and stops live dev from the Dev dropdown's Live section (`LiveMenu.vue`,
+admins only); it is drawn by whichever build runs the tab, so the pill stays the way back.
 
 Not here yet: a Live tab in the drawer where the owner asks, watches and ships (Phase 4). An agent reads and
 waits on the slot; it never starts it, switches the owner's tabs or ships.

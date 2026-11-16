@@ -38,6 +38,8 @@ import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { SITES } from './page-write-sites.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { livedevP3Share, LIVEDEV_P3_SCATTERED, LIVEDEV_P1_DEV_API } from './livedev-p3-share.mjs';
+import { shellStore } from './shell-store.mjs';
+import { page, chromeTimers } from './live-page.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -52,324 +54,10 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 // ── A page to run the gate and the feed in ──────────────────────────────────────────────────────
 
-/**
- * A stand-in for the page, as much of it as the gate, the pill and the feed touch. Each host function refuses a
- * wrong `this` as Chrome does ("Illegal invocation"), and the window answers `window[id]` with the element of that
- * id (Chrome's named access).
- */
-function page({ url = '/dashboard/home', storage = {} } = {}) {
-  const log = {
-    replaced: [], reloads: 0, navigations: [], opened: [], timers: [], cleared: [],
-  };
-  const illegal = (name) => new TypeError(`Failed to execute '${ name }': Illegal invocation`);
-  const stored = new Map(Object.entries(storage));
-  const sessionStorage = {
-    getItem(key) {
-      if (this !== sessionStorage) {
-        throw illegal('getItem');
-      }
+// The page and Chrome's timers: tests/live-page.mjs, shared with Phase 3b.
 
-      return stored.has(key) ? stored.get(key) : null;
-    },
-    setItem(key, value) {
-      if (this !== sessionStorage) {
-        throw illegal('setItem');
-      }
-      stored.set(key, String(value));
-    },
-    removeItem(key) {
-      if (this !== sessionStorage) {
-        throw illegal('removeItem');
-      }
-      stored.delete(key);
-    },
-  };
-  const at = new URL(url, 'https://rancher.test');
-  const location = {
-    get pathname() {
-      return at.pathname;
-    },
-    get search() {
-      return at.search;
-    },
-    get hash() {
-      return at.hash;
-    },
-    get href() {
-      return at.href;
-    },
-    reload() {
-      if (this !== location) {
-        throw illegal('reload');
-      }
-      log.reloads++;
-    },
-    replace(to) {
-      if (this !== location) {
-        throw illegal('replace');
-      }
-      log.navigations.push(to);
-    },
-  };
-  const history = {
-    state: { position: 3 },
-    replaceState(state, title, to) {
-      if (this !== history) {
-        throw illegal('replaceState');
-      }
-      log.replaced.push(to);
-      history.state = state;
-      const next = new URL(to, at.href);
-
-      at.pathname = next.pathname;
-      at.search = next.search;
-      at.hash = next.hash;
-    },
-  };
-  const elements = new Map();
-  const listenersOf = () => ({});
-  const element = (tag) => {
-    const listeners = listenersOf();
-    const el = {
-      tagName:  tag.toUpperCase(),
-      id:       '',
-      style:    { cssText: '' },
-      dataset:  {},
-      children: [],
-      attrs:    {},
-      set textContent(text) {
-        el.children = [];
-        el._text = text;
-      },
-      get textContent() {
-        return el._text ?? el.children.map((c) => c.textContent).join('');
-      },
-      setAttribute(name, value) {
-        if (this !== el) {
-          throw illegal('setAttribute');
-        }
-        el.attrs[name] = value;
-      },
-      appendChild(child) {
-        if (this !== el) {
-          throw illegal('appendChild');
-        }
-        el.children.push(child);
-        child.parent = el;
-        if (child.id) {
-          elements.set(child.id, child);
-        }
-
-        return child;
-      },
-      remove() {
-        if (this !== el) {
-          throw illegal('remove');
-        }
-        if (el.parent) {
-          el.parent.children = el.parent.children.filter((c) => c !== el);
-        }
-        if (elements.get(el.id) === el) {
-          elements.delete(el.id);
-        }
-      },
-      addEventListener(type, fn) {
-        if (this !== el) {
-          throw illegal('addEventListener');
-        }
-        (listeners[type] = listeners[type] || []).push(fn);
-      },
-      removeEventListener(type, fn) {
-        if (this !== el) {
-          throw illegal('removeEventListener');
-        }
-        listeners[type] = (listeners[type] || []).filter((f) => f !== fn);
-      },
-      fire(type) {
-        for (const fn of [...(listeners[type] || [])]) {
-          fn({ type, target: el });
-        }
-      },
-    };
-
-    return el;
-  };
-  const body = element('body');
-  const docListeners = {};
-  const document = {
-    body,
-    documentElement: element('html'),
-    visibilityState: 'visible',
-    getElementById(id) {
-      if (this !== document) {
-        throw illegal('getElementById');
-      }
-
-      return elements.get(id) || null;
-    },
-    createElement(tag) {
-      if (this !== document) {
-        throw illegal('createElement');
-      }
-
-      return element(tag);
-    },
-    addEventListener(type, fn) {
-      if (this !== document) {
-        throw illegal('addEventListener');
-      }
-      (docListeners[type] = docListeners[type] || []).push(fn);
-    },
-  };
-  const winListeners = {};
-  const own = {
-    sessionStorage,
-    location,
-    history,
-    addEventListener(type, fn) {
-      if (this !== window) {
-        throw illegal('addEventListener');
-      }
-      (winListeners[type] = winListeners[type] || []).push(fn);
-    },
-    dispatchEvent(event) {
-      if (this !== window) {
-        throw illegal('dispatchEvent');
-      }
-      for (const fn of [...(winListeners[event.type] || [])]) {
-        fn(event);
-      }
-
-      return true;
-    },
-    open(to, target, features) {
-      if (this !== window) {
-        throw illegal('open');
-      }
-      log.opened.push({ to, target, features });
-
-      return null;
-    },
-  };
-  const window = new Proxy(own, {
-    get: (target, key) => (key in target || typeof key !== 'string' ? target[key] : elements.get(key)),
-  });
-  const addScript = (id) => {
-    const script = element('script');
-
-    script.id = id;
-    elements.set(id, script);
-
-    return script;
-  };
-  const setVisible = (visible) => {
-    document.visibilityState = visible ? 'visible' : 'hidden';
-    for (const fn of [...(docListeners.visibilitychange || [])]) {
-      fn({ type: 'visibilitychange' });
-    }
-  };
-  const pill = () => {
-    const el = elements.get('dev-channel-pill');
-
-    return el ? { state: el.dataset.state, text: el.children[0]?.textContent, buttons: el.children.slice(1).map((b) => b.dataset.action), el } : null;
-  };
-  const press = (action) => pill().el.children.find((b) => b.dataset.action === action).fire('click');
-
-  return {
-    window, document, log, stored, at, addScript, setVisible, pill, press, elements, winListeners,
-  };
-}
-
-/** Chrome's timers, kept for the test to fire: a call with `this` bound to anything but the window is refused. */
-function chromeTimers(log) {
-  const real = { set: globalThis.setTimeout, clear: globalThis.clearTimeout };
-  const pending = new Map();
-  let next = 1;
-
-  globalThis.setTimeout = function(fn, ms) {
-    if (this !== undefined && this !== globalThis) {
-      throw new TypeError('Failed to execute \'setTimeout\' on \'Window\': Illegal invocation');
-    }
-    const id = next++;
-
-    pending.set(id, { fn, ms });
-    log.timers.push({ id, ms });
-
-    return id;
-  };
-  globalThis.clearTimeout = function(id) {
-    if (this !== undefined && this !== globalThis) {
-      throw new TypeError('Failed to execute \'clearTimeout\' on \'Window\': Illegal invocation');
-    }
-    log.cleared.push(id);
-    pending.delete(id);
-  };
-
-  return {
-    pending,
-    elapse(ms = Infinity) {
-      for (const [id, { fn, ms: when }] of [...pending]) {
-        if (when <= ms) {
-          pending.delete(id);
-          fn();
-        }
-      }
-    },
-    restore() {
-      globalThis.setTimeout = real.set;
-      globalThis.clearTimeout = real.clear;
-    },
-  };
-}
-
-/** The shell's store: the auth getters the gate reads, the schemas isAdminUser reads, and Vuex's watch. */
-function shellStore({ admin = false, loggedIn = true } = {}) {
-  const state = { admin, loggedIn };
-  const watchers = [];
-  const schemaFor = (type) => (state.admin ? { id: type, resourceMethods: ['GET', 'PUT', 'DELETE'] } : { id: type, resourceMethods: ['GET'] });
-  const getters = {
-    get 'auth/fromHeader'() {
-      return state.loggedIn ? 'true' : 'false';
-    },
-    get 'auth/loggedIn'() {
-      return state.loggedIn;
-    },
-    get 'management/schemaFor'() {
-      return schemaFor;
-    },
-  };
-  const store = {
-    getters,
-    watch(fn, cb) {
-      if (this !== store) {
-        throw new TypeError('store.watch called off its store');
-      }
-      const w = { fn, cb, last: fn({}, getters) };
-
-      watchers.push(w);
-
-      return () => watchers.splice(watchers.indexOf(w), 1);
-    },
-  };
-  const move = () => {
-    for (const w of [...watchers]) {
-      const now = w.fn({}, getters);
-
-      if (now !== w.last) {
-        w.last = now;
-        w.cb(now);
-      }
-    }
-  };
-
-  return {
-    store,
-    becomeAdmin() {
-      state.admin = true;
-      move();
-    },
-  };
-}
+// The shell's store: tests/shell-store.mjs, shared with Phase 3b, which made it model the shell's reactivity (the
+// schemas through schemaFor are not reactive, `managementReady` is), the reason 0.3.806's pill offered nothing.
 
 // ── The gate and the feed, as the page runs them ────────────────────────────────────────────────
 
@@ -379,14 +67,17 @@ process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }));
 fs.copyFileSync(path.join(PKG, 'live-tool.mjs'), path.join(scratch, 'live-tool.mjs'));
 fs.copyFileSync(path.join(PKG, 'live-plugin.mjs'), path.join(scratch, 'live-plugin.mjs'));
 fs.copyFileSync(path.join(PKG, 'live-feed.mjs'), path.join(scratch, 'live-feed.mjs'));
+// Phase 3b: live-feed.ts makes the Dev menu's New experiment from live-menu.mjs's request.
+fs.copyFileSync(path.join(PKG, 'live-menu.mjs'), path.join(scratch, 'live-menu.mjs'));
+fs.copyFileSync(path.join(PKG, 'workspace-identity.mjs'), path.join(scratch, 'workspace-identity.mjs'));
 fs.writeFileSync(path.join(scratch, 'channel.mjs'), stripTypeScriptTypes(read('channel.ts')));
 fs.writeFileSync(path.join(scratch, 'index.mjs'), stripTypeScriptTypes(read('index.ts')).replace(/^import type [^\n]*\n/m, '').replace('from \'./channel\'', 'from \'./channel.mjs\''));
 // live-feed.ts with the page's roads replaced by stubs that record what the feed asks of them.
 const STUBS = {
   '@shell/store/type-map': 'export function isAdminUser(getters) { const s = getters[\'management/schemaFor\']; return [\'management.cattle.io.setting\'].every((t) => (s(t).resourceMethods || []).includes(\'PUT\')); }',
   './events':              'export function watch(path, fn, opts) { const w = { path, fn, opts, on: true }; globalThis.__p3.watches.push(w); return () => { w.on = false; }; }',
-  './api':                 'export function clusterBase(c) { return \'/k8s/clusters/\' + c; } export async function devFetch(url, init) { globalThis.__p3.fetched.push({ url, init }); const a = globalThis.__p3.answer; if (a && a.status) { throw Object.assign(new Error(\'HTTP \' + a.status), { status: a.status }); } return {}; }',
-  './tools':               'export async function startTool(ws, kind, minutes) { globalThis.__p3.tools.push([\'start\', ws, kind, minutes]); return { kind, workspace: ws, running: true }; } export async function renewTool(ws, kind, minutes) { globalThis.__p3.tools.push([\'renew\', ws, kind, minutes]); return {}; }',
+  './api':                 'export function clusterBase(c) { return \'/k8s/clusters/\' + c; } export async function devFetch(url, init) { globalThis.__p3.fetched.push({ url, init }); const a = globalThis.__p3.answer; if (a && a.status) { throw Object.assign(new Error(\'HTTP \' + a.status), { status: a.status }); } return {}; } export function workspaceNameError() { return \'\'; } export async function createWorkspace(store, name) { globalThis.__p3.tools.push([\'create\', name]); return name; }',
+  './tools':               'export async function startTool(ws, kind, minutes) { globalThis.__p3.tools.push([\'start\', ws, kind, minutes]); return { kind, workspace: ws, running: true }; } export async function renewTool(ws, kind, minutes) { globalThis.__p3.tools.push([\'renew\', ws, kind, minutes]); return {}; } export async function stopTool(ws, kind) { globalThis.__p3.tools.push([\'stop\', ws, kind]); }',
   './dashboard-app':       'export function dashboardStore() { return globalThis.__p3.store; }',
   './config/constants':    'export const DEFAULT_LEASE_MINUTES = 90;',
 };

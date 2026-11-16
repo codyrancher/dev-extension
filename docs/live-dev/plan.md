@@ -932,6 +932,7 @@ and the first live check looked at a view that showed nothing either way.
 | **1** | The build slot: `extension-live` tool, `/live` record, `bin/live`; reaches no tab | Yes | App `lte-extension-live`; per start a tool namespace, ConfigMap, Deployment, Service |
 | **2** | The entry gate (stable half, one bundle per page), installers silent in live builds | Yes | None |
 | **3** | The live UIPlugin, the wrapper, the pill and Open live tab: the loop works | Yes | UIPlugin `dev-extension-live`; Role and RoleBinding in `cattle-ui-plugin-system` (or decision A) |
+| **3b** | The pill's offer asked once the shell's store is ready; live dev in the Dev dropdown (start, follow, switch, stop) | Yes | None new |
 | **4** | The Live tab in the drawer, the reload prompt | Yes | None |
 | **5a** | Rollback prepared: the pin, dev-api's own copy, dev-api saying its release | Yes | ConfigMap `dev-system/dev-release` (only when pinned) |
 | **5b** | The release runner and Job: publish in the cluster | Yes | Job `dev-release-<v>` in `dev-<ws>` |
@@ -1957,6 +1958,134 @@ UIPlugin is there, and `live url <page>` prints a live-tab address for a page, s
 
 **Left for later phases:** the Live tab in the drawer and its reload prompt (Phase 4: the pill is the prompt for now);
 type errors in the build's status; the release Job sharing the slot (5b); a faster wire (Phase 8's stub loader).
+
+### Phase 3b: the offer's fix, and live dev in the Dev menu
+
+- **Changes:** the pill's offer, which never drew in the real dashboard on 0.3.806 (found live: an admin's stable tab with the live
+  plugin on the page, the five admin schemas PUT-able, no pill); and a Live section in the Dev dropdown, so the owner starts, follows,
+  switches and stops live dev from there (the owner asked: "let's make it so we can initiate live-mode using the dropdown").
+- **Verified live, positive first:** the dropdown's Live section in an admin's stable tab; Start on a throwaway; the section's progress to ok;
+  Switch this tab to live (one reload, live on #n, the marker); Back to stable (one reload); the pill's offer in a stable tab, and Open live
+  tab; then Phase 3's flips, broken build, throw at init, and Stop (from the dropdown) with no growl.
+- **What could break:** every Dev page's header (the dropdown is DevShell's); the gate's offer. **Rollback:** the release recipe; the pill
+  and `?dev-channel=stable` are untouched ways back.
+
+#### Phase 3b, as built (2026-11-16; committed on `mine-step`, not pushed, not released, not live-checked yet)
+
+One release, page code only: no dev-api, external-services-api, ui-aggregator-api (its 580 bytes untouched), seed, workspace App or tool
+App change.
+
+**First, the offer that never drew.**
+- **Why** (shell 3.0.11, read in `node_modules`): `management/schemaFor` is a getter whose value is a function
+  (`plugins/dashboard-store/getters.js:277`), and it throws "Schemas aren't loaded yet" while `state.types.schema` is absent (`allowThrow`
+  defaults to true). The schemas come with `loadManagement`, which the clusters guard starts on the first navigation
+  (`config/router/navigation-guards/clusters.js:51`), after every plugin has loaded. So in 0.3.806 the gate's `offerLive` asked `adminNow`
+  at plugin load, the call threw, `offerLive` left before it set its `store.watch`, and `stableMayStart`'s catch around the offer
+  swallowed it: no offer, ever, on that page. The rig passed because its store stand-in answered with an admin's schemas from the start
+  and re-ran every watcher on any change. Whether a watcher through `schemaFor` would run again once the schemas arrive depends on how
+  the shell caches them (`registerType` puts a plain object into reactive state); nothing should lean on that.
+- **The fix: the signal is the shell's root state `managementReady`** (`store/index.js:242`, false until `managementChanged`, :650,
+  commits `ready: true` from `loadManagement`, :918, after `management/loadSchemas` has answered; false again on logout, :1205).
+  `channel.ts` exports `whenManagementReady(store, then)`: `then` at once if the flag is set, else a `store.watch((state) =>
+  !!state.managementReady, ...)` that stops itself and runs `then` once. `adminNow` is asked once, inside it, and now catches. The offer
+  and `live-feed.ts`'s `whenAdmin` (the stable tab's follow of `/live`, the same shape) both wait on it. No timers.
+- **The other watchers:** `whenSignedIn` (channel.ts) and `whenLoggedIn` (dashboard-app.ts) watch `auth/loggedIn`, a value getter over the
+  auth module's reactive state: fine. `overlay.ts`'s drawer restore watches `isAdminUser(store.getters)`, the same shape, outside this
+  phase: it starts from `whenDashboardStore` after the app mounts, which on a Dev page is after `loadManagement`; left as it is, noted.
+
+**The rig, made to fail where Rancher failed** (`scripts/livedev-p2-rig.sh`, `tests/livedev-p2-rig.mjs`):
+- the page's store now has the shell's reactivity at its worst: `store.watch` is the page's own Vue `watch` (as Vuex 4's is); the root
+  state's `managementReady` and the auth state are `reactive`; `management/schemaFor` throws before `loadManagement` and reads, after it,
+  schemas kept outside anything reactive; `loadManagement` runs 150 ms after the first navigation (and after a local login);
+- `--p3 <commit>` builds Phase 3 as released (by default the parent of the commit that added `live-menu.mjs`: 0.3.806, `83882588`);
+- `pill-offer-p3` on that bundle: the store ready and the five schemas PUT-able, as the live diagnostic read them, and **no pill** (the bug,
+  reproduced); `pill-offer-open-live` on this tree: the offer once the store has loaded, and the tab follows `/live`;
+- the baseline comparison ignores a component's `__scopeId` (a hash of its file, which moves with any edit to DevShell.vue).
+
+**Live dev in the Dev dropdown** (`components/LiveMenu.vue`, rules in `live-menu.mjs`):
+- **Where:** pages/DevShell.vue's brand dropdown ("Dev ⌃"), between Focus and the person's name. Mounted only while the menu is open.
+- **Who:** admins only (decision 5): `$store.state.managementReady` first, then the shell's `isAdminUser` inside a try. Inside the Dev
+  product the store has loaded before DevShell renders, so this is true at once; the flag makes it move if it is not. Anyone else gets
+  nothing new, and nothing follows `/live` for them.
+- **What it says, from `/live` as dev-api's hub pushes it** (`liveMenuView`):
+
+| State | Title · detail | Entries |
+|---|---|---|
+| no record yet | Live dev · reading the live slot | - |
+| nothing holds the slot | Start live dev · on an experiment workspace (or "no experiment workspace yet: make one") | one ▶ entry per leased dev-extension-priv workspace from the registrar rows, New experiment |
+| Start pressed, `/live` not yet bound | Live · ws · starting | - |
+| held, no build served | Live · ws · starting / waiting: why / building #1 / #1 failed: first error | Open ws, Stop live dev |
+| held, serving | Live #n · ws · ok #n (· building #m, · #m failed: error, · making the live UIPlugin) | Switch this tab to live, Open live tab, Open ws, Stop live dev |
+| stopping | Live · ws · stopping | - |
+| a live tab | Live #n (· #m ready, · #m building, · #m failed, · the live slot stopped) | #m ready · reload (only then), Back to stable |
+
+  Switch and Open live tab wait for the UIPlugin (`plugin` not `absent`): a tab switched before it exists would only fall back to "not
+  running". A live tab never offers Start, Stop or New experiment: those are a stable tab's (a live build installs nothing).
+- **How Start is shared:** `live-feed.ts`'s `startLiveSlot` is the one start: `POST /tools/<ws>/extension-live` through the aggregator,
+  then `followSlot`, whose one `/live` watch creates the UIPlugin once per binding when the first build is served. WorkspaceTools.vue and
+  LiveMenu.vue both call it; nothing else in the page calls `startTool` with the live kind (a test holds it). `stopLiveSlot` is the Stop
+  of both. **New experiment** (`newLiveExperiment`): the name typed, `lte-` in front as the Create Workspace dialog names one
+  (`identityLeasedName`), checked by `workspaceNameError`, made by the dialog's own `createWorkspace` (dev-api's `POST /workspaces`, body
+  `{name: "lte-<typed>", app: "lte-workspace", title: "", repo: "codyrancher/dev-extension-priv"}`), then the same `startLiveSlot` on the
+  name dev-api answered. The tool waits for the new checkout's dependencies, so the section says "waiting" meanwhile.
+- **The tab's moves are channel.ts's**, exported for it: `switchToLive` (the channel set in this tab's storage, the reload marked, no URL
+  parameter), `openLiveTab`, `backToStable`, `reloadPage`. The pill stays the guaranteed way back: the dropdown is drawn by whichever
+  product runs the tab, the branch's own in a live tab.
+- **Styling:** the dropdown's own look restated in LiveMenu's scoped styles (the popover is teleported out of `.dev-root`, and a parent's
+  scoped rules do not reach a child component): 13 px rows with the menu's padding and hover, an 8 px status dot in the pill's magenta,
+  amber or red, a muted 11 px heading. Every button row sets `line-height: 1.4` against Rancher's 40 px button rule, and so does DevShell's
+  `.dev-top__item` now, which made Back to Rancher twice the links' height. Under 760 px every row is at least 44 px, and every row is
+  `border-box`, so a link row and a button row are one height (the rig measured the link at 56 px against the buttons' 44). The section
+  has a width of its own (280 px, less on a narrower phone): the popover is placed from the width it has when it opens, and the rig found
+  a section that grew with `/live`'s words pushing the menu past a 390 px window's right edge (left 61, right 419).
+
+**Tests:** `tests/livedev-phase3b.test.mjs`, 15 tests: the store as modelled, the offer once the store is ready (and none for a
+non-admin, and at once where it had loaded), the feed's follow, no `store.watch` through the schemas; the section's states (no slot,
+starting, waiting, building, failed, serving, the UIPlugin absent, stopping, a live tab, a non-admin); LiveMenu.vue's own script run over
+the real channel.ts, live-feed.ts and live-menu.mjs: Start is one tools start and one UIPlugin creation, also with the Tools strip pressing
+Start again; New experiment's body on the wire through the real `createWorkspace` and `requestWorkspace`; the name it waits on never
+outliving the slot; Switch one reload with no parameter, Open live tab, Reload and Back to stable; the browser traps (no host function as
+a property, `open` on the window, `window[id]` named access never taken for a live tab); where it is drawn. `tests/shell-store.mjs` and
+`tests/live-page.mjs` are the store and the page, shared with Phase 3's test (moved out of it; its stubs gained the new imports).
+**1,766 of 1,766 pass** (1,751 before). Phase 3's 21 assert what they did, on the shared store: their `becomeAdmin()` is now the
+store's `loadManagement`, which is why they still pass and 0.3.806's `channel.ts` fails the pill's one there.
+
+**The Chrome rig: all 27 scenarios hold** (Chromium 131, shell 3.0.11's loader; base `be6b8105`, Phase 2 `9ee308fe`, Phase 3 `83882588`):
+Phase 3's 22 as before, on the new store, and:
+
+| Scenario | What it shows |
+|---|---|
+| `pill-offer-p3` | 0.3.806's bundle, an admin's stable tab with the live plugin: the store ready and the five schemas PUT-able, `{active: stable, wanted: stable}`, and no pill: the bug as Rancher showed it |
+| `pill-offer-open-live` | this tree, the same tab: `STABLE · live #1` [Live] [Open live tab] once the store loaded, the tab following `/live` (4 reads); the rest of Phase 3's flow as before |
+| `menu-start` | DevShell.vue mounted from the stable product; "Dev ⌃": `Start live dev` listing `lte-rig` and not the rancher/dashboard workspace, New experiment; Start: one start (the aggregator's road, 404 in the rig, then dev-api's); `Live · lte-rig · starting`, `building #1`, `Live #1 · lte-rig · ok #1 · making the live UIPlugin` with no switch, the tab's one UIPlugin POST, then `ok #1` with Switch, Open live tab, Open lte-rig, Stop; Stop: one stop; nothing reloaded, no Vue error |
+| `menu-switch` | `Live #1 · lte-rig`; Switch this tab to live: one reload, `{active: live, wanted: live, build: 1}`, address clean; the live product's menu `Live #1` [Back to stable]; the slot to #2: `#2 ready` [#2 ready · reload] [Back to stable] and the pill `LIVE #1 · #2 ready`, nothing reloaded in 3 s; Back to stable: one reload, stable, the stable menu again; no write of the slot's |
+| `menu-non-admin` | the menu opens with Dev, Focus, Back to Rancher and no Live section; the store loaded, not an admin; no `/live` read |
+| `menu-phone` | 390 px: the menu at left 61, right 341 (it was 419 before the section had a width of its own), nothing in it past the edge, every row 44 px (the link was 56 before `border-box`), a long first error wrapped |
+
+What the rig cannot show: Rancher's own stylesheet (its 40 px button line-height; the live check measures the rows in the dashboard),
+Rancher's guards, a socket push (the rig's page polls on `visibilitychange`), and the real dev-api's answers to Start, Stop and New
+experiment.
+
+**Sizes:** the page's main file 5,405,117 bytes minified, +14,199 on 0.3.806 built the same way (5,390,918): LiveMenu, live-menu.mjs, the
+two live-feed functions and the menu's styles. The live entry 12,715,342 bytes unminified. dev-api, external-services-api and
+ui-aggregator-api unchanged, byte for byte (their generated files did not move; dev-api 921,645 bytes unpacked, 325,516 as its payload;
+ui-aggregator-api 88,533 with its 580 bytes of budget untouched).
+
+**Rollout:** the owner pushes `main` and releases with `publish-local.sh`. Page code only: dev-api's ConfigMap is unchanged, so no pod
+rolls. **Rollback:** publish 0.3.806's code as the next version; the pill, `?dev-channel=stable` and `?safemode` are untouched.
+
+**The live check** is `scratchpad/mob/livep3b.mjs` (written, not run): `--read-only`, `--exec`, `--via-new`, `--flips`, `--keep`,
+`--anyway`, `--setup-minutes`, `--build-minutes`. Read-only first (Phase 3b in the installed bundle; Phase 3's dev-api, Role, binding and
+wrapper; no UIPlugin; `/live` off; the throwaway's name free: no setup, no Installation, no namespace). Then, positive first, tab A on My
+Work: its rows, and "Dev ⌃" showing the Live section with Start live dev and New experiment, its rows the links' height; the throwaway
+`lte-dx-p3b-check` (made as the dialog makes one, or with `--via-new` by the dropdown's New experiment), started from the dropdown's list;
+the section's progress timed to ok #1; the UIPlugin made by the tab and listed; with `--exec` the marker; Switch this tab to live in tab A's
+dropdown: one reload by the frame's navigations, `{active: 'live', wanted: 'live', build: n}`, the marker, the pill, no parameter, My
+Work's rows; the live dropdown's Live #n, and Back to stable: one reload, stable; the fix itself, the pill's offer in that stable tab (timed
+from a reload) and Open live tab into tab B; Phase 3's flips, with `--exec` the broken build (the pill and the live dropdown both say "#m
+failed", and "#k ready · reload" after the fix, pressed in the dropdown) and the throw at init; Stop live dev from tab A's dropdown (the
+UIPlugin deleted by dev-api, timed, the section back to Start live dev, tab B stable at once, no growl on the Extensions page). Cleanup as
+Phase 3's: the throwaway, its proven tokens, tab B closed, tab A on about:blank, the drawer kept shut.
 
 ### Phase 4: the Live tab in the drawer
 

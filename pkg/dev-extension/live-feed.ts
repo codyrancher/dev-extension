@@ -17,15 +17,16 @@
  */
 import { isAdminUser } from '@shell/store/type-map';
 import { CHANNEL } from './channel';
-import { tellPill } from './channel';
+import { tellPill, whenManagementReady } from './channel';
 import { watch } from './events';
-import { clusterBase, devFetch } from './api';
-import { renewTool, startTool } from './tools';
+import { clusterBase, devFetch, createWorkspace, workspaceNameError } from './api';
+import { renewTool, startTool, stopTool } from './tools';
 import type { Tool } from './tools';
 import { dashboardStore } from './dashboard-app';
 import { DEFAULT_LEASE_MINUTES } from './config/constants';
 import { LIVE_TOOL_KIND } from './live-tool.mjs';
 import { livePluginBody, livePluginWanted } from './live-plugin.mjs';
+import { liveExperimentRequest } from './live-menu.mjs';
 import {
   liveNewsOf, liveRenewDue, LIVE_FEED_EVERY_MS, LIVE_RENEW_CHECK_MS, LIVE_RENEW_MINUTES,
 } from './live-feed.mjs';
@@ -99,9 +100,11 @@ function followSlot(): void {
 }
 
 /**
- * The owner's Start, from the workspace's Tools (the Live tab is Phase 4): the tool through ui-aggregator-api, as
- * every page write to dev-api goes, which dev-api accepts only from a person (decision 3); then this tab follows
- * the slot and creates the UIPlugin when its first build is served.
+ * The owner's Start, the one there is: the workspace's Tools strip and the Dev menu's Live section both call this
+ * (the Live tab is Phase 4). The tool through ui-aggregator-api, as every page write to dev-api goes, which dev-api
+ * accepts only from a person (decision 3); then this tab follows the slot and creates the UIPlugin when its first
+ * build is served, once however many places pressed Start (followSlot keeps one watch, ensureLivePlugin one ask per
+ * binding).
  */
 export async function startLiveSlot(workspace: string): Promise<Tool> {
   const tool = await startTool(workspace, LIVE_TOOL_KIND, DEFAULT_LEASE_MINUTES);
@@ -109,6 +112,31 @@ export async function startLiveSlot(workspace: string): Promise<Tool> {
   followSlot();
 
   return tool;
+}
+
+/** The owner's Stop, from the Tools strip or the Dev menu: the tool goes, and dev-api deletes the live UIPlugin with it. */
+export function stopLiveSlot(workspace: string): Promise<void> {
+  return stopTool(workspace, LIVE_TOOL_KIND);
+}
+
+/**
+ * The Dev menu's New experiment: a leased workspace of this extension's repository, made the way the Create Workspace
+ * dialog makes one (api.ts's createWorkspace, which is dev-api's POST /workspaces), then the slot started on it by
+ * the one Start above. The tool waits for the new checkout's dependencies before its first build, so the section
+ * says "waiting" meanwhile. Answers the name dev-api made it under.
+ */
+export async function newLiveExperiment(store: Json, typed: string): Promise<string> {
+  const request = liveExperimentRequest(typed);
+  const why = workspaceNameError(request.name);
+
+  if (why) {
+    throw new Error(why);
+  }
+  const made = await createWorkspace(store, request.name, request.app, 'local', { repo: request.repo });
+
+  await startLiveSlot(made);
+
+  return made;
 }
 
 function visible(): boolean {
@@ -169,21 +197,20 @@ function admin(getters: Json): boolean {
   }
 }
 
-/** Run `then` once the shell says this person is a Rancher admin (decision 5): watched on the store, no timer. */
+/**
+ * Run `then` if the shell says this person is a Rancher admin (decision 5), asked once its management store has
+ * loaded. Watched on the shell's `managementReady` (channel.ts's whenManagementReady), not on isAdminUser: that
+ * reads the schemas through a function-valued getter, which throws until they load and whose reactivity is the
+ * shell's schema cache's, not something to watch.
+ */
 function whenAdmin(then: () => void): void {
   const store = dashboardStore();
 
   if (!store) {
     return;
   }
-  if (admin(store.getters)) {
-    then();
-
-    return;
-  }
-  const stop = store.watch((_state: Json, getters: Json) => admin(getters), (now: boolean) => {
-    if (now) {
-      stop();
+  whenManagementReady(store, () => {
+    if (admin(store.getters)) {
       then();
     }
   });
