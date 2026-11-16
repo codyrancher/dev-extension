@@ -1086,6 +1086,20 @@ A dev-api release: dev-api clones nothing itself, but it writes what the workspa
     the text) of token-shaped strings in `~/.gitconfig` and `.git/config`;
   - a refused clone is reported with the helper's own `git-credential-dev:` lines.
 
+#### Phase 0 and 0b, verified (0.3.803)
+
+- Throwaway `lte-dx-p0-check` on codyrancher/dev-extension-priv, made with the dialog's body plus `repo`: labels
+  `repo=codyrancher__dev-extension-priv`, `kind=other`, `git-credentials=helper`; dev-api logged "its credential helper is laid
+  out for its first clone"; the setup reached ready in 30 s with the pod Ready (`.install-done`, so `vue-cli-service` is there).
+- Its checkout is at `main` (the Phase 0b release commit); the root CLAUDE.md's import line and the package CLAUDE.md's new
+  heading are there, "Extension Studio" is not. `git-credential-dev` is 1000:1000 0755 and is git's only helper for github.com;
+  no token-shaped string in `~/.gitconfig` or `.git/config`; `.claude/` is ignored by `.gitignore`; `git status` is empty.
+- A scratch conversation asked how to check a change to dev-api answered from the new CLAUDE.md: regenerate with
+  `gen-dev-api.mjs` and `--check`, run `node --test` with `openapi.test.mjs` and the 900,000-byte budget, and "you can't check
+  it live: `publish-local.sh` is off-limits here". (The script's judge flagged that line as naming publish-local as something
+  to run; it names it as off-limits.)
+- The delete: its inherited token answered `shared` (another tree holds it) and was kept; the namespace was gone in 45 s.
+
 ### Phase 1: the build slot, reaching no tab
 
 - **Changes:**
