@@ -2410,7 +2410,7 @@ another (Settings and the Dev menu say "pinned ... this release", nothing held b
 - **What could break:** `charts` is force-pushed with 10 versions, so a wrong layout drops versions. **Rollback:** publish from the
   workstation as today; the `refactor-backup-charts` tag holds the old layout.
 
-#### Phase 5b, as built (2026-11-16; committed on `mine-step`, not pushed, not released, not live-checked yet)
+#### Phase 5b, as built (2026-11-16; released as 0.3.813, verified live: 0.3.814 is its first in-cluster release)
 
 One release: dev-api (a module, a route, the runner on the holder, the `ship` template), the Live tab's Ship, and two scripts.
 No external-services-api or ui-aggregator-api change (their generated files did not move; the aggregator keeps its 580 bytes:
@@ -2628,6 +2628,50 @@ the release Jobs), the throwaway's tokens this run made deleted, the tab on abou
 **Not built, left:** §12's pausing of the live watch for the release's minutes (SIGSTOP of its webpack): the Job is niced and gated
 instead; the release drawn when no workspace holds the slot (the Ship view is under the slot's section); 5c's install hand-off,
 verification and pin rollback.
+
+#### Phase 5b, verified (2026-11-16)
+
+Released as **0.3.813** from the workstation (6c9577fa; `charts` tagged `live-backup-charts` first, at aab542f1, 0.3.811's
+publish). 1,817 of 1,817 tests and the Chrome rig's 30 scenarios before the release; `publish-local.sh`, now through
+`release-site.sh`, printed what it always printed (10 kept, 0.3.800 dropped). The dev-api, external-services-api and
+ui-aggregator-api ConfigMaps at 0.3.813, dev-api's `GET /` saying 0.3.813, My Work (37 rows) and the Focus deck drawn with no errors.
+
+**The live check, through the agent** (`scratchpad/mob/livep5b.mjs --go --via-agent --no-negative`, with `livep5b-run.sh` reading
+main and charts with the workstation's git). Exec writes in pods are refused here, so the script's own-push path and its live
+negative were not run: Ship went as the Live tab's button sends it, and the experiment's agent did the checklist. The negative stays
+covered by the unit tests that run the Job's real steps against a failing test, a sha not on main, a moved charts, a wrong version
+and an unknown sha.
+
+- **The first two Ships stopped where they should, and found two real gaps; nothing was pushed either time.**
+  - The Job-step tests failed inside an experiment workspace: its global `core.hooksPath` holds the seed's `commit-msg`
+    (`#!/usr/bin/env node`), which met the tests' stand-in node on the PATH. Reproduced in docker with that hook set through
+    `~/.gitconfig` and through `GIT_CONFIG_GLOBAL` (2 of 18 failing), fixed by giving the tests' git a scratch HOME, no inherited
+    `GIT_CONFIG_GLOBAL` and no system file (18 of 18 either way), pushed to main as 50214520 (tests only, so no release of its own:
+    the next Ship's rebase took it). A first try with `GIT_CONFIG_GLOBAL=/dev/null` was wrong: the Job's `helper()` writes
+    `git config --global`, and as root git renamed its lock over /dev/null.
+  - **The experiment's checkout has no commit email**: provisioning sets `user.name` and `user.email` from the owner's secret stores'
+    `GIT_NAME` and `GIT_EMAIL`, and `GIT_EMAIL` is not set, so the "Release" commit would fail. **Open, the owner's decision**: where
+    an experiment's commit email comes from. For this check the agent asked, and was answered as the drawer answers (option 1: the
+    owner's rule for Claude's commits in this repo, their address for those commits, set in that checkout only).
+- **The third Ship** (the kept throwaway, the slot started again): the agent rebased, found the generators clean, ran all 1,817
+  tests, read main and the index (both 0.3.813), committed "Release 0.3.814" (`9d579c6a`, authored with that address, one
+  file, parent 50214520), pushed main and POSTed `/live/shipped`. The runner took the lock (`dev-release-0-3-814`, by the holder) and
+  made the Job in `dev-lte-dx-p5b-check`: account `dev-workspace`, `automountServiceAccountToken: false`, the token projected into
+  `fetch` and `push` only, both images by digest, the limits as set.
+- **The Job: 226 s.** fetch 9 s, build 171 s (install, all the tests, build-pkg), site 8 s, push 11 s. Peaks from the kubelet's
+  summary every 3 s: build 3.00 cores and 6,284 MiB (its limit is 10Gi), push 0.66 cores and 238 MiB; the node at 5.07 of 12 cores.
+  The log ended `[release] push: 9d579c6a... is on main` and `[release] pushed charts: dev-extension 0.3.814`.
+- **Published:** `/live` said published, then ready; `index.yaml` listed 0.3.814 23.6 s after the push ended, ten versions with only
+  the oldest (0.3.801) dropped. From the workstation: main at the shipped sha, `charts` moved to 2453f51f, one commit with no parent.
+  Its author is `Cody Jackson <dev-api@dev-system.invalid>`: the store's `GIT_NAME` with the runner's fallback email, the same
+  missing `GIT_EMAIL`.
+- **Installed from the workstation** (`install-local.sh 0.3.814`, as 5b leaves installing): the three ConfigMaps at 0.3.814, dev-api
+  saying 0.3.814, My Work and the Focus deck drawn with no errors. The throwaway deleted with its tree.
+- **Seen on the way:** an Ask sent the moment the slot started was answered 503 and not delivered; the Ship sent after it was. Not
+  chased: Ask retries are the page's (it says the 503).
+
+**Left from 5b for 5c:** Ship should stop at once, saying so, when the checkout has no commit email, rather than the agent finding
+it in step 6; the `charts` commit's author should not pair the owner's name with the fallback email.
 
 ### Phase 5c: install hand-off, verification, automatic rollback
 
