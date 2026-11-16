@@ -2237,6 +2237,24 @@ about:blank.
 **Left for later phases:** Ship (5a-5c); the backend banner of §11 (a changed piece set to stable) waits for the backend switches
 (6b); a status dot in the phone list's Live row.
 
+#### Phase 4, verified (0.3.809)
+
+- On throwaway `lte-dx-p4-check`, started from the Dev menu (`/live` ok #1 27 s after the press, the tab made the plugin): the drawer's
+  chord opened it on its pinned Live tab, first and in front, saying what the Dev menu says (`Live #2 · lte-dx-p4-check · ok #2`), its #2
+  equal to `/live`'s serving and the tool's own `/status`; no button at Rancher's 40px line-height. The context line read `route
+  /dev/c/_/my-work#reviewing · this tab stable 0.3.809 · the slot serves #2` (the script expected no `#reviewing` anchor; the line is right).
+- Ask: one `POST /workspaces` through ui-aggregator-api, "Sent to Live dev: its agent starts with it.", conversation
+  `p-lte-dx-p4-check_live-1` titled Live dev; the reply drew in the Live tab's conversation 4.6 s after Send.
+- Build log: #2's line, nothing marked; a syntax error: "#3 failed: ..." above the log and the first error marked; the fix: #4 ok, nothing
+  marked. Changes: `main · 0 ahead · 1 file +10-0`, main.ts drawn with the marker. Ship: the Phase 5 placeholder, nothing to press.
+- Open live tab from the Live tab: tab B live on #4 with the marker; after a save its Live tab said "#5 ready · reload" (header "Live · #5
+  ready") 6.2 s later, nothing reloaded by itself for 10 s more, the button gave one reload into LIVE #5.
+- Tab A hidden 91 s while the slot moved to #6: no request of the extension's (CDP network) and none of Rancher's; it received hub pushes
+  (`/system/stats` 6, a workspace 1), which are frames, not requests. Seen again, it showed #6 in 0.5 s.
+- Stop from the Live tab: the UIPlugin deleted 0.5 s after, `/live` off, the tool's namespace gone, the tab back to Start live dev.
+- Not yet: `bin/live` and `.claude/rules/live.md` (ai-skills-priv `live-dev` 31f2460, gated to dev-extension-priv checkouts, test 4/4)
+  wait for the owner's go-ahead to push ai-skills-priv's main, which every workspace lays out from.
+
 ### Phase 5a: rollback prepared
 
 - **Changes:** dev-api's `GET /` answers `{api: 'ok', release}`; dev-api copies its ConfigMap's keys to `/dev-workspaces/.release/<v>/` at
