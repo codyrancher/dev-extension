@@ -94,6 +94,10 @@ function run(cmd, args, { input = '', env = {}, cwd } = {}) {
     child.stderr.on('data', (c) => err.push(c));
     child.on('error', reject);
     child.on('close', (code) => resolve({ code, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') }));
+    // A child that exits before reading its input (`git config`, say) closes the pipe, and writing to
+    // a closed pipe raises EPIPE on the stream; under a loaded machine that lost the race and failed
+    // the test. The exit code and output are what is asserted, so the write's error is not news.
+    child.stdin.on('error', () => {});
     child.stdin.end(input);
   });
 }
