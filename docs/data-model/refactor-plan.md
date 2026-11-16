@@ -69,7 +69,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 13 | Prefs `PATCH` (owner on writes skipped: one person per cluster) | done | 0.3.797 |
 | 14 | Review doc keyed by repo, atomic submit, composed frames | done | 0.3.800 (0.3.798 broken, 0.3.799 its rollback) |
 | 17 | Identity labels and backfill | done | 0.3.801 |
-| 21 | One artifact keeper, hygiene; a workspace's Rancher token deleted with it | built, to verify | |
+| 21 | One artifact keeper, hygiene; a workspace's Rancher token deleted with it | done | 0.3.802 |
 
 Each step's change, value, risk and verification are in `proposed-model.md` §6 (steps A, B and C are
 defined by the partition above; their verification is written into this file when they start).
@@ -4281,6 +4281,19 @@ added a release in which pages read a topic nothing published.
      when proven theirs (step 11's method); the tab left on `about:blank`.
 
 ## Step 21: one artifact keeper, hygiene, a workspace's Rancher token deleted with it
+
+### 21, verified (0.3.802)
+
+- Read-only: the agent seed's `keep-artifacts.sh` is the no-op and the agent pod did not roll; the identity
+  backfill's second run found all 33 labelled (0 patched); no `/registrar` row is read off a name; C4a's
+  `PUT /prefs` and the number-only `comments/revision` answer 404; the Lease has no `olderHolder` and the
+  shadow's recorder names the Lease's holder.
+- Throwaway `lte-step21-check`, its setup forced to wait for a token: the tab minted `token-6jhj6` (in
+  Rancher's list before the delete). The delete answered `tokens: [{token-6jhj6, deleted}]`; Rancher's list
+  went 223 -> 222, the count before less exactly that token, every other token untouched. The tree's removal
+  found it `gone` and kept the artifacts once: one `.set.json` in the one shape (workspace, issue, pr, a
+  single `capturedAt`, no `keptBy`), and nothing kept it again in the next minute. Namespace gone in 45 s.
+- Smoke: Focus drew its deck and My Work its 33 rows, no exceptions or console errors.
 
 ### 21, as built
 
