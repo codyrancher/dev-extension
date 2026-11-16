@@ -2388,6 +2388,18 @@ back, Settings says so, every watched resourceVersion unchanged); the pin writte
 another (Settings and the Dev menu say "pinned ... this release", nothing held back, nothing written); the pin deleted in a `finally`
 (only while it still carries the check's reason) and a load as the first. The tab is left on about:blank.
 
+#### Phase 5a, verified (0.3.811)
+
+- dev-api's `GET /` answered `{api: ok, release: 0.3.811}`; `/system/releases` lists 0.3.811 running and verified, with intact copies of
+  dev-api's (4 keys equal to the ConfigMap's by sha256), external-services-api's and ui-aggregator-api's sources, made at start.
+- The three sources and the APIService carry 0.3.811. The agent seed and agent Deployment carry 0.3.802 (the check expected 0.3.811):
+  `ensureCurrent` rewrites them only when their content changes, and the agent seed has not changed since step 21's 0.3.802. Correct.
+- Three loads of Settings: no pin (none read, nothing held back, every watched resourceVersion unchanged); the pin `0.3.811` written as the
+  person (Settings and the Dev menu say "pinned to 0.3.811, this release", no banner, nothing written); the pin deleted (no pin left,
+  behaviour as before).
+- Left for 5c (the agent's note): a pin freezes installs but the page cannot yet roll back under one: a pinned release's tab overwriting a
+  later stamp (§9) is not built. 5c must build it before automatic rollback can work; dev-api's own source restores from its copies.
+
 ### Phase 5b: the release runner and Job
 
 - **Changes:** the `ship` message template; `POST /live/shipped`; the runner on the holder; the Job; `scripts/release-site.sh` shared with
