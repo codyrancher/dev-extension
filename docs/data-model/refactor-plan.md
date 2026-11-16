@@ -68,7 +68,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 12 | A real Lease object; writes forwarded to the holder | done | 0.3.796 |
 | 13 | Prefs `PATCH` (owner on writes skipped: one person per cluster) | done | 0.3.797 |
 | 14 | Review doc keyed by repo, atomic submit, composed frames | done | 0.3.800 (0.3.798 broken, 0.3.799 its rollback) |
-| 17 | Identity labels and backfill | built, to verify | |
+| 17 | Identity labels and backfill | done | 0.3.801 |
 | 21 | One artifact keeper, hygiene; a workspace's Rancher token deleted with it | todo | |
 
 Each step's change, value, risk and verification are in `proposed-model.md` §6 (steps A, B and C are
@@ -4042,6 +4042,24 @@ added a release in which pages read a topic nothing published.
      stay, empty), the throwaways deleted, and a token proven a throwaway's deleted.
 
 ## Step 17: identity labels on the workspace Installations, and their one backfill
+
+### 17, verified (0.3.801)
+
+- The backfill, against a snapshot taken right before the install: done 13 s after the roll, 33 of 33
+  workspace Installations labelled, 2 previews and the 9 others (Ranchers, previews, shares, rancher-master)
+  untouched, no failure. All 42 Installations: spec hash, generation and render stamps unchanged, the same
+  uid, no label removed or changed, only identity labels added, with the values their names and specs imply.
+  All 42 `apps-plus-*` Bundles: generation and spec unchanged. All 32 pods the same, no container restart.
+- `/registrar`: 35 rows, every one with an identity equal to its Installation's labels, none read off a name.
+  `GET /workspaces/for` finds each of the 32 labelled reviews and fixes by repository and number.
+- The sidebar (My Work tab): 33 workspaces under Developer and Reviewer, each in the group its row says.
+- Throwaways for #150: rancher/dashboard's `lte-pr-150` labelled `review`, `150`, `rancher__dashboard`;
+  harvester/harvester-ui-extension's `create: false` request answered 409 and made nothing; its real request
+  made `lte-pr-150-harvester-ui-extension` with its own labels, found by `/workspaces/for` and again (created
+  false) when asked twice; A unchanged throughout; both under Reviewer. Deleted, namespaces gone in 45 s.
+- Smoke: Focus drew its deck and My Work its 33 rows, no exceptions or console errors on either.
+- The release after: drop the TRANSITIONAL name fallback for unlabelled Installations, after bumping
+  `IDENTITY_BACKFILL_VERSION` so the backfill runs once more.
 
 ### 17, as built
 
