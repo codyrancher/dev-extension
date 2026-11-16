@@ -10,7 +10,7 @@
  * its use allows. Every change was already dev-api's (github-store.ts, writeGithub). The page holds
  * the token on Settings and nowhere else; tests/refactor-stepB4b.test.mjs fails on a direct call.
  */
-import { clusterBase, devFetch } from './api';
+import { DEV_API, devFetch } from './api';
 import {
   itemOfPath, writeGithub, markReady, readGithubItem, setBoardStatus
 } from './github-store';
@@ -21,9 +21,6 @@ import {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
-
-/** dev-api, through the apiserver's service proxy. */
-const DEV_API = `${ clusterBase('local') }/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy`;
 
 /** One of dev-api's GitHub reads: its JSON, or the error with the status devFetch carries. */
 function devApi(path: string): Promise<Json> {

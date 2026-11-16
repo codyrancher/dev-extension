@@ -6,7 +6,9 @@
 // a workspace made from My Work or the Create page is pointed at when nobody says otherwise.
 // Kept per person, beside the other preferences (prefs.ts).
 
-import { devFetch, clusterBase, cloudCredentialsManifest, secretValue, readClusters, DEV_SYSTEM_NAMESPACE } from './api';
+import {
+  devFetch, clusterBase, cloudCredentialsManifest, secretValue, readClusters, DEV_SYSTEM_NAMESPACE, DEV_API,
+} from './api';
 import { APP_INSTANCE } from './config/constants';
 import { AGENT_NS, AGENT_BASE } from './pod';
 import { readPrefs, patchPrefs } from './prefs';
@@ -578,12 +580,6 @@ export const RANCHER_REGISTRIES = [
 ] as const;
 
 export type RancherRegistryId = typeof RANCHER_REGISTRIES[number]['id'];
-
-/**
- * dev-api, through the apiserver's service proxy. Not reviews.ts's `devApi`, which imports this
- * file.
- */
-const DEV_API = `${ clusterBase('local') }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/services/http:dev-api:8080/proxy`;
 
 /**
  * The versions the form offers for a build, and the one it starts on.

@@ -9,11 +9,11 @@
 // browser). A name says what a person typed; the labels say what dev-api made.
 //
 // The labels are written once, when the Installation is made (dev-api's wsMakeInstallation), and the
-// Installations made before this step are given them once by the lease holder (identityBackfillLabels).
+// Installations made before this step are given them by the lease holder (identityBackfillLabels).
 // The registrar's rows carry them to the page as `identity`. Reading a name is left for what has no
-// labels to read: an Installation not labelled yet (TRANSITIONAL, the release after step 17), and what
-// has no Installation at all - a tree whose Installation is gone, a gone workspace's stored stage - whose
-// name is the only record left of it.
+// Installation at all - a tree whose Installation is gone, a gone workspace's stored stage - whose name
+// is the only record left of it. An Installation is what its labels say: step 17 read the name of one
+// not labelled yet for a release, and step 21 stopped, after running the backfill once more.
 //
 // Pure and without imports: the page bundles it and dev-api inlines it at top level, so every name here
 // starts with `identity` or `IDENTITY_`.
@@ -132,13 +132,14 @@ function identityShape({ pr = 0, issue = 0, bug = '' }, leased, labelled) {
 }
 
 /**
- * TRANSITIONAL (step 17): what a name says a workspace is - the one rule every reader followed in its own
- * way before the labels. `pr-<n>`, `issue-<n>` or `sure-<n>` as a whole part of the name (`lte-pr-123` and
- * `lte-pr-123-v2` are both pull request 123; `pr-12x` is nothing), SURE alone for bugs, since `pr-19711` has
- * exactly the shape of a Jira key. Leased when the App says so, else when the name wears the prefix.
+ * What a name says a workspace is - the one rule every reader followed in its own way before the
+ * labels. `pr-<n>`, `issue-<n>` or `sure-<n>` as a whole part of the name (`lte-pr-123` and
+ * `lte-pr-123-v2` are both pull request 123; `pr-12x` is nothing), SURE alone for bugs, since `pr-19711`
+ * has exactly the shape of a Jira key. Leased when the App says so, else when the name wears the prefix.
  *
- * Read for an Installation with no labels yet, until the release after step 17; for what has no
- * Installation at all; and when a workspace is made with no context, as what its name asks for.
+ * Read for what has no Installation at all (a tree, a gone workspace's stored stage), when a workspace
+ * is made with no context as what its name asks for, and by the backfill, which labels an Installation
+ * that has none with what its name asks for. Never for an Installation itself since step 21.
  */
 export function identityFromName(name, app = '') {
   const text = String(name || '');
@@ -209,14 +210,17 @@ export function identityFromLabels(labels) {
 /**
  * What anything that stands for a workspace says it is, as `{ kind, pr, issue, bug, leased, labelled }`:
  * an Installation by its labels; a registrar row (or the page's own workspace object) by the `identity`
- * dev-api put on it; and, TRANSITIONAL, either of them without one, and a bare `{ name }`, by its name.
- * `labelled` is false exactly when the name was read.
+ * dev-api put on it; and a bare `{ name }` - a tree, a gone workspace's stage - by its name. `labelled`
+ * is false when the name was read, and for an Installation that carries no labels.
+ *
+ * An Installation with no identity labels - one an older dev-api made during a roll, until the next
+ * backfill labels it - is no known piece of work: `other`, leased as its App says. Step 17 read its name
+ * instead for a release (TRANSITIONAL); step 21 stopped, after raising the backfill's version so the
+ * holder labels any such Installation once more first.
  */
 export function identityOf(thing) {
   if (thing?.metadata) {
-    const labels = thing.metadata.labels || {};
-
-    return identityFromLabels(labels) || identityFromName(labels['dev.rancher.io/workspace'] || thing.metadata.name, thing.spec?.app || '');
+    return identityFromLabels(thing.metadata.labels) || identityShape({}, thing.spec?.app === IDENTITY_LEASED_APP, false);
   }
   const held = thing?.identity;
 

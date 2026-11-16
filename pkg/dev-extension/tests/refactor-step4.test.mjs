@@ -441,6 +441,7 @@ export const pushed = () => globalThis.prefsRig.up;
 import { prefsPatchApply } from './prefs-patch.mjs';
 export const DEV_SYSTEM_NAMESPACE = 'dev-system';
 export const clusterBase = () => '/k8s/clusters/local';
+export const DEV_API = '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
 export const currentOwner = async() => 'me';
 export async function devFetch(url, init = {}) {
   const it = globalThis.prefsRig;

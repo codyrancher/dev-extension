@@ -7,7 +7,7 @@
 // far as the harness's own skills need it. The review and fix skills the harness wrote read a
 // pull request, file review comments, report their progress and read CI through
 // `$CLAUDE_HARNESS_API/my-work/...`; this serves those paths, so the same skills run unchanged
-// from Extension Studio's agent pod, with this service standing where the harness API stood.
+// from the agent pod, with this service standing where the harness API stood.
 //
 // GitHub is reached through external-services-api (dev-api/external-services.mjs), which since
 // step B1 of the data-model refactor holds the token and the GitHub store; the review state lives
@@ -32,7 +32,10 @@ import { newsOf } from './news.mjs';
 import {
   HUB_LINGER_MS, vpnWatchEvery, toolsWatchEvery, hubReadIn, heldFor, SECRET_STORES_HOLD_MS, RANCHER_MASTER_HOLD_MS,
 } from './hub-pace.mjs';
-import { sweepHousekeeping, singleFlight, sweepsAreWorking, firstSweepDelay, nextSweepDelay, SWEEP_EVERY_MS } from './housekeeping.mjs';
+import {
+  sweepHousekeeping, singleFlight, sweepsAreWorking, firstSweepDelay, nextSweepDelay, SWEEP_EVERY_MS, captureArtifacts, removeInside,
+} from './housekeeping.mjs';
+import { tokenRevokeFor, tokenRevokeEnv } from './token-revoke.mjs';
 import {
   identityOf, identityRow, identityLabels, identityIs, identityBackfillLabels,
 } from '../workspace-identity.mjs';
@@ -99,7 +102,7 @@ import { strataHtmlToMarkdown, strataMarkdownToHtml, strataNoteLines } from './s
 import { STAGING_CHARTS, IMAGE_REGISTRIES, RANCHER_REPO, stagingVersions, releasedVersions, imageExists, registryTags } from './rancher-images.mjs';
 import { callCounter, k8sCall, shapeOf, execCallKey } from '../call-counter.mjs';
 import { callerIdentityGate } from './caller-identity.mjs';
-import { callerWritesFor, callerWriteName } from './caller-writes.mjs';
+import { callerWriteName } from './caller-writes.mjs';
 import { prefsWritesFor } from './prefs-writes.mjs';
 import {
   reviewDocsFor, reviewDocKeyed, reviewDocAlias, reviewDocTopic,
@@ -1642,17 +1645,16 @@ async function saveReplyDrafts(repo, num, drafts) {
 }
 
 /**
- * Tell whoever watches a review document that it moved: its keyed topic, the number-only topics a tab
- * on a release before step 14 still watches (for one release), and the status tick, whose review
- * stages are read from it. Every route that writes one says so here, so a page hears its own write
- * and an agent's at once; review documents' fs.watch (reviewDocWatch) catches an edit made to the
- * staged file directly.
+ * Tell whoever watches a review document that it moved: its keyed topic, and the status tick, whose
+ * review stages are read from it. Every route that writes one says so here, so a page hears its own
+ * write and an agent's at once; review documents' fs.watch (reviewDocWatch) catches an edit made to
+ * the staged file directly. The number-only topics a tab from before step 14 watched (`/comments`,
+ * `/comments/revision`, `/review-run`) were published too for one release, and went in step 21.
  */
 function reviewPublish(repo, num) {
-  const n = Number(num);
-  const topic = reviewDocTopic(repo, n).toLowerCase();
+  const topic = reviewDocTopic(repo, Number(num)).toLowerCase();
 
-  hubPublish((p) => p.toLowerCase() === topic || p === `/my-work/pr/${ n }/comments` || p === `/my-work/pr/${ n }/comments/revision` || p === `/my-work/pr/${ n }/review-run`);
+  hubPublish((p) => p.toLowerCase() === topic);
   kickStatusTick();
 }
 
@@ -1818,7 +1820,7 @@ async function prThreads(num, repo) {
   });
 }
 
-// Where the agent pod's files are, as this pod sees them. The Studio's agent keeps its
+// Where the agent pod's files are, as this pod sees them. The agent pod keeps its
 // workspace on a hostPath; the same directory is mounted here read-only (see api.ts,
 // ensureWorkspaceApi) so a recording an agent made can be looked at before it goes anywhere.
 const AGENT_ROOT = process.env.AGENT_WORKSPACE_ROOT || '/agent-workspace';
@@ -2384,9 +2386,15 @@ const OPENAPI = {
           '',
           '`last` is the last sweep: `skipped` names what stopped it, `installations` or `disk`',
           'stopping everything and `registrar` stopping only the removal of trees. `kept` is the',
-          'trees it asked about and left, `errors` what failed.',
+          'trees it asked about and left, `tokens` what became of the Rancher tokens of the trees it took,',
+          '`errors` what failed.',
+          '',
+          '`keeps` is this process\'s last fifty removals of a deleted workspace, newest last: its DELETE',
+          '(`by: delete`, with its Rancher token) and its tree (`by: tree`, or `again`), with `artifacts`',
+          '`kept`, `none` or `failed` and each token\'s `result`: `deleted`, `gone`, `shared`, `kept` or',
+          '`failed`.',
         ].join('\n'),
-        responses: { 200: { description: 'The flag, the cadence and the last sweep, null before the first.' } },
+        responses: { 200: { description: 'The flag, the cadence, the last sweep (null before the first) and the last removals.' } },
       },
     },
     '/registrar': {
@@ -2518,7 +2526,7 @@ const OPENAPI = {
           { name: 'bug', in: 'query', schema: { type: 'string' }, description: 'A Jira key, e.g. SURE-12345: its workspaces.' },
         ],
         responses: {
-          200: { description: '{repo, pr, issue, bug, workspaces: [{name, repo, createdAt, kind, pr?, issue?, bug?, leased, labelled?}]}; `labelled: false` when it was read off a name (TRANSITIONAL).' },
+          200: { description: '{repo, pr, issue, bug, workspaces: [{name, repo, createdAt, kind, pr?, issue?, bug?, leased, labelled?}]}; `labelled: false` for a tree read off its name.' },
           400: { description: 'Not exactly one of pr, issue and bug, or a repository that is not owner/name.' },
         },
       },
@@ -2603,12 +2611,15 @@ const OPENAPI = {
         summary:     'Remove a workspace and release everything it holds.',
         description: [
           'Its conversations, its tools (a dev server stops now, not through the teardown), its',
-          'Installation (whose Bundle takes the namespace), its shares and its credentials binding.',
+          'Installation (whose Bundle takes the namespace), its shares and its credentials binding,',
+          'and the Rancher token minted for it, deleted by the token itself: only the one it holds, and',
+          'only when no other workspace holds it too (`tokens`, each `deleted`, `gone`, `shared`, `kept`',
+          'or `failed`; a failure does not stop the delete).',
           'With `?tree=1` its tree on the node goes too, its artifacts kept under .artifacts first;',
           'without it the tree stays, listed as a workspace with nothing running, until somebody',
           'deletes it from the page - what an agent giving back a workspace it borrowed wants.',
         ].join('\n'),
-        responses: { 200: { description: '{deleted, conversations, tree}.' }, 404: { description: 'Nothing of that name.' } },
+        responses: { 200: { description: '{deleted, conversations, tree, tokens}.' }, 404: { description: 'Nothing of that name.' } },
       },
     },
     /*
@@ -2725,10 +2736,9 @@ const OPENAPI = {
           '`lease` (step 12) is the `dev-system/dev-api-holder` Lease as this process sees it: whether it `holds`',
           'it, the `holder` (pod, address), the Lease `object` (its holderIdentity, renewTime, leaseTransitions),',
           'and since the start `took`, `lost` (`transitions` both), `acquired`, `renewed`, `takeovers`,',
-          '`renewFailures`, `conflicts` (409s), `released`, `olderHolder` (looks that found 0.3.795\'s',
-          '`lease.json` held), `lastError` and `lastLoss`. `forwarded` is the writes this process passed to the',
-          'holder, by route and the holder\'s status; `unreachable`, the ones answered 503 because no holder could',
-          'be reached, by route; `refused`, by route and why (`hop`: passed on already; `older-holder`).',
+          '`renewFailures`, `conflicts` (409s), `released`, `lastError` and `lastLoss`. `forwarded` is the writes',
+          'this process passed to the holder, by route and the holder\'s status; `unreachable`, the ones answered',
+          '503 because no holder could be reached, by route; `refused`, by route and why (`hop`: passed on already).',
         ].join('\n'),
         parameters:  [{ name: 'minutes', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 30 } }],
         responses:   { 200: { description: 'The rates.' } },
@@ -2811,7 +2821,7 @@ const OPENAPI = {
     '/conversations': {
       get: {
         operationId: 'readConversations',
-        summary:     'Every conversation in the Studio\'s agent pod, and what it is doing.',
+        summary:     'Every conversation in the agent pod, and what it is doing.',
         description: [
           'Written by this process from agents-api\'s list (its change stream, the hook\'s doorbell and',
           'a read every minute), not by a browser. So this is also the answer to "what finished while',
@@ -3129,19 +3139,14 @@ const OPENAPI = {
       },
     },
     '/prefs/{owner}': {
-      put: {
-        operationId: 'writePrefs',
-        summary:     'A person\'s preferences: the fields sent replace theirs in dev-prefs-<owner>, and the rest stay.',
-        description: 'The page\'s writes since C4a. The last writer ui-aggregator-api named is kept in the ConfigMap\'s dev.rancher.io/written-by annotation.',
-        responses:   { 200: { description: '{prefs}: as written.' } },
-      },
       patch: {
         operationId: 'patchPrefs',
         summary:     'A person\'s preferences changed by key: {ops: [{op: set|delete|add|remove, path, value?}]}, applied to what is stored.',
         description: [
           'Since step 13 the page\'s one write of them. A path is a field (defaultRancher, cli, seenSince, trackedIssues, focus.pinned) or a map\'s',
           '<field>.<key> (seen, focus.snoozed, focus.done, focus.awaiting); add and remove are a list\'s. Applied under the version read, again on a 409;',
-          'the other fields and keys stay as stored. Published on the hub as /prefs/{owner}.',
+          'the other fields and keys stay as stored. Published on the hub as /prefs/{owner}. The last writer ui-aggregator-api named is kept',
+          'in the ConfigMap\'s dev.rancher.io/written-by annotation.',
         ].join('\n'),
         responses:   { 200: { description: '{prefs, tries}: the whole document as written, and the reads it took.' }, 400: { description: 'An operation this does not apply.' }, 409: { description: 'Moved under three writes in a row.' } },
       },
@@ -3978,22 +3983,6 @@ const OPENAPI = {
         responses:   { 200: { description: 'Gone.' } },
       },
     },
-    '/my-work/pr/{num}/comments/revision': {
-      parameters: [{
-        name: 'num', in: 'path', required: true, schema: { type: 'integer' },
-      }],
-      get: {
-        operationId: 'prCommentsRevision',
-        summary:     'When the drafted comments last changed, and nothing else.',
-        description: [
-          'A `stat`: one syscall, no GitHub, no JSON parsed, so it can be asked every couple of',
-          'seconds and the expensive read of the comments happens only when the answer has',
-          'moved. `at` is 0 for a pull request nobody has drafted a comment on, which is a real',
-          'state rather than an error.',
-        ].join('\n'),
-        responses: { 200: { description: '{ at, size }' } },
-      },
-    },
     '/my-work/pr/{num}/comments/{commentId}': {
       parameters: [{
         name: 'num', in: 'path', required: true, schema: { type: 'integer' },
@@ -4721,7 +4710,7 @@ function artifactFile(given, num = null) {
 // A screenshot or a recording cannot go up with an API token: `user-attachments`
 // is a browser flow - a CSRF token that only the classic comment box renders, a
 // policy call, a POST to the bucket it names, then a confirm. The one thing here
-// holding a github.com session is the shared browser in `extension-studio`, which
+// holding a github.com session is the shared browser in `dev-system`, which
 // a person signs in once (see the Conversations page). So this pod reads the file
 // off the mounted workspace and runs GitHub's own flow *inside a page of that
 // browser*, where the cookies already are.
@@ -6230,13 +6219,10 @@ function readBody(req) {
 // is doing (AGENTS_LISTING_FLOOR_MS). The agent pod's /workspace is mounted read-only at AGENT_ROOT,
 // and read on demand for a conversation's own event log and for what it last said.
 
-// The agent pod, which lives in `dev-agents` as `agent` (pod.ts). The old namespace and name are
-// the fallback rather than the default: a cluster whose pod has not been retired yet is still
-// answered, and `AGENT_NAMESPACE`/`AGENT_APP` in the environment override both.
+// The agent pod, which lives in `dev-agents` as `agent` (pod.ts); `AGENT_NAMESPACE`/`AGENT_APP` in the
+// environment override both.
 const AGENT_NAMESPACE = process.env.AGENT_NAMESPACE || 'dev-agents';
 const AGENT_APP = process.env.AGENT_APP || 'agent';
-const STUDIO_AGENT_NAMESPACE = 'extension-studio';
-const STUDIO_AGENT_APP = 'extension-studio-agent';
 const AGENT_CONTAINER = process.env.AGENT_CONTAINER || 'agent';
 /** Where the agent pod's conversations are, as this pod sees them. See AGENT_ROOT. */
 const AGENT_SESSIONS = `${ AGENT_ROOT }/sessions`;
@@ -6364,43 +6350,38 @@ async function writeConversations(doc, changed) {
 /**
  * The running agent pod, or null. `Running` rather than `Ready`: this pod has no probes.
  *
- * Looked for in its own namespace and then in the Studio's, because the pod moved: a cluster
- * whose browser has not run the retirement yet still has it under the old name, and a reconciler
- * that stopped seeing conversations the moment this shipped would be a worse answer than one
- * extra 404 per tick during the changeover.
+ * Only in its own namespace. It was looked for in Extension Studio's as well while the pod moved out
+ * of it; Studio and its namespace were removed on 2026-11-12, so that was a 404 on every lookup, and
+ * step 21 of the data-model refactor took it out.
  */
 async function agentPod() {
-  const where = [[AGENT_NAMESPACE, AGENT_APP], [STUDIO_AGENT_NAMESPACE, STUDIO_AGENT_APP]];
-  let missing = 0;
-
-  for (const [namespace, app] of where) {
-    const pods = await k8s(`/api/v1/namespaces/${ namespace }/pods?labelSelector=app%3D${ app }`).catch((e) => {
-      if (e.status === 404) {
-        missing++;
-      } else {
-        watch = { ...watch, ok: false, detail: `the agent pod could not be looked up: ${ e.message || e }` };
-      }
-
-      return null;
-    });
-    const running = (pods?.items || []).find((pod) => pod.status?.phase === 'Running' && !pod.metadata?.deletionTimestamp);
-
-    if (running) {
-      return running;
+  let missing = false;
+  const pods = await k8s(`/api/v1/namespaces/${ AGENT_NAMESPACE }/pods?labelSelector=app%3D${ AGENT_APP }`).catch((e) => {
+    if (e.status === 404) {
+      missing = true;
+    } else {
+      watch = { ...watch, ok: false, detail: `the agent pod could not be looked up: ${ e.message || e }` };
     }
+
+    return null;
+  });
+  const running = (pods?.items || []).find((pod) => pod.status?.phase === 'Running' && !pod.metadata?.deletionTimestamp);
+
+  if (running) {
+    return running;
   }
 
   /*
-   * Neither namespace exists, said once.
+   * No such namespace, said once.
    *
    * dev-api runs on every cluster a workspace can land on and the agent pod is only ever on
    * `local`, so downstream this is the normal and permanent answer. The three reconcilers above
    * each learned the expensive way that a failure logged every tick, forever, on every downstream
    * cluster is worse than no feature; see `installations`.
    */
-  if (missing === where.length) {
+  if (missing) {
     noAgentPod = true;
-    console.log(`[dev-api] conversations: neither ${ AGENT_NAMESPACE } nor ${ STUDIO_AGENT_NAMESPACE } is on this cluster, so there is no agent pod to watch; not asking again.`);
+    console.log(`[dev-api] conversations: ${ AGENT_NAMESPACE } is not on this cluster, so there is no agent pod to watch; not asking again.`);
   }
 
   return null;
@@ -7694,13 +7675,9 @@ const automationWrites = automationWritesFor({
 });
 
 /*
- * The route C4a adds for a person's preferences, which the page used to write through Steve; it
- * records who wrote them (caller-writes.mjs).
- */
-const callerWrites = callerWritesFor({ k8s, namespace: NAMESPACE, failure });
-/*
  * Step 13: a person's preferences written by key (PATCH /prefs/<owner>, prefs-writes.mjs), each write
- * told to the hub so the person's other tabs have it without asking.
+ * told to the hub so the person's other tabs have it without asking, and who wrote them recorded
+ * (caller-writes.mjs). C4a's whole-field PUT went in step 21, a release after.
  */
 const prefsWrites = prefsWritesFor({
   k8s, namespace: NAMESPACE, failure, publish: (owner) => hubPublish((p) => p === `/prefs/${ owner }`),
@@ -7723,7 +7700,7 @@ const routes = [
   ['GET', /^\/$/, async() => ({ api: 'ok' })],
   // -- Conversations -------------------------------------------------------------------------
   //
-  // What every claude in the Studio's agent pod is doing, and how many times each has stopped
+  // What every claude in the agent pod is doing, and how many times each has stopped
   // and asked. Watched here (reconcileConversations) rather than read by a browser, which is the
   // whole of the change: every read of this used to be an exec issued BY a tab, so with no tab
   // open nothing observed anything - and the two moments worth knowing about, "it finished" and
@@ -8178,6 +8155,7 @@ const routes = [
     housekeeping: !noInstallations.has(HOUSEKEEPER) && sweepsAreWorking(lastHousekeeping) && await canWriteWorkspaces(),
     everyMs:      SWEEP_EVERY_MS,
     last:         lastHousekeeping,
+    keeps:        wsKeeps,
   })],
   ['GET', /^\/workspaces$/, async() => {
     // The informer's Installations that carry the label, as the LIST with that selector answered.
@@ -8211,13 +8189,9 @@ const routes = [
    * queued; the setup that carries the rest is `GET /workspaces/{name}/setup`, pushed as it moves.
    */
   ['POST', /^\/workspaces$/, async(m, url, body, req) => workspaceRequest(body, req, { wait: Number(url.searchParams.get('wait')) || 0 })],
-  // C4a: a person's preferences, written here with who wrote them (caller-writes.mjs) rather than by
-  // the page through Steve. The stage store's route beside it went in step 10, a release after step 9
-  // gave the page PUT /workspaces/<name>/stage.
-  ['PUT', /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})$/, async(m, url, body, req) => callerWrites.prefs(m[1], body, req)],
-  // Step 13: the same preferences by key, the page's one write of them since; and the document as it
-  // stands, which is what a page watching /prefs/<owner> on the hub is sent (prefs-writes.mjs). The PUT
-  // above stays one release, for tabs on an older one.
+  // Step 13: a person's preferences by key, the page's one write of them, recorded with who wrote them;
+  // and the document as it stands, which is what a page watching /prefs/<owner> on the hub is sent
+  // (prefs-writes.mjs). C4a's whole-field PUT, kept one release for tabs on an older one, went in step 21.
   ['PATCH', /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})$/, async(m, url, body, req) => prefsWrites.patch(m[1], body, req)],
   ['GET', /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})$/, async(m) => prefsWrites.read(m[1])],
   // A stage held by hand, or let go: the one write of a manual stage since step 9 (stage-writes.mjs).
@@ -8315,8 +8289,8 @@ const routes = [
   // Which nav group it is in: `{"role": "review"}`.
   ['PUT', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/role$/, async(m, url, body) => workspaceRole(m[1], String(body?.role || ''))],
   /*
-   * Remove a workspace: its conversations, tools, Installation, shares and bindings, and with
-   * `?tree=1` its tree on the node (its artifacts kept under .artifacts first). Without `tree`, the
+   * Remove a workspace: its conversations, tools, Installation, shares, bindings and Rancher token, and
+   * with `?tree=1` its tree on the node (its artifacts kept under .artifacts first). Without `tree`, the
    * tree stays, listed as a workspace with nothing running, until somebody deletes it from the page -
    * what an agent giving back a workspace it borrowed wants.
    */
@@ -8447,12 +8421,6 @@ const routes = [
   ['POST', /^\/my-work\/queue\/refresh$/, async() => myWorkQueueRefresh()],
   ['GET', /^\/my-work\/jira\/queue$/, async(m, url) => myWorkJiraQueue(url.searchParams.get('fresh') === '1')],
   ['GET', /^\/my-work\/pr\/(\d+)\/comments$/, async(m, url) => (await localComments(await prRepoOf(url, m[1]), Number(m[1]))).map(decorate)],
-  /*
-   * When the comments last changed, and nothing else: a `stat`. What a page before step 14 polled
-   * to know when to read the whole pull request again; step 14's pages are pushed the review
-   * document instead (GET .../review). TRANSITIONAL (step 14): for those tabs, one release.
-   */
-  ['GET', /^\/my-work\/pr\/(\d+)\/comments\/revision$/, async(m, url) => reviewDocs.stat(await prRepoOf(url, m[1]), Number(m[1]), 'comments.json')],
   ['POST', /^\/my-work\/pr\/(\d+)\/comments$/, async(m, url, body) => {
     const num = Number(m[1]);
     const repo = await prRepoOf(url, num);
@@ -9718,8 +9686,8 @@ async function reconcileRegistrar(instances) {
     /*
      * What it is for (step 17), from its Installation's labels, so the page groups it and finds it by
      * them rather than by its name: the kind, the pull request, issue or bug, and whether it is leased.
-     * An Installation with no labels yet is read by its name (TRANSITIONAL), and so is a tree with no
-     * Installation, whose name is all it has. A preview is nobody's piece of work.
+     * A tree with no Installation is read by its name, which is all it has; an Installation with no
+     * labels (until the backfill's next run) is `other` (step 21). A preview is nobody's piece of work.
      */
     ws.identity = identityRow(inst?.spec?.app === PREVIEW_APP ? {
       kind: 'other', leased: false, labelled: true,
@@ -10005,7 +9973,7 @@ function workspaceArtifactsRoot(ws) {
    * A kept set, asked for as `set:<workspace>`.
    *
    * Artifacts are hardlinked into `.artifacts/<workspace>` before a workspace's tree is
-   * deleted (see captureWorkspaceArtifacts in api.ts), so what the work produced outlives the
+   * deleted (housekeeping.mjs, captureArtifacts), so what the work produced outlives the
    * workspace that produced it. Those sets are served through this same route, which is what
    * gives them the containment check, the content types and the range handling already here -
    * a second file route for the same files would be the place the two disagree.
@@ -10284,17 +10252,15 @@ const WATCHABLE = [
   [/^\/tools\/[a-z0-9-]+$/, toolsWatchEvery],
   [/^\/focus$/, 10_000],
   // A person's preferences: pushed by every PATCH (step 13), so the floor is only for a change that came
-  // another way (an older tab's PUT, a write the other pod made in a roll), and is as late as a tab's
+  // another way (a hand edit, a write the other pod made in a roll), and is as late as a tab's
   // copy of them used to be allowed to get.
   [/^\/prefs\/[a-z0-9][a-z0-9.-]{0,200}$/, 300_000],
   // A pull request's review document, by its repository (step 14): pushed by every route that writes
   // it and by its directory's watch (reviewPublish, reviewDocWatch), so the floor is only for an edit
-  // neither saw. The number-only three are a tab's from before step 14, for one release; GET
-  // /my-work/pr/{n} itself is no topic since step 14, since no page watched it.
+  // neither saw. The number-only `/comments`, `/comments/revision` and `/review-run` topics a tab from
+  // before step 14 watched went in step 21, a release after; GET /my-work/pr/{n} is no topic since
+  // step 14, since no page watched it.
   [/^\/my-work\/pr\/[\w.-]+\/[\w.-]+\/\d+\/review$/, 15_000],
-  [/^\/my-work\/pr\/\d+\/comments$/, 2_500],
-  [/^\/my-work\/pr\/\d+\/comments\/revision$/, 2_500],
-  [/^\/my-work\/pr\/\d+\/review-run$/, 5_000],
   [/^\/my-work\/jira\/changes$/, 30_000],
   // The Automations page. In memory or a small file each, so a few seconds costs nothing.
   [/^\/automations\/events$/, 3_000],
@@ -10984,9 +10950,8 @@ function autoLease() {
 // holderWrite), so the single-writer rule holds through the overlap too.
 
 /**
- * The keeper: renewed every 15 s, valid 45 s, `<pod>@<pod IP>` as its holder. `lease.json` is read as
- * 0.3.795's word and written as this process's for one release (holder-lease.mjs says why); a 0.3.795
- * holder named there without an address is found by its pod.
+ * The keeper: renewed every 15 s, valid 45 s, `<pod>@<pod IP>` as its holder; a holder whose identity
+ * carries no address is found by its pod.
  */
 const holderLease = holderLeaseKeeper({
   call: (method, apiPath, body) => k8s(apiPath, {
@@ -10995,11 +10960,6 @@ const holderLease = holderLeaseKeeper({
   namespace: NAMESPACE,
   pod:       AUTO_HOST,
   ip:        holderLeaseOwnIp(os.networkInterfaces()),
-  legacy:    {
-    read:   () => autoReadJson(autoPath('lease.json'), null),
-    write:  (value) => autoWriteJson(autoPath('lease.json'), value),
-    remove: () => fs.rmSync(autoPath('lease.json'), { force: true }),
-  },
   resolve: async(pod) => String((await k8s(`/api/v1/namespaces/${ NAMESPACE }/pods/${ encodeURIComponent(pod) }`, { signal: AbortSignal.timeout(HOLDER_LEASE_CALL_MS) }))?.status?.podIP || ''),
   onTake:  holderTook,
   onLose:  holderLost,
@@ -11117,11 +11077,6 @@ async function holderWrite(req, res, url) {
       continue;
     }
     tried.add(target.pod);
-    if (target.legacy && !req.devCaller) {
-      writeForwards.refused(route, 'older-holder');
-
-      return busy(`The lease is held by ${ target.pod }, a dev-api from before step 12, which cannot be told where a write that is not a page's came from.`, 'older-holder', target.pod);
-    }
     try {
       const answer = await writeForwardSend({
         request: http.request, ip: target.ip, port: PORT, method: req.method, path: `${ url.pathname }${ url.search }`,
@@ -12356,7 +12311,7 @@ function shadowAnswer(url) {
 
   return {
     shadow: {
-      recorder:   autoReadJson(autoPath('lease.json'), null)?.holder || '',
+      recorder:   holderLease.holderPod(),
       baselined:  !!state.baselined,
       since:      state.since || '',
       login:      state.login || '',
@@ -12666,7 +12621,7 @@ function workspacesAbout(repo, kind, number, branch = '') {
     if (i.repo && repo && i.repo !== repo) {
       continue;
     }
-    // What the tick last saw it is for (step 17); TRANSITIONAL, the name for inputs an older process kept.
+    // What the tick last saw it is for (step 17); the name for inputs kept without it (an older process's, a gone workspace's).
     const n = identityOf({ name, identity: i.identity });
 
     if ((kind === 'pr' && (n.pr === number || i.pr === number)) || (kind === 'issue' && n.issue === number) ||
@@ -14464,8 +14419,8 @@ function readBytes(req, max) {
 
 /**
  * Every workspace with what it is for, as `{ name, identity, repo, createdAt }`: each workspace
- * Installation of `instances` (a preview is no piece of work) by its labels, and TRANSITIONAL its name
- * while it has none; then each tree with no Installation, by its name, the one record it has, and its
+ * Installation of `instances` (a preview is no piece of work) by its labels (`other` while it has none,
+ * since step 21); then each tree with no Installation, by its name, the one record it has, and its
  * checkout's repository ('' when that does not say).
  */
 function workspacePlaces(instances) {
@@ -14503,8 +14458,8 @@ function workspaceIdentities() {
 }
 
 /**
- * One workspace's identity: its Installation's labels, from the informer's copy, else (TRANSITIONAL, or a
- * tree alone) its name. Asked once per tree by housekeeping's sweep, so it reads no disk.
+ * One workspace's identity: its Installation's labels, from the informer's copy, else (a tree alone) its
+ * name. Asked once per tree by housekeeping's sweep, so it reads no disk.
  */
 function workspaceIdentity(name) {
   const inst = (kube.list('instances') || []).find((i) => i.metadata?.labels?.[LABEL_WORKSPACE] === name && i.spec?.app !== PREVIEW_APP);
@@ -14850,8 +14805,13 @@ function renderReport() {
 // Recorded on the shared disk (`.automations/identity-labels.json`) once it has labelled every one it
 // found, so a later holder or a restart does not run it again; a run that could not label one tries again
 // a minute later, and finds the ones it did already labelled.
+//
+// Version 2 (step 21) runs it once more, because step 21 stopped reading an unlabelled Installation's
+// name (workspace-identity.mjs, identityOf): one an older dev-api made in a roll or a rollback after
+// version 1 recorded `done` carries no labels, and would now read as `other`. A record of version 1 is
+// not this version's, so the holder runs again, patches only what lacks a label, and records version 2.
 
-const IDENTITY_BACKFILL_VERSION = 1;
+const IDENTITY_BACKFILL_VERSION = 2;
 const IDENTITY_BACKFILL_EVERY_MS = 60_000;
 const identityBackfillState = { done: null, last: null };
 
@@ -16015,19 +15975,84 @@ const wsDeleteTick = singleFlight(async() => {
     }
     if (fs.existsSync(path.join(WORKSPACES_ROOT, name))) {
       console.log(`[dev-api] workspace ${ name }: its tree came back after it was removed; removing it again`);
-      await removeTree(name);
+      await removeTree(name, 'again');
     }
     wsDeletingDrop(name);
     wsListMoved(name);
   }
 });
 
+// -- What a removed workspace leaves: its artifacts kept, its Rancher token deleted (step 21) --------
+
+/**
+ * The Rancher tokens a workspace holds: its tree's `.env` (what its setup wrote, with the Rancher the
+ * token answers on), and one a dashboard handed over for its setup that the setup has not used yet.
+ */
+function wsTokensHeld(name) {
+  const held = [];
+
+  try {
+    // Never through a link: a tree is whatever last ran in it (see housekeeping.mjs).
+    const env = tokenRevokeEnv(fs.readFileSync(path.join(WORKSPACES_ROOT, name, '.env'), { encoding: 'utf8', flag: fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW }));
+
+    if (env) {
+      held.push(env);
+    }
+  } catch { /* no .env: a workspace whose setup never wrote one holds no token there */ }
+  const handed = wsSetup.tokens.get(name);
+
+  if (handed?.token && !held.some((h) => h.token === handed.token)) {
+    held.push({ token: handed.token, rancher: handed.rancher || '' });
+  }
+
+  return held;
+}
+
+/**
+ * The other workspaces on this node that hold a token. A new workspace is given the newest working
+ * token of another tree (wsRancherToken), so one token is often in several. A disk that cannot be read
+ * is said as a holder, so nothing is deleted on a guess.
+ */
+function wsTokenHolders(name, token) {
+  const dirs = workspaceDirs();
+
+  if (!dirs) {
+    return ['the workspaces disk, which could not be read'];
+  }
+  const trees = dirs.filter((dir) => dir !== name && wsTokensHeld(dir).some((h) => h.token === token));
+  const handed = [...wsSetup.tokens].filter(([other, h]) => other !== name && h?.token === token).map(([other]) => other);
+
+  return [...new Set([...trees, ...handed])];
+}
+
+/** token-revoke.mjs, over this node's trees and the informer's Installations. */
+const tokenRevoke = tokenRevokeFor({
+  held:    wsTokensHeld,
+  holders: wsTokenHolders,
+  // Gone only when the copy can say so (null, not undefined) and no tree of it is left.
+  gone:    (workspace) => kube.get('instances', workspace) === null && !fs.existsSync(path.join(WORKSPACES_ROOT, workspace)),
+  fetch:   (...args) => fetch(...args),
+  log:     (line) => console.log(`[dev-api] ${ line }`),
+});
+
+/**
+ * The last removals, newest last, with what became of their artifacts and tokens: `keeps` on GET
+ * /housekeeping, which is how a check sees that a deleted workspace's artifacts were kept once.
+ */
+const wsKeeps = [];
+
+function wsKept(entry) {
+  wsKeeps.push({ at: new Date().toISOString(), ...entry, tokens: (entry.tokens || []).map(({ token, result }) => ({ token, result })) });
+  wsKeeps.splice(0, Math.max(0, wsKeeps.length - 50));
+}
+
 /**
  * Remove a workspace, all of it: its conversations (in the agent pod, which nothing else takes),
  * its tools, its Installation (whose Bundle takes the namespace), its shares, the credentials
- * binding in dev-system, a namespace left with no Installation to take it, and - `tree` - its tree
- * on the node, its artifacts kept first under .artifacts. Each part on its own: one that is already
- * gone, or will not go, does not keep the rest. 404 only when there is nothing of it at all.
+ * binding in dev-system, a namespace left with no Installation to take it, the Rancher token minted
+ * for it (step 21, token-revoke.mjs), and - `tree` - its tree on the node, its artifacts kept first
+ * under .artifacts. Each part on its own: one that is already gone, or will not go, does not keep
+ * the rest. 404 only when there is nothing of it at all.
  *
  * With `tree` it is gone from the list as this answers, and stays gone: the tree is taken once the
  * workspace's pod has stopped (wsTeardown), not while it can still write to it.
@@ -16053,6 +16078,10 @@ async function workspaceDelete(name, { tree = false } = {}) {
     wsDeletingMark(name, { at: new Date().toISOString(), step: 'started', tree: true });
     wsListMoved(name);
   }
+  // Its Rancher token, read before the handed one is forgotten below and while the tree is surely
+  // there, and deleted beside the rest. Never thrown: Rancher's answer does not hold the delete up.
+  const revoking = tokenRevoke.revoke(name, wsTokensHeld(name)).catch(() => []);
+
   // A setup carrying it stops at its next step: the record it holds is no longer the one here.
   wsSetupForget(name);
   wsSetup.tokens.delete(name);
@@ -16084,6 +16113,9 @@ async function workspaceDelete(name, { tree = false } = {}) {
   if (!instance && hasNamespace) {
     await k8s(`/api/v1/namespaces/${ namespace }`, { method: 'DELETE' }).catch(() => null);
   }
+  const tokens = await revoking;
+
+  wsKept({ name, by: 'delete', tokens });
   if (tree) {
     wsTeardownKick(name);
   }
@@ -16094,6 +16126,7 @@ async function workspaceDelete(name, { tree = false } = {}) {
     deleted:       true,
     removing:      tree || undefined,
     conversations: gone.length,
+    tokens:        tokens.map(({ token, result }) => ({ token, result })),
     tree:          tree ? (hasTree ? 'removing' : 'none') : hasTree ? 'kept' : 'none',
     note:          tree
       ? 'Removed from the list. Its tree goes once its pod has stopped; its artifacts are kept under .artifacts.'
@@ -16102,32 +16135,31 @@ async function workspaceDelete(name, { tree = false } = {}) {
 }
 
 /**
- * A workspace's tree, off the node: its artifacts hardlinked under .artifacts first (they are the
- * evidence comments point at), then the rest. Run in the agent pod, which has the trees mounted and
- * owns them; the name is checked, since this ends in `rm -rf`.
+ * A workspace's tree, off the node: the Rancher token its `.env` holds deleted (step 21; once already
+ * by its DELETE, so normally nothing is asked), its artifacts kept under .artifacts by housekeeping.mjs's
+ * captureArtifacts, the one keeper, and then the rest, from here: this pod mounts the same hostPath the
+ * agent pod does, and the sweep has always removed trees from here the same way. A capture that fails
+ * is said and the tree goes anyway, because a person asked for this delete (the sweep, which nobody
+ * asked, keeps the tree instead). The name is checked, since this ends in `rm -rf`.
  */
-async function removeTree(name) {
+async function removeTree(name, by = 'tree') {
   if (!WORKSPACE_NAME.test(name)) {
     return false;
   }
-  const pod = await agentPod();
+  const tokens = await tokenRevoke.revoke(name).catch(() => []);
+  const artifacts = await captureArtifacts(housekeepingDeps, name).catch(() => false);
 
-  if (!pod) {
-    return false;
+  if (!artifacts) {
+    console.error(`[dev-api] workspace ${ name }: its artifacts could not be kept; its tree goes anyway, as its delete asked`);
   }
-  const at = new Date().toISOString();
-  // Its labels while the informer still holds its Installation (step 17), else its name.
-  const { issue, pr } = workspaceIdentity(name);
-  const out = await inAgent(pod, ['/bin/sh', '-c', [
-    'src="/workspaces/$1/artifacts"; dst="/workspaces/.artifacts/$1"',
-    'if [ -d "$src" ] && [ -n "$(ls -A "$src" 2>/dev/null)" ]; then',
-    '  mkdir -p "$dst" 2>/dev/null; cp -al "$src/." "$dst/" 2>/dev/null || cp -a "$src/." "$dst/" 2>/dev/null || true',
-    `  if [ -f "$dst/.set.json" ]; then sed -i 's/}[[:space:]]*$/,"capturedAt":"${ at }"}/' "$dst/.set.json" 2>/dev/null; else printf '%s' "{\\"workspace\\":\\"$1\\",\\"issue\\":${ issue },\\"pr\\":${ pr },\\"capturedAt\\":\\"${ at }\\"}" > "$dst/.set.json" 2>/dev/null; fi`,
-    'fi',
-    'rm -rf "/workspaces/$1" 2>/dev/null; [ -e "/workspaces/$1" ] && echo TREE-LEFT || echo TREE-GONE',
-  ].join('\n'), 'tree', name], 180_000).catch(() => '');
+  await removeInside(housekeepingDeps, WORKSPACES_ROOT, name);
+  const gone = !fs.existsSync(path.join(WORKSPACES_ROOT, name));
 
-  return out.includes('TREE-GONE');
+  wsKept({
+    name, by, artifacts: artifacts || 'failed', tokens, tree: gone ? 'gone' : 'left',
+  });
+
+  return gone;
 }
 
 // -- What the automations ask for ------------------------------------------------------------
@@ -17022,19 +17054,27 @@ const restIdle = singleFlight(async() => {
   }
 });
 
+/**
+ * What housekeeping.mjs works with here: the sweep, and removeTree, which keeps a deleted workspace's
+ * artifacts with the same capture (step 21), so every kept set is one copy with one tag.
+ */
+const housekeepingDeps = {
+  fs,
+  path,
+  root:      WORKSPACES_ROOT,
+  // What a tree's artifacts are about, from its Installation's labels (step 17); a tree alone by its name.
+  numbersIn: (name) => {
+    const { issue, pr } = workspaceIdentity(name);
+
+    return { issue, pr };
+  },
+  run:       runForHousekeeping,
+  now:       Date.now,
+};
+
 const sweepOnce = singleFlight(async() => {
   const report = await sweepHousekeeping({
-    fs,
-    path,
-    root:          WORKSPACES_ROOT,
-    // What a tree's artifacts are about, from its Installation's labels (step 17); a tree alone by its name.
-    numbersIn:     (name) => {
-      const { issue, pr } = workspaceIdentity(name);
-
-      return { issue, pr };
-    },
-    run:           runForHousekeeping,
-    now:           Date.now,
+    ...housekeepingDeps,
     listInstances: () => installations(HOUSEKEEPER),
     // From memory, with `at` as when it was last checked: housekeeping trusts a recent one, and the
     // ConfigMap is now written only when the list changes.
@@ -17046,10 +17086,12 @@ const sweepOnce = singleFlight(async() => {
     endConversation:   endHeldConversation,
     reapClients:       reapTerminalClients,
     sweepImages:       sweepConversationImages,
+    // A gone workspace's tree takes the Rancher token minted for it along (step 21).
+    revokeToken:       async(name) => ({ tokens: (await tokenRevoke.revoke(name)).map(({ token, result }) => ({ token, result })) }),
   });
 
   lastHousekeeping = report;
-  if (report.tagged || report.trees.length || report.templates.length || report.conversations.length || report.clients.stuck || report.clients.idle || report.images?.owned || report.images?.loose || report.errors.length) {
+  if (report.tagged || report.trees.length || report.tokens.some((t) => t.tokens?.length) || report.templates.length || report.conversations.length || report.clients.stuck || report.clients.idle || report.images?.owned || report.images?.loose || report.errors.length) {
     console.log('[dev-api] housekeeping:', JSON.stringify(report));
   }
 

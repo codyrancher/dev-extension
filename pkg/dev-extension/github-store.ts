@@ -13,14 +13,12 @@
  * could and pushes it, so the page that made the change sees it at once - and so does every other.
  */
 import { reactive } from 'vue';
-import { clusterBase, devFetch } from './api';
+import { DEV_API, devFetch } from './api';
 import { watch } from './events';
 import { versionedStore } from './versioned-store.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
-
-const DEV_API = `${ clusterBase('local') }/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy`;
 
 /** One line of GET /github/items. Every field after `rev` is absent until the item has been read. */
 export interface GithubLine {

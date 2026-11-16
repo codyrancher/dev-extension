@@ -7,7 +7,7 @@
 // preview was built for.
 
 import {
-  devFetch, clusterBase, nodeAddress, workspaceNamespace, deleteWorkspace, missingCluster, DEV_SYSTEM_NAMESPACE
+  devFetch, clusterBase, nodeAddress, workspaceNamespace, deleteWorkspace, missingCluster, DEV_API,
 } from './api';
 import { LABEL_CLUSTER } from './config/constants';
 
@@ -176,7 +176,7 @@ export function shareTarballUrl(workspace: string, kind: ShareKind, base: string
   // endpoint for the whole of it.
   const query = routedFor ? `?base=${ encodeURIComponent(routedFor) }` : '';
 
-  return `${ base.replace(/\/$/, '') }/k8s/clusters/local/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/services/http:dev-api:8080/proxy/share/${ workspace }/${ kind }.tar.gz${ query }`;
+  return `${ base.replace(/\/$/, '') }${ DEV_API }/share/${ workspace }/${ kind }.tar.gz${ query }`;
 }
 
 export type ShareKind = 'dashboard' | 'storybook';

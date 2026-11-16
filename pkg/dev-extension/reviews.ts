@@ -19,7 +19,7 @@
 // the local store is the in-cluster API's ConfigMaps rather than the harness's sqlite.
 
 import {
-  devFetch, clusterBase, listAllWorkspaces
+  devFetch, DEV_API, listAllWorkspaces
 } from './api';
 import {
   listConversations, endConversation, queuePrompt, conversationHandle, Attachment, ProjectConversation
@@ -50,9 +50,6 @@ import { setPrFramesProbe } from './page-calls';
 type Json = any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Store = any;
-
-/** The in-cluster API, through the apiserver's service proxy; the same service the agents call. */
-const DEV_API = `${ clusterBase('local') }/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy`;
 
 export { DEV_API_IN_CLUSTER };
 

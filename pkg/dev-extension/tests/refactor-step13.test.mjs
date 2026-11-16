@@ -35,6 +35,7 @@ import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { step13Share, STEP13_SCATTERED, STEP12_DEV_API } from './step13-share.mjs';
 import { step14Share, STEP14_SCATTERED, STEP14_AGGREGATOR } from './step14-share.mjs';
 import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
+import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -515,18 +516,18 @@ test('the push: two tabs watching /prefs/<owner> both have a PATCH\'s key at onc
   assert.deepEqual(await h.ask('GET', `/prefs/${ ME }`, {}), { prefs: api.stored(ME) });
 });
 
-test('server.mjs: the instance and its publish, the PATCH and GET routes beside C4a\'s PUT, the floor, and the spec', () => {
+test('server.mjs: the instance and its publish, the PATCH and GET routes (C4a\'s PUT gone since step 21), the floor, and the spec', () => {
   assert.match(server, /import \{ prefsWritesFor \} from '\.\/prefs-writes\.mjs';/);
   assert.match(server, /const prefsWrites = prefsWritesFor\(\{\n\s+k8s, namespace: NAMESPACE, failure, publish: \(owner\) => hubPublish\(\(p\) => p === `\/prefs\/\$\{ owner \}`\),\n\}\);/);
-  const table = server.slice(server.indexOf("['PUT', /^\\/prefs\\/("));
-
-  assert.ok(table.startsWith("['PUT', /^\\/prefs\\/([a-z0-9][a-z0-9.-]{0,200})$/, async(m, url, body, req) => callerWrites.prefs(m[1], body, req)],"), 'C4a\'s PUT stays one release');
+  // C4a's whole-field PUT stayed one release for tabs from before this step, and went in step 21.
+  assert.ok(!server.includes("['PUT', /^\\/prefs\\/("), 'C4a\'s PUT is gone');
   assert.match(server, /\['PATCH', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/, async\(m, url, body, req\) => prefsWrites\.patch\(m\[1\], body, req\)\],/);
   assert.match(server, /\['GET', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/, async\(m\) => prefsWrites\.read\(m\[1\]\)\],/);
   assert.match(server, /\[\/\^\\\/prefs\\\/\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\$\/, 300_000\],/);
   const spec = server.slice(server.indexOf("'/prefs/{owner}': {"), server.indexOf("'/focus': {"));
 
-  assert.match(spec, /put: \{\n\s+operationId: 'writePrefs',[\s\S]*patch: \{\n\s+operationId: 'patchPrefs',[\s\S]*get: \{\n\s+operationId: 'readPrefs',/);
+  assert.match(spec, /^'\/prefs\/\{owner\}': \{\n\s+patch: \{\n\s+operationId: 'patchPrefs',[\s\S]*get: \{\n\s+operationId: 'readPrefs',/);
+  assert.doesNotMatch(spec, /writePrefs|put: \{/);
   // Every name the page gives the person's document is one the routes and the floor take.
   for (const principal of ['local://user-r4mdd', 'github_user://55104481', `activedirectory_user://CN=${ 'A'.repeat(60) },OU=x`]) {
     const owner = uiAggOwnerName(principal);
@@ -574,6 +575,7 @@ export const pushed = () => globalThis.prefs13.up;
 import { prefsPatchApply } from './prefs-patch.mjs';
 export const DEV_SYSTEM_NAMESPACE = 'dev-system';
 export const clusterBase = () => '/k8s/clusters/local';
+export const DEV_API = '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
 export const currentOwner = async() => '${ ME }';
 export async function devFetch(url, init = {}) {
   const it = globalThis.prefs13;
@@ -849,7 +851,7 @@ test('the size budgets hold: dev-api as sent, grown by step 13\'s pieces; the ag
   const share = step13Share(devSource);
 
   assert.ok(share > 6_000 && share < 11_000, `step 13's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED <= STEP12_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 13's`);
+  assert.ok(devSource.length - share - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED <= STEP12_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 13's`);
   for (const name of ['function prefsWritesFor(', 'function prefsPatchApply(', 'function prefsPatchCheck(', 'const PREFS_PATCH_FIELDS = ']) {
     assert.ok(devSource.includes(name), name);
   }

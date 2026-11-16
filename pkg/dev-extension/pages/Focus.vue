@@ -469,7 +469,7 @@ const spaceStatus = ref<Record<string, Json>>({});
 /**
  * The issue a workspace is the fix of, 0 for none: what its row says it is for (step 17, its
  * Installation's labels), not the number its name spells. A workspace this page has not listed is
- * read by its name, TRANSITIONAL.
+ * read by its name.
  */
 function issueOf(name: string): number {
   return identityOf(spaces.value.find((ws) => ws.name === name) || { name }).issue || 0;

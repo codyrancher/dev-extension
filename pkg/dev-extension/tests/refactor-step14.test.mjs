@@ -40,6 +40,7 @@ import {
   step14Share, STEP14_SCATTERED, STEP13_DEV_API, STEP14_AGGREGATOR,
 } from './step14-share.mjs';
 import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
+import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -369,7 +370,8 @@ test('server.mjs: the handler rewrites a keyed path after the forwarding hook, e
   }
   // Every write of a document publishes it (writeReview); the submit once, whatever came of it.
   assert.match(fnOf(server, 'async function writeReview('), /reviewDocs\.write\(repo, num, key, value\);\n\s+reviewPublish\(repo, num\);/);
-  assert.match(fnOf(server, 'function reviewPublish('), /p\.toLowerCase\(\) === topic \|\| p === `\/my-work\/pr\/\$\{ n \}\/comments` \|\| p === `\/my-work\/pr\/\$\{ n \}\/comments\/revision` \|\| p === `\/my-work\/pr\/\$\{ n \}\/review-run`\);\n\s+kickStatusTick\(\);/);
+  // The keyed topic alone since step 21; the number-only three were published too for one release.
+  assert.match(fnOf(server, 'function reviewPublish('), /hubPublish\(\(p\) => p\.toLowerCase\(\) === topic\);\n\s+kickStatusTick\(\);/);
   const submit = table.slice(table.indexOf("['POST', /^\\/my-work\\/pr\\/(?:(?!\\d+\\/)[\\w.-]+\\/[\\w.-]+\\/)?(\\d+)\\/review\\/submit$/"));
 
   assert.match(submit, /\} finally \{\n\s+\/\/[^\n]+\n\s+reviewPublish\(repo, num\);/);
@@ -386,14 +388,19 @@ test('server.mjs: the handler rewrites a keyed path after the forwarding hook, e
 
 // ── The hub topic ───────────────────────────────────────────────────────────────────────────────
 
-test('the hub: the review document is a topic on a floor, the composite /my-work/pr/{n} is none and nothing publishes it, and the old tabs\' topics stay a release', () => {
+test('the hub: the review document is a topic on a floor, the composite /my-work/pr/{n} is none and nothing publishes it, and the old tabs\' topics went after their release', () => {
   const watchable = server.slice(server.indexOf('const WATCHABLE = ['), server.indexOf('\n];\n', server.indexOf('const WATCHABLE = [')));
 
   assert.match(watchable, /\[\/\^\\\/my-work\\\/pr\\\/\[\\w\.-\]\+\\\/\[\\w\.-\]\+\\\/\\d\+\\\/review\$\/, 15_000\],/);
   assert.doesNotMatch(watchable, /\[\/\^\\\/my-work\\\/pr\\\/\\d\+\$\/, /);
+  // The number-only `/comments`, `/comments/revision` and `/review-run` stayed a release for tabs from
+  // before step 14 and went in step 21, with the revision route; the number-only routes themselves stay,
+  // since the skills in ai-skills-priv call them.
   for (const old of ['comments$/, 2_500', 'comments\\/revision$/, 2_500', 'review-run$/, 5_000']) {
-    assert.ok(watchable.includes(old), old);
+    assert.ok(!watchable.includes(old), old);
   }
+  assert.doesNotMatch(server, /comments\\\/revision\$\/|'\/my-work\/pr\/\{num\}\/comments\/revision'|prCommentsRevision/);
+  assert.match(server, /\['GET', \/\^\\\/my-work\\\/pr\\\/\(\\d\+\)\\\/comments\$\/, /, 'the number-only read the skills call stays');
   const topics = built({}, fnOf(server, 'function githubTopics('), ['githubTopics']).githubTopics({
     repo: 'o/r', number: 5, kind: 'pr',
   });
@@ -407,7 +414,7 @@ test('the hub: the review document is a topic on a floor, the composite /my-work
   assert.match(server, /setInterval\(reviewDocUnwatch, 60_000\)\.unref\(\);/);
 });
 
-test('the hub publishes a document\'s write to its keyed topic and the old tabs\' number-only ones, whatever case the page named it in', () => {
+test('the hub publishes a document\'s write to its keyed topic alone (the old tabs\' number-only ones went in step 21), whatever case the page named it in', () => {
   const picked = [];
   const { reviewPublish } = built({
     hubPublish: (test) => picked.push(test), kickStatusTick: () => picked.push('tick'), reviewDocTopic,
@@ -420,7 +427,7 @@ test('the hub publishes a document\'s write to its keyed topic and the old tabs\
   assert.deepEqual([
     '/my-work/pr/rancher/virtual-clusters-ui/222/review', '/my-work/pr/Rancher/Virtual-Clusters-UI/222/review', '/my-work/pr/rancher/dashboard/222/review',
     '/my-work/pr/222/comments', '/my-work/pr/222/comments/revision', '/my-work/pr/222/review-run', '/my-work/pr/2222/comments', '/my-work/pr/222',
-  ].filter((p) => pick(p)), ['/my-work/pr/rancher/virtual-clusters-ui/222/review', '/my-work/pr/Rancher/Virtual-Clusters-UI/222/review', '/my-work/pr/222/comments', '/my-work/pr/222/comments/revision', '/my-work/pr/222/review-run']);
+  ].filter((p) => pick(p)), ['/my-work/pr/rancher/virtual-clusters-ui/222/review', '/my-work/pr/Rancher/Virtual-Clusters-UI/222/review']);
 });
 
 // ── The submit ──────────────────────────────────────────────────────────────────────────────────
@@ -1025,7 +1032,7 @@ test('the sizes: dev-api as sent under its budget and grown by step 14\'s pieces
   const share = step14Share(devSource);
 
   assert.ok(share > 20_000 && share < 40_000, `step 14's pieces are ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED <= STEP13_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 14's`);
+  assert.ok(devSource.length - share - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED <= STEP13_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 14's`);
   // The modules are inlined, the page's GitHub client is not.
   for (const name of ['function reviewDocsFor(', 'function reviewSubmitFor(', 'function resolveAnchors(', 'function prRepoOf(']) {
     assert.ok(devSource.includes(name), name);

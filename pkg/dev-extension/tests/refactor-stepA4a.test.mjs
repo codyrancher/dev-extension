@@ -1030,7 +1030,8 @@ test('dev-api execs none of a conversation\'s lifecycle, and since A5a neither i
     startAutoRun:            ['sh -c'],
     stopAutoRun:             ['sh -c'],
     inAgent:                 ['argv'],
-    removeTree:              ['sh -c'],
+    // removeTree's own capture-and-remove script went in step 21: housekeeping.mjs keeps the artifacts
+    // and takes the tree from dev-api's own mount, as the sweep always has.
     askAgentSessions:        ['sessions.sh'],
     readPlanUsage:           ['plan-usage.mjs'],
     sweepConversationImages: ['sessions.sh sweep-images'],

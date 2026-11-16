@@ -648,8 +648,11 @@ async function pageUrls(origin) {
     `import { uiAggStreamUrl } from '${ pathToFileURL(path.join(PKG, 'ui-aggregator-stream.mjs')).href }';`,
     `const window = { location: { origin: ${ JSON.stringify(origin) } } };`,
     'const clusterBase = (cluster: string) => `/k8s/clusters/${ cluster }`;',
-    lineOf(conversations, 'const STUDIO_CLUSTER ='),
-    lineOf(conversations, 'const DEV_API ='),
+    // dev-api's base URL as api.ts ships it since step 21 (DEV_API), which conversations.ts imports.
+    lineOf(read('api.ts'), 'const PROXIED_API ='),
+    "const DEV_SYSTEM_NAMESPACE = 'dev-system';",
+    fnOf(read('api.ts'), 'export function devApiOn('),
+    lineOf(read('api.ts'), 'export const DEV_API =').replace('DEFAULT_CLUSTER', "'local'"),
     `export ${ fnOf(conversations, 'function conversationPath(') }`,
     fnOf(conversations, 'export function conversationTerminalUrl('),
     fnOf(conversations, 'export function conversationChatUrl('),

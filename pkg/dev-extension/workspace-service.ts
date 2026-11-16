@@ -11,15 +11,13 @@
  * here as it moves. See dev-api/workspace-setup.mjs.
  */
 import { reactive } from 'vue';
-import { clusterBase, devFetch } from './api';
+import { DEV_API, devFetch } from './api';
 import { watch } from './events';
 import type { ConversationOrigin } from './agent';
 import { versionedStore } from './versioned-store.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
-
-const DEV_API = `${ clusterBase('local') }/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy`;
 
 /** The first message a request starts a conversation with. See setupRequest in workspace-setup.mjs. */
 export interface FirstMessage {

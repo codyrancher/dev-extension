@@ -392,8 +392,7 @@ function empty(): WorkspaceStatus {
 
 /**
  * What a workspace is for: since step 17 its Installation's labels, as its row in the list this tab
- * holds carries them (api.ts, workspaceIdentity); TRANSITIONAL, what its name says before that list
- * has come or from a dev-api before step 17.
+ * holds carries them (api.ts, workspaceIdentity); what its name says before that list has come.
  */
 function numbers(name: string): { pr: number; issue: number; bug: string } {
   const { pr = 0, issue = 0, bug = '' } = workspaceIdentity(name);

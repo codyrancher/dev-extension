@@ -24,8 +24,8 @@
 #   ~/.rancher/env      RANCHER_TOKEN and the two addresses, for curl
 #
 # One token reaches all of it, which is the point of doing it this way rather than per API:
-# Rancher's own /v1 and /v3, the apiserver under /k8s/clusters/local, the Studio's service, and
-# any extension in the API registry, since a registry entry's URL is a path on the same host.
+# Rancher's own /v1 and /v3, the apiserver under /k8s/clusters/local, and any extension in the
+# API registry, since a registry entry's URL is a path on the same host.
 #
 # It never fails loudly. A pod whose Secret has not been written yet - nobody has opened the
 # panel since it was created - is a pod with no Rancher identity, which is a thing to say on the
@@ -34,17 +34,11 @@ set -e
 
 HOME_DIR=${1:-/workspace/.home}
 
-# The pod's own namespace, read rather than named: this pod moved from `extension-studio` to
-# `dev-agents` and a script that names one of them is wrong in a pod of the other. The
-# ServiceAccount's own namespace file is the pod's, whichever that is.
+# The pod's own namespace, read rather than named: the ServiceAccount's own namespace file is the
+# pod's, whichever that is. (The pod moved out of Extension Studio's namespace, which read another
+# Secret's name; Studio was removed on 2026-11-12, and that branch with it in step 21.)
 NAMESPACE=$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace 2>/dev/null || echo dev-agents)
 SECRET=${AGENT_CREDENTIAL_SECRET:-agent-credential}
-
-# A pod still in the old namespace reads the old name, so the same script serves both until every
-# pod has rolled.
-if [ "$NAMESPACE" = extension-studio ]; then
-  SECRET=extension-studio-agent-credential
-fi
 
 say() {
   echo "[rancher] $1"

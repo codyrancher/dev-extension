@@ -3,9 +3,8 @@
 //
 // Every pane in this Rancher that opens onto a pod should be *this* pane: the same exec
 // subresource, the same cookie the browser already has, the same reconnect, image paste and
-// clickable paths. Extension Studio's editor opens one onto each dev-server pod; the Dev
-// extension opens them onto the agent pod's conversations - a workspace's list, a review agent,
-// a discussion under one comment. None of them import this bundle, and none of them copy it:
+// clickable paths. The Dev extension opens them onto the agent pod's conversations - a
+// workspace's list, a review agent, a discussion under one comment. None of them import this bundle, and none of them copy it:
 // the component is put on `window`, which is the one thing every bundle in the page shares,
 // with a version beside it and an event when it lands.
 //
@@ -23,19 +22,14 @@ import {
 import type { ConversationOrigin, AgentActivity, PodConversation } from './agent';
 import { AGENT_NS } from './pod';
 
-/** Where the API is: `window.__agents`. */
-export const AGENTS_GLOBAL = '__agents';
-
 /**
- * The name Extension Studio put it under while it owned this code (0.5.92 and 0.5.93). Kept as
- * an alias for one release, so a page that loads this bundle beside an older Dev extension is a
- * page where the terminals still work.
+ * Where the API is: `window.__agents`. Extension Studio's name for it, `__extensionStudio`, went in
+ * step 21 of the data-model refactor: Studio was removed on 2026-11-12, and nothing else reads it.
  */
-export const LEGACY_GLOBAL = '__extensionStudio';
+export const AGENTS_GLOBAL = '__agents';
 
 /** Fired on `window` when the API is installed, for a bundle that loaded before this one did. */
 export const AGENTS_READY_EVENT = 'agents:ready';
-export const LEGACY_READY_EVENT = 'extension-studio:ready';
 
 export interface AgentsBrowserApi {
   /** This extension's package version, for a caller that needs a feature a given version added. */
@@ -143,9 +137,7 @@ export function installBrowserApi(version: string): AgentsBrowserApi {
   const w = window as unknown as Record<string, unknown>;
 
   w[AGENTS_GLOBAL] = api;
-  w[LEGACY_GLOBAL] = api;
   window.dispatchEvent(new CustomEvent(AGENTS_READY_EVENT, { detail: api }));
-  window.dispatchEvent(new CustomEvent(LEGACY_READY_EVENT, { detail: api }));
 
   return api;
 }

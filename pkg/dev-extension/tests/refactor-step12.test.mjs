@@ -36,6 +36,7 @@ import { step12Share, STEP12_SCATTERED, STEP11_DEV_API } from './step12-share.mj
 import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
 import { step14Share, STEP14_SCATTERED, STEP14_AGGREGATOR } from './step14-share.mjs';
 import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
+import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -216,7 +217,7 @@ test('acquire, renew, and a loss on a conflict: the holder stops at once, and na
   assert.equal(a.report().conflicts, 1);
   assert.equal(a.nextMs(), HOLDER_LEASE_TRY_MS, 'a process without it looks every 5 s');
   api.log.length = 0;
-  assert.deepEqual(await a.target(), { pod: 'dev-api-b', ip: '10.42.0.6', legacy: false }, 'the write goes to the process the Lease names');
+  assert.deepEqual(await a.target(), { pod: 'dev-api-b', ip: '10.42.0.6' }, 'the write goes to the process the Lease names');
   assert.deepEqual(api.log, [`GET ${ LEASE }`], 'read, and not written: it is live');
   assert.equal(a.holderPod(), 'dev-api-b');
 });
@@ -263,7 +264,7 @@ test('expiry: a holder that stops renewing is taken over 45 s after it was last 
   clock.t = T0 + 1_000;
   await b.attempt();
   assert.equal(b.holds(), false);
-  assert.deepEqual(await b.target(), { pod: 'dev-api-a', ip: '10.42.0.5', legacy: false });
+  assert.deepEqual(await b.target(), { pod: 'dev-api-a', ip: '10.42.0.5' });
 
   // a stops renewing (a process that hangs, or a node that went away). 43 s after b first saw it: still a's.
   clock.t = T0 + 44_000;
@@ -324,7 +325,7 @@ test('a stop lets the Lease go, so the next process takes it at once; the stoppi
   await a.release();
   clock.t += 60_000;
   api.log.length = 0;
-  assert.deepEqual(await a.target({ fresh: true }), { pod: 'dev-api-b', ip: '10.42.0.6', legacy: false });
+  assert.deepEqual(await a.target({ fresh: true }), { pod: 'dev-api-b', ip: '10.42.0.6' });
   assert.ok(api.log.every((l) => l.startsWith('GET')), api.log.join(', '));
   assert.equal(a.seen.took, 1);
 
@@ -375,77 +376,22 @@ test('a renewal that fails stops the holder at once; the next look takes its own
   assert.equal(a.report().transitions, 3, 'took, lost, took');
 });
 
-test('0.3.795 beside it: a fresh lease.json naming another process holds it; a process here mirrors its own name and takes it back on a stop', async() => {
+test('since step 21 lease.json is neither read nor written: the keeper takes the Lease whatever the file says, and mirrors nothing', async() => {
+  // Step 12 kept the file one release for 0.3.795, which knew only it: a fresh one naming another process
+  // held the lease, and the holder wrote its own name there too. Step 21 dropped both.
   const api = fakeApiserver();
   const clock = { t: T0 };
-  const file = { value: { holder: 'dev-api-old', at: new Date(T0).toISOString() } };
-  const legacy = {
-    read:   () => (file.value ? clone(file.value) : null),
-    write:  (v) => {
-      file.value = clone(v);
-    },
-    remove: () => {
-      file.value = null;
-    },
-  };
-  const resolved = [];
-  const b = keeperFor(api, clock, 'dev-api-b', '10.42.0.6', {
-    legacy,
-    resolve: async(pod) => {
-      resolved.push(pod);
+  const b = keeperFor(api, clock, 'dev-api-b', '10.42.0.6');
 
-      return pod === 'dev-api-old' ? '10.42.0.4' : '';
-    },
-  });
-
-  // The upgrade's roll: the old process renews the file every 5 s; the new one takes nothing.
-  clock.t = T0 + 1_000;
   await b.attempt();
-  assert.equal(b.holds(), false);
-  assert.deepEqual(api.log, [`GET ${ LEASE }`], 'read; no Lease made while the file is held');
-  assert.deepEqual(await b.target(), { pod: 'dev-api-old', ip: '10.42.0.4', legacy: true }, 'the old holder, found by its pod');
-  assert.deepEqual(resolved, ['dev-api-old']);
-  assert.equal(b.report().olderHolder >= 1, true);
+  assert.equal(b.holds(), true, 'taken at the first look; no file was asked');
+  assert.deepEqual(await b.target(), { self: true, pod: 'dev-api-b', ip: '10.42.0.6' });
+  assert.ok(!('olderHolder' in b.report()), 'no count of a file holder');
+  const keeper = read('dev-api/holder-lease.mjs');
 
-  // Its stop removes the file (releaseAutoLease); the next look makes the Lease, and mirrors this name.
-  file.value = null;
-  clock.t += 2_000;
-  await b.attempt();
-  assert.equal(b.holds(), true);
-  assert.deepEqual(file.value, { holder: 'dev-api-b', ip: '10.42.0.6', at: new Date(clock.t).toISOString() });
-  clock.t += 15_000;
-  await b.attempt();
-  assert.equal(file.value.at, new Date(clock.t).toISOString(), 'the mirror is fresh for 0.3.795, whose rule is 45 s');
-
-  // A file the old process stopped renewing without removing (it was killed): 45 s by its own `at`.
-  const api2 = fakeApiserver();
-  const file2 = { value: { holder: 'dev-api-old', at: new Date(T0).toISOString() } };
-  const c = keeperFor(api2, { t: T0 + 46_000 }, 'dev-api-c', '10.42.0.7', {
-    legacy: { read: () => file2.value, write: (v) => (file2.value = v), remove: () => (file2.value = null) },
-  });
-
-  await c.attempt();
-  assert.equal(c.holds(), true);
-
-  // A rollback's 0.3.795 that took the file anyway (this process could not write it): this one steps
-  // back and lets the Lease go, so no other process here believes it over the file.
-  file.value = { holder: 'dev-api-rolledback', at: new Date(clock.t).toISOString() };
-  clock.t += 1_000;
-  await b.attempt();
-  assert.equal(b.holds(), false);
-  assert.deepEqual(b.seen.lost, ['lease.json names dev-api-rolledback']);
-  assert.equal(api.lease().spec.holderIdentity, '');
-
-  // A stop takes the mirror back only when it is this process's.
-  file.value = { holder: 'dev-api-b', ip: '10.42.0.6', at: new Date(clock.t).toISOString() };
-  await b.release();
-  assert.equal(file.value, null);
-  file.value = { holder: 'someone-else', at: new Date(clock.t).toISOString() };
-  await b.release();
-  assert.equal(file.value.holder, 'someone-else');
+  assert.doesNotMatch(keeper.replace(/^\/\/.*$/gm, ''), /legacy|lease\.json|olderHolder|mirror/);
+  assert.doesNotMatch(server, /autoPath\('lease\.json'\)|older-holder|target\.legacy/);
 });
-
-// ── server.mjs's own take and loss, and the loops that read them ────────────────────────────────
 
 test('server.mjs: taking the lease loads the disk then starts the holder\'s work; losing it stops every holder-only loop at once', async() => {
   const calls = [];
@@ -625,9 +571,10 @@ test('server.mjs: every holder-only loop asks first, and the automations tick as
   }
   assert.match(fnOf(server, 'function autoLease() {'), /^function autoLease\(\) \{\n {2}return auto\.holder;\n\}/);
   assert.ok(!server.includes('releaseAutoLease'), 'the file lease is gone');
-  // lease.json is touched by the keeper's mirror alone, and read by the shadow's report (B4c pins it).
-  assert.equal((server.match(/autoPath\('lease\.json'\)/g) || []).length, 4, 'read, write and remove in the keeper; the shadow\'s recorder');
-  assert.match(server, /recorder: holderLease\.holderPod\(\),/);
+  // lease.json is touched by nothing since step 21: the keeper's mirror went, and the shadow's report
+  // names the keeper's holder as the events' report does.
+  assert.equal((server.match(/autoPath\('lease\.json'\)/g) || []).length, 0, 'no read, write or remove of the file');
+  assert.equal((server.match(/recorder: {1,3}holderLease\.holderPod\(\),/g) || []).length, 2, 'the events\' report and the shadow\'s');
   // The keeper is wired to the take and the loss, with this pod's name and address.
   const keeper = server.slice(server.indexOf('const holderLease = holderLeaseKeeper({'), server.indexOf('\n});\n', server.indexOf('const holderLease = holderLeaseKeeper({')));
 
@@ -1002,52 +949,11 @@ test('a holder that cannot be reached: 503 with when to send it again, and nothi
   }
 });
 
-test('0.3.795 holding the lease during the upgrade\'s roll: a page\'s write is passed to it; one known only by its address is refused rather than misread', async() => {
-  const api = fakeApiserver();
-  const port = await freePort();
-  const got = [];
-  // The old process: it reads no hop and no first address, and makes whatever it is sent.
-  const old = http.createServer((req, res) => {
-    const chunks = [];
-
-    req.on('data', (c) => chunks.push(c));
-    req.on('end', () => {
-      got.push({ path: req.url, headers: req.headers, body: Buffer.concat(chunks).toString('utf8') });
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end('{"record":{"stage":"submitted"}}');
-    });
-  });
-
-  await new Promise((resolve) => old.listen(port, '127.0.0.4', resolve));
-  const file = { holder: 'dev-api-old', at: new Date().toISOString() };
-  const b = await devApiLike({
-    pod: 'dev-api-b', ip: '127.0.0.2', port, api, disk: new Map(),
-  });
-  const keeper = holderLeaseKeeper({
-    call: api.call, namespace: 'dev-system', pod: 'dev-api-b', ip: '127.0.0.2', legacy: { read: () => file, write: () => {}, remove: () => {} }, resolve: async() => '127.0.0.4',
-  });
-
-  b.keeper.attempt = keeper.attempt;
-  b.keeper.target = keeper.target;
-  try {
-    const page = await ask('127.0.0.2', port, 'PUT', '/workspaces/lte-pr-1/stage', { headers: PAGE, body: '{"stage":"submitted"}' });
-
-    assert.equal(page.status, 200);
-    assert.deepEqual(page.body, { record: { stage: 'submitted' } });
-    assert.equal(got.length, 1);
-    assert.equal(got[0].headers['x-dev-caller'], CALLER);
-    const agent = await ask('127.0.0.2', port, 'PUT', '/workspaces/lte-pr-1/stage', { body: '{"stage":"submitted"}' });
-
-    assert.equal(agent.status, 503);
-    assert.equal(agent.headers[WRITE_FORWARD_BUSY], 'older-holder');
-    assert.match(agent.body.error, /dev-api-old, a dev-api from before step 12/);
-    assert.equal(got.length, 1, 'not sent');
-    assert.deepEqual(b.counter.report().refused, { [STAGE]: { 'older-holder': 1 } });
-    assert.deepEqual(api.leases.size, 0, 'no Lease made while the file is held');
-  } finally {
-    await b.close();
-    await new Promise((resolve) => old.close(resolve));
-  }
+test('a holder from before step 12 is no case since step 21: no write is refused as `older-holder`', () => {
+  // 0.3.795 could not read `x-dev-api-from`, so a write known only by its address was refused rather than
+  // passed to it during step 12's upgrade; nothing older than step 12 runs beside a release now.
+  assert.doesNotMatch(read('dev-api/write-forward.mjs'), /older-holder/);
+  assert.doesNotMatch(fnOf(server, 'async function holderWrite('), /older-holder|legacy/);
 });
 
 test('the hand-over in a roll: the old holder lets go; a write sent to it comes back, and the new process takes the lease and makes it; one still landing on the old one goes to the new', async() => {
@@ -1179,7 +1085,7 @@ const WRITES = [
   ['PUT /automations/team', true], ['POST /workspaces/w-1/status/refresh', true],
   ['POST /automations/runs/rabcdefghij12/stop', true], ['POST /automations/a-1/run', true], ['DELETE /automations/a-1/runs', true],
   ['PUT /automations/a-1', true], ['DELETE /automations/a-1', true],
-  ['POST /workspaces', true], ['PUT /prefs/user-1', true], ['PATCH /prefs/user-1', true], ['PUT /workspaces/w-1/stage', true],
+  ['POST /workspaces', true], ['PATCH /prefs/user-1', true], ['PUT /workspaces/w-1/stage', true],
   ['POST /workspaces/w-1/setup/retry', true], ['POST /workspaces/w-1/rancher-token', true], ['POST /workspaces/w-1/rancher-token/claim', true],
   ['POST /workspaces/w-1/presence', true], ['POST /workspaces/w-1/prepare', true], ['POST /workspaces/w-1/running', true],
   ['PUT /workspaces/w-1/role', true], ['DELETE /workspaces/w-1', true],
@@ -1292,7 +1198,7 @@ test('the size budgets hold: dev-api as sent, grown by step 12\'s pieces; the ag
   const share = step12Share(devSource);
 
   assert.ok(share > 15_000 && share < 24_000, `step 12's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED <= STEP11_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 12's`);
+  assert.ok(devSource.length - share - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED <= STEP11_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 12's`);
   for (const name of ['function holderLeaseKeeper(', 'function writeForwardSend(', 'async function holderWrite(', 'function holderTook(', 'function holderLost(why) {']) {
     assert.ok(devSource.includes(name), name);
   }

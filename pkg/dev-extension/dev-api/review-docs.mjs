@@ -266,17 +266,6 @@ export function reviewDocsFor({
     }
   }
 
-  /** When a file of the document last changed, and its size: `{ at, size }`, zero for none. */
-  function stat(repo, num, file) {
-    try {
-      const seen = fs.statSync(path.join(home(repo, num).dir, file));
-
-      return { at: Math.round(seen.mtimeMs), size: seen.size };
-    } catch {
-      return { at: 0, size: 0 };
-    }
-  }
-
   /**
    * The whole document as its topic carries it. `rev` is the newest change to any of its files, in
    * microseconds, so two writes a millisecond apart are still two revisions; 0 for a document nobody
@@ -359,7 +348,7 @@ export function reviewDocsFor({
   }
 
   return {
-    home, read, write, stat, doc, reposWith, turn, legacyOwner, workspaceOf, keyedDir, legacyDir,
+    home, read, write, doc, reposWith, turn, legacyOwner, workspaceOf, keyedDir, legacyDir,
   };
 }
 

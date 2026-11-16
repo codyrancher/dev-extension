@@ -6,7 +6,9 @@
 // a ConfigMap of their own in dev-system, beside their secrets, for the same reason the secrets
 // are per person: a colleague's clutter is not yours to tidy.
 
-import { devFetch, currentOwner, DEV_SYSTEM_NAMESPACE, clusterBase } from './api';
+import {
+  devFetch, currentOwner, DEV_SYSTEM_NAMESPACE, DEV_API, clusterBase,
+} from './api';
 import { watch as watchPath, pushed } from './events';
 import { setPrefsProbe } from './page-calls';
 import { prefsPatchApply, prefsPatchGet } from './prefs-patch.mjs';
@@ -102,7 +104,7 @@ type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const BASE = clusterBase('local');
 
 /** dev-api's preferences route by its service proxy; devFetch sends a write to it through ui-aggregator-api. */
-const DEV_API_PREFS = `${ BASE }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/services/http:dev-api:8080/proxy/prefs/`;
+const DEV_API_PREFS = `${ DEV_API }/prefs/`;
 
 async function prefsName(): Promise<string> {
   return `dev-prefs-${ await currentOwner() }`;

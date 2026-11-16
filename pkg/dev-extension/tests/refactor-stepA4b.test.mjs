@@ -1093,10 +1093,10 @@ const ALLOWED = {
   // on a pod that is not the agent pod.
   'pod.ts ':                    { writeImageToPod: ['inPod'], statPodPath: ['inPod'], listPodEntries: ['inPod'], listPodDir: ['inPod'], readPodFileBase64: ['inPod'] },
   'workspace-tools.ts':         { ran: ['podExecDetail'] },
-  // Step 11 and step 21: the node's housekeeping a tab does when dev-api is not doing it, and the
-  // artifacts kept on a delete that nothing calls any more.
+  // Step 11: the node's housekeeping a tab does when dev-api is not doing it. The artifacts kept on a
+  // delete that nothing called any more (removeWorkspaceTree, captureWorkspaceArtifacts) went in step 21.
   'api.ts ':                    {
-    tagWorkspaceArtifacts: ['inAgentPod'], pruneModuleTemplates: ['inAgentPod'], removeWorkspaceTree: ['inAgentPod'], captureWorkspaceArtifacts: ['inAgentPod'],
+    tagWorkspaceArtifacts: ['inAgentPod'], pruneModuleTemplates: ['inAgentPod'],
   },
 };
 

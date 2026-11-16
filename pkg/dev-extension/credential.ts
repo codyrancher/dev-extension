@@ -14,12 +14,10 @@
 //
 //   Rancher's own API          $RANCHER_URL/v1/..., /v3/...
 //   Kubernetes                 $RANCHER_URL/k8s/clusters/local, as a kubeconfig
-//   the Studio's service       http://extension-studio-api:8006 directly, in-cluster
 //   a registered extension     $RANCHER_URL + the registry entry's url, which is a path on it
 //
-// The direct address for the service is not an optimisation. Rancher's proxy consumes the
-// Authorization header on the way through - which is why the browser authenticates with the
-// R_SESS cookie instead - so a token sent through the proxy arrives as no credential at all.
+// (Extension Studio's service was a fourth, reached directly in-cluster; Studio was removed on
+// 2026-11-12.)
 //
 // Two things to be clear about rather than quiet about. This puts a named person's Rancher
 // credential in a pod that any admin can exec into, and all panes run as one user, so it is not
@@ -33,13 +31,7 @@ import { notePageWrite } from './page-calls';
 import { uiAggKubePath, uiAggKubeWriteOr } from './ui-aggregator-write.mjs';
 import { UI_AGG_AGENT_CREDENTIALS } from './ui-aggregator-api/names.mjs';
 
-/**
- * The Secret the pod reads. One object, replaced, rather than one per person or per pane.
- *
- * In `dev-agents` beside the pod that reads it. The copy this extension used to keep in the
- * Studio's namespace is carried across once, on the way past - see retireStudioAgent - because a
- * pod that comes up without it has no credential until somebody opens the panel again.
- */
+/** The Secret the pod reads, in `dev-agents` beside it. One object, replaced, rather than one per person or per pane. */
 export const AGENT_CREDENTIAL_SECRET = 'agent-credential';
 
 /**

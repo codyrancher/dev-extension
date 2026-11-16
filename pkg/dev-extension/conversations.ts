@@ -20,7 +20,7 @@
 // pane is drawn with. Nothing here holds a credential or opens a socket of its own.
 
 import {
-  workspaceNamespace, workspacePod, WORKSPACE_CONTAINER, clusterBase, devFetch
+  workspaceNamespace, workspacePod, WORKSPACE_CONTAINER, DEV_API, devFetch
 } from './api';
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -38,9 +38,6 @@ import { forkTitle } from './pane-fork.mjs';
 import { socketAskSegment } from './socket-ask.mjs';
 import { uiAggStreamUrl } from './ui-aggregator-stream.mjs';
 import { watch as watchPath, pushed } from './events';
-
-/** Where the agents extension's API is. The agents extension made the agent pod, so this is its cluster. */
-const STUDIO_CLUSTER = 'local';
 
 /** How to open a terminal on one conversation, and what it is: the workspace and the id. */
 export interface Attachment {
@@ -107,9 +104,6 @@ export async function listConversations(workspace: string): Promise<ProjectConve
     id: session.id, title: session.title, cli: session.cli || '', attach: attachment(workspace, session.id, pod, session.cli === 'agy' ? 'agy' : 'claude'),
   }));
 }
-
-/** The in-cluster API, addressed from here rather than through reviews.ts, which imports this file. */
-const DEV_API = `${ clusterBase(STUDIO_CLUSTER) }/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy`;
 
 export interface ConversationNow {
   id: string;
@@ -715,16 +709,13 @@ export async function startPaneDetached(workspace: string, id: string, cli = '')
 
 // ── The agents extension's browser API ──────────────────────────────────────────────────────
 //
-// The agents extension puts its terminal, and the agent pod behind it, on `window.__agents`
-// (Extension Studio 0.5.92 to 0.5.93 put the same on `window.__extensionStudio`). Every pane
-// this extension shows is that component: the conversation list, the review agent docked over
+// The agents extension puts its terminal, and the agent pod behind it, on `window.__agents`.
+// Every pane this extension shows is that component: the conversation list, the review agent docked over
 // a pull request, a discussion under one comment. Borrowed rather than copied, so there is one
 // terminal in this dashboard and one place it is fixed.
 
 export const AGENTS_GLOBAL = '__agents';
-export const STUDIO_GLOBAL = '__extensionStudio';
 export const AGENTS_READY_EVENT = 'agents:ready';
-export const STUDIO_READY_EVENT = 'extension-studio:ready';
 
 /**
  * What to say when the conversation API is not on `window`.
@@ -774,7 +765,7 @@ export interface StudioBrowserApi {
 /** The agents extension's browser API, if its bundle has loaded. */
 export function studioApi(): StudioBrowserApi | null {
   const w = window as unknown as Record<string, unknown>;
-  const api = (w[AGENTS_GLOBAL] || w[STUDIO_GLOBAL]) as StudioBrowserApi | undefined;
+  const api = w[AGENTS_GLOBAL] as StudioBrowserApi | undefined;
 
   return api?.terminal?.component ? api : null;
 }
@@ -809,7 +800,6 @@ export function waitForStudio(timeoutMs = 15000): Promise<StudioBrowserApi | nul
     let deadline: ReturnType<typeof setTimeout> | null = null;
     const done = (api: StudioBrowserApi | null) => {
       window.removeEventListener(AGENTS_READY_EVENT, onReady);
-      window.removeEventListener(STUDIO_READY_EVENT, onReady);
       if (timer) {
         clearInterval(timer);
       }
@@ -821,7 +811,6 @@ export function waitForStudio(timeoutMs = 15000): Promise<StudioBrowserApi | nul
     const onReady = () => done(studioApi());
 
     window.addEventListener(AGENTS_READY_EVENT, onReady);
-    window.addEventListener(STUDIO_READY_EVENT, onReady);
     timer = setInterval(() => {
       const api = studioApi();
 

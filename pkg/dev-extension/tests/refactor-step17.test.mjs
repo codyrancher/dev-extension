@@ -28,6 +28,7 @@ import { isFixWorkspace } from '../stage-derive.mjs';
 import { issueStage } from '../issue-stage.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { step17Share, STEP17_SCATTERED, STEP14_DEV_API } from './step17-share.mjs';
+import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -268,8 +269,9 @@ test('a 41-character leased name is still leased: made without its prefix, label
   assert.deepEqual(identityOf(inst), {
     kind: 'fix', pr: 0, issue: 19999, bug: '', leased: true, labelled: true,
   });
-  // Unlabelled (TRANSITIONAL), its App still says so; a bare name cannot.
+  // Unlabelled, its App still says so (and since step 21 it is `other`, not its name's fix); a bare name cannot.
   assert.equal(identityOf(installation(LONG)).leased, true);
+  assert.equal(identityOf(installation(LONG)).kind, 'other');
   assert.equal(identityOf({ name: LONG }).leased, false);
   // The idle stop: its row carries the identity, so it is never a candidate however long it sits idle.
   const row = {
@@ -769,10 +771,9 @@ test('GET /workspaces/for: the workspaces that are the work, by their labels, ne
   }]);
   assert.deepEqual(ask('bug=sure-12').workspaces.map((w) => w.name), ['lte-sure-12'], 'a Jira key is one anywhere');
   assert.deepEqual(ask('bug=SURE-12&repo=rancher/dashboard').workspaces, [], 'unless a repository is named');
-  // TRANSITIONAL: an Installation with no labels yet, and a tree with no Installation, by their names.
-  assert.deepEqual(ask('pr=5').workspaces, [{
-    name: 'lte-pr-5', repo: DEFAULT, createdAt: '2026-11-01T00:00:00Z', kind: 'review', pr: 5, leased: true, labelled: false,
-  }]);
+  // A tree with no Installation, by its name. An Installation with no labels was read by its name too
+  // (TRANSITIONAL) until step 21, which made it `other`: it is no review of #5 to this route.
+  assert.deepEqual(ask('pr=5').workspaces, []);
   assert.deepEqual(ask(`repo=${ HARVESTER }&pr=9`).workspaces.map((w) => [w.name, w.labelled]), [['old-pr-9', false]]);
   assert.deepEqual(ask('pr=404').workspaces, [], 'no workspace is an answer');
   for (const bad of ['', 'pr=1&issue=2', 'repo=nope&pr=1', 'pr=abc']) {
@@ -785,7 +786,7 @@ test('GET /workspaces/for: the workspaces that are the work, by their labels, ne
   const spec = server.slice(server.indexOf("'/workspaces/for': {"), server.indexOf("'/workspaces/setup': {"));
 
   assert.match(spec, /operationId: 'workspacesFor'/);
-  for (const word of ['dev.rancher.io/kind', 'leased', 'repo', 'pr', 'issue', 'bug', 'labelled: false', 'TRANSITIONAL']) {
+  for (const word of ['dev.rancher.io/kind', 'leased', 'repo', 'pr', 'issue', 'bug', 'labelled: false']) {
     assert.ok(spec.includes(word), `the spec says ${ word }`);
   }
   // A read: nothing forwards it to the lease holder, and the aggregator is not asked to pass it.
@@ -817,7 +818,9 @@ test('dev-api reads the labels where it read names: the status tick, the registr
   assert.match(fnOf(server, 'function wsPrepareOnce('), /opts\.context \|\| identityContext\(workspaceIdentity\(name\)\)/);
   assert.match(fnOf(server, 'function workspaceForJira(key) {'), /return workspacesWith\(\{ bug: jiraKey\(key\) \}\)\[0\]\?\.name \|\| '';/);
   assert.match(server, /workspacesForPr: \(num\) => \[\.\.\.workspaceIdentities\(\)\.values\(\)\]\.filter\(\(w\) => w\.identity\.kind === 'review' && w\.identity\.pr === num\)\.map\(\(w\) => w\.name\),/);
-  assert.match(fnOf(server, 'async function removeTree('), /const \{ issue, pr \} = workspaceIdentity\(name\);/);
+  // removeTree keeps its artifacts with housekeeping's capture since step 21, whose numbers are these.
+  assert.match(fnOf(server, 'async function removeTree('), /captureArtifacts\(housekeepingDeps, name\)/);
+  assert.match(server, /numbersIn: \(name\) => \{\n\s+const \{ issue, pr \} = workspaceIdentity\(name\);/);
   // The name rules are gone from dev-api, but the one the B4c pin holds until its switch (about 2026-11-22):
   // automation-events.mjs's workspaceForItem, which tells an event's workspace for the automations' log.
   for (const gone of ['workspaceNumbers', 'nameContext', 'numbersIn(name)', 'LTE_PREFIX', "startsWith('lte-')"]) {
@@ -936,7 +939,7 @@ test('the sizes: dev-api as sent under its budget and grown by step 17\'s pieces
   const share = step17Share(devSource);
 
   assert.ok(share > 10_000 && share < 25_000, `step 17's pieces are ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP17_SCATTERED <= STEP14_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 17's`);
+  assert.ok(devSource.length - share - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED <= STEP14_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 17's`);
   // The module is inlined once, and the bundle's names are unique.
   assert.equal((devSource.match(/\nfunction identityOf\(/g) || []).length, 1);
   assert.ok(identitySameRepo('A/B', 'a/b'));

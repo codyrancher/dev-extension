@@ -56,6 +56,7 @@ import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
 import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
 import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
 import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
+import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -910,10 +911,11 @@ test('the page\'s wiring: both reads through Rancher\'s proxy to the group, dev-
   const statuses = fnSlice(api, 'export function readWorkspaceStatusDoc(');
 
   assert.match(registrar, /viaAggregator: async\(\) => uiAggRegistrarOf\(await devFetch\(`\$\{ clusterBase\(DEFAULT_CLUSTER\) \}\$\{ UI_AGG_WORKSPACES_PATH \}`, \{ timeoutMs: 10_000 \}\)\),/);
-  assert.match(registrar, /viaFallback: {3}\(\) => devFetch\(`\$\{ clusterBase\(DEFAULT_CLUSTER\) \}\/api\/v1\/namespaces\/\$\{ DEV_SYSTEM_NAMESPACE \}\$\{ PROXIED_API \}\/registrar`, \{ timeoutMs: 10_000 \}\),/);
+  // dev-api's route by its one base URL since step 21 (DEV_API, the local cluster's service proxy).
+  assert.match(registrar, /viaFallback: {3}\(\) => devFetch\(`\$\{ DEV_API \}\/registrar`, \{ timeoutMs: 10_000 \}\),/);
   assert.match(registrar, /note: {10}notePageRead,/);
   assert.match(statuses, /uiAggStatusesOf\(await devFetch\(`\$\{ clusterBase\(DEFAULT_CLUSTER\) \}\$\{ UI_AGG_STATUSES_PATH \}`/);
-  assert.match(statuses, /\$\{ PROXIED_API \}\/workspaces\/status`\)/);
+  assert.match(statuses, /\$\{ DEV_API \}\/workspaces\/status`\)/);
   // The registrar's read keeps its retries, its shared flight and its reason; only the read inside moved.
   const loop = fnSlice(api, 'function readRegistrar(');
 
@@ -947,7 +949,7 @@ test('the page\'s wiring: both reads through Rancher\'s proxy to the group, dev-
     ...['pages', 'components'].flatMap((dir) => fs.readdirSync(path.join(here, '..', dir), { recursive: true }).filter((f) => /\.(vue|ts)$/.test(f)).map((f) => `${ dir }/${ f }`)),
   ];
 
-  assert.deepEqual(pageFiles.filter((f) => /PROXIED_API \}\/registrar|\/proxy\/registrar|devApi\('\/registrar'|devApi\('\/workspaces\/status'/.test(read(f))), ['api.ts']);
+  assert.deepEqual(pageFiles.filter((f) => /PROXIED_API \}\/registrar|DEV_API \}\/registrar|\/proxy\/registrar|devApi\('\/registrar'|devApi\('\/workspaces\/status'/.test(read(f))), ['api.ts']);
 });
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────
@@ -1058,7 +1060,7 @@ test('the size budgets hold: ui-aggregator-api under its budget as the PUT carri
   assert.ok(share > 3_000 && share < 7_000, `C3's pieces of dev-api: ${ share } bytes`);
   // C4a's callers' writes and C4b's automation writes came after, measured out as this measures C3's
   // (tests/c4-share.mjs, tests/c4b-share.mjs).
-  assert.ok(devSource.length - share - c4Share(devSource) - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED < C2_DEV_API + C3_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it C3's`);
+  assert.ok(devSource.length - share - c4Share(devSource) - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED < C2_DEV_API + C3_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it C3's`);
   assert.ok(extSource.length <= 143_846, 'external-services-api is as B4c left it');
   for (const name of ['function uiAggDevApiClient(', 'function uiAggCallerHeader(', 'async function uiAggRead(', 'function uiAggReadList(', 'function uiAggReadTarget(']) {
     assert.ok(aggSource.includes(name), name);

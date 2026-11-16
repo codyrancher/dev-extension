@@ -14,9 +14,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pod-state-'));
 
-// Only the cluster base: an exec, or a pod lookup, would be a name this stub does not have.
-fs.writeFileSync(path.join(dir, 'pod-stub.mjs'), `
-export const AGENT_BASE = '/k8s/clusters/local';
+// Only dev-api's base URL (api.ts' DEV_API since step 21): an exec, or a pod lookup, would be a name this
+// stub does not have.
+fs.writeFileSync(path.join(dir, 'api-stub.mjs'), `
+export const DEV_API = '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
 `);
 // Since step C5 the stream opens through ui-aggregator-api first (the real road module, taken from the
 // package), and notes which road it took (a stub that keeps the notes).
@@ -25,7 +26,7 @@ export const streamNotes = [];
 export function notePageStream(note) { streamNotes.push(note); }
 `);
 fs.writeFileSync(path.join(dir, 'pod-state.ts'), fs.readFileSync(path.join(PKG, 'pod-state.ts'), 'utf8')
-  .replace(/from '\.\/pod'/, "from './pod-stub.mjs'")
+  .replace(/from '\.\/api'/, "from './api-stub.mjs'")
   .replace(/from '\.\/page-calls'/, "from './page-calls-stub.mjs'")
   .replace(/from '\.\/ui-aggregator-stream\.mjs'/, `from '${ pathToFileURL(path.join(PKG, 'ui-aggregator-stream.mjs')).href }'`));
 
@@ -277,7 +278,7 @@ test('the client starts and replaces nothing, and knows no pod', () => {
   const client = fs.readFileSync(path.join(PKG, 'pod-state.ts'), 'utf8');
 
   assert.doesNotMatch(client, /podExec|state-api\.sh|forgetPod|x-state-token/);
-  assert.match(client, /^import \{ AGENT_BASE \} from '\.\/pod';$/m);
+  assert.match(client, /^import \{ DEV_API \} from '\.\/api';$/m);
   assert.match(client, /^export async function podStateText\(path: string\): Promise<string> \{$/m);
 });
 

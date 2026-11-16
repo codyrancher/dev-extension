@@ -790,8 +790,11 @@ test('the page: a conversation\'s terminal URL is dev-api\'s route, with the mod
     `import { uiAggStreamUrl } from '${ pathToFileURL(path.join(PKG, 'ui-aggregator-stream.mjs')).href }';`,
     'const window = { location: { origin: \'https://rancher.example\' } };',
     'const clusterBase = (cluster: string) => `/k8s/clusters/${ cluster }`;',
-    lineOf(source, 'const STUDIO_CLUSTER ='),
-    lineOf(source, 'const DEV_API ='),
+    // dev-api's base URL as api.ts ships it since step 21 (DEV_API), which conversations.ts imports.
+    lineOf(read('api.ts'), 'const PROXIED_API ='),
+    "const DEV_SYSTEM_NAMESPACE = 'dev-system';",
+    fnOf(read('api.ts'), 'export function devApiOn('),
+    lineOf(read('api.ts'), 'export const DEV_API =').replace('DEFAULT_CLUSTER', "'local'"),
     `export ${ fnOf(source, 'function conversationPath(') }`,
     fnOf(source, 'export function conversationTerminalUrl('),
     fnOf(source, 'function socketPath('),

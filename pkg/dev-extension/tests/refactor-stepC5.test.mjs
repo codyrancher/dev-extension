@@ -62,6 +62,7 @@ import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
 import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
 import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
 import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
+import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -920,7 +921,7 @@ async function hubModule(name) {
   const real = (file) => pathToFileURL(path.join(PKG, file)).href;
 
   fs.writeFileSync(path.join(dir, 'page-calls.mjs'), 'export function countPageCall() {}\nexport function notePageStream(note) { globalThis.c5Hub.notes.push(note); }\n');
-  fs.writeFileSync(path.join(dir, 'api.mjs'), 'export const clusterBase = (c) => `/k8s/clusters/${ c }`;\nexport async function devFetch() { return {}; }\nexport const readRegistrarDoc = async() => ({});\nexport const readWorkspaceStatusDoc = async() => ({});\n');
+  fs.writeFileSync(path.join(dir, 'api.mjs'), 'export const clusterBase = (c) => `/k8s/clusters/${ c }`;\nexport const DEV_API = \'/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy\';\nexport async function devFetch() { return {}; }\nexport const readRegistrarDoc = async() => ({});\nexport const readWorkspaceStatusDoc = async() => ({});\n');
   fs.writeFileSync(path.join(dir, 'dev-log.mjs'), 'export function note(line) { globalThis.c5Hub.log.push(line); }\n');
   fs.writeFileSync(path.join(dir, 'events.ts'), read('events.ts')
     .replace("from './page-calls';", "from './page-calls.mjs';")
@@ -1035,7 +1036,8 @@ async function conversationUrls(origin) {
   const source = read('conversations.ts');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'step-c5-urls-'));
   const file = path.join(dir, 'urls.ts');
-  const line = (prefix) => source.slice(source.indexOf(prefix), source.indexOf('\n', source.indexOf(prefix)));
+  const api = read('api.ts');
+  const apiLine = (prefix) => api.slice(api.indexOf(prefix), api.indexOf('\n', api.indexOf(prefix)));
 
   fs.writeFileSync(file, [
     `import { isConversationId } from '${ pathToFileURL(path.join(PKG, 'conversation-id.mjs')).href }';`,
@@ -1043,8 +1045,11 @@ async function conversationUrls(origin) {
     `import { uiAggStreamUrl } from '${ pathToFileURL(path.join(PKG, 'ui-aggregator-stream.mjs')).href }';`,
     `const window = { location: { origin: ${ JSON.stringify(origin) } } };`,
     'const clusterBase = (cluster: string) => `/k8s/clusters/${ cluster }`;',
-    line('const STUDIO_CLUSTER ='),
-    line('const DEV_API ='),
+    // dev-api's base URL as api.ts ships it since step 21 (DEV_API), which conversations.ts imports.
+    apiLine('const PROXIED_API ='),
+    "const DEV_SYSTEM_NAMESPACE = 'dev-system';",
+    fnOf(read('api.ts'), 'export function devApiOn('),
+    apiLine('export const DEV_API =').replace('DEFAULT_CLUSTER', "'local'"),
     `export ${ fnOf(source, 'function conversationPath(') }`,
     fnOf(source, 'export function conversationTerminalUrl('),
     fnOf(source, 'export function conversationChatUrl('),
@@ -1200,10 +1205,11 @@ test('the page: the agents\' event stream through the aggregator, dev-api\'s roa
   }), { status: 200, headers: { 'x-state-api': '3' } });
 
   globalThis.c5PodState = net;
-  fs.writeFileSync(path.join(dir, 'pod-stub.mjs'), 'export const AGENT_BASE = \'/k8s/clusters/local\';\n');
+  // dev-api's base URL, api.ts' DEV_API since step 21.
+  fs.writeFileSync(path.join(dir, 'api-stub.mjs'), `export const DEV_API = '${ PASS.slice(0, -'/agents-api'.length) }';\n`);
   fs.writeFileSync(path.join(dir, 'page-calls-stub.mjs'), 'export function notePageStream(note) { globalThis.c5PodState.notes.push(note); }\n');
   fs.writeFileSync(path.join(dir, 'pod-state.ts'), read('pod-state.ts')
-    .replace(/from '\.\/pod'/, "from './pod-stub.mjs'")
+    .replace(/from '\.\/api'/, "from './api-stub.mjs'")
     .replace(/from '\.\/page-calls'/, "from './page-calls-stub.mjs'")
     .replace(/from '\.\/ui-aggregator-stream\.mjs'/, `from '${ pathToFileURL(path.join(PKG, 'ui-aggregator-stream.mjs')).href }'`));
   globalThis.fetch = async(url, init = {}) => {
@@ -1355,7 +1361,7 @@ test('the process opens dev-api\'s streams from the stream routes alone, through
   const share = c5Share(devSource);
 
   assert.ok(share > 600 && share < 1_200, `C5's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED <= C4B_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C5's`);
+  assert.ok(devSource.length - share - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED <= C4B_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C5's`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   // external-services-api carries none of it.
   const ext = read('ext-api.generated.ts');

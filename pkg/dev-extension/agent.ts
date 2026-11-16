@@ -17,7 +17,7 @@
 // Its terminal is PodTerminal, and its panes are shell.sh, tmux and a claude loop - the same
 // scripts Extension Studio's dev-server pods run, carried here in seed/ for this pod.
 import {
-  AGENT_NS, AGENT_ACCOUNT, AGENT_IMAGE, AGENT_BASE, AGENT_OBJECT, AGENT_CONTAINER, STUDIO_NS, STUDIO_AGENT_OBJECT,
+  AGENT_NS, AGENT_ACCOUNT, AGENT_IMAGE, AGENT_BASE, AGENT_OBJECT, AGENT_CONTAINER,
   namespaceBody, serviceAccountBody, clusterRoleBindingBody, AGENT_ROLE_BINDING,
 } from './pod';
 import { podStateText } from './pod-state';
@@ -45,7 +45,6 @@ import { cardSeedFiles } from './agent-cards';
 import { devFetch, OUR_VERSION, VERSION_LABEL } from './api';
 // One name, from the module that owns the Secret; credential.ts imports nothing from here, so
 // this is not a cycle.
-import { AGENT_CREDENTIAL_SECRET } from './credential';
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -232,8 +231,9 @@ function deploymentSpec(): Record<string, unknown> {
               // expands $(VAR) only against variables already listed.
               { name: 'NODE_IP', valueFrom: { fieldRef: { fieldPath: 'status.hostIP' } } },
               { name: 'RANCHER_URL', value: 'https://$(NODE_IP)' },
-              // Where the Studio's own API answers, so the CLAUDE.md can tell the agent to read
-              // its OpenAPI document rather than describe the routes and go stale.
+              // Where Extension Studio's API answered. Studio was removed on 2026-11-12 and nothing
+              // reads this; it stays because a change to the pod spec rolls the agent pod and ends
+              // every conversation in it, so it goes with the next change the spec has to have.
               { name: 'EXTENSION_STUDIO_API', value: 'http://extension-studio-api:8006' },
             ],
             volumeMounts: [
@@ -403,74 +403,14 @@ export function ensureAgent(): Promise<void> {
     return ensureAgentInFlight;
   }
 
-  // Retired first, and awaited: the old pod and the new one mount the same hostPath, and two of
-  // them on it means two tmux servers on one socket directory and two boots reattaching the same
-  // panes. One at a time, old one first.
-  ensureAgentInFlight = retireStudioAgent()
-    .then(() => ensureCurrent([...sharedSteps(), ...agentSteps()]))
+  // The agent pod Extension Studio kept was retired here first while it existed; Studio and its
+  // namespace were removed on 2026-11-12, so step 21 of the data-model refactor took that lookup out.
+  ensureAgentInFlight = ensureCurrent([...sharedSteps(), ...agentSteps()])
     .finally(() => {
       ensureAgentInFlight = null;
     });
 
   return ensureAgentInFlight;
-}
-
-/**
- * Take down the agent pod this extension used to keep in the Studio's namespace.
- *
- * The pod moved to `dev-agents` (see pod.ts) and the conversations did not move at all: they are
- * on the node, under AGENT_HOST_PATH, which both the old Deployment and the new one mount. That
- * is what makes this a rename rather than a migration - and also what makes leaving the old one
- * running unsafe, because a tmux server is per user per socket directory and two pods sharing one
- * would each think the other's sessions were theirs to reattach.
- *
- * The credential Secret is carried across before the Deployment goes, so the new pod has a
- * Rancher identity from its first pane rather than from the next time somebody opens the panel.
- * The old Secret is left where it is: it is the copy a pod that has not rolled yet still reads,
- * and deleting somebody's credential to tidy up is not a trade worth making.
- *
- * Everything here is best effort and silent. It runs in front of a page, on behalf of somebody
- * who may not be allowed to delete a Deployment, and a cluster where it fails is a cluster that
- * keeps working off the old pod.
- */
-async function retireStudioAgent(): Promise<void> {
-  const old = await devFetch(`${ AGENT_BASE }/v1/apps.deployments/${ STUDIO_NS }/${ STUDIO_AGENT_OBJECT }`).catch(() => null);
-
-  if (!old?.metadata) {
-    return;
-  }
-
-  await carryCredentialOver();
-
-  // The Deployment, then the ConfigMap it mounted: the other order leaves a pod whose volume has
-  // gone, which crash-loops noisily for the few seconds before the Deployment follows it.
-  await devFetch(`${ AGENT_BASE }/v1/apps.deployments/${ STUDIO_NS }/${ STUDIO_AGENT_OBJECT }`, { method: 'DELETE' }).catch(() => null);
-  await devFetch(`${ AGENT_BASE }/v1/configmaps/${ STUDIO_NS }/${ STUDIO_AGENT_OBJECT }`, { method: 'DELETE' }).catch(() => null);
-}
-
-/** Copy the old credential Secret into the agents' namespace, if there is one and it is needed. */
-async function carryCredentialOver(): Promise<void> {
-  const already = await devFetch(`${ AGENT_BASE }/v1/secrets/${ AGENT_NS }/${ AGENT_CREDENTIAL_SECRET }`).catch(() => null);
-
-  if (already?.metadata) {
-    return;
-  }
-  const from = await devFetch(`${ AGENT_BASE }/v1/secrets/${ STUDIO_NS }/${ STUDIO_AGENT_OBJECT }-credential`).catch(() => null);
-
-  if (!from?.data) {
-    return;
-  }
-
-  await devFetch(`${ AGENT_BASE }/v1/secrets`, {
-    method: 'POST',
-    body:   JSON.stringify({
-      apiVersion: 'v1',
-      kind:       'Secret',
-      type:       from.type || 'Opaque',
-      metadata:   { namespace: AGENT_NS, name: AGENT_CREDENTIAL_SECRET, labels: { app: AGENT_OBJECT } },
-      data:       from.data,
-    }),
-  }).catch(() => null);
 }
 
 /**

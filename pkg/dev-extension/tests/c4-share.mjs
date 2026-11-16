@@ -15,6 +15,11 @@
 //
 // Step 13 put its `patch` and `get` in the preferences' spec entry after C4a's `put`; this measures
 // C4a's `put` alone, to the `patch`, and tests/step13-share.mjs the rest of the entry.
+//
+// Step 21 took out C4a's prefs route a release after step 13's PATCH replaced it: the route, the
+// instance it was made from (callerWritesFor) and the spec's `put`. What is left of C4a is the module's
+// writer stamp and callerWritePrefs (which the PATCH builds its ConfigMap with), the spec entry's head,
+// and the handler's line, which this measures; what went left the bundle and this share together.
 
 /** The bytes C4a added inside code that was already there, measured when it was built: 421. */
 export const C4_SCATTERED = 600;
@@ -49,11 +54,7 @@ export function c4Share(src) {
 
     return to - at;
   };
-  const prefsRoute = "[ 'PUT', /^\\/prefs\\/(";
-
-  return piece('const CALLER_WRITE_PREFS_BY = ', end('function callerWritesFor(')) +
+  return piece('const CALLER_WRITE_PREFS_BY = ', end('function callerWritePrefs(')) +
     piece("'/prefs/{owner}': {", before("'/prefs/{owner}': {", 'patch: {')) +
-    piece('const callerWrites = callerWritesFor({', after('const callerWrites = callerWritesFor({', '});\n')) +
-    piece(prefsRoute, after(prefsRoute, 'callerWrites.prefs(m[1], body, req) ], ')) +
     piece("if (vouched.caller && req.method !== 'GET') {", after("if (vouched.caller && req.method !== 'GET') {", '}\n'));
 }

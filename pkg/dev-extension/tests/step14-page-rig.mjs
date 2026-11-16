@@ -74,6 +74,7 @@ for (const file of ['call-counter.mjs', 'events-retry.mjs', 'versioned-store.mjs
 // Every HTTP read the page would make is recorded and refused: the frames must be enough.
 write('api.mjs', `
 export const clusterBase = () => '/k8s/clusters/local';
+export const DEV_API = '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
 export async function devFetch(url) { globalThis.rig.reads.push(String(url)); throw Object.assign(new Error('no HTTP in this rig'), { status: 599 }); }
 export const readRegistrarDoc = async() => ({ rev: 1, workspaces: [] });
 export const readWorkspaceStatusDoc = async() => ({});

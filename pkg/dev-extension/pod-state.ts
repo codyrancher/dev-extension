@@ -30,7 +30,7 @@
  * current" after a blip, rather than how long it pays an exec instead.
  */
 
-import { AGENT_BASE } from './pod';
+import { DEV_API } from './api';
 import { uiAggStreamUrl, uiAggStreamAnswer } from './ui-aggregator-stream.mjs';
 import { notePageStream } from './page-calls';
 
@@ -38,11 +38,11 @@ import { notePageStream } from './page-calls';
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 /**
- * Where the reads go: dev-api on the agent pod's own cluster, which is the dev-api that reaches the
- * `agents-api` Service. A workspace on another cluster has a dev-api of its own, with no agent pod
- * beside it.
+ * Where the reads go: dev-api on the agent pod's own cluster, the local one, which is the dev-api that
+ * reaches the `agents-api` Service. A workspace on another cluster has a dev-api of its own, with no
+ * agent pod beside it.
  */
-const PASS = `${ AGENT_BASE }/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy/agents-api`;
+const PASS = `${ DEV_API }/agents-api`;
 
 /**
  * The answer shape this browser understands.

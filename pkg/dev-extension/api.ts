@@ -374,7 +374,7 @@ export type WorkspaceState = 'running' | 'stopped' | 'starting' | 'creating' | '
 
 /**
  * What a workspace is for (workspace-identity.mjs): since step 17 its Installation's labels, which
- * dev-api puts on its row; `labelled: false` when it was read off the name instead (TRANSITIONAL).
+ * dev-api puts on its row; `labelled: false` for a tree read off its name, or an Installation with none.
  */
 export interface WorkspaceIdentity {
   kind: 'review' | 'fix' | 'bug' | 'other';
@@ -998,7 +998,7 @@ export function readRegistrarDoc(): Promise<Json> {
   return uiAggReadOr({
     resource:      'workspaces',
     viaAggregator: async() => uiAggRegistrarOf(await devFetch(`${ clusterBase(DEFAULT_CLUSTER) }${ UI_AGG_WORKSPACES_PATH }`, { timeoutMs: 10_000 })),
-    viaFallback:   () => devFetch(`${ clusterBase(DEFAULT_CLUSTER) }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }${ PROXIED_API }/registrar`, { timeoutMs: 10_000 }),
+    viaFallback:   () => devFetch(`${ DEV_API }/registrar`, { timeoutMs: 10_000 }),
     note:          notePageRead,
   });
 }
@@ -1012,7 +1012,7 @@ export function readWorkspaceStatusDoc(): Promise<Json> {
   return uiAggReadOr({
     resource:      'workspacestatuses',
     viaAggregator: async() => uiAggStatusesOf(await devFetch(`${ clusterBase(DEFAULT_CLUSTER) }${ UI_AGG_STATUSES_PATH }`, { timeoutMs: 10_000 })),
-    viaFallback:   () => devFetch(`${ clusterBase(DEFAULT_CLUSTER) }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }${ PROXIED_API }/workspaces/status`),
+    viaFallback:   () => devFetch(`${ DEV_API }/workspaces/status`),
     note:          notePageRead,
   });
 }
@@ -1165,8 +1165,8 @@ export async function getWorkspace(name: string): Promise<DevWorkspace | null> {
 
 /**
  * What a workspace is for, as the list this tab last took says (step 17): the identity dev-api put on
- * its row, from its Installation's labels. TRANSITIONAL: before the list has come, or from a dev-api
- * before step 17, what its name says. Synchronous, for the pages that draw from a name alone.
+ * its row, from its Installation's labels. Before the list has come, what its name says. Synchronous,
+ * for the pages that draw from a name alone.
  */
 export function workspaceIdentity(name: string): WorkspaceIdentity {
   const row = (registrarState.list?.workspaces || []).find((workspace: Json) => workspace?.name === name);
@@ -1284,12 +1284,12 @@ export const nodeAddress = source(async(): Promise<string> => {
  * Run something in the agent pod, which is the one pod that has every workspace's tree.
  *
  * The trees live on the node, under one directory the agent pod mounts (/workspaces) so that a
- * conversation there can work in one. dev-api mounts the same root and does the routine tidying
- * from there (see dev-api/housekeeping.mjs); this is for what a person asked for.
+ * conversation there can work in one. dev-api mounts the same root and does the tidying from there
+ * (see dev-api/housekeeping.mjs); this is only runHousekeepingFallback's, for a dev-api that does not.
  */
 async function inAgentPod(script: string): Promise<string> {
   const w = window as unknown as Record<string, Json>;
-  const agents = w.__agents || w.__extensionStudio;
+  const agents = w.__agents;
   const pod = await agents?.agent?.pod?.().catch(() => null);
 
   if (!pod) {
@@ -1302,90 +1302,20 @@ async function inAgentPod(script: string): Promise<string> {
   return podExecOnce(agents.agent.namespace, pod, agents.agent.container, ['/bin/sh', '-c', script], clusterBase(DEFAULT_CLUSTER));
 }
 
-/** A workspace's name, or nothing: what may be interpolated into a path that gets removed. */
+/** A workspace's name, or nothing: what may be interpolated into a path in a script run as root. */
 function safeName(name: string): string {
   return /^[a-z0-9][a-z0-9-]{0,62}$/.test(name) ? name : '';
 }
 
 /**
- * Delete a workspace's tree from the node.
- *
- * Deleting a workspace deleted its Installation, its Bundle and its namespace, and left two to
- * three gigabytes of checkout, caches and node_modules on the node for ever - 44 GB of them by
- * the time anybody looked. Nothing was watching, because from Kubernetes' side the workspace was
- * gone.
- *
- * The name is checked rather than trusted: this ends in `rm -rf`, and the only thing standing
- * between a workspace called `..` and the whole directory is that check.
- */
-export async function removeWorkspaceTree(workspace: string): Promise<void> {
-  const name = safeName(workspace);
-
-  if (!name) {
-    return;
-  }
-  // Kept before the tree goes, never instead of it: a capture that fails must not leave a
-  // workspace undeleted, which is why this is caught here rather than inside.
-  await captureWorkspaceArtifacts(name).catch(() => undefined);
-  await inAgentPod(`rm -rf "/workspaces/${ name }" 2>/dev/null; echo TREE-GONE`).catch(() => '');
-}
-
-/** Where captured sets live: hidden, so nothing that lists workspaces ever sees one. */
-export const ARTIFACT_SETS_DIR = '/workspaces/.artifacts';
-
-/**
- * The tag beside a set of artifacts: what made them and what they are about.
+ * The tag beside a live workspace's artifacts: what made them and what they are about.
  *
  * Written into a live workspace's artifacts directory as soon as there is one, so the files are
- * self-describing from the moment they exist - and carried into the kept set by the hardlink, so
- * deleting the workspace does not lose what the evidence was for.
+ * self-describing from the moment they exist - and carried into the kept set when the workspace's tree
+ * goes. Keeping the set is dev-api's alone since step 21 of the data-model refactor (housekeeping.mjs,
+ * captureArtifacts), whichever way the workspace went.
  */
 export const ARTIFACT_TAG = '.set.json';
-
-/**
- * Keep a workspace's artifacts, so deleting the workspace does not delete the evidence.
- *
- * Everything an agent recorded while it worked - the recordings, the screenshots, the reports
- * it attached to review comments - lives under the tree, and `rm -rf` took all of it. The
- * workspace is disposable by design and about to become more so; what it produced is not, and
- * a review comment pointing at a recording nobody can open any more is worse than one with no
- * recording at all.
- *
- * Hardlinks (`cp -al`), which is what makes this free: the same inodes gain a second name
- * under `.artifacts`, so the copy costs no disk and no time, and the `rm -rf` below removes
- * only the tree's link. A filesystem that refuses the link falls back to a real copy.
- *
- * `.artifacts` rather than `artifacts`, because a leading dot is how this node already says
- * "mine, not a workspace's" - `.shared` is the precedent - and `safeName` rejects it, so the
- * pruner cannot mistake a set for a tree and delete it.
- *
- * A set lingers until somebody removes it; nothing here ever does.
- */
-export async function captureWorkspaceArtifacts(workspace: string): Promise<boolean> {
-  const name = safeName(workspace);
-
-  if (!name) {
-    return false;
-  }
-  const at = new Date().toISOString();
-  // What it is about, from its labels as its row says (step 17), not from its name.
-  const { issue, pr } = workspaceIdentity(name);
-  const script = [
-    `src="/workspaces/${ name }/artifacts"`,
-    `dst="${ ARTIFACT_SETS_DIR }/${ name }"`,
-    // Nothing recorded is not a failure, and must not leave an empty set behind.
-    `[ -d "$src" ] && [ -n "$(ls -A "$src" 2>/dev/null)" ] || { echo NO-ARTIFACTS; exit 0; }`,
-    `mkdir -p "$dst" 2>/dev/null`,
-    `cp -al "$src/." "$dst/" 2>/dev/null || cp -a "$src/." "$dst/" 2>/dev/null || true`,
-    // What it was, what it was about, and when it was kept - so nothing downstream has to infer
-    // any of it from the directory's name. A tag the workspace already carried is kept and only
-    // dated: it may say what no name could, and this is not the place to overrule it.
-    `if [ -f "$dst/.set.json" ]; then sed -i 's/}[[:space:]]*$/,"capturedAt":"${ at }"}/' "$dst/.set.json" 2>/dev/null; else printf '%s' '{"workspace":"${ name }","issue":${ issue },"pr":${ pr },"capturedAt":"${ at }"}' > "$dst/.set.json" 2>/dev/null; fi`,
-    `echo CAPTURED`,
-  ].join('; ');
-
-  return (await inAgentPod(script).catch(() => '')).includes('CAPTURED');
-}
 
 /** One place artifacts come from: a workspace still running, or a set kept from a deleted one. */
 export interface ArtifactSource {
@@ -1490,7 +1420,7 @@ export async function runHousekeepingFallback(workspaces: { name: string; cluste
     sessionStorage.setItem(HOUSEKEEPING_ASKED_KEY, String(now));
   } catch { /* the module's copy still holds it for this page */ }
 
-  const answer = await devFetch(`${ clusterBase(DEFAULT_CLUSTER) }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/services/http:dev-api:8080/proxy/housekeeping`).catch(() => null);
+  const answer = await devFetch(`${ DEV_API }/housekeeping`).catch(() => null);
 
   if (answer?.housekeeping === true) {
     await tagWorkspaceArtifacts(workspaces.filter((w) => (w.cluster || DEFAULT_CLUSTER) !== DEFAULT_CLUSTER));
@@ -1664,6 +1594,22 @@ export async function workspaceService(name: string): Promise<DevService | null>
  * wrong until it stops working.
  */
 export const DEV_SYSTEM_NAMESPACE = 'dev-system';
+
+/**
+ * dev-api on a cluster, by the apiserver's service proxy. Every cluster a workspace is on runs one, and
+ * a workspace's own files are served by its cluster's (workspaceMediaBase).
+ */
+export function devApiOn(cluster: string): string {
+  return `${ clusterBase(cluster) }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }${ PROXIED_API }`;
+}
+
+/**
+ * dev-api on the local cluster, where dev-system and everything of the person's is: the one base URL
+ * every page module reaches it by. Ten modules each built their own copy until step 21 of the
+ * data-model refactor, one of them from a cluster constant of its own. Defined after
+ * DEV_SYSTEM_NAMESPACE, which it reads as this module loads.
+ */
+export const DEV_API = devApiOn(DEFAULT_CLUSTER);
 export const CREDENTIALS_SECRET = 'claude-credentials';
 export const CREDENTIALS_KEY = 'credentials.json';
 
@@ -3204,7 +3150,8 @@ export function globalBrowserUrl(): string {
  * The dev-api endpoints that list and serve a workspace's media (its agent's videos and
  * screenshots), reached through the apiserver's service proxy - the dev-api is in-cluster, so the
  * browser reaches it the same way it reaches the workspace and the shared browser. The list is
- * JSON; each file's URL is used directly as a `<video>`/`<img>` src.
+ * JSON; each file's URL is used directly as a `<video>`/`<img>` src. The dev-api of the cluster the
+ * page is pointed at (the workspace's), not DEV_API: the tree is on that cluster's node.
  */
 function workspaceMediaBase(name: string): string {
   /*
@@ -3219,7 +3166,7 @@ function workspaceMediaBase(name: string): string {
   const kept = /^set:(.+)$/.exec(name);
   const path = kept ? `set/${ encodeURIComponent(kept[1]) }` : encodeURIComponent(name);
 
-  return `${ BASE }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/services/http:dev-api:8080/proxy/workspace/${ path }/media`;
+  return `${ devApiOn(currentCluster) }/workspace/${ path }/media`;
 }
 
 export function workspaceMediaListUrl(name: string): string {

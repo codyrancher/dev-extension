@@ -20,11 +20,9 @@
 //   - On a stop the holder lets it go (an empty holderIdentity), so the next process takes it at its
 //     next look rather than 45 s later.
 //
-// TRANSITIONAL (step 12, one release): `lease.json`. 0.3.795 knows only the file, so while one of its
-// processes holds a fresh one (younger than 45 s, its own rule) a process here takes nothing, and names
-// that process as the holder; and a process here that holds the Lease writes the file too, with its
-// name, so a 0.3.795 process started beside it (a rollback) takes nothing either. The release after this
-// one drops both.
+// Step 12 kept `lease.json` for one release beside the Lease, for 0.3.795, which knew only the file: a
+// fresh one naming another process was that process's hold, and the holder wrote its own name there
+// too. Step 21 dropped both; nothing here reads or writes the file.
 //
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with `holderLease`
 // or `HOLDER_LEASE_`. The apiserver client (`call`), the clock and the file are handed in.
@@ -77,17 +75,17 @@ export function holderLeaseTime(ms) {
 
 /**
  * The keeper. `call(method, path, body)` answers the apiserver's parsed JSON or throws an Error whose
- * `status` is the HTTP status; `legacy` is `{ read, write, remove }` over `lease.json` (null to leave the
- * file alone); `resolve(pod)` answers a pod's address, for a 0.3.795 holder the file names without one.
- * `onTake()` and `onLose(why)` are this process starting and stopping its holder-only work.
+ * `status` is the HTTP status; `resolve(pod)` answers a pod's address, for a holder whose identity
+ * carries none (a process that could not tell its own). `onTake()` and `onLose(why)` are this process
+ * starting and stopping its holder-only work.
  *
  * `attempt()` is one look (and a take or renewal when it may), one at a time however many ask;
  * `nextMs()` when the clock should look again; `target({ fresh })` who to send a write to: `{ self }`,
- * `{ pod, ip, legacy }`, or null when nobody may be sent it; `release()` lets go for a stop;
+ * `{ pod, ip }`, or null when nobody may be sent it; `release()` lets go for a stop;
  * `holderPod()` and `report()` say what it knows.
  */
 export function holderLeaseKeeper({
-  call, namespace, pod, ip = '', name = HOLDER_LEASE_NAME, now = () => Date.now(), legacy = null, resolve = null,
+  call, namespace, pod, ip = '', name = HOLDER_LEASE_NAME, now = () => Date.now(), resolve = null,
   onTake = () => {}, onLose = () => {}, log = () => {},
 }) {
   const me = holderLeaseIdentity(pod, ip);
@@ -97,7 +95,7 @@ export function holderLeaseKeeper({
     mine: false, stopping: false, holder: null, object: null, version: '', observedAt: 0, readAt: 0, lease: null,
   };
   const counts = {
-    took: 0, lost: 0, acquired: 0, renewed: 0, takeovers: 0, renewFailures: 0, conflicts: 0, errors: 0, released: 0, olderHolder: 0,
+    took: 0, lost: 0, acquired: 0, renewed: 0, takeovers: 0, renewFailures: 0, conflicts: 0, errors: 0, released: 0,
   };
   let lastError = '';
   let lastLoss = null;
@@ -151,33 +149,6 @@ export function holderLeaseKeeper({
     } : null;
   }
 
-  /** `lease.json` naming another process, fresh by 0.3.795's own rule; else null. */
-  function olderHolder(t) {
-    let held = null;
-
-    try {
-      held = legacy ? legacy.read() : null;
-    } catch {
-      held = null;
-    }
-
-    return held?.holder && held.holder !== pod && t - (Date.parse(held.at) || 0) < HOLDER_LEASE_SECONDS * 1000 ? held : null;
-  }
-
-  function mirror(t) {
-    try {
-      legacy?.write({ holder: pod, ip, at: new Date(t).toISOString() });
-    } catch { /* a 0.3.795 process beside this one is the only reader; the Lease is the truth */ }
-  }
-
-  function unmirror() {
-    try {
-      if (legacy?.read()?.holder === pod) {
-        legacy.remove();
-      }
-    } catch { /* gone already */ }
-  }
-
   /** Let the Lease go when it names this process: an empty holder, which the next look anywhere takes. */
   async function letGo(object) {
     for (let tries = 0; tries < 2 && object; tries++) {
@@ -206,11 +177,10 @@ export function holderLeaseKeeper({
 
   async function look() {
     const t = now();
-    const older = olderHolder(t);
     let got = null;
 
     // The holder renews over what it last wrote: one call, and a 409 if anyone else wrote since.
-    if (!(state.mine && state.object && !older)) {
+    if (!(state.mine && state.object)) {
       try {
         got = await call('GET', one);
       } catch (e) {
@@ -233,20 +203,8 @@ export function holderLeaseKeeper({
     const live = !!identity && !ours && t - state.observedAt < (Number(spec.leaseDurationSeconds) || HOLDER_LEASE_SECONDS) * 1000;
 
     if (live) {
-      state.holder = { ...holderLeaseParse(identity), legacy: false };
+      state.holder = holderLeaseParse(identity);
       lose(`the Lease names ${ identity }`);
-
-      return;
-    }
-    if (older) {
-      // A process from before the Lease (0.3.795) holds the file: it is the holder, and this one steps
-      // back, letting go of a Lease it may hold so no other process here takes its word over the file's.
-      counts.olderHolder += 1;
-      state.holder = { pod: String(older.holder), ip: String(older.ip || ''), legacy: !older.ip };
-      lose(`lease.json names ${ older.holder }`);
-      if (ours) {
-        await letGo(got);
-      }
 
       return;
     }
@@ -276,14 +234,13 @@ export function holderLeaseKeeper({
         // A stop came while this write was in flight: release() lets go of what it wrote.
         return;
       }
-      state.holder = { pod, ip, legacy: false };
+      state.holder = { pod, ip };
       counts[ours && state.mine ? 'renewed' : 'acquired'] += 1;
       if (identity && !ours) {
         counts.takeovers += 1;
       }
       lastError = '';
       take();
-      mirror(t);
     } catch (e) {
       state.holder = null;
       if (e?.status === 409) {
@@ -335,11 +292,10 @@ export function holderLeaseKeeper({
     return { ...holder };
   }
 
-  /** For a stop: holder-only work ends now, the file is taken back, and the Lease is let go. */
+  /** For a stop: holder-only work ends now, and the Lease is let go. */
   async function release() {
     state.stopping = true;
     lose('this process is stopping');
-    unmirror();
     if (looking) {
       await looking.catch(() => {});
     }

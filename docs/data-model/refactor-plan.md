@@ -69,7 +69,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 13 | Prefs `PATCH` (owner on writes skipped: one person per cluster) | done | 0.3.797 |
 | 14 | Review doc keyed by repo, atomic submit, composed frames | done | 0.3.800 (0.3.798 broken, 0.3.799 its rollback) |
 | 17 | Identity labels and backfill | done | 0.3.801 |
-| 21 | One artifact keeper, hygiene; a workspace's Rancher token deleted with it | todo | |
+| 21 | One artifact keeper, hygiene; a workspace's Rancher token deleted with it | built, to verify | |
 
 Each step's change, value, risk and verification are in `proposed-model.md` §6 (steps A, B and C are
 defined by the partition above; their verification is written into this file when they start).
@@ -4279,6 +4279,221 @@ added a release in which pages read a topic nothing published.
      `create: false` refused 409 with nothing made; B under its own name with its repository's labels, found, found
      again when asked again; both listed under Reviewer. Both deleted, their namespaces gone, and a token deleted only
      when proven theirs (step 11's method); the tab left on `about:blank`.
+
+## Step 21: one artifact keeper, hygiene, a workspace's Rancher token deleted with it
+
+### 21, as built
+
+- **What was there (mapped on 0.3.801).**
+  - **Four artifact keepers, three tag shapes.** `removeTree` (server.mjs) kept a deleted workspace's
+    artifacts with a shell script of its own in the agent pod (`cp -al`, then `sed` appending `"capturedAt"`
+    to a tag that existed, so a set kept twice carried the key twice, or a fresh `{workspace, issue, pr,
+    capturedAt}`), then `rm -rf` there. housekeeping.mjs's `captureArtifacts` did the same for the sweep,
+    with its own tag writer. boot.sh ran `keep-artifacts.sh` every 15 minutes over every live tree, writing
+    `{workspace, keptBy: "live"}` where a set had no tag. api.ts still had `captureWorkspaceArtifacts` and
+    `removeWorkspaceTree`, with no caller since deletes moved to dev-api. Nothing reads a tag's content.
+  - **Tokens.** A setup's minted token (`POST /v3/tokens`, `dev workspace <name>`, `ttl: 0`) lands in the
+    tree's `.env` as `RANCHER_TOKEN`, with `RANCHER_URL` the Rancher it answered on. A new workspace is given
+    the newest working token of another tree before anybody mints (`wsRancherToken`), so one token is often
+    in several `.env` files. Nothing ever deleted one.
+  - **Live, read-only (2026-11-15):** 31 of the 33 lte workspaces and both previews have `rancherUrl`
+    `https://rancher.ourhome.dev` (a Let's Encrypt certificate); one legacy `rancher-dev` workspace has
+    none (its App's default). Rancher is v2.15.1; the `token` schema's `resourceMethods` are PUT, DELETE and GET.
+- **One artifact keeper** (housekeeping.mjs's `captureArtifacts`, exported with `removeInside`).
+  - `removeTree(name, by)` deletes the token its `.env` holds (below), keeps the artifacts with
+    `captureArtifacts(housekeepingDeps, name)`, and removes the tree with `removeInside` (`rm -rf
+    --one-file-system`) from dev-api's own mount of the hostPath, as the sweep always has; no exec. A capture
+    that fails is logged and the tree goes anyway, because a person asked for this delete (the sweep, which
+    nobody asked, keeps the tree instead, as before). `housekeepingDeps` is one object the sweep and
+    removeTree share. `captureArtifacts` answers `'kept'`, `'none'` (nothing to keep) or false.
+  - **The one shape** (`capturedTag`): `{ workspace, issue, pr, ...what an existing tag said, capturedAt }`.
+    What a tag says is kept and wins over the name's numbers; `keptBy` (the retired loop's) is dropped; an
+    earlier `capturedAt` is replaced, so there is always exactly one; a tag that does not parse is written
+    fresh. A live tree's `.set.json` from the sweep (`taggedAt`) is unchanged.
+  - **`keeps` on GET /housekeeping:** this process's last 50 removals, `{ at, name, by: delete|tree|again,
+    artifacts: kept|none|failed, tokens: [{ token, result }], tree: gone|left }` (token names only), so a
+    check can see that a deleted workspace's artifacts were kept once. In the spec.
+- **The agent pod's 15-minute loop, retired without touching boot.sh.** The loop is in boot.sh, which is
+  not changed (B4c's test pins its hash; a change rolls the agent pod and ends every conversation, agent.ts
+  `agentBootVersion`). It runs `/bin/sh /seed/keep-artifacts.sh` afresh every turn, and /seed is a ConfigMap
+  volume that updates in place, so `keep-artifacts.sh` is now a commented `exit 0`: the copying stops at the
+  loop's next turn after the kubelet syncs the seed, with no restart. The agent Deployment's annotation moves
+  (`agentSourceVersion`) but not its pod template, so the pod does not roll (as in step 10). The file and
+  the loop go together the next time the boot has to change. api.ts' dead capture went.
+- **A workspace's Rancher token, deleted with it** (`dev-api/token-revoke.mjs`, inlined;
+  `tokenRevoke*`/`TOKEN_REVOKE_*`).
+  - **By the token itself.** What this relies on: rancher/rancher v2.15.1 (the live version)
+    `pkg/auth/tokens/api.go` wires the token schema's DELETE to `removeToken` (manager.go), which reads the
+    token by id for the caller (`getTokenByID`: 401 if the bearer does not authenticate, 404 unless it is the
+    same user's) and refuses "Cannot delete token for current session. Use logout instead" only when the
+    bearer is that token **and is not derived**; `POST /v3/tokens` makes derived tokens (`createDerivedToken`
+    sets `IsDerived: true`). So a minted token may delete itself, and dev-api needs no Rancher credential and
+    no RBAC on `tokens.management.cattle.io` (which could not be narrowed to one person's). The live schema
+    read confirms DELETE on a token.
+  - **Only the token the workspace holds:** its tree's `.env` (`RANCHER_TOKEN`, `RANCHER_URL`; read with
+    `O_NOFOLLOW`, since a tree is whatever last ran in it), and a token a dashboard handed over for its setup
+    that the setup has not used yet. Rancher's list is never read; no description is searched for.
+  - **And only when it is that workspace's to lose:** no other tree on the node and no other setup's handed
+    token holds the same token (else `shared`, not even asked); and `GET /v3/tokens/<id>`, with the token,
+    describes it `dev workspace <this name>`, or `dev workspace <another>` when that workspace has no
+    Installation (the informer's copy says null) and no tree, so the last holder of an inherited token deletes
+    it (else `kept`: a person's own token in a `.env` is never touched). Then `DELETE /v3/tokens/<id>` with
+    the token. A 401 is `gone` (deleted or expired already); a refusal, a timeout (10 s a call) or an
+    unreachable Rancher is `failed`; nothing throws. One flight per token however many ask, and a process
+    remembers the last 200 it deleted, so the tree's removal after a DELETE asks Rancher nothing.
+  - **Where:** `DELETE /workspaces/<n>` (`workspaceDelete`: read before the handed token is forgotten,
+    revoked beside the rest, awaited at the end; the answer carries `tokens: [{ token, result }]`); the tree's
+    removal (`removeTree`, from `wsTeardown` and the "came back" pass); the sweep (`sweepHousekeeping`'s new
+    `revokeToken` hook, before the capture, reported in `last.tokens`). Each result is logged once by the
+    token's name, never its key. The 210 leftover `dev workspace ...` tokens are not touched (the owner's call).
+- **Hygiene.**
+  - **One `DEV_API`:** api.ts exports `devApiOn(cluster)` and `DEV_API = devApiOn('local')` (after
+    `DEV_SYSTEM_NAMESPACE`, which it reads as the module loads). reviews, github-store, workspace-service,
+    events, conversations (its `STUDIO_CLUSTER` went), ranchers, github, prefs, pod-state and previews import
+    it; api.ts' own registrar, status and housekeeping reads use it. `workspaceMediaBase` keeps the current
+    cluster on purpose (a workspace's files are served by its own cluster's dev-api), now as `devApiOn`. The
+    two pure road modules node runs without the page (`ui-aggregator-stream.mjs`, `ui-aggregator-write.mjs`)
+    keep their path, and a test holds them equal to `DEV_API`.
+  - **Extension Studio's fallbacks:** dev-api's `agentPod` asked `extension-studio` for the pod on every
+    lookup (a 404 since 2026-11-12): gone. agent.ts' `retireStudioAgent`/`carryCredentialOver` (a GET of
+    Studio's Deployment on every `ensureAgent`) and pod.ts' `STUDIO_NS`/`STUDIO_AGENT_OBJECT`: gone. The
+    `__extensionStudio` window alias and `extension-studio:ready` event (public-api.ts installs, conversations.ts
+    reads, api.ts' `inAgentPod`): gone. rancher-credential.sh's `extension-studio` Secret branch: gone. Stale
+    comments in server.mjs, credential.ts, public-api.ts, pod.ts, StudioTerminal.vue (and its "Waiting for
+    Extension Studio" text). **Kept, and why:** the `/var/lib/rancher/extension-studio/...` hostPaths (the
+    conversations and the github-browser login live there), the agent pod's `EXTENSION_STUDIO_API` env (a pod
+    spec change rolls it), the overlay host id and drawer storage key (names a browser has stored under), and
+    the agent terminal token's description (a name in Rancher's list).
+- **The leftovers.**
+  - **Step 12: removed.** B4c's byte-for-byte pins are automation-events.mjs, automation-rules.mjs,
+    `GITHUB_NODES_QUERY`, `pollGithubEvents`, `lightGithubRead`, `recordAutoEvents`, `autoAppend`,
+    `githubFrame` and `automationTick`; `shadowAnswer` is not one (b4c-share measures its size, the rig runs
+    it), so the mirror could go: holder-lease.mjs' `legacy` (read, mirror, unmirror, `olderHolder`, the
+    `legacy` flag on a holder), server.mjs' three `autoPath('lease.json')` in the keeper's wiring, the
+    `older-holder` refusal in `holderWrite`, and the spec's words. The shadow's `recorder` is
+    `holderLease.holderPod()`, as `/automations/events`' already was. `resolve` stays (a holder with no
+    address in its identity).
+  - **Step 13: removed.** C4a's `PUT /prefs/<owner>` route, `callerWritesFor`, its instance, its spec `put`
+    (the PATCH's description now names the `written-by` annotation), c4-share's two pieces, and the C4 tests
+    of it (the end to end's service-proxy write is now a PATCH). `callerWritePrefs` stays: the PATCH builds
+    its ConfigMap with it.
+  - **Step 14: removed.** The number-only `/comments`, `/comments/revision` and `/review-run` topics (their
+    floors in `WATCHABLE` and `reviewPublish`'s publishes), the `/comments/revision` route, its spec entry and
+    review-docs' `stat`. **Kept:** every number-only route alias (`/my-work/pr/<n>`, `/comments`, `/threads`,
+    `/reply-draft`, `/ci`, `/review-run`, ...), which the skills in ai-skills-priv call.
+  - **Step 17: removed, after the bump.** `IDENTITY_BACKFILL_VERSION` is 2, so the holder runs the backfill
+    once more (version 1's `done` record is not this version's), patching only what lacks a label, and
+    records version 2. `identityOf` reads an Installation by its labels alone: one without them is `other`,
+    leased as its App says (`labelled: false`). The name stays the reading for what has no Installation (a
+    tree, a gone workspace's stored stage, a row before the list has come) and the backfill's own source.
+    Comments that said TRANSITIONAL say what stays. automation-events.mjs' `workspaceForItem` is B4c's and
+    untouched.
+- **Not changed:** seed/agent/boot.sh, seed/terminal-tools.sh, seed/tmux.conf; automation-events.mjs,
+  `automationTick`, `auto.stageFeed`; ui-aggregator-api (byte for byte); external-services-api; RBAC; no
+  `containerPort`; no API version.
+- **Sizes.** dev-api 898,276 bytes shipped (step 17: 896,314): step 21's whole pieces 5,879
+  (`tests/step21-share.mjs`: token-revoke.mjs inlined, and server.mjs's `wsTokensHeld` to `wsKept`), -105
+  scattered net (removeTree's shell capture, the Studio lookup, the number-only floors and the revision
+  route's spec out; the DELETE's wiring, removeTree's new body, `housekeepingDeps`, `keeps`, the spec words
+  in), and -3,812 that left earlier steps' shares with their leftovers (C4a -1,824, step 12 -1,551, step 14
+  -433, step 17 -80, B4c -33, step 13's spec +109). **318,793 as the PUT carries it** (step 17: 318,021;
+  budget 900,000). ui-aggregator-api unchanged: **91,420 as sent**, 580 left of 92,000. external-services-api
+  unchanged (143,846). The page, outside tests and generated files: 98 lines in, 255 out.
+- **Rollout** (the first page load of step 21's release, as admin). dev-api's source is written and rolled;
+  the agent seed ConfigMap is rewritten (keep-artifacts.sh, rancher-credential.sh) and the agent Deployment's
+  annotation moves without rolling its pod; the aggregator and the ClusterRole compare equal.
+  1. **The new pod beside the 0.3.801 holder:** writes pass to the holder (step 12). The old pod still
+     mirrors `lease.json`; the new one never reads it, and the old one reads only its own name there. The
+     old pod removes its mirror on its stop.
+  2. **The backfill's version 2** runs on the new holder 15 s to a minute after it takes the lease. Until
+     then an Installation with no labels would read `other`; none is expected (every Installation since
+     0.3.801 is made with them, and version 1 labelled the rest).
+  3. **A tab on 0.3.801** uses none of what went (it writes prefs by PATCH, watches the keyed review topic,
+     and its own bundle's `__agents`); its DELETE's answer carries `tokens`, unread.
+  4. **The agent pod's loop** stops at its next turn once the kubelet has synced the seed (about a minute,
+     then up to 15).
+  5. **Tokens:** from the first delete on, a deleted workspace's own token goes with it. Existing workspaces
+     keep theirs until they are deleted or swept. The 210 leftovers stay.
+- **Rolling back** to step 17: check out `d45dce24` (0.3.801's code and the plan with step 17 verified), set
+  the next unused version, build, publish, install. removeTree's shell capture and the agent loop come back
+  (the seed is rewritten and the loop reads it at its next turn); a capture then appends to a one-shape tag
+  as before. Tokens deleted meanwhile stay deleted, which is what they were for. 0.3.801 finds version 2's
+  backfill record not its own and runs version 1 once more, patching nothing. Its lease.json mirror resumes;
+  a step 21 pod beside it ignores the file, and 0.3.801 reads the Lease. Do not roll back past step 12 in
+  one step: 0.3.795 knew only the file.
+- **Not covered.**
+  - **A Rancher whose certificate node does not trust.** A token whose `RANCHER_URL` is `https://<node IP>`
+    (an App's default `https://$(NODE_IP)`, which the workspace's `curl -k` accepts) cannot be deleted from
+    dev-api: `failed` (fetch failed), logged, the token stays. 31 of 33 workspaces today answer on
+    `https://rancher.ourhome.dev`; the one legacy `rancher-dev` workspace with no `rancherUrl` may be this case.
+  - **A token copied into a tree this dev-api cannot see** (a downstream workspace's, an sshfs mount in the
+    agent pod) does not count as a holder; nothing copies local tokens there today.
+  - **A setup copying the token** from the tree being deleted, in the seconds between its `wsRancherToken` and
+    its `.env` write, gets a token deleted under it; its next prepare finds another.
+  - **The last holder of an inherited token** whose minting workspace still exists (with another token in its
+    `.env` now) keeps it (`kept`), and so does the minter when it goes, since it no longer holds it.
+  - **A handed token held only in memory** is not deleted if dev-api restarts before the workspace is deleted.
+  - `keeps` is one process's memory; a restart starts it empty.
+- **Tests** (`tests/refactor-step21.test.mjs`, 20).
+  - **The keeper:** the one shape from every tag a tree can carry (none, the sweep's, the retired loop's, a
+    kept one, one with two `capturedAt`, garbage); removeTree's wiring (no exec, no shell, no tag of its own),
+    the shared deps, no other writer of a kept tag; **server.mjs's own `workspaceDelete`, `wsTeardown`,
+    `removeTree`, `runForHousekeeping`, `housekeepingDeps` and the revoker run for real** over a disk in a
+    temporary directory (real `cp` and `rm`) and a fake Rancher that answers as v2.15.1's token handlers do:
+    the delete and the teardown keep the artifacts once in the one shape and take the tree; the sweep run
+    for real takes the token before the capture and keeps once.
+  - **The token:** only the workspace's own (one GET of it and one DELETE, its own path; every other token
+    untouched; no list), on the DELETE and in the sweep, the teardown asking nothing more; shared, inherited
+    from a gone workspace, minted for a living one, a person's own; a handed token not used yet; a refusal, an
+    unreachable Rancher and no recorded Rancher each `failed`, logged, the delete going on; a `.env` that is a
+    link not read; one flight for two asks, nothing asked twice, a token that no longer authenticates `gone`,
+    a non-derived token's self-delete refused as Rancher does; never a key in a log; the pieces; the wiring.
+  - **The agent loop:** keep-artifacts.sh run for real does nothing; boot.sh still runs it, and boot.sh,
+    terminal-tools.sh and tmux.conf hash as they did; the shipped seed carries the no-op.
+  - **Each leftover, statically:** step 12 (no lease.json, mirror, `olderHolder` or `older-holder`; the shadow's
+    recorder), step 13 (no PUT, `callerWritesFor` or spec `put`; c4-share), step 14 (no number-only floor,
+    publish, revision route, spec or `stat`; every number-only route the skills call still served), step 17
+    (an unlabelled Installation `other`, a name read for a tree, the backfill's source).
+  - **The backfill run for real:** version 1's record found, the unlabelled one patched, version 2 recorded,
+    not run again.
+  - **Hygiene:** no `extension-studio` in code but the kept names, no Studio alias or lookup; the window's
+    agents API run with a window whose methods mind their `this` (Chrome's `Illegal invocation`): Studio's
+    name not read, one listener, let go; one `DEV_API` evaluated from api.ts' own lines, the two road modules
+    equal to it, no other definition, every page module importing it.
+  - **The sizes.**
+  - **Changed where step 21 legitimately changed them:** housekeeping (the one shape), workspace-service (the
+    delete's new stubs, removeTree's `'again'`), pod-state, A1, A3, A5b, A5c, C5, step 4, step 13 and the step 14
+    rig (`DEV_API` in their api stubs and URL rigs), C3 (the registrar's and status's fallback by `DEV_API`),
+    C4 (the PUT's tests, its site table's two Studio sites, `DEV_API_PREFS`, its share's floor), A4a and A4b
+    (the exec sites removeTree and api.ts' capture no longer have), B4c (the shadow rig's `holderLease`), step 10
+    (`callerWritesFor`), step 12 (no mirror or `older-holder`; the write-route list without the PUT), step 14
+    (the number-only topics), step 17 (an unlabelled Installation `other`, removeTree's numbers via
+    `housekeepingDeps`), c4-share.mjs (what C4a left), and every dev-api pin, which now measures step 21's share
+    out (`tests/step21-share.mjs`). **1669 tests** (step 17 left 1649).
+- **To verify,** after a page on step 21's release has loaded, the dev-system pods have settled and
+  `/system/calls`' `identity` says version 2 is done: `scratchpad/mob/step21.mjs`, run as `docker run --rm
+  --network host -v <mob>:/m -v /tmp/claude-1000/rtok:/rtok:ro node:24 node /m/step21.mjs [--read-only] [--keep]`.
+  1. **Read-only:** the version labels (dev-api, the aggregator, the agent seed) and the seed's no-op; the
+     agent pod's start time (it must not have rolled); the backfill's version 2 record, every workspace
+     Installation labelled, `/registrar` reading names only for trees; /openapi.json without the PUT or the
+     revision route and with the DELETE's token words; `GET .../comments/revision` 404, `PUT /prefs/<probe>`
+     404 (sent with an array, which C4a's route refused before reading, so it writes nothing on any dev-api);
+     no `olderHolder` on the Lease; the shadow's `recorder` the Lease's holder; `keeps` on /housekeeping
+     (it stops here if that is missing).
+  2. **The throwaway `lte-step21-check`** (no message; stops before any write if the name has a setup record
+     or an Installation), with `rancherUrl` `https://step21-no-rancher.invalid` so its setup waits and the one
+     tab on My Work (drawer shut) mints; the window closed five seconds after the mint by putting its own
+     `rancherUrl` back to the newest workspace's, any Installation made in the window named. **Positive cases
+     first:** its token in Rancher's list (the tab's mint, described `dev workspace lte-step21-check`, this
+     user's, after the start), and no kept set of it while it lives.
+  3. **Its delete:** the answer's `tokens` says `deleted` for that token; Rancher's list read just before
+     the delete, less exactly that token (one that expired meanwhile named); the namespace gone; exactly one
+     `tree` removal in `keeps` with `artifacts: kept`; the kept set `.artifacts/lte-step21-check` appeared, its
+     `.set.json` in the one shape with one `capturedAt` after the delete; nothing keeps it again in the next
+     minute. The tab is left on `about:blank`.
+  - **What it writes:** the throwaway, its own Installation's `rancherUrl` (closing the window), and its
+    delete. The token is the tab's mint and dev-api's delete; the script deletes that one proven token itself
+    only if dev-api did not and no other workspace holds it, and says so.
 
 ## Verification rules
 

@@ -24,9 +24,8 @@ const EXT_CLUSTER = 'local';
  *
  * So the Deployment, the ConfigMap, the ServiceAccount and the credential Secret live in
  * `dev-agents` as `agent`, and a person looking at a prompt sees whose pod they are in:
- * `node@agent-xxxx:/workspace/conversations$`. The Studio's namespace is still where the
- * Studio's own extensions run; nothing here writes to it any more except to retire what this
- * extension used to keep there (see retireStudioAgent).
+ * `node@agent-xxxx:/workspace/conversations$`. Extension Studio and its namespace were removed on
+ * 2026-11-12, and nothing here looks there any more.
  *
  * The hostPath keeping the old name is a wart, and a deliberate one: it is the one thing that
  * cannot be renamed without copying everybody's conversations between directories on the node.
@@ -36,10 +35,6 @@ export const AGENT_ACCOUNT = 'agent';
 export const AGENT_ROLE_BINDING = 'dev-agents-cluster-admin';
 export const AGENT_IMAGE = 'node:24';
 export const AGENT_BASE = `/k8s/clusters/${ EXT_CLUSTER }`;
-
-/** Where the agent pod used to live, and what this extension retires on the way past. */
-export const STUDIO_NS = 'extension-studio';
-export const STUDIO_AGENT_OBJECT = 'extension-studio-agent';
 
 /** The one name for the ConfigMap, the Deployment and the pod's label. */
 export const AGENT_OBJECT = 'agent';

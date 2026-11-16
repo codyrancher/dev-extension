@@ -48,7 +48,7 @@ import { uiAggregatorObjects } from '../ui-aggregator-install.mjs';
 import { uiAggDevApiUrl, uiAggDevApiWriteOr, uiAggDevApiAbsent } from '../ui-aggregator-write.mjs';
 import { callerIdentityGate } from '../dev-api/caller-identity.mjs';
 import {
-  callerWriteName, callerWriteStamp, callerWritePrefs, callerWritesFor, CALLER_WRITE_PREFS_BY,
+  callerWriteName, callerWriteStamp, callerWritePrefs, CALLER_WRITE_PREFS_BY,
 } from '../dev-api/caller-writes.mjs';
 import { setupSummary } from '../dev-api/workspace-setup.mjs';
 import { stageWriteRouteFor } from '../dev-api/stage-writes.mjs';
@@ -65,6 +65,7 @@ import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
 import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
 import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
 import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
+import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkg = path.join(here, '..');
@@ -191,7 +192,7 @@ function fakeKube({ mintRefused = false } = {}) {
   return { kube, minted };
 }
 
-/** A ConfigMap store for dev-api's own apiserver client, as callerWritesFor uses it. */
+/** A ConfigMap store for dev-api's own apiserver client, as prefs-writes.mjs uses it. */
 function configMaps(conflicts = 0) {
   const objects = new Map();
   const calls = [];
@@ -224,9 +225,9 @@ function configMaps(conflicts = 0) {
 
 /**
  * dev-api's port: the real gate (caller-identity.mjs) in front of everything, its refusal marked as
- * server.mjs marks it, `devCaller` on the request, C4a's prefs route from the real caller-writes.mjs
- * and step 13's by key from the real prefs-writes.mjs over one ConfigMap store in memory (its stage
- * store route went in step 10), and step 9's stage hold
+ * server.mjs marks it, `devCaller` on the request, step 13's prefs by key from the real prefs-writes.mjs
+ * over one ConfigMap store in memory (C4a's whole-field PUT went in step 21, its stage store route in
+ * step 10), and step 9's stage hold
  * over a stage store in memory; any other write is echoed. `answer(req, res, body)` replaces the
  * routes for a test that wants dev-api to say something else.
  */
@@ -234,11 +235,6 @@ async function fakeDevApi({ gate = callerIdentityGate({ review: reviewFake(), ha
   const seen = [];
   const stages = {};
   const maps = configMaps();
-  const writes = callerWritesFor({
-    k8s:       maps.k8s,
-    namespace: NS,
-    failure:   (status, message) => Object.assign(new Error(message), { status }),
-  });
   const byKey = prefsWritesFor({
     k8s:       maps.k8s,
     namespace: NS,
@@ -287,9 +283,6 @@ async function fakeDevApi({ gate = callerIdentityGate({ review: reviewFake(), ha
       }
       const prefs = /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})$/.exec(url.pathname);
 
-      if (req.method === 'PUT' && prefs) {
-        return reply(200, await writes.prefs(prefs[1], json(), req));
-      }
       if (req.method === 'PATCH' && prefs) {
         return reply(200, await byKey.patch(prefs[1], json(), req));
       }
@@ -713,31 +706,17 @@ test('dev-api records the caller where each write is recorded, and never a `by` 
   assert.deepEqual(callerWriteStamp({ stage: 'review', by: 'someone-else' }, 'user-r4mdd'), { stage: 'review', by: 'user-r4mdd' });
   assert.deepEqual(callerWriteStamp({ stage: 'review', by: 'someone-else' }, ''), { stage: 'review' }, 'nobody known: no name at all');
   // The stage records' merge (callerWriteStages, PUT /workspaces/stages) went in step 10, a release
-  // after step 9's PUT /workspaces/<name>/stage took its place; only the prefs route is left here.
-  const failure = (status, message) => Object.assign(new Error(message), { status });
-
-  assert.deepEqual(Object.keys(callerWritesFor({ k8s: null, namespace: NS, failure })), ['prefs']);
-
-  // A person's preferences: made with its labels when missing, merged by field, the writer annotated.
-  const maps = configMaps();
-  const prefs = callerWritesFor({ k8s: maps.k8s, namespace: NS, failure });
+  // after step 9's PUT /workspaces/<name>/stage took its place, and C4a's whole-field prefs PUT in step
+  // 21, a release after step 13's PATCH. What is left here is how a preferences ConfigMap names its writer.
   const at = `/api/v1/namespaces/${ NS }/configmaps/dev-prefs-me`;
+  const made = callerWritePrefs(null, { cli: 'agy' }, {
+    namespace: NS, name: 'dev-prefs-me', owner: 'me', who: 'user-r4mdd',
+  });
 
-  assert.deepEqual(await prefs.prefs('me', { cli: 'agy' }, { devCaller: { username: 'user-r4mdd' } }), { prefs: { cli: 'agy' } });
-  assert.deepEqual(maps.objects.get(at).metadata, {
+  assert.deepEqual(made.body.metadata, {
     namespace: NS, name: 'dev-prefs-me', labels: { 'dev.rancher.io/kind': 'prefs', 'dev.rancher.io/owner': 'me' }, annotations: { [CALLER_WRITE_PREFS_BY]: 'user-r4mdd' },
   });
-  maps.objects.get(at).metadata.annotations.other = 'kept';
-  assert.deepEqual(await prefs.prefs('me', { defaultRancher: 'https://b' }, {}), { prefs: { cli: 'agy', defaultRancher: 'https://b' } });
-  assert.deepEqual(maps.objects.get(at).metadata.annotations, { other: 'kept' }, 'a write by nobody known names nobody');
-  await assert.rejects(prefs.prefs('me', ['x'], {}), (e) => e.status === 400);
-  // Two tabs at once: read, merge and write again on a 409, three times at most.
-  const busy = configMaps(2);
-  const retried = callerWritesFor({ k8s: busy.k8s, namespace: NS, failure });
-
-  assert.deepEqual(await retried.prefs('me', { cli: '' }, {}), { prefs: { cli: '' } });
-  assert.equal(busy.calls.filter((c) => c.startsWith('GET')).length, 3);
-  await assert.rejects(callerWritesFor({ k8s: configMaps(3).k8s, namespace: NS, failure }).prefs('me', {}, {}), (e) => e.status === 409);
+  assert.deepEqual(callerWritePrefs({ ...made.body, metadata: { ...made.body.metadata, annotations: { other: 'kept', [CALLER_WRITE_PREFS_BY]: 'x' } } }, { defaultRancher: 'https://b' }, { who: '' }).body.metadata.annotations, { other: 'kept' }, 'a write by nobody known names nobody');
   assert.deepEqual(callerWritePrefs({ data: { 'prefs.json': 'not json' }, metadata: { name: 'dev-prefs-me' } }, { cli: 'agy' }, { who: '' }).prefs, { cli: 'agy' }, 'a stored text that does not parse is no preferences, as the page read it');
 
   // End to end: through the aggregator the person is recorded; by dev-api's service proxy, nobody.
@@ -766,7 +745,7 @@ test('dev-api records the caller where each write is recorded, and never a `by` 
 
     assert.deepEqual(saved.body, { prefs: { cli: 'agy' }, tries: 1 });
     assert.equal(devApi.maps.objects.get(at).metadata.annotations[CALLER_WRITE_PREFS_BY], 'user-r4mdd');
-    const direct = await fetch(`${ devApi.url }/prefs/me`, { method: 'PUT', body: JSON.stringify({ cli: 'claude' }) });
+    const direct = await fetch(`${ devApi.url }/prefs/me`, { method: 'PATCH', body: JSON.stringify({ ops: [{ op: 'set', path: 'cli', value: 'claude' }] }) });
 
     assert.equal(direct.status, 200);
     assert.equal(devApi.maps.objects.get(at).metadata.annotations[CALLER_WRITE_PREFS_BY], undefined, 'a write that claims nobody records nobody');
@@ -790,19 +769,21 @@ test('dev-api\'s wiring: the gate\'s refusal marked, every believed write logged
   // A comment submitted with a review, and the review's run (written to its repository's document since step 14).
   assert.match(server, /\['PUT', \/\^\\\/my-work\\\/pr\\\/\(\\d\+\)\\\/comments\\\/\(\\d\+\)\$\/, async\(m, url, body, req\) => \{[\s\S]*?const by = body\.submitted_at \? callerWriteName\(req\) : '';\n\n\s+if \(by\) \{\n\s+existing\.submitted_by = by;\n\s+\} else \{\n\s+delete existing\.submitted_by;/);
   assert.match(server, /\['POST', \/\^\\\/my-work\\\/pr\\\/\(\\d\+\)\\\/review-run\$\/, async\(m, url, body, req\) => \{[\s\S]*?\.\.\.\(callerWriteName\(req\) \? \{ by: callerWriteName\(req\) \} : \{\}\),\n\s+\};\n\n\s+await writeReview\(repo, num, 'run\.json', run\);/);
-  // The prefs route and the spec that documents it. The stage store's merge beside it stayed a release
-  // after step 9 for a page on an older release, and went in step 10.
-  assert.match(server, /\['PUT', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/, async\(m, url, body, req\) => callerWrites\.prefs\(m\[1\], body, req\)\],/);
+  // The prefs route C4a added, and the stage store's merge beside it: the merge stayed a release after
+  // step 9 for a page on an older release and went in step 10; the PUT stayed a release after step 13's
+  // PATCH and went in step 21, with its spec. Step 13's writer by key (tests/refactor-step13.test.mjs) is
+  // what is left, and records the writer with callerWritePrefs.
+  assert.doesNotMatch(server, /\['PUT', \/\^\\\/prefs|callerWrites\.prefs|callerWritesFor|operationId: 'writePrefs'/);
   assert.doesNotMatch(server, /\/\^\\\/workspaces\\\/stages\$\/|callerWrites\.stages|'\/workspaces\/stages': \{/);
-  // Step 13's writer by key follows it (tests/refactor-step13.test.mjs).
-  assert.match(server, /const callerWrites = callerWritesFor\(\{ k8s, namespace: NAMESPACE, failure \}\);\n(\/\*[\s\S]*?\*\/\nconst prefsWrites = prefsWritesFor\(\{\n[^\n]+\n\}\);\n)?\nconst routes = \[/);
+  assert.match(server, /\nconst prefsWrites = prefsWritesFor\(\{\n[^\n]+\n\}\);\n\nconst routes = \[/);
   assert.match(fnSlice(server, 'async function writeDerivedStages('), /wsStatus\.stored = written\.merged;[\s\S]*return written\.merged;/);
-  assert.match(server, /'\/prefs\/\{owner\}': \{\n\s+put: \{\n\s+operationId: 'writePrefs',/);
+  assert.match(server, /'\/prefs\/\{owner\}': \{\n\s+patch: \{\n\s+operationId: 'patchPrefs',/);
   // Shipped: the module inlined, and the aggregator's code still none of dev-api's.
   const shipped = devApiSource();
 
   assert.ok(!shipped.includes('function callerWriteStages('));
-  for (const name of ['function callerWritesFor(', 'function callerWritePrefs(', "const CALLER_WRITE_PREFS_BY = 'dev.rancher.io/written-by';"]) {
+  assert.ok(!shipped.includes('function callerWritesFor('));
+  for (const name of ['function callerWritePrefs(', "const CALLER_WRITE_PREFS_BY = 'dev.rancher.io/written-by';"]) {
     assert.ok(shipped.includes(name), name);
   }
   assert.ok(!shipped.includes('uiAgg'));
@@ -993,7 +974,8 @@ test('the page\'s wiring: devFetch forwards, the error says whose a failure was,
   // Steve: a whole field merged from a tab's copy is the lost update step 13 removed.
   const prefs = fnSlice(read('prefs.ts'), 'export async function patchPrefs(');
 
-  assert.match(read('prefs.ts'), /const DEV_API_PREFS = `\$\{ BASE \}\/api\/v1\/namespaces\/\$\{ DEV_SYSTEM_NAMESPACE \}\/services\/http:dev-api:8080\/proxy\/prefs\/`;/);
+  // dev-api's one base URL since step 21 (api.ts, DEV_API).
+  assert.match(read('prefs.ts'), /const DEV_API_PREFS = `\$\{ DEV_API \}\/prefs\/`;/);
   assert.match(prefs, /await devFetch\(`\$\{ DEV_API_PREFS \}\$\{ owner \}`, \{ method: 'PATCH', body: JSON\.stringify\(\{ ops \}\) \}\);/);
   assert.doesNotMatch(read('prefs.ts'), /method: '(PUT|POST)'|notePageWrite/);
   // Since step 9 a stage is held through dev-api's PUT /workspaces/<name>/stage, with no Steve fallback.
@@ -1104,12 +1086,10 @@ const SITES = {
   'agent-defs.ts:runAutomation':                      ['dev-api'],
   'agent-defs.ts:saveAgent':                          ['dev-api'],
   'agent-defs.ts:saveAgentViaSteve':                  ['fallback'],
-  'agent.ts:carryCredentialOver':                     ['install'],
   'agent.ts:endAgentSession':                         ['dev-api'],
   'agent.ts:forkAgentSession':                        ['dev-api'],
   'agent.ts:queueSessionPrompt':                      ['dev-api'],
   'agent.ts:renameAgentSession':                      ['dev-api'],
-  'agent.ts:retireStudioAgent':                       ['install'],
   'agent.ts:stageSessionContext':                     ['dev-api'],
   'api.ts:ensure':                                    ['install'],
   'api.ts:ensureGithubBrowser':                       ['install'],
@@ -1385,10 +1365,11 @@ test('the process writes to dev-api from the forwarding route alone, and the siz
   const share = c4Share(devSource);
 
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
-  // Step 10 took the stage store's route, its spec and its half of the module out of C4a's pieces.
-  assert.ok(share > 3_000 && share < 8_000, `C4a's pieces of dev-api: ${ share } bytes`);
+  // Step 10 took the stage store's route, its spec and its half of the module out of C4a's pieces, and
+  // step 21 its prefs PUT, the instance it was made from and its spec.
+  assert.ok(share > 1_000 && share < 8_000, `C4a's pieces of dev-api: ${ share } bytes`);
   // C4b's automation writes came after, measured out as this measures C4a's (tests/c4b-share.mjs).
-  assert.ok(devSource.length - share - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED <= C3_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C4a's`);
+  assert.ok(devSource.length - share - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED <= C3_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C4a's`);
   // external-services-api is as B4c left it.
   const ext = read('ext-api.generated.ts');
 

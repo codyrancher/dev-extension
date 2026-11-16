@@ -40,7 +40,7 @@
 import { countPageCall, notePageStream } from './page-calls';
 import { shapeOf } from './call-counter.mjs';
 import {
-  clusterBase, devFetch, readRegistrarDoc, readWorkspaceStatusDoc,
+  DEV_API, devFetch, readRegistrarDoc, readWorkspaceStatusDoc,
 } from './api';
 import { backoffMs, wasStable, subscription } from './events-retry.mjs';
 import { uiAggStreamUrl, uiAggStreamProbe } from './ui-aggregator-stream.mjs';
@@ -77,9 +77,6 @@ const AGGREGATED_READS: Record<string, () => Promise<Json>> = {
   '/registrar':         () => readRegistrarDoc(),
   '/workspaces/status': () => readWorkspaceStatusDoc(),
 };
-
-/** dev-api, through the apiserver's service proxy - the one address the browser has for it. */
-const DEV_API = `${ clusterBase('local') }/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy`;
 
 /** Nothing heard for this long and the socket is dead however open it claims to be. */
 const SILENCE_MS = 70_000;

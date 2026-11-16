@@ -841,6 +841,10 @@ test('a DELETE removes only a workspace: dev-system and dev-agents are named the
     wsDeletingMark:       (name, fields) => calls.push(`MARK ${ name } ${ fields.step }`),
     wsListMoved:          () => {},
     wsTeardownKick:       (name) => calls.push(`TEARDOWN ${ name }`),
+    // Its Rancher token (step 21): read and revoked beside the rest; tests/refactor-step21.test.mjs has it.
+    wsTokensHeld:         () => [],
+    tokenRevoke:          { revoke: async() => [] },
+    wsKept:               () => {},
   };
   const workspaceDelete = built(stubs, slice('workspaceDelete'), 'workspaceDelete');
 
@@ -925,7 +929,7 @@ test('the registrar leaves out a workspace being removed, and a new one of that 
   // Let go only after a grace, its tree taken once more if something made it again.
   const tick = source.slice(source.indexOf('const wsDeleteTick = singleFlight('), source.indexOf('\n});\n', source.indexOf('const wsDeleteTick = singleFlight(')));
 
-  assert.match(tick, /WS_DELETE_GRACE_MS[\s\S]*existsSync[\s\S]*removeTree\(name\)[\s\S]*wsDeletingDrop\(name\)/);
+  assert.match(tick, /WS_DELETE_GRACE_MS[\s\S]*existsSync[\s\S]*removeTree\(name, 'again'\)[\s\S]*wsDeletingDrop\(name\)/);
 });
 
 test('a token is tried on the pod\'s own Rancher and every candidate, and nothing that is not a token or a URL reaches the shell', async() => {

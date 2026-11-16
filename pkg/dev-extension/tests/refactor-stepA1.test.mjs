@@ -738,7 +738,10 @@ test('the browser and dev-api want the same version, so neither replaces what th
   // The browser reaches agents-api through dev-api since step A3: it knows neither the Service nor a
   // token, and still reads the version off every answer.
   assert.doesNotMatch(source('pod-state.ts'), /agents-api\.dev-agents|x-state-token|8111/);
-  assert.match(source('pod-state.ts'), /services\/http:dev-api:8080\/proxy\/agents-api/);
+  // dev-api by the one base URL every page module uses since step 21 (api.ts, DEV_API).
+  assert.match(source('pod-state.ts'), /^const PASS = `\$\{ DEV_API \}\/agents-api`;$/m);
+  assert.match(source('api.ts'), /\$\{ clusterBase\(cluster\) \}\/api\/v1\/namespaces\/\$\{ DEV_SYSTEM_NAMESPACE \}\$\{ PROXIED_API \}/);
+  assert.match(source('api.ts'), /^const PROXIED_API = '\/services\/http:dev-api:8080\/proxy';$/m);
 });
 
 test('the seed carries the new modules flat, and its service loads them without a top-level import', () => {

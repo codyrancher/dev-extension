@@ -3,9 +3,9 @@
 //
 // This extension shows terminals in three places - a workspace's conversation list, the review
 // agent docked over a pull request, a discussion under one review comment - and every one of
-// them opens on the same pod, the Studio's agent, through the same exec subresource and the same
-// session cookie. So they are the same component: the Studio hands its PodTerminal over on
-// `window.__extensionStudio` (see conversations.ts, studioApi) and this puts it where it is
+// them opens on the same pod, the agent pod, through the same exec subresource and the same
+// session cookie. So they are the same component: public-api.ts hands its PodTerminal over on
+// `window.__agents` (see conversations.ts, studioApi) and this puts it where it is
 // wanted and says what it should run. What is *not* here is a terminal: the socket protocol,
 // the reconnect, the image paste and the clickable paths all live in one place, that extension.
 //
@@ -120,7 +120,7 @@ export default {
       v-else
       class="studio-terminal__waiting text-muted"
     >
-      <i class="icon icon-spinner icon-spin" /> Waiting for Extension Studio
+      <i class="icon icon-spinner icon-spin" /> Waiting for the agent terminal
     </div>
   </div>
 </template>

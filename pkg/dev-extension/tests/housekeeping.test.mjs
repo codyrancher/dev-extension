@@ -162,13 +162,19 @@ test('templates: one unreadable age and the order is a guess, so nothing goes', 
   assert.deepEqual(templatesToRemove([dir('a', NaN), dir('b', 2), dir('c', 3), dir('d', 4), dir('e', 5)]), []);
 });
 
-test('tags: the same bytes the browser wrote', () => {
+test('tags: the same bytes the browser wrote; a kept set\'s in the one shape (step 21)', () => {
   const at = '2026-11-01T12:00:00.000Z';
 
   assert.equal(artifactTag('lte-issue-14904', numbersIn('lte-issue-14904'), at), `{"workspace":"lte-issue-14904","issue":14904,"pr":0,"taggedAt":"${ at }"}`);
   assert.equal(artifactTag('lte-pr-7', numbersIn('lte-pr-7'), at), `{"workspace":"lte-pr-7","issue":0,"pr":7,"taggedAt":"${ at }"}`);
   assert.equal(capturedTag(null, 'lte-pr-7', numbersIn('lte-pr-7'), at), `{"workspace":"lte-pr-7","issue":0,"pr":7,"capturedAt":"${ at }"}`);
-  assert.equal(capturedTag('{"issue":9}\n', 'x', numbersIn('x'), at), `{"issue":9,"capturedAt":"${ at }"}`);
+  // A tag that exists keeps what it says, over the name's numbers, in the one shape: workspace, issue,
+  // pr, the rest, and one capturedAt. Since step 21 an earlier capturedAt is replaced rather than added
+  // to (it was a second key), and the retired agent loop's `keptBy` is dropped.
+  assert.equal(capturedTag('{"issue":9}\n', 'x', numbersIn('x'), at), `{"workspace":"x","issue":9,"pr":0,"capturedAt":"${ at }"}`);
+  assert.equal(capturedTag('{"workspace":"lte-pr-7","issue":0,"pr":7,"taggedAt":"t","capturedAt":"before"}', 'lte-pr-7', numbersIn('lte-pr-7'), at), `{"workspace":"lte-pr-7","issue":0,"pr":7,"taggedAt":"t","capturedAt":"${ at }"}`);
+  assert.equal(capturedTag('{"workspace":"lte-pr-7","keptBy":"live"}', 'lte-pr-7', numbersIn('lte-pr-7'), at), `{"workspace":"lte-pr-7","issue":0,"pr":7,"capturedAt":"${ at }"}`);
+  assert.equal(capturedTag('not json', 'lte-pr-7', numbersIn('lte-pr-7'), at), `{"workspace":"lte-pr-7","issue":0,"pr":7,"capturedAt":"${ at }"}`);
 });
 
 test('timing: jittered around ten minutes, and the first run waits', () => {

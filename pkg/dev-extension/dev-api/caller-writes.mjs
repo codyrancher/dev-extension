@@ -11,12 +11,11 @@
 // no caller and records none: an absent `by` means "not known", never "nobody", and a `by` the request
 // itself carries is dropped, so the only way a name gets into a record is through the gate.
 //
-// Also here, the route C4a adds for a write the page used to make through Steve: a person's
-// preferences, merged by top-level field as the page merged them, with only the writer added. Since step
-// 13 the page writes them by key (prefs-writes.mjs, PATCH /prefs/<owner>, which builds its ConfigMap with
-// callerWritePrefs below); this PUT stays one release, for tabs on an older one. Its twin for the stage store went in step 10, a release after
-// step 9 made dev-api the store's one writer. Inlined into server.mjs by scripts/gen-dev-api.mjs, so
-// every top-level name starts with `callerWrite`/`CALLER_WRITE`.
+// Also here, how a person's preferences ConfigMap is built with its writer named (callerWritePrefs),
+// which step 13's PATCH /prefs/<owner> writes with (prefs-writes.mjs). C4a's own route here, a PUT merging
+// whole fields, stayed one release after step 13 for tabs on an older one and went in step 21, as its
+// twin for the stage store went in step 10. Inlined into server.mjs by scripts/gen-dev-api.mjs, so every
+// top-level name starts with `callerWrite`/`CALLER_WRITE`.
 
 /** The annotation a person's preferences ConfigMap names its last writer in. */
 export const CALLER_WRITE_PREFS_BY = 'dev.rancher.io/written-by';
@@ -63,41 +62,4 @@ export function callerWritePrefs(existing, changes, {
       ...(existing || { apiVersion: 'v1', kind: 'ConfigMap' }), metadata, data: { ...(existing?.data || {}), 'prefs.json': JSON.stringify(prefs) },
     },
   };
-}
-
-/**
- * The route, given server.mjs's apiserver client (`k8s(path, init)`, throwing an Error with the
- * status), its namespace and its `failure(status, message)`.
- *
- *   PUT /prefs/<owner>       the fields that change: merged into dev-prefs-<owner>; answers `{ prefs }`
- */
-export function callerWritesFor({ k8s, namespace, failure }) {
-  async function prefs(owner, changes, req) {
-    if (!changes || typeof changes !== 'object' || Array.isArray(changes)) {
-      throw failure(400, 'the body is the preferences that change: { <field>: <value> }');
-    }
-    const name = `dev-prefs-${ owner }`;
-    const at = `/api/v1/namespaces/${ namespace }/configmaps`;
-
-    // Read, merge and write, again on a 409: two tabs saving at once both land, as the stage store's do.
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const existing = await k8s(`${ at }/${ name }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
-      const merged = callerWritePrefs(existing, changes, {
-        namespace, name, owner, who: callerWriteName(req),
-      });
-
-      try {
-        await k8s(existing ? `${ at }/${ name }` : at, { method: existing ? 'PUT' : 'POST', body: JSON.stringify(merged.body) });
-
-        return { prefs: merged.prefs };
-      } catch (e) {
-        if (e?.status !== 409) {
-          throw e;
-        }
-      }
-    }
-    throw failure(409, `${ name } changed under three writes in a row`);
-  }
-
-  return { prefs };
 }

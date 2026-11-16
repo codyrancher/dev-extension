@@ -28,7 +28,7 @@ export const WRITE_FORWARD_FROM = 'x-dev-api-from';
 export const WRITE_FORWARD_POD = 'x-dev-api-pod';
 /** On a passed-on write's answer: the process that passed it on. */
 export const WRITE_FORWARD_VIA = 'x-dev-api-via';
-/** On a 503 of this file's: `not-holder` (the process passed to has let go), `unreachable` or `older-holder`. */
+/** On a 503 of this file's: `not-holder` (the process passed to has let go) or `unreachable`. */
 export const WRITE_FORWARD_BUSY = 'x-dev-api-busy';
 /** When a refused write may be sent again: the next look at the Lease, or a holder's start. */
 export const WRITE_FORWARD_RETRY_MS = 2_000;

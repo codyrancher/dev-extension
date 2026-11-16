@@ -208,8 +208,15 @@ export function artifactTag(name, numbers, at) {
 }
 
 /**
- * The tag on a set kept as its tree goes: one that exists is only dated, since it may say what no
- * name could, and otherwise the capture in api.ts's words.
+ * The tag on a set kept as its tree goes, in the one shape every kept set has since step 21 of the
+ * data-model refactor: `{ workspace, issue, pr, ..., capturedAt }`.
+ *
+ * What a tag that exists says is kept, and wins over the name's numbers, since it may say what no name
+ * could (a person pointing a differently named workspace at an issue). Two things in one are not kept:
+ * `keptBy`, which only the agent pod's retired quarter-hourly copy wrote and which says nothing a name
+ * does not, and an earlier `capturedAt`, which the old capture appended to rather than replaced, so a
+ * set kept twice carried the key twice. The set is dated by its latest keep. A tag that does not parse
+ * as an object is no tag anybody can read, and is written fresh.
  *
  * @param {string|null} existing The set's tag as it stands.
  * @param {string} name The workspace.
@@ -218,12 +225,18 @@ export function artifactTag(name, numbers, at) {
  * @returns {string} The file's content.
  */
 export function capturedTag(existing, name, numbers, at) {
-  if (existing !== null && existing !== undefined) {
-    return existing.replace(/}\s*$/, `,"capturedAt":"${ at }"}`);
+  let said = null;
+
+  try {
+    said = existing === null || existing === undefined ? null : JSON.parse(existing);
+  } catch {
+    said = null;
   }
+  // eslint-disable-next-line no-unused-vars
+  const { keptBy, capturedAt, ...rest } = said && typeof said === 'object' && !Array.isArray(said) ? said : {};
 
   return JSON.stringify({
-    workspace: name, issue: numbers.issue, pr: numbers.pr, capturedAt: at
+    workspace: name, issue: numbers.issue, pr: numbers.pr, ...rest, capturedAt: at
   });
 }
 
@@ -465,15 +478,22 @@ async function readCapturedTag(fs, tag) {
 }
 
 /**
- * Keep a tree's artifacts, the way keep-artifacts.sh does, and say whether that worked.
+ * Keep a tree's artifacts under `.artifacts/<name>`, and say how that went: 'kept', 'none' when there
+ * was nothing to keep, or false when it could not be done.
  *
- * False keeps the tree. A person's delete goes on regardless (see removeWorkspaceTree), but a person
- * asked for that one; nobody asked for this, and the tree can wait for the next sweep.
+ * The one keeper since step 21 of the data-model refactor: the sweep below calls it before a tree goes,
+ * and so does server.mjs's removeTree, which takes a deleted workspace's tree. Before, removeTree kept
+ * them with a shell script of its own in the agent pod and the agent pod copied every live workspace's
+ * every fifteen minutes (keep-artifacts.sh), each writing a different tag; now every kept set is this
+ * function's copy with capturedTag's tag.
+ *
+ * False keeps the tree here. A person's delete goes on regardless (removeTree), but a person asked for
+ * that one; nobody asked for this, and the tree can wait for the next sweep.
  *
  * `cp -a` brings the tree's links across as links, so from here on the copy is as untrusted as the
  * tree: the tag is read without following anything, and written to a name nothing else may hold.
  */
-async function captureArtifacts(deps, name) {
+export async function captureArtifacts(deps, name) {
   const {
     fs, path, root, numbersIn, run, now
   } = deps;
@@ -483,7 +503,7 @@ async function captureArtifacts(deps, name) {
     return false;
   }
   if (src === '') {
-    return true;
+    return 'none';
   }
   const store = path.join(root, '.artifacts');
   const dst = path.join(store, name);
@@ -511,11 +531,11 @@ async function captureArtifacts(deps, name) {
   await fs.promises.writeFile(next, capturedTag(existing, name, numbersIn(name), at), { flag: 'wx' });
   await fs.promises.rename(next, tag);
 
-  return true;
+  return 'kept';
 }
 
 /** Remove one directory directly under `parent`. `--one-file-system` stops it at any mount inside. */
-async function removeInside({ path, run }, parent, name) {
+export async function removeInside({ path, run }, parent, name) {
   const target = path.join(parent, name);
 
   if (name === '.' || name === '..' || path.dirname(target) !== path.normalize(parent)) {
@@ -549,6 +569,9 @@ async function removeInside({ path, run }, parent, name) {
  * @param {() => Promise<{stuck: number, idle: number}|null>} [deps.reapClients] Drop the dead tmux clients.
  * @param {() => Promise<{owned: number, loose: number}|null>} [deps.sweepImages] Drop the screenshots no conversation holds.
  * @param {(id: string) => string} [deps.projectOf] The workspace a conversation's id names.
+ * @param {(name: string) => Promise<{result: string}>} [deps.revokeToken] Delete the Rancher token a gone
+ *   workspace's tree holds (step 21), before the tree and its `.env` go. Its answer is reported; a failure
+ *   is reported too and never keeps the tree.
  * @returns {Promise<object>} What it did.
  */
 export async function sweepHousekeeping(deps) {
@@ -556,7 +579,7 @@ export async function sweepHousekeeping(deps) {
     fs, path, root, listInstances, readRegistrar, readNamespace, readInstance, now
   } = deps;
   const report = {
-    at: new Date(now()).toISOString(), skipped: '', tagged: 0, trees: [], templates: [], kept: [], conversations: [], clients: { stuck: 0, idle: 0 }, images: { owned: 0, loose: 0 }, errors: []
+    at: new Date(now()).toISOString(), skipped: '', tagged: 0, trees: [], templates: [], kept: [], tokens: [], conversations: [], clients: { stuck: 0, idle: 0 }, images: { owned: 0, loose: 0 }, errors: []
   };
   const instances = await listInstances().catch(() => null);
 
@@ -592,6 +615,12 @@ export async function sweepHousekeeping(deps) {
     if (!treeMayGo(namespace, installation)) {
       report.kept.push(name);
       continue;
+    }
+    // The workspace is gone, so the token minted for it goes too, while its `.env` still says which.
+    if (deps.revokeToken) {
+      const revoked = await deps.revokeToken(name).catch((e) => ({ result: 'failed', error: String(e?.message || e).slice(0, 200) }));
+
+      report.tokens.push({ name, ...revoked });
     }
     if (!(await captureArtifacts(deps, name).catch(() => false))) {
       report.kept.push(name);
