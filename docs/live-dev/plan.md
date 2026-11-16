@@ -1427,6 +1427,22 @@ live and what is ship-only, `live wait` before any check) comes with Phase 3, wh
 **Left for later phases:** the live UIPlugin and dev-api's patch and delete of it, a visible live tab renewing the
 lease, the reload prompt (Phase 3, 4); type errors in the status; the release Job sharing the slot (Phase 5b).
 
+#### Phase 1, verified (0.3.804)
+
+- The App `lte-extension-live` was made by the release's page load (ClusterIP, no `containerPort`, installs nothing); `/tools`
+  limits `{dev-server: 3, extension-live: 1}`. On throwaway `lte-dx-p1-check` (dev-extension-priv, ready in 35 s), the owner's start
+  through the aggregator made `dev-lte-dx-p1-check-extension-live`; `/live` went building at 8 s and `ok #1` at 24 s (webpack 21.6 s).
+  Cold build peak: 2.03 cores and 855 MiB; the node at 3.48 of 12 cores.
+- `entry.js` through the service proxy: 200, 12.6 MB (gzip on the wire), begins `window.__devLiveConfig = {"build":1`, names
+  `dev-extension-live-1.0.0`, carries an ETag and answers 304 on it; a content-hashed chunk answers 200 with `immutable`.
+  **Rancher's proxy prepends `no-cache, no-store, must-revalidate` to every answer,** so a browser keeps neither the entry nor the
+  chunks and every live-tab load downloads the whole build: Phase 3 should minify the live build or accept the cost on the LAN.
+- A one-line change: `ok #2` 4.4 s after the save on the tool's `/status`, 6.4 s on `/live` (webpack 2.2 s; target 10-20 s); one build
+  for the one save; #1's chunk still answers. A syntax error: `failed #3` in 2.0 s with the TypeScript error, `entry.js` still 304 on
+  #2's ETag; the fix: `ok #4` in 6.1 s.
+- From inside the workspace, `POST /tools/<ws>/extension-live` answered 403. A second throwaway's start answered 409 naming the
+  holder and its lease. Stop removed the tool's namespace and `/live` went off; both throwaways deleted.
+
 ### Phase 2: the entry gate
 
 - **Changes:** `index.ts` becomes the gate, its body moves to `main.ts`, the logic to `channel.ts`; `DEV_CHANNEL` defined `'stable'` in the
