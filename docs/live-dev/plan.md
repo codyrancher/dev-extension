@@ -2087,6 +2087,29 @@ failed", and "#k ready · reload" after the fix, pressed in the dropdown) and th
 UIPlugin deleted by dev-api, timed, the section back to Start live dev, tab B stable at once, no growl on the Extensions page). Cleanup as
 Phase 3's: the throwaway, its proven tokens, tab B closed, tab A on about:blank, the drawer kept shut.
 
+#### Phase 3 and 3b, verified (0.3.806, 0.3.808)
+
+- 0.3.806: Start from a dev-extension-priv workspace's Tools had `/live` ok #1 in 25.8 s; the owner's tab created UIPlugin
+  `dev-extension-live` 0.0 s after ok (version 1.0.0, `direct`, `noCache`, the tool's `entry.js` through the service proxy), listed by
+  `/v1/uiplugins` 1.5 s later; dev-api's Role `delete,get,patch` on that name only, no `create`. A stable tab downloaded `entry.js` and
+  evaluated none of it. **The pill's offer never drew:** `adminNow` called `management/schemaFor` at plugin load, which throws until
+  `loadManagement` runs on the first navigation; the catch swallowed it before any watch was set. The rig's store was reactive.
+- 0.3.808 (Phase 3b): the offer waits for the shell's root `state.managementReady` and asks once (the rig now models the shell's
+  store and reproduces the bug on 0.3.806); and live dev moved into the Dev menu (LiveMenu.vue). On throwaway `lte-dx-p3b-check`:
+  - the menu's Live section (admins only), idle, offered the throwaway; Start went starting -> building #1 -> Live #1 in 27.1 s; the
+    tab made the UIPlugin 0.1 s after ok, listed 1.6 s later; a marker edit served #2 5.2 s after the save;
+  - Switch this tab to live: exactly one reload (522 ms), `{active: live, build: 2}`, the marker drawn, `LIVE #2`, no parameter left,
+    My Work drawn; Back to stable from the live menu: one reload, none of the branch evaluated;
+  - the pill's offer `STABLE · live #2` drew 0.6 s after a reload; Open live tab gave a live tab B with the marker, tab A untouched;
+  - ten flips each way in tab B, each one reload (stable about 300 ms, live about 540 ms), no install (UIPlugin, Role, dev-api
+    ConfigMap resourceVersions unchanged);
+  - a syntax error: `failed #3` while #2 served; the pill and the menu said "#3 failed", a reload stayed on #2; the fix: "#4 ready ·
+    reload" in both 5.2 s after the save and nothing reloaded by itself; the menu's reload gave LIVE #4;
+  - a bundle that throws at init, opened with `?dev-channel=live`: exactly one reload, to the address without the parameter, stable
+    with "the live build failed to start: livep3b: thrown at init" and Retry; the throw taken out, Retry live gave live on #6;
+  - Stop live dev from the menu: dev-api deleted the UIPlugin (37 s, its sweep), `/live` off, the tool's namespace gone, the menu idle
+    again; tab B fell back to stable at once with no reload; the Extensions page showed no growl.
+
 ### Phase 4: the Live tab in the drawer
 
 - **Changes:** `components/AgentPanel.vue` gains the pinned tab; `GlobalConversations.vue` the row; Ask, Build log, Changes, the reload
