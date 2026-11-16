@@ -35,6 +35,7 @@ import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { step12Share, STEP12_SCATTERED, STEP11_DEV_API } from './step12-share.mjs';
 import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
 import { step14Share, STEP14_SCATTERED, STEP14_AGGREGATOR } from './step14-share.mjs';
+import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -1291,7 +1292,7 @@ test('the size budgets hold: dev-api as sent, grown by step 12\'s pieces; the ag
   const share = step12Share(devSource);
 
   assert.ok(share > 15_000 && share < 24_000, `step 12's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED <= STEP11_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 12's`);
+  assert.ok(devSource.length - share - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED <= STEP11_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 12's`);
   for (const name of ['function holderLeaseKeeper(', 'function writeForwardSend(', 'async function holderWrite(', 'function holderTook(', 'function holderLost(why) {']) {
     assert.ok(devSource.includes(name), name);
   }

@@ -51,8 +51,9 @@ import {
 } from '../workspace-status';
 import { readPrefs, patchPrefs } from '../prefs';
 import {
-  DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE, WORKSPACE_ROUTE, DEFAULT_APP, lteName
+  DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE, WORKSPACE_ROUTE, DEFAULT_APP
 } from '../config/constants';
+import { identityOf, identityIs } from '../workspace-identity.mjs';
 import { NarrowMixin } from '../design/narrow';
 import DevDialog from '../components/DevDialog.vue';
 import Page from '../design/Page.vue';
@@ -315,8 +316,8 @@ export default {
        * a time, because two open at once is the wrapping this exists to stop.
        */
       openActions: '',
-      // The workspaces that exist, so a row can say whether it already has one. Names only:
-      // this page is about pull requests and the sidebar is about workspaces.
+      // The workspaces that exist, so a row can say whether it already has one: each one's name,
+      // repository and what it is for (step 17), which is how a row finds its own (workspaceOf).
       workspaces: cache.workspaces,
       /**
        * Which tab is showing, from the address so that a link opens on it - and read here in
@@ -718,8 +719,7 @@ export default {
           cache.botReviews = this.botReviews;
         }
 
-        this.workspaces = workspaces.map((workspace) => workspace.name);
-        cache.workspaces = this.workspaces;
+        this.takeWorkspaces(workspaces);
 
         this.statuses = statuses;
         cache.statuses = statuses;
@@ -765,10 +765,9 @@ export default {
         ]);
 
         this.apps = apps;
-        this.workspaces = workspaces.map((workspace) => workspace.name);
+        this.takeWorkspaces(workspaces);
         // Kept for the next visit; see the module-level cache.
         cache.apps = this.apps;
-        cache.workspaces = this.workspaces;
         // A queue that cannot be had keeps the last-good results on screen under the reason, rather
         // than blanking the page; a first load with nothing cached draws the reason alone.
         this.takeQueue(queue);
@@ -993,10 +992,9 @@ export default {
 
         this.alerts = (dependabot.groups || []).map((group) => ({ ...group, key: group.slug }));
         this.botPrs = (dependabot.prs || []).map((pr) => ({ ...pr, key: pr.number, repo: this.repo }));
-        this.workspaces = workspaces.map((workspace) => workspace.name);
+        this.takeWorkspaces(workspaces);
         this.botReviews = await dependabotReviews().catch(() => ({}));
         this.refreshBotReviews().catch(() => {});
-        cache.workspaces = this.workspaces;
       } catch (e) {
         this.alerts = [];
         this.botPrs = [];
@@ -1041,27 +1039,40 @@ export default {
       }
     },
 
-    /**
-     * The workspace a pull request would have, by name.
-     *
-     * `issue-18536` is what the harness calls the project for issue 18536, and the workspace
-     * name rules here are the same shape (a DNS label), so the same name works. A PR that closes
-     * no issue falls back to its own number, which is the only other stable thing about it.
-     */
-    workspaceName(pr) {
-      return this.nameFor(pr.issue ? `issue-${ pr.issue.number }` : `pr-${ pr.number }`);
+    /** The workspaces as listed, kept as rows: a name, a repository and what it is for (step 17). */
+    takeWorkspaces(workspaces) {
+      this.workspaces = (workspaces || []).map((w) => ({
+        name: w.name, repo: w.repo || '', identity: w.identity, createdAt: w.createdAt || '',
+      }));
+      cache.workspaces = this.workspaces;
     },
 
     /**
-     * That name, given what is already there.
-     *
-     * New work goes into a leased workspace, which is marked in the name (`lte-issue-18536`):
-     * it holds the checkout and the command-line tools and runs nothing, and a dev server, a
-     * storybook, a Rancher or a browser is attached to it while the work needs one. Work that
-     * already has a workspace keeps it exactly as it is, whichever kind it is.
+     * The work a pull request's row is about: the fix of the issue it closes, else a review of the
+     * pull request itself - `issue-<n>` or `pr-<n>`, as the harness named its projects, with the
+     * number in `context` so dev-api labels the workspace with it whatever it ends up called.
      */
-    nameFor(base) {
-      return this.workspaces.includes(base) ? base : lteName(base);
+    prWork(pr) {
+      return pr.issue
+        ? { base: `issue-${ pr.issue.number }`, context: { issue: pr.issue.number } }
+        : { base: `pr-${ pr.number }`, context: { pr: pr.number } };
+    },
+
+    /**
+     * The workspace that is this work, or '' for none: the newest listed workspace whose identity
+     * says it is that issue's fix or that pull request's review, in the row's repository (step 17).
+     * Not a name guessed from the number, which missed a leased workspace whose name had no room for
+     * `lte-` and found another repository's workspace of the same number.
+     */
+    workspaceOf(context, repo) {
+      return this.workspaces
+        .filter((w) => w && typeof w === 'object' && identityIs(identityOf(w), w.repo || '', { repo: repo || this.repo, ...context }))
+        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0]?.name || '';
+    },
+
+    /** The workspace a pull request's row has, or ''. */
+    workspaceName(pr) {
+      return this.workspaceOf(this.prWork(pr).context, pr.repo);
     },
 
     /** A workspace by name, for the queue's second line. */
@@ -1078,7 +1089,7 @@ export default {
     },
 
     hasWorkspace(pr) {
-      return this.workspaces.includes(this.workspaceName(pr));
+      return !!this.workspaceName(pr);
     },
 
     /**
@@ -1090,10 +1101,11 @@ export default {
      * thing to want to do from this page, so the page stays put and says what it started; the
      * row itself becomes a link to it, and the sidebar lists it.
      */
-    started(name, what) {
+    started(name, what, row = null) {
       this.notice = `${ what } in ${ name }. It is in the sidebar; this page stays where it is so you can start another.`;
-      if (!this.workspaces.includes(name)) {
-        this.workspaces = [...this.workspaces, name];
+      // Until the next list says what it is for, what it was started for: the row it came from.
+      if (row && !this.workspaces.some((w) => w.name === name)) {
+        this.workspaces = [...this.workspaces, row];
         cache.workspaces = this.workspaces;
       }
     },
@@ -1107,17 +1119,17 @@ export default {
      * `row` is the pull request or issue the button is on, and the workspace clones its
      * repository, through the same ensureWorkspace Review and Start fix use. It was made with the
      * Rancher values alone, so a row from rancher/security-ui-exts got a rancher/dashboard
-     * checkout.
+     * checkout. `base` is the name asked for and `context` what the work is (step 17): dev-api
+     * labels the workspace with it and answers the name it made it under, which is the one said.
      */
-    async startWorkspace(name, row, done) {
+    async startWorkspace(base, context, row, done) {
       this.error = '';
 
       try {
-        if (!this.workspaces.includes(name)) {
-          await ensureWorkspace(this.$store, name, row.title || '', row.repo || this.repo);
-        }
+        const repo = row.repo || this.repo;
+        const name = this.workspaceOf(context, repo) || await ensureWorkspace(this.$store, base, row.title || '', repo, true, context);
 
-        this.started(name, 'Workspace ready');
+        this.started(name, 'Workspace ready', { name, repo, identity: { kind: context.issue ? 'fix' : 'review', ...context } });
         done(true);
       } catch (e) {
         this.error = e.message || String(e);
@@ -1125,13 +1137,25 @@ export default {
       }
     },
 
+    /** Start a pull request's row's workspace: its issue's fix, or its own review (prWork). */
+    startPrWorkspace(pr, done) {
+      const { base, context } = this.prWork(pr);
+
+      return this.startWorkspace(base, context, pr, done);
+    },
+
+    /** Start an issue's row's workspace: its fix. */
+    startIssueWorkspace(issue, done) {
+      return this.startWorkspace(`issue-${ issue.number }`, { issue: issue.number }, issue, done);
+    },
+
     /** The same two, for an issue, whose workspace is named for the issue rather than the PR. */
     hasIssueWorkspace(issue) {
-      return this.workspaces.includes(this.nameFor(`issue-${ issue.number }`));
+      return !!this.workspaceOf({ issue: issue.number }, issue.repo);
     },
 
     issueWorkspaceTo(issue) {
-      return this.workspaceRouteFor(this.nameFor(`issue-${ issue.number }`));
+      return this.workspaceRouteFor(this.workspaceOf({ issue: issue.number }, issue.repo));
     },
 
     /**
@@ -1669,7 +1693,7 @@ export default {
                 waiting-label="Starting"
                 success-label="Started"
                 size="sm"
-                @click="(done) => startWorkspace(workspaceName(row), row, done)"
+                @click="(done) => startPrWorkspace(row, done)"
               />
             </template>
             <template #cell:actions="{ row }">
@@ -1789,7 +1813,7 @@ export default {
                 waiting-label="Starting"
                 success-label="Started"
                 size="sm"
-                @click="(done) => startWorkspace(workspaceName(row), row, done)"
+                @click="(done) => startPrWorkspace(row, done)"
               />
             </template>
             <!--
@@ -1971,7 +1995,7 @@ export default {
                 waiting-label="Starting"
                 success-label="Started"
                 size="sm"
-                @click="(done) => startWorkspace('issue-' + row.number, row, done)"
+                @click="(done) => startIssueWorkspace(row, done)"
               />
             </template>
             <template #cell:actions="{ row }">
@@ -2139,7 +2163,7 @@ export default {
             waiting-label="Starting"
             success-label="Started"
             size="sm"
-            @click="(done) => startWorkspace(nameFor('issue-' + row.number), row, done)"
+            @click="(done) => startIssueWorkspace(row, done)"
           />
         </template>
 

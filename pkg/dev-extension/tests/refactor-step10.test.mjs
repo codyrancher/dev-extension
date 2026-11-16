@@ -34,6 +34,8 @@ import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
 import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
 import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
 import { step14Share, STEP14_SCATTERED, STEP14_AGGREGATOR } from './step14-share.mjs';
+import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
+import { identityOf, identityRow } from '../workspace-identity.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -631,6 +633,9 @@ async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {
     toolsMoved:         (ws) => said.tools.push(ws),
     wsFinishNamespace:  async(name) => said.finished.push(name),
     console:            { log: () => {}, error: () => {} },
+    // Step 17: the registrar's rows and the status tick's list say what each workspace is for.
+    identityOf,
+    identityRow,
   };
   const heads = [
     lineOf(server, 'const noInstallations = new Set();'),
@@ -1046,7 +1051,7 @@ test('the size budgets hold: dev-api as sent, grown by step 10\'s pieces; the ag
   const share = step10Share(devSource);
 
   assert.ok(share > 12_000 && share < 22_000, `step 10's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED <= STEP9_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 10's`);
+  assert.ok(devSource.length - share - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED <= STEP9_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 10's`);
   for (const name of ['function informerFor(', 'function informerSoon(', 'function watchKubernetes(', 'function registrarDownstream(']) {
     assert.ok(devSource.includes(name), name);
   }

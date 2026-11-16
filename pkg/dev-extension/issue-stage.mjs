@@ -12,8 +12,8 @@
  *
  *   1. the workspace's status, when the issue has a workspace and that workspace's stage is
  *      known. This is the column's answer, and it already carries the store's reconciliation.
- *   2. the stored record, by workspace name and then by `issue-<n>`. Covers a workspace that
- *      has gone and a stage somebody set by hand before one existed.
+ *   2. the stored record, by workspace name and then under a gone workspace named for the issue.
+ *      Covers a workspace that has gone and a stage somebody set by hand before one existed.
  *   3. the column it sits in on the UI Project Board, which somebody moved by hand and which
  *      survives the workspace being deleted;
  *   4. the issue's own GitHub facts, which are all that is left when nothing here has ever
@@ -26,9 +26,10 @@
  * closed without merging; it says "not started" for all three. What it must never do is
  * contradict steps 1 and 2, which know more - hence the order rather than a vote.
  *
- * Plain JavaScript and no imports, so `node --test` loads it directly - see
- * tests/issue-stage.test.mjs.
+ * Plain JavaScript, importing only the pure workspace-identity.mjs, so `node --test` loads it
+ * directly - see tests/issue-stage.test.mjs.
  */
+import { identityFromName } from './workspace-identity.mjs';
 
 /**
  * What each column of the UI Project Board says about where the work is.
@@ -66,6 +67,13 @@ export function stageIndex(stage, steps = FIX_STAGES) {
   return steps.indexOf(String(stage || ''));
 }
 
+/** The stored stage of a workspace whose name says it was this issue's fix, preferring one that has a stage. */
+function goneFix(stages, number) {
+  const keys = Object.keys(stages || {}).filter((name) => identityFromName(name).issue === number);
+
+  return stages[keys.find((name) => stages[name]?.stage) || keys[0]] || null;
+}
+
 /**
  * The stage of one issue, with where the answer came from.
  *
@@ -90,15 +98,17 @@ export function issueStage(issue, {
   }
 
   /*
-   * 2. What was stored for it, under any of the names it may have been stored under.
+   * 2. What was stored for it: under its workspace, else under a workspace that has gone.
    *
-   * The store is keyed by workspace, and a workspace for issue 19437 may have been called
-   * `issue-19437` or `lte-issue-19437` depending on when it was made - the live store holds
-   * both shapes. Looking under only one of them loses the stage of every issue whose
-   * workspace was made on the other side of that change and has since been deleted.
+   * The store is keyed by workspace, and a gone workspace has no Installation left to carry the
+   * labels that say what it was for (step 17), so its name is the one record of it. It is read by
+   * the one name rule (workspace-identity.mjs) rather than as the two spellings `issue-<n>` and
+   * `lte-issue-<n>` this used to probe, which missed a leased name with no room for the prefix.
+   * Looking under only one name loses the stage of every issue whose workspace was made on the
+   * other side of that change and has since been deleted.
    */
   const record = (workspace && stages[workspace])
-    || (number && (stages[`issue-${ number }`] || stages[`lte-issue-${ number }`]))
+    || (number && goneFix(stages, number))
     || null;
 
   if (record?.stage) {

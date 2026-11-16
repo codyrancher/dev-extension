@@ -32,7 +32,10 @@ import {
   rerunFailed, setIssueStatus, githubReadNow, githubLogin
 } from './github';
 import type { GithubBoardStatus } from './github';
-import { DEV_API_IN_CLUSTER, lteName } from './config/constants';
+import { DEV_API_IN_CLUSTER } from './config/constants';
+import {
+  identityOf, identityIs, identityAsked, identityLeasedName,
+} from './workspace-identity.mjs';
 import { defaultRancherValues, lastRancherValues } from './ranchers';
 import { reviewPrompt as sharedReviewPrompt, fixPrompt as sharedFixPrompt } from './review-prompt.mjs';
 import { TRIAGE_ACTIONS, jiraWorkspaceName, roleForStep } from './jira-steps.mjs';
@@ -556,13 +559,24 @@ export function fixPrompt(num: number, repo = DEFAULT_REPO): string {
 }
 
 /**
- * Whether a workspace of this name, or of its leased form, is there: a new one is asked which
- * Rancher to run on, and one that exists is not.
+ * Whether the work asked for already has a workspace: a new one is asked which Rancher to run on, and
+ * one that exists is not. The name as asked, or as dev-api's resolveName would make it (the shared
+ * identityLeasedName, so the page never guesses a name dev-api would not make); or, for a review or a
+ * fix, a workspace whose identity says it is that work in that repository (step 17), whatever it is
+ * called.
  */
-async function workspaceThere(name: string): Promise<boolean> {
-  const names = new Set((await listAllWorkspaces().catch(() => [])).map((workspace) => workspace.name));
+async function workspaceThere(request: WorkspaceRequest): Promise<boolean> {
+  const rows = await listAllWorkspaces().catch(() => []);
+  const names = new Set(rows.map((workspace) => workspace.name));
+  const want = identityAsked(request.name, request.context || null);
 
-  return names.has(name) || names.has(lteName(name));
+  if (names.has(request.name) || names.has(identityLeasedName(request.name, request.app || undefined))) {
+    return true;
+  }
+
+  return (want.kind === 'review' || want.kind === 'fix') && rows.some((workspace) => identityIs(identityOf(workspace), workspace.repo || DEFAULT_REPO, {
+    repo: request.repo || DEFAULT_REPO, pr: want.pr, issue: want.issue,
+  }));
 }
 
 /**
@@ -571,8 +585,8 @@ async function workspaceThere(name: string): Promise<boolean> {
  * workspace that is there. Cancelling the picker throws RancherPickCancelled, which aborts the start
  * before anything is made.
  */
-async function creationValues(store: Store | undefined, name: string, ask: boolean): Promise<{ rancherUrl?: string }> {
-  if (!store || await workspaceThere(name)) {
+async function creationValues(store: Store | undefined, request: WorkspaceRequest, ask: boolean): Promise<{ rancherUrl?: string }> {
+  if (!store || await workspaceThere(request)) {
     return {};
   }
 
@@ -585,12 +599,15 @@ async function creationValues(store: Store | undefined, name: string, ask: boole
  * the whole of what makes a workspace for another repository work: everything downstream reads it
  * from there, and nothing can infer it, because `pr-1208` says a number and not whose.
  */
-export async function ensureWorkspace(store: Store, name: string, title = '', repo = DEFAULT_REPO, ask = true): Promise<boolean> {
-  const answer = await requestWorkspace({
-    name, title, repo, ...(await creationValues(store, name, ask)),
-  });
+export async function ensureWorkspace(store: Store, name: string, title = '', repo = DEFAULT_REPO, ask = true, context: WorkspaceRequest['context'] = undefined): Promise<string> {
+  const request: WorkspaceRequest = {
+    name, title, repo, ...(context ? { context } : {}),
+  };
+  const answer = await requestWorkspace({ ...request, ...(await creationValues(store, request, ask)) });
 
-  return answer.created;
+  // The name dev-api made or found it under (step 17): another repository's workspace of the same
+  // number means a name of its own, so the name asked for is not always the one there is.
+  return answer.name || name;
 }
 
 /** A started conversation, as the page holds one: what dev-api answered, ready to show in a pane. */
@@ -614,7 +631,7 @@ async function handleOf(answer: WorkspaceAnswer, cli = ''): Promise<ProjectConve
 async function startWork(store: Store | undefined, request: WorkspaceRequest & { ask?: boolean }): Promise<{ workspace: string; conversation: ProjectConversation; created: boolean; reused: boolean }> {
   const { ask = true, ...asked } = request;
   const answer = await requestWorkspace({
-    ...asked, ...(asked.create === false ? {} : await creationValues(store, asked.name, ask)),
+    ...asked, ...(asked.create === false ? {} : await creationValues(store, asked, ask)),
   });
 
   return {
@@ -729,6 +746,8 @@ export async function startJiraTriage(store: Store, bug: { key: string; summary?
     name:    jiraWorkspaceName(key),
     title:   bug.summary || key,
     repo,
+    // What the workspace is for, which its labels say (step 17) whatever its name.
+    context: { bug: key },
     role:    roleForStep(action),
     message: { title: `${ step.label } ${ key }`, prompt: jiraPrompt(key, action), from: `${ key.toLowerCase() }-${ action }` },
   });

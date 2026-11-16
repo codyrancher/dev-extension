@@ -71,7 +71,7 @@ import type { GithubQueue } from '../github';
 import { cardRow, stagePrompt, sayInWorkspace } from '../stage-actions';
 import { holdPlace } from '../deck-place.mjs';
 import type { StageRowItem } from '../stage-actions';
-import { numbersIn } from '../artifact-subjects.mjs';
+import { identityOf } from '../workspace-identity.mjs';
 import { deleteWorkspace } from '../api';
 import type { WorkspaceStatus } from '../workspace-status';
 import type { GithubWork } from '../github';
@@ -465,6 +465,15 @@ const spaces = ref<DevWorkspace[]>([]);
 const ranchers = ref<RancherTarget[]>([]);
 /** What each workspace needs, as the sidebar's own rows read it. See workspace-status.ts. */
 const spaceStatus = ref<Record<string, Json>>({});
+
+/**
+ * The issue a workspace is the fix of, 0 for none: what its row says it is for (step 17, its
+ * Installation's labels), not the number its name spells. A workspace this page has not listed is
+ * read by its name, TRANSITIONAL.
+ */
+function issueOf(name: string): number {
+  return identityOf(spaces.value.find((ws) => ws.name === name) || { name }).issue || 0;
+}
 
 /**
  * The workspaces, saying what the sidebar's rows say about them.
@@ -949,7 +958,7 @@ const stageNow = computed<StageRowItem[] | null>(() => {
   if (!status || !status.stage || (status.kind !== 'fix' && status.kind !== 'review')) {
     return null;
   }
-  const row = cardRow(status, status.stage, numbersIn(name).issue);
+  const row = cardRow(status, status.stage, issueOf(name));
 
   return row.length ? row : null;
 });
@@ -1204,8 +1213,6 @@ async function load() {
       ranchers.value = found;
     }).catch(() => undefined);
 
-    const names = workspaces.map((workspace) => workspace.name);
-
     /*
      * The three reads the queue is built from besides the workspaces', started and deliberately not
      * waited for: nothing local needs them, so they run while the rest of this happens.
@@ -1239,7 +1246,8 @@ async function load() {
     const rank = (known: Record<string, Json>, found: Json, dependabot: Json, botReviews: Json) => priorityQueue(rankInputs({
       work:       found,
       statuses:   known as Record<string, WorkspaceStatus>,
-      workspaces: names,
+      // As listed, so the queue reads what each is for from its labels (step 17), not its name.
+      workspaces,
       dependabot,
       botReviews,
       repo:       DEFAULT_REPO,
@@ -1650,7 +1658,7 @@ async function runStage(task: FocusTask, action: CardAction) {
 
     return;
   }
-  const issue = numbersIn(name).issue;
+  const issue = issueOf(name);
   const pr = status.pr || subjectOf(task).pr;
   const repo = spaces.value.find((ws) => ws.name === name)?.repo || cardRepo();
 
@@ -1945,7 +1953,7 @@ async function openThePr(task: FocusTask) {
    * see - so this created nothing, and said so in an error drawn behind the chat bar.
    */
   const status = (spaceStatus.value[name] || null) as WorkspaceStatus | null;
-  const issue = numbersIn(name).issue;
+  const issue = issueOf(name);
   const repo = spaces.value.find((ws) => ws.name === name)?.repo || DEFAULT_REPO;
 
   railPrompts = railPrompts || readPrompts().catch(() => ({}));

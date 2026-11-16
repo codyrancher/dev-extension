@@ -42,6 +42,7 @@ import { EXT_OPENAPI } from '../ext-api/ext-openapi.mjs';
 import { callCounter } from '../call-counter.mjs';
 import { extApiObjects, EXT_API_NAME, EXT_API_INSTALLATIONS } from '../ext-api-install.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
+import { identityOf } from '../workspace-identity.mjs';
 import { EXT_SERVICES_URL, EXT_SERVICES_VERSION, EXT_SERVICES_SINCE } from '../dev-api/external-services.mjs';
 import {
   environmentScript, checkoutScript, toolsCheckScript, toolsScript, toolsMissing, nodeScript, rootScript, GH_VERSION, JQ_VERSION, SHARED_TOOLS,
@@ -680,9 +681,10 @@ function preparing({ helper, owner = 'alice' }) {
     cdpBase:              async() => 'http://cdp',
     GITHUB_BROWSER_CDP:   'http://github-browser',
     DEV_API_FOR_PODS:     'http://dev-api',
-    LTE_PREFIX:           'lte-',
     NeedsDashboard:       class NeedsDashboard extends Error {},
-    nameContext:          () => ({ pr: 857 }),
+    // Step 17: what the workspace is for, from the Installation's labels or, as here, its name.
+    identityOf,
+    identityContext:      (identity) => ({ issue: identity.issue || null, pr: identity.pr || null }),
     secretFromStores:     async() => '',
     k8s:                  async() => ({ metadata: { labels: { 'dev.rancher.io/owner': owner } }, spec: { values: { repo: 'rancher/dashboard' } } }),
     INSTANCES:            '/apis/appsplus.io/v1alpha1/appinstances',

@@ -31,7 +31,7 @@ import {
   EXT_SERVICES_RETRY_MS, EXT_SERVICES_RETRY_MAX_MS,
 } from '../dev-api/external-services.mjs';
 import { extApiObjects, EXT_API_NAME, EXT_API_PORT } from '../ext-api-install.mjs';
-import { workspaceNumbers } from '../stage-derive.mjs';
+import { identityOf } from '../workspace-identity.mjs';
 
 import { b4bShare, B4B_SCATTERED } from './b4b-share.mjs';
 import { b4cShare, B4C_SCATTERED } from './b4c-share.mjs';
@@ -45,6 +45,7 @@ import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
 import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
 import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
 import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
+import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -1086,7 +1087,8 @@ function wantedRun({ holder = true, failed = false, list } = {}) {
       ],
       failed,
     }),
-    workspaceNumbers,
+    // Since step 17 each workspace's identity; these rows carry none, so their names are read.
+    identityOf,
     wsStatus:               { inputs: { 'lte-issue-7': { pr: 12 }, 'dev-mine': { pr: 40 } } },
     githubFollow:           follow,
     GITHUB_WANTED_AGAIN_MS: 60_000,
@@ -1268,7 +1270,7 @@ test('both size budgets hold, and the GitHub code left dev-api\'s bundle', () =>
   // callers' writes and C4b the automation writes, which are measured out (tests/b4b-share.mjs,
   // tests/b4c-share.mjs, tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).
   const devSource = devApiSource();
-  const later = b4bShare(devSource) + B4B_SCATTERED + b4cShare(devSource) + B4C_SCATTERED + c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED + c4bShare(devSource) + C4B_SCATTERED + c5Share(devSource) + C5_SCATTERED + step9Share(devSource) + STEP9_SCATTERED + step10Share(devSource) + STEP10_SCATTERED + step11Share(devSource) + STEP11_SCATTERED + step12Share(devSource) + STEP12_SCATTERED + step13Share(devSource) + STEP13_SCATTERED + step14Share(devSource) + STEP14_SCATTERED;
+  const later = b4bShare(devSource) + B4B_SCATTERED + b4cShare(devSource) + B4C_SCATTERED + c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED + c4bShare(devSource) + C4B_SCATTERED + c5Share(devSource) + C5_SCATTERED + step9Share(devSource) + STEP9_SCATTERED + step10Share(devSource) + STEP10_SCATTERED + step11Share(devSource) + STEP11_SCATTERED + step12Share(devSource) + STEP12_SCATTERED + step13Share(devSource) + STEP13_SCATTERED + step14Share(devSource) + STEP14_SCATTERED + step17Share(devSource) + STEP17_SCATTERED;
 
   assert.ok(devSource.length - later < 731_082 - 30_000, 'dev-api is smaller by at least the store');
 });

@@ -3,8 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  reviewWork, fixWork, toDerived, reconcileRecord, displayOf, activityTimes, stageInputs, workspaceNumbers, isFixWorkspace, basisOf,
+  reviewWork, fixWork, toDerived, reconcileRecord, displayOf, activityTimes, stageInputs, isFixWorkspace, basisOf,
 } from '../stage-derive.mjs';
+import { identityFromName, identityOf } from '../workspace-identity.mjs';
 
 const ME = 'cody';
 const T0 = '2026-11-01T10:00:00Z';
@@ -24,12 +25,25 @@ const pr = (over = {}) => ({
 });
 
 test('names: a pull request, an issue, a SURE bug - and a PR number is not a Jira key', () => {
-  assert.deepEqual(workspaceNumbers('lte-pr-19711'), { pr: 19711, issue: 0, bug: '' });
-  assert.deepEqual(workspaceNumbers('issue-42'), { pr: 0, issue: 42, bug: '' });
-  assert.deepEqual(workspaceNumbers('sure-123'), { pr: 0, issue: 0, bug: 'SURE-123' });
-  assert.equal(isFixWorkspace('issue-42'), true);
-  assert.equal(isFixWorkspace('lte-pr-1'), false);
-  assert.equal(isFixWorkspace('scratch', 'developer'), true);
+  // Since step 17 what a workspace is for is its labels; a name is read (TRANSITIONAL) by one rule.
+  const numbers = (name) => {
+    const { pr, issue, bug } = identityFromName(name);
+
+    return { pr, issue, bug };
+  };
+
+  assert.deepEqual(numbers('lte-pr-19711'), { pr: 19711, issue: 0, bug: '' });
+  assert.deepEqual(numbers('issue-42'), { pr: 0, issue: 42, bug: '' });
+  assert.deepEqual(numbers('sure-123'), { pr: 0, issue: 0, bug: 'SURE-123' });
+  assert.equal(isFixWorkspace(identityOf({ name: 'issue-42' })), true);
+  assert.equal(isFixWorkspace(identityOf({ name: 'lte-pr-1' })), false);
+  assert.equal(isFixWorkspace(identityOf({ name: 'scratch' }), 'developer'), true);
+  // The labels decide, whatever the name: a fix labelled so is one, a review labelled so is not, and a
+  // developer's role makes no review or bug a fix.
+  assert.equal(isFixWorkspace({ kind: 'fix', issue: 7 }), true);
+  assert.equal(isFixWorkspace({ kind: 'review', pr: 7 }, 'developer'), false);
+  assert.equal(isFixWorkspace({ kind: 'bug', bug: 'SURE-1' }, 'developer'), false);
+  assert.equal(isFixWorkspace({ kind: 'other' }), false);
 });
 
 test('a review: the agent at work, findings to go through, waiting, answered, approved', () => {

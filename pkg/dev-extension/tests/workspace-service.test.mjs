@@ -14,10 +14,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 import {
-  SETUP_STEPS, STEP_NOTES, SETUP_RETRY_MS, MAX_ATTEMPTS, PROMPT_MAX, setupRequest, resolveName, nameContext, newSetup, addConversation,
+  SETUP_STEPS, STEP_NOTES, SETUP_RETRY_MS, MAX_ATTEMPTS, PROMPT_MAX, setupRequest, resolveName, newSetup, addConversation,
   setupToStart, setupToConfirm, setupAdvance, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, deliveryOf, setupNoted,
 } from '../dev-api/workspace-setup.mjs';
 import { isDiscussion, pickConversation } from '../conversation-pick.mjs';
+import { identityOf, identityAsked } from '../workspace-identity.mjs';
+
+/** server.mjs's: what the skills are laid out for, from what a workspace is for. */
+const identityContext = (identity) => ({ issue: identity.issue || null, pr: identity.pr || null });
 import { locationSlug } from '../conversation-id.mjs';
 
 const source = fs.readFileSync(new URL('../dev-api/server.mjs', import.meta.url), 'utf8');
@@ -95,10 +99,21 @@ test('work that has a workspace keeps it; new work is leased, and says so in its
   assert.equal(resolveName('a'.repeat(38), 'lte-workspace', names), 'a'.repeat(38), 'no prefix past 40');
 });
 
-test('the skills are laid out for what the name says', () => {
-  assert.deepEqual(nameContext('lte-issue-18062'), { issue: 18062, pr: null });
-  assert.deepEqual(nameContext('pr-19840'), { issue: null, pr: 19840 });
-  assert.deepEqual(nameContext('lte-sure-12167'), { issue: null, pr: null });
+test('the skills are laid out for what the work is: the request\'s context, else the workspace\'s labels, else (TRANSITIONAL) its name', () => {
+  const named = (name) => identityContext(identityOf({ name }));
+
+  assert.deepEqual(named('lte-issue-18062'), { issue: 18062, pr: null });
+  assert.deepEqual(named('pr-19840'), { issue: null, pr: 19840 });
+  assert.deepEqual(named('lte-sure-12167'), { issue: null, pr: null });
+  // A label says it whatever the name: a leased name with no room for its prefix, or no number at all.
+  const labelled = { metadata: { name: 'x', labels: { 'dev.rancher.io/kind': 'fix', 'dev.rancher.io/issue': '9', 'dev.rancher.io/leased': 'true' } } };
+
+  assert.deepEqual(identityContext(identityOf(labelled)), { issue: 9, pr: null });
+  // A setup takes the request's own context first, then the one it is given.
+  assert.deepEqual(newSetup({ context: { issue: 3, pr: null } }, { name: 'n', created: true, context: { issue: 4, pr: null } }).context, { issue: 3, pr: null });
+  assert.deepEqual(newSetup({}, { name: 'n', created: true, context: { issue: 4, pr: null } }).context, { issue: 4, pr: null });
+  assert.deepEqual(newSetup({}, { name: 'n', created: true }).context, { issue: null, pr: null });
+  assert.equal(identityAsked('lte-pr-5', { bug: 'SURE-9' }).kind, 'bug', 'a request\'s context over its name');
 });
 
 /* ── The setup ──────────────────────────────────────────────────────────────────────────────── */
@@ -401,9 +416,10 @@ function preparing(checkouts, { token = 'token-x:abc', context = null, handed = 
     cdpBase:              async() => 'http://cdp',
     GITHUB_BROWSER_CDP:   'http://github-browser',
     DEV_API_FOR_PODS:     'http://dev-api',
-    LTE_PREFIX:           'lte-',
     NeedsDashboard:       class NeedsDashboard extends Error {},
-    nameContext,
+    // Step 17: what the workspace is for; the stub's Installation carries no labels, so its name is read.
+    identityOf,
+    identityContext,
     secretFromStores:     async() => '',
     k8s:                  async() => ({ spec: { values: { repo: 'rancher/security-ui-exts', rancherUrl: 'https://rancher.example' } } }),
     INSTANCES:            '/apis/appsplus.io/v1alpha1/appinstances',
@@ -607,8 +623,9 @@ test('a fix is written for the issue it is about, in My Work\'s words, and is re
   assert.equal(setupRequest({ name: 'x', message: { template: 'fix', issue: -3 } }).message.issue, null, 'not an issue number: the name\'s is used');
   assert.throws(() => setupRequest({ name: 'x', message: { template: 'fix', prompt: 'and words' } }), /not both/);
 
-  // dev-api gives it the message's issue, else the one the workspace is named for (lte-issue-4152).
-  assert.match(slice('workspaceRequest'), /templatePrompt\(asked\.message\.template, \{[^}]*issue: asked\.message\.issue \|\| nameContext\(name\)\.issue/);
+  // dev-api gives it the message's issue, else the one the workspace is for: its labels since step 17.
+  assert.match(slice('workspaceRequest'), /const identity = identityOf\(instance \|\| \{ name \}\);/);
+  assert.match(slice('workspaceRequest'), /templatePrompt\(asked\.message\.template, \{[^}]*issue: asked\.message\.issue \|\| identity\.issue/);
   // One copy of the words: the button's fixPrompt is the shared one.
   assert.match(read('reviews.ts'), /export function fixPrompt\(num: number, repo = DEFAULT_REPO\): string \{\n[^\n]*\n  return sharedFixPrompt\(num, repo\);/);
 });

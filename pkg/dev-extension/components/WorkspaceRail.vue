@@ -61,7 +61,7 @@ import {
 import { everyWhileShown } from '../read-pacing.mjs';
 import WorkspaceTools from './WorkspaceTools.vue';
 import { watchPopouts } from '../md-popout.mjs';
-import { isLte } from '../config/constants';
+import { identityOf } from '../workspace-identity.mjs';
 import { openDiscussions, rememberDiscussion as rememberOpenDiscussion, forgetDiscussion } from '../recent';
 import {
   startIssueFix, startPrReview, startJiraTriage, approvePr, mergePr, attachToPr, submitReview, updateComment, deleteComment, holdPr, amendPrComment, amendPrReviewers, amendPrBody,
@@ -78,7 +78,6 @@ import { TRIAGE_MOVES, jiraStageOf, actionForStatus } from '../jira-steps.mjs';
 import { movedNote } from '../review-anchors.mjs';
 import { watch } from '../events';
 import { watchGithubItem, githubStore } from '../github-store';
-import { workspaceNumbers } from '../stage-derive.mjs';
 import JiraTriage from './JiraTriage.vue';
 import AsyncButton from '@shell/components/AsyncButton';
 import {
@@ -458,9 +457,13 @@ export default {
       return this.status?.kind === 'fix' && ['review', 'merged'].includes(this.status?.stage);
     },
 
-    /** Whether this is a leased workspace: tools outside the pod, each on a lease. */
+    /**
+     * Whether this is a leased workspace: tools outside the pod, each on a lease. Its identity's
+     * `leased` (step 17, its Installation's label), which a leased workspace whose name had no room
+     * for `lte-` still says.
+     */
     leased() {
-      return isLte(this.workspace?.name || '');
+      return identityOf(this.workspace || {}).leased;
     },
 
     /** Which time round the work is at this step: 1 unless a review of yours has already gone. */
@@ -1518,7 +1521,7 @@ export default {
             this.evidence = partial;
             this.evidenceStage = stage;
           }
-        }, out);
+        }, out, this.issue);
         // A section that says it could not be read is asked for again in a few seconds, a
         // few times: the usual cause is the in-cluster API restarting, which is a minute.
         const failed = Object.values(out.failed || {}).some(Boolean) || sections.some((x) => x.title === 'The pull request could not be read');
@@ -2850,7 +2853,8 @@ export default {
       this.stopGithub.forEach((stop) => stop());
       this.stopGithub = [];
       const repo = this.repo;
-      const { issue } = workspaceNumbers(this.workspace?.name || '');
+      // The issue the workspace is for, as the page read it off its labels (step 17).
+      const issue = this.issue;
 
       if (issue) {
         this.stopGithub.push(watchGithubItem(repo, issue, (item, first) => {

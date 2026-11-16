@@ -704,10 +704,10 @@ export function forgetBranch(workspace: string): void {
  * What there is to look at for one stage of a workspace's work - the current one, or one that
  * has passed. Everything is read fresh: the branch, the recordings, the PR, the agent's report.
  */
-export async function gatherEvidence(workspace: string, status: WorkspaceStatus, stage: Stage, onUpdate?: (sections: EvidenceSection[], done: boolean) => void, out?: { failed: Failed }): Promise<EvidenceSection[]> {
+export async function gatherEvidence(workspace: string, status: WorkspaceStatus, stage: Stage, onUpdate?: (sections: EvidenceSection[], done: boolean) => void, out?: { failed: Failed }, issue = 0): Promise<EvidenceSection[]> {
   // Each source arrives when it does - the checkout in a second, GitHub in a few - and the
   // column is redrawn from whatever has arrived so far rather than waiting for the slowest.
-  const issue = Number(/(?:^|-)issue-(\d+)(?:-|$)/.exec(workspace)?.[1]) || 0;
+  // `issue` is the one the workspace is for, as its labels say (step 17), from the page that has them.
   const have: Sources = {};
   const t0 = Date.now();
   const timed = <T>(name: string, p: Promise<T>) => p.then((v) => {

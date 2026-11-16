@@ -194,23 +194,23 @@ export const DEV_API_IN_CLUSTER = 'http://dev-api.dev-system.svc:8080';
 // a browser. A tool is started when it is needed, carries a lease, and is torn down when the
 // lease runs out, when the agent releases it, or when the workspace goes.
 //
-// They are marked in the name rather than only in the nav, so that every list, every namespace
-// and every tree says which kind of workspace it is without having to read the App off the
-// Installation. Existing workspaces are untouched: they keep the `rancher-dev` App and their
-// unprefixed names, and nothing here changes how they run.
+// They are marked in the name, when it fits, so that every list, every namespace and every tree
+// says which kind of workspace it is at a glance. The mark is for a person to read, not for code to
+// decide by: since step 17 whether a workspace is leased is its Installation's label
+// (`dev.rancher.io/leased`, workspace-identity.mjs), because a name with no room for the prefix is
+// still a leased workspace. Existing workspaces are untouched: they keep the `rancher-dev` App and
+// their unprefixed names, and nothing here changes how they run.
 export const LTE_PREFIX = 'lte-';
 
 /** The slim workspace App: a checkout and a toolbelt, with no server in the pod. */
 export const LTE_APP = 'lte-workspace';
 
-/** Whether a workspace is one of the leased-tooling kind, by its name. */
+/**
+ * Whether a name wears the leased mark: only for showing a name without it (workspaceTitle). What a
+ * workspace is - leased or not - is its identity's `leased`, never this.
+ */
 export function isLte(name: string): boolean {
   return String(name || '').startsWith(LTE_PREFIX);
-}
-
-/** A name with the marker on it, exactly once. */
-export function lteName(name: string): string {
-  return isLte(name) ? name : `${ LTE_PREFIX }${ name }`;
 }
 
 /**

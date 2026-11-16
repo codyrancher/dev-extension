@@ -60,22 +60,13 @@ export function workspaceAgents(items) {
 }
 
 /**
- * What a workspace's name says it is for: a pull request (`pr-123`, `lte-pr-123`), an issue, or
- * a SURE bug - and SURE alone, since `pr-19711` has exactly the shape of a Jira key.
+ * Whether a workspace is its owner's own work: the fix of an issue, or a workspace for nothing in
+ * particular labelled a developer's. `identity` is what it is for (workspace-identity.mjs, identityOf:
+ * since step 17 its Installation's labels, which the status tick reads instead of its name); a review
+ * or a bug is never a fix, whatever its role says, since the role is only which nav group it is in.
  */
-export function workspaceNumbers(name) {
-  return {
-    pr:    Number(/(?:^|-)pr-(\d+)(?:-|$)/.exec(name)?.[1]) || 0,
-    issue: Number(/(?:^|-)issue-(\d+)(?:-|$)/.exec(name)?.[1]) || 0,
-    bug:   (/(?:^|-)(sure-\d+)(?:-|$)/.exec(name)?.[1] || '').toUpperCase(),
-  };
-}
-
-/** Whether a workspace is its owner's own work: named for an issue, or labelled a developer's. */
-export function isFixWorkspace(name, role = '') {
-  const { pr, issue } = workspaceNumbers(name);
-
-  return !pr && (issue > 0 || role === 'developer');
+export function isFixWorkspace(identity, role = '') {
+  return identity?.kind === 'fix' || (identity?.kind === 'other' && role === 'developer');
 }
 
 /**

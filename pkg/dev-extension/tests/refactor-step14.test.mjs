@@ -39,6 +39,7 @@ import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import {
   step14Share, STEP14_SCATTERED, STEP13_DEV_API, STEP14_AGGREGATOR,
 } from './step14-share.mjs';
+import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -1024,7 +1025,7 @@ test('the sizes: dev-api as sent under its budget and grown by step 14\'s pieces
   const share = step14Share(devSource);
 
   assert.ok(share > 20_000 && share < 40_000, `step 14's pieces are ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP14_SCATTERED <= STEP13_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 14's`);
+  assert.ok(devSource.length - share - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED <= STEP13_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 14's`);
   // The modules are inlined, the page's GitHub client is not.
   for (const name of ['function reviewDocsFor(', 'function reviewSubmitFor(', 'function resolveAnchors(', 'function prRepoOf(']) {
     assert.ok(devSource.includes(name), name);

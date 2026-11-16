@@ -64,6 +64,7 @@ import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
 import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
 import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
 import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
+import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkg = path.join(here, '..');
@@ -785,7 +786,7 @@ test('dev-api\'s wiring: the gate\'s refusal marked, every believed write logged
   // The workspace's setup: who asked for it last, and served with the setup (GET /workspaces/<n>/setup and its push).
   assert.equal(setupSummary({ name: 'lte-c4', by: 'user-r4mdd' }).by, 'user-r4mdd');
   assert.ok(!('by' in setupSummary({ name: 'lte-c4' })), 'nobody known: no name at all');
-  assert.match(fnSlice(server, 'async function workspaceRequest('), /const record = live \? before : newSetup\(asked, \{ name, created \}\);\n\s+const by = callerWriteName\(req\);\n\n[^\n]+\n\s+if \(by\) \{\n\s+record\.by = by;\n\s+\}/);
+  assert.match(fnSlice(server, 'async function workspaceRequest('), /const record = live \? before : newSetup\(asked, \{ name, created, context: identityContext\(identityOf\(instance \|\| \{ name \}\)\) \}\);\n\s+const by = callerWriteName\(req\);\n\n[^\n]+\n\s+if \(by\) \{\n\s+record\.by = by;\n\s+\}/);
   // A comment submitted with a review, and the review's run (written to its repository's document since step 14).
   assert.match(server, /\['PUT', \/\^\\\/my-work\\\/pr\\\/\(\\d\+\)\\\/comments\\\/\(\\d\+\)\$\/, async\(m, url, body, req\) => \{[\s\S]*?const by = body\.submitted_at \? callerWriteName\(req\) : '';\n\n\s+if \(by\) \{\n\s+existing\.submitted_by = by;\n\s+\} else \{\n\s+delete existing\.submitted_by;/);
   assert.match(server, /\['POST', \/\^\\\/my-work\\\/pr\\\/\(\\d\+\)\\\/review-run\$\/, async\(m, url, body, req\) => \{[\s\S]*?\.\.\.\(callerWriteName\(req\) \? \{ by: callerWriteName\(req\) \} : \{\}\),\n\s+\};\n\n\s+await writeReview\(repo, num, 'run\.json', run\);/);
@@ -1387,7 +1388,7 @@ test('the process writes to dev-api from the forwarding route alone, and the siz
   // Step 10 took the stage store's route, its spec and its half of the module out of C4a's pieces.
   assert.ok(share > 3_000 && share < 8_000, `C4a's pieces of dev-api: ${ share } bytes`);
   // C4b's automation writes came after, measured out as this measures C4a's (tests/c4b-share.mjs).
-  assert.ok(devSource.length - share - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED <= C3_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C4a's`);
+  assert.ok(devSource.length - share - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED <= C3_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C4a's`);
   // external-services-api is as B4c left it.
   const ext = read('ext-api.generated.ts');
 

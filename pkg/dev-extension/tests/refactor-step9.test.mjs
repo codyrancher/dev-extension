@@ -35,6 +35,7 @@ import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
 import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
 import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
 import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
+import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -435,7 +436,8 @@ test('the writer and the events are wired where the tick and the route write', (
   // The route's inputs are the ones the status was derived from, and the tick it runs reads nothing again.
   const inputs = fnOf(server, 'async function stageChoiceInputs(');
 
-  assert.match(inputs, /derived: \['review', 'fix'\]\.includes\(status\.kind\) \? workspaceWork\(\{ name, repo \}, i, agent\)\?\.derived \|\| null : null/);
+  // Since step 17 with what the workspace is for, as the tick kept it with the inputs.
+  assert.match(inputs, /derived: \['review', 'fix'\]\.includes\(status\.kind\) \? workspaceWork\(\{ name, repo, identity: i\.identity \}, i, agent\)\?\.derived \|\| null : null/);
   assert.doesNotMatch(fnOf(server, 'async function statusTickNow('), /workspaceMoved/);
   assert.match(fnOf(server, 'async function refreshWorkspaceStatus('), /workspaceMoved\(name\);\s+return statusTickNow\(name\);/);
   assert.equal(stageWriteNewer(null, { a: 1 }).a, 1);
@@ -702,7 +704,7 @@ test('the size budgets hold: the aggregator as the PUT carries it, dev-api as se
   const share = step9Share(devSource);
 
   assert.ok(share > 12_000 && share < 20_000, `step 9's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED <= C5_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 9's`);
+  assert.ok(devSource.length - share - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED <= C5_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 9's`);
   for (const name of ['function stageWriteMerge(', 'function stageWriterFor(', 'function stageWriteRouteFor(', 'function basisOf(', 'function jiraStageOf(', 'function deriveBugStatus(']) {
     assert.ok(devSource.includes(name), name);
   }

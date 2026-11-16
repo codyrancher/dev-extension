@@ -36,7 +36,7 @@ import {
 import { uiAggOwnerName } from './ui-aggregator-api/owner-name.mjs';
 import { notePageRead, notePageWrite } from './page-calls';
 import { AGENT_SEED } from './agent-seed.generated';
-import { numbersIn } from './artifact-subjects.mjs';
+import { identityOf, identityRow } from './workspace-identity.mjs';
 import { browserFallbackDue } from './dev-api/housekeeping.mjs';
 import { HOLDER_LEASE_NAME } from './dev-api/holder-lease.mjs';
 import { note } from './dev-log.mjs';
@@ -47,7 +47,7 @@ import {
   DEV_POD_NAMESPACE as POD_NAMESPACE, DEV_POD_SERVED,
   LABEL_WORKSPACE, LABEL_APP, LABEL_CLUSTER, LABEL_ROLE, workspaceRoot,
   WORKSPACE_PORT_ANNOTATION, WORKSPACE_SCHEME_ANNOTATION, WORKSPACE_TITLE_ANNOTATION, DEFAULT_WORKSPACE_PORT, DEFAULT_WORKSPACE_SCHEME, PREVIEW_ANNOTATION,
-  APP_INSTANCE, lteName,
+  APP_INSTANCE,
 } from './config/constants';
 
 // The labels live in config/constants now, beside the Apps Plus names that use them; re-exported
@@ -372,9 +372,24 @@ const MAX_NAME_LENGTH = 40;
 
 export type WorkspaceState = 'running' | 'stopped' | 'starting' | 'creating' | 'removing' | 'error';
 
+/**
+ * What a workspace is for (workspace-identity.mjs): since step 17 its Installation's labels, which
+ * dev-api puts on its row; `labelled: false` when it was read off the name instead (TRANSITIONAL).
+ */
+export interface WorkspaceIdentity {
+  kind: 'review' | 'fix' | 'bug' | 'other';
+  pr?: number;
+  issue?: number;
+  bug?: string;
+  leased: boolean;
+  labelled?: boolean;
+}
+
 export interface DevWorkspace {
   /** The GitHub repository this workspace is for; rancher/dashboard unless it says otherwise. */
   repo?: string;
+  /** What it is for: its kind, pull request, issue or bug, and whether it is leased. Read it with identityOf. */
+  identity?: WorkspaceIdentity;
   /** The cluster it is hosted on, from its namespace's label. See LABEL_CLUSTER. */
   cluster: string;
   name: string;
@@ -722,6 +737,8 @@ export function workspaceFromInstance(instance: Json): DevWorkspace {
     // Which repository this workspace is for; see `repo` on DevWorkspace. The Installation is
     // the only place it is written, so it is the only place it can be read from.
     repo:      String(values.repo || '') || undefined,
+    // What it is for, from the Installation's labels (step 17), as dev-api's rows carry it.
+    identity:  identityRow(identityOf(instance)),
     port:      Number(values.port) || DEFAULT_WORKSPACE_PORT,
     scheme:    values.scheme === 'https' ? 'https' : DEFAULT_WORKSPACE_SCHEME,
     preview:   false,
@@ -1139,24 +1156,22 @@ export async function getWorkspace(name: string): Promise<DevWorkspace | null> {
   const deployment = (deployments?.data || []).find((candidate: Json) => ownedByWorkspace(candidate, name));
   const pod = (pods?.data || []).find((candidate: Json) => ownedByWorkspace(candidate, name));
 
-  const built = workspaceFrom(record, deployment, pod);
+  // What it is for, from the same Installation's labels (step 17); its row's while that read failed.
+  const built = { ...workspaceFrom(record, deployment, pod), identity: instance ? identityRow(identityOf(instance)) : workspaceIdentity(name) };
   const repo = String(instance?.spec?.values?.repo || '').trim();
 
   return repo ? { ...built, repo } : built;
 }
 
 /**
- * The name a piece of work's workspace has, given what is already there.
- *
- * New work goes into a leased workspace, which is marked in the name - `lte-issue-18062` - so
- * that every list, namespace and tree says which kind it is without reading the App off the
- * Installation. Work that already has a workspace keeps it, whichever kind it is: nothing
- * existing changes, and pressing Review twice does not end up with two of them.
+ * What a workspace is for, as the list this tab last took says (step 17): the identity dev-api put on
+ * its row, from its Installation's labels. TRANSITIONAL: before the list has come, or from a dev-api
+ * before step 17, what its name says. Synchronous, for the pages that draw from a name alone.
  */
-export async function workspaceFor(base: string): Promise<string> {
-  const names = new Set((await listAllWorkspaces().catch(() => [])).map((workspace) => workspace.name));
+export function workspaceIdentity(name: string): WorkspaceIdentity {
+  const row = (registrarState.list?.workspaces || []).find((workspace: Json) => workspace?.name === name);
 
-  return names.has(base) ? base : lteName(base);
+  return identityOf(row || { name }) as WorkspaceIdentity;
 }
 
 /**
@@ -1166,16 +1181,18 @@ export async function workspaceFor(base: string): Promise<string> {
  * Every workspace runs on the local cluster now: the downstream placement this used to work out
  * (a workspace beside the Rancher it develops against) had no workspace left using it.
  */
-export async function createWorkspace(store: Store, name: string, appId: string, cluster?: string, values: Record<string, unknown> = {}, title = '', role = ''): Promise<void> {
+export async function createWorkspace(store: Store, name: string, appId: string, cluster?: string, values: Record<string, unknown> = {}, title = '', role = ''): Promise<string> {
   void store;
   if (cluster && cluster !== DEFAULT_CLUSTER) {
     throw new Error('Workspaces are made on the local cluster; every one runs there now.');
   }
   const { requestWorkspace } = await import('./workspace-service');
-
-  await requestWorkspace({
+  const answer = await requestWorkspace({
     name, app: appId, title, repo: typeof values.repo === 'string' ? values.repo : undefined, rancherUrl: typeof values.rancherUrl === 'string' ? values.rancherUrl : undefined, role: role || undefined,
   });
+
+  // The name dev-api made it under, which is the one to open: it, not this page, decides (step 17).
+  return answer?.name || name;
 }
 
 /**
@@ -1351,7 +1368,8 @@ export async function captureWorkspaceArtifacts(workspace: string): Promise<bool
     return false;
   }
   const at = new Date().toISOString();
-  const { issue, pr } = numbersIn(name);
+  // What it is about, from its labels as its row says (step 17), not from its name.
+  const { issue, pr } = workspaceIdentity(name);
   const script = [
     `src="/workspaces/${ name }/artifacts"`,
     `dst="${ ARTIFACT_SETS_DIR }/${ name }"`,
@@ -1392,8 +1410,9 @@ export interface ArtifactSource {
  * - has a better claim to it than this sweep does. dev-api does this itself now; this is only for
  * a dev-api that does not, by way of runHousekeepingFallback.
  */
-async function tagWorkspaceArtifacts(workspaces: { name: string }[]): Promise<void> {
-  const named = (workspaces || []).map(({ name }) => safeName(name)).filter(Boolean);
+async function tagWorkspaceArtifacts(workspaces: { name: string; identity?: WorkspaceIdentity }[]): Promise<void> {
+  // Each with what it is about, from the identity its row carries (step 17).
+  const named = (workspaces || []).map((workspace) => ({ name: safeName(workspace.name), is: identityOf(workspace) })).filter((w) => w.name);
 
   if (!named.length) {
     return;
@@ -1402,8 +1421,8 @@ async function tagWorkspaceArtifacts(workspaces: { name: string }[]): Promise<vo
   // One line per workspace, each naming its own directory rather than setting a variable: a
   // `d=... [ -d "$d" ]` on one line is a prefix assignment, so the test reads the value from
   // before it and nothing is ever tagged.
-  const script = named.map((name) => {
-    const { issue, pr } = numbersIn(name);
+  const script = named.map(({ name, is }) => {
+    const { issue, pr } = is;
     const dir = `/workspaces/${ name }/artifacts`;
     const tag = `${ dir }/${ ARTIFACT_TAG }`;
 
@@ -2617,7 +2636,8 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
         // (finishDeletes in server.mjs). apps-plus-api did that until Extension Studio went; it
         // ran on Studio's cluster-admin account, so nobody noticed this role could not. `watch`
         // since step 10: the Installations are listed once and watched (dev-api/informer.mjs), and
-        // this is the one watched kind no other binding of dev-api's grants.
+        // this is the one watched kind no other binding of dev-api's grants. Step 17's one backfill
+        // of identity labels is a merge patch of labels, under the same `patch`: nothing was added.
         apiGroups: ['appsplus.io'], resources: ['appinstances'], verbs: ['get', 'list', 'watch', 'create', 'delete', 'patch']
       },
       // The review store: a ConfigMap per pull request in dev-system, which the API reads and

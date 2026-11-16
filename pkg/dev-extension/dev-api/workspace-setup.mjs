@@ -22,6 +22,10 @@
  * moves, the retry schedule, and what the pod's answers mean. The runtime is in server.mjs.
  */
 
+import {
+  identityAsked, identityIs, identityLeasedName, identitySameRepo, identityHash,
+} from '../workspace-identity.mjs';
+
 /** The steps of a setup, in order. A record is on the first one it has not finished. */
 export const SETUP_STEPS = ['bundle', 'namespace', 'pod', 'prepare', 'conversation', 'delivered'];
 
@@ -98,7 +102,8 @@ function setupNumber(value) {
  *   app         the Apps Plus App; the leased one when absent.
  *   rancherUrl  the Rancher its tools point at; the person's last choice when absent.
  *   role        which nav group it belongs to (`dev.rancher.io/role`).
- *   context     { issue, pr } the skills are laid out for; read off the name when absent.
+ *   context     { issue, pr, bug } the work is for: the skills are laid out for it and the
+ *               workspace's labels say it (step 17). What the name asks for when absent.
  *   create      false to refuse rather than make a workspace that is not there.
  *   message     the first message, below, or nothing for a workspace with no conversation started.
  *
@@ -155,8 +160,14 @@ export function setupRequest(body) {
   if (b.cluster && b.cluster !== 'local') {
     throw setupBad('Workspaces are made on the local cluster; every one runs there now.');
   }
+  const bug = b.context && typeof b.context === 'object' ? String(b.context.bug || '').trim().toUpperCase() : '';
+
+  if (bug && !/^[A-Z][A-Z0-9]*-\d+$/.test(bug)) {
+    throw setupBad(`"${ bug.slice(0, 40) }" is not a Jira key.`);
+  }
+  // Step 17: a bug's key may ride here too, beside the numbers; it is what the workspace's labels say it is for.
   const context = b.context && typeof b.context === 'object'
-    ? { issue: setupNumber(b.context.issue), pr: setupNumber(b.context.pr) }
+    ? { issue: setupNumber(b.context.issue), pr: setupNumber(b.context.pr), ...(bug ? { bug } : {}) }
     : null;
 
   return {
@@ -302,31 +313,101 @@ export function conversationRequest(body) {
  * The name a request ends up with, given the workspaces there are.
  *
  * Work that has a workspace keeps it, whichever kind it is: a request for `pr-123` when `pr-123`
- * exists is that one. Otherwise a leased App's workspace wears its prefix (`lte-pr-123`), as the
- * page's `workspaceFor` and `makeWorkspace` both did, so every list says which kind it is.
+ * exists is that one. Otherwise a leased App's workspace wears its prefix (`lte-pr-123`) when it fits
+ * (workspace-identity.mjs, identityLeasedName, which the Create Workspace dialog names by too).
  */
-export function resolveName(asked, app, names, leasedApp = 'lte-workspace', prefix = 'lte-') {
-  if (names.has(asked) || asked.startsWith(prefix) || app !== leasedApp) {
-    return asked;
-  }
-  const leased = `${ prefix }${ asked }`;
-
-  return leased.length <= 40 ? leased : asked;
+export function resolveName(asked, app, names) {
+  return names.has(asked) ? asked : identityLeasedName(asked, app);
 }
 
-/** What the skills are laid out for, read off a name: `…issue-<n>` and `…pr-<n>`. */
-export function nameContext(name) {
-  return {
-    issue: Number(/(?:^|-)issue-(\d+)/.exec(name)?.[1]) || null,
-    pr:    Number(/(?:^|-)pr-(\d+)/.exec(name)?.[1]) || null,
-  };
+/**
+ * A name of its own for work whose resolved name is another repository's workspace: the name and the
+ * repository's name after it (`lte-pr-222-virtual-clusters-ui`), else its owner's too, else - with no
+ * room left, or every one taken - a short hash of the repository in place of both. Within a workspace
+ * name's 40 characters, and never one in `taken`.
+ */
+export function setupDistinctName(name, repo, taken) {
+  const slug = (text) => String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const [owner, short] = String(repo || '').split('/');
+  const room = 40 - name.length - 1;
+
+  for (const part of [slug(short), slug(`${ owner }-${ short }`)]) {
+    const suffix = part.slice(0, Math.max(0, room)).replace(/-+$/, '');
+    const candidate = `${ name }-${ suffix }`;
+
+    if (suffix && WORKSPACE_NAME.test(candidate) && !taken.has(candidate)) {
+      return candidate;
+    }
+  }
+  const hash = identityHash(String(repo || '').toLowerCase()).slice(0, 6);
+
+  return `${ name.slice(0, 40 - hash.length - 1).replace(/-+$/, '') }-${ hash }`;
+}
+
+/**
+ * Where a request goes (step 17; CO-10, CO-5 in part): the workspace its name resolves to, unless that
+ * one is another repository's.
+ *
+ * A pull request's or an issue's number is one only in its repository, so rancher/dashboard's #222 and
+ * another repository's #222 are two pieces of work. Before this, a request for the second while the
+ * first's `lte-pr-222` existed went to that workspace: the review was typed into a checkout of the wrong
+ * repository, and its document was the wrong one too.
+ *
+ * `asked` is setupRequest's; `name` what resolveName gave; `workspaces` every workspace there is, as
+ * `{ name, repo, identity, createdAt }`, `repo` '' where it is not known (a tree whose checkout does not
+ * say). Answers `{ name, why }`, or throws a 409:
+ *
+ * - `asked`: the name's workspace, when the request names no repository, the workspace's is the one
+ *   asked for or not known, or it is a bug's (a Jira key is one anywhere) - as before - or when there
+ *   is no workspace of that name and nothing else is this work.
+ * - `found`: a workspace whose labels say it is this review or this fix, under another name.
+ * - `distinct`: a new name for a review or a fix whose resolved name is another repository's, which its
+ *   labels find again next time (setupDistinctName). Chosen over a refusal because the automations ask
+ *   for reviews by number: a refusal would leave every review of the second repository's #222 unstarted
+ *   for as long as the first's workspace stands, with nothing a person could press to get one.
+ * - a 409 for the rest: a request that may not make a workspace (`create: false`), and a workspace that
+ *   is no pull request's or issue's, whose name is the only thing that says which one is meant.
+ */
+export function setupPlace(asked, name, workspaces, taken, defaultRepo) {
+  const want = identityAsked(asked.name, asked.context);
+  const repo = asked.repo || defaultRepo;
+  const at = workspaces.find((w) => w.name === name);
+
+  if (at && (!asked.repo || !at.repo || identitySameRepo(at.repo, asked.repo) || want.kind === 'bug')) {
+    return { name, why: 'asked' };
+  }
+  if (want.kind === 'review' || want.kind === 'fix') {
+    const found = workspaces
+      .filter((w) => w.name !== name && identityIs(w.identity, w.repo, { repo, pr: want.pr, issue: want.issue }))
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
+
+    if (found) {
+      return { name: found.name, why: 'found' };
+    }
+    if (!at) {
+      return { name, why: 'asked' };
+    }
+    if (asked.create) {
+      return { name: setupDistinctName(name, repo, taken), why: 'distinct' };
+    }
+  } else if (!at) {
+    return { name, why: 'asked' };
+  }
+  const error = new Error(`${ name } is a workspace of ${ at.repo }, not ${ asked.repo }. ${ asked.create
+    ? 'Its name is all that says which workspace is meant, so name one of its own for ' + asked.repo + '.'
+    : 'Nothing was made or sent: ask for the workspace of ' + asked.repo + ' by its own name.' }`);
+
+  error.status = 409;
+  throw error;
 }
 
 /**
  * A new setup: the request and the workspace it resolved to. Its conversations are added with
  * addConversation as they are registered.
  */
-export function newSetup(request, { name, created, now = Date.now() }) {
+export function newSetup(request, {
+  name, created, context = null, now = Date.now(),
+}) {
   const at = new Date(now).toISOString();
 
   return {
@@ -336,7 +417,8 @@ export function newSetup(request, { name, created, now = Date.now() }) {
     title:         request.title,
     role:          request.role,
     rancherUrl:    request.rancherUrl,
-    context:       request.context || nameContext(name),
+    // What the work is for, as its labels say when the request did not (step 17).
+    context:       request.context || context || { issue: null, pr: null },
     created:       !!created,
     conversations: [],
     step:          SETUP_STEPS[0],

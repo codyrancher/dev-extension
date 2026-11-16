@@ -18,6 +18,7 @@ import {
   listApps, reconcileUnrendered, releaseTerminating, ensureDefaultApp, workspaceInstance, RANCHER_SHARE_APP
 } from '../apps';
 import { ROLES, roleOf } from '../workspace-roles.mjs';
+import { identityOf } from '../workspace-identity.mjs';
 import { openCreateWorkspace } from '../create-workspace';
 import {
   LEGACY_WORKSPACE_APPS, LABEL_CLUSTER, APP_INSTANCE
@@ -383,8 +384,8 @@ export default {
      * made of, rather than what it wants from you. The kind is still on the row, where it
      * belongs, since a leased workspace wears `lte-` in its name.
      *
-     * The role is read from the workspace's name, so no row waits on a GitHub read to know
-     * where it goes.
+     * The role is read from the workspace's row - its role label, else what its Installation's
+     * labels say it is for (step 17) - so no row waits on a GitHub read to know where it goes.
      */
     roleGroups() {
       const known = new Map(this.apps.map((app) => [app.id, app]));
@@ -896,9 +897,12 @@ export default {
         return false;
       }
 
+      // What the workspace is for, as its row says (step 17), not what its name spells.
+      const is = identityOf(workspace);
+
       return [
-        /(?:^|-)issue-(\d+)/.exec(workspace.name)?.[1],
-        /(?:^|-)pr-(\d+)/.exec(workspace.name)?.[1],
+        is.issue,
+        is.pr,
         status?.pr,
         status?.issue,
       ].filter(Boolean).map(String).some((n) => n.includes(digits));

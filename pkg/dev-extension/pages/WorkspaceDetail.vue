@@ -20,10 +20,11 @@ import WorkspaceRail from '../components/WorkspaceRail.vue';
 import { workspaceInstance } from '../apps';
 import { devServerState } from '../workspace-tools';
 import {
-  getWorkspace, takeRegistrar, setWorkspaceRunning, workspacePod, workspaceLogTail, setCluster, activeCluster, workspaceFromInstance, missingCluster
+  getWorkspace, takeRegistrar, setWorkspaceRunning, workspacePod, workspaceLogTail, setCluster, activeCluster, workspaceFromInstance, missingCluster, workspaceIdentity
 } from '../api';
 import { rememberWorkspace } from '../recent';
-import { LABEL_CLUSTER, LABEL_ROLE, isLte } from '../config/constants';
+import { LABEL_CLUSTER, LABEL_ROLE } from '../config/constants';
+import { identityOf } from '../workspace-identity.mjs';
 import { noteRole } from '../workspace-status';
 import { sayShowing } from '../workspace-service';
 import { watch } from '../events';
@@ -88,13 +89,27 @@ export default {
       return this.$route.params.workspace;
     },
 
-    /** `pr-18600`, or `some-title-pr-18600`: the number the name carries. */
-    prNumber() {
-      return Number(/(?:^|-)pr-(\d+)(?:-|$)/.exec(this.name || '')?.[1]) || 0;
+    /**
+     * What the workspace is for (step 17): its Installation's labels, which the workspace read here
+     * carries, else its row in the list this tab holds. Not the number its name happens to spell.
+     */
+    identity() {
+      return this.workspace ? identityOf(this.workspace) : workspaceIdentity(this.name);
     },
 
+    /** The pull request it reviews, 0 for none. */
+    prNumber() {
+      return this.identity.pr || 0;
+    },
+
+    /** The issue it fixes, 0 for none. */
     issueNumber() {
-      return Number(/(?:^|-)issue-(\d+)(?:-|$)/.exec(this.name || '')?.[1]) || 0;
+      return this.identity.issue || 0;
+    },
+
+    /** Read, and not leased: a workspace from before leasing, the only kind dev-api's idle stop stops. */
+    fromBeforeLeasing() {
+      return !!this.workspace && !identityOf(this.workspace).leased;
     },
 
     /** True while there is no pod to talk to yet. */
@@ -158,18 +173,29 @@ export default {
     },
   },
 
+  watch: {
+    /**
+     * Held out of the spin-down while this page is shown: the one workspace being watched is the one a
+     * stop would be felt on. dev-api stops idle workspaces since step 11 (dev-api/idle-stop.mjs) and is
+     * told here, every few minutes while the tab is seen; only a workspace from before leasing is ever
+     * stopped, so only one of those is said. Which kind it is is its identity's `leased` (step 17), known
+     * once the workspace has been read, rather than whether its name starts with `lte-`.
+     */
+    fromBeforeLeasing: {
+      handler(legacy) {
+        if (legacy && !this.stopShowing && !this.gone) {
+          const showing = () => sayShowing(this.name).catch(() => {});
+
+          showing();
+          this.stopShowing = everyWhileShown(showing, SHOWING_MS);
+        }
+      },
+      immediate: true,
+    },
+  },
+
   mounted() {
     rememberWorkspace(this.name);
-    // Held out of the spin-down while this page is shown: the one workspace being watched is the one
-    // a stop would be felt on. dev-api stops idle workspaces since step 11 (dev-api/idle-stop.mjs) and
-    // is told here, every few minutes while the tab is seen; only a workspace from before leasing is
-    // ever stopped, so only one of those is said.
-    if (!isLte(this.name)) {
-      const showing = () => sayShowing(this.name).catch(() => {});
-
-      showing();
-      this.stopShowing = everyWhileShown(showing, SHOWING_MS);
-    }
     /*
      * Where the rest of the product was pointed before this page moved it.
      *

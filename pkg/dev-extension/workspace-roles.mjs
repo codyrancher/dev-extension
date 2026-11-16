@@ -1,6 +1,8 @@
 // Which part you play in a workspace - Developer, Reviewer, Jira, Other - and how a workspace is
 // put in one: the nav's sections (DevSidebar) and the Create Workspace page's Role, which defaults
-// to what the name implies. Pure JavaScript and no imports, so `node --test` loads it directly.
+// to what the name implies. Pure JavaScript, importing only the pure workspace-identity.mjs, so
+// `node --test` loads it directly.
+import { identityOf, IDENTITY_ROLES } from './workspace-identity.mjs';
 
 /**
  * The parts there are to play, in the order a day runs through them.
@@ -40,13 +42,21 @@ export const ROLES = [
 export const WAS_JIRA = ['jira-reviewer', 'jira-reproducer'];
 
 /**
- * The part a workspace is in: its `dev.rancher.io/role` label when it names one, else what its
- * name says - `pr-<n>` a review, `sure-<n>` a bug, `issue-<n>` a fix, anything else Other.
+ * The part a workspace is in: its `dev.rancher.io/role` label when it names one, else what it is for -
+ * a review in Reviewer, a bug in Jira, a fix in Developer, anything else in Other.
  *
- * @param {{ name: string, role?: string }} workspace
+ * What it is for is its identity (workspace-identity.mjs): since step 17 the labels on its
+ * Installation, which the registrar's row carries, so the nav groups a workspace by the same rule its
+ * stage is derived by. A row with none - from a dev-api before step 17, or a name typed into the Create
+ * Workspace dialog that is not a workspace yet - is read by its name, which is also what dev-api labels
+ * a workspace made from that name with.
+ *
+ * @param {{ name: string, role?: string, identity?: object }} workspace
  * @returns {'developer' | 'reviewer' | 'jira' | 'other'}
  */
-export function roleOf({ name, role = '' }) {
+export function roleOf(workspace) {
+  const role = workspace?.role || '';
+
   if (ROLES.some(({ id }) => id === role)) {
     return role;
   }
@@ -54,15 +64,5 @@ export function roleOf({ name, role = '' }) {
     return 'jira';
   }
 
-  if (/(^|-)pr-\d+(-|$)/.test(name)) {
-    return 'reviewer';
-  }
-  // A bug's workspace with no role label on it - made before the label was stamped, or by hand.
-  // Its name says what it is for, which is all this group needs; where it is in the process is
-  // the row's stage and comes from the ticket.
-  if (/(^|-)sure-\d+(-|$)/.test(name)) {
-    return 'jira';
-  }
-
-  return /(^|-)issue-\d+(-|$)/.test(name) ? 'developer' : 'other';
+  return IDENTITY_ROLES[identityOf(workspace).kind] || 'other';
 }

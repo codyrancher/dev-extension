@@ -48,7 +48,7 @@ import { NO_ARTIFACTS, subjectOf } from '../../focus-artifacts';
 import { DEFAULT_REPO } from '../../reviews';
 import PrSheet from './PrSheet.vue';
 import IssueSheet from './IssueSheet.vue';
-import { numbersIn } from '../../artifact-subjects.mjs';
+import { workspaceIdentity } from '../../api';
 import type { StageRowItem } from '../../stage-actions';
 import type {
   CardArtifacts, CardComment, PoolIssue, BumpRow
@@ -684,13 +684,13 @@ const prOpen = ref(false);
 
 /**
  * The issue, for a card with no pull request: the subject's own number, else the one its
- * workspace is named for (`lte-issue-16356`). What `Issue #n` on the evidence line opens.
+ * workspace is the fix of, as its row says (step 17). What `Issue #n` on the evidence line opens.
  */
 const issueOf = computed(() => {
   if (prOf.value) {
     return null;
   }
-  const number = subjectOf(props.task).issue || numbersIn(props.task.workspace || '').issue;
+  const number = subjectOf(props.task).issue || (props.task.workspace ? workspaceIdentity(props.task.workspace).issue || 0 : 0);
   const named = /github\.com\/([^/]+\/[^/]+)\/issues\/\d+/.exec(String(props.task.url || ''))?.[1] || '';
 
   return number ? { number, repo: named || DEFAULT_REPO } : null;

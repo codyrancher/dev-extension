@@ -11,21 +11,20 @@
 // shown (`POST /workspaces/<name>/presence`), and a workspace said to be looked at within
 // IDLE_VIEW_MS is not stopped.
 //
-// A leased workspace (`lte-`) is never stopped: its pod holds the tree and runs nothing, and its tools
-// have leases of their own, which dev-api ends. Only local workspaces are looked at, as only theirs are
+// A leased workspace is never stopped: its pod holds the tree and runs nothing, and its tools have leases
+// of their own, which dev-api ends. Leased is what the row's identity says (step 17: its Installation's
+// label), not whether the name starts with `lte-`, which a leased workspace with a long name does not. Only local workspaces are looked at, as only theirs are
 // in the listing; a preview has no agent.
 //
 // Pure: the clock and the stop are server.mjs's (idleStopTick). Inlined into server.mjs, so every
 // top-level name starts with `idle`/`IDLE_`.
+import { identityOf } from '../workspace-identity.mjs';
 
 /** How long a workspace's agent must have been idle, with nobody looking, before it is stopped: the page's figure since it began. */
 export const IDLE_STOP_MS = 45 * 60_000;
 
 /** How long a page's word that it is looking at a workspace stands: past two of its five-minute reminders. */
 export const IDLE_VIEW_MS = 12 * 60_000;
-
-/** The prefix of a leased workspace's name (config/constants.ts, LTE_PREFIX). */
-const IDLE_LEASED = 'lte-';
 
 /**
  * Which of the registrar's rows to stop now. `agents` is each workspace's busiest agent state
@@ -45,7 +44,7 @@ export function idleStops(rows, agents, {
 
     listed.add(name);
     const running = row?.state === 'running' || (row?.replicas || 0) > 0;
-    const candidate = name && !name.startsWith(IDLE_LEASED) && !row?.preview && (row?.cluster || 'local') === 'local' && running;
+    const candidate = name && !identityOf(row).leased && !row?.preview && (row?.cluster || 'local') === 'local' && running;
     const looked = viewed.has(name) && now - viewed.get(name) < IDLE_VIEW_MS;
     const state = agents?.[name] || 'none';
 

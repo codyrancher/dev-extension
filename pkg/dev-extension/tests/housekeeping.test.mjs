@@ -8,7 +8,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { numbersIn } from '../artifact-subjects.mjs';
+import { identityFromName } from '../workspace-identity.mjs';
+
+// What a tree's artifacts are about: server.mjs answers it from the workspace's identity labels since
+// step 17; a tree with no Installation, which these are, by the one name rule.
+const numbersIn = (name) => {
+  const { issue, pr } = identityFromName(name);
+
+  return { issue, pr };
+};
 import { devApiSource } from './dev-api-shipped.mjs';
 import {
   housekeepingName, workspacesToKeep, treeCandidates, orphanedConversations, CONVERSATIONS_PER_SWEEP, askCluster, treeMayGo, templatesToRemove, artifactTag, capturedTag,
@@ -271,7 +279,7 @@ test('the generated server inlined everything it imports', () => {
   const source = devApiSource();
 
   assert.match(source, /function sweepHousekeeping/);
-  assert.match(source, /function numbersIn/);
+  assert.match(source, /function identityOf/);
   assert.doesNotMatch(source, /^import .* from '\.\.?\//m);
 
   // Everything inlined shares one scope, so a name two of them declare would stop the pod starting.

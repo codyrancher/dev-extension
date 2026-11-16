@@ -20,8 +20,9 @@ import { listApps, appsPlusAvailable } from '../apps';
 import { ROLES, roleOf } from '../workspace-roles.mjs';
 import { defaultRancher } from '../ranchers';
 import {
-  DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE, DEFAULT_APP, LTE_APP, lteName, isLte, APP
+  DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE, DEFAULT_APP, LTE_APP, APP
 } from '../config/constants';
+import { identityLeasedName } from '../workspace-identity.mjs';
 
 /**
  * What the two kinds of workspace are, in the fewest words that say which to pick.
@@ -137,7 +138,11 @@ export default {
       }));
     },
 
-    /** The nav section the name alone would put it in: `pr-` Reviewer, `sure-` Jira, `issue-` Developer. */
+    /**
+     * The nav section the name alone would put it in: `pr-` Reviewer, `sure-` Jira, `issue-` Developer.
+     * The same reading dev-api labels a workspace made from this name with (step 17), since this
+     * dialog sends no context of its own.
+     */
     impliedRole() {
       return roleOf({ name: this.finalName });
     },
@@ -176,10 +181,12 @@ export default {
      *
      * A leased workspace wears its kind in its name, and the marker is put on here rather than
      * being something to remember to type - so the banner below says what will be made, and
-     * typing `issue-19001` with the leased app selected creates `lte-issue-19001`.
+     * typing `issue-19001` with the leased app selected creates `lte-issue-19001`. By the rule
+     * dev-api names by (identityLeasedName): not when the prefix would make the name longer than
+     * a workspace name may be, which used to send dev-api a name it refused.
      */
     finalName() {
-      return this.app && isLte(this.app) ? lteName(this.name) : this.name;
+      return identityLeasedName(this.name, this.app);
     },
 
     /** The workspace this dialog just made, for the banner's button. */
@@ -232,11 +239,12 @@ export default {
       const name = this.finalName;
 
       try {
-        await createWorkspace(this.$store, name, this.app, this.cluster, this.rancherUrl.trim() ? { rancherUrl: this.rancherUrl.trim().replace(/\/$/, '') } : {}, '', this.chosenRole);
+        // The name dev-api answers is the one it made, and the one the banner opens.
+        const made = await createWorkspace(this.$store, name, this.app, this.cluster, this.rancherUrl.trim() ? { rancherUrl: this.rancherUrl.trim().replace(/\/$/, '') } : {}, '', this.chosenRole);
         // Stays open rather than opening what it made: several workspaces at once is a normal
         // thing to want. The banner is the way in, the name is cleared for the next one, and the
         // sidebar has it.
-        this.made = name;
+        this.made = made;
         this.name = '';
         this.role = '';
         this.touched = false;

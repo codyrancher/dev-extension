@@ -11,7 +11,7 @@ import { reactive } from 'vue';
 import { DEFAULT_REPO, devApi } from './reviews';
 import { JIRA_BASE } from './jira';
 import { onConversations, heardConversations, conversationsHeard } from './conversations';
-import { installationRepos, readWorkspaceStatusDoc } from './api';
+import { installationRepos, readWorkspaceStatusDoc, workspaceIdentity } from './api';
 import { isLte, LTE_PREFIX, DEFAULT_APP } from './config/constants';
 import { listApps } from './apps';
 import { versionedStore } from './versioned-store.mjs';
@@ -22,7 +22,7 @@ import { noteRepo, notedRepo, resolveRepo } from './workspace-repos.mjs';
 import { readPrefs, patchPrefs, onPrefs } from './prefs';
 import { watch as watchPath } from './events';
 import {
-  activityTimes as activityTimesOf, isBot as isBotOf, STAGE_LABELS as SHARED_STAGE_LABELS, workspaceNumbers, attentionRank as attentionRankOf,
+  activityTimes as activityTimesOf, isBot as isBotOf, STAGE_LABELS as SHARED_STAGE_LABELS, isFixWorkspace, attentionRank as attentionRankOf,
   workspaceAgents,
 } from './stage-derive.mjs';
 
@@ -391,15 +391,14 @@ function empty(): WorkspaceStatus {
 }
 
 /**
- * What a workspace's name says it is for.
- *
- * `bug` is the SURE project alone and not "any Jira key", on purpose: a workspace name is
- * `<prefix>-<thing>-<number>` and `pr-19711` has exactly the shape of a Jira key. SURE is the
- * only project this product touches (see jira.ts), so matching its name and nothing else is
- * the difference between finding the bug workspaces and claiming every pull request is one.
+ * What a workspace is for: since step 17 its Installation's labels, as its row in the list this tab
+ * holds carries them (api.ts, workspaceIdentity); TRANSITIONAL, what its name says before that list
+ * has come or from a dev-api before step 17.
  */
 function numbers(name: string): { pr: number; issue: number; bug: string } {
-  return workspaceNumbers(name);
+  const { pr = 0, issue = 0, bug = '' } = workspaceIdentity(name);
+
+  return { pr, issue, bug };
 }
 
 /**
@@ -450,11 +449,9 @@ export async function workspaceRepo(store: Parameters<typeof listApps>[0], works
   return (own || fallback)?.repo || DEFAULT_REPO;
 }
 
-/** Whether a workspace is its owner's own work: named for an issue, or labelled a developer's. */
+/** Whether a workspace is its owner's own work: the fix of an issue, or labelled a developer's (stage-derive.mjs's one rule). */
 function isFix(name: string): boolean {
-  const { pr, issue } = numbers(name);
-
-  return !pr && (issue > 0 || roles[name] === 'developer');
+  return isFixWorkspace(workspaceIdentity(name), roles[name]);
 }
 
 // ── The agents ──────────────────────────────────────────────────────────────────────────────

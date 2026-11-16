@@ -68,7 +68,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 12 | A real Lease object; writes forwarded to the holder | done | 0.3.796 |
 | 13 | Prefs `PATCH` (owner on writes skipped: one person per cluster) | done | 0.3.797 |
 | 14 | Review doc keyed by repo, atomic submit, composed frames | done | 0.3.800 (0.3.798 broken, 0.3.799 its rollback) |
-| 17 | Identity labels and backfill | todo | |
+| 17 | Identity labels and backfill | built, to verify | |
 | 21 | One artifact keeper, hygiene; a workspace's Rancher token deleted with it | todo | |
 
 Each step's change, value, risk and verification are in `proposed-model.md` §6 (steps A, B and C are
@@ -4040,6 +4040,227 @@ added a release in which pages read a topic nothing published.
      push and `window.__devCalls.prFrames()` with it, the section opened to draw the finding's words, its edit, and
      nothing once removed - no reload, no GET of the composite at any point; the findings removed (the documents
      stay, empty), the throwaways deleted, and a token proven a throwaway's deleted.
+
+## Step 17: identity labels on the workspace Installations, and their one backfill
+
+### 17, as built
+
+- **What was there (mapped on 0.3.800).**
+  - **Readers by name**, each with its own rule. dev-api: the status tick (`workspaceNumbers` in
+    `workspacesForStatus`'s consumers, `githubWanted`, `workspacesAbout`, `workspaceItems`, `readWorkspaceGithub`,
+    `workspaceWork`, `deriveWorkspaceStatus`, `isFixWorkspace(name, role)`); `nameContext` (the template's number in
+    `workspaceRequest`, a new setup's context, `wsPrepareOnce`'s seed mark, `wsPrepare`'s skills); `numbersIn` (removeTree's
+    and housekeeping's artifact tags); `workspace.startsWith('lte-')` (the prepare's browser, the idle tick's
+    shortcut, `idle-stop.mjs`'s candidate); review-docs.mjs `workspacesFor` (`(^|-)pr-<n>$`, which staged a document
+    and guessed an old one's repository); `workspaceForJira` (`(^|-)<key>$` over the disk). The page:
+    workspace-roles.mjs `roleOf` (the nav group), DevSidebar's search, WorkspaceDetail's `prNumber`/`issueNumber` and
+    its presence (`isLte(name)`), WorkspaceRail's `leased`, workspace-rail.ts' issue, workspace-status.ts' `numbers`
+    and `isFix`, Focus's and FocusCard's `numbersIn(...).issue`, api.ts' artifact tags (`numbersIn`). Name guesses:
+    `lteName` (no 40-character cap) in api.ts `workspaceFor` (no caller left), reviews.ts `workspaceThere`,
+    issue-table.js `workspaceNameFor`/`issueWorkspaceName`/`appForWorkspace`, MyWork's `nameFor`, the Create
+    Workspace dialog's `finalName`; priority.ts' `issue-<n>`/`lte-issue-<n>` probe; issue-stage.mjs' two spellings.
+  - **The agent seed** reads no workspace identity from names (keep-artifacts.sh only keeps a set under its
+    workspace's name; sessions.sh's pane names carry the workspace name as a key). Nothing there changed.
+  - **`workspaceRequest`** resolved the name (`lte-` prefix unless the plain name existed or the result passed
+    40), then used whatever Installation had that name: a request for repo B #222 while repo A's `lte-pr-222`
+    existed went to A's workspace, with `repo = instance.spec.values.repo || asked.repo` - A's - so the review
+    prompt, the run record and the review document were all A's.
+  - **Live** (read-only, 2026-11-15): 42 AppInstances: 33 workspaces (24 `lte-issue-*`, 6 `lte-pr-*` of three
+    repositories, `lte-e2e-experiment` with role `developer`, two legacy `issue-*` of `rancher-dev`), 2 previews,
+    2 Ranchers (already `dev.rancher.io/kind=rancher`), `rancher-master`, 4 shares. None carries a workspace kind.
+- **The labels** (`workspace-identity.mjs`, shared: the page bundles it, dev-api inlines it; every name
+  `identity*`/`IDENTITY_*`): `dev.rancher.io/kind` (`review`, `fix`, `bug`, `other`: the key a Rancher's
+  Installation already carries as `rancher`, so one key says what any Installation is, and a workspace is never a
+  Rancher), `dev.rancher.io/pr`, `/issue` and `/bug` (only the kind's own number: a review of a pull request that
+  closes an issue is a review, the issue is the setup's context), `dev.rancher.io/repo`, `dev.rancher.io/leased`
+  (`true`/`false`, from `spec.app`).
+  - **The repository's encoding:** a label value is at most 63 of `[A-Za-z0-9._-]` and cannot hold `/`. The value is
+    `owner__name` lower-cased, the key step 14 files review documents under: GitHub's names are case-blind and an
+    owner holds neither `_` nor `.`, so it reads back at the first `__`. A key that is not a valid value (over 63, or
+    ending in `.`, `-` or `_`) is cut to 54 characters plus an 8-hex FNV of the whole key: still one value per
+    repository. **No annotation:** the label selects, it never names. The repository's spelling stays where it always
+    was, `spec.values.repo`, which the checkout is cloned from, so there is no second copy of the name to disagree
+    with the first, and the backfill writes labels alone.
+  - **Made with them:** `wsMakeInstallation` stamps them from the request's `context` (`{ pr, issue, bug }`;
+    `setupRequest` now takes `bug`, a Jira key) and, without one, from the name it asked for (not a name of its own
+    setupPlace gave it, whose repository part could read as another number). The page's starts pass a context:
+    reviews, fixes, CI triage and Dependabot reviews did already; Jira triage now passes `{ bug: key }`, and My
+    Work's Start workspace `{ pr }` or `{ issue }`.
+- **Readers use the row; the name only for what has no labels.**
+  - **dev-api:** `workspacesForStatus` puts `identity: identityOf(inst)` on each workspace, and the tick, `githubWanted`,
+    `workspaceWork`, `readWorkspaceGithub` and `deriveWorkspaceStatus` read `identityOf(w)`; the tick keeps
+    `i.identity` with the inputs (which a non-deriving process reads from the disk), and `workspacesAbout`,
+    `workspaceItems` and the stage route read it there. `isFixWorkspace(identity, role)` (stage-derive.mjs) is one rule
+    for the stage and, through workspace-status.ts, the page. The registrar row carries `identity` (`kind`, the kind's
+    number, `leased`, and `labelled: false` only when read off a name; a preview's is `other`). The prepare's context
+    and browser, the idle tick's shortcut and `idleStops`' candidate read it; review-docs.mjs is handed
+    `workspacesForPr` (by labels); `workspaceForJira` is `workspacesWith({ bug })`; housekeeping's and removeTree's
+    numbers are `workspaceIdentity(name)`. `workspaceNumbers`, `nameContext`, `numbersIn` (with
+    artifact-subjects.mjs, which was nothing else) and `LTE_PREFIX` are gone from dev-api.
+  - **The page:** `roleOf` (role label, then `IDENTITY_ROLES[identity.kind]`), the sidebar's search, WorkspaceDetail
+    (`identity` from the workspace it read: `getWorkspace` and `workspaceFromInstance` put it on from the
+    Installation; presence starts once the workspace is read and not leased), WorkspaceRail (`leased`; the issue it
+    watches is the page's), `gatherEvidence(..., issue)`, workspace-status.ts (`workspaceIdentity(name)` from the held
+    registrar list, api.ts), Focus and FocusCard, api.ts' artifact tags, priority.ts (`fromIssues` asks whether a
+    listed workspace is the issue's fix in its repository; Focus and My Work pass their rows), issue-table.js and My
+    Work (a row's workspace is the newest listed workspace whose identity is that work in the row's repository;
+    Start workspace sends the base name and the context, and says the name dev-api answered), reviews.ts
+    (`workspaceThere` by the name, the shared leased name, or the identity; `ensureWorkspace` answers the name),
+    the Create Workspace dialog (`identityLeasedName`, the rule `resolveName` names by, capped at 40, so it never
+    sends a name dev-api refuses; it opens the name dev-api answered). `lteName` is gone from config/constants.ts;
+    `isLte` stays for one thing, showing a name without its prefix (`workspaceTitle`).
+  - **The fallback, in one function** (`identityFromName`, the `(?:-|$)` rule most readers used, SURE alone for bugs,
+    a bug before a pull request as the status tick took it): **TRANSITIONAL** for an Installation with no labels yet
+    (and a row from a dev-api before step 17), until the release after; and, not transitional, for what has no
+    Installation to carry labels - a tree whose Installation is gone (the registrar's row, the status tick's tree
+    entry) and a gone workspace's stored stage (issue-stage.mjs, the store's keys), whose name is the only record
+    left. It also reads a name a person types into the Create Workspace dialog, which is what dev-api labels a
+    workspace made from it with.
+  - **Left by name, pinned:** automation-events.mjs `workspaceForItem` (which workspace a GitHub event is about, for
+    the automations' log) and the shadow's use of it: B4c pins the file and `recordAutoEvents` byte for byte until
+    its switch (about 2026-11-22). It reads `(^|-)pr-<n>$` with no repository; it moves to `workspacesWith` then.
+- **`workspaceRequest` picks a distinct name; a 409 where it cannot** (`setupPlace`, workspace-setup.mjs). The name's
+  workspace when the request names no repository, the workspace's is the one asked for or not known (a tree whose
+  checkout does not say), or it is a bug's (a Jira key is one anywhere). Otherwise, for a review or a fix: a workspace
+  whose labels say it is this work, else a name of its own, `<resolved>-<repository name>` (then with the owner, then
+  a 6-hex hash, always within 40 and nobody else's), labelled with the asked repository, and found again by its
+  labels next time. A 409 that names both repositories for a request that may not make one (`create: false`), and
+  for a workspace that is no pull request's or issue's, whose name is all that says which is meant. **Why not always
+  a 409:** the automations ask for reviews by number, so a 409 would leave every review of repo B's #222 unstarted for
+  as long as A's `lte-pr-222` stands, with nothing a person could press to get one; the labels this step adds are what
+  make a second workspace for the same number findable, which is the point of the step. Before the name is resolved
+  nothing changed: work with a workspace by its name keeps it.
+- **`GET /workspaces/for?repo=&pr=`** (or `&issue=`, or `&bug=`): `{ repo, pr, issue, bug, workspaces: [{ name, repo,
+  createdAt, kind, pr?, issue?, bug?, leased, labelled? }] }`, newest first, from the informer's copy and the trees:
+  a pull request's and an issue's number in `repo` (rancher/dashboard when absent), a bug's key anywhere unless `repo`
+  is given; a preview is no piece of work. Exactly one of the three, else a 400. A read on any process; not forwarded
+  (only writes are) and not through the aggregator (no allowlist change). In the spec.
+- **The backfill** (`identityBackfill`, server.mjs; the plan per Installation is `identityBackfillLabels`).
+  - **Who and when:** the lease holder, on its own clock: first 15 s after listen, then a minute apart until it has
+    run, then never again in that process. A process that is not the holder, or has no current informer copy, does
+    nothing and looks again a minute later.
+  - **What:** for each Installation with a workspace label that is not a preview and not being removed, one JSON merge
+    patch (`k8s()` sends a PATCH as `application/merge-patch+json`) whose body is `{ metadata: { labels } }` and nothing
+    else, carrying only the identity keys it lacks; one it has, a person's or this step's, is never changed. The
+    Ranchers, `rancher-master` and the shares carry no workspace label and are not touched; nor are previews.
+  - **Recorded and logged:** `.automations/identity-labels.json` on the shared disk, `{ version: 1, ranAt, by, counts:
+    { workspaces, labelled, already, failed, removing, previews }, labelled, failed, done }`, written after every
+    run; `done` only when no patch failed, and a run that finds `done` for its version returns at once, so a later
+    holder or a restart does not run it again. One log line with the counts. `GET /system/calls` has the record as
+    `identity`. Idempotent by construction: a run without the record finds every key already there and patches
+    nothing.
+  - **Why it changes no `spec`, Bundle or pod:** the patch body has no `spec`, so the apiserver's merge leaves it,
+    and `metadata.generation` (which moves on a spec change) with it. Step 11's fingerprint
+    (`renderFingerprint`, render-bundles.mjs) is the renderer's version, the App's name and spec, and the
+    Installation's name and spec - no label - so every patched Installation's `rendered-inputs` stamp is still its
+    fingerprint and `renderCheck` skips it (`instance.metadata?.annotations?.[RENDERED_INPUTS] === fp`); render-core
+    reads an Installation's spec and name only, so even a render for another reason renders the same Bundle. With no
+    Bundle written, Fleet changes nothing and no pod restarts. What the status tick watches an Installation for
+    (`instanceIdentity`: role, repository, uid, deletion) has no identity label, so no status moves either. The
+    registrar's rows change once (`labelled: false` goes) and are written and published as any change is.
+- **RBAC:** none added. dev-api's ClusterRole already has `patch` on `appinstances` (live and in api.ts: `get`,
+  `list`, `watch`, `create`, `delete`, `patch`), for the finalizer, the render stamps and the role; the backfill's
+  merge patch is the same verb. Every write dev-api makes to an Installation is a create, a delete or a merge patch
+  (no `update`). api.ts' comment says so.
+- **Sizes.** dev-api 896,314 bytes shipped (step 14: 879,423): step 17's whole pieces 15,633
+  (`tests/step17-share.mjs`: workspace-identity.mjs, `setupDistinctName` and `setupPlace`, the identity lookups and
+  the route's answer, the backfill, the route, its spec), 1,258 inside code that was there (`STEP17_SCATTERED` held
+  at 1,400). **318,021 as the PUT carries it** (step 14: 311,885; budget 900,000). ui-aggregator-api unchanged
+  (**91,420 as sent**, 580 left of 92,000); external-services-api unchanged; the agent seed unchanged.
+  seed/agent/boot.sh, seed/terminal-tools.sh and seed/tmux.conf unchanged; no `containerPort`; no API version changed.
+- **Rollout** (the first page load of step 17's release, as admin): only dev-api's source changes, so only dev-api
+  rolls (the aggregator, the ClusterRole and the seeds compare equal and are not written).
+  1. **The new pod** passes writes to the old holder until it has the Lease (step 12), then serves rows with
+     `identity` read off the names (`labelled: false`), the same reading as before, so no page's grouping or stage moves;
+     the registrar is written once.
+  2. **About 15 s to a minute after it holds the Lease, the backfill:** 33 merge patches today, the 2 previews left
+     alone; each an informer event that renders nothing (fingerprint unchanged) and moves no status; the rows then
+     drop `labelled: false` (a few registrar writes over the burst). `identity` on `/system/calls` says `done`.
+  3. **A tab on 0.3.800** ignores the rows' `identity` and reads names as before. Its writes reach the new dev-api:
+     a request for another repository's number now gets a workspace of its own, while that tab's My Work still names
+     the old guess in its notice until it reloads.
+  4. **A new tab against the old dev-api** (the seconds of the roll): rows with no `identity` are read by their names
+     (the fallback), as every page read them before.
+- **Rolling back** to step 14: check out `0df207db` (0.3.800's code and the plan), set the next unused version, build,
+  publish, install. The labels stay on the Installations, unread (0.3.800 reads `dev.rancher.io/kind` only as
+  `rancher`, which no workspace is), as do `.automations/identity-labels.json` and any workspace made under a name of
+  its own (`lte-pr-<n>-<repository>`), which 0.3.800 reads by its name as review #n of its `spec.values.repo`, which is
+  right. A request for another repository's number goes to the first repository's workspace again.
+- **Left for the release after:** the TRANSITIONAL name reading for Installations (`identityOf`'s fallback for an
+  Installation or a row with no identity), once `/system/calls` says the backfill is done and no tab on 0.3.800 is
+  left. Raise `IDENTITY_BACKFILL_VERSION` in that release so the holder runs the backfill once more first: an
+  Installation made by an older dev-api during a roll or a rollback after the backfill recorded `done` has no labels
+  and would otherwise read as `other`. `workspaceForItem` after B4c's switch. The name reading for a tree with no
+  Installation and for a gone workspace's stored stage stays: a name is all either has.
+- **Not covered.**
+  - An Installation a person saves through the Apps Plus page in a way that rewrites its labels whole would lose the
+    identity labels, and be read by its name until the backfill's next version (the model's save keeps the labels it
+    read, so an ordinary edit keeps them).
+  - A bug workspace of a Jira project other than SURE made before step 17 is labelled `other` (a name says only SURE);
+    none exists today, and every one made since carries its key in its context.
+  - review-docs.mjs now counts `lte-pr-123-v2` as a review workspace of #123 when guessing an old document's
+    repository and when staging, where the `$`-anchored rule did not.
+  - issue-table.js imports `CREATE_ROUTE` from config/constants.ts, which has never exported it (webpack binds
+    `undefined`): the create-form branch of `issueWorkspaceLocation` is a broken route, found while running it in
+    node. My Work never takes that branch (it shows Start workspace instead); left as it was.
+- **Tests** (`tests/refactor-step17.test.mjs`, 19, and `tests/step17-page-rig.mjs`):
+  - the six labels and their values (the repository's encoding at and past 63, case, the cut's hash), made from the
+    context or the asked name, read back; a Rancher's `kind` is no workspace's;
+  - **the table:** the seven old name rules (the `(?:-|$)` one, the open-ended one, the `$`-anchored one, the nav
+    group's, the stage kind's, `isLte`) copied as they were, over 19 names, against the labels: the labels equal the
+    `(?:-|$)` reading for every name, and the six places the old rules disagreed are listed (`pr-12x` and `issue-5x`
+    read by the open-ended rule; `lte-pr-123-v2` missed by the `$`-anchored one; `sure-5-pr-6`'s nav group; a bug with
+    the developer role a fix to the old stage rule);
+  - **a 41-character leased name:** `lte-` + 37 characters made without the prefix by `resolveName` and the dialog
+    alike, labelled leased, `identityOf` leased (by its App when unlabelled), never an idle-stop candidate where the
+    old reading stops it after 45 minutes; the rail, the page's presence, the prepare's browser and the idle tick read
+    it;
+  - **repo B #222 while repo A's `lte-pr-222` exists:** `setupPlace` (a name of its own, found again by its labels,
+    case-blind, A's own request A's, the 409s, a bug anywhere, an unknown tree, work found under another name),
+    `setupDistinctName`, and `workspaceRequest` with `wsMakeInstallation` run for real over an in-memory cluster: the
+    `create: false` 409 writes nothing, B is made as `lte-pr-222-harvester-ui-extension` with B's labels and B's review
+    run, A's Installation is byte for byte as it was, B asked again is found, A's own request is A's;
+  - **the backfill, run for real** over the live cluster's shapes: exactly the workspace Installations that lacked a
+    label patched, each body `{ metadata: { labels } }` of identity keys it lacked; every spec, annotation, existing
+    label and render fingerprint unchanged; Ranchers, `rancher-master`, shares, previews and one being removed
+    untouched; the counts, the record and the log line; not again in the process or the next one; idempotent without
+    its record; a failed patch retried alone; nothing for a non-holder or without a current copy;
+  - why no render, status or Bundle moves (the fingerprint's inputs, the check's skip, render-core, `instanceIdentity`,
+    the patch's body and content type), the clock and `/system/calls`;
+  - **`GET /workspaces/for`** run for real: by labels, newest first, the repository's own, the default, a bug's key
+    anywhere, a leased fix with a long name found, a preview not, the TRANSITIONAL Installation and a tree by name,
+    the 400s; the route's place and spec; no aggregator entry;
+  - dev-api's readers and the page's (each call site, and a scan of every page file for the old rules and guesses);
+  - **the page as Chrome runs it** (`tests/step17-page-rig.mjs`, a child process with Chrome's timers, a window and a
+    document): workspace-roles.mjs, issue-table.js, priority.ts and issue-stage.mjs fed /registrar's rows - the groups,
+    the workspace column, the queue's started issues, a gone stage. Building it showed that config/constants.ts reads
+    `window.location.pathname` as it loads, so a rig's window has to give one;
+  - RBAC (the rule's verbs exactly as they were, no `update` on Installations); what did not move; the sizes.
+  - **Changed where step 17 legitimately changed them:** artifact-subjects.test.mjs (deleted with the module; its
+    cases are in the table), housekeeping (the tag's numbers from identity, the inlined module), stage-derive (the
+    rule takes an identity), workspace-service (`resolveName`'s signature, the setup's context, the prepare's stubs),
+    my-work-start (the buttons hand over rows), step 4 and step 11 (leased from identity, the page's presence, the
+    `/system/calls` line), step 9 (the stage route's identity), step 10 (the registrar and status rigs' identity), B1,
+    B3 and B4c (the rigs' `identityOf`), C3 and C4 (the `/system/calls` line, the setup's context), and every dev-api
+    pin, which now measures step 17's share out. **1649 tests** (step 14 left 1631; one went with its module).
+- **To verify,** around the install: `scratchpad/mob/step17.mjs`, run as `docker run --rm --network host -v <mob>:/m -v
+  /tmp/claude-1000/rtok:/rtok:ro node:24 node /m/step17.mjs --snapshot` right before the install (read-only; writes
+  `/m/step17-snapshot.json`: every Installation's uid, generation, labels, spec hash and render stamps, every
+  `apps-plus-*` Bundle's generation and spec hash, every workspace pod's and the agent pod's uid and creation time),
+  then, once a page on the release has loaded, the pods have settled and `/system/calls`' `identity` says done, with
+  `--compare [--read-only] [--keep] [--pr <n>]`.
+  1. **Read-only:** the release, the route in the spec, the backfill's record; per Installation the spec hash,
+     generation and render stamps unchanged, no label removed or changed, only identity labels added and only on
+     workspaces, with the values the names and specs say; every Bundle's generation unchanged; no pod replaced; every
+     row's identity equal to its labels; `/workspaces/for` finding each labelled review and fix. **Expected:** labels
+     added, spec hashes unchanged, Bundle generations unchanged, no pod replaced.
+  2. **The positive case, then throwaways** (created through the aggregator with no message; names guarded by a setup
+     record or an Installation, and the number by `/workspaces/for`): one tab on My Work, drawer shut, whose sidebar
+     must show its groups with every listed workspace in the group its row says before anything is made; A
+     (`lte-pr-<n>`, rancher/dashboard) with its labels and found by the route; the other repository's `pr-<n>` with
+     `create: false` refused 409 with nothing made; B under its own name with its repository's labels, found, found
+     again when asked again; both listed under Reviewer. Both deleted, their namespaces gone, and a token deleted only
+     when proven theirs (step 11's method); the tab left on `about:blank`.
 
 ## Verification rules
 

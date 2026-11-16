@@ -28,6 +28,7 @@ import {
   renderFingerprint, renderWanted, renderWorkspaces, renderCandidates, renderSame, renderOwned, renderBundleBody, renderDue, renderCanonical,
 } from '../dev-api/render-bundles.mjs';
 import { idleStops, IDLE_STOP_MS, IDLE_VIEW_MS } from '../dev-api/idle-stop.mjs';
+import { identityOf } from '../workspace-identity.mjs';
 import {
   newSetup, setupFailed, setupResumed, setupAdvance, setupTokenClaim, setupClaimLet, SETUP_TOKEN_CLAIM_MS, SETUP_CLAIMANT,
 } from '../dev-api/workspace-setup.mjs';
@@ -39,6 +40,7 @@ import { step11Share, STEP11_SCATTERED, STEP10_DEV_API } from './step11-share.mj
 import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
 import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
 import { step14Share, STEP14_SCATTERED, STEP14_AGGREGATOR } from './step14-share.mjs';
+import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -604,8 +606,8 @@ test('the wiring: Installation and App events and the lease ask for the check; t
   assert.match(api, /apiGroups: \['fleet\.cattle\.io'\], resources: \['clusters'\], verbs: \['get', 'list'\]/);
   // Renders are on /system/calls, counted since the start so one can be counted exactly.
   // Step 12 put the lease's and the forwarded writes' counters after it.
-  // Step 14 put the number-only review routes' callers after those.
-  assert.match(server, /informer: kube\.report\(\), renders: renderReport\(\)(, lease: holderLease\.report\(\), forwarded: writeForwards\.report\(\))?(, reviewAliases: reviewAliasReport\(\))? \};/);
+  // Step 14 put the number-only review routes' callers after those, and step 17 its backfill's record.
+  assert.match(server, /informer: kube\.report\(\), renders: renderReport\(\)(, lease: holderLease\.report\(\), forwarded: writeForwards\.report\(\))?(, reviewAliases: reviewAliasReport\(\))?(, identity: identityBackfillReport\(\))? \};/);
 });
 
 // ── The token claim ─────────────────────────────────────────────────────────────────────────────
@@ -1046,7 +1048,8 @@ test('dev-api\'s idle clock: the lease holder\'s, blind is not idle, nothing rea
       return {};
     },
     workspaceRunning: async(name, running) => it.stopped.push([name, running]),
-    LTE_PREFIX:       'lte-',
+    // Step 17: leased is what a row's identity says; these rows carry none, so their names are read.
+    identityOf,
     idleStops,
     IDLE_STOP_MS,
     IDLE_VIEW_MS,
@@ -1095,7 +1098,9 @@ test('the presence route takes a page\'s word; the workspace page says it for a 
   const detail = read('pages/WorkspaceDetail.vue');
 
   assert.match(detail, /const SHOWING_MS = 5 \* 60_000;/);
-  assert.match(detail, /if \(!isLte\(this\.name\)\) \{\n\s+const showing = \(\) => sayShowing\(this\.name\)\.catch\(\(\) => \{\}\);\n\n\s+showing\(\);\n\s+this\.stopShowing = everyWhileShown\(showing, SHOWING_MS\);/);
+  // Since step 17 once the workspace is read and its identity says it is not leased, not by its name.
+  assert.match(detail, /fromBeforeLeasing\(\) \{\n\s+return !!this\.workspace && !identityOf\(this\.workspace\)\.leased;/);
+  assert.match(detail, /fromBeforeLeasing: \{\n\s+handler\(legacy\) \{\n\s+if \(legacy && !this\.stopShowing && !this\.gone\) \{\n\s+const showing = \(\) => sayShowing\(this\.name\)\.catch\(\(\) => \{\}\);\n\n\s+showing\(\);\n\s+this\.stopShowing = everyWhileShown\(showing, SHOWING_MS\);/);
   assert.match(detail, /this\.stopShowing\?\.\(\);/);
   assert.doesNotMatch(detail, /setViewing/);
   const ws = read('workspace-service.ts');
@@ -1139,7 +1144,7 @@ test('the size budgets hold: dev-api as sent, grown by step 11\'s pieces; the ag
   const share = step11Share(devSource);
 
   assert.ok(share > 12_000 && share < 20_000, `step 11's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED <= STEP10_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 11's`);
+  assert.ok(devSource.length - share - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED <= STEP10_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 11's`);
   for (const name of ['function renderFingerprint(', 'function wsRenderBundle(', 'const renderCheck = singleFlight(', 'function idleStops(', 'async function idleStopTick(', 'function setupTokenClaim(']) {
     assert.ok(devSource.includes(name), name);
   }

@@ -192,8 +192,9 @@ export function templatesToRemove(entries, kept = TEMPLATES_KEPT) {
 /**
  * The tag written beside a live workspace's artifacts, byte for byte what the browser wrote.
  *
- * The name is the whole of its input: numbersIn reads the issue and the pull request out of it, so
- * the server knows everything the page knew and nothing has to be posted.
+ * The workspace's name and what it is about: `numbersIn` (server.mjs's) answers the issue and the pull
+ * request from its Installation's identity labels since step 17, and from the name only for a tree
+ * with no Installation, so the server knows everything the page knew and nothing has to be posted.
  *
  * @param {string} name The workspace.
  * @param {{issue: number, pr: number}} numbers numbersIn(name).
@@ -536,7 +537,7 @@ async function removeInside({ path, run }, parent, name) {
  * @param {object} deps.fs node:fs.
  * @param {object} deps.path node:path.
  * @param {string} deps.root The workspaces mount.
- * @param {(name: string) => {issue: number, pr: number}} deps.numbersIn From artifact-subjects.mjs.
+ * @param {(name: string) => {issue: number, pr: number}} deps.numbersIn What a workspace is about: server.mjs's, from its identity (step 17).
  * @param {() => Promise<object|null>} deps.listInstances The Installations, or null.
  * @param {() => Promise<object|null>} deps.readRegistrar The projection, or null.
  * @param {(name: string) => Promise<object>} deps.readNamespace A workspace's namespace; throws with `.status`.

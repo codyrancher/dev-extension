@@ -25,6 +25,14 @@ import type { GithubWork, GithubPr, GithubIssue } from './github';
 import type { WorkspaceStatus } from './workspace-status';
 import type { ManualTask } from './focus';
 import { scopeWork } from './my-work-standing.mjs';
+import { identityOf, identityIs } from './workspace-identity.mjs';
+
+/** A workspace as the queue weighs it: its name, and since step 17 what it is for and its repository. */
+interface QueueWorkspace {
+  name: string;
+  repo?: string;
+  identity?: Json;
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -617,14 +625,17 @@ function fromPool(issues: GithubIssue[], worth: Worth): PriorityItem[] {
  * board says it is being worked on while nothing is working on it - you moved it and then
  * nothing happened, which is exactly the thing that gets forgotten.
  */
-function fromIssues(issues: GithubIssue[], workspaces: Set<string>, worth: Worth): PriorityItem[] {
+function fromIssues(issues: GithubIssue[], workspaces: QueueWorkspace[], worth: Worth): PriorityItem[] {
   const out: PriorityItem[] = [];
   const working = /(in progress|working|doing|started)/i;
+  // Whether the issue has a fix workspace: by what each workspace is for (step 17), in the issue's own
+  // repository, not by whether `issue-<n>` or `lte-issue-<n>` is a name in the list.
+  const hasFix = (issue: GithubIssue) => workspaces.some((w) => identityIs(identityOf(w), w.repo || '', { repo: issue.repo, issue: issue.number }));
 
   for (const issue of issues || []) {
     const name = issue.projectStatus?.name || '';
 
-    if (!working.test(name) || workspaces.has(`issue-${ issue.number }`) || workspaces.has(`lte-issue-${ issue.number }`)) {
+    if (!working.test(name) || hasFix(issue)) {
       continue;
     }
 
@@ -817,7 +828,8 @@ function waiting(item: PriorityItem): number {
 export function priorityQueue(input: {
   work: GithubWork | null;
   statuses: Record<string, WorkspaceStatus>;
-  workspaces: string[];
+  /** The workspaces there are, as rows (with what each is for) or, from an older caller, by name. */
+  workspaces: (string | QueueWorkspace)[];
   alerts: Json[];
   botPrs: Json[];
   botReviews: Json;
@@ -831,13 +843,14 @@ export function priorityQueue(input: {
   // The PR numbers a workspace already speaks for, so GitHub does not say it again in other
   // words. A workspace that wants nothing still counts: it means the work is in hand.
   const claimed = new Set(Object.values(input.statuses || {}).map((s) => s.pr).filter(Boolean));
-  const names = new Set(input.workspaces || []);
+  const rows = (input.workspaces || []).map((w) => (typeof w === 'string' ? { name: w } : w));
+  const names = new Set(rows.map((w) => w.name));
 
   return [
     ...fromWs,
     ...fromReviewing(input.work?.reviewing || [], claimed, worth),
     ...fromMine(input.work?.mine || [], claimed, worth),
-    ...fromIssues(input.work?.issues || [], names, worth),
+    ...fromIssues(input.work?.issues || [], rows, worth),
     ...fromPool(input.work?.unassigned || [], worth),
     ...fromAlerts(input.alerts || [], names, worth),
     ...fromBotPrs(input.botPrs || [], input.botReviews || {}, worth),
@@ -867,8 +880,8 @@ export interface RankSources {
   work: GithubWork | null;
   /** The workspaces' statuses as last read. */
   statuses: Record<string, WorkspaceStatus>;
-  /** The workspaces there are, by name or as listed. */
-  workspaces: (string | { name: string })[];
+  /** The workspaces there are, by name or as listed (a listed one says what it is for). */
+  workspaces: (string | QueueWorkspace)[];
   /** dev-api's `/my-work/dependabot`: the advisories as `groups`, the bot's pull requests as `prs`. */
   dependabot?: { groups?: Json[]; prs?: Json[] } | null;
   /** The Dependabot reviews, by pull request number. */
@@ -905,7 +918,8 @@ export function rankInputs(sources: RankSources): Parameters<typeof priorityQueu
   return {
     work:       scopeWork(sources.work, sources.repos, sources.without) as GithubWork | null,
     statuses,
-    workspaces: (sources.workspaces || []).map((w) => (typeof w === 'string' ? w : w.name)),
+    // As listed, so the queue reads what each is for (step 17); a bare name is read by its name.
+    workspaces: (sources.workspaces || []).map((w) => (typeof w === 'string' ? { name: w } : { name: w.name, repo: w.repo, identity: w.identity })),
     alerts:     (sources.dependabot?.groups || []).map((group: Json) => ({ ...group, key: group.slug })),
     botPrs:     (sources.dependabot?.prs || []).map((pr: Json) => ({ ...pr, key: pr.number, repo: sources.repo })),
     botReviews: sources.botReviews || {},

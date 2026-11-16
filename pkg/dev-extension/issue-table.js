@@ -13,8 +13,9 @@
  */
 
 import {
-  DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE, CREATE_ROUTE, DEFAULT_APP, LTE_APP, lteName, isLte
+  DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE, CREATE_ROUTE, LTE_APP
 } from './config/constants';
+import { identityOf, identityIs } from './workspace-identity.mjs';
 
 /**
  * The phone's version of a header list: the few columns worth the width, and no fixed widths.
@@ -153,36 +154,34 @@ export function milestoneDue(row) {
  *
  * Shared for the same reason the columns are: the Workspace column means the same thing on both
  * pages, and "the same column" that resolves a different name on each is worse than two columns.
- * Pure, taking the workspace names rather than reading them, so neither page has to be a class
- * for the other to borrow from.
+ * Pure, taking the workspace rows rather than reading them, so neither page has to be a class for
+ * the other to borrow from.
  */
 
 /**
- * The name new work goes under: a leased workspace (`lte-issue-18536`), unless a workspace of
- * the plain name already exists, in which case the work keeps exactly the one it has.
+ * The fix workspace an issue has, or '' for none: the newest of the listed workspaces (the registrar's
+ * rows) whose identity says it is that issue's fix in the issue's repository (step 17). A name is no
+ * longer guessed (`issue-<n>`, else `lte-issue-<n>`): a leased workspace whose name had no room for the
+ * prefix was missed, and another repository's issue of the same number was taken for this one.
  */
-export function workspaceNameFor(workspaces, base) {
-  return (workspaces || []).includes(base) ? base : lteName(base);
-}
-
-/** The App a workspace of that name is made from. */
-export function appForWorkspace(name) {
-  return isLte(name) ? LTE_APP : DEFAULT_APP;
-}
-
 export function issueWorkspaceName(workspaces, issue) {
-  return workspaceNameFor(workspaces, `issue-${ issue.number }`);
+  return (workspaces || [])
+    .filter((w) => w && typeof w === 'object' && identityIs(identityOf(w), w.repo || '', { repo: issue?.repo, issue: Number(issue?.number) || 0 }))
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0]?.name || '';
 }
 
 export function hasIssueWorkspace(workspaces, issue) {
-  return (workspaces || []).includes(issueWorkspaceName(workspaces, issue));
+  return !!issueWorkspaceName(workspaces, issue);
 }
 
-/** The workspace if it exists, otherwise the create form filled in for it. */
+/**
+ * The workspace if it exists, otherwise the create form filled in for it: a leased workspace named for
+ * the issue, which the form names as dev-api does (`lte-` in front when it fits).
+ */
 export function issueWorkspaceLocation(workspaces, issue) {
   const name = issueWorkspaceName(workspaces, issue);
 
-  if ((workspaces || []).includes(name)) {
+  if (name) {
     return {
       name:   WORKSPACE_ROUTE,
       params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, workspace: name },
@@ -192,6 +191,6 @@ export function issueWorkspaceLocation(workspaces, issue) {
   return {
     name:   CREATE_ROUTE,
     params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER },
-    query:  { app: appForWorkspace(name), name },
+    query:  { app: LTE_APP, name: `issue-${ issue.number }` },
   };
 }

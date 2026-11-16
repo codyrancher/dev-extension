@@ -31,6 +31,8 @@
 // Plain JavaScript with its dependencies passed in, so tests run it against a temporary directory.
 // Inlined into dev-api's bundle at top level: every name here is `reviewDoc*` or `REVIEW_DOC_*`.
 
+import { identityFromName } from '../workspace-identity.mjs';
+
 /** The files a review document is made of. */
 export const REVIEW_DOC_FILES = ['comments.json', 'replies.json', 'run.json', 'submit.json'];
 
@@ -91,7 +93,7 @@ function reviewDocSameRepo(a, b) {
  * @param {() => number} [deps.now]
  */
 export function reviewDocsFor({
-  fs, path, root, workspacesRoot, workspaceRepo, defaultRepo, now = () => Date.now(),
+  fs, path, root, workspacesRoot, workspaceRepo, defaultRepo, workspacesForPr = null, now = () => Date.now(),
 }) {
   /** repo#n -> the end of the chain of writes to that document, so they take turns. */
   const turns = new Map();
@@ -140,12 +142,17 @@ export function reviewDocsFor({
     return path.join(root(), '.review-legacy', `pr-${ Number(num) }.json`);
   }
 
-  /** The workspace trees on the node named for this pull request number, `pr-<n>` with or without a prefix. */
+  /**
+   * The workspaces that are reviews of this pull request number, whichever repository's: dev-api's own
+   * answer from their labels (`workspacesForPr`, step 17), else the trees on the node by what their names
+   * say (workspace-identity.mjs, the one name rule), for a caller that has no labels to read.
+   */
   function workspacesFor(num) {
-    const wanted = new RegExp(`(^|-)pr-${ Number(num) }$`);
-
+    if (workspacesForPr) {
+      return workspacesForPr(Number(num));
+    }
     try {
-      return fs.readdirSync(workspacesRoot()).filter((name) => !name.startsWith('.') && wanted.test(name));
+      return fs.readdirSync(workspacesRoot()).filter((name) => !name.startsWith('.') && identityFromName(name).pr === Number(num));
     } catch {
       return [];
     }

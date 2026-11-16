@@ -33,7 +33,9 @@ import {
   HUB_LINGER_MS, vpnWatchEvery, toolsWatchEvery, hubReadIn, heldFor, SECRET_STORES_HOLD_MS, RANCHER_MASTER_HOLD_MS,
 } from './hub-pace.mjs';
 import { sweepHousekeeping, singleFlight, sweepsAreWorking, firstSweepDelay, nextSweepDelay, SWEEP_EVERY_MS } from './housekeeping.mjs';
-import { numbersIn } from '../artifact-subjects.mjs';
+import {
+  identityOf, identityRow, identityLabels, identityIs, identityBackfillLabels,
+} from '../workspace-identity.mjs';
 import { branchState } from './branch-state.mjs';
 import { seedRollout } from './seed-rollout.mjs';
 import { byteRange } from './ranges.mjs';
@@ -44,7 +46,7 @@ import {
   AUTOMATION_BURST, SCRIPT_TIMEOUT_S, SCRIPT_TIMEOUT_MAX_S, triggersOfDef, actionOf, evaluateEvent, conditionScope, fillTemplate, cronDueAt, envFile, scriptWrapper, exitNote,
 } from './automation-rules.mjs';
 import {
-  workspaceAgents, workspaceNumbers, isFixWorkspace, reviewWork, fixWork, toDerived, reconcileRecord, displayOf, activityTimes, stageInputs, STAGE_TONE,
+  workspaceAgents, isFixWorkspace, reviewWork, fixWork, toDerived, reconcileRecord, displayOf, activityTimes, stageInputs, STAGE_TONE,
 } from '../stage-derive.mjs';
 import { jiraStageOf, TRIAGE_ACTIONS } from '../jira-steps.mjs';
 import { rendersInBrowser, RENDERED_FROM, RENDERED_INPUTS, RENDER_DEFINITION_STAMP, renderMissingValues } from '../render-core.mjs';
@@ -76,7 +78,7 @@ import {
   agentsListingOne, agentsListingReborn,
 } from './agents-listing.mjs';
 import {
-  SETUP_STEPS, WORKSPACE_NAME, DELIVERY_WAIT_MS, MESSAGE_TEMPLATES, setupRequest, resolveName, nameContext, newSetup, addConversation, setupToStart, setupToConfirm,
+  SETUP_STEPS, WORKSPACE_NAME, DELIVERY_WAIT_MS, MESSAGE_TEMPLATES, setupRequest, resolveName, setupPlace, newSetup, addConversation, setupToStart, setupToConfirm,
   setupAdvance, setupNoted, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, terminalsToRepair, conversationRequest, conversationText,
   CONVERSATION_TITLE_MAX, SETUP_CLAIMANT, setupTokenClaim,
 } from './workspace-setup.mjs';
@@ -203,7 +205,6 @@ const INSTANCES = '/apis/appsplus.io/v1alpha1/appinstances';
 const PREVIEW_APP = 'dashboard-preview';
 /** The App new workspaces are made from, and the marker their names carry. See lte.ts. */
 const LTE_APP = 'lte-workspace';
-const LTE_PREFIX = 'lte-';
 const LABEL_WORKSPACE = 'dev.rancher.io/workspace';
 const LABEL_APP = 'dev.rancher.io/app';
 const LABEL_CLUSTER = 'dev.rancher.io/cluster';
@@ -1210,15 +1211,9 @@ async function resolveJiraAssignee(key, who) {
   return pick(await search(want)) || pick(await search(want.split(/\s+/)[0])) || pick(await search(''));
 }
 
-/** The workspace on this node for a bug, by name: `sure-<n>`, with or without a prefix. */
+/** The workspace on this node for a bug: the newest whose labels say it is that bug's (step 17); '' for none. */
 function workspaceForJira(key) {
-  const wanted = new RegExp(`(^|-)${ jiraKey(key).toLowerCase() }$`);
-
-  try {
-    return fs.readdirSync(WORKSPACES_ROOT).find((name) => !name.startsWith('.') && wanted.test(name)) || '';
-  } catch {
-    return '';
-  }
+  return workspacesWith({ bug: jiraKey(key) })[0]?.name || '';
 }
 
 /**
@@ -1543,7 +1538,14 @@ function workspaceRepoOf(name) {
 // The review documents, keyed by repository since step 14 (review-docs.mjs): a new one under
 // `.artifacts/<owner>__<name>-pr-<n>/review/`, an old `pr-<n>` one read and written where it is.
 const reviewDocs = reviewDocsFor({
-  fs, path, root: reviewStore, workspacesRoot: () => WORKSPACES_ROOT, workspaceRepo: workspaceRepoOf, defaultRepo: DEFAULT_REPO,
+  fs,
+  path,
+  root:            reviewStore,
+  workspacesRoot:  () => WORKSPACES_ROOT,
+  workspaceRepo:   workspaceRepoOf,
+  defaultRepo:     DEFAULT_REPO,
+  // The workspaces that are reviews of a number, by their labels (step 17), not the `pr-<n>$` of their names.
+  workspacesForPr: (num) => [...workspaceIdentities().values()].filter((w) => w.identity.kind === 'review' && w.identity.pr === num).map((w) => w.name),
 });
 
 /*
@@ -2429,7 +2431,12 @@ const OPENAPI = {
           '',
           'A workspace that already exists is used as it is: the request then only starts the',
           'conversation. Work that has a `pr-<n>` workspace keeps it; otherwise a leased workspace',
-          'wears its kind in its name (`lte-` is added), and the answer says the name it ended up with.',
+          'wears its kind in its name (`lte-` is added when it fits), and the answer says the name it',
+          'ended up with. Since step 17 a workspace is labelled with what it is for (kind, pr, issue,',
+          'bug, repo, leased: see `GET /workspaces/for`). A review or a fix whose name is another',
+          'repository\'s workspace goes to its own: the one its labels find, else one made under a',
+          'name of its own (`lte-pr-222-<repository>`). Any other request whose name is another',
+          'repository\'s workspace, and one with `create: false`, is a 409 that says whose it is.',
           '',
           '`repo` is what the workspace clones and what every page about it asks GitHub about.',
           `It defaults to ${ DEFAULT_REPO }. The tree is called \`dashboard\` whatever the repository is;`,
@@ -2458,7 +2465,7 @@ const OPENAPI = {
                   title:      { type: 'string', description: 'What it is about, shown beside its name.' },
                   rancherUrl: { type: 'string', description: 'The Rancher its tools point at. Defaults to the one the newest workspace uses.' },
                   role:       { type: 'string', description: 'Which nav group it belongs in.' },
-                  context:    { type: 'object', description: '{issue, pr} the skills are laid out for. Read off the name by default.' },
+                  context:    { type: 'object', description: '{issue, pr, bug} the work is for: the skills are laid out for it and the workspace is labelled with it. Read off the name by default.' },
                   create:     { type: 'boolean', description: 'false: refuse (404) rather than make one that is not there.' },
                   message:    {
                     type:       'object',
@@ -2487,7 +2494,32 @@ const OPENAPI = {
           200: { description: '{name, created, app, repo, conversation: {id, title, reused, delivery}, setup}.' },
           400: { description: 'Something in the request is not what it says.' },
           404: { description: '`create: false`, or a `conversation` the workspace does not have.' },
-          409: { description: 'The workspace is being deleted, or the conversation is waiting on an answer.' },
+          409: { description: 'The workspace is being deleted, the conversation is waiting on an answer, or the name is another repository\'s workspace and none can be made in its place.' },
+        },
+      },
+    },
+    '/workspaces/for': {
+      get: {
+        operationId: 'workspacesFor',
+        summary:     'The workspaces that are one piece of work - a review of a pull request, the fix of an issue, a Jira bug - by their labels, newest first.',
+        description: [
+          'Read from the labels every workspace carries since step 17 of the data-model refactor',
+          '(`dev.rancher.io/kind`, `/pr`, `/issue`, `/bug`, `/repo`, `/leased`), not from names: a',
+          'leased workspace whose name had no room for `lte-` is found, and another repository\'s',
+          'workspace of the same number is not. Ask for one of `pr`, `issue` or `bug`. A pull request\'s',
+          `and an issue's number is one in \`repo\` (${ DEFAULT_REPO } when absent); a Jira key is one`,
+          'anywhere, and its repository is compared only when `repo` is given. An empty list is the',
+          'answer for work with no workspace.',
+        ].join('\n'),
+        parameters: [
+          { name: 'repo', in: 'query', schema: { type: 'string' }, description: `owner/name. Defaults to ${ DEFAULT_REPO }.` },
+          { name: 'pr', in: 'query', schema: { type: 'integer' }, description: 'A pull request: its review workspaces.' },
+          { name: 'issue', in: 'query', schema: { type: 'integer' }, description: 'An issue: its fix workspaces.' },
+          { name: 'bug', in: 'query', schema: { type: 'string' }, description: 'A Jira key, e.g. SURE-12345: its workspaces.' },
+        ],
+        responses: {
+          200: { description: '{repo, pr, issue, bug, workspaces: [{name, repo, createdAt, kind, pr?, issue?, bug?, leased, labelled?}]}; `labelled: false` when it was read off a name (TRANSITIONAL).' },
+          400: { description: 'Not exactly one of pr, issue and bug, or a repository that is not owner/name.' },
         },
       },
     },
@@ -5291,7 +5323,7 @@ async function githubWanted() {
   const items = [];
 
   for (const w of list) {
-    const n = workspaceNumbers(w.name);
+    const n = identityOf(w);
 
     if (n.bug) {
       continue;
@@ -7723,7 +7755,7 @@ const routes = [
   ['GET', /^\/system\/calls$/, async(m, url) => {
     const minutes = Number(url.searchParams.get('minutes')) || 5;
 
-    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report(), renders: renderReport(), lease: holderLease.report(), forwarded: writeForwards.report(), reviewAliases: reviewAliasReport() };
+    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report(), renders: renderReport(), lease: holderLease.report(), forwarded: writeForwards.report(), reviewAliases: reviewAliasReport(), identity: identityBackfillReport() };
   }],
   // Whether dev-api can reach agents-api, and what it last did to keep it running.
   ['GET', /^\/system\/agents-api$/, async() => agentsApiStatus()],
@@ -8167,6 +8199,8 @@ const routes = [
       })),
     };
   }],
+  // Step 17: the workspaces that are one piece of work, by their identity labels (workspacesForAnswer).
+  ['GET', /^\/workspaces\/for$/, async(m, url) => workspacesForAnswer(url)],
   /*
    * The one way a workspace is made, has work started in it, or is removed - for the pages, the
    * automations and an agent alike. See "Workspaces: the one service" below, and setupRequest in
@@ -9681,6 +9715,15 @@ async function reconcileRegistrar(instances) {
     }
     if (inst?.metadata?.deletionTimestamp) ws.state = 'removing';
     ws.role = labels[LABEL_ROLE] || '';
+    /*
+     * What it is for (step 17), from its Installation's labels, so the page groups it and finds it by
+     * them rather than by its name: the kind, the pull request, issue or bug, and whether it is leased.
+     * An Installation with no labels yet is read by its name (TRANSITIONAL), and so is a tree with no
+     * Installation, whose name is all it has. A preview is nobody's piece of work.
+     */
+    ws.identity = identityRow(inst?.spec?.app === PREVIEW_APP ? {
+      kind: 'other', leased: false, labelled: true,
+    } : identityOf(inst || { name }));
     /*
      * Which repository the workspace is for, from its Installation, whichever branch above
      * built the row.
@@ -12623,7 +12666,8 @@ function workspacesAbout(repo, kind, number, branch = '') {
     if (i.repo && repo && i.repo !== repo) {
       continue;
     }
-    const n = workspaceNumbers(name);
+    // What the tick last saw it is for (step 17); TRANSITIONAL, the name for inputs an older process kept.
+    const n = identityOf({ name, identity: i.identity });
 
     if ((kind === 'pr' && (n.pr === number || i.pr === number)) || (kind === 'issue' && n.issue === number) ||
       (kind === 'pr' && n.issue && new RegExp(`^issue-${ n.issue }(-|$)`).test(branch))) {
@@ -12639,7 +12683,7 @@ function workspaceItems() {
   const out = [];
 
   for (const [name, i] of Object.entries(wsStatus.inputs)) {
-    const n = workspaceNumbers(name);
+    const n = identityOf({ name, identity: i.identity });
     const repo = i.repo || DEFAULT_REPO;
 
     if (!REPO_NAME.test(repo)) {
@@ -12695,15 +12739,17 @@ async function workspacesForStatus() {
     }
     const ws = workspaceFromInstance(inst);
 
+    // What it is for, from its labels (step 17): every reader of the status reads this, never the name.
     list.set(name, {
-      name, repo: ws.repo || DEFAULT_REPO, role: String(inst.metadata?.labels?.[LABEL_ROLE] || ''), gen: String(inst.metadata?.uid || ''),
+      name, repo: ws.repo || DEFAULT_REPO, role: String(inst.metadata?.labels?.[LABEL_ROLE] || ''), gen: String(inst.metadata?.uid || ''), identity: identityOf(inst),
     });
   }
-  // A workspace that is only its tree - its cluster objects gone or not there yet - is still work.
+  // A workspace that is only its tree - its cluster objects gone or not there yet - is still work, and
+  // its name is all that says what it is for.
   for (const name of workspaceDirs() || []) {
     if (!list.has(name) && !others.has(name)) {
       list.set(name, {
-        name, repo: treeRepo(name) || DEFAULT_REPO, role: '', gen: '',
+        name, repo: treeRepo(name) || DEFAULT_REPO, role: '', gen: '', identity: identityOf({ name }),
       });
     }
   }
@@ -12746,7 +12792,7 @@ async function branchPullRequestOf(repo, branch) {
 
 /** Read a workspace's GitHub inputs: which pull request is its, and that pull request's detail. */
 async function readWorkspaceGithub(w, i) {
-  const { pr, issue } = workspaceNumbers(w.name);
+  const { pr, issue } = identityOf(w);
 
   // Which pull request a fix's is, asked of GitHub only while there is none yet and on the slow
   // fallback after: the store pushes every change to the pull request itself, and asking which it
@@ -12791,7 +12837,7 @@ async function refreshLocalInputs(i, repo) {
  * `basis` is this derivation at the moment of the choice.
  */
 function workspaceWork(w, i, agent) {
-  const { pr: named } = workspaceNumbers(w.name);
+  const { pr: named } = identityOf(w);
   const isReview = named > 0;
 
   if (isReview && !i.detail) {
@@ -12808,7 +12854,8 @@ function workspaceWork(w, i, agent) {
 
 /** One workspace's status from its inputs; the record to store when its stage has to change. */
 function deriveWorkspaceStatus(w, i, agent, stored, now) {
-  const { pr: named, issue, bug } = workspaceNumbers(w.name);
+  const is = identityOf(w);
+  const { pr: named, issue, bug } = is;
   const links = [];
 
   if (issue) {
@@ -12820,7 +12867,7 @@ function deriveWorkspaceStatus(w, i, agent, stored, now) {
     return deriveBugStatus(w, i, agent, stored, now, bug);
   }
   const isReview = named > 0;
-  const isFix = isFixWorkspace(w.name, w.role);
+  const isFix = isFixWorkspace(is, w.role);
 
   if (!isReview && !isFix) {
     return { status: { kind: 'other', links, agent }, write: null };
@@ -13001,11 +13048,15 @@ const workspaceStatusTick = singleFlight(async() => {
     const i = wsStatus.inputs[w.name] = sameGen(wsStatus.inputs[w.name]) ? wsStatus.inputs[w.name] : { fresh: true };
     const prev = sameGen(wsStatus.statuses[w.name]) ? wsStatus.statuses[w.name] : null;
     const state = branchState(WORKSPACES_ROOT, w.name, { fs, path });
-    const { pr, bug } = workspaceNumbers(w.name);
-    const hasGithub = !bug && (pr > 0 || isFixWorkspace(w.name, w.role));
+    const is = identityOf(w);
+    const { pr, bug } = is;
+    const hasGithub = !bug && (pr > 0 || isFixWorkspace(is, w.role));
 
     i.gen = w.gen;
     i.repo = w.repo;
+    // Kept with the inputs, which a process that is not deriving reads from the disk, so what a
+    // workspace is for is read where the inputs are (workspacesAbout, a stage held by hand).
+    i.identity = identityRow(is);
     i.branch = state.branch || i.branch || '';
     if (typeof state.coded === 'boolean') {
       i.coded = state.coded;
@@ -13128,7 +13179,7 @@ async function stageChoiceInputs(name) {
   }
 
   return {
-    kind: status.kind || '', derived: ['review', 'fix'].includes(status.kind) ? workspaceWork({ name, repo }, i, agent)?.derived || null : null, prev: stored[name] || null, repo,
+    kind: status.kind || '', derived: ['review', 'fix'].includes(status.kind) ? workspaceWork({ name, repo, identity: i.identity }, i, agent)?.derived || null : null, prev: stored[name] || null, repo,
   };
 }
 
@@ -14404,6 +14455,111 @@ function readBytes(req, max) {
   });
 }
 
+// -- What each workspace is for (step 17, CO-10) --------------------------------------------------
+//
+// A workspace's kind, the pull request, issue or bug it is for, its repository and whether it is leased
+// are labels on its Installation (workspace-identity.mjs), stamped by wsMakeInstallation and given to the
+// Installations made before step 17 once, by identityBackfill. Every reader here asks these rather than
+// the name, which three rules used to read three ways.
+
+/**
+ * Every workspace with what it is for, as `{ name, identity, repo, createdAt }`: each workspace
+ * Installation of `instances` (a preview is no piece of work) by its labels, and TRANSITIONAL its name
+ * while it has none; then each tree with no Installation, by its name, the one record it has, and its
+ * checkout's repository ('' when that does not say).
+ */
+function workspacePlaces(instances) {
+  const out = new Map();
+  const previews = new Set();
+
+  for (const inst of instances || []) {
+    const name = inst.metadata?.labels?.[LABEL_WORKSPACE];
+
+    if (!name) {
+      continue;
+    }
+    if (inst.spec?.app === PREVIEW_APP) {
+      previews.add(name);
+      continue;
+    }
+    out.set(name, {
+      name, identity: identityOf(inst), repo: String(inst.spec?.values?.repo || '').trim() || DEFAULT_REPO, createdAt: inst.metadata?.creationTimestamp || '',
+    });
+  }
+  for (const name of workspaceDirs() || []) {
+    if (!out.has(name) && !previews.has(name)) {
+      out.set(name, {
+        name, identity: identityOf({ name }), repo: treeRepo(name), createdAt: '',
+      });
+    }
+  }
+
+  return [...out.values()];
+}
+
+/** The same, synchronously, by name, from the informer's copy; with no current copy, the trees alone. */
+function workspaceIdentities() {
+  return new Map(workspacePlaces(kube.list('instances')).map((w) => [w.name, w]));
+}
+
+/**
+ * One workspace's identity: its Installation's labels, from the informer's copy, else (TRANSITIONAL, or a
+ * tree alone) its name. Asked once per tree by housekeeping's sweep, so it reads no disk.
+ */
+function workspaceIdentity(name) {
+  const inst = (kube.list('instances') || []).find((i) => i.metadata?.labels?.[LABEL_WORKSPACE] === name && i.spec?.app !== PREVIEW_APP);
+
+  return identityOf(inst || { name });
+}
+
+/** What the skills are laid out for in a workspace, `{ issue, pr }`, from what it is for. */
+function identityContext(identity) {
+  return { issue: identity.issue || null, pr: identity.pr || null };
+}
+
+/**
+ * The workspaces that are the work asked about (`{ repo, pr }`, `{ repo, issue }` or `{ bug }`), newest
+ * first. What `GET /workspaces/for` answers, and how the review documents and the Jira routes find theirs.
+ */
+function workspacesWith(want) {
+  return [...workspaceIdentities().values()]
+    .filter((w) => identityIs(w.identity, w.repo, want))
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')) || a.name.localeCompare(b.name));
+}
+
+/**
+ * `GET /workspaces/for?repo=&pr=` (or `&issue=`, or `&bug=`): the workspaces that are that work, by their
+ * labels, newest first - the question every page and skill used to answer by guessing a name, which
+ * missed a leased workspace whose name had no room for its prefix and found another repository's
+ * workspace of the same number. `repo` is rancher/dashboard when not given, and a bug's is compared only
+ * when it is. An empty list is an answer, not a 404.
+ */
+function workspacesForAnswer(url) {
+  const q = url.searchParams;
+  const repo = String(q.get('repo') || '').trim();
+  const pr = Number(q.get('pr')) || 0;
+  const issue = Number(q.get('issue')) || 0;
+  const bug = String(q.get('bug') || '').trim().toUpperCase();
+
+  if (repo && !REPO_NAME.test(repo)) {
+    throw failure(400, `"${ repo.slice(0, 80) }" is not a repository. Name one as owner/name.`);
+  }
+  if ([pr, issue, bug].filter(Boolean).length !== 1) {
+    throw failure(400, 'Ask for one piece of work: ?pr=, ?issue= or ?bug=, with ?repo= (rancher/dashboard when absent).');
+  }
+  const want = { repo, pr, issue, bug };
+
+  return {
+    repo:       repo || (bug ? '' : DEFAULT_REPO),
+    pr,
+    issue,
+    bug,
+    workspaces: workspacesWith(want).map((w) => ({
+      name: w.name, repo: w.repo || '', createdAt: w.createdAt, ...identityRow(w.identity),
+    })),
+  };
+}
+
 // -- The workspace's own objects -------------------------------------------------------------
 
 /** The person's own workspace Installations, newest first: their last Rancher, and who they are. */
@@ -14440,6 +14596,12 @@ async function wsMakeInstallation(name, asked, owner, instances) {
         // it. Said here, where the workspace is made, because this is the one moment that knows it is
         // new: a workspace made before B3 has no label and is provisioned as it always was.
         [CREDENTIAL_HELPER_LABEL]: CREDENTIAL_HELPER_VALUE,
+        // Step 17: what it is for - its kind, its pull request, issue or bug, its repository, whether it
+        // is leased - from what the request says it is for (its context, else the name it asked for,
+        // not a name of its own setupPlace gave it), so nothing reads it out of the name again.
+        ...identityLabels({
+          name: asked.name || name, app, repo: asked.repo || DEFAULT_REPO, context: asked.context,
+        }),
       },
       // So a delete waits for the Bundle to go, and finishDeletes lets it go once it has.
       finalizers: [CLEANUP_FINALIZER],
@@ -14669,6 +14831,129 @@ function renderReport() {
   };
 }
 
+// -- Step 17's one backfill: identity labels on the Installations made before it -------------------
+//
+// Every workspace Installation made since step 17 carries its identity labels (wsMakeInstallation). The
+// ones made before are given them once, by the lease holder, from what their names and specs say: the
+// reading every page used until now, so nothing a page shows moves. Each is one JSON merge patch whose
+// body is `{ metadata: { labels } }` and nothing else, carrying only keys the Installation does not
+// have (identityBackfillLabels): its spec, its annotations and its other labels are not in the body,
+// so they cannot change.
+//
+// It moves no render, so no Bundle is written and no pod restarts: step 11's fingerprint
+// (render-bundles.mjs, renderFingerprint) hashes the App's name and spec and the Installation's name and
+// spec and nothing else, so the render check finds every patched Installation's stamp still current;
+// render-core reads only the spec and the name, so even a render for another reason renders the same
+// Bundle. Nor does it move a status: what the status tick watches an Installation for (instanceIdentity)
+// is its role, repository, uid and deletion. The registrar's rows change once, from `labelled: false`.
+//
+// Recorded on the shared disk (`.automations/identity-labels.json`) once it has labelled every one it
+// found, so a later holder or a restart does not run it again; a run that could not label one tries again
+// a minute later, and finds the ones it did already labelled.
+
+const IDENTITY_BACKFILL_VERSION = 1;
+const IDENTITY_BACKFILL_EVERY_MS = 60_000;
+const identityBackfillState = { done: null, last: null };
+
+function identityBackfillFile() {
+  return autoPath('identity-labels.json');
+}
+
+/** The backfill, on the lease holder, once: what it did, or null when it could not run yet (not the holder, or no current copy). */
+async function identityBackfill() {
+  if (identityBackfillState.done || !auto.holder) {
+    return identityBackfillState.done;
+  }
+  const kept = autoReadJson(identityBackfillFile(), null);
+
+  if (kept?.version === IDENTITY_BACKFILL_VERSION && kept.done) {
+    identityBackfillState.done = kept;
+
+    return kept;
+  }
+  // From the informer's copy, which the patches below move one by one; without a current copy, next time.
+  const items = kube.list('instances');
+
+  if (!items) {
+    return null;
+  }
+  const counts = {
+    workspaces: 0, labelled: 0, already: 0, failed: 0, removing: 0, previews: 0,
+  };
+  const labelled = [];
+  const failed = [];
+
+  for (const inst of items) {
+    // A Rancher, a share and rancher-master carry no workspace label: they are no workspace.
+    if (!inst.metadata?.labels?.[LABEL_WORKSPACE]) {
+      continue;
+    }
+    if (inst.spec?.app === PREVIEW_APP) {
+      counts.previews++;
+      continue;
+    }
+    if (inst.metadata?.deletionTimestamp) {
+      counts.removing++;
+      continue;
+    }
+    counts.workspaces++;
+    const add = identityBackfillLabels(inst, DEFAULT_REPO);
+
+    if (!add) {
+      counts.already++;
+      continue;
+    }
+    // A holder that lost the lease mid-way stops; whoever has it now starts again from the copy.
+    if (!auto.holder) {
+      return null;
+    }
+    const name = inst.metadata.name;
+
+    try {
+      await k8s(`${ INSTANCES }/${ encodeURIComponent(name) }`, { method: 'PATCH', body: JSON.stringify({ metadata: { labels: add } }) });
+      counts.labelled++;
+      labelled.push(name);
+    } catch (e) {
+      counts.failed++;
+      failed.push({ name, error: String(e.message || e).slice(0, 200) });
+    }
+  }
+  const record = {
+    version: IDENTITY_BACKFILL_VERSION, ranAt: new Date().toISOString(), by: AUTO_HOST, counts, labelled, failed, done: !counts.failed,
+  };
+
+  try {
+    autoWriteJson(identityBackfillFile(), record);
+  } catch (e) {
+    // Not recorded is run again; it finds every one it labelled already labelled.
+    record.done = false;
+    console.error('[dev-api] identity labels: the backfill\'s record could not be written:', e.message || e);
+  }
+  identityBackfillState.last = record;
+  if (record.done) {
+    identityBackfillState.done = record;
+  }
+  console.log(`[dev-api] identity labels: ${ counts.labelled } of ${ counts.workspaces } workspace Installations labelled, ${ counts.already } already were, ${ counts.failed } failed (${ counts.previews } previews and ${ counts.removing } being removed left alone)${ record.done ? '; recorded, not run again' : '; tried again in a minute' }`);
+
+  return record;
+}
+
+/** The backfill's clock: a minute apart until it has run, then never again in this process. */
+function identityBackfillClock() {
+  identityBackfill()
+    .catch((e) => console.error('[dev-api] identity labels: the backfill failed:', e.message || e))
+    .finally(() => {
+      if (!identityBackfillState.done) {
+        setTimeout(identityBackfillClock, IDENTITY_BACKFILL_EVERY_MS);
+      }
+    });
+}
+
+/** What GET /system/calls says of the backfill: its record, from this process or the disk; null before it has run anywhere. */
+function identityBackfillReport() {
+  return identityBackfillState.done || identityBackfillState.last || autoReadJson(identityBackfillFile(), null);
+}
+
 /**
  * What the product adds once Fleet has made the namespace: the pod's ServiceAccount and what it
  * may do (its own namespace, and the shared claude login in dev-system), the terminal scripts, and
@@ -14860,7 +15145,6 @@ function wsCredentialHelper(workspace, instance) {
  * scripts, unchanged, until the step that contracts it.
  */
 async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } = {}, say = () => {}, { checkout = true, seed = true, strict = true } = {}) {
-  const ctx = context || nameContext(workspace);
   const step = async(what, script, marker, asNode = false) => {
     const out = String(await inWorkspacePod(target, workspace, script, asNode));
 
@@ -14871,6 +15155,9 @@ async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } 
     return out;
   };
   const instance = await k8s(`${ INSTANCES }/${ workspace }`).catch(() => null);
+  // What it is for, from its labels (step 17): the skills' issue or pull request, and whether it is leased.
+  const identity = identityOf(instance?.metadata ? instance : { name: workspace });
+  const ctx = context || identityContext(identity);
   const host = rancherUrl || String(instance?.spec?.values?.rancherUrl || '');
   const helper = wsCredentialHelper(workspace, instance);
 
@@ -14933,7 +15220,7 @@ async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } 
     // The Rancher the token answered on, as the fallback the environment files it under.
     browser:    found.host || host,
     // A leased workspace drives the shared browser; an all-in-one one has its own beside it.
-    browserCdp: workspace.startsWith(LTE_PREFIX) ? `${ await cdpBase() }` : 'http://localhost:9222',
+    browserCdp: identity.leased ? `${ await cdpBase() }` : 'http://localhost:9222',
     githubCdp:  GITHUB_BROWSER_CDP,
     devApi:     DEV_API_FOR_PODS,
   }), 'ENV-OK');
@@ -15282,7 +15569,14 @@ async function workspaceRequest(body, req, { wait = 0 } = {}) {
     ...(workspaceDirs() || []),
   ]);
   const app = asked.app || LTE_APP;
-  const name = resolveName(asked.name, app, names, LTE_APP, LTE_PREFIX);
+  // Step 17: the name it resolves to, unless that is another repository's workspace of the same
+  // number - then the work's own workspace, found by its labels, or a name of its own (setupPlace).
+  const place = setupPlace(asked, resolveName(asked.name, app, names), workspacePlaces(instances), names, DEFAULT_REPO);
+  const name = place.name;
+
+  if (place.why !== 'asked') {
+    console.log(`[dev-api] workspace ${ asked.name } of ${ asked.repo }: ${ place.why === 'found' ? 'its own workspace is' : 'the name is another repository\'s, so it is made as' } ${ name }`);
+  }
 
   return wsLocked(name, async() => {
     // Asked again here, one request at a time: two requests with one key - a push and a re-request
@@ -15318,7 +15612,7 @@ async function workspaceRequest(body, req, { wait = 0 } = {}) {
     // A setup still going takes the new conversation on; otherwise a fresh one, carrying anything
     // an earlier one never got said.
     const live = before && (before.state === 'working' || before.state === 'waiting');
-    const record = live ? before : newSetup(asked, { name, created });
+    const record = live ? before : newSetup(asked, { name, created, context: identityContext(identityOf(instance || { name })) });
     const by = callerWriteName(req);
 
     // Who asked for it last, when the page's request came through the aggregator (C4a).
@@ -15339,11 +15633,13 @@ async function workspaceRequest(body, req, { wait = 0 } = {}) {
     workspaceMoved(name);
 
     const repo = String(instance?.spec?.values?.repo || asked.repo || DEFAULT_REPO);
+    // What the workspace is for, from its labels (step 17): the number a template is about when the message names none.
+    const identity = identityOf(instance || { name });
     const message = asked.message?.template
       ? {
         ...asked.message,
         prompt: await templatePrompt(asked.message.template, {
-          repo, pr: asked.message.pr || nameContext(name).pr, issue: asked.message.issue || nameContext(name).issue, workspace: name,
+          repo, pr: asked.message.pr || identity.pr, issue: asked.message.issue || identity.issue, workspace: name,
         }),
       }
       : asked.message;
@@ -15356,7 +15652,7 @@ async function workspaceRequest(body, req, { wait = 0 } = {}) {
     }
     console.log(`[dev-api] workspace ${ name }: ${ created ? 'made' : 'asked for' }${ conversation ? `, ${ conversation.title || conversation.id } ${ conversation.delivery }` : '' }`);
 
-    const pr = message?.pr || nameContext(name).pr;
+    const pr = message?.pr || identity.pr;
 
     // A review started is a review starting, on the record the review stage reads, until the
     // agent's own skill reports where it is.
@@ -15409,7 +15705,7 @@ async function workspaceRequest(body, req, { wait = 0 } = {}) {
  */
 function wsPrepareOnce(target, name, opts, say, { fresh = false, force = false, strict = true } = {}) {
   return wsLocked(`${ name }\u0000prepare`, async() => {
-    const key = `${ target.pod }:${ target.restarts }:${ seedMark(await seedVersion(), opts.context || nameContext(name), name) }`;
+    const key = `${ target.pod }:${ target.restarts }:${ seedMark(await seedVersion(), opts.context || identityContext(workspaceIdentity(name)), name) }`;
     const held = wsSetup.prepared.get(name);
 
     if (!fresh && !force && held?.key === key && Date.now() - held.at < 60 * 60_000) {
@@ -15532,8 +15828,9 @@ async function idleStopTick() {
   }
   const { workspaces } = await registrarAnswer();
 
-  // Only a workspace from before leasing runs anything to stop: with none, nothing is read.
-  if (!workspaces.some((w) => !String(w.name || '').startsWith(LTE_PREFIX))) {
+  // Only a workspace from before leasing runs anything to stop: with none, nothing is read. Leased is the
+  // row's label (step 17), so a leased workspace whose name had no room for `lte-` is still leased.
+  if (!workspaces.some((w) => !identityOf(w).leased)) {
     wsIdle.since.clear();
 
     return;
@@ -15819,7 +16116,8 @@ async function removeTree(name) {
     return false;
   }
   const at = new Date().toISOString();
-  const { issue, pr } = numbersIn(name);
+  // Its labels while the informer still holds its Installation (step 17), else its name.
+  const { issue, pr } = workspaceIdentity(name);
   const out = await inAgent(pod, ['/bin/sh', '-c', [
     'src="/workspaces/$1/artifacts"; dst="/workspaces/.artifacts/$1"',
     'if [ -d "$src" ] && [ -n "$(ls -A "$src" 2>/dev/null)" ]; then',
@@ -16729,7 +17027,12 @@ const sweepOnce = singleFlight(async() => {
     fs,
     path,
     root:          WORKSPACES_ROOT,
-    numbersIn,
+    // What a tree's artifacts are about, from its Installation's labels (step 17); a tree alone by its name.
+    numbersIn:     (name) => {
+      const { issue, pr } = workspaceIdentity(name);
+
+      return { issue, pr };
+    },
     run:           runForHousekeeping,
     now:           Date.now,
     listInstances: () => installations(HOUSEKEEPER),
@@ -16809,6 +17112,8 @@ server.listen(PORT, () => {
   // The lease (step 12): looked at first two seconds in, once the informer has its copies, then on the
   // keeper's own clock - renewed every 15 s by the holder, looked at every 5 s by any other process.
   setTimeout(holderLeaseClock, 2_000);
+  // Step 17's backfill of identity labels, on the holder, once: first a little after the lease is taken.
+  setTimeout(identityBackfillClock, 15_000);
   // Automations: the events log and its runs. Ticked in every process; recorded by the one holding
   // the lease, which it gives back on the way out so a rollout hands over in a look rather than in
   // the Lease's 45 s.

@@ -520,6 +520,7 @@ test('auto-stop does nothing at all when every workspace is a leased one, and st
   const server = source('dev-api/server.mjs');
   const tick = fnOf(server, 'async function idleStopTick() {');
 
-  assert.ok(tick.indexOf("if (!workspaces.some((w) => !String(w.name || '').startsWith(LTE_PREFIX))) {") < tick.indexOf('await agentsByWorkspace()'), 'nothing read with only leased workspaces');
-  assert.match(source('dev-api/idle-stop.mjs'), /const candidate = name && !name\.startsWith\(IDLE_LEASED\)/);
+  // Since step 17 leased is what each row's identity says (its Installation's label), not its name's prefix.
+  assert.ok(tick.indexOf('if (!workspaces.some((w) => !identityOf(w).leased)) {') < tick.indexOf('await agentsByWorkspace()'), 'nothing read with only leased workspaces');
+  assert.match(source('dev-api/idle-stop.mjs'), /const candidate = name && !identityOf\(row\)\.leased/);
 });
