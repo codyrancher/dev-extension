@@ -20,6 +20,7 @@ import {
   AGENT_NS, AGENT_ACCOUNT, AGENT_IMAGE, AGENT_BASE, AGENT_OBJECT, AGENT_CONTAINER,
   namespaceBody, serviceAccountBody, clusterRoleBindingBody, AGENT_ROLE_BINDING,
 } from './pod';
+import { CHANNEL } from './channel';
 import { podStateText } from './pod-state';
 import { runningPods } from './pod-memo.mjs';
 // What each conversation is doing, as dev-api's document says. agents-api works it out with the
@@ -399,6 +400,11 @@ export function agentSteps(): InstallStep[] {
 let ensureAgentInFlight: Promise<void> | null = null;
 
 export function ensureAgent(): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return Promise.resolve();
+  }
+
   if (ensureAgentInFlight) {
     return ensureAgentInFlight;
   }

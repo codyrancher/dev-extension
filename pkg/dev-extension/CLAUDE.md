@@ -26,8 +26,8 @@ to run; the rules below still say what a workspace must never do.
 After this list, a path is under `pkg/dev-extension/` unless it starts with `cards/`, `docs/` or
 `scripts/`.
 
-- `pkg/dev-extension/`: **the page**, Vue 3 and TypeScript: `index.ts` (the plugin's entry),
-  `product.ts` (the nav), `routing/index.ts`, `pages/`, `components/`, `models/`, `design/` (read its
+- `pkg/dev-extension/`: **the page**, Vue 3 and TypeScript: `index.ts` (the entry gate, which decides
+  whether this bundle starts; `channel.ts` is its logic), `main.ts` (the product it starts), `product.ts` (the nav), `routing/index.ts`, `pages/`, `components/`, `models/`, `design/` (read its
   README before laying anything out). The plain `*.mjs` beside them are modules node tests can load,
   and some are shared with the services below.
 - `pkg/dev-extension/dev-api/`: **dev-api**, the in-cluster API in `dev-system`: the Kubernetes layer
@@ -82,7 +82,7 @@ server's one scope. So:
 
 ## How to test
 
-`node --test pkg/dev-extension/tests/*.test.mjs` (`yarn test` is the same): 1,707 tests at live dev's Phase 1,
+`node --test pkg/dev-extension/tests/*.test.mjs` (`yarn test` is the same): 1,730 tests at live dev's Phase 2,
 about a minute. Run the affected file first: `node --test pkg/dev-extension/tests/<name>.test.mjs`.
 
 The size budgets, as the page's PUT carries each source through Rancher's proxy, which refuses a body
@@ -106,7 +106,9 @@ methods, which Chrome refuses ("Illegal invocation") and node allows (refactor-p
 - **Never call a browser host function as an object property**: `setTimeout`, `fetch`,
   `requestAnimationFrame` and the rest are called plainly, or kept bound.
 - Page code that may behave differently in node and in Chrome gets a rig that runs it Chrome's way, as
-  `tests/step14-page-rig.mjs` does.
+  `tests/step14-page-rig.mjs` does. A change to `index.ts`, `channel.ts` or how the product starts runs
+  `scripts/livedev-p2-rig.sh`: the real bundles in headless Chrome through the shell's own plugin loader
+  (docker only; it found a bug the node tests could not: `window[id]` answers with the element of that id).
 - A page change is checked in Chrome, first showing the changed view with real content in it. Until
   live dev exists, that happens after the owner ships it, so say what you could not check.
 
@@ -128,8 +130,12 @@ methods, which Chrome refuses ("Illegal invocation") and node allows (refactor-p
 - `dev-api/automation-events.mjs` and the automation poll stay byte for byte until step B4c's switch
   (about 2026-11-22): `tests/refactor-stepB4c.test.mjs` pins them.
 - Anything you try that writes uses a scratch workspace or conversation, never the owner's.
+- **A live build installs and reconciles nothing.** Every `install` and `reconciler` site in
+  `tests/page-write-sites.mjs` (step C4's table) begins with `if (CHANNEL === 'live') { return; }`, with
+  `CHANNEL` from `channel.ts`: a branch's version can be higher than the release's, so the version order
+  would let it win. A new installer gets the same first line; `tests/livedev-phase2.test.mjs` holds it.
 
-## Live dev (Phase 1 of `docs/live-dev/plan.md`)
+## Live dev (Phases 1 and 2 of `docs/live-dev/plan.md`)
 
 The `extension-live` tool builds a workspace's `pkg/dev-extension` with webpack `--watch` in a pod of its
 own (`dev-<workspace>-extension-live`) and serves the last good build. One runs for the whole cluster, and
@@ -142,6 +148,12 @@ ui-aggregator-api); a start from inside a workspace is refused. When it is on yo
   `pkg/dev-extension/.shell`, which git ignores. Leave both alone.
 - `curl -s -X POST $CLAUDE_HARNESS_API/live/hold/10` keeps the build served now for ten minutes while you
   measure it; `/live/hold/0` lets go.
+
+Every tab passes the entry gate (Phase 2). A tab's channel is `sessionStorage['dev.channel']`; `?dev-channel=live`
+or `stable` sets it and is taken off the URL. `window.__devChannel` says `{active, wanted, fallback}`: which
+build started its product, which one the tab wants, and why it is not the one it wants. With no live plugin,
+a live tab starts stable and its pill (bottom left, plain DOM) says the live build is not running; Stable ↩
+switches the tab back.
 
 Not here yet: `bin/live` (`live`, `live wait`, `live log`, `live url`, `live hold`) from ai-skills-priv,
 a second UIPlugin so one tab can load the branch's build, and a Live tab in the drawer where the owner

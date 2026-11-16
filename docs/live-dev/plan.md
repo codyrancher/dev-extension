@@ -1460,6 +1460,195 @@ lease, the reload prompt (Phase 3, 4); type errors in the status; the release Jo
 - **What could break:** every tab. This is the entry point, the 0.3.798 class of failure. **Rollback:** publish 0.3.802's code as the next
   version (about 2 minutes plus a reload); `?safemode` meanwhile.
 
+#### Phase 2, as built (2026-11-15; committed on `mine-step`, not pushed, not released, not live-checked yet)
+
+One release, page code only: no dev-api, external-services-api, ui-aggregator-api or seed change, and no
+cluster object. Reaches every tab, which is why it has a Chrome rig.
+
+**The files.** `index.ts` is the gate (41 lines); its body moved, unchanged, to `main.ts` (a header comment added
+and one comment reworded); `channel.ts` holds the logic. `index.ts` imports only `import type { IPlugin }` (erased)
+and `./channel`, and `channel.ts` only `./live-tool.mjs` for `LIVE_LIBRARY` (import-free string constants). So a
+bundle that steps aside evaluates the webpack runtime, `setPublicPath`, `index.ts`, `channel.ts` and
+`live-tool.mjs`, and nothing else of its own: the product is reached by `require('./main')` alone, and webpack
+evaluates a module on its first `require`.
+- `CHANNEL = process.env.DEV_CHANNEL === 'live' ? 'live' : 'stable'`: anything that does not say live is stable.
+- The release's `pkg/dev-extension/vue.config.js` now taps vue-cli's `define` plugin with `DEV_CHANNEL: '"stable"'`
+  after the shell's own chain; the extension-live tool's config (Phase 1, unchanged) wraps it and sets `"live"`
+  after it. Minified, `CHANNEL` folds to `"stable"`.
+
+**The gate.**
+- The channel is `sessionStorage['dev.channel']`, read at every load. `?dev-channel=live|stable` only sets it (and
+  clears a fallback note: asking again is the retry), and is stripped at once with `history.replaceState`,
+  keeping the router's history state and every other parameter as written (split by hand: `URLSearchParams`
+  would re-encode the rest). An unknown value is stripped and not saved. Storage that refuses means stable.
+- **Stripped twice.** The shell's router reads the address when it is made, before any plugin runs, and its
+  first navigation writes that address back, parameter and all (vue-router's initial `replace`). So when the
+  gate took a parameter it strips it again on `internal.app.router.isReady()`. Not seen live yet: the live check
+  reads the URL after load.
+- **The shared state** is one object on the window under `Symbol.for('dev-extension.channel')`, which both
+  bundles (separate webpack runtimes) reach. The first `claimPage` wins and every later one is refused.
+  `window.__devChannel` is a non-enumerable getter handing out a frozen copy, `{active, wanted, fallback?,
+  failed?}`: read-only for checks.
+- **The stable bundle** (`stableMayStart`): a stable tab claims and starts, and that is all it does differently
+  from 0.3.804: no pill, no timer, no storage write, no URL change. A live tab (`stableStepsAside`):
+
+  | On the page when stable's gate runs | Stable | Pill |
+  |---|---|---|
+  | a fallback noted on an earlier load | starts | `fallback`: the reason, Retry live, Stable ↩ |
+  | live claimed and started | steps aside | `live` (`LIVE #n` when the wrapper says the build) |
+  | live claimed and threw while starting (`broken`) | steps aside; the note is kept and the page reloads | `fallback` |
+  | live ran and did not claim (`declined`) | starts in place; the note is kept | `fallback` |
+  | not signed in (the login page) | steps aside; watches the store for the sign-in, then decides as below | `signin` |
+  | the live script on the page, not run yet (`pending`) | steps aside; waits for its `load`/`error`, at most 20 s | `waiting`, then `live` or a reload to `fallback` |
+  | no live script (Phase 2 as released) | starts at once; nothing kept | `off`: "the live build is not running", Stable ↩ |
+
+  After the sign-in: started (pill `live`), on its way (the bounded wait), or anything else (a reload to stable,
+  the reason kept). Anything thrown inside the stable gate starts stable unless live already has the page: the
+  gate must never leave a stable tab without its product.
+- **The live bundle** (`liveMayStart`, the second line behind the served wrapper): it starts only when the tab
+  wants live, no fallback is noted, and stable has not claimed. A throw in its `main` is recorded
+  (`__devChannel.failed`) and rethrown, so the shell records "Could not initialize plugin" and the stable gate
+  sees `broken`. It draws no pill: the stable bundle owns the way back.
+- **Signed in, at boot.** The plan's `signedIn()` could not be the store's `auth/loggedIn`: the shell's router
+  guard sets that during its first navigation, after every plugin has run. But the boot lists the plugins
+  through a request whose answer carries `X-Api-Cattle-Auth` (read on Rancher 2.15.1: `false` anonymously, `true`
+  with a session), and the store keeps it as `auth/fromHeader` before any plugin runs. So signed in is
+  `auth/loggedIn`, or `auth/fromHeader` other than `'false'`; with no store or no header the gate decides now.
+
+**The one-bundle rule and the second `loadPlugins`.** Shell 3.0.11's local login commits the session, awaits
+the second `loadPlugins` (which skips the stable bundle, already on the page, and loads the live one if listed)
+and only then navigates; the router guard marks the person signed in during that navigation. So when the
+stable gate's store watch fires, the second load has settled: the live plugin has started, failed, or was never
+listed. The rig drives exactly that order. In a stable tab the live bundle's gate returns; in a live tab the
+stable bundle started nothing on the login page (no stylesheet, no timer: checked) and the live one starts
+after the sign-in.
+
+**The fallback and its bound.** The plan's watchdog polled every 250 ms for 20 s after sign-in. As built there is
+no poll: the gate listens for the live script's `load` and `error` (Rancher sets `onload` before it appends the
+element, so a listener added later runs after Rancher has started the plugin), and the one timer is the bound,
+`LIVE_WAIT_MS = 20_000`, cleared the moment the script answers. Twenty seconds is kept, and applies only to a live
+script that is on the page and has not run: the entry is 12.6 MB unminified and Rancher's proxy marks it
+`no-store` (Phase 1), a second or two on the LAN and several over a slow link, then about a second to evaluate.
+When nothing is on its way there is nothing to wait for, so the gate decides at once: at boot with no live
+script, stable starts in place; after a local sign-in with none, the page reloads to stable straight away
+rather than 20 s later. Stable cannot start in place once its gate has returned (the shell applied an empty
+plugin), hence the reload. Every reload writes `dev.channel.fallback` first and refuses to reload when the note
+does not stick (pill `stuck`), so no broken build can reload a tab twice; the note holds until Retry live,
+Stable ↩ or `?dev-channel=`. This is not decision 6's auto-reload (a new build never reloads a tab); it happens
+only when a live build the tab asked for did not start.
+
+**Found by the rig:** `window['dev-extension-live-1.0.0']` answers with the `<script id="dev-extension-live-1.0.0">`
+element itself (the window's named access) until the script assigns the name. The first build took a script still
+downloading for one that had run and declined, and started stable in four scenarios. The gate now tells the
+plugin's global by its `default` function; the node test's window does named access too, and fails on the old code.
+
+**The installers' silence.** `tests/page-write-sites.mjs` now holds step C4's table of the page's write sites
+(moved out of `refactor-stepC4.test.mjs`, which imports it unchanged). Its 18 `install` and `reconciler` sites
+(api.ts `ensure`, `ensureGithubBrowser`, `ensureRules`, `ensureSourceConfigMap`, `ensureVersioned`,
+`reconcileApiMounts`, `rollDeployment`; `ensureAppsPlusCrds`; apps.ts `ensureDefaultApp`, `stampRendered`; certs.ts
+`ensureCertController`, `ensureOn`; ensure.ts `replaceIfStale`; pod.ts `createIfAbsent`; ranchers.ts
+`ensureRancherHosts`; the Installation model's `applyClusterDocument`, `writeBundle`, `pruneBundles`) and 8 entry
+points that drive them (`installDevResources`, `refreshWorkspaceApis`, `ensureAgent`, `ensureCertControllers`,
+`reconcileUnrendered`, `rerenderIfStale`, `releaseTerminating`, the model's `reconcile`) begin with
+`if (CHANNEL === 'live') { return …; }`, with the neutral answer each caller expects (`false` for "no source
+written", `'present'`, `Promise.resolve()`, `null`). `livedev-phase2.test.mjs` holds every install and reconciler
+site of the table to that first statement, so an installer C4 classifies later is held the moment it is listed.
+In the release `CHANNEL` is `"stable"` and each guard is one comparison. In Chrome: every stable-product scenario
+made ensureAgent's write (`POST /k8s/clusters/local/v1/namespaces`, which the rig answers 404) and every live one
+made none.
+
+**The Chrome rig** (`scripts/livedev-p2-rig.sh`, `tests/livedev-p2-rig.mjs`):
+- `scripts/livedev-p2-rig.sh [--base <commit>] [--out <dir>] [--reuse] [--only <names>]`, docker only. It builds
+  the stable bundle (`yarn build-pkg dev-extension`), the live UMD of the same tree with the tool's own
+  `vue.config.js` and `LiveDonePlugin` from `live-tool.mjs` (no `--watch`; `builds/1/entry.js`), and the baseline:
+  the release build of the commit before the gate (`git archive` of it with this checkout's `node_modules`).
+  Then it runs the rig in `mcr.microsoft.com/playwright:v1.49.0-jammy` (Chromium 131, node 22.11), driving Chrome
+  over CDP with node's own WebSocket, no npm install. About 4 minutes with the builds, 70 s with `--reuse`.
+- The page runs shell 3.0.11's `loadPluginAsync` and `loadAsync` as text cut out of
+  `@rancher/shell/core/extension-manager-impl.js` (a node test checks the cut is still there), the boot's one
+  `forEach` and its wait, the mount, the router's first navigation marking a session signed in, and the local
+  login's order (session, second `loadPlugins`, navigation). `window.Vue`, `__jsyaml` and `__jszip` as the shell
+  sets them. The live entry is served raw and through the tool's real `serve.js` (with its wrapper).
+- Recorded from before any script runs, in a fresh browser context per scenario: every `setTimeout` and
+  `setInterval` with the bundle on the stack that registered it (each bundle is served from its own path; the
+  wrappers keep the caller's `this`, so a call Chrome refuses is still refused), every `<style>` and stylesheet
+  link with the bundle that made it, every call on each bundle's plugin object, page errors, every write the
+  page sent, the load order, `__devChannel`, the pill, the URL and sessionStorage.
+- **Results against `be6b8105` (0.3.804 without the gate): all 15 scenarios hold.** The baseline tab made 16 plugin
+  registrations, 172 `<style>` elements and one install write; every stable-product scenario made the same 16
+  registrations, in the same order with the same arguments, and so did the live product (the same tree).
+
+  | Scenario | Product | `__devChannel` | Pill | The other bundle |
+  |---|---|---|---|---|
+  | stable tab, stable downloaded first | stable | stable/stable | none | live: 0 timers, 0 styles, 0 calls |
+  | stable tab, live first | stable | stable/stable | none | live: 0, 0, 0 |
+  | `?dev-channel=live`, stable first | live | live/live; URL `?keep=1` | live | stable: 1 timer (the 20 s bound, cleared), 0 styles, 0 calls |
+  | live tab, live first | live | live/live | live | stable: 0, 0, 0 |
+  | live tab, no live plugin (Phase 2) | stable | stable/live, "not running"; the same after a reload | off | - |
+  | stable tab: login page, then local login listing live | stable (started on the login page, as today) | stable/stable | none | live: 0, 0, 0 |
+  | live tab: login page, then local login listing live | live; before the login no product, no style, no timer | live/live | signin, then live | stable: 0, 0, 0 |
+  | live tab: login page, local login, no live plugin | stable after 1 reload | stable/live, "not running" | fallback | - |
+  | live entry 404, stable first | stable after 1 reload | "could not be loaded" | fallback | - |
+  | live entry runs and never starts, stable first | stable after 1 reload | "did not start" | fallback | - |
+  | the same, live first | stable in place, no reload | "did not start" | fallback | - |
+  | Stable ↩ from a live tab | stable after 1 reload | stable/stable | none | - |
+  | stable tab, live through the serve.js wrapper | stable | stable/stable | none | live: the empty plugin, nothing evaluated |
+  | live tab through the wrapper | live | live/live | `LIVE #1` | stable: the bound, cleared |
+
+  No "Illegal invocation" anywhere. The plan asked for "no timers from the other"; the one exception is the
+  stable gate's own bound while a live script is still downloading, which the rig requires to be cleared by the
+  time live has started.
+
+**Tests:** `tests/livedev-phase2.test.mjs`, 21 tests: the parameter and its stripping (encoding kept), storage as
+the one place read, the shared state and its read-only view, `signedIn`, each row of the table above run for real
+over a stand-in browser whose every host function refuses a wrong `this` and whose window does named access
+(timers, sessionStorage, location, history, document, the store's `watch`), the fallback note and its refusal to
+reload, the pill's two actions, the second strip after the router, a gate in trouble, the live build's own gate,
+the installers' silence against C4's table, both configs' `DEV_CHANNEL` (the release's alone, and the tool's
+wrapped over it, through webpack-chain), what `index.ts` evaluates, no host function kept as a property in
+`index.ts`, `channel.ts` and `main.ts` (each called on its own object), and the rig's cut of the shell. Adjusted:
+`call-counter.test.mjs` reads `main.ts`; step 11's sweep harness defines `CHANNEL`. 1,730 of 1,730 pass (1,709
+before).
+
+**Sizes:** the main file 5,374,994 bytes minified against 0.3.804's 5,367,254 (+7,740; gzipped 1,624,443, +2,414):
+`channel.ts` is 6,340 bytes minified, the gate 285, the rest the guards and the split. Every chunk is the size it
+was. dev-api (916,398 unpacked, 325,521 as sent), external-services-api and ui-aggregator-api
+(91,420 as sent, 580 left) are unchanged. The live entry is 12,627,636 bytes unminified.
+
+**Rollout:** the owner pushes `main` and releases with `publish-local.sh`; no pod rolls (no service source
+changed), and every tab gets the gate on its next load. A tab with nothing in sessionStorage is stable and
+behaves as 0.3.804 did apart from `window.__devChannel`. **Rollback:** publish 0.3.804's code as the next version
+(about 2 minutes plus a reload); meanwhile `?dev-channel=stable` or `?safemode`. Nothing is left behind but a
+`dev.channel` key in a tab that asked for live.
+
+**The live check** is `scratchpad/mob/livep2.mjs` (written, not run): `--read-only`, `--calls-only`, `--hold`,
+`--rows`, `--keep`, `--signin`, `--anyway`. Read-only first (the release, the gate in the installed bundle, no
+`dev-extension-live` UIPlugin, the throwaways' names free), then positive first in the local headless Chrome:
+a stable tab draws My Work's rows and Focus's deck with `__devChannel` `{active: 'stable', wanted: 'stable'}`
+and no pill; a throwaway `lte-pr-<n>` (rancher/dashboard, merged long ago, no document) whose rail's count and
+`prFrames()` move on a filed finding; a throwaway `lte-p2-typing` whose scratch conversation's terminal echoes
+ten keystrokes; `__devCalls.report(5)` after `--hold` minutes, compared with a file `--calls-only` saved on the
+previous release (run it on 0.3.804 before releasing). Then `?dev-channel=live` with no live plugin: the
+parameter gone, storage live, the pill "not running", `__devChannel` with the fallback, My Work, a route change
+to Focus without a reload, a reload, the rail and the terminal again, each still live; then Stable ↩. Then the
+cleanup (findings, throwaways, tokens a tab minted for them, proven as step 14 did).
+- **`--signin` is opt-in.** Rancher's sign-out revokes the session token it is sent with, so it is never sent
+  the owner's: a fresh browser context carries only token A, minted for the check (an hour's TTL). Rancher
+  2.15.1's logout handler was not read; for a provider without single logout it should revoke that token alone,
+  and the check asks for the owner's token right after the sign-out and stops if it no longer answers. There is
+  no local password either: the local sign-in is the login page's own code with its one request to Rancher,
+  `POST /v1-public/login`, answered in the browser (CDP Fetch) with the session cookie set to token B, so nothing
+  reaches Rancher's login and no failed sign-in is recorded; the self-user request, the second `loadPlugins`,
+  the navigation and the gate's reload are real. It checks the login page (no product, pill `signin`), then one
+  product, the fallback's reload timed from the click, and the pill. Tokens A and B are deleted at the end.
+
+**Left for Phase 3:** the served wrapper (Phase 1's `serve.js`) reads the URL and `dev.channel` but not
+`dev.channel.fallback`, so in a fallen-back tab it still evaluates the branch's code, whose own gate then
+declines; the wrapper should read the note too (a change to the tool's ConfigMap, so Phase 3's). The pill does not
+read `/live` yet. A live tab's login page lacks `design/login.css` (the phone layout), since nothing of the
+product starts before the sign-in. A Developer Load of another stable version on a started page is refused by
+the first-claim rule, where before it started a second product on top.
+
 ### Phase 3: the live plugin, the wrapper and the switch
 
 - **Changes:** dev-api writes UIPlugin `dev-extension-live` when the slot's first build is ok, rewrites its endpoint on a new binding, and
@@ -1676,7 +1865,9 @@ phase that needs it, read-only or on scratch objects.
 
 **Phase 2**
 - (a) **Now:** the loader order on Rancher 2.15.1's served dashboard holds (A2); the scripts are `async`, so the gate handles both orders. Old item 2.
+  **Answered by the rig** (Phase 2, as built): both download orders, against shell 3.0.11's own loader text.
 - (b) **Now, from source:** a local login loads plugins a second time (shell 3.0.11's login page). The Chrome rig exercises it before release.
+  **Answered by the rig:** one product either way, and the gate decides when the shell marks the sign-in, after that second load.
 
 **Phase 3**
 - (a) How long `/v1/uiplugins` takes to list a new direct CR. Old item 1. **Now:** none exists today, so the first one is the test (A4).

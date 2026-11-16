@@ -99,7 +99,8 @@ test('dev-api counts every fetch, every exec and the hub, and serves them on GET
 });
 
 test('the page counts what it calls from the moment the extension loads, and each pushed frame', () => {
-  assert.match(source('index.ts'), /export default function\(plugin: IPlugin\): void \{\n\s*\/\/ [^\n]*\n\s*countPageCalls\(\);/);
+  // The product starts in main.ts since the entry gate (live dev Phase 2); index.ts only decides whether it does.
+  assert.match(source('main.ts'), /export default function\(plugin: IPlugin\): void \{\n\s*\/\/ [^\n]*\n\s*countPageCalls\(\);/);
   assert.match(source('events.ts'), /countPageCall\(`push:\$\{ shapeOf\(String\(message\.t\)\) \}`\);/);
   assert.match(source('page-calls.ts'), /w\.__devCalls = \{ report: /);
 });

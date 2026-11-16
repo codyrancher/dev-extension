@@ -16,6 +16,7 @@
  * is no controller and no credential anywhere in here.
  */
 import { reactive } from 'vue';
+import { CHANNEL } from './channel';
 import { WORKSPACE_API_FILES } from './workspace-api';
 import { EXT_API_SERVER } from './ext-api.generated';
 import { extApiObjects, EXT_API_NAME, EXT_API_INSTALLATIONS } from './ext-api-install.mjs';
@@ -1674,6 +1675,11 @@ export const GLOBAL_SERVICE_ACCOUNT = 'dev-global-terminal';
  * written when they differ, and nothing else about it is touched.
  */
 async function ensureRules(type: string, name: string, body: Json, base = BASE): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return;
+  }
+
   const path = `${ base }/v1/${ type }/${ name }`;
   const existing = await devFetch(path).catch(() => null);
 
@@ -1731,6 +1737,11 @@ const installFailures = new Map<string, string>();
  * reading a pull request.
  */
 export async function installDevResources(store: Store): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return;
+  }
+
   await ensureDevRbac().catch(() => undefined);
   await ensureWorkspaceApi().catch(() => undefined);
   await ensureGithubBrowser().catch(() => undefined);
@@ -1781,6 +1792,11 @@ export async function installDevResources(store: Store): Promise<void> {
  */
 
 export async function refreshWorkspaceApis(clusters: string[]): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return;
+  }
+
   /*
    * Named, not moved.
    *
@@ -1827,6 +1843,11 @@ export async function ensureDevNamespace(base = BASE): Promise<void> {
 }
 
 async function ensure(type: string, namespace: string | null, name: string, body: Json, base = BASE): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return;
+  }
+
   const path = namespace ? `${ base }/v1/${ type }/${ namespace }/${ name }` : `${ base }/v1/${ type }/${ name }`;
   const existing = await devFetch(path).catch(() => null);
 
@@ -2298,6 +2319,11 @@ async function rollWorkspaceApi(namespace: string, base = BASE): Promise<void> {
 
 /** The roll above, for any Deployment this page runs from a source ConfigMap: dev-api's, external-services-api's. */
 async function rollDeployment(namespace: string, name: string, base = BASE): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return;
+  }
+
   const rolled = await devFetch(`${ base }/v1/apps.deployments/${ namespace }/${ name }`, {
     method:  'PATCH',
     headers: { 'Content-Type': 'application/merge-patch+json' },
@@ -2355,6 +2381,11 @@ export function laterThan(a: string, b: string): boolean {
  * only that field altered.
  */
 async function reconcileApiMounts(namespace: string): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return;
+  }
+
   const url = `${ BASE }/v1/apps.deployments/${ namespace }/${ API_NAME }`;
   const live = await devFetch(url).catch(() => null);
   const container = live?.spec?.template?.spec?.containers?.[0];
@@ -2394,6 +2425,11 @@ async function reconcileApiMounts(namespace: string): Promise<void> {
  * `last-applied-configuration` annotation is dropped rather than carried forward.
  */
 async function ensureSourceConfigMap(base: string, namespace: string, name: string, labels: Record<string, string>, data: Record<string, string>): Promise<boolean> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return false;
+  }
+
   const url = `${ base }/v1/configmaps/${ namespace }/${ name }`;
   /*
    * The cheap read first, because this runs on every page load of every tab.
@@ -2790,6 +2826,11 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
  * differs: the APIService's label is the cheap read that says the whole install is this release's.
  */
 async function ensureVersioned(type: string, namespace: string | null, name: string, body: Json, owned: 'rules' | 'service' | 'apiService', base: string, restamp = false): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return;
+  }
+
   const path = namespace ? `${ base }/v1/${ type }/${ namespace }/${ name }` : `${ base }/v1/${ type }/${ name }`;
   const stampedLabels = (labels?: Json) => ({ ...(labels || {}), [VERSION_LABEL]: OUR_VERSION });
   let live: Json | null = null;
@@ -3030,6 +3071,11 @@ exec sleep infinity
  * a Service. The login lives on a node hostPath, so it survives the pod and carried over the move.
  */
 export async function ensureGithubBrowser(): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return;
+  }
+
   // Before anything is written into it; see ensureDevNamespace.
   await ensureDevNamespace();
 

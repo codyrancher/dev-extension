@@ -9,6 +9,7 @@
 import {
   devFetch, clusterBase, cloudCredentialsManifest, secretValue, readClusters, DEV_SYSTEM_NAMESPACE, DEV_API,
 } from './api';
+import { CHANNEL } from './channel';
 import { APP_INSTANCE } from './config/constants';
 import { AGENT_NS, AGENT_BASE } from './pod';
 import { readPrefs, patchPrefs } from './prefs';
@@ -386,6 +387,11 @@ export function rancherAddress(name: string, nodeIp: string): string {
  * certificate controller does the rest (see certs.ts).
  */
 export async function ensureRancherHosts(store: Store, ranchers: RancherTarget[]): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return;
+  }
+
   /*
    * Any instance whose node has an address, not only one that is up.
    *

@@ -23,6 +23,7 @@ import {
   WORKSPACE_SCHEME_ANNOTATION,
   DEV_API_IN_CLUSTER,
 } from './config/constants';
+import { CHANNEL } from './channel';
 import { WORKSPACE_VUE_CONFIG } from './workspace-config';
 // The leased-tooling Apps: the slim workspace and the tools it attaches. Seeded here with the
 // rest, so one pass over Apps Plus writes every definition this product owns.
@@ -344,6 +345,11 @@ export async function deleteWorkspaceInstance(store: Store, name: string, missin
  * open tab, which is how one Bundle had two renderers and a pod restarted in the middle of its setup.
  */
 export async function reconcileUnrendered(store: Store): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return;
+  }
+
   let instances: Json[] = [];
   let apps: Json[] = [];
 
@@ -403,6 +409,11 @@ export async function reconcileUnrendered(store: Store): Promise<void> {
 export { RENDERED_FROM };
 
 async function stampRendered(instance: Json, stamp: string): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return;
+  }
+
   if (!stamp || instance.metadata?.annotations?.[RENDERED_FROM] === stamp) {
     return;
   }
@@ -445,6 +456,11 @@ async function stampRendered(instance: Json, stamp: string): Promise<void> {
  * again on the same kind of fingerprint, once per change, and no tab does.
  */
 async function rerenderIfStale(instance: Json, stamp: string): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return;
+  }
+
   const rendered = instance.metadata?.annotations?.[RENDERED_FROM] || '';
 
   if (!stamp) {
@@ -512,6 +528,11 @@ function fingerprintOf(stamp: string): string {
  * delete that needs one more pass and a render that needs one are the same kind of unfinished business.
  */
 export async function releaseTerminating(store: Store): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return;
+  }
+
   let instances: Json[] = [];
 
   try {
@@ -1615,6 +1636,11 @@ export function devBrowserApp(): Json {
 
 /** Create the built-in Apps that are missing. Quiet: this runs for everyone on every load. */
 export async function ensureDefaultApp(store: Store): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return;
+  }
+
   // The types first, then the Apps in them: installing this extension has to be enough (see
   // apps-plus.ts). A Rancher that already has them does one read and moves on.
   if (!appsPlusAvailable(store)) {

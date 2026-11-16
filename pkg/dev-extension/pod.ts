@@ -6,6 +6,7 @@
 // is no service pod behind any of it: the browser opens the socket, with the session cookie it
 // already has, which is what makes this extension something a Rancher can install on its own.
 import { FIND_FORMAT, parseListing } from './fs-listing.mjs';
+import { CHANNEL } from './channel';
 import { devFetch } from './api';
 import { forgetPod } from './pod-memo.mjs';
 
@@ -413,6 +414,11 @@ export async function objectExists(spec: { type: string; namespace?: string; nam
  * object already exists. That is the outcome both wanted.
  */
 export async function createIfAbsent(spec: ObjectSpec): Promise<'present' | 'created'> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return 'present';
+  }
+
   if (await objectExists(spec)) {
     return 'present';
   }

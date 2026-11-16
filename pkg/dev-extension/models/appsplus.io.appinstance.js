@@ -1,4 +1,5 @@
 import jsyaml from 'js-yaml';
+import { CHANNEL } from '../channel';
 import SteveModel from '@shell/plugins/steve/steve-class';
 import {
   APP, FLEET_BUNDLE, FLEET_BUNDLE_DEPLOYMENT, FLEET_CLUSTER, BUNDLE_PREFIX, DEFAULT_WORKSPACE,
@@ -558,6 +559,11 @@ export default class AppInstance extends SteveModel {
    * Returns whether it actually reconciled, so callers can tell "up to date" from "held back".
    */
   async reconcile() {
+    // A live build never writes this: its version can outrank the release's (channel.ts).
+    if (CHANNEL === 'live') {
+      return false;
+    }
+
     if (this.needsAttention) {
       return false;
     }
@@ -695,6 +701,11 @@ export default class AppInstance extends SteveModel {
    * reader that knew about `spec` would silently write an empty machine config.
    */
   async applyClusterDocument(document) {
+    // A live build never writes this: its version can outrank the release's (channel.ts).
+    if (CHANNEL === 'live') {
+      return null;
+    }
+
     const type = steveType(document);
     const name = document.metadata?.name || this.clusterName;
     const namespace = document.metadata?.namespace || PROVISION_WORKSPACE;
@@ -803,6 +814,11 @@ export default class AppInstance extends SteveModel {
   }
 
   async writeBundle(namespace, spec) {
+    // A live build never writes this: its version can outrank the release's (channel.ts).
+    if (CHANNEL === 'live') {
+      return null;
+    }
+
     const existing = await this.findBundle(namespace);
 
     if (existing) {
@@ -861,6 +877,11 @@ export default class AppInstance extends SteveModel {
    * meant the prune silently did nothing.
    */
   async pruneBundles(keep) {
+    // A live build never writes this: its version can outrank the release's (channel.ts).
+    if (CHANNEL === 'live') {
+      return;
+    }
+
     const candidates = await this.candidateWorkspaces();
 
     for (const namespace of candidates) {

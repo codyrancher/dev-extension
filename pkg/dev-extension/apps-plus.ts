@@ -10,6 +10,7 @@
 // makes the move true: the CRDs are created if they are missing, and the Apps this product
 // needs are created on top of them. Installing this extension is all it takes.
 import { APPS_PLUS_CRDS } from './apps-plus-crds.generated';
+import { CHANNEL } from './channel';
 import { devFetch, clusterBase } from './api';
 import { note } from './dev-log.mjs';
 
@@ -34,6 +35,11 @@ const CRDS = 'apis/apiextensions.k8s.io/v1/customresourcedefinitions';
  * Returns whether both types are now there, so a caller can tell "ready" from "asked for".
  */
 export async function ensureAppsPlusCrds(): Promise<boolean> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return false;
+  }
+
   const base = `${ clusterBase('local') }/${ CRDS }`;
   let all = true;
 

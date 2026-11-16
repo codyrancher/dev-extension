@@ -868,6 +868,8 @@ const LABEL_WORKSPACE = 'dev.rancher.io/workspace';
 const DEFINITION_STAMP = 'dev.rancher.io/definition-by';
 const RENDERED_FROM = 'dev.rancher.io/rendered-from';
 const note = () => {};
+// The entry gate's build channel (channel.ts): these sweeps run as a release runs them.
+const CHANNEL = 'stable';
 ${ reconcile }
 ${ fnOf(apps, 'export async function releaseTerminating(') }`);
   const mod = await import(pathToFileURL(path.join(dir, 'sweeps.ts')).href);

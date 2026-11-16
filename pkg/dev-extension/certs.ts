@@ -21,6 +21,7 @@
 // made the old arrangement silently do nothing.
 
 import { clusterBase, devFetch, readSecretStore } from './api';
+import { CHANNEL } from './channel';
 import { CERT_CONTROL } from './certs.generated';
 import { note } from './dev-log.mjs';
 
@@ -97,6 +98,11 @@ const RUNNER = [
 
 /** One object, created if it is missing and rewritten when what we want differs from what is there. */
 async function ensureOn(cluster: string, kind: string, namespace: string, name: string, body: Json, differs: (existing: Json) => boolean): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return;
+  }
+
   const base = clusterBase(cluster);
   const path = namespace ? `${ base }/v1/${ kind }/${ namespace }/${ name }` : `${ base }/v1/${ kind }/${ name }`;
   const existing = await devFetch(path).catch(() => null);
@@ -118,6 +124,11 @@ async function ensureOn(cluster: string, kind: string, namespace: string, name: 
  * when it differs. The pod is replaced when the scripts change, because node read them at start.
  */
 export async function ensureCertController(cluster: string): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return;
+  }
+
   const base = clusterBase(cluster);
   const labels = { app: CERTS_NAME };
   const email = String((await readSecretStore().catch(() => ({} as Record<string, string>))).LETSENCRYPT_EMAIL || '').trim();
@@ -281,6 +292,11 @@ const done = new Set<string>();
  * every few seconds asking six questions of four clusters is a poll nobody wanted.
  */
 export async function ensureCertControllers(clusters: string[]): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return;
+  }
+
   for (const cluster of clusters) {
     if (cluster && !done.has(cluster)) {
       done.add(cluster);

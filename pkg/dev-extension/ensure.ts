@@ -10,6 +10,7 @@
 // stops being the one that is running. So an object that carries generated content records a
 // fingerprint of that content, and is replaced when the fingerprint no longer matches.
 import { devFetch, laterThan, VERSION_LABEL } from './api';
+import { CHANNEL } from './channel';
 import { objectPath, createIfAbsent } from './pod';
 
 /** One object this extension makes: what it is, one sentence on why, and how to make it. */
@@ -80,6 +81,11 @@ export async function ensureCurrent(steps: InstallStep[]): Promise<void> {
  * already written what the loser was going to write.
  */
 async function replaceIfStale(step: InstallStep): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return;
+  }
+
   const wanted = (step.body().metadata as any)?.annotations?.[VERSION_ANNOTATION];
 
   if (!wanted) {
