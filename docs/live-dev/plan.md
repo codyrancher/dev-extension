@@ -1,29 +1,68 @@
 # Live dev for dev-extension: hosting and live-editing the extension inside its own cluster
 
-Proposal, 2026-11-14. Research and planning only: nothing was changed in any repo or on the cluster.
+**Refreshed 2026-11-15 against 0.3.802.** The proposal below was written on 2026-11-14/15 at 0.3.777, before
+most of the data-model refactor landed (`docs/data-model/refactor-plan.md`: A, B, C1-C5, 9, 10, 11, 12, 13, 14,
+17 and 21). This pass checked every part against the code at `2d887d3c` and against the cluster (read-only
+GETs), folded in the owner's decisions of §15 where the body still contradicted them, and rewrote the phases
+(§14) and the appendix. No code and no cluster object was changed. Each section now opens with its status:
+**Done** (already in the code, and by which step), **Changed** (the refactor moved the ground; the section says
+how the design goes now), or **As planned**.
+
+What moved most, in one line each:
+1. **dev-live becomes a tool kind, `extension-live`.** Everything the plan specified for it (rendered by dev-api
+   so it works with no page open, a lease, a sweep, nothing between experiments, a slot count) is what a tool
+   already is, and `TOOL_LIMITS['extension-live'] = 1` is decisions 2 and 8 in one line.
+2. **The live half of the gate moves into the served wrapper**, so a stable tab never evaluates the branch's
+   code, and **one bundle initialises per page**, because the shell loads plugins a second time after a local
+   login (read today in shell 3.0.11 and in what Rancher 2.15.1 serves).
+3. **ui-aggregator-api is the page's road now**, and it has 580 bytes of budget left. Phases 0-5 need no change to
+   it: the slot starts and stops through the tool routes it already forwards, and Ship is a message template
+   through `POST /workspaces`. A live dev-api is reached by the service-proxy road every call already falls
+   back to; the "live APIService group" is dropped.
+4. **Step 12's Lease and write forwarding decide how a live dev-api can exist:** it must never run the keeper,
+   must not carry `app: dev-api`, the holder must believe its forwarded writes (today it would read them as a
+   workspace named `system`), and its writes run stable code unless the owner lets named routes run live.
+5. **The two hazards the plan was to fix first:** the agent seed's version order landed in 0.3.780;
+   `pkg/dev-extension/CLAUDE.md` is still Extension Studio's text.
+6. **The phases are reordered** into small releases: the build slot first with nothing reaching a tab, then the
+   gate, then the live plugin, the drawer, Ship in three steps, and the backends last.
 
 **What this is based on:**
-- dev-extension at `742d559f`. The repo is at 0.3.777, and the cluster has 0.3.778 installed. Step B1 (external-services-api) is uncommitted in the working tree.
-- Rancher's extension loader, read from `@rancher/shell` 3.0.11 in the repo's `node_modules`. There is no rancher/dashboard checkout under `/home/sxenog/projects`, so Rancher's server-side behaviour comes from knowledge plus evidence on this cluster. Each place that depends on it says so.
-- The Extension Studio clone at `/tmp/claude-1000/extension-studio`, last commit 2026-09-05.
-- Read-only GETs on the local cluster.
+- dev-extension at `2d887d3c` on `mine-step` (0.3.802). The cluster runs 0.3.802: dev-api's, external-services-api's
+  and ui-aggregator-api's source ConfigMaps and the agent seed are all labelled 0.3.802, and the `charts` index
+  lists 0.3.793 to 0.3.802.
+- Rancher v2.15.1's served dashboard (`/dashboard/js/index.2a475252.js`, read 2026-11-15), and `@rancher/shell`
+  3.0.11 in the repo's `node_modules`. There is still no rancher/dashboard checkout; where Rancher's server-side
+  behaviour matters and was not read, the text says so.
+- codyrancher/ai-skills-priv at `3e858310` (2026-11-12) for `layout.mjs`.
+- The Extension Studio clone at `/tmp/claude-1000/extension-studio` (last commit 2026-09-05), for §3's history.
+- Read-only GETs on the local cluster, recorded in Appendix A.
 
 ---
 
 ## 1. The idea in six lines
 
-1. **An experiment is a workspace** on `codyrancher/dev-extension-priv` (an `lte-` workspace, made by `POST /workspaces`). One experiment at a time is bound to **the live slot**.
-2. **`dev-live`**, one leased pod in `dev-system`, watches that checkout. It builds `pkg/dev-extension` as a UMD library with webpack `--watch` and serves the **last good build**.
-3. **A second UIPlugin, `dev-extension-live`** (`direct: "true"`, `noCache: true`), points at `dev-live` through the apiserver service proxy. This is Rancher's own "developer load, persisted" shape, and Extension Studio's Publish already proved it on this Rancher.
-4. **Rancher loads both bundles; each entry point is a gate.** A bundle initialises only if this tab's channel (in `sessionStorage`) is its own.
-   - Switching is: set the channel, reload. Nothing is installed.
-   - Other tabs stay stable.
-5. **Each backend gets a live twin beside the stable one:** `dev-api-live`, `external-services-api-live`, and a second agents-api process on port 8112.
-   - Each runs code from the shared disk and is hot-swapped, keeping the last good copy.
-   - The live UI picks its backends per page load. The stable UI never sees them.
-6. **Ship = the agent pushes `main` with a version bump.**
-   - dev-api's release runner builds in the cluster and publishes the `charts` branch; an open admin tab installs it through Rancher's catalog as the person (decision 5).
-   - It watches the rollout, and if the rollout fails it rolls back with a pin.
+**Status: Changed** (where the build runs, how a tab picks a bundle, how a live tab reaches a live dev-api). The idea is as planned.
+
+1. **An experiment is a workspace** on `codyrancher/dev-extension-priv` (an `lte-` workspace, made by `POST /workspaces`
+   and labelled since step 17 with `dev.rancher.io/repo=codyrancher__dev-extension-priv`). One experiment at a time
+   holds **the live slot**.
+2. **`extension-live` is a tool of that workspace** (namespace `dev-<ws>-extension-live`), started, leased and swept
+   like a dev server. It builds `pkg/dev-extension` as a UMD library with webpack `--watch` and serves the **last
+   good build**. `TOOL_LIMITS['extension-live'] = 1` is the one slot (decisions 2 and 8). Only the owner starts it.
+3. **A second UIPlugin, `dev-extension-live`** (`direct: "true"`, `noCache: true`), points at that tool's Service through
+   the apiserver's service proxy: Rancher's own "developer load, persisted" shape, which Studio's Publish proved on
+   this Rancher.
+4. **Rancher loads both bundles, and one initialises per page.**
+   - The served live entry is wrapped so that it defines an empty plugin unless this tab's channel is live; the
+     stable bundle steps aside when the channel is live and the live bundle is on the page.
+   - Switching is: set the channel, reload. Nothing is installed. Other tabs stay stable.
+5. **Backends can get live twins later** (Phase 6 and 7): `dev-api-live`, `external-services-api-live`, an agents-api on
+   port 8112. A live tab reaches a live dev-api by the service-proxy road; every other tab keeps the aggregator's road
+   to stable dev-api.
+6. **Ship is the owner's acceptance** (decision 3). The experiment's agent pushes `main` with a version bump (decision 4),
+   dev-api's release runner builds and publishes in the cluster, and an open admin tab installs it as the person
+   (decisions 5 and 9). It is verified, and rolled back with a pin if it fails.
 
 ```mermaid
 flowchart LR
@@ -36,54 +75,69 @@ flowchart LR
     P2["UIPlugin dev-extension-live<br/>(direct, noCache)"]
   end
   subgraph devsystem["dev-system"]
-    API["dev-api :8080<br/>(lease holder; owns /live)"]
-    APIL["dev-api-live :8080<br/>(role=live, never holds the lease)"]
-    LIVE["dev-live :80<br/>watch build + last-good server"]
-    REL["dev-release-&lt;v&gt; Job<br/>(build, test, chart)"]
+    AGG["ui-aggregator-api<br/>(APIService: writes, streams, two reads)"]
+    API["dev-api :8080<br/>(Lease holder; owns /live; renders tools)"]
+    APIL["dev-api-live :8080 (Phase 6)<br/>(never runs the Lease keeper)"]
+  end
+  subgraph tool["dev-&lt;ws&gt;-extension-live (a tool)"]
+    LIVE["build: webpack --watch<br/>serve: wrapper + last good"]
   end
   subgraph agents["dev-agents / agent pod (template untouched)"]
-    AA["agents-api :8111 (stable /seed)"]
-    AAL["agents-api :8112<br/>(SEED=/workspaces/.live/seed/&lt;n&gt;)"]
+    AA["agents-api :8111"]
+    AAL["agents-api :8112 (Phase 7)"]
   end
-  WS["lte-dx-&lt;topic&gt; workspace<br/>checkout of dev-extension-priv<br/>(agent edits via dev-shell)"]
-  DISK[("/var/lib/rancher/dev-workspaces<br/>.live/{builds,chunks,seed,dev-api}")]
+  WS["lte-&lt;topic&gt; workspace<br/>checkout of dev-extension-priv"]
+  DISK[("/var/lib/rancher/dev-workspaces")]
 
   TS --> P1 & P2
   TL --> P1 & P2
-  P2 -. "script src via service proxy" .-> LIVE
-  TS -- "services/http:dev-api" --> API --> AA
-  TL -- "services/http:dev-api-live" --> APIL --> AAL
+  P2 -. "entry.js via service proxy" .-> LIVE
+  TS -- "devapis / streams / reads" --> AGG --> API --> AA
+  TL -- "the same road while dev-api is stable" --> AGG
+  TL -. "service proxy once dev-api is live" .-> APIL --> AAL
+  APIL -- "writes not named live: forwarded" --> API
   WS --- DISK
   LIVE --- DISK
-  APIL --- DISK
-  AAL --- DISK
-  API -- "renders, leases, sweeps" --> LIVE & APIL
-  API -- "on push to main" --> REL
+  API -- "starts, leases, sweeps; follows /events" --> LIVE
 ```
 
 ---
 
 ## 2. What exists today, and the facts the design depends on
 
-| Piece | Where | Fact that matters here |
-|---|---|---|
-| The bundle | UIPlugin `dev-extension` 0.3.778, `cacheState: cached`, endpoint `http://10.43.200.80/extensions/dev-extension/0.3.778` | Main file is 5.5 MB minified (`dist-pkg/dev-extension-0.3.777`). Rancher serves it from its cache at `/v1/uiplugins/dev-extension/<v>/plugin/...`. |
-| Publish | `scripts/publish-local.sh` and `install-local.sh <v>`, run from the workstation | The build is a docker job on the workstation. `charts` is force-pushed as one commit holding 10 versions. `dev-extension-repo` (git-sync + nginx on the fixed ClusterIP 10.43.200.80) serves it about 15 s later. Install is forceUpdate, then `?action=upgrade`, retried until the UIPlugin flips. About 2 minutes in all. There is no CI: Actions are disabled. |
-| Installation | The page, on every load: `installDevResources` (product.ts) and `ensureAgent` (index.ts) | dev-api's and ext-api's source go through `ensureSourceConfigMap` (api.ts):<br>• a version label, and an older tab never overwrites a later release;<br>• rolled only when the write landed;<br>• one PUT through Rancher's proxy, which refuses bodies over 1 MiB. |
-| The agent seed and pod | `ensureAgent` → `ensureCurrent` (ensure.ts), ConfigMap `dev-agents/agent` | **`replaceIfStale` compares only a fingerprint, so nothing stops an older tab overwriting a newer seed.** The pod template carries `agentBootVersion()` (boot.sh, terminal-tools.sh, tmux.conf). Changing those rolls the pod and ends every conversation. |
-| agents-api | `seed/agent/state-api.mjs` on port 8111, supervised by dev-api through one exec | `state-api.sh` already takes `SEED`, `STATE_API_RUN` and `STATE_API_PORT`, and state-api.mjs takes `STATE_API_SEED`/`STATE_API_PORT`. A second instance needs no new code in the pod. |
-| dev-api's background work | `autoLease()` in server.mjs (the file `/dev-workspaces/.automations/lease.json`), and the timers started in `server.listen` | **Two kinds of background work:**<br>• **lease-gated** (17 `auto.holder` checks): automations, the stage store, the skill rollout, strata backup, GitHub "wanted";<br>• **run in every process**, idempotent so two pods can overlap during a roll: housekeeping `sweepOnce`, `restIdle` (closes idle conversations), `reconcileTeardown`, `reconcileWorkspaces` (finishes deletes), `reapTools`, `wsSetupTick` and `wsDeleteTick`.<br>A second dev-api running *different code* would join both. |
-| dev-api's address in the browser | `http:dev-api:8080` hard-coded in about 10 places | github-store.ts, workspace-service.ts, events.ts, reviews.ts, api.ts (three), pod-state.ts, conversations.ts, ranchers.ts, previews.ts. |
-| Tools | Rendered by dev-api (JSON templates), leased 90 min, swept every 60 s | `TOOL_LIMITS = { 'dev-server': 3 }` (tool-limits.mjs); the owner set three as the ceiling on 2026-11-12. `bin/tools` is written by `layout.mjs` in ai-skills-priv. |
-| The node | One node: 12 cores, 62 GiB, a 110-pod ceiling | 50 pods were running at the time of reading. About 33 `lte-` workspace pods request 512Mi each and run `sleep infinity`. No tool pods were up. |
+**Status: Changed.** Every row was read again at 0.3.802.
 
-**Two existing hazards this plan has to fix first:**
-- **`ensureCurrent` has no version ordering.** An older tab rewrites the agent seed, and a live build would do the same.
-- **`pkg/dev-extension/CLAUDE.md` is still Extension Studio's guide.** It says "`vue-cli-service serve` is watching /app" and points at the barn repo.
+| Piece | Where (0.3.802) | Fact that matters here |
+|---|---|---|
+| The bundle | UIPlugin `dev-extension` 0.3.802, `cacheState: cached`, `noAuth: true`, endpoint `http://10.43.200.80/extensions/dev-extension/0.3.802` | The main file is 5,324,541 bytes minified. Its chunks are named by id (`dev-extension-0.3.802.umd.min.<id>.js`), not by content hash. Being `noAuth`, it is listed and loaded on the login page too. |
+| Publish | `scripts/publish-local.sh` and `install-local.sh <v>`, run from the workstation | Unchanged since the plan. The build is a docker job on the workstation (`build-pkg` took 35.9 s in the last logged run, 2026-10-12). `charts` is force-pushed as one commit holding 10 versions; `dev-extension-repo` on 10.43.200.80 serves it about 15 s later; the install is forceUpdate, then `?action=upgrade`, retried until the UIPlugin flips. No CI: Actions are disabled. **The page makes no catalog upgrade today**: there is no `?action=upgrade` or `forceUpdate` anywhere in the package, so §8's hand-off is new code. |
+| Installation | The page, on every load: `installDevResources` (api.ts, from product.ts), `ensureAgent` (index.ts), `ensureCertControllers` (DevSidebar), the default and tool Apps (`ensureDefaultApp`, `lteApps`) | Four sources now: dev-api, external-services-api, ui-aggregator-api and the agent seed. Sources go through `ensureSourceConfigMap`; roles, Services and the APIService through `ensureVersioned` (C1); the agent seed and Deployment through `ensureCurrent` with the release label (0.3.780). **An older tab leaves a later release's objects alone everywhere.** dev-api ships gzipped behind a loader since 0.3.787: 318,793 bytes as the PUT carries it, of a 900,000 budget. |
+| The page's roads | ui-aggregator-api (C1-C5), APIService `v1alpha1.ui.dev-extension.ourhome.dev` | Every write to dev-api goes through `devapis/<area>/proxy`, an allowlist of about 36 entries (C4a); the hub, chat, terminal and agents' stream through `streams/<kind>/proxy` (C5); the workspace list and statuses through two resources (C3); a workspace's stop and five Kubernetes writes are made as the person (C2, C4b). Each road falls back to dev-api's service proxy on a 404 or 503 that did not come from dev-api. **The aggregator has 580 bytes of its 92,000 budget left**, it may impersonate anyone (so it is the cluster's trust base), and an unavailable APIService stops every namespace deletion on the cluster, which is why it is its own process. |
+| dev-api's coordination | Lease `dev-system/dev-api-holder` (step 12); `lease.json` is gone (step 21) | Holder-only work reads `auto.holder` (about 30 sites): setups, removals, renders, idle stops, the status tick, automations, the seed rollout, Strata's backup, agents-api's supervision, the identity backfill. **Every write except a conversation's typing, keys, thinking and image, and Jira's pass-through, is passed to the holder**, which believes the write's first address only from a pod labelled `app=dev-api`. Still run in every process: the informer (step 10), housekeeping's sweep (it removes trees, revokes tokens and ends conversations), `restIdle`, `reconcileTeardown`, `reconcileWorkspaces`, `reapTools`, and the followers of agents-api and external-services-api. |
+| dev-api's address in the page | `DEV_API` and `devApiOn(cluster)` in api.ts (step 21) | One place. Two plain modules that node runs without the page, `ui-aggregator-write.mjs` and `ui-aggregator-stream.mjs`, keep the literal `http:dev-api:8080` path, and a test holds them equal to `DEV_API`. |
+| dev-api's downstreams | `AGENTS_API_URL` read from env (default `http://agents-api.dev-agents.svc:8111`); `EXT_SERVICES_URL` fixed at `http://external-services-api.dev-system.svc:8080` | Half of the plan's "downstreams from env" is there. |
+| dev-api's own release | `GET /` answers `{"api":"ok"}` with an `X-Dev-Api-Pod` header | **No route says which release a dev-api pod runs.** §8's verification assumed one; Phase 5a adds it. |
+| agents-api | `seed/agent/state-api.mjs` on 8111, supervised by the lease holder only | `state-api.sh` still takes `SEED`, `STATE_API_RUN` and `STATE_API_PORT`, and every answer carries `X-State-Seed`. A second instance needs no new code in the pod. `keep-artifacts.sh` is a no-op since step 21. |
+| Rendering | dev-api renders every Installation that provisions no cluster, stamped `dev.rancher.io/rendered-inputs` (step 11), on the holder; the browser renders only Ranchers | Tools are not Installations. dev-api renders a tool from its App (`lte-dev-server`, `lte-storybook`, ...) into `dev-<ws>-<kind>`, leases it with `dev.rancher.io/lease-expires` (90 min by default, 8 h at most), removes it with `reapTools`, and caps it with `TOOL_LIMITS`. |
+| Tools | `TOOL_LIMITS = { 'dev-server': 3 }` in tool-limits.mjs; the live `/tools` says the same | No tool is up and no tool namespace exists. The share builder, a Job of 4 cpu and 12Gi the page makes in `dev-<ws>`, is a webpack outside that cap. |
+| Identity | Labels on workspace Installations (step 17): `dev.rancher.io/kind`, `/pr`, `/issue`, `/bug`, `/repo`, `/leased`; `GET /workspaces/for` | The experiment workspace is found by its labels, not its name. No Installation is labelled for dev-extension-priv today. |
+| The node | One node, `local-node` (k3s v1.36.2): 12 cores, 62.1 GiB, a 110-pod ceiling | 52 pods running at 02:32Z, 31 of them `lte-` workspaces requesting 512Mi each. 1.6 cores and 17.7 GiB in use, 44.4 GiB available, 164 GiB of disk free. There is no metrics-server, and the load average cannot be read through the API. |
+
+**The two hazards this plan was to fix first:**
+- **Done: `ensureCurrent` has a version order** (0.3.780, commit `2a25105f`, `tests/seed-order.test.mjs`). The agent seed and
+  its Deployment carry the release that wrote them, and an older tab leaves a later release's alone. A live build
+  must still install nothing (§6.3): it is compiled from a branch whose version may already be higher than
+  stable's, and then every version comparison would let it win.
+- **Still open: `pkg/dev-extension/CLAUDE.md` is Extension Studio's guide.** It says "`vue-cli-service serve` is watching
+  /app" and "Extension Studio's drawer (Ctrl+Shift+`) is the global terminal". Phase 0 rewrites it.
 
 ---
 
 ## 3. Extension Studio: what it did, why it went, what to keep
+
+**Status: As planned** (history). Step 21 removed Studio's last fallbacks (dev-api's lookup of Studio's agent pod, the page's
+`retireStudioAgent`, the `__extensionStudio` alias). The `/var/lib/rancher/extension-studio/...` hostPaths stay, because the
+conversations and the github-browser login live there.
 
 **What it did** (README and `extensions.ts` in `/tmp/claude-1000/extension-studio`):
 - **Each extension was its own pod** in the `extension-studio` namespace.
@@ -112,86 +166,103 @@ flowchart LR
 
 | Studio | This plan |
 |---|---|
-| A whole-dashboard dev server per extension (about 2 GB each, always on) | One **library** build of one package, one at a time, leased, counted in the webpack cap |
+| A whole-dashboard dev server per extension (about 2 GB each, always on) | One **library** build of one package, as a leased tool capped at one (`TOOL_LIMITS`) |
 | A UIPlugin with `direct: "true"` loaded through the service proxy | **Kept.** It is the one Rancher mechanism proven here. Named `dev-extension-live` so it never collides with `dev-extension`. Studio named the UIPlugin after the package. |
 | Bundle in `/app/public`, gone with the pod; rollback = rebuild a git ref | Every build kept on the shared disk; fallback is a pointer flip with no rebuild |
-| Failure state in the tab, later in the pod | One `/live` record in dev-api, pushed to every tab and readable by agents |
-| The preview's installers ran against shared objects | **The live build never runs a stable installer** (compile-time channel). Every installer is version-ordered. |
-| An approval queue before publish | Dropped: the owner's priority is speed. Safety comes from the per-tab channel and last-good, not from a gate. |
+| Failure state in the tab, later in the pod | One `/live` record in dev-api, pushed on the hub to every tab and readable by agents |
+| The preview's installers ran against shared objects | **The live build never runs an installer** (compile-time channel), and the served wrapper keeps the branch's code out of stable tabs altogether. Every installer is version-ordered (0.3.780, C1). |
+| An approval queue before publish | Dropped: the owner's priority is speed. The owner's Ship is the one acceptance (decision 3); safety comes from the per-tab channel and last-good, not from a gate. |
 | `?t=` cache-busting on the endpoint | The entry is served `no-cache` with an ETag, and chunks are content-hashed and immutable |
 
 ---
 
 ## 4. How Rancher loads an extension: what the design relies on
 
-**From `@rancher/shell` 3.0.11 (code read):**
-- `plugins/plugin.js` fetches `/v1/uiplugins` and, in one synchronous `forEach` over `entries`, calls `$extension.loadPluginAsync(plugin)` for every plugin that passes `shouldNotLoadPlugin`.
+**Status: Changed.** Checked today against what Rancher v2.15.1 serves, which answers one open question and found a new constraint (the second load after a local login).
+
+**From `@rancher/shell` 3.0.11 (code read), and the same in Rancher v2.15.1's served `index.2a475252.js` (read 2026-11-15):**
+- The boot plugin fetches `/v1/uiplugins` and, in one synchronous `forEach` over `Object.values(entries)`, calls
+  `$extension.loadPluginAsync(plugin)` for every plugin that passes `shouldNotLoadPlugin`.
   - So every extension's `<script>` element is in the DOM before any of them runs. The gate relies on this.
+  - The elements are `async`, so which bundle **runs** first is whichever finishes downloading first. The gate must
+    not depend on the order, and as written in §6.3 it does not.
 - `shouldNotLoadPlugin` needs `name`, `version`, an `endpoint`, and `metadata['catalog.cattle.io/ui-extensions-version']`. Without the last one it answers `apiAnnotationMissing`.
-- `loadPluginAsync` (core/extension-manager-impl.js) decides where the script comes from:
+- `loadPluginAsync` decides where the script comes from:
   - with `metadata.direct === 'true'`, the script `src` is `plugin.endpoint` itself;
   - otherwise it is `/v1/uiplugins/<name>/<version>/plugin/<main>`.
-  - The id is `${name}-${version}`, with `-developer-load` stripped. `loadAsync(id, url)` adds `<script id=id>`, waits for `window[id].default`, calls it **synchronously** with `(plugin, internal)`, then runs `applyPlugin(plugin)`.
+  - The id is `${name}-${version}`, with `-developer-load` stripped. `loadAsync(id, url)` returns at once if an element with that id exists, else adds `<script id=id data-purpose=extension async>`, waits for `window[id].default`, calls it **synchronously** with `(plugin, internal)`, then runs `applyPlugin(plugin)`.
   - If the script fails to load, its element is removed and `uiplugins/setError` is recorded. A failed plugin does not break the page.
+- **New: the login page, and a local login.**
+  - `/v1/uiplugins` answers anonymously (read today: it lists `dev-extension`, which is `noAuth: true`), and the stable bundle runs on the login page.
+  - After a **local** login the shell does not reload the page. It calls `loadPlugins` a second time (shell 3.0.11 `pages/auth/login.vue`: "User logged with local login - we don't do any redirect/reload, so the boot-time plugin will not run again ... so we manually load them here"), and `loadAsync` skips any id already on the page.
+  - An SSO login (GitHub, the owner's usual one) bounces out and back, so the boot loads every plugin together.
+  - So in a live tab that signs in locally, the stable bundle runs on the login page and the live one arrives only after sign-in. Without §6.3's "one bundle per page" rule, both would initialise their product.
+  - Whether the anonymous listing leaves out a plugin with `noAuth: false` is Rancher's handler and was not read. Phase 3 sees it with the live CR present.
 - **Developer load** (`dialog/DeveloperLoadExtensionDialog.vue`) comes in two forms:
   - **Not persisted:** `$extension.loadAsync(name, url)` on a page that has already booted. Here that would load the live bundle *on top of* an initialised stable one: the same product and the same routes twice. It is also gone on reload.
   - **Persisted:** it creates a UIPlugin `{name: '<x>-developer-load', endpoint: url, noCache: true, metadata: {developer, direct: 'true', ui-extensions-version: '>= 3'}}`. This plan uses that shape under its own name.
 - `?safemode` loads no extensions at all. It stays the last-resort escape.
 
-**From this cluster:** Studio's Publish loaded `direct` UIPlugins whose endpoint was a relative service-proxy path on this Rancher. Apps Plus ran that way with `cacheState: disabled`. So a relative endpoint, with the browser fetching through Rancher carrying the session cookie, is proven here.
+**From this cluster:** Studio's Publish loaded `direct` UIPlugins whose endpoint was a relative service-proxy path on this Rancher. Apps Plus ran that way with `cacheState: disabled`. So a relative endpoint, with the browser fetching through Rancher carrying the session cookie, is proven here. Neither exists today: the only UIPlugin is `dev-extension`, with `noCache: false` and no `direct`.
 
-**Not verified, and how to find out:** see the appendix. In short:
-- how fast `/v1/uiplugins` lists a new direct CR;
-- whether Rancher 2.15.1's served dashboard matches shell 3.0.11's loader order;
-- how a direct plugin that answers 401 on the login page recovers after sign-in.
+**Not verified, and how to find out:** see Appendix B. In short: how fast `/v1/uiplugins` lists a new direct CR; whether an anonymous listing hides a `noAuth: false` plugin; and that a live tab stays live across route changes, reloads, a cluster switch and sign-in.
 
 ---
 
 ## 5. The owner's loop, concretely
 
-1. **Start.** In the drawer (Ctrl+Shift+`) the **Live** tab says "No experiment". The owner types "Make the chat's tool pills collapsible" and presses **Start**.
-   - dev-api makes (or reuses) workspace `lte-dx-chat-pills` on `codyrancher/dev-extension-priv` with that message (`POST /workspaces {repo, message}`), and binds it to the slot (`POST /live/bind`).
-   - dev-api starts `dev-live`. The first build takes the yarn install (shared cache) plus a cold build: minutes, once.
-2. **The agent edits** in its checkout (`/workspaces/lte-dx-chat-pills/dashboard/pkg/dev-extension/...`, the usual dev-shell tunnel).
-   - Each save is rebuilt incrementally. The target is serving within about 10–20 s of a save; measure it in the spike.
-   - The Live tab's header shows `#43 ok 8.1 s`.
+**Status: Changed** in its mechanics (how the slot starts, decision 6, how Ship starts). The loop itself is as planned.
+
+1. **Start.** On a workspace of `codyrancher/dev-extension-priv`, the owner presses **Start** on the Live tab (Phase 4) or, until
+   then, on the workspace's Tools list.
+   - A new experiment is a workspace made the usual way (`POST /workspaces {repo, message}` through the aggregator's
+     `devapis/workspaces/proxy`), labelled `kind=other` and `repo=codyrancher__dev-extension-priv`.
+   - **Start is `POST /tools/<ws>/extension-live`**, which the aggregator already forwards with the person. dev-api refuses it from
+     inside a workspace: an agent never binds the slot (decision 3).
+   - dev-api renders the tool. The first build waits for the workspace's own `yarn install`, as the dev-server tool does, and is
+     then a cold build: minutes, once.
+2. **The agent edits** in its checkout (`/workspaces/<ws>/dashboard/pkg/dev-extension/...`, the usual dev-shell tunnel).
+   - Each save is rebuilt incrementally. The target is serving within about 10-20 s of a save; Phase 1 measures it.
+   - The tool's status, pushed as `/live`, reads `#43 ok 8.1 s`.
    - The agent runs `live wait`, checks its change in its own live tab in the shared browser (§10), and says "ready".
-3. **Try it.** The owner presses **Live** on the tab's toggle, or **Open live tab**, which opens a new tab at the current URL with `?dev-channel=live`.
-   - The tab reloads (one dashboard boot) on build #43.
-   - A pill in the corner reads `LIVE #43 · Stable ↩`.
-   - When #44 lands the pill says `#44 ready · reload`. Auto-reload is a per-tab checkbox, off by default.
+3. **Try it.** The owner presses **Live** on the pill, or **Open live tab**, which opens a new tab at the current URL with `?dev-channel=live`.
+   - The tab reloads (one dashboard boot) on build #43, and a pill in the corner reads `LIVE #43 · Stable ↩`.
+   - When #44 lands the pill says `#44 ready · reload`. **Nothing reloads by itself** (decision 6): the prompt is the whole mechanism.
 4. **Day-to-day work** continues in every other tab, which never runs live code.
    - The owner can keep asking from a stable tab, since the Live tab exists in the stable bundle too, and only flip when there is something to try.
 5. **Flip back:** the pill's **Stable ↩**, or `?dev-channel=stable`. One reload.
-6. **Ship.** **Ship** in the Live tab:
-   1. The agent rebases on `origin/main`, regenerates (`gen-dev-api`, `gen-seed`, `gen-ext-api`), runs the tests, bumps the version, and pushes `main`.
-   2. dev-api's release runner builds 0.3.779 in the cluster and publishes it, and the owner's open tab installs it as them (§8). The Live tab shows each step.
-   3. Every tab gets "0.3.779 installed: reload". The live tab gets "your change is in stable: switch to stable and end the experiment?"
-7. **Broken edit.** The build fails, `dev-live` keeps serving #43, and the Live tab shows the first error, with the log behind a click.
+6. **Ship.** The owner's **Ship** is the acceptance (decision 3):
+   1. It sends the experiment conversation the `ship` message template, through `POST /workspaces` with `template: 'ship'` (a fifth
+      entry beside `review`, `review-again`, `address-feedback` and `fix`; the route is already on the aggregator's allowlist).
+   2. The agent rebases on `origin/main`, runs every generator, runs the tests, bumps the version, pushes `main`, and tells dev-api
+      (`POST /live/shipped`, from its own pod).
+   3. dev-api's release runner builds 0.3.803 in the cluster and publishes it, and the owner's open admin tab installs it as them (§8).
+      The Live tab shows each step.
+   4. Every tab gets "0.3.803 installed: reload". The live tab gets "your change is in stable: switch to stable and end the experiment?"
+7. **Broken edit.** The build fails, the tool keeps serving #43, and the Live tab shows the first error, with the log behind a click.
    - A bundle that builds but throws at init makes the live tab fall back to stable by itself, with the reason in the pill (§6.4).
 
 ```mermaid
 sequenceDiagram
   participant O as Owner (Live tab)
-  participant A as dev-api (/live)
+  participant A as dev-api (/live, tools)
   participant C as Agent (workspace conversation)
-  participant L as dev-live
+  participant L as extension-live (tool)
   participant T as Owner's live tab
-  O->>A: Start "make pills collapsible"
-  A->>C: POST /workspaces {repo: dev-extension-priv, message}
-  A->>L: render + lease dev-live (bound to the checkout)
+  O->>A: Start: POST /tools/<ws>/extension-live (as the person)
+  A->>L: render + lease the tool
   C->>C: edit files in the checkout
   L->>L: webpack --watch rebuild
   alt build ok
-    L->>L: builds/44 written, current → 44
-    L-->>A: status ok #44 (SSE)
-    A-->>O: push /live rev++
-    A-->>T: push "#44 ready"
-    T->>T: reload: Rancher loads both, gate picks live, #44
+    L->>L: builds/44 written, current -> 44
+    L-->>A: status ok #44 (/events)
+    A-->>O: hub push /live
+    A-->>T: hub push "#44 ready · reload"
+    T->>T: the owner reloads: the wrapper lets live run, #44
   else build failed
     L->>L: current stays 43, status failed + first error
     L-->>A: status failed
-    A-->>O: push "#44 failed: <first error>"
+    A-->>O: hub push "#44 failed: <first error>"
   end
 ```
 
@@ -199,28 +270,50 @@ sequenceDiagram
 
 ## 6. The UI half
 
-### 6.1 `dev-live`: build, serve, keep the last good
+### 6.1 `extension-live`: build, serve, keep the last good
 
-**Objects.** dev-api renders them the way it renders tools, because an agent's `live start` must work with no page open:
-- Deployment and Service `dev-system/dev-live` (port 80), `Recreate`, 1 replica;
-- a lease annotation on the Deployment (`dev.rancher.io/lease-expires`), renewed while a live tab is visible or the agent is working, and swept by the existing 60 s sweeper;
-- scaled to 0 on expiry, with the UIPlugin deleted, so stable tabs pay nothing between experiments.
+**Status: Changed.** The plan's `dev-live` Deployment in dev-system becomes a tool kind.
 
-**Mounts.** The shared disk `/var/lib/rancher/dev-workspaces` at `/dev-workspaces`. The bound checkout is `/dev-workspaces/<ws>/dashboard` (the checkout directory is called `dashboard` whatever the repo; see workspace-provision.mjs).
+**Why a tool.** The plan asked dev-live for exactly what a tool already is: rendered by dev-api so an agent's work goes on with no
+page open, a lease annotation (the plan even chose the tools' name for it, `dev.rancher.io/lease-expires`), a 60 s sweep, nothing
+running between experiments, and a slot count of its own. Tools have all of that, plus the Tools page, `/tools` pushes from the
+informer's `toolNamespaces` kind, `tools` for agents, and tests. Decision 2's "its own build slot" is a `TOOL_LIMITS` entry, and its
+refusal already names who holds the slot and when the lease ends; decision 8's "one live slot" is the same entry set to one.
 
-**The `build` container** (node:24, nice 15, ionice idle, plus the start gate that waits while load is over 1.5 × cores, copied from serve.sh):
-- `yarn install --frozen-lockfile --prefer-offline`, only when the hash of `yarn.lock` moved. Cache in `/dev-workspaces/.shared/yarn-cache`; a yarn cache is safe to share, unlike hard-linked `node_modules`.
+**Objects:**
+- An App `lte-extension-live` in `lteApps()` (lte.ts), installed by the page like the four tool Apps there today.
+- dev-api's `TOOL_APPS`, `TOOL_PORTS` and `TOOL_SCHEMES` gain the kind, and tool-limits.mjs gains `'extension-live': 1`.
+- On `POST /tools/<ws>/extension-live` dev-api renders into `dev-<ws>-extension-live`:
+  - a ConfigMap `live-config` holding the wrapper `vue.config.js`, its `package.json`, the serve script and `LiveDonePlugin`, as the
+    dev-server tool carries `dev-config`;
+  - a Deployment with two containers, `build` and `serve`, replaced rather than rolled like every tool;
+  - a **ClusterIP** Service. Other tools publish a NodePort; this one needs only the apiserver's proxy and dev-api, and a NodePort
+    would expose `POST /hold` on the node without authentication (open decision F).
+- Leased like any tool (90 minutes by default), renewed by `POST /tools/<ws>/extension-live/renew` from a visible live tab and by
+  `live hold`, removed by `reapTools` when the lease ends. dev-api deletes the live UIPlugin in the same step (§6.2), since a
+  namespaced object in another namespace is not removed with the tool's.
+- **Who may start it:** only a page's caller, which dev-api knows as the person the aggregator vouched for (`req.devCaller`). A start
+  from a workspace pod is refused with "the owner starts the live slot from the Live tab" (decision 3).
+
+**Mounts.** The tools' `WORK_VOLUME`, the hostPath `/var/lib/rancher/dev-workspaces`, at `/workspaces`. The bound checkout is
+`/workspaces/<ws>/dashboard` (the checkout directory is called `dashboard` whatever the repo; see workspace-provision.mjs).
+
+**The `build` container** (node:24, nice 15, ionice idle, and a start gate that waits while `/proc/loadavg`'s one-minute figure is
+over 1.5 × cores; `/proc/loadavg` in a container is the node's):
+- **It installs nothing.** Like the dev-server tool, it waits until the workspace has installed its dependencies
+  (`node_modules/.bin/vue-cli-service`), so `node_modules` has one writer. The shared yarn cache is the tools' `/workspaces/.shared/yarn`.
 - Then, in `pkg/dev-extension`, with the `.shell` symlink made once as `build-pkg.sh` does:
 
   ```bash
   VUE_CLI_SERVICE_CONFIG_PATH=/live-config/vue.config.js \
     vue-cli-service build --target lib index.ts --name dev-extension-live-1.0.0 \
-      --formats umd --dest /dev-workspaces/.live/staging --no-clean --watch
+      --formats umd --dest /workspaces/.live/staging --no-clean --watch
   ```
 
-- `/live-config/vue.config.js` wraps the package's own config the way serve.sh already passes a config. It needs a `package.json` beside it, and the checkout stays untouched.
+- `/live-config/vue.config.js` wraps the package's own config the way the dev-server tool's `dev-config` does, so the checkout stays untouched.
   - It adds `DefinePlugin({'process.env.DEV_CHANNEL': '"live"'})` and sets `optimization.minimize = false`.
-  - It sets `output.chunkFilename = 'chunks/[name].[contenthash:8].js'` and `watchOptions = {ignored: /node_modules/, aggregateTimeout: 1500}`.
+  - It sets `output.chunkFilename = 'chunks/[name].[contenthash:8].js'`, which is needed: today's chunks are named by id
+    (`...umd.min.161.js`), and builds share one flat chunk directory. It sets `watchOptions = {ignored: /node_modules/, aggregateTimeout: 1500}`.
   - It adds a `LiveDonePlugin`. When webpack is `done`:
     - **With errors:** write `status.json {state: 'failed', errors[0..5], at}` and leave `current` alone.
     - **Clean:** copy the entry to `.live/builds/<n>/entry.js`, copy the new chunks into the flat `.live/chunks/` (contenthash names never collide, so a tab still on #43 still finds its chunks), check it, then rename `current.json.tmp` over `current.json`, which is atomic, and write `status.json {state: 'ok', build: n, sha, dirty, ms}`.
@@ -228,16 +321,37 @@ sequenceDiagram
 - **Production mode, unminified, and why.** It is built the way the release is, so prod-only bugs show in live, not after ship (memory `vue-branch-key-prod-only-bug`). Minifying would cost most of the rebuild time.
 - **Type errors** are reported as warnings in the status, not blockers: speed first. The release build blocks on them.
 
-**The `serve` container**, a tiny node server of about 150 lines:
-- `GET /entry.js`: `builds/<current>/entry.js`. A first line is prepended: `window.__devLiveConfig = {build, sha, backends}` (§7.5), so toggling a backend needs no rebuild. Served `Cache-Control: no-cache` with an ETag, so an unchanged build is a 304.
+**The `serve` container**, a small node server of about 150 lines:
+- `GET /entry.js`: **the wrapper around** `builds/<current>/entry.js` (§6.3), served `Cache-Control: no-cache` with an ETag, so an unchanged build is a 304:
+
+  ```js
+  window.__devLiveConfig = { build, sha, backends };      // per request: toggling a backend needs no rebuild (§7.5)
+  (function () {
+    var want = 'stable';
+    try {
+      // The same rule as wantedChannel(), read without writing: the URL first, then this tab's sessionStorage.
+      var q = /[?&]dev-channel=(live|stable)\b/.exec(location.search);
+      want = q ? q[1] : (sessionStorage.getItem('dev.channel') || 'stable');
+    } catch (e) {}
+    if (want !== 'live') {
+      window['dev-extension-live-1.0.0'] = { default: function () {} };   // a stable tab evaluates none of the branch's code
+      return;
+    }
+    /* the build's UMD entry, byte for byte */
+  })();
+  ```
+
 - `GET /chunks/*`: `Cache-Control: immutable`.
 - `GET /status` and `GET /events` (SSE), plus `GET /log/<lines>`. Parameters go in the path, never the query string (memory `rancher-proxy-websocket-query`).
 - `POST /hold/<minutes>`: keep serving the current build while an agent measures. Released automatically.
-- Kept: the last 10 builds, and chunks referenced by them; the rest is swept. About 15–20 MB a build unminified (estimate).
+- Kept: the last 10 builds, and chunks referenced by them; the rest is swept. About 15-20 MB a build unminified (estimate; the
+  released 0.3.802 is 5.3 MB minified for the main file and 31 MB with its maps).
 
 ### 6.2 The second UIPlugin
 
-dev-api creates it while the slot is up, and deletes it when the slot sleeps or stops:
+**Status: Changed** (its endpoint, who writes it, and the rights).
+
+dev-api writes it once the slot's first build is ok, and deletes it when the tool goes:
 
 ```yaml
 apiVersion: catalog.cattle.io/v1
@@ -247,9 +361,9 @@ spec:
   plugin:
     name: dev-extension-live
     version: 1.0.0                     # fixed: id = dev-extension-live-1.0.0 = the UMD global
-    endpoint: /k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-live:80/proxy/entry.js
+    endpoint: /k8s/clusters/local/api/v1/namespaces/dev-<ws>-extension-live/services/http:dev-<ws>-extension-live:80/proxy/entry.js
     noCache: true
-    noAuth: false
+    noAuth: false                      # the entry needs a session; see §4 and §6.3 for the login page
     metadata:
       direct: "true"
       developer: "true"
@@ -257,28 +371,57 @@ spec:
       catalog.cattle.io/display-name: "Dev Extension (live)"
 ```
 
-- **Rights:** dev-api's ClusterRole gains `create` on `uiplugins.catalog.cattle.io`, and `get/patch/delete` with `resourceNames: [dev-extension-live]`. The page installer adds them (`ensureRules`).
-- **The UIPlugin is global, every user's tabs load the entry.** The entry is the gate and does nothing in a stable tab. On this single-person cluster that is acceptable; see the open questions.
+- The endpoint names the bound workspace's tool namespace (a tool's Service is named after its namespace), so a new binding
+  rewrites it.
+- **Rights:** dev-api's ClusterRole has no `catalog.cattle.io` rule today. The plan gave it `create` on `uiplugins`, which cannot be
+  narrowed by name, and `get/patch/delete` with `resourceNames: [dev-extension-live]`. Put them in a **Role in
+  `cattle-ui-plugin-system`** and a RoleBinding to the `dev-api` ServiceAccount, installed by the page through `ensureVersioned` the way
+  step 12's Lease Role is.
+  - What `create` there means: dev-api's account could put a script into every Rancher page. On a one-person cluster where that
+    account already holds cluster-wide `edit` (`dev-api-edit`) it is not a new class of power, but it is a new reach.
+  - The alternative keeps `create` off dev-api: the owner's tab creates the UIPlugin as the person when Start answers, and dev-api only
+    patches and deletes it by name, which the sweep needs with no page open. **Open decision A.**
+- **The UIPlugin is global, and every tab loads the entry** (decision 10). The served wrapper makes that cost a download and nothing more
+  in a stable tab.
 
-### 6.3 The per-tab gate (`index.ts`, both builds)
+### 6.3 The per-tab gate
 
-- Today's `index.ts` body, with all its imports and the three global stylesheets, moves to `main.ts`.
-- Webpack evaluates a module only on its first `require`, so a bundle whose gate returns early injects no CSS, starts no timers and installs nothing.
-- `channel.ts` holds the channel logic. `CHANNEL` is `process.env.DEV_CHANNEL`, which is `'live'` only in dev-live builds and `'stable'` in releases.
-- **The channel holds for the life of the tab** (decision 1). It is read from `sessionStorage` at every page load, never from the URL alone, so route changes inside the dashboard, reloads, cluster switches and Rancher's sign-in redirect all keep a live tab live. `?dev-channel=` only sets it, and only the pill's **Stable ↩** (or `?dev-channel=stable`) ends it. A tab opened from a live tab starts stable, except through **Open live tab**.
+**Status: Changed.** Not built yet (`index.ts` is 115 lines that run at once). Three rules now, not one.
+
+**Rule 1, the stable half (in the released bundle), as planned.** Today's `index.ts` body, with its imports and the three global
+stylesheets, moves to `main.ts`. Webpack evaluates a module only on its first `require`, so a bundle whose gate returns early injects
+no CSS, starts no timers and installs nothing. `channel.ts` holds the channel logic. `CHANNEL` is `process.env.DEV_CHANNEL`, `'live'`
+only in extension-live builds and `'stable'` in releases.
+
+**Rule 2, the live half, moved into the served wrapper** (§6.1). The plan kept the live gate in the branch's own `index.ts`, so an
+experiment that broke `index.ts` or `channel.ts` would have run in every stable tab, the one place the plan promised it never would.
+The wrapper is the serve container's code, not the branch's. The build's own `CHANNEL === 'live'` check stays as a second line.
+
+**Rule 3, one bundle per page.** `window.__devChannel.active` is claimed by whichever bundle initialises its product first, and the
+other returns. This is what makes the local login safe (§4): on a page that is not signed in, a tab whose channel is live gets the
+stable bundle alone, so the stable bundle initialises nothing of the product there, mounts the pill, and waits for sign-in; the live
+bundle then arrives (the shell's second `loadPlugins`, or the SSO bounce) and initialises, or the watchdog falls back after 20 s.
+
+**The channel holds for the life of the tab** (decision 1). It is read from `sessionStorage` at every page load, never from the URL
+alone, so route changes inside the dashboard, reloads, cluster switches and Rancher's sign-in redirect all keep a live tab live.
+`?dev-channel=` only sets it, and only the pill's **Stable ↩** (or `?dev-channel=stable`) ends it. Chrome copies sessionStorage into a
+duplicated tab and into a tab opened by `window.open` without `noopener`, so such a tab is live too; that is still per tab, and the
+pill says which (Appendix B, Phase 3 (e)).
 
 ```ts
-// index.ts
-import { CHANNEL, wantedChannel, liveScriptPending, mountChannelPill, watchLiveOrFallBack, noteFallback } from './channel';
+// index.ts (both builds)
+import { CHANNEL, wantedChannel, claimPage, signedIn, liveScriptPending, mountChannelPill, watchLiveOrFallBack, noteFallback } from './channel';
+import { whenLoggedIn } from './dashboard-app';
 
 export default function(plugin: IPlugin, internal: any): void {
   const want = wantedChannel();   // ?dev-channel= (saved, then stripped) else sessionStorage 'dev.channel', default 'stable'
 
   if (CHANNEL === 'live') {
-    if (want !== 'live') {
-      return;                     // a stable tab: nothing else in this bundle is evaluated
+    // The served wrapper has already given a stable tab an empty plugin; this is the second line.
+    if (want !== 'live' || !claimPage('live')) {
+      return;
     }
-    (window as any).__devChannel = { active: 'live', build: (window as any).__devLiveConfig?.build };
+    (window as any).__devChannel.build = (window as any).__devLiveConfig?.build;
     try {
       require('./main').default(plugin, internal);
     } catch (e) {
@@ -290,24 +433,37 @@ export default function(plugin: IPlugin, internal: any): void {
   }
 
   // The stable bundle.
-  if (want === 'live' && liveScriptPending()) {   // <script id="dev-extension-live-1.0.0"> is in the DOM, or already ran
-    mountChannelPill('waiting');                   // plain DOM, no Vue: works even if the live bundle is broken
-    watchLiveOrFallBack();                         // see 6.4
-    return;
-  }
   if (want === 'live') {
-    noteFallback('the live build is not running');  // no live UIPlugin, or its script already failed
+    mountChannelPill('waiting');                     // plain DOM, no Vue: works even if the live bundle is broken
+    if (!signedIn()) {
+      whenLoggedIn(watchLiveOrFallBack);             // the live bundle comes after sign-in (rule 3)
+      return;
+    }
+    if (liveScriptPending()) {                       // <script id="dev-extension-live-1.0.0"> is on the page, or already ran
+      watchLiveOrFallBack();                         // see 6.4
+      return;
+    }
+    noteFallback('the live build is not running');   // no live UIPlugin, or its script already failed
   }
-  require('./main').default(plugin, internal);
+  if (claimPage('stable')) {
+    require('./main').default(plugin, internal);
+  }
 }
 ```
 
-**Why sessionStorage:**
-- It is per tab and survives a reload, which is exactly "this tab is live".
-- A new tab opens stable unless its link carries `?dev-channel=live`.
-- localStorage would flip every tab.
+**Installers and reconcilers do nothing in a live build.** The list is longer than the plan's, and C4's static test of write sites
+already names every one: its `install` and `reconciler` kinds. That is `installDevResources` (dev-api, external-services-api,
+ui-aggregator-api and its APIService, github-browser, the default App and the tool Apps), `ensureAgent`, `ensureAppsPlusCrds`,
+`ensureCertControllers`, and the Rancher reconcilers step 11 left in the browser (`reconcileUnrendered`, `rerenderIfStale`,
+`stampRendered`, `releaseTerminating`). A test extends that site list: every `install` and `reconciler` site is unreachable when
+`CHANNEL === 'live'`. Everything else a page writes (a token claim, presence, preferences, stages) goes on as in any tab, on shared data.
+
+**Why sessionStorage:** it is per tab and survives a reload, which is exactly "this tab is live". A new tab opens stable unless its link
+carries `?dev-channel=live`. localStorage would flip every tab.
 
 ### 6.4 The escape hatch and the fallback
+
+**Status: As planned**, with rule 3's sign-in path.
 
 **The pill** is mounted by the *stable* bundle's gate in live tabs, as plain DOM in the bottom-left corner: `LIVE #44 · 12 s ago · Stable ↩`.
 - It sits outside the live bundle on purpose: if the agent breaks the drawer, the way back still works.
@@ -317,17 +473,24 @@ export default function(plugin: IPlugin, internal: any): void {
 - `window.__devChannel.active === 'live'` and not `failed`: done.
 - `failed`, the live script's `error` event, or the 20 s timeout: write `sessionStorage['dev.channel.fallback'] = reason` and `location.reload()`.
   - On that reload the gate sees the fallback note, initialises **stable**, and the pill says `live #44 failed to start: <reason> · Retry live`.
-- The timer starts only once signed in (`whenLoggedIn`). Before sign-in, the live entry answers 401 through the proxy, and the shell loads extensions again after authentication (its own comment in `loadAsync`).
+- The timer starts only once signed in (`whenLoggedIn`). Before sign-in the live plugin is either not listed or its entry answers 401,
+  and after a local login the shell loads it then (§4).
 
 **Last resorts:** `?dev-channel=stable`, then Rancher's `?safemode`.
 
 ### 6.5 New builds reaching a live tab
 
-- dev-api follows `dev-live`'s `/events` over one connection, and republishes it as the versioned `/live` record on its existing push channel (`events.ts`).
-- A live tab that is subscribed shows `#45 ready · reload`, or reloads when auto-reload is on and the tab is hidden or idle.
+**Status: Changed** (the push road; decision 6).
+
+- Every dev-api process follows the tool's `/events` over one connection, as each already follows external-services-api's stream, so each
+  pushes to the pages on its own hub. It publishes the versioned `/live` record with `hubPublish`; `/live` joins `WATCHABLE` with a floor.
+- Pages receive it through `streams/hub/proxy` (C5) like every other topic: no aggregator change.
+- A live tab shows `#45 ready · reload`. **It never reloads by itself** (decision 6).
 - A tab under measurement is protected by `POST /hold` (§10).
 
 ### 6.6 Rejected for the switch
+
+**Status: As planned.**
 
 | Option | Why not |
 |---|---|
@@ -335,7 +498,7 @@ export default function(plugin: IPlugin, internal: any): void {
 | Developer Load (not persisted) from the live tab | Loads on top of an already-initialised stable bundle: the same product and routes twice. Lost on reload. |
 | A service worker rewriting `/v1/uiplugins` | Scoping it to `/` needs `Service-Worker-Allowed` on Rancher's origin. A broken worker would capture every tab of Rancher and outlive reloads. |
 | Studio's whole-dashboard dev server with HMR | About 2 GB always on, not the real Rancher, and HTML through the apiserver proxy gets rewritten (README "Share links"). Possibly a later "HMR mode"; not needed for the loop. |
-| A stable-side loader that fetches the live bundle by synchronous XHR and evals it | It would spare stable tabs the download. Kept for later (Phase 5): it needs eval allowed under Rancher's CSP and a sync XHR on the main thread. |
+| A stable-side loader that fetches the live bundle by synchronous XHR and evals it | It would spare stable tabs the download. Kept for later (Phase 8): it needs eval allowed under Rancher's CSP and a sync XHR on the main thread. The served wrapper already spares them everything but the download. |
 
 ---
 
@@ -343,56 +506,89 @@ export default function(plugin: IPlugin, internal: any): void {
 
 ### 7.1 Principles
 
-- **A twin beside the stable one, never in place of it.** Names carry `-live`, and the stable objects are never written by anything live.
-- **Live code reaches the cluster through the shared disk, not a ConfigMap PUT through Rancher's proxy.** No 1 MiB limit, no kubelet ConfigMap sync (up to a minute), no pod roll.
-- **Immutable code directories.** Each live build is `/dev-workspaces/.live/<piece>/<n>/`. A process is started with the *resolved* directory, never a moving symlink. A pointer flip therefore never strands a running process's lazy imports (the 0.3.778 seed-swap bug).
-- **Hot swap with last-good:** start the new copy beside the old, health-check it, switch traffic, stop the old. If the new one fails, keep the old and say why.
-- **Live does no background work of its own.** `DEV_API_ROLE=live` has two effects:
-  - `autoLease()` returns false without touching `lease.json`, so every `auto.holder` job is off.
-  - `server.listen` starts **none** of the every-process loops: no housekeeping, no `restIdle` (which would close the person's idle conversations under live code), no `reconcileTeardown` or `reconcileWorkspaces`, no `reapTools`, no `wsSetupTick` or `wsDeleteTick`, and no supervision of the *stable* agents-api.
-  - Only the read-side followers run (`followAgents` against *its* agents-api, `followGithub`), so pushes to the live tab work.
-  - A test enumerates the timers in `server.listen` and the `auto.holder` sites, so a new loop cannot slip past the gate.
-- **Data is shared, not copied.** Live dev-api reads and writes the same ConfigMaps and `/dev-workspaces` files, so the experiment works on real data.
-  - Its writes happen only on explicit request routes.
-  - A format change must keep the old reader working; that is already the rule (`<name>.pre-refactor` in refactor-plan.md).
-  - See open question 7.
+**Status: Changed.** Steps 10, 12 and 13 changed what "a twin does no background work" and "data is shared" have to mean.
 
-### 7.2 dev-api-live (Phase 3)
+- **A twin beside the stable one, never in place of it.** Names carry `-live`, and the stable objects are never written by anything
+  live. **A twin never carries `app: dev-api`**: the dev-api Service selects that label, so a twin carrying it would take stable traffic.
+- **Live code reaches the cluster through the shared disk, not a ConfigMap.** dev-api now ships gzipped behind a loader (318,793 bytes of
+  the 900,000 the PUT allows), so the 1 MiB limit is further away than it was; a ConfigMap still brings the kubelet's sync delay of up
+  to a minute and a pod roll.
+- **Immutable code directories.** Each live build is `/workspaces/.live/<piece>/<n>/`. A process is started with the *resolved*
+  directory, never a moving symlink, so a pointer flip never strands a running process's lazy imports (the 0.3.778 seed-swap bug).
+- **Hot swap with last-good:** start the new copy beside the old, health-check it, switch traffic, stop the old. If the new one fails,
+  keep the old and say why.
+- **Live does no background work of its own.** `DEV_API_ROLE=live` means:
+  - **The Lease keeper never starts** (`holderLeaseClock` is not scheduled, and the SIGTERM path does not touch the Lease). `auto.holder`
+    therefore stays false, and every holder-only loop and write is off by code that already exists. This matters more than it did: a
+    twin running the keeper could take the Lease in the second a stable roll lets it go, and then every write in the cluster would be made
+    by live code.
+  - **None of the every-process loops:** housekeeping's sweep, `restIdle` (which would close the person's idle conversations under live
+    code), `reconcileTeardown`, `reconcileWorkspaces` and `reapTools`. Setups and removals are holder-only since step 12, so they are off already.
+  - **What runs:** the informer (eight watches, reads only; step 10 found them cheap) and the read-side followers (`followAgents` against
+    *its* agents-api, `followGithub`), so pushes to the live tab work.
+  - A test enumerates every timer started in `server.listen` (about thirty) and every `auto.holder` site, so a new loop cannot slip past the gate.
+- **Writes go where step 12 sends them.** A process without the Lease passes every write but a conversation's typing, keys, thinking and
+  image (and Jira's pass-through) to the holder, which runs **stable** code. That keeps the one writer step 12 bought, and it means a
+  changed write route cannot be tried live by default. The design:
+  - routes the live tree has and the holder lacks are served by the twin (the holder would only 404 them);
+  - routes whose handlers changed are served by the twin only when the owner names them at the switch; the Live panel lists them, since
+    each is a second writer for its state while the experiment runs (**open decision B**).
+- **The holder must believe a twin's forwarded writes.** `holderPeerAt` believes `x-dev-api-from` only from a pod labelled `app=dev-api`.
+  From any other pod the holder's `callerOf` reads the passing pod's namespace, `dev-system`, as a workspace named `system`. So stable
+  dev-api first selects its peers by `app in (dev-api, dev-api-live)` (Phase 6a), which needs no change to its own Deployment.
+- **Data is shared, not copied** (decision 7), and the refactor made more of it safe to share. Preferences are written by key (step 13),
+  so a live tab and a stable tab cannot undo each other's. The stage store has one writer, and a held stage keeps its basis (step 9).
+  Review documents are keyed by repository with an atomic submit (step 14). A format change must still keep the old reader working
+  (`<name>.pre-refactor` in refactor-plan.md), and a branch that changes a stored format is ship-only.
 
-**Objects:** Deployment and Service `dev-system/dev-api-live` (8080), and ServiceAccount `dev-api-live` bound to the existing `dev-api` ClusterRole.
-- If the experiment needs new rights, the live slot's "apply RBAC" button writes a separate ClusterRole `dev-api-live-extra` from the live tree, as the person.
-- The mounts are dev-api's: the workspaces hostPath read-write, and the agent workspace read-only.
-- Rendered by dev-api with the slot's lease.
+### 7.2 dev-api-live (Phase 6b)
+
+**Status: Changed.**
+
+**Objects:** Deployment and Service `dev-system/dev-api-live` (8080), labelled `app: dev-api-live`, running as the **`dev-api`
+ServiceAccount**. Decision 3 says live backends run under the stable services' accounts; a pod can only use an account of its own
+namespace, which is why the twin lives in dev-system rather than in the experiment's tool namespace. It needs no new RBAC.
+- The mounts are dev-api's: the workspaces hostPath read-write, the agent workspace read-only.
+- Rendered by dev-api while the slot is held and the owner has switched dev-api to live; deleted with the slot.
 
 **The supervisor** is node, listening on :8080:
-- On a change under `pkg/dev-extension/dev-api/` or the shared `pkg/dev-extension/*.mjs`, debounced 1.5 s, it runs:
+- On a change under `pkg/dev-extension/dev-api/` or the shared `pkg/dev-extension/*.mjs` it imports, debounced 1.5 s, it runs:
 
   ```bash
-  node scripts/gen-dev-api.mjs --out /dev-workspaces/.live/dev-api/<n>/server.mjs   # new flag; same inlining + terser as the release
-  node --check /dev-workspaces/.live/dev-api/<n>/server.mjs
+  node scripts/gen-dev-api.mjs --out /workspaces/.live/dev-api/<n>/server.mjs   # new flag: the plain packed server, before the gzip and the loader
+  node --check /workspaces/.live/dev-api/<n>/server.mjs
   ```
 
-  It also runs `tests/dev-api-size.test.mjs` against the output, and only warns: this is what would fail at ship (the 900 KB budget).
-- It starts the child on a free port with `PORT`, `DEV_API_ROLE=live`, `AGENTS_API_URL` and `EXT_API_URL` taken from the slot's backend modes (§7.5).
+  It also runs `tests/dev-api-size.test.mjs` against the output and only warns. That budget is far from biting (318,793 of 900,000);
+  the aggregator's is the tight one, and live never changes the aggregator.
+- It starts the child on a free port with `PORT`, `DEV_API_ROLE=live`, `AGENTS_API_URL` and `EXT_SERVICES_URL` taken from the slot's
+  backend modes (§7.5).
 - It health-checks `GET /`, then switches its proxy (HTTP plus WebSocket upgrades, piped as raw bytes after the head) and stops the old child.
 - A child that dies within 60 s of the switch: switch back to the previous good one, and record the crash with the last 40 lines of its log.
 
-**Small changes to dev-api** (Phase 0d):
+**Small changes to stable dev-api** (Phase 6a):
 - The role gate.
-- `AGENTS_API_URL` and `EXT_API_URL` from env, defaulting to today's.
-- The agents-api supervision parameterised by `AGENTS_API_PORT`, `AGENTS_API_SEED` and `AGENTS_API_RUN`, so dev-api-live supervises the *live* agents-api the same way.
+- `EXT_SERVICES_URL` from env; `AGENTS_API_URL` already is.
+- `holderPeerAt` selecting `app in (dev-api, dev-api-live)`.
+- The agents-api supervision parameterised by `AGENTS_API_PORT`, `AGENTS_API_SEED` and `AGENTS_API_RUN`, so dev-api-live supervises
+  the *live* agents-api the same way, and only that one.
 
-### 7.3 external-services-api-live (Phase 3)
+### 7.3 external-services-api-live (Phase 6c, optional)
 
-- The same shape as 7.2 (`gen-ext-api.mjs --out`). It holds GitHub and Jira tokens, so it reads the same secret store under its own ServiceAccount with the same Role.
-- **Off by default.** Two GitHub clients double the GitHub calls the refactor just cut (65 → 19 a minute), and both would poll.
-- When live is on, the live copy must not run the store's pollers unless asked: `EXT_API_ROLE=live` makes it answer requests only.
+**Status: Changed.** Step B landed, and external-services-api runs its GitHub loops in every process (it has no lease of its own:
+"every process runs them") and writes the store's files on the shared disk.
+- So a twin must not run them at all. `EXT_API_ROLE=live` answers requests only, reading the store the stable process writes.
+- **Off by default.** Two GitHub clients would double the calls the refactor cut.
+- B4c's pinned files (automation-events.mjs and the rest) stay byte for byte until its switch, about 2026-11-22. A branch that touches them waits.
+- It holds the tokens, so it runs under `external-services-api`'s own account, as decision 3 has it.
 
-### 7.4 agents-api and the seed (Phase 4)
+### 7.4 agents-api and the seed (Phase 7)
+
+**Status: As planned**, with the facts read again.
 
 **A sibling process in the same agent pod**, so the pod template is untouched:
-- dev-live builds the flat seed with `node scripts/gen-seed.mjs --out-dir /dev-workspaces/.live/seed/<n>` (a new flag).
-- The agent pod sees that directory at `/workspaces/.live/seed/<n>`, because it already mounts the dev-workspaces parent.
+- The build makes the flat seed with `node scripts/gen-seed.mjs --out-dir /workspaces/.live/seed/<n>` (a new flag).
+- The agent pod sees that directory at `/workspaces/.live/seed/<n>`, because it mounts `/var/lib/rancher/dev-workspaces` at `/workspaces` (read today).
 - dev-api-live supervises it with the existing script and env:
 
   ```bash
@@ -400,101 +596,146 @@ export default function(plugin: IPlugin, internal: any): void {
     sh /workspaces/.live/seed/<n>/state-api.sh restart
   ```
 
-- A new Service `dev-agents/agents-api-live` selects `app: agent` on target port 8112, the way `agents-api` targets 8111 without declaring a containerPort. No pod roll, no conversation ended.
-- **Last-good:** dev-api-live keeps the previous `<n>`. A sibling that does not answer `/healthz` within 15 s, or crash-loops under its supervisor three times, is restarted on the previous seed directory.
+- A new Service `dev-agents/agents-api-live` selects `app: agent` on target port 8112, the way `agents-api` targets 8111 without
+  declaring a containerPort (read today). No pod roll, no conversation ended.
+- **Last-good:** dev-api-live keeps the previous `<n>`. A sibling that does not answer `/healthz` within 15 s, or crash-loops under its
+  supervisor three times, is restarted on the previous seed directory.
 
 **What is NOT live-swappable, and why** (these change only by shipping):
-- `boot.sh`, `terminal-tools.sh` and `tmux.conf`: the pod template hash.
-- `shell.sh`, `claude-session.sh`, `chat-hook.mjs` and `sessions.sh` *as panes run them*. Panes call them by absolute `/seed/...` paths, and `sessions.sh` re-execs `/seed/sessions.sh` when run as root.
-  - The live agents-api *does* run its own copy of `sessions.sh` for reads (`${SEED}/sessions.sh`), but as root the re-exec lands on the stable one (memory `dev-extension-agent-seed-is-a-mirror`).
-  - The plan therefore treats sessions.sh as stable-only, and the Live panel says so when the branch touches it.
-- Hook doorbells. `chat-hook.mjs` rings the stable agents-api only, so the live one sees turns on its own tick. Its tick is 5 s rather than 2 s, since every tick runs `sessions.sh states-all` and two instances double that load.
+- `boot.sh`, `terminal-tools.sh` and `tmux.conf`: the pod template hash (`agentBootVersion()`).
+- `shell.sh`, `claude-session.sh`, `chat-hook.mjs` and `sessions.sh` *as panes run them*. Panes call them by absolute `/seed/...` paths,
+  and `sessions.sh` re-execs `/seed/sessions.sh` when run as root (memory `dev-extension-agent-seed-is-a-mirror`). The Live panel says so
+  when the branch touches them.
+- Hook doorbells. `chat-hook.mjs` rings the stable agents-api only, so the live one sees turns on its own tick, 5 s rather than 2 s,
+  since every tick runs `sessions.sh states-all`.
+- **New:** a change to `render-core.mjs` (only the holder renders, so it takes effect on ship, and a `RENDER_VERSION` bump then renders every
+  Installation once); anything in `ui-aggregator-api/` (the cluster's trust base, and an APIService that must never point at a stopped
+  process); and B4c's pinned files.
 
-**The live agents-api works on the person's real conversations.** Typing, rename and end through the live UI go through live code. The Live panel says so, and the agent's verification uses scratch conversations only (§10).
+**The live agents-api works on the person's real conversations.** Typing, rename and end through the live UI go through live code. The
+Live panel says so, and the agent's verification uses scratch conversations only (§10).
 
-**The workspace seed** (skills, rules, CLAUDE.md, layout.mjs in ai-skills-priv) is already live without a release: a commit to ai-skills-priv reaches workspaces within minutes, and the Skills page can override. Nothing new is needed.
+**The workspace seed** (skills, rules, CLAUDE.md, layout.mjs in ai-skills-priv) is already live without a release.
 
 ### 7.5 How a live UI talks to live backends while stable keeps stable
 
-- **Phase 0b:** one module (`channel.ts`) owns every service address: `devApiBase()`, used by the about 10 call sites that now hard-code `http:dev-api:8080`.
-  - A stable build always answers `dev-api`.
-  - A live build answers from `window.__devLiveConfig.backends`, which `dev-live` writes into the entry per request from the slot's modes and each twin's health. For example `{"dev-api": "dev-api-live"}` when dev-api-live is serving, and `dev-api` otherwise.
-- **One acceptance swaps everything** (decision 3). Live backends run under the stable services' accounts; the only gate is the person. An agent never binds the slot or flips a piece to live, and the owner's **Ship** is the acceptance: the UI and every backend changed on the branch reach stable together in one release, never piece by piece.
-- **The decision is per page load, not per call.** Per-call fallback would split reads from writes between two services.
-  - If the live twin dies mid-session, the live tab shows a banner: "live dev-api stopped: reload to use stable dev-api".
+**Status: Changed.** The aggregator is the page's road now, and that settles the design.
+
+- **While every backend is stable** (Phases 1-5), a live tab takes exactly the roads a stable tab takes: writes through
+  `devapis/<area>/proxy`, streams through `streams/<kind>/proxy`, the two big reads through the aggregator's resources, and Kubernetes
+  writes as the person. Nothing about the aggregator changes.
+- **When dev-api is live** (Phase 6), the live build takes **the service-proxy road to `dev-api-live`** for every call to dev-api: reads,
+  writes and the four streams.
+  - That is the road every one of those calls already falls back to (C2-C5), and it carries every ask in the path (0.3.776's lesson,
+    which C5 kept for both roads).
+  - What it costs: dev-api-live records no caller on those writes (no `by`, no `written-by`). On a one-person cluster with C6 skipped that is acceptable.
+  - The aggregator's own Kubernetes writes (a workspace's stop, the five C4b resources) stay on the aggregator, since they are not dev-api's.
+- **One place decides.** `DEV_API` (step 21) becomes `devApiBase()`, which a live build reads from `window.__devLiveConfig.backends`, and the
+  two road modules take their base and their road from it instead of the literal path. That is what remains of the plan's "one
+  service-address module".
+- **Dropped: a live APIService group.** C1 found that while an APIService is unavailable the namespace controller finishes no namespace
+  deletion on the cluster; a twin scaled to nothing between experiments would be exactly that. The twin would also need the aggregator's
+  front-proxy TLS. The service-proxy road needs neither.
+- **One acceptance swaps everything** (decision 3). Live backends run under the stable services' accounts; the only gate is the person. An
+  agent never binds the slot or flips a piece to live. The owner's switch per piece is the one page write live needs on the aggregator
+  (`PUT /live/backends`): about 30 bytes of the 580 left, and a roll of the aggregator (**open decision C**). The owner's **Ship** is the
+  acceptance: the UI and every backend changed on the branch reach stable together in one release.
+- **The decision is per page load, not per call.** Per-call fallback would split reads from writes between two services. If the live twin
+  dies mid-session, the live tab shows "live dev-api stopped: reload to use stable dev-api".
 - **dev-api-live picks its own downstreams** from env: `AGENTS_API_URL=http://agents-api-live.dev-agents.svc:8112` when that piece is live.
-- **Once step C lands (ui-aggregator-api as an APIService), live gets its own group** (for example `v1.live.dev.rancher.io` → `dev-api-live`), so identity forwarding is the same. But see the trap in 7.6: it must be registered only while the live twin is up.
 
 ### 7.6 The traps already found, and how each is avoided
 
-| Trap (memory) | How the live design avoids it |
+**Status: Changed.** Rows updated, and seven new ones from the refactor and from today's reads.
+
+| Trap (memory or step) | How the live design avoids it |
 |---|---|
-| Rancher's proxy refuses a PUT body over 1 MiB, and a failed write left dev-api on old source | Live code never travels in a ConfigMap PUT. The live supervisor runs the size test and warns before ship. |
-| A WebSocket upgrade through Rancher's proxy loses its query string | Every live route (status, log, hold, socket) takes its parameters in the path. dev-api-live's supervisor pipes upgrades byte for byte. |
+| Rancher's proxy refuses a PUT body over 1 MiB, and a failed write left dev-api on old source | dev-api ships gzipped since 0.3.787 (318,793 of 900,000). Live code never travels in a ConfigMap PUT anyway. |
+| A WebSocket upgrade through the service proxy loses its query string | Every live route (status, log, hold, socket) takes its parameters in the path. The page's sockets already do on both roads (C5). |
 | A seed swap strands lazy imports (kubelet `..data` flip) | Immutable `<n>` directories, started by resolved path; no ConfigMap mount for live code. |
-| Two writers: `lease.json`, the stage store, agents-api supervision, rollouts, plus the loops every process runs | `DEV_API_ROLE=live` never claims the lease, starts none of the every-process loops, and never supervises the stable agents-api. A test enumerates both kinds. |
+| Two writers (step 12 made one) | A twin never runs the Lease keeper and starts none of the every-process loops; its writes go to the holder unless named (decision B). A test enumerates the timers and the holder sites. |
+| **A twin carrying `app: dev-api`** | The Service would send stable traffic to live code. Twins are `app: <name>-live`. |
+| **A twin's forwarded writes read as from workspace "system"** | `holderPeerAt` widened to `app in (dev-api, dev-api-live)` before any twin exists (6a). |
 | The agent pod's template hash must not change | Live agents-api is an exec-started sibling plus a Service. No `containerPort`, no env, no mount change. |
-| An older tab overwrites a newer release; two versions fight over App fingerprints and ConfigMaps | Live builds compile every installer to a no-op (`CHANNEL === 'live'`). Phase 0c adds the version order `ensureSourceConfigMap` has to `ensureCurrent` too. |
+| An older tab overwrites a newer release | Done: version labels everywhere (0.3.780, C1's `ensureVersioned`). Live builds still compile every installer and reconciler to nothing, because a branch's version can be higher than stable's. |
+| **A broken gate in the branch reaching stable tabs** | The served wrapper (§6.3, rule 2): a stable tab evaluates none of the branch's code. |
+| **The shell loads plugins again after a local login** | One bundle per page (§6.3, rule 3). |
 | Publishing rolls dev-system pods and kills CDP measurements | The live loop rolls nothing in dev-system. Ship does, so the panel says "a release is rolling dev-system" and `live wait` waits it out. |
-| A down aggregated APIService breaks discovery, so namespace deletion hangs (upstream Kubernetes behaviour, not seen here yet) | No live APIService while the twin can be scaled to 0. Under step C, register the live group only while `dev-api-live` is Ready, and delete it before the twin stops. |
-| A second dev server OOM-kills the workspace pod | dev-live is its own pod and never in the workspace pod. The workspace pod still runs nothing (`sleep infinity`). |
+| A down aggregated APIService stops every namespace deletion | Now C1's analysis, and the reason the aggregator is its own process. Live adds no APIService at all (§7.5). |
+| **The aggregator's budget (580 bytes) and trust base** | No live phase before 6 touches it. The one entry Phase 6 may need is argued there. |
+| A second dev server OOM-kills the workspace pod | The build is its own tool pod, never in the workspace pod, and it installs nothing. The workspace pod still runs nothing (`sleep infinity`). |
+| **0.3.798: 1629 node tests passed, and every PR view was broken in Chrome** | Every phase's live check first shows the positive case, in Chrome, on a view that has content (§14). Page code that differs between node and Chrome gets a Chrome rig, as `tests/step14-page-rig.mjs` does. |
 
 ---
 
 ## 8. Promote: push, then auto-update once the build is complete
 
-**The trigger.** **Ship** in the Live tab, or `live ship`, sends the experiment conversation a message template `ship`, in the same mechanism as `review` / `address-feedback`. The template asks the agent to:
+**Status: Changed** in its pieces (the trigger, where the Job runs, how it gets git credentials, what is verified). The shape stands.
+
+**The trigger.** The owner's **Ship** in the Live tab sends the experiment conversation the `ship` message template, through
+`POST /workspaces` (already on the aggregator's allowlist; `MESSAGE_TEMPLATES` gains `ship`). `live ship` from an agent runs the
+checklist and never ships (decision 3). The template asks the agent to:
 1. rebase on `origin/main`;
-2. run the generators (`gen-dev-api.mjs`, `gen-seed.mjs`, `gen-ext-api.mjs`, `gen-agent-seed.mjs`, `gen-cards.mjs`) and fail if anything was stale;
-3. run `node --test pkg/dev-extension/tests`;
+2. run every `scripts/gen-*.mjs` (seven today: agent seed, cards, certs, dev-api, ext-api, seed, ui-aggregator-api) and fail if anything was stale;
+3. run `node --test pkg/dev-extension/tests` (1629 tests at 0.3.798, the size budgets among them);
 4. bump `pkg/dev-extension/package.json` to one patch above max(main's version, the newest in the charts index);
-5. commit (author `claude@cjackson.dev`, no co-author line, per the owner's rules) and `git push origin HEAD:main`.
+5. commit as the author the owner's rules name for agent commits (memory `dev-extension-commit-author`), with no co-author line, and `git push origin HEAD:main`;
+6. tell dev-api: `POST /live/shipped {sha}` from its pod, an agent's route that needs no allowlist entry.
 
 This is today's rule ("a push without a version bump publishes nothing"), kept.
 
-**The release runner** lives in dev-api and runs on the lease holder only:
-- It watches `main`'s head through external-services-api: one conditional GET every 30 s, rung at once by `live ship`.
-- When `package.json` on main names a version newer than the charts index, it takes the release lock (`/dev-workspaces/.release/lock.json`) and renders Job `dev-system/dev-release-<v>`.
-  - One at a time, ever. Two overlapping publishes once installed 0.3.126 over 0.3.127.
+**The release runner** lives in dev-api and runs on the Lease holder only:
+- It is kicked by `/live/shipped`. A backstop reads `main`'s head every few minutes through external-services-api (which route serves a branch
+  head is to verify).
+- When `package.json` on main names a version newer than the charts index, it takes the release lock (`/dev-workspaces/.release/lock.json`)
+  and renders Job `dev-release-<v>`. One at a time, ever: two overlapping publishes once installed 0.3.126 over 0.3.127.
+- **Where the Job runs: in the experiment workspace's namespace, as its `dev-workspace` account.** Then git's credential helper (B3) answers
+  with the owner's token, as it does for that workspace, and no token is written into the Job. The share builder Job is the precedent (a
+  `trusted-code` exception in C4b), and dev-api's cluster-wide `edit` already lets it make Jobs there (**open decision D**).
 - The Job runs these containers, sharing an emptyDir:
-  1. `alpine/git` clones `dev-extension-priv` at the exact sha. The token comes from the secret store the way `dev-extension-repo`'s sync reads it, or from ext-api's credential helper once step B has it.
-  2. `node:24` (nice 19, the start gate, limits about 3 cpu / 4Gi):
-     - `yarn install --frozen-lockfile` against the shared yarn cache;
-     - `node --test pkg/dev-extension/tests`, which includes the size budgets;
-     - `yarn build-pkg dev-extension`, which is minified and blocks on errors.
+  1. `alpine/git` clones `dev-extension-priv` at the exact sha.
+  2. `node:24` (nice 19, the start gate): `yarn install --frozen-lockfile` against `/workspaces/.shared/yarn`; the tests; `yarn build-pkg
+     dev-extension`, minified and blocking on errors. The plan's 3 cpu / 4Gi is a guess: the share builder needed 12Gi for a whole dashboard,
+     and `build-pkg` took 36 s on the workstation in October. Phase 5b measures it.
   3. `alpine/helm:3.16.3`: `publish-local.sh`'s layout and indexing, minus docker. That script's middle becomes `scripts/release-site.sh`, shared by the workstation and the Job.
   4. `alpine/git`: force-push `charts` as one commit keeping 10 versions, exactly as `publish-local.sh` does.
 - The Job's log streams into the `/live` record's `release` field.
+- A push to `main` that did not come from an experiment (the workstation) is published from the workstation as today (**open decision E**).
 
-**Install, as the current user** (decisions 5 and 9). No Rancher token is handed over, and dev-api gains no catalog rights. The runner publishes, then pushes `release.ready` with the version on `/live`; an open admin tab finishes the install with its own session, `install-local.sh`'s loop ported into the page:
-1. Take the release's `installing` claim, a rev'd write on `/live`, so that of two open admin tabs exactly one upgrades.
-2. Wait until `http://dev-extension-repo.dev-system/index.yaml` lists the version (the runner has already seen it; the tab reads `release.ready`).
-3. Patch the ClusterRepo's `spec.forceUpdate` as the person, the way the page's install step writes today.
-4. POST `/v1/catalog.cattle.io.clusterrepos/dev-extension?action=upgrade` with the tab's own session.
-5. Retry until `uiplugin/dev-extension` reports the version, then record `installed` on `/live`.
-- No admin tab open: the release waits at `needs: an admin page`, and the next admin page load finishes it. "Auto-update once the build is complete" therefore holds whenever the owner has a tab open, which is the case while shipping.
-- Backend installation stays in the browser as well (decision 9): the release Job builds and publishes and installs nothing, so there is one install path, the one every release already takes.
+**Install, as the current user** (decisions 5 and 9). No Rancher token is handed over, and dev-api gains no catalog rights. The runner
+publishes, then pushes `release.ready` with the version on `/live`; an open admin tab finishes the install with its own session. **This is
+new page code**, `install-local.sh`'s loop ported; the page makes no catalog call today:
+1. Take the release's `installing` claim: a write of the `dev-system/dev-release` ConfigMap with the resourceVersion it read, through the
+   install road (Steve, as the person; installation stays in the browser), so that of two open admin tabs exactly one upgrades. It needs
+   no aggregator entry.
+2. Wait until `dev-extension-repo`'s `index.yaml` lists the version (the runner has seen it already; the tab reads `release.ready`).
+3. Patch the ClusterRepo's `spec.forceUpdate` as the person.
+4. POST `/v1/catalog.cattle.io.clusterrepos/dev-extension?action=upgrade` with the tab's own session, with install-local.sh's body.
+5. Retry until `uiplugin/dev-extension` reports the version, then record `installed`.
+- No admin tab open: the release waits at `needs: an admin page`, and the next admin page load finishes it.
+- Backend installation stays in the browser as well (decision 9): the Job builds and publishes and installs nothing.
 
-**The backends** roll the way they always do: the first page that loads the new bundle runs `installDevResources` and `ensureAgent`, with version labels and "never roll on a failed write".
-- The runner pushes `release.installed` to every tab: "0.3.779 installed: reload". The live tab also gets "your change is in stable" when the release contains the live branch's commits (`git merge-base --is-ancestor`, done in the Job).
+**The backends** roll the way they always do: the first page that loads the new bundle runs `installDevResources` and `ensureAgent`, with
+version labels and "never roll on a failed write".
+- The runner pushes `release.installed` to every tab: "0.3.803 installed: reload". The live tab also gets "your change is in stable" when
+  the release contains the live branch's commits (`git merge-base --is-ancestor`, done in the Job).
 - The runner then **verifies** that each piece really took the release:
-  - `dev-api` ConfigMap label `dev.rancher.io/version` = v;
-  - `external-services-api`'s label = v;
-  - agents-api's `X-State-Seed` = the release's seed fingerprint, which the Job writes into `release.json`;
-  - `GET /` on dev-api answers with the new version.
+  - the `dev-api`, `external-services-api` and `ui-aggregator-api` ConfigMaps' `dev.rancher.io/version` = v;
+  - dev-api's `GET /` names v (a field Phase 5a adds; it answers `{"api":"ok"}` today), and the aggregator's `/status.release` is v;
+  - agents-api's `X-State-Seed` matches the release's seed, whose fingerprint the Job writes into `release.json`.
 - It records each check in the release record. That is the "don't trust the pod restart alone" lesson.
 
 ```mermaid
 flowchart TD
-  S["live ship: agent pushes main (version bump)"] --> W["dev-api release runner sees main move"]
-  W --> J["Job dev-release-v: clone, test, build-pkg, chart, push charts"]
+  S["owner's Ship: the agent pushes main (version bump), then /live/shipped"] --> W["dev-api's runner (Lease holder)"]
+  W --> J["Job dev-release-v in dev-&lt;ws&gt;: clone, test, build-pkg, chart, push charts"]
   J -->|fails| JF["nothing published; Live tab shows the log; stable untouched"]
   J --> R["dev-extension-repo serves v (about 15 s)"]
-  R --> I["an admin tab: forceUpdate + ?action=upgrade as the person"]
+  R --> I["an admin tab: claim, forceUpdate, ?action=upgrade as the person"]
   I -->|no admin tab| NT["needs: an admin page; the next admin load completes it"]
   I --> U["UIPlugin dev-extension = v"]
-  U --> B["first page load: installers roll dev-api / ext-api / agent seed"]
-  B --> V{"labels = v and services answer within 10 min?"}
+  U --> B["first page load: installers roll dev-api, ext-api, ui-aggregator-api, agent seed"]
+  B --> V{"labels = v, dev-api and the aggregator say v, seed matches, within 10 min?"}
   V -->|yes| D["done; tabs told to reload; live tab offered stable"]
   V -->|no| RB["pin = last good; UIPlugin back to last good; dev-api restores its own source"]
 ```
@@ -503,32 +744,43 @@ flowchart TD
 
 ## 9. Failure handling: the last good build everywhere
 
+**Status: As planned**, with ui-aggregator-api added and the pin's readers widened.
+
 | Piece | What "good" means | Kept where | Automatic fallback | Where the reason shows |
 |---|---|---|---|---|
-| Live UI build | webpack clean, entry parses, defines its global | `.live/builds/<n>`, `current.json` | A failed build never moves `current`. A bundle that fails at init makes the tab reload onto stable (6.4). | Live tab header, pill, `live status` |
+| Live UI build | webpack clean, entry parses, defines its global | `.live/builds/<n>`, `current.json` | A failed build never moves `current`. A bundle that fails at init makes the tab reload onto stable (6.4). | Live tab header, pill, `live` |
 | Live dev-api / ext-api | `node --check`, `GET /` 200, alive for 60 s | `.live/dev-api/<n>` | The supervisor keeps or reverts to the previous child | `/live.backends[x]` with log tail |
 | Live agents-api | `/healthz` within 15 s, no crash loop | `.live/seed/<n>` | Restarted on the previous `<n>` by dev-api-live | Same |
-| dev-live itself | Pod Ready | Deployment | A pod down means the live script fails, the tab falls back to stable, and the pill offers "Start live" | Pill |
+| The build tool | Pod Ready | The tool's Deployment | A pod down means the live script fails, the tab falls back to stable, and the pill offers "Start live" | Pill |
 | Release build | Tests and build-pkg pass | charts keeps 10 versions | Nothing is published | Ship tab, with the Job log |
 | Release install | UIPlugin flips within 5 min | Previous version still in charts | Retried 6× (install-local's loop), then reported | Ship tab |
 | Released backends | Every label = v, and each service answers its health route within 10 min | Previous source | **Pin rollback**, below | Ship tab and a growl in every tab |
+| ui-aggregator-api | Its new pod Ready (`/readyz`) | The old pod: `RollingUpdate` with `maxUnavailable: 0` leaves it serving, and the APIService stays Available | The pin covers its source like the others | Ship tab |
 
-**The pin rollback** (Phase 2, prepared in Phase 0c):
-- A ConfigMap `dev-system/dev-release` holds `{pin: '0.3.778', reason, at}`. `ensureSourceConfigMap` and `ensureCurrent` read it alongside their existing slim GET. **While a pin is set, only a tab whose `OUR_VERSION` equals the pin writes**, and it may overwrite a *later* stamp. Every other tab writes nothing; that includes the broken release's own tabs, which would otherwise write it back. With no pin, version ordering is unchanged.
-- Without a pin, rollback could not happen at all: the version rule blocks an older bundle from restoring older source. Today's only path is the refactor plan's "rebuild the old tree as the next version", which takes minutes.
-- **When a check fails, the runner:**
-  1. writes the pin;
-  2. upgrades the UIPlugin back to the pinned version (`?action=upgrade`, about 10 s, artifacts already in charts);
-  3. pushes "rolled back to 0.3.778: <reason>".
-- **The dev-api that is still serving** has the old code in memory, because a stalled RollingUpdate with `maxUnavailable: 0` leaves it up. But its mounted `/seed/server.mjs` has already been swapped to the broken source by the kubelet. So dev-api **copies its own source to `/dev-workspaces/.release/<version>/` when it starts**. When the pin names its version and its successor never became Ready, it writes that copy back to the ConfigMap from inside, with no proxy limit. That removes the latent outage of a ConfigMap holding broken code, which the next restart of the surviving pod would otherwise load.
+**The pin rollback** (Phase 5a prepares it, 5c uses it):
+- A ConfigMap `dev-system/dev-release` holds `{pin: '0.3.802', reason, at}`. Every installer that orders by version reads it beside its
+  existing slim read: `ensureSourceConfigMap` (dev-api, external-services-api, ui-aggregator-api), `ensureCurrent` (the agent seed and
+  Deployment) and `ensureVersioned` (roles, Services, the APIService). **While a pin is set, only a tab whose `OUR_VERSION` equals the pin
+  writes**, and it may overwrite a *later* stamp. Every other tab writes nothing, including the broken release's own tabs.
+- Without a pin, rollback could not happen at all: the version rule blocks an older bundle from restoring older source. Today's only path
+  is the refactor plan's "rebuild the old tree as the next version", which takes minutes.
+- **When a check fails, the runner:** writes the pin; upgrades the UIPlugin back to the pinned version (about 10 s, artifacts already in
+  charts); pushes "rolled back to 0.3.802: <reason>".
+- **The dev-api that is still serving** has the old code in memory, but its mounted `/seed` keys have already been swapped by the kubelet.
+  So dev-api **copies its ConfigMap's keys (the loader, `server.mjs.gz.b64`, the seed) to `/dev-workspaces/.release/<version>/` when it
+  starts**, and when the pin names its version and its successor never became Ready, it writes that copy back from inside, with no proxy
+  limit.
 - **Clearing the pin:** the next successful release clears it, or the owner does from the Ship tab.
 
 ---
 
 ## 10. Making the agents aware
 
+**Status: Changed** (decision 3 trims `bin/live`; layout.mjs was read).
+
 **In a dev-extension workspace** (the experiment):
-- **`bin/live`**, written by `layout.mjs` in ai-skills-priv beside `bin/tools`, only when the workspace's repo is `codyrancher/dev-extension-priv`. It calls dev-api's `/live` routes through `$CLAUDE_HARNESS_API`.
+- **`bin/live`**, written by `layout.mjs` in ai-skills-priv beside `bin/tools`, only when the workspace's repo is `codyrancher/dev-extension-priv`.
+  It calls dev-api's `/live` routes through `$CLAUDE_HARNESS_API`. An agent reads and waits; it never binds, switches or ships (decision 3):
 
   ```
   live                    slot, build #, state, serving #, backends, release
@@ -536,33 +788,39 @@ flowchart TD
   live log [n]            last n lines of the build (or of a backend: live log dev-api)
   live url                the entry, and a live-tab URL for the page you name
   live hold [min]         keep serving this build while you measure (default 10, max 30)
-  live backend <piece> live|stable    dev-api, ext-api, agents-api
-  live ship               the ship checklist; refuses with what is missing
-  live stop               release the slot
+  live ship               the ship checklist only: what is missing; the owner's Ship is what ships
   ```
 
-- **`.claude/rules/live.md`**, also from ai-skills-priv, covers:
-  - what is live and what is ship-only (pane scripts, boot.sh, RBAC);
-  - that `live wait` comes before any check;
-  - that the person's own tab is never touched;
-  - the verification steps below.
-- **`pkg/dev-extension/CLAUDE.md` is rewritten** (Phase 0e) for the workspace reality: where things are, the generators, the tests, the size budgets, the one-dev-server rule, and "never run publish-local.sh or install-local.sh from a workspace; ship is `live ship`".
-  - It replaces the Studio-era text that tells an agent a dev server is watching `/app`.
-  - **Verify first** that `layout.mjs` does not overwrite a repo's own `CLAUDE.md` or `.claude/`. If it does, ai-skills-priv needs a per-repo root, since today `AI_SKILLS_ROOT` is rancher-dashboard only.
+  `tools` already shows the slot, and `tools start extension-live` from a workspace is refused (§6.1).
+- **`.claude/rules/live.md`**, also from ai-skills-priv, covers what is live and what is ship-only (§7.4), that `live wait` comes before
+  any check, that the person's own tab is never touched, and the verification steps below.
+- **`pkg/dev-extension/CLAUDE.md` is rewritten** (Phase 0) for the workspace reality: where things are, the seven generators, the tests,
+  the four size budgets, the Lease and write forwarding, the aggregator as trust base, the one-dev-server rule, and "never run
+  publish-local.sh or install-local.sh from a workspace; ship is the owner's".
+- **What layout.mjs does, read today** (ai-skills-priv `3e858310`; the old appendix item 9 is answered):
+  - It writes `CLAUDE.md` only at the tree's root (`/workspaces/<ws>/CLAUDE.md`), so the repo's own `pkg/dev-extension/CLAUDE.md` is untouched.
+  - It removes and rewrites `.claude/skills` and `.claude/rules`, and writes `.claude/settings.json`, **in the checkout as well as the root**.
+    dev-extension-priv tracks no `.claude/` and does not ignore it, so the seed would show as untracked files an agent's `git add -A`
+    could commit. Phase 0 adds `.claude/` to the repo's `.gitignore`.
+  - It lays out the `rancher-dashboard` root for every repository (`DEV_AI_SKILLS_ROOT`), and `withWorkspaceSection` writes
+    rancher/dashboard links. So the tree-root CLAUDE.md of a dev-extension-priv workspace talks about rancher/dashboard, and the package's
+    own CLAUDE.md is what corrects it. A per-repository root in ai-skills-priv is the cleaner fix, later.
 - **dev-api's OpenAPI document** gains the `/live*` operations, so an agent can read them rather than guess.
 
 **In the drawer** (agent pod conversations, no workspace):
-- `session-claude.md` gets a short "Changing the Dev extension itself" section: don't edit from here; use `/live` (curl) to see the slot, and start or continue the experiment through `POST /workspaces` or the Live tab.
+- `session-claude.md` gets a short "Changing the Dev extension itself" section: don't edit from here; read `/live` to see the slot, and
+  continue an experiment through its workspace conversation.
 - That keeps the edits in a workspace pod with namespace-limited rights, where every other agent already works (memory `dev-extension-one-pod-conversations`).
 
-**How an agent verifies its change** (the CDP patterns in use today):
-1. `node --test pkg/dev-extension/tests/<the affected>.test.mjs` in the workspace pod. Cheap, no webpack.
+**How an agent verifies its change** (the CDP patterns in use today, and step 14's lesson):
+1. `node --test pkg/dev-extension/tests/<the affected>.test.mjs` in the workspace pod. Cheap, no webpack. It is not the check: 0.3.798 passed 1629 of them.
 2. `live wait`, then `live hold 10`.
 3. `node $WS/bin/browser.mjs --new-tab "<rancher>/dashboard/c/local/dev/...?dev-channel=live"`.
    - sessionStorage is per tab, so only that tab is live, even though the shared browser's cookies are everyone's.
    - Install the probe with `Page.addScriptToEvaluateOnNewDocument`, or wait about 40 s before the first evaluate: the dashboard's boot blocks the main thread.
-4. Assert `window.__devChannel.build === <n>` first. A `1+1` check alone does not prove the page is on the build.
-5. Check, screenshot, read the axtree. Rules from memory:
+4. Assert `window.__devChannel.active === 'live'` and `.build === <n>` first. A `1+1` check alone does not prove the page is on the build.
+5. **Show the positive case first:** the changed view drawing real content (rows, a finding, a reply), not a view that is empty either way.
+   Then check, screenshot, read the axtree. Rules from memory:
    - select by `data-key`, never by position;
    - the drawer keeps hidden tabs mounted, so target the visible one;
    - never `Emulation.setDeviceMetricsOverride`;
@@ -576,16 +834,20 @@ flowchart TD
 
 ## 11. The Live panel
 
+**Status: As planned**, with decision 6 (no auto-reload switch), decision 3 (the backend switches and Ship are the owner's), and Start/Stop as the tool routes.
+
 **Where it lives:**
-- **A pinned first tab, "Live", in the global drawer** (`components/AgentPanel.vue`, in its `ConversationTabbed`). It is not closable and carries a status dot: grey off, blue building, green ok, amber failed but serving last good, red not serving.
+- **A pinned first tab, "Live", in the global drawer** (`components/AgentPanel.vue`, in its `ConversationTabbed`). It is not closable and
+  carries a status dot: grey off, blue building, green ok, amber failed but serving last good, red not serving.
 - It is in **both** bundles, so the owner can ask and watch from a stable tab.
 - The phone list (`GlobalConversations.vue`) gets a "Live" row that opens the same view.
-- **Admin-only** (decision 5): the Live tab, the pill, **Open live tab**, **Ship** and the install hand-off show only for `isAdminUser`, like the drawer. A non-admin's tabs load the live UIPlugin's gate and nothing else (decision 10).
+- **Admin-only** (decision 5): the Live tab, the pill, **Open live tab**, **Ship** and the install hand-off show only for `isAdminUser`, like
+  the drawer. A non-admin's tabs load the live UIPlugin's wrapper and nothing else (decision 10).
 
 **What it shows:**
 
 ```
-● Live  #44 ok · 8.1 s · 12 s ago   This tab: [Stable|Live]   [Open live tab]   [Auto-reload ☐]
+● Live  #44 ok · 8.1 s · 12 s ago   This tab: [Stable|Live]   [Open live tab]
 lte-dx-chat-pills · live/chat-pills · 3 ahead of main · main moved 2 since       [Stop]
 UI live #44 │ dev-api [stable|live #12 ok] │ ext-api [stable] │ agents-api [stable] │ seed: ship only
 ┌ Ask ─────────────────────────────────────────────────────────┐ context: /dev/c/_/focus · #44
@@ -595,128 +857,390 @@ UI live #44 │ dev-api [stable|live #12 ok] │ ext-api [stable] │ agents-api
 [Build log] [Changes] [Ship]
 ```
 
-- **Ask** sends to the experiment's conversation, in `POST /conversations/{id}/type`, with a context line: the current route, this tab's channel and build.
+- **Start / Stop** are `POST` and `DELETE /tools/<ws>/extension-live`, already forwarded by the aggregator.
+- **Ask** sends to the experiment's conversation (`POST /conversations/{id}/type`), with a context line: the current route, this tab's channel and build.
 - **Build log:** `live log`, with the first error highlighted.
-- **Changes:** the branch's diff against `origin/main`, drawn with the PR tab's diff components (`components/pr/diff.ts`, as WorkspaceReview does). A banner appears when files under `dev-api/`, `ext-api/` or `seed/` changed but that piece is set to stable.
+- **Changes:** the branch's diff against `origin/main`, drawn with the PR tab's diff components (`components/pr/diff.ts`). A banner appears
+  when files under `dev-api/`, `ext-api/` or `seed/` changed but that piece is set to stable, and when the branch touches a ship-only file (§7.4).
 - **Ship:** a checklist (generators fresh, tests, size budgets, version bump, rebased), then the steps of §8 live, then the rollback reason if any.
 
-**Pushed, not polled.** The panel subscribes to `/live` on dev-api's push channel. A hidden tab does no timed work, following the refactor's rule 8.
+**Pushed, not polled.** The panel subscribes to `/live` on dev-api's hub. A hidden tab does no timed work, following the refactor's rule 8.
 
 ---
 
 ## 12. Staying inside this cluster's limits
 
-**The facts:** one node with 12 cores and 62 GiB. The usual killer is CPU starvation from many webpacks rebuilding together (k3s lease renewal fails), not memory. A second webpack in a workspace pod OOM-killed it. The owner capped dev servers at three, so that agents working several issues at once cannot start too many; the live build has its own slot outside them (decision 2).
+**Status: Changed** (the numbers, the slot as a tool cap, the idle stop).
+
+**The facts, read on the evening of 2026-11-15 (02:32Z on the 16th):** one node, 12 cores, 62.1 GiB, a 110-pod ceiling. 52 pods running (31 `lte-` workspaces at
+512Mi each, 7 in dev-system, the agent pod), 1.6 cores and 17.7 GiB in use, 44.4 GiB available, no tool up. The usual killer is CPU
+starvation from many webpacks rebuilding together (k3s lease renewal fails), not memory; a second webpack in a workspace pod OOM-killed it.
+The owner capped dev servers at three; the live build has its own slot outside them (decision 2).
 
 | Consumer | Budget | How it is held to it |
 |---|---|---|
-| `dev-live` watch build | Requests 500m / 1.5Gi, limits 2 cpu / 3Gi (to be measured: a library build of one package, not a dashboard) | nice 15 + ionice idle, the load gate, `aggregateTimeout` 1.5 s, node_modules not watched (inotify) |
-| The release Job | Limits 3 cpu / 4Gi, nice 19 | One at a time. **It shares the reserved "extension build" slot with dev-live:** the runner pauses dev-live's watcher (SIGSTOP the webpack child) for the release's minutes. |
-| The webpack cap | `TOOL_LIMITS` keeps `dev-server: 3` for the agents and gains `extension-build: 1`, reserved for dev-live and the release (decision 2): at most four webpacks on the node | The load gate (1.5 × cores) still holds every build back; the Live tab shows "waiting for the load gate" rather than a slot refusal. |
-| dev-api-live (+ ext-api-live) | About 300 MB each | Leased with the slot, off unless toggled |
-| agents-api on 8112 | About 100 MB, plus `sessions.sh states-all` every 5 s | Off unless toggled. It stops after 30 min with no live tab. |
-| Disk | About 20 MB × 10 builds, plus the seed and dev-api dirs, under 300 MB | Swept by dev-live and the release runner |
-| Stable tabs | Download the live entry while the slot is up: once per new build, a 304 otherwise | The UIPlugin exists only while the slot is up. Phase 5's stub loader would reduce this to about 2 KB. |
+| `extension-live` watch build | Requests 500m / 1.5Gi, limits 2 cpu / 3Gi (to be measured in Phase 1: a library build of one package, not a dashboard; the dev-server tool asks 250m / 1Gi and may use 2 cpu / 6Gi) | nice 15 + ionice idle, the load gate, `aggregateTimeout` 1.5 s, node_modules not watched (inotify) |
+| The release Job | Limits to be measured (Phase 5b), nice 19 | One at a time. It shares the `extension-live` slot: the runner pauses the watch (SIGSTOP the webpack child) for the release's minutes. |
+| The webpack cap | `TOOL_LIMITS`: `dev-server: 3`, `extension-live: 1` | At most four leased webpacks. The share builder Job (4 cpu, 12Gi) is outside any cap, so five can run at once; the load gate (1.5 × cores) still holds every build back, and the Live tab shows "waiting for the load gate" rather than a slot refusal. |
+| dev-api-live (+ ext-api-live) | About 300 MB each, plus eight informer watches | Leased with the slot, off unless switched |
+| agents-api on 8112 | About 100 MB, plus `sessions.sh states-all` every 5 s | Off unless switched. It stops after 30 min with no live tab. |
+| Disk | About 20 MB × 10 builds, plus the seed and dev-api dirs, under 300 MB (164 GiB free) | Swept by the tool and the release runner |
+| Stable tabs | Download the live entry while the slot is up: once per new build, a 304 otherwise; evaluate none of it (the wrapper) | The UIPlugin exists only while the slot is up. Phase 8's stub loader would reduce this to about 2 KB. |
 
-**One live slot, cluster-wide**, so there is never more than one dev-extension watch build. A second experiment waits, or replaces the binding. The experiment workspace itself stays `sleep infinity` (7 MB), and the 45-minute workspace idle stop does not apply while it holds the slot.
+**One live slot, cluster-wide** (decision 8): `TOOL_LIMITS['extension-live'] = 1`, so a second experiment is refused with the name of the
+one holding it, and waits or replaces it. The experiment workspace itself stays `sleep infinity`. **The plan's exemption from the
+45-minute idle stop is not needed:** since step 11 dev-api's idle stop applies only to non-`lte` workspaces, so an `lte-` experiment is
+never stopped for idleness. The slot's lifetime is the tool's lease.
 
 ---
 
 ## 13. How it fits the refactor partition
 
+**Status: Changed.** B and C are built, so nothing waits on them.
+
 It adds no parallel stack. Each part goes to the service that already owns that kind of thing:
 
 | Service | Its part in live dev |
 |---|---|
-| **dev-api** (Kubernetes layer, event source, lease holder) | The `/live` record (rev'd, pushed); binding; rendering and leasing `dev-live`, the twins and the live UIPlugin (as with tools); following `dev-live`'s events; the release runner (the install is an admin tab's, decision 5); verification and pin rollback |
-| **ui-aggregator-api** (step C) | The UI's path to `/live/*`. Choosing a backend per tab is the aggregator's job: a live module, registered as its own API group only while it is up (7.6). Until C lands, this is the service-proxy name in `channel.ts`. |
-| **agents-api** | Nothing new for Phases 1–3: the experiment's conversation is an ordinary workspace conversation. Phase 4 runs a second instance, not new code. |
-| **external-services-api** (step B) | `main`'s head for the runner, the charts push credential through its credential helper, and later its own live twin |
-| **The page** | Still installs the stable services (the partition's rule), and finishes each release's catalog upgrade as the person (decision 5). It gains the gate, the pill and the Live tab. Live builds install nothing. |
+| **dev-api** (Kubernetes layer, event source, Lease holder) | The `/live` record (rev'd, pushed on the hub); the `extension-live` tool (rendered, leased, swept with the other tools), the live UIPlugin and the twins; following the tool's events; the release runner on the holder (the install is an admin tab's, decision 5); verification and pin rollback |
+| **ui-aggregator-api** (C1-C5) | Nothing new before Phase 6. Start and Stop ride its `tools` entries and Ship its `workspaces` entry. A live dev-api is reached around it (§7.5), and the backend switch may cost one allowlist entry (decision C). Never live-swapped. |
+| **agents-api** | Nothing new for Phases 0-6: the experiment's conversation is an ordinary workspace conversation. Phase 7 runs a second instance, not new code. |
+| **external-services-api** (B) | Git credentials for the release Job through its helper (B3), a backstop read of `main`'s head, and later an answer-only twin after B4c's switch |
+| **The page** | Still installs the stable services and the tool Apps (the partition's rule), and finishes each release's catalog upgrade as the person (decision 5, new code). It gains the gate, the pill and the Live tab. Live builds install nothing. |
 
-**Sequencing with the refactor:**
-- Phases 0–2 depend on nothing in B or C.
-- Phase 3 is easier after B, because ext-api exists to twin.
-- The live aggregator group waits for C.
-- The `channel.ts` service-name module (0b) is also step C's first move: one place that knows where the UI's backend is.
+**Sequencing with the refactor:** every planned refactor step is done (21 verified on 0.3.802). The one date that matters is B4c's switch
+(about 2026-11-22), before an ext-api twin.
 
 ---
 
 ## 14. Phases
 
-Each phase ships on its own and is verified live before the next, as in refactor-plan.md.
+**Status: Rewritten** into the order to implement now: the smallest safe releasable steps first, each released and verified live before
+the next, as in refactor-plan.md.
 
-| Phase | What | Value | Risk | Verified by |
-|---|---|---|---|---|
-| **0a** | Entry gate (`index.ts` → `channel.ts` + `main.ts`) | Prerequisite; otherwise none | Low: the stable path is the same code behind one `require` | A stable tab behaves identically (`__devCalls` report unchanged). In a page with no live plugin and the channel set to live, stable initialises and notes the fallback. A UMD loaded with the channel stable and `CHANNEL=live` adds no `<style>`, no timers, no requests. |
-| **0b** | One service-address module, plus dev-api downstreams from env | Prerequisite, and step C's first move | Low | Existing tests for dev-api base URLs (stepA3, A5b, A5c) pass against the module |
-| **0c** | Installers: no-op in live builds; version order in `ensureCurrent`; read the `dev-release` pin | **Fixes a live hazard today** (an old tab rewriting the agent seed) | Low to medium: it touches the install path | An older bundle, opened against a newer `agent` ConfigMap, writes nothing. A pinned version may write over a later one. |
-| **0d** | `DEV_API_ROLE=live` (no lease, none of the `server.listen` loops), the parameterised agents-api supervision, and `--out` flags for gen-dev-api, gen-seed and gen-ext-api | Prerequisite | Low | A test lists every `auto.holder` site and every timer started in `server.listen`, and asserts the role gate |
-| **0e** | Rewrite `pkg/dev-extension/CLAUDE.md` | Agents stop following Studio-era instructions | None | Read-through |
-| **1a: first slice** | `/live` record and routes in dev-api; `dev-live` (watch build, last-good server); the `dev-extension-live` UIPlugin; the pill with the toggle; `bin/live` and the rule; the experiment as an `lte-` workspace on dev-extension-priv. Live UI uses stable backends. | **The fast experiment loop** for UI changes: ask in the workspace conversation, a build in seconds, flip this tab, try it, flip back | Low: stable tabs never initialise live code, and the worst case is a fallback reload | A save is serving in under 20 s (measure). A broken edit leaves #n serving and shows the error. A bundle that throws at init makes the tab fall back with the reason. Ten flips each way with no install. A stable tab opened throughout has `window.__devChannel` undefined and no live styles. Load stays under the gate. |
-| **1b** | The Live tab in the drawer (ask, status, log, changes); the phone row; reload prompts; `live hold` | Asking from any page, without opening the workspace | Low | The CDP checks above, from the drawer |
-| **2** | Ship: the `ship` template, the release runner and Job, the install hand-off to an admin tab, verification, pin rollback, dev-api restoring its own source | **Push, then auto-update**, with no workstation and no docker | Medium: a release touches everything. Mitigated by one-at-a-time, tests, size budgets, verification and the pin. | A version-bump-only release end to end. A release whose UI init throws, rolled back by the pin. Backend rollback by unit tests plus a dry run: never break the live dev-api on purpose. |
-| **3** | dev-api-live and ext-api-live, hot swap, per-load backend choice | Backend route changes tried live | Medium: shared data, writes | A new route added live and used by the live tab while a stable tab 404s it. A syntax error keeps the previous child. A crash within 60 s reverts. `lease.json` is never touched by live. |
-| **4** | The agents-api sibling on 8112 from the live seed | agents-api changes tried live | Medium to high: the person's real conversations | Pod age unchanged, conversation count unchanged; a scratch conversation's state read through the live instance; a broken seed reverts in 15 s |
-| **5** | Later: element picker and page-context chips (Studio's "point at what you mean"); in-place swap without reload; the stub entry so stable tabs pay about 2 KB; per-tab build pins; the live aggregator group after step C | Convenience | Varies | Per item |
+**The rules every phase's check follows**, because of 0.3.798: 1629 node tests passed while every pull request view was broken in Chrome,
+and the first live check looked at a view that showed nothing either way.
+- The check first shows the **positive case**: a view drawing real content, the changed thing visibly there. Only then the negatives.
+- It runs **in Chrome**, in a visible tab, after the dev-system pods have settled; page code whose behaviour can differ between node and
+  Chrome gets a Chrome rig before release, as `tests/step14-page-rig.mjs` does.
+- Anything that writes uses a scratch workspace and a scratch conversation, never the owner's own.
 
-**The smallest first slice** is 0a, 0c (just the live no-op), the `/live` part of 0d, and 1a.
-- It delivers ask (in the experiment's conversation), build in seconds, flip one tab, try, flip back, while every other tab stays stable.
-- It needs one ordinary release of the stable bundle, for the gate, the routes and the RBAC, published with today's `publish-local.sh`.
-- Ship stays the workstation flow until Phase 2.
+| Phase | What | Release | Cluster objects |
+|---|---|---|---|
+| **0** | The experiment workspace works, and its agent is told the truth (CLAUDE.md, `.gitignore`) | No | A throwaway workspace only |
+| **1** | The build slot: `extension-live` tool, `/live` record, `bin/live`; reaches no tab | Yes | App `lte-extension-live`; per start a tool namespace, ConfigMap, Deployment, Service |
+| **2** | The entry gate (stable half, one bundle per page), installers silent in live builds | Yes | None |
+| **3** | The live UIPlugin, the wrapper, the pill and Open live tab: the loop works | Yes | UIPlugin `dev-extension-live`; Role and RoleBinding in `cattle-ui-plugin-system` (or decision A) |
+| **4** | The Live tab in the drawer, the reload prompt | Yes | None |
+| **5a** | Rollback prepared: the pin, dev-api's own copy, dev-api saying its release | Yes | ConfigMap `dev-system/dev-release` (only when pinned) |
+| **5b** | The release runner and Job: publish in the cluster | Yes | Job `dev-release-<v>` in `dev-<ws>` |
+| **5c** | The install hand-off, verification, automatic pin rollback | Yes | None new |
+| **6a** | Stable dev-api ready for a twin (role gate, env, peers, `--out`) | Yes | None |
+| **6b** | dev-api-live, and the live build's road to it | Yes | Deployment and Service `dev-system/dev-api-live`; maybe one aggregator entry (decision C) |
+| **6c** | external-services-api-live, answer-only (optional, after B4c's switch) | Yes | Deployment and Service `dev-system/external-services-api-live` |
+| **7** | The agents-api sibling on 8112 | Yes | Service `dev-agents/agents-api-live` |
+| **8** | Later: element picker, in-place swap, the stub loader, per-tab build pins, an HMR mode | Varies | Varies |
+
+**The smallest useful slice is Phases 0-3:** ask in the experiment's conversation, a build in seconds, flip one tab, try, flip back,
+while every other tab stays stable. It takes three ordinary releases published with today's `publish-local.sh`. Phases 1 and 2 do not
+depend on each other; 1 goes first because it reaches no tab and measures the biggest unknowns (build time, memory, chunk names, the
+public path) before any tab depends on them. Ship stays the workstation flow until Phase 5.
+
+### Phase 0: the experiment workspace, and the truth for its agent
+
+- **Changes:** `pkg/dev-extension/CLAUDE.md` rewritten (§10); `.claude/` added to the repo's `.gitignore`. Both are read from the checkout, so
+  no release. Committed to `main`, which every new workspace clones.
+- **Verified live, positive first:** make a throwaway `lte-dx-p0-check` on `codyrancher/dev-extension-priv` from the Create Workspace dialog,
+  with no message.
+  - Its Installation carries `dev.rancher.io/repo=codyrancher__dev-extension-priv` and `dev.rancher.io/kind=other`, and `GET /workspaces/for`
+    finds it. Its setup reaches ready.
+  - `/workspaces/lte-dx-p0-check/dashboard/node_modules/.bin/vue-cli-service` exists: the condition Phase 1's build waits on.
+  - A scratch conversation asked "how do you check a change to dev-api here?" answers with `node --test`, the budgets and "never
+    publish-local.sh", not with "a dev server is watching /app".
+  - Then the negative: `git status --porcelain` in its checkout is empty, with no `.claude/`.
+  - Delete it: the answer's `tokens` shows its Rancher token deleted (step 21), and its namespace is gone in 45 s.
+- **What could break:** nothing of the owner's. **Rollback:** revert the commit.
+
+### Phase 1: the build slot, reaching no tab
+
+- **Changes:**
+  - lte.ts `lteApps()` gains `extensionLiveToolApp()`: the namespace, the `live-config` ConfigMap (the wrapper `vue.config.js`, its
+    `package.json`, the serve script, `LiveDonePlugin`), the Deployment (`build` and `serve`), a ClusterIP Service.
+  - tool-limits.mjs: `'extension-live': 1`.
+  - dev-api: the kind in `TOOL_APPS`, `TOOL_PORTS`, `TOOL_SCHEMES`; the start refused from a workspace; `GET /live` (binding, the tool's
+    state, the build status) as a `WATCHABLE` topic fed by following the tool's `/events`; `POST /live/hold/<min>` (an agent's route, passed to
+    the holder like any write).
+  - ai-skills-priv: `bin/live` (the read verbs) for dev-extension-priv workspaces. Not a dev-extension release.
+- **Verified live, positive first,** on the Phase 0 workspace (made again), with `$B` = `https://rancher.ourhome.dev/k8s/clusters/local`:
+  - The owner starts `extension-live` from the workspace's Tools list. `/tools` shows it, and `/live` goes `building`, then `ok #1`.
+  - `GET $B/api/v1/namespaces/dev-<ws>-extension-live/services/http:dev-<ws>-extension-live:80/proxy/entry.js` answers 200; it begins with
+    `window.__devLiveConfig = {"build":1` and contains `dev-extension-live-1.0.0`. A chunk it names answers 200 with `immutable`, under a
+    contenthash name.
+  - A one-line change to a component's text: `/status` reaches #2. Time it from the save (the 10-20 s target); #1's chunks still answer.
+  - Then the negatives: a syntax error gives `failed` with the first error while `entry.js` answers 304 on the old ETag; a second
+    workspace's start is refused naming the holder; `tools start extension-live` from inside the workspace is refused.
+  - Load: the kubelet summary (`$B/api/v1/nodes/local-node/proxy/stats/summary`) for the tool pod's CPU and peak memory during the cold build,
+    and the node's CPU staying under the gate.
+  - Stop: the tool's namespace is gone.
+- **What could break:** no tab changes. The node is loaded during a cold build (niced and gated). The App appears in Apps Plus.
+  **Rollback:** stop the tool; for the release, publish 0.3.802's code as the next version (the refactor's recipe). The App is left, harmless; delete it by hand.
+
+### Phase 2: the entry gate
+
+- **Changes:** `index.ts` becomes the gate, its body moves to `main.ts`, the logic to `channel.ts`; `DEV_CHANNEL` defined `'stable'` in the
+  release config; the pill as plain DOM, saying "the live build is not running"; every `install` and `reconciler` site silent when
+  `CHANNEL === 'live'`, held by a test extending C4's site list; a Chrome rig that loads the stable UMD and a `CHANNEL=live` UMD of the same
+  tree through the shell's `loadAsync` (async scripts in both download orders, and a second `loadPlugins` after a simulated local login) and
+  asserts exactly one product, no `<style>` from the other and no timers.
+- **Verified live, positive first,** in Chrome after the pods settle:
+  - A stable tab draws My Work's rows (33 today), a review rail's filed findings (`window.__devCalls.prFrames()` moving on a push), and
+    Focus's deck; a scratch conversation's terminal echoes typing. `window.__devChannel` is `{active: 'stable'}`, and
+    `window.__devCalls.report(5)` is within noise of 0.3.802's.
+  - Then `?dev-channel=live` with no live plugin: the same views draw, the pill says the live build is not running, and
+    `sessionStorage['dev.channel']` stays `live` across a reload and a route change.
+  - Then a local sign-out and sign-in in a fresh context with the channel live: one product, the pill waiting, the fallback after 20 s.
+- **What could break:** every tab. This is the entry point, the 0.3.798 class of failure. **Rollback:** publish 0.3.802's code as the next
+  version (about 2 minutes plus a reload); `?safemode` meanwhile.
+
+### Phase 3: the live plugin, the wrapper and the switch
+
+- **Changes:** dev-api writes UIPlugin `dev-extension-live` when the slot's first build is ok, rewrites its endpoint on a new binding, and
+  deletes it when the tool goes (`stopTool`, `reapTools`); the Role and RoleBinding in `cattle-ui-plugin-system`, installed by the page (or
+  decision A's alternative); the serve container's wrapper; the pill's **Live** and **Stable ↩**, **Open live tab**, `watchLiveOrFallBack`;
+  a visible live tab renewing the tool's lease; `.claude/rules/live.md` in ai-skills-priv.
+- **Verified live, positive first:**
+  - The experiment adds a marker stable lacks (a line in the drawer header with `data-testid="live-marker"`). **Open live tab:** the new
+    tab's `window.__devChannel` is `{active: 'live', build: n}` and the marker is drawn, and the views of Phase 2's check draw in it too.
+  - A stable tab opened beside it: `active: 'stable'`, no marker; its network log shows `entry.js` fetched, and nothing of the branch ran
+    (no `live` stylesheet, no extra timers).
+  - Ten flips each way, with no install. `/v1/uiplugins` listed the CR within a measured time of its creation.
+  - Then the negatives: a broken build leaves the live tab on #n; a bundle that throws at init makes the tab fall back with the reason;
+    stopping the tool makes the Extensions page show an error badge and no growl, while stable tabs are unaffected; a local sign-in with the
+    channel live initialises one bundle.
+- **What could break:** every tab downloads the live entry while the slot is up (decision 10); a wrong stable-side gate. **Rollback:** Stop
+  (the UIPlugin goes); by hand, delete `uiplugin/dev-extension-live` in `cattle-ui-plugin-system`; the release recipe.
+
+### Phase 4: the Live tab in the drawer
+
+- **Changes:** `components/AgentPanel.vue` gains the pinned tab; `GlobalConversations.vue` the row; Ask, Build log, Changes, the reload
+  prompt; admin only.
+- **Verified live, positive first:** from a stable tab, the Live tab's build number equals `/live` and the tool's `/status`; Ask in a scratch
+  experiment conversation draws the reply; a save shows `#n+1 ready · reload` in the live tab within the push's latency, and no tab reloads by
+  itself (decision 6). A hidden tab makes no requests (`window.__devCalls` while hidden).
+- **What could break:** the drawer, which every page has. **Rollback:** the release recipe.
+
+### Phase 5a: rollback prepared
+
+- **Changes:** dev-api's `GET /` answers `{api: 'ok', release}`; dev-api copies its ConfigMap's keys to `/dev-workspaces/.release/<v>/` at
+  start; every version-ordered installer reads the pin (§9).
+- **Verified live, positive first:** `GET /` names the release just installed; dev-api's copy exists for it (read through a dev-api route,
+  not a shell). With no pin, the release itself installed as before: every label moved. Then the pin, on a quiet moment: a pin naming the
+  current release makes the next load write nothing and say "pinned"; deleting it restores the rule.
+- **What could break:** the install step of every load, and so every later release. **Rollback:** delete the pin; the release recipe.
+
+### Phase 5b: the release runner and Job
+
+- **Changes:** the `ship` message template; `POST /live/shipped`; the runner on the holder; the Job; `scripts/release-site.sh` shared with
+  `publish-local.sh`.
+- **Verified live, positive first:** a version-bump-only release shipped from a scratch experiment: the Job's log ends with the charts push,
+  `index.yaml` lists the version within 15 s, and `install-local.sh` installs it from the workstation as before. Record the Job's time and
+  peak memory. Then the negative: a failing test publishes nothing, and the log is on `/live`.
+- **What could break:** `charts` is force-pushed with 10 versions, so a wrong layout drops versions. **Rollback:** publish from the
+  workstation as today; the `refactor-backup-charts` tag holds the old layout.
+
+### Phase 5c: install hand-off, verification, automatic rollback
+
+- **Changes:** the page's claim, forceUpdate and upgrade loop as the person; the runner's verification and the pin it writes on failure.
+- **Verified live, positive first:** a version-bump-only release installs itself from the owner's open tab; the ConfigMap labels, dev-api's
+  `GET /`, the aggregator's `/status.release` and agents-api's `X-State-Seed` all say the new release. Then two admin tabs: exactly one
+  upgrades (a no-op upgrade to the installed version). Then a throwaway release whose UI init throws is rolled back by the pin, live.
+- **What could break:** releases themselves. **Rollback:** `install-local.sh` by hand; clear the pin.
+
+### Phase 6a: stable dev-api ready for a twin
+
+- **Changes:** the `DEV_API_ROLE` gate; `EXT_SERVICES_URL` from env; `holderPeerAt` selecting `app in (dev-api, dev-api-live)`; the agents-api
+  supervision parameterised; `--out` for gen-dev-api, gen-ext-api and gen-seed; the test of timers and holder sites.
+- **Verified live, positive first:** stable unchanged: the Lease held and renewed about four times a minute, writes through the aggregator
+  answered by the holder (`servedBy.holder`), the informer's kinds current, `/system/calls`' `forwarded.refused` empty. A role-live process
+  runs only in tests.
+- **What could break:** dev-api's start. **Rollback:** the release recipe.
+
+### Phase 6b: dev-api-live
+
+- **Changes:** dev-api renders the twin's Deployment and Service while switched on; its supervisor; `devApiBase()` and the road modules'
+  choice in the live build; the owner's switch (decision C) and named routes (decision B).
+- **Verified live, positive first:** a read route the experiment adds (`GET /live-probe`, answering the build) answers in the live tab, while
+  a stable tab's same request is a 404; a write route the experiment adds is made by the twin (`x-dev-api-pod` names it), and an unchanged
+  write is made by the holder (`servedBy.holder` true). The Lease's holder and `leaseTransitions` are unchanged, and the twin's `lease`
+  counters show no take. Then the negatives: a syntax error keeps the previous child; a crash within 60 s reverts.
+- **What could break:** shared data written by live code on named routes (decision B). **Rollback:** switch off (the live tab returns to
+  stable dev-api on its next load); delete the Deployment.
+
+### Phase 6c: external-services-api-live (optional)
+
+- After B4c's switch. Answer-only (`EXT_API_ROLE=live`), off by default. **Verified** by a route the experiment adds answering in the live
+  tab, and GitHub calls a minute unchanged on the stable process's counters.
+
+### Phase 7: the agents-api sibling on 8112
+
+- **Changes:** dev-api-live supervises its sibling from `/workspaces/.live/seed/<n>`; Service `dev-agents/agents-api-live`.
+- **Verified live, positive first:** a scratch conversation's state read through the live instance equals the stable one's; then the agent
+  pod's age and container restarts unchanged, the conversation count unchanged, and a broken seed reverting within 15 s.
+- **What could break:** the person's real conversations (§7.4). **Rollback:** stop the sibling; delete the Service.
+
+### Phase 8: later
+
+Element picker and page-context chips (Studio's "point at what you mean"); in-place swap without a reload; the stub entry so stable tabs pay
+about 2 KB; per-tab build pins; an HMR mode. Each is judged on its own.
 
 ---
 
 ## 15. The owner's decisions (2026-11-15)
 
-1. **Per tab,** as long as a live tab stays live while its path changes: the channel is the tab's for its life (§6.3), checked in the appendix (11).
-2. **A reserved slot.** The three dev-server slots are there so agents working several issues do not start too many; `dev-live` and the release share one `extension-build` slot of their own (§12).
-3. **The manual switch is enough.** No narrower account for live backends. The owner accepts the change as a whole, and on that acceptance everything is swapped: the UI and every changed backend, in one release (§7.5).
+**Status: folded in.** Where the body contradicted them it now follows them: decision 3 removed the agent's `live backend` and made
+`live ship` a checklist; decision 6 removed the auto-reload checkbox; decisions 2 and 8 became one `TOOL_LIMITS` entry.
+
+1. **Per tab,** as long as a live tab stays live while its path changes: the channel is the tab's for its life (§6.3), checked in Appendix B (Phase 3 (e)).
+2. **A reserved slot.** The three dev-server slots are there so agents working several issues do not start too many; the live build and the
+   release share one `extension-live` slot of their own (§12).
+3. **The manual switch is enough.** No narrower account for live backends. The owner accepts the change as a whole, and on that acceptance
+   everything is swapped: the UI and every changed backend, in one release (§7.5).
 4. **Push straight to `main`,** with the agent bumping the version.
-5. **Install as the current user,** and show the feature only to admins: no handed-over token; an open admin tab makes the catalog upgrade with its own session (§8, §11).
+5. **Install as the current user,** and show the feature only to admins: no handed-over token; an open admin tab makes the catalog upgrade
+   with its own session (§8, §11).
 6. **Auto-reload off, with a prompt** (the recommendation).
 7. **Live data is shared with stable,** writing only through explicit routes (the proposal; "one for the whole cluster").
 8. **One live slot, cluster-wide** (the recommendation).
-9. **Left to the design: installation stays in the browser.** With decision 5 the install is an admin tab's anyway, so one install path is the cleaner one; the release Job builds and publishes only (§8).
+9. **Left to the design: installation stays in the browser.** With decision 5 the install is an admin tab's anyway, so one install path is
+   the cleaner one; the release Job builds and publishes only (§8).
 10. **The live UIPlugin is loaded by every tab:** fine, the cluster has one person.
 
 The cluster has one person (2026-11-15): nothing here needs a second person's access, and the refactor skips its multi-tenant parts.
+
+**Decisions this refresh raised, settled 2026-11-15** (the owner asked for the plan to be implemented; each follows
+the owner's answers above where they speak to it, else the recommendation; any of them can be revisited):
+- **A. Who creates the live UIPlugin** (§6.2): **the owner's tab, at Start,** as the person (decision 5: install as the
+  current user; decision 9: installation stays in the browser). dev-api only patches and deletes it, by name, so no `create`
+  in `cattle-ui-plugin-system` is granted to it. The slot's sweep deletes it; a slot started with no tab open waits for one.
+- **B. Where a live dev-api's writes run** (§7.1): forwarded to the stable holder by default; routes the live tree adds are
+  served live; changed routes are served live only when the owner names them at the switch.
+- **C. The road of the backend switch** (§7.5): one aggregator allowlist entry (about 30 of the 580 bytes left).
+- **D. Where the release Job runs** (§8): the experiment workspace's namespace as `dev-workspace`, with B3's credential
+  helper; no token in the Job.
+- **E. Pushes that are not experiments** (§8): the workstation keeps publishing those; the runner publishes only what an
+  experiment's Ship pushed.
+- **F. The build tool's Service type** (§6.1): ClusterIP.
 
 ---
 
 ## 16. Deliberately left out
 
+**Status: As planned**, with three additions.
+
 - **Studio's editor surfaces:** change sets, approvals, before/after outlines, the review queue. The owner asked for speed, and Studio's removal says the editor was not wanted.
 - **Hot module replacement** and a whole-dashboard dev server. The real Rancher with a reload is the loop.
 - **Live pane scripts:** `boot.sh`, `terminal-tools.sh`, `tmux.conf`, and `shell.sh`/`sessions.sh`/`claude-session.sh`/`chat-hook.mjs` as panes run them. They change by shipping only.
-- **Live RBAC** beyond a separate `-extra` role applied by the person. Live ClusterRole changes to the stable `dev-api` happen at ship.
+- **Live RBAC.** The twins run under the stable accounts (decision 3); a branch that needs new rights ships them.
+- **Live changes to ui-aggregator-api, and a live APIService group.** The aggregator is the cluster's trust base, and an APIService that can point at nothing stops namespace deletion (§7.5).
+- **Live changes to the renderer's output.** Only the holder renders; `RENDER_VERSION` moves on ship.
 - **Downstream clusters.** Local only, like workspaces now.
-- **Multi-user experiments**, and live sessions for anyone but the owner.
+- **Multi-user experiments, per-person roles,** and live sessions for anyone but the owner (one person; C6 skipped).
 - **A service-worker router**, and editing `@rancher/shell` itself (the old Studio dev pod could; a library build cannot).
 - **GitHub Actions CI.** Actions are disabled on the repo, and the in-cluster runner replaces the workstation docker build.
 
 ---
 
-## Appendix: what to verify, and how
+## Appendix A: read-only facts checked on 2026-11-15
 
-Every check below is read-only or uses scratch objects, and runs before or inside the phase that needs it.
+Each was a GET through Rancher with the owner's token (`https://rancher.ourhome.dev/k8s/clusters/local/...` unless noted), or a read of
+code. Times are UTC: the reads ran on the evening of 2026-11-15 locally, which is 02:20-02:35Z on the 16th.
 
-1. **A direct UIPlugin's listing delay.**
-   - In 1a, create the CR and time `curl $RANCHER/v1/uiplugins | jq '.entries | keys'` until it appears.
-   - Evidence it works at all: Studio's Publish and Apps Plus on this Rancher.
-2. **The loader order on Rancher 2.15.1's served dashboard,** not only shell 3.0.11.
-   - Read the version from `/dashboard/` (the shell build in its JS).
-   - In a live tab, log `document.querySelectorAll('script[data-purpose=extension]')` from an `addScriptToEvaluateOnNewDocument` hook at the moment each plugin's default runs.
-   - If the order differs, the gate falls back to "wait for the live script's load/error event, then reload", which is slower but correct.
-3. **Sign-in.** Load the login page in a fresh CDP context with a live channel and confirm the live entry's 401 is retried after sign-in without a reload (shell comment in `loadAsync`). If it is not, the watchdog's reload covers it.
-4. **The webpack spike, in a throwaway pod or on the workstation:**
-   - Run `vue-cli-service build --target lib --watch` with the wrapper config.
-   - Measure cold and incremental build times and peak RSS.
-   - Confirm `contenthash` chunk names under the lib target, and that the UMD auto public path resolves `chunks/` relative to `entry.js` through the service proxy.
-5. **`--no-clean` with `--watch`.** Confirm vue-cli does not wipe the dest on each rebuild, since LiveDonePlugin copies out of staging.
-6. **The Extensions page with a failing direct plugin.** Confirm it shows an error badge and no growl, by scaling `dev-live` to 0 with the UIPlugin present, in 1a.
-7. **The install hand-off.** The page already makes the catalog upgrade with its own session in today's install step. Confirm that the `installing` claim lets exactly one of two open admin tabs upgrade, with a no-op upgrade to the installed version.
-8. **A down aggregated APIService blocks namespace deletion.** This is upstream Kubernetes behaviour. Confirm it on a throwaway k3s, not this cluster, before step C's live group.
-9. **Whether `layout.mjs` overwrites a repo's own `CLAUDE.md` / `.claude/`.** Read layout.mjs, and lay out a scratch dev-extension-priv workspace.
-10. **The cost of a second agents-api** in the agent pod: `GET /system/calls` and `/served` on both, for 10 minutes, with one live tab open.
-11. **A live tab stays live** across route changes inside the dashboard, a reload, a cluster switch and the sign-in redirect (decision 1), in 1a, by reading `window.__devChannel` after each.
+1. **Rancher:** `v2.15.1` (`/rancherversion`, GitCommit `8c257d74`, not Prime). `ui-dashboard-index` is
+   `https://releases.rancher.com/dashboard/release-2.15/index.html` and `ui-offline-preferred` is `dynamic`; `/dashboard/` serves
+   `js/index.2a475252.js` (4,745,922 bytes). Kubernetes is k3s `v1.36.2+k3s1` on SUSE Linux Enterprise Server 15 SP7.
+2. **The served loader** matches shell 3.0.11: one synchronous `forEach` over the listed plugins calling `loadPluginAsync`; `direct === 'true'`
+   loads the endpoint itself; `loadAsync` skips an id already on the page, appends an `async` script with `data-purpose="extension"`, calls
+   `default` synchronously on load, and removes the element on error. The plugin boot runs once at start (it is one of the app's init
+   plugins); shell 3.0.11's login page calls `loadPlugins` again after a local login.
+3. **`/v1/uiplugins`** answered 200 in 22 ms with one entry, `dev-extension` 0.3.802, `noAuth: true`, endpoint
+   `http://10.43.200.80/extensions/dev-extension/0.3.802`. **Anonymously** it answers 200 with the same entry.
+4. **UIPlugin objects:** one, `cattle-ui-plugin-system/dev-extension`, Helm-managed, `noCache: false`, `noAuth: true`, no `direct` or
+   `developer` metadata, `cacheState: cached`, `observedGeneration` 752. **No `direct` or `noCache` UIPlugin exists today.**
+5. **The node** (`api/v1/nodes`, and the kubelet's `stats/summary` through `nodes/local-node/proxy`): 12 cores, 65,166,836 Ki (62.1 GiB),
+   110 pods, all allocatable. At 02:32Z: 1.64 cores in use, working set 17.7 GiB, 44.4 GiB available, 164 GiB of 457 GiB disk free, 18,562
+   processes. `metrics.k8s.io` answers 404 (no metrics-server); the load average is not in any API, so the load gate reads `/proc/loadavg`.
+   The busiest pods: the agent pod (550m, 3.7 GiB), github-browser (38m, 1.6 GiB), dev-api (7m, 74 MiB).
+6. **Pods:** 52 Running and 4 Succeeded; 31 in `dev-lte-*` namespaces (32 containers request 512Mi), 7 in dev-system, 1 in dev-agents,
+   2 legacy workspaces. **No tool namespace** (`dev.rancher.io/tool`).
+7. **TOOL_LIMITS:** `{ 'dev-server': 3 }` in tool-limits.mjs, and dev-api's live `/tools` answers `limits: {"dev-server": 3}` with no tools.
+8. **Releases installed:** the `dev-api`, `external-services-api` and `ui-aggregator-api` ConfigMaps and `dev-agents/agent` are all labelled
+   `dev.rancher.io/version: 0.3.802`. dev-api's ConfigMap keys are `seed.json.gz.b64`, `server.mjs` (the loader), `server.mjs.gz.b64` and
+   `version`. The Helm App `dev-extension` is deployed at 0.3.802. ClusterRepo `dev-extension` is `http://10.43.200.80`, last
+   `forceUpdate` 02:20:54Z; `dev-extension-repo`'s `index.yaml` lists 0.3.793 to 0.3.802.
+9. **dev-system:** Deployments `dev-api`, `external-services-api`, `ui-aggregator-api` (RollingUpdate), `dev-extension-repo`, `dev-vpn`,
+   `github-browser`, `figma-mcp`; every one 1/1. The `dev-api` Service and Deployment select `app: dev-api`; dev-api mounts the workspaces
+   hostPath at `/dev-workspaces`, its ConfigMap at `/seed`, the agent workspace read-only and `dev-api-templates`.
+10. **The Lease** `dev-api-holder`: held by `dev-api-5b4dc4ff4f-n8nxc@10.42.0.103`, `leaseTransitions` 7, renewed seconds before the read.
+    dev-api's `/system/calls` says it holds it, and all nine informer kinds are current (42 Installations, 33 workspace namespaces, 0 tool
+    namespaces, 14 Apps).
+11. **ui-aggregator-api** `/status`: release 0.3.802, ready, serving, the APIService exists and is trusted. Its size is 91,420 bytes as sent,
+    580 left of 92,000 (`tests/ui-aggregator-api-size.test.mjs`).
+12. **RBAC:** dev-api's ClusterRole has no rule for `catalog.cattle.io` (no `uiplugins`, no `clusterrepos`). dev-api's account is bound to
+    `dev-api` and, through `dev-api-edit`, to cluster-wide `edit`.
+13. **dev-api's `GET /`** answers `{"api":"ok"}` with `X-Dev-Api-Pod`; no route reports its release. agents-api answers `X-State-Seed`.
+14. **The experiment's repo:** no Installation is labelled `dev.rancher.io/repo=codyrancher__dev-extension-priv`. The 14 Apps include
+    `lte-dev-server`, `lte-storybook`, `lte-rancher` and `lte-firefox`.
+15. **The agent pod** mounts `/var/lib/rancher/dev-workspaces` at `/workspaces` and its seed ConfigMap at `/seed`; the Deployment is labelled
+    0.3.802. Service `agents-api` maps 8111 to 8111 and selects `app: agent`. `state-api.sh` reads `SEED`, `STATE_API_RUN` and `STATE_API_PORT`.
+16. **The bundle:** 0.3.802's main file is 5,324,541 bytes through `/v1/uiplugins/.../plugin/`; its chunks are named by id; `dist-pkg` holds
+    31 MB with maps. The last logged workstation `build-pkg` (2026-10-12) took 35.9 s.
+17. **Code:** `index.ts` has no gate; `ensureCurrent` orders by release (0.3.780); `DEV_API`/`devApiOn` are the page's one address (step 21);
+    `AGENTS_API_URL` is read from env and `EXT_SERVICES_URL` is not; no generator has `--out`; no page code calls `?action=upgrade` or
+    `forceUpdate`; `MESSAGE_TEMPLATES` is `review`, `review-again`, `address-feedback`, `fix`.
+18. **layout.mjs** (ai-skills-priv `3e858310`, read through the GitHub API): see §10. dev-extension-priv tracks only
+    `pkg/dev-extension/CLAUDE.md` of those files, and its `.gitignore` names only `node_modules/` and `dist-pkg/`.
+
+## Appendix B: what each phase must verify first
+
+"Now" marks what was answered read-only today (Appendix A); the rest needs the phase's own objects, and each runs before or inside the
+phase that needs it, read-only or on scratch objects.
+
+**Phase 0**
+- (a) An `lte-` workspace on dev-extension-priv prepares: clone, dependencies installed, `node_modules/.bin/vue-cli-service` present. Needs a throwaway.
+- (b) **Now:** layout.mjs leaves the repo's own CLAUDE.md alone and writes `.claude/` into the checkout (§10). This was the old item 9.
+
+**Phase 1**
+- (a) The webpack spike, in the tool pod itself: cold and incremental build times, peak memory, contenthash chunk names under the lib target,
+  and that the UMD's automatic public path resolves `chunks/` relative to `entry.js` through the service proxy. Old item 4.
+- (b) `--no-clean` with `--watch`: vue-cli does not wipe the destination on each rebuild. Old item 5.
+- (c) The service proxy passes `Cache-Control: no-cache`, the ETag and a 304 through Rancher's proxy for `entry.js`.
+- (d) **Now:** the node's capacity and today's load (A5, A6), and `TOOL_LIMITS` (A7).
+
+**Phase 2**
+- (a) **Now:** the loader order on Rancher 2.15.1's served dashboard holds (A2); the scripts are `async`, so the gate handles both orders. Old item 2.
+- (b) **Now, from source:** a local login loads plugins a second time (shell 3.0.11's login page). The Chrome rig exercises it before release.
+
+**Phase 3**
+- (a) How long `/v1/uiplugins` takes to list a new direct CR. Old item 1. **Now:** none exists today, so the first one is the test (A4).
+- (b) Whether the anonymous listing leaves out a `noAuth: false` plugin. **Now:** the anonymous listing answers, and today's only plugin is `noAuth` (A3).
+- (c) Sign-in: a local login in a fresh context with the channel live initialises exactly one bundle; an SSO login loads both at boot. Old item 3.
+- (d) The Extensions page with a failing direct plugin shows an error badge and no growl, by stopping the tool with the UIPlugin present. Old item 6.
+- (e) A live tab stays live across route changes, a reload, a cluster switch and the sign-in redirect (decision 1), read from `window.__devChannel`
+  after each; and which channel a duplicated tab and a ctrl-clicked link get. Old item 11.
+
+**Phase 5**
+- (a) The release Job's time and peak memory for `yarn install`, the tests and `build-pkg` in the cluster. **Now:** a workstation build took 36 s in October (A16).
+- (b) B3's credential helper answers a Job pod running as `dev-workspace` in the workspace's namespace, as it answers the workspace's own pod.
+- (c) Which external-services-api route reads a branch head, for the runner's backstop.
+- (d) The install hand-off: of two open admin tabs exactly one upgrades, with a no-op upgrade to the installed version. Old item 7.
+  **Now:** the page makes no catalog call today, so this is new code (A17).
+
+**Phase 6**
+- (a) A twin with `DEV_API_ROLE=live` takes no Lease and starts none of the every-process loops (tests, then its counters live).
+- (b) A write the twin forwards is credited to its first caller by the holder once `holderPeerAt` is widened.
+- (c) Old item 8 is retired: no live APIService is planned. C1 already established why an unavailable one stops namespace deletion.
+- (d) For 6c: the stable external-services-api's GitHub calls a minute are unchanged with an answer-only twin running.
+
+**Phase 7**
+- (a) The cost of a second agents-api in the agent pod: `GET /system/calls` and `/served` on both, for 10 minutes, with one live tab open. Old item 10.
+- (b) **Now:** the agent pod's mounts, the `agents-api` Service's selector and `state-api.sh`'s parameters (A15).
