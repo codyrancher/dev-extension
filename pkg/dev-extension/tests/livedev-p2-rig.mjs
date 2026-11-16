@@ -337,6 +337,8 @@ const NEWS_NS = 'dev-lte-rig-extension-live';
 let rigRegistrar = [];
 // The live tool's log as dev-api's tool log route answers it (Phase 4's drawer: Build log).
 let rigLog = '';
+// The release pin as `dev-system/dev-release` answers it (Phase 5a): a version, or null for no ConfigMap at all.
+let rigPin = null;
 // The conversation dev-api's workspace service answers an Ask with (Phase 4's drawer: Ask).
 const RIG_ASKED = 'p-lte-rig_live-1';
 const RIG_EXPERIMENT = {
@@ -482,6 +484,11 @@ const server = http.createServer(async(req, res) => {
     res.end(viaAggregator ? '{"error":"the rig serves nothing here"}' : JSON.stringify({
       name: asked.name, created: false, app: 'lte-workspace', repo: 'codyrancher/dev-extension-priv', conversation: { id: RIG_ASKED, title: 'Live dev', reused: false, delivery: 'queued' }, setup: null,
     }));
+  } else if (p === '/k8s/clusters/local/v1/configmaps/dev-system/dev-release') {
+    // The release pin (Phase 5a), read once a page load by the installers, as the person through Steve.
+    requests.push({ method: req.method, path: p, at: Date.now() });
+    res.writeHead(rigPin ? 200 : 404, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(rigPin ? { id: 'dev-system/dev-release', data: { pin: rigPin } } : { error: 'no pin here' }));
   } else if (req.method === 'POST' && p === '/k8s/clusters/local/v1/catalog.cattle.io.uiplugins') {
     // The live UIPlugin, made by the tab as the person, through Steve (decision A).
     requests.push({ method: req.method, path: p, at: Date.now() });
@@ -512,7 +519,25 @@ const server = http.createServer(async(req, res) => {
     upstream.on('error', () => res.writeHead(502).end());
     upstream.end();
   } else {
-    requests.push({ method: req.method, path: p, at: Date.now() });
+    // A write's object is named too (Phase 5a): the installers write into the same collections, and which object a
+    // POST made is in its body.
+    let name = '';
+
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      const chunks = [];
+
+      for await (const chunk of req) {
+        chunks.push(chunk);
+      }
+      try {
+        name = String(JSON.parse(Buffer.concat(chunks).toString('utf8'))?.metadata?.name || '');
+      } catch (e) {
+        // Not JSON: named by its path alone.
+      }
+    }
+    requests.push({
+      method: req.method, path: p, at: Date.now(), name,
+    });
     res.writeHead(404, { 'content-type': 'application/json' });
     res.end('{"error":"the rig serves nothing here"}');
   }
@@ -1018,6 +1043,87 @@ const SCENARIOS = [
       expect(/^ok #3 · #4 failed: pkg\/dev-extension\/components\/SomeVery/.test(m.live?.detail || ''), `the failed compile's first error, wrapped (${ m.live?.detail })`);
     },
   },
+  // ── Phase 5a ─────────────────────────────────────────────────────────────────────────────────────
+  {
+    name: 'menu-pinned', why: 'an admin\'s stable tab, first with no pin: no pin said, the agent\'s installer writes, the pin read once; then reloaded while dev-system/dev-release pins another release: the Dev menu\'s Live section says so, __devCalls.pin() names the installer it held back, nothing is written, and the pin was read once',
+    signedIn: true, admin: true, listing: { signedIn: [stableEntry(0)] },
+    before: () => {
+      rigPin = null;
+      rigLive = SLOT_OFF;
+      rigRegistrar = [RIG_EXPERIMENT];
+    },
+    script: async({ load, page }) => {
+      const PIN_PATH = '/k8s/clusters/local/v1/configmaps/dev-system/dev-release';
+      const probeOf = 'JSON.parse(JSON.stringify((window.__devCalls && window.__devCalls.pin && window.__devCalls.pin()) || null))';
+      // The installers run after the sign-in, beside the menu: given until the pin has been read and they have answered.
+      const settled = async(test) => {
+        let probe = null;
+
+        for (let i = 0; i < 60 && !test(probe); i++) {
+          await wait(250);
+          probe = await page.js(probeOf);
+        }
+        await wait(1500);
+
+        return page.js(probeOf);
+      };
+      const since = (from) => ({
+        pinReads: requests.slice(from).filter((r) => r.method === 'GET' && r.path === PIN_PATH).length,
+        named:    requests.slice(from).filter((r) => r.method !== 'GET' && r.method !== 'HEAD').map((r) => `${ r.method } ${ r.path } ${ r.name || '' }`.trim()),
+      });
+
+      // No pin first: the positive case, and what the same load writes in this rig.
+      const first = await load();
+      const mountedFirst = await openMenu(page);
+
+      await page.js(VISIBLE);
+      const plain = await menuWait(page, (m) => m.live?.kind === 'idle', 15_000);
+      const probePlain = await settled((p) => !!p?.read);
+      const unpinned = since(0);
+
+      // Then pinned, after a reload: the pin is read once a page load, so the next load is the one that obeys it.
+      const mark = requests.length;
+
+      rigPin = '0.0.1';
+      const after = await load({ boots: 2 });
+      const mounted = await openMenu(page);
+
+      await page.js(VISIBLE);
+      const menu = await menuWait(page, (m) => !!m.live?.pin, 15_000);
+      const probe = await settled((p) => (p?.skipped || []).length > 0);
+      const pinned = since(mark);
+
+      rigPin = null;
+      rigLive = null;
+      rigRegistrar = [];
+
+      return {
+        first, mountedFirst, plain, probePlain, unpinned, after, mounted, menu, probe, pinned,
+      };
+    },
+    verify: (out, expect) => {
+      // What only the version-ordered installers write. In this rig the shell runs main.ts's ensureAgent after the
+      // sign-in, and records the product's init (installDevResources) without running it: the node tests run those.
+      const AGENT_WRITES = /^(POST|PUT) \/k8s\/clusters\/local\/v1\/(namespaces|serviceaccounts|rbac\.authorization\.k8s\.io\.clusterrolebindings|configmaps|apps\.deployments|services)\S* (dev-agents|agent|agents-api|dev-agents-cluster-admin)$/;
+      const ORDERED_WRITES = [AGENT_WRITES, /ui-aggregator-api|apiregistration|customresourcedefinitions/, /^(POST|PUT) \S*configmaps\S* (dev-api|external-services-api)$/];
+      const agentHeld = 'Namespace dev-agents, ServiceAccount agent, ClusterRoleBinding dev-agents-cluster-admin, ConfigMap agent, Deployment agent, Service agents-api';
+
+      expect(out.mountedFirst === `mounted ${ STABLE_ID }` && out.mounted === `mounted ${ STABLE_ID }`, `DevShell from the stable product, both loads (${ out.mountedFirst }, ${ out.mounted })`);
+      // No pin: nothing said, nothing held back, and the agent's installer writes (the check can see its writes).
+      expect(out.plain.live?.kind === 'idle' && out.plain.live.pin === '', `no pin: the section with no pin line (${ JSON.stringify(out.plain.live) })`);
+      expect(out.probePlain?.read?.state === 'none' && out.probePlain.stops === false && (out.probePlain.skipped || []).length === 0, `no pin: __devCalls.pin() read none and held nothing back (${ JSON.stringify(out.probePlain) })`);
+      expect(out.unpinned.named.some((w) => AGENT_WRITES.test(w)), `no pin: the agent's installer wrote (${ JSON.stringify(out.unpinned.named) })`);
+      expect(out.unpinned.pinReads === 1, `no pin: the pin read once, the menu's ask included (${ out.unpinned.pinReads })`);
+      // Pinned to another release: said, held back, nothing written, read once.
+      expect(out.menu.live?.kind === 'idle' && out.menu.live.pin === 'pinned to 0.0.1 · this tab installs nothing' && out.menu.live.pinStops === 'true', `pinned: the section says so under the slot's line (${ JSON.stringify(out.menu.live) })`);
+      expect(out.probe?.stops === true && out.probe.read?.pin === '0.0.1' && out.probe.release === VERSION, `pinned: __devCalls.pin() read 0.0.1, this tab ${ VERSION } (${ JSON.stringify(out.probe) })`);
+      expect(JSON.stringify(out.probe?.skipped) === JSON.stringify([agentHeld]), `pinned: the agent's installer held back, by its objects (${ JSON.stringify(out.probe?.skipped) })`);
+      expect(!out.pinned.named.some((w) => ORDERED_WRITES.some((re) => re.test(w))), `pinned: nothing of the version-ordered installers' written (${ JSON.stringify(out.pinned.named) })`);
+      expect(out.pinned.named.length === 0, `pinned: nothing written at all by this idle tab (${ JSON.stringify(out.pinned.named) })`);
+      expect(out.pinned.pinReads === 1, `pinned: the pin read once for the load (${ out.pinned.pinReads })`);
+      expect(out.after.boots === 2 && out.after.channel?.active === 'stable', `one reload, the check's own (${ out.after.boots - 1 })`);
+    },
+  },
   // ── Phase 4 ──────────────────────────────────────────────────────────────────────────────────────
   {
     name: 'drawer-live', why: 'an admin\'s stable tab while the slot serves #1 and #2 failed: the chord opens the drawer on its pinned Live tab, which says what the Dev menu says; Ask is one POST /workspaces with the context line; Build log marks the first error; Changes and Ship draw; hidden, the tab reads nothing, and on coming back it reads what moved; nothing reloads',
@@ -1175,6 +1281,8 @@ const MENU = `(() => {
       kind: live.dataset.kind,
       state: text(live.querySelector('[data-testid="dev-menu-live-state"]')),
       detail: text(live.querySelector('[data-testid="dev-menu-live-detail"]')),
+      pin: text(live.querySelector('[data-testid="dev-menu-live-pin"]')),
+      pinStops: (live.querySelector('[data-testid="dev-menu-live-pin"]') || { dataset: {} }).dataset.stops || '',
       starts: [...live.querySelectorAll('[data-testid="dev-menu-live-start"]')].map((b) => b.dataset.workspace),
       actions: [...live.querySelectorAll('a[data-testid], button[data-testid]')].map((e) => e.dataset.testid.replace('dev-menu-live-', '')).filter((a) => a !== 'start'),
       rows: [...live.querySelectorAll('.live-menu__item')].map((e) => rect(e).height),

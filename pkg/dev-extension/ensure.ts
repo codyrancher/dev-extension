@@ -9,7 +9,7 @@
 // given, nothing anywhere reports a mismatch, and the source or the version being advertised
 // stops being the one that is running. So an object that carries generated content records a
 // fingerprint of that content, and is replaced when the fingerprint no longer matches.
-import { devFetch, laterThan, VERSION_LABEL } from './api';
+import { devFetch, laterThan, VERSION_LABEL, installPinned } from './api';
 import { CHANNEL } from './channel';
 import { objectPath, createIfAbsent } from './pod';
 
@@ -55,6 +55,14 @@ export function contentVersion(parts: string[]): string {
  * predates this keeps its old behaviour.
  */
 export async function ensureCurrent(steps: InstallStep[]): Promise<void> {
+  /*
+   * The release pin (release-pin.mjs): one naming another release leaves every object here as the pinned release
+   * made it, and makes none that is missing either, since what this tab would make is another release's, set down
+   * beside the pinned one's objects.
+   */
+  if (await installPinned(steps.map((step) => step.label).join(', '))) {
+    return;
+  }
   for (const step of steps) {
     if (await createIfAbsent(step) === 'created') {
       continue;
@@ -83,6 +91,10 @@ export async function ensureCurrent(steps: InstallStep[]): Promise<void> {
 async function replaceIfStale(step: InstallStep): Promise<void> {
   // A live build never writes this: its version can outrank the release's (channel.ts).
   if (CHANNEL === 'live') {
+    return;
+  }
+  // The release pin (release-pin.mjs), asked again here because this is where the version order is decided.
+  if (await installPinned(step.label)) {
     return;
   }
 

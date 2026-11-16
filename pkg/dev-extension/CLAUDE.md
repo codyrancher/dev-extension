@@ -82,12 +82,12 @@ server's one scope. So:
 
 ## How to test
 
-`node --test pkg/dev-extension/tests/*.test.mjs` (`yarn test` is the same): 1,780 tests at live dev's Phase 4,
+`node --test pkg/dev-extension/tests/*.test.mjs` (`yarn test` is the same): 1,799 tests at live dev's Phase 5a,
 about a minute. Run the affected file first: `node --test pkg/dev-extension/tests/<name>.test.mjs`.
 
 The size budgets, as the page's PUT carries each source through Rancher's proxy, which refuses a body
 over 1 MiB and leaves the service on its old source:
-- **dev-api: 900,000 bytes as sent** (its loader, its gzipped server and the agent seed; about 320,000
+- **dev-api: 900,000 bytes as sent** (its loader, its gzipped server and the agent seed; about 333,000
   today), and 3,000,000 for the unpacked server (`dev-api-size.test.mjs`);
 - **ui-aggregator-api: 92,000** (91,420 today, so a change there must take out about what it adds;
   `ui-aggregator-api-size.test.mjs`);
@@ -140,6 +140,11 @@ methods, which Chrome refuses ("Illegal invocation") and node allows (refactor-p
   `tests/page-write-sites.mjs` (step C4's table) begins with `if (CHANNEL === 'live') { return; }`, with
   `CHANNEL` from `channel.ts`: a branch's version can be higher than the release's, so the version order
   would let it win. A new installer gets the same first line; `tests/livedev-phase2.test.mjs` holds it.
+- **An installer that orders by version reads the release pin** (`dev-system/dev-release`, live dev's
+  Phase 5a): right after that guard, `if (await installPinned('<what>')) { return; }` (api.ts), so a pin
+  naming another release makes it write nothing. `tests/livedev-phase5a.test.mjs` holds the list: every
+  page function that calls `laterThan`, `olderThan` or `shouldRewrite` must be one of the functions that
+  ask the pin.
 
 ## Live dev (Phases 1 to 4 of `docs/live-dev/plan.md`)
 

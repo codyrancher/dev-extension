@@ -8,6 +8,7 @@
 // Pure: it imports only rules that are import-free themselves.
 import { LIVE_PLUGIN_REPOS } from './live-plugin.mjs';
 import { IDENTITY_LEASED_APP, identityLeasedName, identitySameRepo } from './workspace-identity.mjs';
+import { releasePinShort, releasePinStops } from './release-pin.mjs';
 
 /** The repository a new experiment is a checkout of: the one whose pkg/dev-extension the slot builds. */
 export const LIVE_MENU_REPO = LIVE_PLUGIN_REPOS[0];
@@ -64,13 +65,16 @@ function liveMenuError(build) {
 }
 
 /**
- * What the section shows: `{ show, kind, tone, title, detail, workspace, serving, ready, actions, experiments }`.
+ * What the section shows: `{ show, kind, tone, title, detail, workspace, serving, ready, actions, experiments, pin,
+ * pinStops }`.
  *
  * - `admin`: whether the shell says this person is an admin; nobody else sees the section (decision 5).
  * - `tab`: this tab's channel (liveTabOf).
  * - `record`: dev-api's `GET /live`, as its hub pushes it; undefined until the first one arrives.
  * - `rows`: the registrar's workspaces, for the experiments the slot can start on.
  * - `starting`: the workspace this tab has asked to start, until `/live` says who holds the slot.
+ * - `pin` and `release`: the release pin as this load read it, and this tab's release (Phase 5a). `pin` is the line
+ *   that says it, '' with no pin, whatever the slot is doing; `pinStops` whether it keeps this tab from installing.
  *
  * The kinds: `reading` (no record yet), `idle` (nobody holds the slot), `starting`, `building` and `failed` (held, no
  * build served yet), `serving` (held, a build served), `stopping`, and `live-tab` (this tab runs the live build).
@@ -80,16 +84,19 @@ function liveMenuError(build) {
  * status dot's: `live`, `busy` (on its way), `failed` (the newest compile failed) or `off`.
  */
 export function liveMenuView({
-  admin = false, tab = null, record = undefined, rows = [], starting = '',
+  admin = false, tab = null, record = undefined, rows = [], starting = '', pin = null, release = '',
 } = {}) {
   const view = {
-    show: false, kind: 'none', tone: 'off', title: '', detail: '', workspace: '', serving: 0, ready: 0, actions: [], experiments: [],
+    show: false, kind: 'none', tone: 'off', title: '', detail: '', workspace: '', serving: 0, ready: 0, actions: [], experiments: [], pin: '', pinStops: false,
   };
 
   if (!admin) {
     return view;
   }
   view.show = true;
+  // The pin is said whatever the slot is doing: it is about the release, and the section is where the owner looks.
+  view.pin = releasePinShort(pin, release, tab?.active === 'live');
+  view.pinStops = tab?.active !== 'live' && releasePinStops(pin, release);
   const bound = record?.bound || null;
   const held = !!(bound && !bound.removing);
   const build = record?.build || {};

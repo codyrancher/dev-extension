@@ -45,6 +45,7 @@ import { renderFingerprint } from '../dev-api/render-bundles.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { livedevP1Share, LIVEDEV_P1_SCATTERED, LIVEDEV_P0B_DEV_API } from './livedev-p1-share.mjs';
 import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
+import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -1220,9 +1221,9 @@ test('dev-api stays under its budget, grown by Phase 1\'s pieces and little else
   const share = livedevP1Share(devSource);
 
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
-  assert.ok(devApiAsSent() < 330_000, 'about 325,500');
+  assert.ok(devApiAsSent() < 340_000, 'about 325,500, and about 332,600 since Phase 5a');
   assert.ok(share > 10_000 && share < 16_000, `Phase 1's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED <= LIVEDEV_P0B_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 1's`);
+  assert.ok(devSource.length - share - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED <= LIVEDEV_P0B_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 1's`);
   for (const name of ['async function followLiveSlot(', 'async function liveSlotAnswer(', 'async function liveSlotHold(', 'function liveSlotStartRefusal(', 'async function liveSlotFollow(']) {
     assert.ok(devSource.includes(name), name);
   }

@@ -46,7 +46,7 @@ const scriptOf = (vue) => /<script>\n([\s\S]*?)<\/script>/.exec(vue)[1];
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'livedev-p3b-'));
 
 process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }));
-for (const file of ['live-tool.mjs', 'live-plugin.mjs', 'live-feed.mjs', 'live-menu.mjs', 'workspace-identity.mjs', 'versioned-store.mjs']) {
+for (const file of ['live-tool.mjs', 'live-plugin.mjs', 'live-feed.mjs', 'live-menu.mjs', 'release-pin.mjs', 'workspace-identity.mjs', 'versioned-store.mjs']) {
   fs.copyFileSync(path.join(PKG, file), path.join(scratch, file));
 }
 fs.writeFileSync(path.join(scratch, 'channel.mjs'), stripTypeScriptTypes(read('channel.ts')));
@@ -76,7 +76,9 @@ const STUBS = {
   ].join('\n'),
   'stub-dashboard.mjs': 'export function dashboardStore() { return globalThis.__3b.store; }',
   'stub-constants.mjs': 'export const DEFAULT_LEASE_MINUTES = 90; export const DEV_PRODUCT = \'dev\'; export const BLANK_CLUSTER = \'_\'; export const WORKSPACE_ROUTE = \'dev-c-cluster-workspaces-workspace\';',
-  'stub-registrar.mjs': 'export const registrarState = { get list() { return { workspaces: globalThis.__3b.rows }; } }; export async function listAllWorkspaces() { globalThis.__3b.calls.push([\'registrar\']); return globalThis.__3b.rows; }',
+  'stub-registrar.mjs': 'export const registrarState = { get list() { return { workspaces: globalThis.__3b.rows }; } }; export async function listAllWorkspaces() { globalThis.__3b.calls.push([\'registrar\']); return globalThis.__3b.rows; }' +
+    // Phase 5a: the release pin as api.ts's one read a load answers it, null (nothing drawn) unless a test sets one.
+    ' export const OUR_VERSION = \'0.3.809\'; export function releasePin() { return Promise.resolve(globalThis.__3b.pin || null); }',
   // api.ts's own createWorkspace and workspaceNameError, around a devFetch that records what goes on the wire.
   'api-real.mjs':       [
     `export const DEV_API = '${ DEV_API }';`,

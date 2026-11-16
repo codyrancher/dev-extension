@@ -2264,6 +2264,130 @@ about:blank.
   current release makes the next load write nothing and say "pinned"; deleting it restores the rule.
 - **What could break:** the install step of every load, and so every later release. **Rollback:** delete the pin; the release recipe.
 
+#### Phase 5a, as built (2026-11-16; committed on `mine-step`, not pushed, not released, not live-checked yet)
+
+One release: dev-api (its route, its loader, a module), the page's installers, Settings and the Dev menu. No
+external-services-api or ui-aggregator-api change (their generated files did not move; the aggregator keeps its 580 bytes), no
+seed, no workspace or tool App spec, no RBAC.
+
+**What was there (mapped on 0.3.809).**
+- **Who reads dev-api's `GET /`:** its Deployment's readiness probe (`httpGet /`, every 10 s), which looks at the status alone;
+  nothing in the page, the other services, the seed, `bin/tools` or the live-check scripts reads the body. So a field costs it nothing.
+- **The installers that order by version** (every page function that calls `laterThan`, `olderThan` or `shouldRewrite`):
+  `ensureSourceConfigMap` (the sources of dev-api, external-services-api and ui-aggregator-api, and through `refreshWorkspaceApis`
+  a downstream cluster's dev-api), `ensureVersioned` (ui-aggregator-api's roles, Service and APIService), `ensureUiAggregatorApi`
+  (its cheap read of the APIService's stamp ends the whole install), `ensureUiAggregatorApiService` (the gate on the served release,
+  and its retries), `replaceIfStale` (the agent seed and its Deployment, through `ensureCurrent`), and `ensureDefaultApp` (the
+  workspace and tool Apps, by the version in `DEFINITION_STAMP`). Everything else the page installs is create-only (`ensure`,
+  `createIfAbsent`) or rewritten whatever wrote it (`ensureRules`, `ensureGithubBrowser`'s scripts), and is not ordered.
+
+**dev-api names its release** (`dev-api/server.mjs`, rules in `dev-api/release-copies.mjs`, inlined; names `releaseCopy*`):
+- `GET /` answers `{ api: 'ok', release }`. The release is read once at start, before anything else, off the process's own mount
+  (`DEV_API_SOURCE_DIR`, `/seed`): its `version` key, but only while the mount's `server.mjs.gz.b64` unpacks to the server the loader
+  started. The loader now says which that was, `DEV_API_SOURCE_SHA256` (the sha256 it already computed to name its copy). A mount that
+  moved on between the loader's read and the server's (a second write landing at a pod's start) names no release (`''`), so GET /
+  never names a release the process does not run; a loader from before this one says nothing and the release is named unverified.
+- The mount is read as one generation: through the kubelet's `..data` link once, every key from the timestamped directory behind
+  it, read again when a swap deletes that directory mid-read (an ENOENT), never a mix of two releases' keys.
+
+**A copy of each release's source** under `/dev-workspaces/.release/<version>/<service>/` (the workspaces hostPath dev-api already
+mounts read-write; housekeeping never takes a dotted directory). One directory per service, not the keys loose under the version, so
+the three services' copies of one release sit together and each is made whole on its own:
+- **dev-api's own**, by every process, 5 s after it listens: every key of its mount (`server.mjs`, the loader; `server.mjs.gz.b64`;
+  `seed.json.gz.b64`; `version`). A process copies only the release it runs, so a twin or an old pod never files a copy under a release
+  it did not read.
+- **external-services-api's and ui-aggregator-api's**, by the Lease holder, from their ConfigMaps: dev-api's ClusterRole already
+  reads every ConfigMap, so nothing is granted. Their labels first (PartialObjectMetadata, a few hundred bytes); the source is read
+  only for a release with no copy yet, and only when its label and its `version` key agree. Looked at 5 s and 90 s after start (the
+  page writes ui-aggregator-api's source after it rolls dev-api) and every 10 minutes; a cluster without the service (downstream has
+  no aggregator) is `absent`, no failure.
+- **Atomic, once:** written into `.release/.part-<v>-<service>-<pid>-<rand>/` with a `.copy.json` manifest (each key's bytes and
+  sha256, when) and renamed into place, so nothing is ever written under the final name; a copy already there is kept and nothing is
+  written; a second process that renames second throws its own away.
+- **Swept** to the newest 10 by version order (0.3.100 after 0.3.99), the release this process runs kept whatever its age (a pin may
+  put an older one back). A release is renamed to `.gone-` and then removed; a `.part-` or `.gone-` an interrupted process left is
+  removed after an hour. Nothing else there is touched (5b's `lock.json` will live beside them).
+- **`GET /system/releases`** (in the spec): `release`, `verified` and `why` as GET / reads them, the `mount`, `root` and `keep`,
+  `pending` (its own copy still to make), `last` (what the last look did per service: `copied`, `present`, `absent`, `skipped`,
+  `failed`, and why), `sweep`, and `copies`, newest first: per service when it was copied, each key's `bytes` and `sha256` as on the
+  disk now, and `intact` (still what the manifest says was copied). Never the keys themselves.
+
+**The pin** (`release-pin.mjs`, rules; `api.ts` `releasePin` and `installPinned`): the ConfigMap `dev-system/dev-release`, `pin` naming
+a version, `reason` and `at` beside it for a person.
+- **Read once a page load**, on `local` whatever cluster an installer writes to, as the person through Steve
+  (`/k8s/clusters/local/v1/configmaps/dev-system/dev-release`), the first time an installer asks; Settings and the Dev menu get the
+  same answer, not a request of their own. A 404 is no pin (said in the product's log, the page's log ring, quietly); anything else
+  is unreadable, taken as no pin, and said as a note (console and log). One read for the whole pass, so two halves of one install
+  never follow two answers.
+- **Every version-ordered installer asks it before it reads or writes anything of its own**, right after the live build's guard:
+  `if (await installPinned('<what>')) { return; }` in `ensureSourceConfigMap` (returning false, so nothing rolls), `ensureVersioned`,
+  `ensureUiAggregatorApi` (before its source and its gate, which would otherwise wait minutes on a pod of the pinned release),
+  `ensureUiAggregatorApiService` (its retries come back there), `replaceIfStale`, `ensureDefaultApp` (the CRDs included), and
+  `ensureCurrent`, which creates the same agent objects `replaceIfStale` orders: under a pin it makes no missing one of another
+  release either.
+- **The rule:** no pin, or a pin naming this tab's own release, is today's rule, by version; a pin naming any other release (older or
+  newer) makes that installer write nothing, and say `<what>: pinned to <v>, so this tab (<ours>) wrote nothing` once in the product's
+  log. A newer tab cannot overwrite a pinned older state, and an older tab cannot write over a pinned newer one.
+- **Not built (5c's):** §9's "a tab whose version equals the pin may overwrite a *later* stamp". As asked for this phase, a pin equal to
+  the tab's own release keeps today's rule, so an older release's tab under its own pin still leaves a later stamp alone. Rolling the
+  page's installs back therefore needs 5c to add that override, and a release can be the target of a page-side rollback only if its own
+  code has it: 0.3.809 has no pin at all, and Phase 5a's release would honour a pin but not restore under one. dev-api's own source is
+  restored from its copy, not by the page (§9), and that copy exists from Phase 5a's release on.
+- **Where it is said:** Settings' About card (`data-testid="settings-pin"`, `data-state` none, pin, unreadable or loading,
+  `data-pin`): "No release pin: installs follow the version order.", "Pinned to 0.3.810, this release: ...", "Pinned to 0.3.802: this
+  tab runs 0.3.810, so it installs nothing.", or "could not be read (...)". While the pin stops the tab, a warning banner above
+  everything (`settings-pin-banner`) with the installers it held back. The Dev menu's Live section, for admins, under the slot's line
+  whatever the slot is doing (`dev-menu-live-pin`, `data-stops`): "pinned to 0.3.802 · this tab installs nothing", "pinned to 0.3.810,
+  this release", or in a live tab "release pinned to ...". `window.__devCalls.pin()`: `{ release, read, stops, skipped }`.
+- **Who writes it:** nothing in the page in this phase (no new write site in C4's table). The owner, as themselves (kubectl, Rancher's
+  ConfigMap editor, the live check with their token); Phase 5c's runner and Ship tab later. No RBAC: an admin writes ConfigMaps in
+  dev-system already; a person who cannot read it is told on Settings and installs as before.
+
+**Tests** (1,799, up from 1,780; `tests/livedev-phase5a.test.mjs`, 19):
+- GET /'s route, spec and the readiness probe; the release from a mount: verified, moved on, unverified, none; the shipped loader run
+  on a kubelet-shaped mount with a server built from release-copies.mjs, naming its release verified.
+- The mount read across a swap landing mid-read; the copy written into `.part-` and renamed (an fs that fails the test on any write
+  under a final name), once (a second keep writes nothing), two processes at once (the second's thrown away), refusals; another
+  service's ConfigMap only when label and key agree; the sweep (ten by version, the running one kept, renamed before removed,
+  leftovers by age, `lock.json` untouched); the listing (sizes, sha256s, `intact` going false on a changed byte).
+- **The static list, as C4's table is kept:** the page functions that call `laterThan`, `olderThan` or `shouldRewrite` (less those
+  three) must equal the six above, and the functions that ask `installPinned` must be exactly those six plus `ensureCurrent`, named with
+  its reason; each asks before any read or write, returns when pinned, and after the live guard where C4 lists it as an install site.
+  The pin is fetched in `releasePin` alone, and asked by `installPinned`, Settings' `readPin` and LiveMenu's admin watcher only.
+- **Byte for byte:** the installers of this tree and of 0.3.809 (read from git, `d88ec35f`; skipped where the checkout has no history)
+  cut out of api.ts, ensure.ts, pod.ts and apps.ts, run over a fake Steve in four clusters (empty, an older release's, a later
+  release's, one this release installed): with no pin, a pin naming this release, and an unreadable pin, the same writes, bodies and
+  all, the same retries, and the same reads after the pin's one. With a pin naming another release (older and newer, each cluster): no
+  write, the CRDs included, no read but the pin's, no retry, each installer named once in `pinnedInstalls()` and the log, the pin read
+  once however often it is asked. A mutation (an older tab ignoring a later stamp) fails it.
+- The rules of release-pin.mjs and the Dev menu's view; Settings' and LiveMenu's lines; the sizes.
+- The size pins of the refactor's steps and the earlier phases measure Phase 5a's pieces out (`tests/livedev-p5a-share.mjs`: 13,289
+  bytes whole, 2,111 scattered, held at 2,200), and the "about 320,000 to 327,300 as sent" pins are 340,000 now.
+- **The Chrome rig** (`scripts/livedev-p2-rig.sh`, the real bundles): all 28 scenarios hold, and a 29th, `menu-pinned`, positive first:
+  an admin's stable tab with no `dev-release` draws no pin line, `__devCalls.pin()` reads none and holds nothing back, the agent's
+  installer writes (its namespace POST), and the pin is read once, the menu's ask included; reloaded while the rig's `dev-release` pins
+  `0.0.1`, the Dev menu's Live section says "pinned to 0.0.1 · this tab installs nothing", `__devCalls.pin()` names the agent's objects
+  as held back, nothing is written, and the pin is read once. The rig's shell runs main.ts's `ensureAgent` after the sign-in and
+  records the product's init without running it, so `installDevResources`' installers are the node harness's above, not the rig's.
+  The first run of the scenario expected those too and failed on that; nothing else did.
+
+**Sizes:** dev-api as sent 332,605 bytes (327,253 at 0.3.809; budget 900,000), unpacked 937,045 (921,645), the loader 1,690
+(1,630). ui-aggregator-api 91,420 and external-services-api unchanged.
+
+**Rollout:** a release as usual. The first page of it rolls dev-api (its source changed), and the new pod logs `release: <v>` and,
+5 s later, `kept a copy of <v>'s source in /dev-workspaces/.release/<v>/dev-api`; 90 s after it the holder copies the other two.
+Without a pin every load installs exactly as 0.3.809's did, after one more GET (the pin's 404). Tabs of 0.3.809 still open read no
+pin and keep their old rule. **Rollback:** delete the pin if one is set (`kubectl -n dev-system delete configmap dev-release`); the
+release recipe. `.release/` can be deleted whole at any time: nothing reads it yet.
+
+**The live check** (`mob/livep5a.mjs` in the session's scratchpad, not run): read-only first, positive first: the UIPlugin and
+dev-api's label agree, the bundle has Phase 5a, `GET /` names the release, `/system/releases` has dev-api's copy of it intact and
+its keys equal the ConfigMap's by sha256 (the other two reported), every version label is the release, no pin set (a pin already
+there stops it, `--anyway` or not). Then three loads of Settings in the local Chrome, `--settle` seconds each: no pin (nothing held
+back, Settings says so, every watched resourceVersion unchanged); the pin written as the person naming the installed release, never
+another (Settings and the Dev menu say "pinned ... this release", nothing held back, nothing written); the pin deleted in a `finally`
+(only while it still carries the check's reason) and a load as the first. The tab is left on about:blank.
+
 ### Phase 5b: the release runner and Job
 
 - **Changes:** the `ship` message template; `POST /live/shipped`; the runner on the holder; the Job; `scripts/release-site.sh` shared with

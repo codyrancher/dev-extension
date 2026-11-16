@@ -43,7 +43,7 @@ const scriptOf = (vue) => /<script>\n([\s\S]*?)<\/script>/.exec(vue)[1];
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'livedev-p4-'));
 
 process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }));
-for (const file of ['live-tool.mjs', 'live-plugin.mjs', 'live-feed.mjs', 'live-menu.mjs', 'live-panel.mjs', 'workspace-identity.mjs', 'versioned-store.mjs', 'conversation-pick.mjs', 'workspace-diff.mjs']) {
+for (const file of ['live-tool.mjs', 'live-plugin.mjs', 'live-feed.mjs', 'live-menu.mjs', 'release-pin.mjs', 'live-panel.mjs', 'workspace-identity.mjs', 'versioned-store.mjs', 'conversation-pick.mjs', 'workspace-diff.mjs']) {
   fs.copyFileSync(path.join(PKG, file), path.join(scratch, file));
 }
 fs.writeFileSync(path.join(scratch, 'channel.mjs'), stripTypeScriptTypes(read('channel.ts')));
@@ -73,7 +73,9 @@ const STUBS = {
   ].join('\n'),
   'stub-dashboard.mjs': 'export function dashboardStore() { return globalThis.__p4.store; }',
   'stub-constants.mjs': 'export const DEFAULT_LEASE_MINUTES = 90; export const DEV_PRODUCT = \'dev\'; export const BLANK_CLUSTER = \'_\'; export const WORKSPACE_ROUTE = \'dev-c-cluster-workspaces-workspace\';',
-  'stub-registrar.mjs': 'export const registrarState = { get list() { return { workspaces: globalThis.__p4.rows }; } }; export async function listAllWorkspaces() { globalThis.__p4.calls.push([\'registrar\']); return globalThis.__p4.rows; }',
+  'stub-registrar.mjs': 'export const registrarState = { get list() { return { workspaces: globalThis.__p4.rows }; } }; export async function listAllWorkspaces() { globalThis.__p4.calls.push([\'registrar\']); return globalThis.__p4.rows; }' +
+    // Phase 5a: the release pin as api.ts's one read a load answers it, null (nothing drawn) unless a test sets one.
+    ' export const OUR_VERSION = \'0.3.809\'; export function releasePin() { return Promise.resolve(globalThis.__p4.pin || null); }',
   'stub-comp.mjs':      'export default { name: \'Stub\', render: () => null };',
   'stub-wstools.mjs':   'export async function readInWorkspace(ws, script) { globalThis.__p4.execs.push({ ws, script }); return globalThis.__p4.execAnswer; }',
   'stub-convs.mjs':     [

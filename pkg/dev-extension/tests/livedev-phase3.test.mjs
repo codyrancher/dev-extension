@@ -38,6 +38,7 @@ import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { SITES } from './page-write-sites.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { livedevP3Share, LIVEDEV_P3_SCATTERED, LIVEDEV_P1_DEV_API } from './livedev-p3-share.mjs';
+import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
 import { shellStore } from './shell-store.mjs';
 import { page, chromeTimers } from './live-page.mjs';
 
@@ -69,6 +70,8 @@ fs.copyFileSync(path.join(PKG, 'live-plugin.mjs'), path.join(scratch, 'live-plug
 fs.copyFileSync(path.join(PKG, 'live-feed.mjs'), path.join(scratch, 'live-feed.mjs'));
 // Phase 3b: live-feed.ts makes the Dev menu's New experiment from live-menu.mjs's request.
 fs.copyFileSync(path.join(PKG, 'live-menu.mjs'), path.join(scratch, 'live-menu.mjs'));
+// Phase 5a: live-menu.mjs says the release pin, from release-pin.mjs's rules.
+fs.copyFileSync(path.join(PKG, 'release-pin.mjs'), path.join(scratch, 'release-pin.mjs'));
 fs.copyFileSync(path.join(PKG, 'workspace-identity.mjs'), path.join(scratch, 'workspace-identity.mjs'));
 fs.writeFileSync(path.join(scratch, 'channel.mjs'), stripTypeScriptTypes(read('channel.ts')));
 fs.writeFileSync(path.join(scratch, 'index.mjs'), stripTypeScriptTypes(read('index.ts')).replace(/^import type [^\n]*\n/m, '').replace('from \'./channel\'', 'from \'./channel.mjs\''));
@@ -841,9 +844,10 @@ test('the sizes: dev-api as sent under its budget, grown by Phase 3\'s pieces an
   const share = livedevP3Share(devSource);
 
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
-  assert.ok(devApiAsSent() < 330_000, `about 327,300 (${ devApiAsSent() })`);
+  // About 332,600 since Phase 5a, whose pieces are measured out below as well.
+  assert.ok(devApiAsSent() < 340_000, `about 327,300 (${ devApiAsSent() })`);
   assert.ok(share > 3_000 && share < 6_000, `Phase 3's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - LIVEDEV_P3_SCATTERED <= LIVEDEV_P1_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 3's`);
+  assert.ok(devSource.length - share - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED <= LIVEDEV_P1_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 3's`);
   // The page's pieces are not in dev-api: no tab code, no create.
   assert.ok(!devSource.includes('createLivePlugin') && !devSource.includes('liveRenewDue'));
 });

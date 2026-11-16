@@ -35,7 +35,9 @@ import { ensureAppsPlusCrds } from './apps-plus';
 import { note } from './dev-log.mjs';
 // The same-origin fetch and cluster path every other Rancher call in this product goes through.
 // Imported rather than reinvented so the CSRF header and the error shape stay in one place.
-import { devFetch, clusterBase, activeCluster, currentOwner, GITHUB_BROWSER_CDP } from './api';
+import {
+  devFetch, clusterBase, activeCluster, currentOwner, installPinned, GITHUB_BROWSER_CDP,
+} from './api';
 import { notePageWrite } from './page-calls';
 import { uiAggKubePath, uiAggKubeWriteOr } from './ui-aggregator-write.mjs';
 import { UI_AGG_INSTALLATIONS } from './ui-aggregator-api/names.mjs';
@@ -1638,6 +1640,10 @@ export function devBrowserApp(): Json {
 export async function ensureDefaultApp(store: Store): Promise<void> {
   // A live build never writes this: its version can outrank the release's (channel.ts).
   if (CHANNEL === 'live') {
+    return;
+  }
+  // The release pin (release-pin.mjs): one naming another release leaves the Apps, and the types they are in, alone.
+  if (await installPinned('appsplus.io Apps (the workspace and tool templates)')) {
     return;
   }
 

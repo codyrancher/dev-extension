@@ -26,8 +26,9 @@ import { Banner } from '@components/Banner';
 import { LabeledInput } from '@components/Form/LabeledInput';
 import {
   setSecretKeys, saveSecrets, secretValue,
-  listCloudCredentials, setCloudCredentialPropagate, installProblems, OUR_VERSION
+  listCloudCredentials, setCloudCredentialPropagate, installProblems, OUR_VERSION, releasePin, pinnedInstalls,
 } from '../api';
+import { releasePinLine, releasePinStops } from '../release-pin.mjs';
 import { whoami as askWhoami } from '../ui-aggregator';
 import { GLOBAL_SECRETS, SECRET_GROUPS } from '../secrets';
 import { readPrefs, patchPrefs } from '../prefs';
@@ -102,12 +103,28 @@ export default {
        */
       whoami:      null,
       whoamiError: '',
+      /**
+       * The release pin as this page load read it (api.ts releasePin, one read a load), and the installers it kept from
+       * writing. Asked when the page opens; the install asked first, on load, so this is its answer, not a second read.
+       */
+      pin:         null,
+      pinSkipped:  [],
     };
   },
 
   computed: {
     /** This release, as the ConfigMaps it writes are stamped. */
     version: () => OUR_VERSION,
+
+    /** What the pin means for this tab, in a sentence (release-pin.mjs). */
+    pinLine() {
+      return releasePinLine(this.pin, OUR_VERSION);
+    },
+
+    /** Whether the pin names another release, so this tab's installers wrote nothing. */
+    pinStops() {
+      return releasePinStops(this.pin, OUR_VERSION);
+    },
 
     /** `loading`, `ok` or `error`: what the About card's whoami line is showing, for a check to read. */
     whoamiState() {
@@ -181,9 +198,16 @@ export default {
 
   mounted() {
     this.readWhoami();
+    this.readPin();
   },
 
   methods: {
+    /** The release pin this load read; it never fails, an unreadable pin is a state of its own. */
+    async readPin() {
+      this.pin = await releasePin();
+      this.pinSkipped = pinnedInstalls();
+    },
+
     /** Ask ui-aggregator-api who the cluster says this is; a failure is said, never thrown. */
     async readWhoami() {
       try {
@@ -472,6 +496,30 @@ export default {
         </div>
       </Banner>
 
+      <!--
+        The release pin (live dev Phase 5a). While it names another release this tab's installers write nothing, and
+        this is where the install step says so, beside what it could not create: a person who pinned a release, or
+        who wonders why a release did not take, looks here.
+      -->
+      <Banner
+        v-if="pinStops"
+        color="warning"
+        class="dev-settings__install"
+        data-testid="settings-pin-banner"
+      >
+        <div class="dev-settings__install-body">
+          <p>{{ pinLine }}</p>
+          <ul v-if="pinSkipped.length">
+            <li
+              v-for="what in pinSkipped"
+              :key="what"
+            >
+              <code>{{ what }}</code>
+            </li>
+          </ul>
+        </div>
+      </Banner>
+
       <Banner
         v-if="error"
         color="error"
@@ -733,7 +781,7 @@ export default {
       />
 
       <!--
-        This release, and who the cluster says you are. The second line is ui-aggregator-api's whoami
+        This release, its pin, and who the cluster says you are. The last line is ui-aggregator-api's whoami
         (step C1), read through Rancher's proxy and the apiserver's aggregation layer, so it names the
         identity the aggregator will act as when it starts making changes for you. Last, and plain:
         it is something to check, not something to set.
@@ -746,6 +794,14 @@ export default {
       >
         <p class="dev-settings__help">
           Dev extension {{ version }}
+        </p>
+        <p
+          class="dev-settings__help"
+          data-testid="settings-pin"
+          :data-state="pin ? pin.state : 'loading'"
+          :data-pin="pin ? pin.pin : ''"
+        >
+          {{ pinLine }}
         </p>
         <p
           class="dev-settings__help"

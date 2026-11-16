@@ -35,13 +35,16 @@ import {
   uiAggDevApiUrl, uiAggDevApiWriteOr, uiAggKubePath, uiAggKubeWriteOr,
 } from './ui-aggregator-write.mjs';
 import { uiAggOwnerName } from './ui-aggregator-api/owner-name.mjs';
-import { notePageRead, notePageWrite } from './page-calls';
+import { notePageRead, notePageWrite, setReleasePinProbe } from './page-calls';
 import { AGENT_SEED } from './agent-seed.generated';
 import { identityOf, identityRow } from './workspace-identity.mjs';
 import { browserFallbackDue } from './dev-api/housekeeping.mjs';
 import { HOLDER_LEASE_NAME } from './dev-api/holder-lease.mjs';
 import { LIVE_PLUGIN_NAMESPACE, LIVE_PLUGIN_RULES } from './live-plugin.mjs';
-import { note } from './dev-log.mjs';
+import { note, log } from './dev-log.mjs';
+import {
+  RELEASE_PIN_NAMESPACE, RELEASE_PIN_NAME, releasePinOf, releasePinUnread, releasePinStops, releasePinLine,
+} from './release-pin.mjs';
 import { source } from './source-cache.mjs';
 import { runningPods, forgetPod } from './pod-memo.mjs';
 import { sharedRead } from './read-pacing.mjs';
@@ -2282,6 +2285,86 @@ export const OUR_VERSION = String((require('./package.json') as { version?: stri
 /** The release that wrote a ConfigMap, as a label so it can be read without the data. */
 export const VERSION_LABEL = 'dev.rancher.io/version';
 
+/** What a page load read of the release pin (release-pin.mjs): `state` is `pin`, `none` or `unreadable`. */
+export interface ReleasePin {
+  state: 'pin' | 'none' | 'unreadable';
+  pin: string;
+  reason: string;
+  at: string;
+  why: string;
+}
+
+/*
+ * The release pin, read once a page load and shared by every installer that orders by version (docs/live-dev/plan.md
+ * §9, "Phase 5a, as built"). Once, because the installers run in one pass on load and their answers must agree: two
+ * reads could straddle the owner's write of the pin, and half an install would follow each. A pin set or cleared
+ * after the read is seen by the next load, which is when the installers run again anyway.
+ */
+let releasePinRead: Promise<ReleasePin> | null = null;
+let releasePinKnown: ReleasePin | null = null;
+/** The installers the pin kept from writing on this load, each named once, for Settings and `__devCalls.pin()`. */
+const releasePinSkips = new Set<string>();
+
+/**
+ * The pin as this load read it, from `dev-system/dev-release` on the local cluster, whichever cluster an installer is
+ * writing to: a release is installed everywhere by the same tabs, so one pin holds them all. Read as the person,
+ * through Steve. A missing ConfigMap is no pin; one that cannot be read is no pin too, and said in the product's log,
+ * since a person who set a pin would otherwise see it hold nothing with no reason anywhere.
+ */
+export function releasePin(): Promise<ReleasePin> {
+  if (!releasePinRead) {
+    const began = Date.now();
+
+    releasePinRead = devFetch(`${ clusterBase(DEFAULT_CLUSTER) }/v1/configmaps/${ RELEASE_PIN_NAMESPACE }/${ RELEASE_PIN_NAME }`)
+      .then((configMap) => releasePinOf(configMap) as ReleasePin, (e: Error) => releasePinUnread(e) as ReleasePin)
+      .then((pin) => {
+        releasePinKnown = pin;
+        if (pin.state === 'unreadable' || releasePinStops(pin, OUR_VERSION)) {
+          note('release pin', releasePinLine(pin, OUR_VERSION));
+        } else {
+          log.record({
+            source: 'release pin', key: `${ RELEASE_PIN_NAMESPACE }/${ RELEASE_PIN_NAME }`, ms: Date.now() - began, outcome: 'read', detail: releasePinLine(pin, OUR_VERSION),
+          });
+        }
+
+        return pin;
+      });
+  }
+
+  return releasePinRead;
+}
+
+/**
+ * Whether the release pin keeps an installer from writing, asked by every installer that orders by version before it
+ * writes anything (tests/livedev-phase5a.test.mjs holds the list): true when the pin names a release that is not this
+ * tab's. Then the installer writes nothing, not even an object that is missing, because what is there is the pinned
+ * release's and this tab's would be another's; `what` is said once in the product's log and kept for Settings. No pin,
+ * or a pin naming this tab's own release, is false: today's rule, by version.
+ */
+export async function installPinned(what: string): Promise<boolean> {
+  const pin = await releasePin();
+
+  if (!releasePinStops(pin, OUR_VERSION)) {
+    return false;
+  }
+  if (!releasePinSkips.has(what)) {
+    releasePinSkips.add(what);
+    note('release pin', `${ what }: pinned to ${ pin.pin }, so this tab (${ OUR_VERSION }) wrote nothing`);
+  }
+
+  return true;
+}
+
+/** The installers the pin kept from writing on this load, in the order they asked. */
+export function pinnedInstalls(): string[] {
+  return [...releasePinSkips];
+}
+
+// `window.__devCalls.pin()`: what this load read of the pin and what it held back, for a check to read without a page.
+setReleasePinProbe(() => ({
+  release: OUR_VERSION, read: releasePinKnown, stops: releasePinStops(releasePinKnown, OUR_VERSION), skipped: pinnedInstalls(),
+}));
+
 /**
  * Stamped on the API's pod template to roll it, in place of deleting its pod.
  *
@@ -2428,6 +2511,10 @@ async function reconcileApiMounts(namespace: string): Promise<void> {
 async function ensureSourceConfigMap(base: string, namespace: string, name: string, labels: Record<string, string>, data: Record<string, string>): Promise<boolean> {
   // A live build never writes this: its version can outrank the release's (channel.ts).
   if (CHANNEL === 'live') {
+    return false;
+  }
+  // The release pin (release-pin.mjs): one naming another release leaves the source as it is, a missing one too.
+  if (await installPinned(`configmaps/${ name }`)) {
     return false;
   }
 
@@ -2855,6 +2942,10 @@ async function ensureVersioned(type: string, namespace: string | null, name: str
   if (CHANNEL === 'live') {
     return;
   }
+  // The release pin (release-pin.mjs): one naming another release leaves the object as it is, a missing one too.
+  if (await installPinned(`${ type }/${ name }`)) {
+    return;
+  }
 
   const path = namespace ? `${ base }/v1/${ type }/${ namespace }/${ name }` : `${ base }/v1/${ type }/${ name }`;
   const stampedLabels = (labels?: Json) => ({ ...(labels || {}), [VERSION_LABEL]: OUR_VERSION });
@@ -2921,6 +3012,13 @@ let uiAggRetries = 0;
  * Installation stays in the page, as the owner decided; quiet and recorded like the rest (noteInstall).
  */
 export async function ensureUiAggregatorApi(): Promise<void> {
+  /*
+   * The release pin (release-pin.mjs), before anything: under a pin naming another release the APIService's stamp is
+   * not this tab's to judge, and the gate below would only wait on a pod of the pinned release and ask again for minutes.
+   */
+  if (await installPinned(UI_AGG_NAME)) {
+    return;
+  }
   const base = clusterBase(DEFAULT_CLUSTER);
   const namespace = DEV_SYSTEM_NAMESPACE;
   const objects = uiAggregatorObjects({ namespace });
@@ -2967,7 +3065,11 @@ export async function ensureUiAggregatorApi(): Promise<void> {
  * the pod runs and the caBundle to create the APIService with.
  */
 async function ensureUiAggregatorApiService(objects: Json, base: string): Promise<void> {
-  const served = await devFetch(`${ base }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/services/https:${ UI_AGG_NAME }:${ UI_AGG_SERVICE_PORT }/proxy${ UI_AGG_STATE_PATH }`, { timeoutMs: 10_000 }).catch((e: Error) => ({ unreachable: e?.message || String(e) }));
+  // The release pin (release-pin.mjs): the retries below come back here, so it is asked here and not only above.
+  if (await installPinned(`apiservices/${ UI_AGG_APISERVICE }`)) {
+    return;
+  }
+  const served =await devFetch(`${ base }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/services/https:${ UI_AGG_NAME }:${ UI_AGG_SERVICE_PORT }/proxy${ UI_AGG_STATE_PATH }`, { timeoutMs: 10_000 }).catch((e: Error) => ({ unreachable: e?.message || String(e) }));
   const release = String(served?.release || '');
   const current = !!release && (release === OUR_VERSION || laterThan(release, OUR_VERSION));
 

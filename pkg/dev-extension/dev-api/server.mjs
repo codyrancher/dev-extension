@@ -126,6 +126,10 @@ import {
 } from './write-forward.mjs';
 import { secretFromList } from '../secret-stores.mjs';
 import {
+  RELEASE_COPY_DIR, RELEASE_COPY_KEEP, RELEASE_COPY_EVERY_MS, RELEASE_COPY_SERVICES, RELEASE_COPY_LABEL, RELEASE_COPY_VERSION,
+  releaseCopyMount, releaseCopyRunning, releaseCopyOfConfigMap, releaseCopyHas, releaseCopyKeep, releaseCopySweep, releaseCopyList,
+} from './release-copies.mjs';
+import {
   extServicesClient, extServicesRetry, EXT_SERVICES_AUDIENCE, EXT_SERVICES_TOKEN_SECONDS, EXT_SERVICES_URL,
 } from './external-services.mjs';
 import {
@@ -1835,6 +1839,164 @@ const AGENT_PREFIX = '/workspace/';
 // hostPath): a review runs in the PR's workspace now, so its evidence is under that one.
 const WORKSPACES_ROOT = process.env.WORKSPACES_ROOT || '/dev-workspaces';
 
+// ── This release, and a copy of its source ──────────────────────────────────────────────────
+//
+// Live dev's Phase 5a (docs/live-dev/plan.md §9, "Phase 5a, as built"): which release this process
+// runs, read once at start from its own mount, which GET / names; and a copy of each release's
+// source on the workspaces disk, so a rollback has an older release's source to put back after the
+// kubelet has swapped the mount to a newer one. The rules are release-copies.mjs's.
+const RELEASE_ROOT = path.join(WORKSPACES_ROOT, RELEASE_COPY_DIR);
+const releaseCopyIo = {
+  fs, path, crypto, zlib,
+};
+/*
+ * Read at start, before anything can move the mount: the loader has just read the same mount, and
+ * DEV_API_SOURCE_SHA256 says which server it started. The keys are held until the first tick has
+ * copied them, then let go.
+ */
+const releaseCopyState = (() => {
+  const dir = process.env.DEV_API_SOURCE_DIR || '/seed';
+  const state = {
+    dir, release: '', verified: false, why: '', files: null, copies: {}, sweep: null, checkedAt: '',
+  };
+
+  try {
+    state.files = releaseCopyMount(releaseCopyIo, dir);
+    Object.assign(state, releaseCopyRunning(releaseCopyIo, state.files, process.env.DEV_API_SOURCE_SHA256 || ''));
+  } catch (e) {
+    state.why = `${ dir } could not be read: ${ e?.message || e }`;
+  }
+  if (!state.release) {
+    state.files = null;
+  }
+  console.log(`[dev-api] release: ${ state.release || 'unknown' }${ state.verified ? '' : ` (${ state.why })` }`);
+
+  return state;
+})();
+
+/**
+ * Keep the copies: this process's own release once, by every process (it is what each runs, read off
+ * its own mount), the other two services' by the holder (read from their ConfigMaps, one copy being
+ * enough), and the sweep to the newest RELEASE_COPY_KEEP, the release running here kept whatever its
+ * age. Quiet when there is nothing to do; a failure is said and tried again on the next tick.
+ */
+async function releaseCopyTick() {
+  const state = releaseCopyState;
+  const at = new Date().toISOString();
+
+  state.checkedAt = at;
+  if (state.files) {
+    const files = state.files;
+
+    try {
+      const kept = releaseCopyKeep(releaseCopyIo, {
+        root: RELEASE_ROOT, version: state.release, service: 'dev-api', files, at,
+      });
+
+      state.files = null;
+      state.copies['dev-api'] = {
+        version: state.release, kept: kept.kept, at, why: '',
+      };
+      if (kept.kept === 'copied') {
+        console.log(`[dev-api] release: kept a copy of ${ state.release }'s source in ${ kept.dir }`);
+      }
+    } catch (e) {
+      state.copies['dev-api'] = {
+        version: state.release, kept: 'failed', at, why: String(e?.message || e),
+      };
+      console.error(`[dev-api] release: ${ state.release }'s source could not be copied: ${ e?.message || e }`);
+    }
+  }
+  if (auto.holder) {
+    for (const service of RELEASE_COPY_SERVICES.filter((name) => name !== 'dev-api')) {
+      state.copies[service] = await releaseCopySibling(service, at).catch((e) => {
+        console.error(`[dev-api] release: ${ service }'s source could not be copied: ${ e?.message || e }`);
+
+        return {
+          version: '', kept: 'failed', at, why: String(e?.message || e),
+        };
+      });
+    }
+  }
+  try {
+    state.sweep = { at, ...releaseCopySweep(releaseCopyIo, { root: RELEASE_ROOT, protect: state.release ? [state.release] : [] }) };
+    if (state.sweep.removed.length) {
+      console.log(`[dev-api] release: swept the copies of ${ state.sweep.removed.join(', ') }`);
+    }
+  } catch (e) {
+    state.sweep = {
+      at, kept: [], removed: [], leftovers: [], error: String(e?.message || e),
+    };
+    console.error(`[dev-api] release: the sweep of ${ RELEASE_ROOT } failed: ${ e?.message || e }`);
+  }
+}
+
+/**
+ * Copy another service's source for the release its ConfigMap carries, when that release has none
+ * yet. Its labels first (PartialObjectMetadata, a few hundred bytes), so a look that finds the copy
+ * there costs no read of the source; on a cluster without the service (ui-aggregator-api is on
+ * `local` only) there is nothing to copy, and that is no failure.
+ */
+async function releaseCopySibling(service, at) {
+  const url = `/api/v1/namespaces/${ NAMESPACE }/configmaps/${ service }`;
+  let meta = null;
+
+  try {
+    meta = await k8s(url, { headers: { accept: 'application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1' } });
+  } catch (e) {
+    if (e?.status === 404) {
+      return {
+        version: '', kept: 'absent', at, why: `no ${ NAMESPACE }/${ service } here`,
+      };
+    }
+    throw e;
+  }
+  const label = String(meta?.metadata?.labels?.[RELEASE_COPY_LABEL] || '');
+
+  if (RELEASE_COPY_VERSION.test(label) && releaseCopyHas(releaseCopyIo, RELEASE_ROOT, label, service)) {
+    return {
+      version: label, kept: 'present', at, why: '',
+    };
+  }
+  const { version, files, why } = releaseCopyOfConfigMap(await k8s(url), service);
+
+  if (!files) {
+    return {
+      version: label, kept: 'skipped', at, why,
+    };
+  }
+  const kept = releaseCopyKeep(releaseCopyIo, {
+    root: RELEASE_ROOT, version, service, files, at,
+  });
+
+  if (kept.kept === 'copied') {
+    console.log(`[dev-api] release: kept a copy of ${ service } ${ version }'s source in ${ kept.dir }`);
+  }
+
+  return {
+    version, kept: kept.kept, at, why: '',
+  };
+}
+
+/** GET /system/releases: what this process runs, the copies on the disk, and what the last tick did. */
+function releaseCopyAnswer() {
+  const state = releaseCopyState;
+
+  return {
+    release:   state.release,
+    verified:  state.verified,
+    why:       state.why,
+    mount:     state.dir,
+    root:      RELEASE_ROOT,
+    keep:      RELEASE_COPY_KEEP,
+    pending:   !!state.files,
+    checkedAt: state.checkedAt,
+    last:      state.copies,
+    sweep:     state.sweep,
+    copies:    releaseCopyList(releaseCopyIo, RELEASE_ROOT),
+  };
+}
+
 /** The seed as the extension shipped it, as the ConfigMap carries it (gzipped) or used to. */
 function bakedSeed() {
   try {
@@ -2802,6 +2964,24 @@ const OPENAPI = {
         responses: { 200: { description: '{ url, reachable, ok, version, wantVersion, startedBy, pid, holder, hasToken, answeredAt, lastStart, lastError, errorAt, retryAt, stream, listing }' } },
       },
     },
+    '/system/releases': {
+      get: {
+        operationId: 'readReleases',
+        summary:     'The release this process runs, and the copies of each release\'s source kept for a rollback.',
+        description: [
+          'Live dev Phase 5a. `release` is what GET / names: the `version` key of this process\'s source mount, read',
+          'at start, `verified` when the mount still held the server the loader started (else `why`). `copies` is',
+          'what is under `root` (`/dev-workspaces/.release`), newest release first: for each of dev-api,',
+          'external-services-api and ui-aggregator-api that has one, when it was copied (`at`), each key\'s `bytes`',
+          'and `sha256` as on the disk now, and `intact`, whether that is still what was copied. Every process',
+          'copies its own release\'s keys off its mount once; the Lease holder copies the other two services\'',
+          'sources from their ConfigMaps. The newest `keep` releases are kept, and the one running here. `last` is',
+          'what the last look did for each service (`copied`, `present`, `absent`, `skipped` or `failed`, and why),',
+          '`sweep` what the last sweep kept and removed, `pending` whether this process\'s own copy is still to make.',
+        ].join('\n'),
+        responses: { 200: { description: '{ release, verified, why, mount, root, keep, pending, checkedAt, last, sweep, copies }' } },
+      },
+    },
     '/system/external-services-api': {
       get: {
         operationId: 'readExternalServicesApi',
@@ -3416,7 +3596,8 @@ const OPENAPI = {
     '/': {
       get: {
         operationId: 'health',
-        summary:     'Whether this API is up. `{ api: "ok" }`, nothing else.',
+        summary:     'Whether this API is up, and the release it runs: `{ api: "ok", release }`.',
+        description: '`release` is read off this process\'s own source mount at start, and is \'\' when the mount has moved on since then, so it never names a release the process does not run. The readiness probe reads the status only.',
         responses:   { 200: { description: 'Up.' } },
       },
     },
@@ -7982,8 +8163,12 @@ const routes = [
    *
    * A readiness probe answers one question: is this process able to serve. Templates moved to
    * /templates, which is where the only caller was already looking.
+   *
+   * Since live dev's Phase 5a it also names the release this process runs (releaseCopyState, read
+   * off its own mount at start), so a release can be checked by asking it: '' when that cannot be
+   * vouched for. The probe reads the status only, so the field costs it nothing.
    */
-  ['GET', /^\/$/, async() => ({ api: 'ok' })],
+  ['GET', /^\/$/, async() => ({ api: 'ok', release: releaseCopyState.release })],
   // -- Conversations -------------------------------------------------------------------------
   //
   // What every claude in the agent pod is doing, and how many times each has stopped
@@ -8022,6 +8207,8 @@ const routes = [
   }],
   // Whether dev-api can reach agents-api, and what it last did to keep it running.
   ['GET', /^\/system\/agents-api$/, async() => agentsApiStatus()],
+  // Live dev Phase 5a: this release, and the copies of each release's source kept for a rollback.
+  ['GET', /^\/system\/releases$/, async() => releaseCopyAnswer()],
   ['GET', /^\/system\/external-services-api$/, async(m, url) => externalServicesStatus(url)],
   ['GET', /^\/system\/stats$/, async() => {
     let memTotal = 0;
@@ -17496,6 +17683,11 @@ server.listen(PORT, () => {
   // stream, to push what moved to the pages on its own hub, and the one holding the lease says who
   // wants what. See followGithub.
   setTimeout(() => followGithub().catch((e) => console.error('[dev-api] external-services-api\'s change stream stopped:', e.message || e)), 4_000);
+  // Live dev Phase 5a: this release's source kept on the disk, a few seconds in, then the other two services'
+  // once the Lease is settled, and again on a slow clock for a release of theirs that came after this start.
+  setTimeout(() => releaseCopyTick().catch((e) => console.error('[dev-api] release tick failed:', e.message || e)), 5_000);
+  setTimeout(() => releaseCopyTick().catch((e) => console.error('[dev-api] release tick failed:', e.message || e)), 90_000);
+  setInterval(() => releaseCopyTick().catch((e) => console.error('[dev-api] release tick failed:', e.message || e)), RELEASE_COPY_EVERY_MS);
   // The live slot's build, followed by every process while the slot is held (followLiveSlot); idle otherwise.
   setTimeout(() => followLiveSlot().catch((e) => console.error('[dev-api] the live slot\'s follower stopped:', e.message || e)), 6_000);
   setTimeout(kickGithubWanted, 10_000);

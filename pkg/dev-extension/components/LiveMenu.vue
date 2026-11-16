@@ -11,7 +11,9 @@
 // long as somebody is looking; an admin's stable tab follows /live anyway (live-feed.ts), so it costs no extra read.
 import { isAdminUser } from '@shell/store/type-map';
 import { watch as watchApi } from '../events';
-import { listAllWorkspaces, registrarState } from '../api';
+import {
+  listAllWorkspaces, registrarState, releasePin, OUR_VERSION,
+} from '../api';
 import { startLiveSlot, stopLiveSlot, newLiveExperiment } from '../live-feed';
 import {
   switchToLive, backToStable, openLiveTab, reloadPage,
@@ -55,6 +57,8 @@ export default {
       naming:   false,
       name:     '',
       stopLive: null,
+      /** The release pin as this page load read it (api.ts releasePin): asked once, for admins, and never again. */
+      pin:      null,
     };
   },
 
@@ -77,7 +81,7 @@ export default {
 
     view() {
       return liveMenuView({
-        admin: this.admin, tab: this.tab, record: this.record, rows: registrarState.list?.workspaces || [], starting: this.starting,
+        admin: this.admin, tab: this.tab, record: this.record, rows: registrarState.list?.workspaces || [], starting: this.starting, pin: this.pin, release: OUR_VERSION,
       });
     },
 
@@ -115,6 +119,10 @@ export default {
         }, { every: LIVE_FEED_EVERY_MS });
         // The experiments come from the registrar, which the sidebar keeps; asked once here in case nothing has yet.
         listAllWorkspaces().catch(() => undefined);
+        // The release pin (Phase 5a): the install read it on load, so this is that read's answer, not another request.
+        releasePin().then((pin) => {
+          this.pin = pin;
+        });
       },
     },
   },
@@ -225,6 +233,13 @@ export default {
       class="live-menu__detail"
       data-testid="dev-menu-live-detail"
     >{{ view.detail }}</span>
+    <span
+      v-if="view.pin"
+      class="live-menu__pin"
+      :class="{ 'live-menu__pin--stops': view.pinStops }"
+      data-testid="dev-menu-live-pin"
+      :data-stops="String(view.pinStops)"
+    >{{ view.pin }}</span>
 
     <template v-if="view.kind === 'idle'">
       <button
@@ -409,6 +424,19 @@ export default {
     overflow-wrap: anywhere;
   }
 
+  // The release pin, under the slot's state: the same indent as the detail, in the warning colour while it keeps this
+  // tab from installing.
+  &__pin {
+    display:       block;
+    padding:       0 var(--dev-space-4) var(--dev-space-2) calc(var(--dev-space-4) + 16px + var(--dev-space-3));
+    font-size:     12px;
+    line-height:   1.4;
+    color:         var(--muted);
+    overflow-wrap: anywhere;
+
+    &--stops { color: var(--warning); }
+  }
+
   &__item {
     display:         flex;
     align-items:     center;
@@ -511,6 +539,11 @@ export default {
   .live-menu__detail {
     padding: 0;
     flex:    1 1 200px;
+  }
+
+  .live-menu__pin {
+    padding: 0;
+    flex:    1 1 100%;
   }
 
   .live-menu__item {

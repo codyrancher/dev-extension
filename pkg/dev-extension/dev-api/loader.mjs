@@ -53,6 +53,7 @@ if (!source.length) {
 // under it. The copy is named by its content: a restart finds its own copy again, and two releases'
 // servers never share a file. The directory is this user's alone, because what is in it gets run.
 let file;
+const sha = crypto.createHash('sha256').update(source).digest('hex');
 
 try {
   const cache = path.join(os.tmpdir(), `dev-api-${ process.getuid() }`);
@@ -63,7 +64,7 @@ try {
   if (!owner.isDirectory() || owner.uid !== process.getuid() || (owner.mode & 0o077)) {
     refuse(`${ cache } is not a directory only this user can use`);
   }
-  file = path.join(cache, `server-${ crypto.createHash('sha256').update(source).digest('hex').slice(0, 16) }.mjs`);
+  file = path.join(cache, `server-${ sha.slice(0, 16) }.mjs`);
   let current = false;
 
   try {
@@ -83,9 +84,12 @@ try {
 }
 
 // For code in the server that wants a file beside it in the mount: its own `import.meta.url` names
-// the copy, not the mount. dev-api reads its seed as `/seed/seed.json.gz.b64` today, which needs none
-// of this; it is here so the next reader of the mount has a right answer to reach for.
+// the copy, not the mount. Since live dev's Phase 5a the server keeps a copy of its own release's keys
+// (dev-api/release-copies.mjs), read through this.
 process.env.DEV_API_SOURCE_DIR = MOUNT;
+// And which server that is, the sha256 of what this imports: the mount can move on after the read
+// above, and the server copies and names a release only while the mount's payload is still this one.
+process.env.DEV_API_SOURCE_SHA256 = sha;
 
 try {
   await import(pathToFileURL(file).href);

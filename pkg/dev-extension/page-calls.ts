@@ -5,8 +5,9 @@
  * `window.__devCalls.reads()` the latest reads moved behind ui-aggregator-api and the path that
  * served each (step C3), and `window.__devCalls.streams()` the latest streams opened and the road each
  * took (step C5), and `window.__devCalls.prefs(path)` what this tab has heard of the person's
- * preferences (step 13). The browser half of the data-model refactor's measure
- * (docs/data-model/refactor-plan.md, step 0); dev-api's half is GET /system/calls.
+ * preferences (step 13), and `window.__devCalls.pin()` the release pin this load read (live dev
+ * Phase 5a). The browser half of the data-model refactor's measure (docs/data-model/refactor-plan.md,
+ * step 0); dev-api's half is GET /system/calls.
  *
  * Counted where the requests leave the page rather than at each call site - fifteen-odd places
  * fetch, and more open sockets - so nothing is missed and nothing has to remember to count. `fetch`
@@ -144,6 +145,17 @@ export function setPrFramesProbe(probe: () => Any): void {
   prFramesProbe = probe;
 }
 
+/**
+ * What `window.__devCalls.pin()` answers: api.ts says what this load read of the release pin (release-pin.mjs), this
+ * tab's release, whether the pin keeps it from installing, and which installers it kept from writing (Phase 5a), so a
+ * check can see a pinned load write nothing without opening Settings.
+ */
+let releasePinProbe: (() => Any) | null = null;
+
+export function setReleasePinProbe(probe: () => Any): void {
+  releasePinProbe = probe;
+}
+
 /** What kind of socket a URL opens. */
 function socketKind(url: string): string {
   if (/\/exec\?/.test(url)) {
@@ -227,4 +239,6 @@ export function countPageCalls(): void {
   w.__devCalls.prefs = (path?: string) => prefsProbe?.(path) ?? null;
   // Step 14: the pull requests this tab holds as pushed frames, as counts (setPrFramesProbe).
   w.__devCalls.prFrames = () => prFramesProbe?.() ?? null;
+  // Live dev Phase 5a: the release pin as this load read it, and the installers it held back (setReleasePinProbe).
+  w.__devCalls.pin = () => releasePinProbe?.() ?? null;
 }
