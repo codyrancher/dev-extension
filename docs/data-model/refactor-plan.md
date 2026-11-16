@@ -67,7 +67,7 @@ Status: `todo`, `doing`, `done (version)`. A step is done when its verification 
 | 11 | Retire the browser's reconcilers (installation stays) | done | 0.3.795 |
 | 12 | A real Lease object; writes forwarded to the holder | done | 0.3.796 |
 | 13 | Prefs `PATCH` (owner on writes skipped: one person per cluster) | done | 0.3.797 |
-| 14 | Review doc keyed by repo, atomic submit, composed frames | built, to verify | |
+| 14 | Review doc keyed by repo, atomic submit, composed frames | done | 0.3.800 (0.3.798 broken, 0.3.799 its rollback) |
 | 17 | Identity labels and backfill | todo | |
 | 21 | One artifact keeper, hygiene; a workspace's Rancher token deleted with it | todo | |
 
@@ -3805,6 +3805,26 @@ added a release in which pages read a topic nothing published.
   reviews.ts' wiring as written, workspace-rail.ts' column - fed the hub's `{ t, r, d }` frames; the step 14 test
   runs it in a child process (it fails with "Illegal invocation" on 0.3.798's code) and holds the page's code to no
   timer kept as a value.
+
+### 14, verified (0.3.800)
+
+- **0.3.798 broke every pull request view on the page** (each review and fix rail, the PR tab, Focus's PR
+  cards): pr-frames.mjs kept `setTimeout`/`clearTimeout` as methods of an object, which Chrome refuses
+  ("Illegal invocation"), so `hold()` threw after subscribing and every `prDetail` rejected. The frames
+  arrived (captured over CDP: the item with its detail, the review with its findings), nothing drew them.
+  The node tests could not see it (node's timers ignore `this`; pr-frames' tests passed fake timers), and
+  the first live check looked at a view that shows no findings. About 70 minutes live; 0.3.799 was
+  0.3.797's code (branch `rollback-0.3.799`), checked to draw a filed finding from its push in under 10 s;
+  0.3.800 is the fix plus a regression rig that runs the page's chain with Chrome-style timers.
+- 0.3.800, on throwaways `lte-pr-40` (rancher/dashboard) and `lte-s14-pr-40` (harvester/harvester-ui-extension):
+  each document kept only its own finding; the rail's "Your pass" count went 0 -> 1 253 ms after the
+  finding was filed, its words drawn when opened, the edit drawn in 2 ms, the removal in 1 ms, no reload;
+  `__devCalls.prFrames()` moved with each push. No GET of the composite or of anything under `/my-work/pr`
+  after load. The number-only read resolved to rancher/dashboard's and was logged.
+- The owner's documents: all 79 asked for answer 200; the number-only read finds as many findings as the
+  keyed one for all 22 old default-repository documents. Nothing old was moved.
+- Not exercised live: an item push (GitHub was not written to make one) and submit (never called live;
+  the fake-GitHub tests cover the crash-and-retry cases).
 
 ### 14, as built
 
