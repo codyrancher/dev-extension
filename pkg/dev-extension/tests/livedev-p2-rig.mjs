@@ -37,6 +37,10 @@
 // template, DevShell.vue, from the routes the product that started registered (rigMountShell), so the dropdown's Live
 // section is driven as the bundle has it: Start through the tools route, the UIPlugin made once, the switch into a
 // live tab and back, and nothing for a non-admin or past a phone's width.
+//
+// Since live dev Phase 4 the terminal drawer is opened by its own chord (overlay.ts, as a person presses it), so its
+// pinned Live tab runs as the bundle has it: the section, Ask's request on the wire, the build log, Changes and Ship
+// drawn in Chrome, and a tab hidden by the page's own visibility reading nothing.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -253,6 +257,21 @@ const SHELL_JS = String.raw`(function () {
     shellApp.mount(host);
     return 'mounted ' + owner;
   };
+  /*
+   * What app.use(router) leaves on Rancher's own app (Phase 4): RouterLink and RouterView, the router's provides, and
+   * $router and $route, put on the stand-in, for an app that adopts its context the way the terminal drawer does
+   * (overlay.ts adoptDashboardContext). Asked for by the drawer's scenario only, so every other scenario's page is as
+   * it was. Answers the components it added.
+   */
+  window.rigRouterContext = function () {
+    const shadow = V.createApp({});
+    shadow.use(router);
+    const host = document.getElementById('app').__vue_app__;
+    Object.assign(host._context.components, shadow._context.components);
+    Object.assign(host._context.provides, shadow._context.provides);
+    Object.defineProperties(host.config.globalProperties, Object.getOwnPropertyDescriptors(shadow.config.globalProperties));
+    return Object.keys(shadow._context.components).sort().join(',');
+  };
   boot();
 })();
 `.replace('/*SHELL_LOADER*/', () => SHELL_LOADER);
@@ -316,6 +335,10 @@ const NEWS_DIR = path.join(OUT, 'live-news');
 const NEWS_NS = 'dev-lte-rig-extension-live';
 // dev-api's /registrar as the rig answers it: the workspaces the Dev menu's Live section offers to start on.
 let rigRegistrar = [];
+// The live tool's log as dev-api's tool log route answers it (Phase 4's drawer: Build log).
+let rigLog = '';
+// The conversation dev-api's workspace service answers an Ask with (Phase 4's drawer: Ask).
+const RIG_ASKED = 'p-lte-rig_live-1';
 const RIG_EXPERIMENT = {
   name: 'lte-rig', repo: 'codyrancher/dev-extension-priv', app: 'lte-workspace', identity: { kind: 'other', leased: true }, cluster: 'local', namespace: 'dev-lte-rig', state: 'running',
 };
@@ -429,6 +452,36 @@ const server = http.createServer(async(req, res) => {
 
     res.writeHead(viaAggregator ? 404 : 200, { 'content-type': 'application/json' });
     res.end(viaAggregator ? '{"error":"the rig serves nothing here"}' : JSON.stringify({ kind: 'extension-live', workspace: /\/tools\/([a-z0-9-]+)\//.exec(p)[1], running: req.method === 'POST' }));
+  } else if (req.method === 'GET' && /\/tools\/[a-z0-9-]+\/extension-live\/logs$/.test(p)) {
+    // The live tool's log, as `tools logs` and the drawer's Build log read it (Phase 4).
+    requests.push({ method: req.method, path: p, at: Date.now() });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ kind: 'extension-live', workspace: /\/tools\/([a-z0-9-]+)\//.exec(p)[1], pod: 'rig', log: rigLog }));
+  } else if (req.method === 'POST' && /\/workspaces$|\/devapis\/workspaces\/proxy$/.test(p)) {
+    // dev-api's workspace service, which the drawer's Ask sends to (Phase 4): the aggregator's road (404 here), then
+    // dev-api's, which answers with the conversation the question went to. The body is kept, to read what was sent.
+    const chunks = [];
+
+    for await (const chunk of req) {
+      chunks.push(chunk);
+    }
+    const body = Buffer.concat(chunks).toString('utf8');
+    const viaAggregator = p.includes('/devapis/');
+
+    requests.push({
+      method: req.method, path: p, at: Date.now(), body,
+    });
+    let asked = {};
+
+    try {
+      asked = JSON.parse(body);
+    } catch (e) {
+      // Not JSON: answered below all the same, and the scenario reads the body as it came.
+    }
+    res.writeHead(viaAggregator ? 404 : 200, { 'content-type': 'application/json' });
+    res.end(viaAggregator ? '{"error":"the rig serves nothing here"}' : JSON.stringify({
+      name: asked.name, created: false, app: 'lte-workspace', repo: 'codyrancher/dev-extension-priv', conversation: { id: RIG_ASKED, title: 'Live dev', reused: false, delivery: 'queued' }, setup: null,
+    }));
   } else if (req.method === 'POST' && p === '/k8s/clusters/local/v1/catalog.cattle.io.uiplugins') {
     // The live UIPlugin, made by the tab as the person, through Steve (decision A).
     requests.push({ method: req.method, path: p, at: Date.now() });
@@ -965,6 +1018,120 @@ const SCENARIOS = [
       expect(/^ok #3 · #4 failed: pkg\/dev-extension\/components\/SomeVery/.test(m.live?.detail || ''), `the failed compile's first error, wrapped (${ m.live?.detail })`);
     },
   },
+  // ── Phase 4 ──────────────────────────────────────────────────────────────────────────────────────
+  {
+    name: 'drawer-live', why: 'an admin\'s stable tab while the slot serves #1 and #2 failed: the chord opens the drawer on its pinned Live tab, which says what the Dev menu says; Ask is one POST /workspaces with the context line; Build log marks the first error; Changes and Ship draw; hidden, the tab reads nothing, and on coming back it reads what moved; nothing reloads',
+    signedIn: true, admin: true, listing: { signedIn: [stableEntry(0), liveEntry(0, 'live')] },
+    before: () => {
+      rigLive = slot({ serving: 1, build: 2, state: 'failed' });
+      rigLive.build.errors = [{ file: 'pkg/dev-extension/index.ts', message: 'Unexpected token (3:28)' }];
+      rigRegistrar = [RIG_EXPERIMENT];
+      rigLog = [
+        '[extension-live] building /workspaces/lte-rig/dashboard/pkg/dev-extension, watching it for changes',
+        '[extension-live] #1 ok in 21.6 s at 1234abcd',
+        '[extension-live] #2 failed in 2.0 s; build #1 is still served',
+        'pkg/dev-extension/index.ts: Unexpected token (3:28)',
+      ].join('\n');
+    },
+    script: async({ load, page, snap }) => {
+      const before = await load();
+      // The Dev product's routes joined to the router (the section's link to the experiment resolves by name), and the
+      // router's context on the app the drawer adopts, as Rancher's has it.
+      const routes = await page.js('window.rigMountShell()');
+      const routerContext = await page.js('window.rigRouterContext()');
+
+      await page.js(CHORD);
+      const drawn = await page.until('!!document.querySelector(\'[data-testid="live-panel"]\')', 15_000);
+
+      await page.js(VISIBLE);
+      const tab = await drawerWait(page, (d) => d.live?.kind === 'serving' && d.ask, 15_000);
+
+      await page.js(press('live-view-log'));
+      const log = await drawerWait(page, (d) => !!d.log?.first, 10_000);
+
+      await page.js(press('live-view-changes'));
+      // The rig has no workspace pod to read a diff in, so the view ends by saying why: drawn, and settled.
+      const changes = await drawerWait(page, (d) => d.changes !== null && !/Reading the checkout/.test(d.changes), 15_000);
+
+      await page.js(press('live-view-ship'));
+      const ship = await drawerWait(page, (d) => !!d.ship, 5_000);
+
+      // Hidden, on the Build log: the slot moves on, a visibility event comes, the drawer's own beat passes (12 s), and
+      // nothing is read. Before Ask, so no conversation's terminal is up: the rig has no agent pod for one to find, and
+      // a terminal waiting for its pod is the terminal's business, not this tab's.
+      await page.js(press('live-view-log'));
+      await wait(1000);
+      const hiddenFrom = requests.length;
+
+      await page.js(HIDE);
+      rigLive = slot({ serving: 3 });
+      rigLog = `${ rigLog }\n[extension-live] #3 ok in 6.1 s`;
+      await page.js(VISIBLE);
+      await wait(13_000);
+      // The rig has no hub, so the page's event stream keeps asking for one; that is the socket's own retry, which
+      // the cluster does not see while its hub is up, and it is not one of the tab's reads.
+      const hiddenReads = requests.slice(hiddenFrom).filter((r) => !/\/streams\/|\/events/.test(r.path)).map((r) => `${ r.method } ${ r.path }`);
+      const hiddenSnap = await page.js(DRAWER);
+
+      await page.js(SHOW);
+      const back = await drawerWait(page, (d) => /^Live #3/.test(d.live?.title || '') && d.log && !d.log.first && d.log.lines === 5, 15_000);
+
+      // Ask: the box filled as a person types, then Send.
+      await page.js(press('live-view-conversation'));
+      const typed = await page.js(`(() => {
+        const box = document.querySelector('[data-testid="live-ask-text"]');
+        if (!box) return false;
+        box.value = 'Make the pills collapse when there are more than five';
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()`);
+
+      await wait(200);
+      await page.js(press('live-ask-send'));
+      const askedIn = await until(() => requests.some((r) => r.method === 'POST' && /\/proxy\/workspaces$/.test(r.path) && !r.path.includes('/devapis/')), 10_000);
+      const asked = await drawerWait(page, (d) => /^Sent to Live dev/.test(d.note), 10_000);
+      const after = await snap();
+
+      rigLive = null;
+      rigRegistrar = [];
+
+      return {
+        before, routes, routerContext, drawn, tab, typed, askedIn, asked, log, changes, ship, hiddenReads, hiddenSnap, back, after,
+        askBodies: requests.filter((r) => r.method === 'POST' && /\/workspaces$|\/devapis\/workspaces\/proxy$/.test(r.path)).map((r) => ({ path: r.path, body: r.body })),
+      };
+    },
+    verify: (out, expect) => {
+      expect(out.routes === `mounted ${ STABLE_ID }` && out.routerContext === 'RouterLink,RouterView', `the router's context, as Rancher's app has it (${ out.routes }, ${ out.routerContext })`);
+      expect(out.drawn >= 0, 'the chord opened the drawer, with the Live tab in it');
+      expect(out.tab.tab?.first && out.tab.tab.active && /^Live/.test(out.tab.tab.text) && out.tab.tab.tone === 'failed', `pinned first, in front, its dot the section's (${ JSON.stringify(out.tab.tab) })`);
+      expect(out.tab.live?.title === 'Live #1 · lte-rig' && /^ok #1 · #2 failed: pkg\/dev-extension\/index\.ts: Unexpected token/.test(out.tab.live.detail) && JSON.stringify(out.tab.live.actions) === '["switch","open","workspace","stop"]', `the Dev menu's section, inline (${ JSON.stringify(out.tab.live) })`);
+      expect(out.tab.context === 'context: route /rig/page.html · this tab stable ' + VERSION + ' · the slot serves #1', `the context line (${ out.tab.context })`);
+      expect(out.tab.buttonHeights.length > 0 && out.tab.buttonHeights.every((h) => h <= 34), `no button at Rancher's 40px line-height (${ JSON.stringify(out.tab.buttonHeights) })`);
+      expect(out.typed && out.askedIn >= 0, 'Ask sent');
+      const bodies = out.askBodies;
+
+      expect(bodies.length === 2 && bodies[0].path.includes('/devapis/') && !bodies[1].path.includes('/devapis/') && bodies[0].body === bodies[1].body, `one Ask: the aggregator's road (404 here), then dev-api's, the same body (${ JSON.stringify(bodies.map((b) => b.path)) })`);
+      let body = null;
+
+      try {
+        body = JSON.parse(bodies[1]?.body || 'null');
+      } catch (e) {
+        body = null;
+      }
+      expect(body && body.name === 'lte-rig' && body.create === false && body.message?.title === 'Live dev' && body.message.prompt === 'Make the pills collapse when there are more than five'
+        && body.message.find === 'any' && body.message.open === 'send' && body.message.from === 'live'
+        && body.message.context === `Asked from the Live tab of the Dev extension's drawer, which sends this line with the question: route /rig/page.html · this tab stable ${ VERSION } · the slot serves #3.`, `the body on the wire, the context as it read when sent (${ JSON.stringify(body) })`);
+      expect(out.asked.note === 'Sent to Live dev: its agent starts with it.' && out.asked.conversation === RIG_ASKED, `the conversation it went to is drawn (${ out.asked.note }, ${ out.asked.conversation })`);
+      expect(out.log.log?.first === 'pkg/dev-extension/index.ts: Unexpected token (3:28)' && /^#2 failed: pkg\/dev-extension\/index\.ts: Unexpected token/.test(out.log.log.banner) && out.log.log.lines === 4, `Build log: the first error marked, /live's above it (${ JSON.stringify(out.log.log) })`);
+      expect(out.changes.ms >= 0 && /no running pod|could not|not/i.test(out.changes.changes || ''), `Changes drew, and with no workspace pod in the rig says why there is nothing (${ out.changes.changes })`);
+      expect(/^Ship comes in Phase 5/.test(out.ship.ship) && !out.ship.shipButtons, `Ship: the placeholder, nothing to press (${ out.ship.ship.slice(0, 40) })`);
+      expect(out.hiddenReads.length === 0, `hidden: no read for 13 s, past the drawer's 12 s beat (${ JSON.stringify(out.hiddenReads) })`);
+      expect(/^Live #1/.test(out.hiddenSnap.live?.title || ''), `hidden: still saying #1 (${ out.hiddenSnap.live?.title })`);
+      expect(out.back.ms >= 0 && /^Live #3/.test(out.back.live?.title || '') && out.back.log?.lines === 5 && !out.back.log.first, `seen again: #3, and the log read again, its newest compile ok so nothing marked (${ JSON.stringify(out.back.live) }, ${ JSON.stringify(out.back.log) })`);
+      expect(out.after.boots === 1 && out.after.channel?.active === 'stable', 'nothing reloaded');
+      expect(!out.consoleErrors.some((e) => /\[Vue warn\]|Error/.test(e)) && !(out.after.errors || []).some((e) => e.kind === 'error' || e.kind === 'rejection' && /Live|live-|drawer/i.test(e.what)), `no page or Vue errors from the drawer (${ JSON.stringify(out.consoleErrors.slice(0, 3)) } ${ JSON.stringify((out.after.errors || []).slice(0, 3)) })`);
+    },
+  },
 ];
 
 const SNAPSHOT = `(() => {
@@ -1017,6 +1184,61 @@ const MENU = `(() => {
   };
 })()`;
 const VISIBLE = 'document.dispatchEvent(new Event(\'visibilitychange\')); true';
+// Phase 4: the terminal drawer's chord, as overlay.ts hears it, and a tab hidden and shown again as page code reads it.
+const CHORD = 'window.dispatchEvent(new KeyboardEvent(\'keydown\', { ctrlKey: true, shiftKey: true, code: \'Backquote\', key: \'~\', bubbles: true })); true';
+const HIDE = `(() => {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+  document.dispatchEvent(new Event('visibilitychange'));
+  return true;
+})()`;
+const SHOW = '(() => { delete document.visibilityState; delete document.hidden; document.dispatchEvent(new Event(\'visibilitychange\')); return true; })()';
+/** The drawer's Live tab, as a person sees it (Phase 4): its header, the section, Ask, and the view that is open. */
+const DRAWER = `(() => {
+  const tab = document.querySelector('[data-testid="drawer-live-tab"]');
+  const panel = document.querySelector('[data-testid="live-panel"]');
+  const live = panel && panel.querySelector('[data-testid="dev-menu-live"]');
+  const text = (el) => (el ? el.textContent.trim().replace(/\\s+/g, ' ') : '');
+  const shown = (el) => !!el && el.getClientRects().length > 0;
+  const strip = tab ? [...tab.closest('ul').children].filter((li) => li.classList.contains('tab')) : [];
+  const ship = panel && panel.querySelector('[data-testid="live-ship"]');
+  const log = panel && panel.querySelector('[data-testid="live-log"]');
+  return {
+    tab: tab ? { text: text(tab), tone: tab.dataset.tone, first: !!strip[0] && strip[0].contains(tab), active: !!tab.closest('li.tab.active') } : null,
+    live: live ? {
+      kind: live.dataset.kind,
+      title: text(live.querySelector('[data-testid="dev-menu-live-state"]')),
+      detail: text(live.querySelector('[data-testid="dev-menu-live-detail"]')),
+      actions: [...live.querySelectorAll('a[data-testid], button[data-testid]')].map((e) => e.dataset.testid.replace('dev-menu-live-', '')),
+    } : null,
+    ask: !!(panel && panel.querySelector('[data-testid="live-ask"]')),
+    context: text(panel && panel.querySelector('[data-testid="live-ask-context"]')),
+    note: text(panel && panel.querySelector('[data-testid="live-ask-note"]')),
+    error: text(panel && panel.querySelector('[data-testid="live-ask-error"]')),
+    conversation: (panel && panel.querySelector('[data-testid="live-conversation"]') || {}).dataset?.conversation || '',
+    log: shown(log) ? { lines: log.querySelectorAll('.live-panel__line').length, first: text(log.querySelector('[data-first="true"]')), banner: text(log.querySelector('[data-testid="live-log-first-error"]')) } : null,
+    changes: shown(panel && panel.querySelector('[data-testid="live-changes"]')) ? text(panel.querySelector('[data-testid="live-changes"]')).slice(0, 200) : null,
+    ship: shown(ship) ? text(ship) : '',
+    shipButtons: ship ? ship.parentElement.querySelectorAll('button').length : 0,
+    buttonHeights: panel ? [...panel.querySelectorAll('button')].filter(shown).map((b) => Math.round(b.getBoundingClientRect().height)) : [],
+  };
+})()`;
+
+/** The drawer's Live tab once `test` holds of it, within `ms`; `ms` in the answer is how long it took, or -1. */
+async function drawerWait(page, test, ms) {
+  const t0 = Date.now();
+  let drawer = null;
+
+  while (Date.now() - t0 < ms) {
+    drawer = await page.js(DRAWER);
+    if (drawer && test(drawer)) {
+      return { ...drawer, ms: Date.now() - t0 };
+    }
+    await wait(150);
+  }
+
+  return { ...(drawer || {}), ms: -1 };
+}
 const press = (testid, extra = '') => `(() => { const b = document.querySelector('[data-testid="${ testid }"]${ extra }'); if (!b) return false; b.click(); return true; })()`;
 
 /** Mount DevShell from the product that started, and open its dropdown. What rigMountShell said. */
@@ -1091,6 +1313,7 @@ async function runFlow(browser, sc) {
   });
   rigLive = null;
   rigRegistrar = [];
+  rigLog = '';
   sc.before?.();
   await page.send('Page.enable');
   await page.send('Runtime.enable');

@@ -2119,6 +2119,124 @@ Phase 3's: the throwaway, its proven tokens, tab B closed, tab A on about:blank,
   itself (decision 6). A hidden tab makes no requests (`window.__devCalls` while hidden).
 - **What could break:** the drawer, which every page has. **Rollback:** the release recipe.
 
+#### Phase 4, as built (2026-11-16; committed on `mine-step`, not pushed, not released, not live-checked yet)
+
+One release, page code only: no dev-api, external-services-api or ui-aggregator-api change (their generated files did not move;
+the aggregator keeps its 580 bytes), no seed, workspace App or tool App change. And, apart from it, a branch of ai-skills-priv
+(`live-dev`, not pushed) with `bin/live` and the live rule.
+
+**The Live tab** (`components/LivePanel.vue`, rules in `live-panel.mjs`, roads in `live-tab.ts`):
+- **Where:** a pinned first tab, "Live", in the drawer's ConversationTabbed (AgentPanel.vue): its weight is one more than the
+  conversations', its header is its own (a status dot and "Live", and in a live tab "· #n ready"), so it has no rename, fork or close.
+  It is drawn once the drawer's first read of the conversations has settled (`liveReady`): drawn before, it was the strip's only tab,
+  the strip selected it as its first, and that choice was written over the tab the browser remembered. A remembered Live tab is
+  honoured like a conversation. The phone list (GlobalConversations.vue) has a "Live" row above the conversations that opens the same
+  view as a layer of its own, back closing it as a conversation's does.
+- **Who:** the drawer and the phone list are an admin's already; inside, the section asks again (`managementReady`, then
+  `isAdminUser`, LiveMenu.vue's own check), and nothing else of the tab draws or reads unless it says so (`menu.show`).
+- **What it says:** the Dev menu's Live section itself, `LiveMenu.vue` with a new `inline` prop (the tab's width, its moves in a row),
+  so every state and move is live-menu.mjs's: Start on an experiment, New experiment, Switch this tab, Open live tab, `#n ready ·
+  reload` in a live tab (only then; nothing reloads by itself, decision 6), Back to stable, the experiment's page, Stop. LiveMenu now
+  emits `view` and `record`, which the tab draws its dot from and reads its log and diff by, so /live is followed once.
+- **Under it**, while a workspace holds the slot: Ask, and four views, Conversation, Build log, Changes and Ship.
+  - **Ask** sends to the experiment's conversation through dev-api's workspace service, the road the Review tab sends a comment by:
+    `POST /workspaces` (api.ts sends it through ui-aggregator-api, already on its allowlist), body `{name: <slot's workspace>, create:
+    false, message: {title: "Live dev", prompt: <question>, context: "Asked from the Live tab of the Dev extension's drawer, which
+    sends this line with the question: <context line>.", from: "live", find: "any", open: "send"}}`. dev-api finds the conversation
+    titled Live dev, else the workspace's own newest (conversation-pick.mjs), else makes one (`p-<ws>_live-<n>`); types into a running
+    pane, or queues for a stopped one and starts it; refuses one waiting on the person's answer (409, said under the box). The context
+    line, drawn under the box as it will be sent: `route /dev/c/_/focus · this tab stable 0.3.809 · the slot serves #44`, or `this tab
+    live #44` in a live tab (the slot's build named too when it is another). It goes as the message's `context`, which the agent is
+    given with the question and the chat does not draw. The conversation it went to is drawn under the box (PodTerminal, chat first).
+  - **Build log:** dev-api's tool log route, `GET /tools/<ws>/extension-live/logs?tail=400` (the `build` container, as `tools logs`
+    reads it), colour codes out, with /live's first error of the newest compile above it. The first error is the newest compile's:
+    LiveDonePlugin prints `[extension-live] #n failed ...` then each error, so when the newest outcome in the log is a failure the line
+    after it is marked (and scrolled to); an older failure fixed since is not.
+  - **Changes:** the branch's diff against `origin/main`, read in the workspace's pod by the Review tab's road (workspace-tools.ts
+    `readInWorkspace`, an exec as the checkout's owner); **no dev-api route was needed**. The script (`liveDiffScript`) diffs the
+    working tree against `git merge-base origin/main HEAD`, adds up to 40 untracked files, names changed `*.generated.ts` without
+    drawing them, counts ahead and behind, and cuts the diff at 1.5 MB (the file the cut fell in is left out whole). It is drawn with
+    the PR tab's components (`pr/diff.ts`'s parseHunks and highlighting, `code/CodeView.vue`), and split into files by
+    `workspace-diff.mjs`, which is WorkspaceReview's parser moved out so the two tabs share it. A banner names the changed files that
+    are ship-only (services, seeds, their generated files).
+  - **Ship:** a placeholder saying it comes in Phase 5. Nothing to press.
+- **No timers, nothing read out of sight.** The tab keeps no timer. It reads only while it is in front of somebody (`shown`: the drawer
+  open on it, or the phone's view open; and the browser tab visible): the open view once when it is looked at, the log again when the
+  slot's compile moves (`liveStamp`), the diff again when a save makes a new build (`liveSaveStamp`), and on coming back what moved
+  meanwhile. The drawer's own 12 s beat for its conversations' dots (and the phone list's) now skips a hidden tab too, so a hidden tab
+  with the drawer open makes no request; that is the one change to existing behaviour.
+
+**ai-skills-priv, branch `live-dev`** (one commit on `origin/main` 3e85831, not pushed; its upstream unset so a bare `git push` goes
+nowhere):
+- `rancher-dashboard/seed/bin/live` (key `bin/live`), Phase 1 and 3's drafts checked against the routes: `live` (who holds the
+  slot, the build's state, what is served, whether the live UIPlugin is there), `live wait [min]` (a build that started after the
+  newest file under pkg/dev-extension, ok 0, failed 1, not this workspace's 2, timed out 3), `live log [n]` (`.live/build.log`, colour
+  out), `live url [page]` (where the build is, and a page's address in a live tab, `dev/c/_/my-work` by default), `live hold [min]`.
+  Routes: `GET /live`, `POST /live/hold/<min>`, and for `live url` the slot's own `/status` through `$RANCHER_URL`'s proxy, asked
+  with the workspace's `RANCHER_TOKEN` (in a header from a file descriptor, never on curl's command line): only a 200 there means a
+  tab of the shared browser, signed in by rancher-login.mjs to that origin, can load the build. Otherwise it says there is no live
+  tab from here and exits 3. It starts, stops and switches nothing (decision 3). `DEVAPI`, not `API`, which is the Rancher in a
+  workspace. Tried in docker against a stand-in for dev-api and Rancher's proxy: every verb, its exits, a refused hold.
+- `rancher-dashboard/seed/rules/live.md` (key `rules/live.md`): what is live and what is ship-only; after each change the affected
+  tests, `live wait`, `live hold 10`, a live tab of its own, `live hold 0`, then report **ready** with the build number checked, and
+  never publish. How it opens the tab: `live url <page>`; `node /workspace/bin/rancher-login.mjs`; one script with `withBrowser`
+  (bin/cdp.mjs), which opens a new tab of its own and closes it when the script ends, waits for `__devChannel` rather than evaluating
+  during the boot, and asserts `active: 'live'` and the build first. When `live url` says none, it does not work around it: it says
+  in its report that the change was not seen in a live tab and the owner should look.
+- `layout.mjs` lays both out only when the checkout's `origin` (read from `.git/config`, not by running git, which refuses a tree
+  another user owns) is codyrancher/dev-extension-priv, in any of its URL forms. **The proof:** `tests/layout.test.mjs` (outside
+  `rancher-dashboard/`, so in no seed) builds the seed as dev-api's seedKeyFor does and lays it out: a dev-extension-priv checkout
+  gains `bin/live`, its `.home/.local/bin` link and the rule in the tree and the checkout, and nothing else changes; a rancher/dashboard
+  checkout, a tree with no clone, a fork of another owner, the public dev-extension, dev-extension-priv as `upstream` only and a
+  non-GitHub host are byte for byte what they are without the two files (4 tests, all pass; with the gate taken out, the second
+  fails). And a dry run of `origin/main`'s seed and layout against the branch's, over four trees: rancher/dashboard (origin the fork),
+  no clone, harvester-ui-extension: 183 files laid out each, identical; dev-extension-priv: 183 -> 186, adding exactly
+  `.claude/rules/live.md`, `dashboard/.claude/rules/live.md`, `bin/live` and the `.local/bin/live` link.
+
+**Tests:** `tests/livedev-phase4.test.mjs`, 14 tests, LivePanel.vue's, LiveChanges.vue's and LiveMenu.vue's own scripts run over
+the real live-panel.mjs, live-menu.mjs, live-tab.ts, workspace-service.ts and channel.ts with stubs of the roads: the tab's states
+equal the Dev menu's view for each record, and its header's dot; in a live tab `#9 ready` with the reload button and no reload by
+itself; Ask's request on the wire (one POST, its body, the context line, a 409 said and the question kept) and its rules; admins only
+(nothing drawn, followed or read for a non-admin or before the store loads); no timer from first record to last, nothing read while
+hidden or not in front, once on coming back (and the drawer's beat gated); Changes read once per save and never out of sight; the
+log's first error; the diff script run against a real git checkout (committed, uncommitted, untracked with a space in its name,
+generated named not drawn, ahead 1 behind 1, no origin/main, no checkout) and the cut; where it is drawn; no host function kept as a
+property. `tests/live-page.mjs`'s document gained `removeEventListener`. **1,780 of 1,780 pass** (1,766 before).
+
+**The Chrome rig** gained `drawer-live` (the drawer opened by its own chord on the stable product, with vue-router's context put on
+the app stand-in the drawer adopts, as Rancher's app has it): the Live tab first and in front with the section's `failed` dot; the
+Dev menu's section inline; the context line; the log with the first error marked and /live's above it; Changes saying why there is
+nothing (no workspace pod in the rig); Ship's placeholder with nothing to press; hidden by the page's own visibility for 13 s, past
+the drawer's 12 s beat, while the slot moved to #3: no request (the rig's hub-less event stream retrying aside); shown again, #3 and
+the log read again; Ask: one POST through the aggregator's road (404 in the rig) and then dev-api's, the same body, the context as it
+read when sent; no reload, no page error. **All 28 scenarios hold** (the 27 of Phase 3b as before).
+
+**Sizes:** the page's main file 5,437,762 bytes minified, +23,497 on this commit's parent built the same way (5,414,265): LivePanel,
+LiveChanges, live-panel.mjs, live-tab.ts, workspace-diff.mjs and their styles. dev-api (921,645 unpacked, 325,516 as its payload),
+external-services-api and ui-aggregator-api (88,533, its 580 bytes untouched) unchanged, byte for byte. In ai-skills-priv: `bin/live`
+8,843 bytes, the rule 5,151, layout.mjs +1,394 (30,749).
+
+**Rollout:** the owner pushes `main` and releases with `publish-local.sh`; page code only, so no pod rolls. ai-skills-priv's
+`live-dev` is the owner's to push to `main` when wanted: it reaches every workspace's layout within minutes, and changes the files of
+dev-extension-priv checkouts only. **Rollback:** publish 0.3.808's code as the next version; for ai-skills-priv, revert the commit.
+
+**The live check** is `scratchpad/mob/livep4.mjs` (written, not run): `--read-only`, `--exec`, `--skills`, `--keep`, `--anyway`,
+`--setup-minutes`, `--build-minutes`, `--reply-minutes`. Read-only first (Phase 4 in the installed bundle, dev-api's /live and log
+route, no UIPlugin, /live off, the name free). Then on throwaway `lte-dx-p4-check`: My Work and the Dev menu's Start (positive
+first); the throwaway made and started from the Dev menu; with `--exec` the marker; the drawer opened by its chord on its Live tab
+(its remembered tab set to Live first, so no conversation of the owner's is drawn), the build number equal to /live's and the
+tool's `/status`; Ask typed into the visible Live tab's box: one POST /workspaces through ui-aggregator-api, the setup naming the
+conversation, the reply drawn; the Build log (and with `--exec` a syntax error marked and fixed); Changes with the marker's diff;
+Ship; a live tab B from the tab's Open live tab, its drawer's Live tab, and with `--exec` a save giving `#k+1 ready · reload` with
+nothing reloading by itself; tab A hidden across a whole minute (tab B to the front, or the page's visibility where headless Chrome
+keeps A visible) with no request of the extension's by CDP's network events and `__devCalls.report(1)`; with `--exec --skills`
+`bin/live` and the rule in the throwaway's tree and `live` answering; Stop from the Live tab. Cleanup: Stop, the UIPlugin if left,
+the drawer shut in both tabs and its remembered state put back, the throwaway and its proven tokens, tab B closed, tab A on
+about:blank.
+
+**Left for later phases:** Ship (5a-5c); the backend banner of §11 (a changed piece set to stable) waits for the backend switches
+(6b); a status dot in the phone list's Live row.
+
 ### Phase 5a: rollback prepared
 
 - **Changes:** dev-api's `GET /` answers `{api: 'ok', release}`; dev-api copies its ConfigMap's keys to `/dev-workspaces/.release/<v>/` at

@@ -23,6 +23,9 @@
 # first navigation), and the rig mounts the Dev product's own page template, DevShell.vue, from the product the page
 # started, so its dropdown's Live section runs as the bundle has it.
 #
+# Since Phase 4 the terminal drawer is opened by its own chord, with the router's context on the app it adopts, so its
+# pinned Live tab runs as the bundle has it: Ask's request on the wire, the build log, and a hidden tab reading nothing.
+#
 # Everything runs in docker: the builds in node:24, Chrome in the Playwright image (its Chromium, driven over
 # CDP by tests/livedev-p2-rig.mjs with node's own WebSocket; no npm install). Nothing touches a cluster.
 #

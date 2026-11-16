@@ -171,6 +171,12 @@ export function page({ url = '/dashboard/home', storage = {} } = {}) {
       }
       (docListeners[type] = docListeners[type] || []).push(fn);
     },
+    removeEventListener(type, fn) {
+      if (this !== document) {
+        throw illegal('removeEventListener');
+      }
+      docListeners[type] = (docListeners[type] || []).filter((f) => f !== fn);
+    },
   };
   const winListeners = {};
   const own = {
@@ -227,7 +233,7 @@ export function page({ url = '/dashboard/home', storage = {} } = {}) {
   const press = (action) => pill().el.children.find((b) => b.dataset.action === action).fire('click');
 
   return {
-    window, document, log, stored, at, addScript, setVisible, pill, press, elements, winListeners,
+    window, document, log, stored, at, addScript, setVisible, pill, press, elements, winListeners, docListeners,
   };
 }
 

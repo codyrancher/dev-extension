@@ -41,6 +41,7 @@ import { isAdminUser } from '@shell/store/type-map';
 // else, so carrying it on every page changes the look of none of them.
 import '../design/studio';
 import PodTerminal from './PodTerminal';
+import LivePanel from './LivePanel.vue';
 import SplitButton from './SplitButton.vue';
 import { CLI_CHOICES } from '../agent-clis.mjs';
 import Tab from '@shell/components/Tabbed/Tab';
@@ -64,6 +65,7 @@ import { ensureAgentCredential } from '../credential';
 import {
   readDrawerState, writeDrawerState, arrange, PLACEMENTS, DEFAULT_PLACEMENT, MIN_SIZE, VIEWPORT_MARGIN,
 } from '../drawer';
+import { LIVE_TAB } from '../live-panel.mjs';
 
 /** The id of the one stylesheet this panel reserves the dashboard's room with. */
 const RESERVATION_ID = 'mc-agent-reservation';
@@ -119,7 +121,7 @@ export default {
   name: 'AgentPanel',
 
   components: {
-    PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab },
+    PodTerminal, LivePanel, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab },
 
   data() {
     const stored = readDrawerState();
@@ -153,12 +155,31 @@ export default {
       order:     stored.order,
       /** The drag in progress, or null. See onGrab. */
       drag:      null,
+
+      /**
+       * Whether the pinned Live tab is drawn yet: once the first read of the conversations has settled. Drawn before,
+       * it would be the strip's only tab, the strip would select it as its first, and that choice would be written
+       * over the tab this browser remembered before the conversations it names had even arrived.
+       */
+      liveReady: false,
+      /** What the Live tab's header draws: its status dot, and "#n ready" in a live tab (LivePanel's `state`). */
+      live:      { show: false, tone: 'off', title: '', ready: 0 },
     };
   },
 
   computed: {
     /** The CLIs to offer; a module constant is not visible to a template. */
     CLI_CHOICES: () => CLI_CHOICES,
+
+    LIVE_TAB: () => LIVE_TAB,
+
+    /**
+     * The Live tab's place in the strip: before every conversation, whatever their number. The strip draws its tabs
+     * by weight, highest first, and the conversations are weighted by their place in the row.
+     */
+    liveWeight() {
+      return this.sessions.length + 1;
+    },
 
     /**
      * Whether to show any of this at all.
@@ -460,6 +481,8 @@ export default {
         return;
       } finally {
         this.loading = false;
+        // In the same turn as the conversations and the choice below, so the strip meets them all at once.
+        this.liveReady = true;
       }
 
       // None is an answer, not a gap to fill: a drawer that started a conversation whenever it had
@@ -475,7 +498,8 @@ export default {
       // one, and a reload always came back on the first conversation.
       const stored = readDrawerState().active;
       const order = this.restoredTab ? [this.active, stored] : [stored, this.active];
-      const wanted = order.find((id) => id && this.sessions.some((session) => session.id === id));
+      // The Live tab is always there to come back to, so a remembered Live tab is honoured like a conversation.
+      const wanted = order.find((id) => id && (id === LIVE_TAB || this.sessions.some((session) => session.id === id)));
 
       if (wanted) {
         this.restoredTab = true;
@@ -505,8 +529,10 @@ export default {
     },
 
     async pollStates() {
-      // A refresh is already reading the same thing; let it, rather than racing it.
-      if (!this.open || this.loading) {
+      // A refresh is already reading the same thing; let it, rather than racing it. And a tab nobody can see reads
+      // nothing (the refactor's rule 8): its dots are a few seconds stale when it is looked at again, which the next
+      // beat mends. The drawer's Live tab is held to the same, and it is in this panel (live dev, Phase 4).
+      if (!this.open || this.loading || document.visibilityState === 'hidden') {
         return;
       }
 
@@ -644,6 +670,11 @@ export default {
       return this.sessions.find((entry) => entry.id === id) || null;
     },
 
+    /** What the Live tab says about the slot, for its header. */
+    onLiveState(state) {
+      this.live = state;
+    },
+
     /** A tab became the active one. The strip decides which; this records it. */
     onTabChanged({ tab }) {
       if (tab?.name) {
@@ -757,8 +788,28 @@ export default {
       @changed="onTabChanged"
     >
       <template #tab-header="{ tab }">
+        <!--
+          The Live tab's header: a status dot in the Live section's colours, and in a live tab "#n ready" when a newer
+          build is served. Pinned, so no rename, fork or close.
+        -->
+        <span
+          v-if="tab.name === LIVE_TAB"
+          class="mc-agent__live"
+          data-testid="drawer-live-tab"
+          :data-tone="live.tone"
+          :title="[live.title, live.detail].filter(Boolean).join(' · ') || 'Live dev'"
+        >
+          <i
+            class="mc-agent__live-dot"
+            :class="`mc-agent__live-dot--${ live.tone }`"
+          />
+          Live<span
+            v-if="live.ready"
+            class="mc-agent__live-ready"
+          > · #{{ live.ready }} ready</span>
+        </span>
         <ConversationTab
-          v-if="byId(tab.name)"
+          v-else-if="byId(tab.name)"
           :conversation="byId(tab.name)"
           :agent="byId(tab.name).state || 'none'"
           :cli="byId(tab.name).cli || ''"
@@ -815,6 +866,22 @@ export default {
         </li>
       </template>
       <!--
+        Live dev (docs/live-dev/plan.md §11): pinned first, not closable, for an admin, which the drawer already is
+        (and the section in it asks again, once the shell's store has loaded). Mounted while the drawer is open so
+        its header can say how the slot is; it reads nothing while it is not the tab in front (`shown`).
+      -->
+      <Tab
+        v-if="liveReady"
+        :name="LIVE_TAB"
+        label="Live"
+        :weight="liveWeight"
+      >
+        <LivePanel
+          :shown="open && active === LIVE_TAB"
+          @state="onLiveState"
+        />
+      </Tab>
+      <!--
         Mounted on first visit and then kept: the strip hides an inactive panel with v-show
         rather than unmounting it, so coming back to a conversation is instant and its
         scrollback is intact, while one nobody has opened in this browser holds no exec socket
@@ -834,17 +901,20 @@ export default {
         />
       </Tab>
     </ConversationTabbed>
-    <div
-      v-if="!loading && !sessions.length"
-      class="mc-agent__empty"
-    >
-      <p class="mc-agent__empty-title">
-        No conversations
-      </p>
-      <p class="mc-agent__empty-text">
-        Start one with the + above.
-      </p>
-    </div>
+    <!-- Not under the Live tab, which is a tab of its own and fills the drawer. -->
+    <template v-if="active !== LIVE_TAB">
+      <div
+        v-if="!loading && !sessions.length"
+        class="mc-agent__empty"
+      >
+        <p class="mc-agent__empty-title">
+          No conversations
+        </p>
+        <p class="mc-agent__empty-text">
+          Start one with the + above.
+        </p>
+      </div>
+    </template>
   </div>
 </template>
 
@@ -1075,6 +1145,29 @@ export default {
     list-style:  none;
   }
 
+
+  // The Live tab's header: the conversations' tab height and type, with the Live section's dot.
+  &__live {
+    display:     inline-flex;
+    align-items: center;
+    gap:         6px;
+    white-space: nowrap;
+  }
+
+  &__live-dot {
+    flex:          0 0 8px;
+    width:         8px;
+    height:        8px;
+    border-radius: 50%;
+    background:    var(--muted);
+
+    // The pill's and the Dev menu's colours: the same thing said in the same colour wherever it is said.
+    &--live { background: #b5179e; }
+    &--busy { background: var(--warning); }
+    &--failed { background: var(--error); }
+  }
+
+  &__live-ready { color: var(--link, var(--primary)); }
 
   &__note {
     padding: 0 var(--studio-space-8, 8px);

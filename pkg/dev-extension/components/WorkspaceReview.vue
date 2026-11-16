@@ -26,6 +26,7 @@ import { listConversations, paneCommand } from '../conversations';
 import type { ConversationOrigin } from '../agent';
 import type { ProjectConversation } from '../conversations';
 import { readInWorkspace } from '../workspace-tools';
+import { parseWorkspaceDiff } from '../workspace-diff.mjs';
 import { requestWorkspace } from '../workspace-service';
 import { everyWhileShown } from '../read-pacing.mjs';
 import { workspaceRepo } from '../workspace-status';
@@ -141,39 +142,8 @@ async function readChanges() {
   const diffStart = out.indexOf('@@ENDCOMMITS') + '@@ENDCOMMITS'.length;
   const diffEnd = out.indexOf('@@END', diffStart);
 
-  files.value = parseDiff(out.slice(diffStart, diffEnd >= 0 ? diffEnd : undefined));
-}
-
-/** git's unified diff, split into the shape the PR tab draws: one entry per file with its patch. */
-function parseDiff(text: string): ChangedFile[] {
-  const out: ChangedFile[] = [];
-  const chunks = text.split(/^diff --git /m).slice(1);
-
-  for (const chunk of chunks) {
-    const lines = chunk.split('\n');
-    const head = lines[0] || '';
-    const m = /^"?a\/(.*?)"? "?b\/(.*?)"?$/.exec(head) || /^(\S+) (\S+)$/.exec(head);
-    let path = (m?.[2] || m?.[1] || head).replace(/^"?b\//, '').replace(/"$/, '');
-
-    if (path === '/dev/null') {
-      path = (m?.[1] || '').replace(/^a\//, '');
-    }
-    const meta = lines.slice(1);
-    const status: ChangedFile['status'] = meta.some((l) => l.startsWith('new file mode') || l.startsWith('--- /dev/null')) ? 'added'
-      : meta.some((l) => l.startsWith('deleted file mode') || l.startsWith('+++ /dev/null')) ? 'removed'
-        : meta.some((l) => l.startsWith('rename from')) ? 'renamed' : 'modified';
-    const at = meta.findIndex((l) => l.startsWith('@@'));
-    const patch = at === -1 ? '' : meta.slice(at).join('\n').replace(/\n$/, '');
-    const binary = meta.some((l) => /^Binary files/.test(l));
-    const additions = (patch.match(/^\+(?!\+\+)/gm) || []).length;
-    const deletions = (patch.match(/^-(?!--)/gm) || []).length;
-
-    out.push({
-      path: path.replace(/^\.\//, ''), status, additions, deletions, patch, binary,
-    });
-  }
-
-  return out.sort((a, b) => a.path.localeCompare(b.path));
+  // One way of splitting a checkout's diff into files, shared with the drawer's Live tab (workspace-diff.mjs).
+  files.value = parseWorkspaceDiff(out.slice(diffStart, diffEnd >= 0 ? diffEnd : undefined)) as ChangedFile[];
 }
 
 interface RowView { row: DiffRow }

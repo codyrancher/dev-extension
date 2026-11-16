@@ -82,7 +82,7 @@ server's one scope. So:
 
 ## How to test
 
-`node --test pkg/dev-extension/tests/*.test.mjs` (`yarn test` is the same): 1,766 tests at live dev's Phase 3b,
+`node --test pkg/dev-extension/tests/*.test.mjs` (`yarn test` is the same): 1,780 tests at live dev's Phase 4,
 about a minute. Run the affected file first: `node --test pkg/dev-extension/tests/<name>.test.mjs`.
 
 The size budgets, as the page's PUT carries each source through Rancher's proxy, which refuses a body
@@ -141,7 +141,7 @@ methods, which Chrome refuses ("Illegal invocation") and node allows (refactor-p
   `CHANNEL` from `channel.ts`: a branch's version can be higher than the release's, so the version order
   would let it win. A new installer gets the same first line; `tests/livedev-phase2.test.mjs` holds it.
 
-## Live dev (Phases 1 to 3b of `docs/live-dev/plan.md`)
+## Live dev (Phases 1 to 4 of `docs/live-dev/plan.md`)
 
 The `extension-live` tool builds a workspace's `pkg/dev-extension` with webpack `--watch` in a pod of its
 own (`dev-<workspace>-extension-live`) and serves the last good build. One runs for the whole cluster, and
@@ -167,5 +167,9 @@ it stays stable until it is asked for live again. Nothing reloads by itself: the
 The owner also starts, switches and stops live dev from the Dev dropdown's Live section (`LiveMenu.vue`,
 admins only); it is drawn by whichever build runs the tab, so the pill stays the way back.
 
-Not here yet: a Live tab in the drawer where the owner asks, watches and ships (Phase 4). An agent reads and
-waits on the slot; it never starts it, switches the owner's tabs or ships.
+The drawer has a pinned Live tab (`LivePanel.vue`, admins only; the phone list's Live row opens the same): the Dev
+menu's section, Ask (a question to this workspace's conversation, through dev-api's POST /workspaces, with a context
+line), the build's log, the branch's changes against origin/main, and Ship (Phase 5). A question from it reaches you
+here with that context line. In this workspace `live` (bin/live) reads and waits on the slot, and
+`.claude/rules/live.md` says how to check a change in a live tab of your own. An agent never starts the slot,
+switches the owner's tabs or ships.

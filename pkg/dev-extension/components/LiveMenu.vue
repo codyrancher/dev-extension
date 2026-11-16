@@ -23,8 +23,23 @@ import { DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE } from '../config/constants
 export default {
   name: 'LiveMenu',
 
-  /** `close`: something here took the person elsewhere (the experiment's page), so the menu goes. */
-  emits: ['close'],
+  props: {
+    /**
+     * Drawn in the drawer's Live tab (LivePanel.vue) rather than in the dropdown: the same section, laid out across
+     * the tab's width with its moves in a row.
+     */
+    inline: {
+      type:    Boolean,
+      default: false,
+    },
+  },
+
+  /**
+   * `close`: something here took the person elsewhere (the experiment's page), so the menu goes. `view` and `record`:
+   * what the section says and the /live record it says it from, for the drawer's Live tab, which draws its status dot
+   * and reads the build's log and changes from them rather than following /live a second time.
+   */
+  emits: ['close', 'view', 'record'],
 
   data() {
     return {
@@ -78,6 +93,13 @@ export default {
   },
 
   watch: {
+    view: {
+      immediate: true,
+      handler(view) {
+        this.$emit('view', view);
+      },
+    },
+
     admin: {
       immediate: true,
       handler(admin) {
@@ -89,6 +111,7 @@ export default {
           if (record?.bound) {
             this.starting = '';
           }
+          this.$emit('record', this.record);
         }, { every: LIVE_FEED_EVERY_MS });
         // The experiments come from the registrar, which the sidebar keeps; asked once here in case nothing has yet.
         listAllWorkspaces().catch(() => undefined);
@@ -179,10 +202,14 @@ export default {
   <div
     v-if="view.show"
     class="live-menu"
+    :class="{ 'live-menu--inline': inline }"
     data-testid="dev-menu-live"
     :data-kind="view.kind"
   >
-    <span class="live-menu__head">Live dev</span>
+    <span
+      v-if="!inline"
+      class="live-menu__head"
+    >Live dev</span>
     <div
       class="live-menu__state"
       data-testid="dev-menu-live-state"
@@ -462,6 +489,50 @@ export default {
   }
 }
 
+// In the drawer's Live tab: the tab's width, no rules above and below (the tab is its own box), and the moves in a
+// row of buttons under the title, so the section takes three lines of a drawer docked at the bottom and not ten.
+.live-menu--inline {
+  width:         auto;
+  margin:        0;
+  padding:       0;
+  border-top:    0;
+  border-bottom: 0;
+  display:       flex;
+  flex-wrap:     wrap;
+  align-items:   center;
+  gap:           var(--dev-space-2) var(--dev-space-3);
+
+  .live-menu__state {
+    padding:   0;
+    font-size: 14px;
+    flex:      0 1 auto;
+  }
+
+  .live-menu__detail {
+    padding: 0;
+    flex:    1 1 200px;
+  }
+
+  .live-menu__item {
+    width:         auto;
+    flex:          0 0 auto;
+    padding:       var(--dev-space-1) var(--dev-space-3);
+    border:        1px solid var(--border);
+    border-radius: var(--dev-r-ctl);
+    font-size:     12px;
+  }
+
+  .live-menu__form {
+    padding: 0;
+    flex:    1 1 260px;
+  }
+
+  .live-menu__error {
+    flex:    1 1 100%;
+    padding: 0;
+  }
+}
+
 // A phone: rows and the field big enough for a thumb, and the section no wider than the window allows.
 @media (max-width: 760px) {
   .live-menu {
@@ -471,5 +542,8 @@ export default {
     &__input,
     &__go { height: 40px; }
   }
+
+  // The drawer's tab is the window's width already; the dropdown's bound is not this variant's.
+  .live-menu--inline { width: auto; }
 }
 </style>
