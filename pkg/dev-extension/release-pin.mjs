@@ -1,8 +1,10 @@
-// The release pin (docs/live-dev/plan.md §9, "Phase 5a, as built"): a ConfigMap `dev-system/dev-release` whose `pin`
-// key names a release. Every installer that orders by version reads it before it writes, as api.ts's installPinned:
-// no pin, or a pin naming this tab's own release, keeps today's rule; a pin naming another release makes that
-// installer write nothing. Without a pin a rollback could not happen at all, because the version order stops an
-// older bundle from putting older source back; with one, a newer tab cannot overwrite the pinned state either.
+// The release pin (docs/live-dev/plan.md §9, "Phase 5a, as built" and "Phase 5c, as built"): a ConfigMap
+// `dev-system/dev-release` whose `pin` key names a release. Every installer that orders by version reads it before it
+// writes, as api.ts's installPinned: no pin keeps today's rule; a pin naming another release makes that installer
+// write nothing; and since Phase 5c a pin naming this tab's own release lets it write over a *later* release's stamp
+// (api.ts pinnedHere), which is what puts the pinned release back. Without a pin a rollback could not happen at all,
+// because the version order stops an older bundle from putting older source back; with one, a newer tab cannot
+// overwrite the pinned state either.
 //
 // The rules only, so node's tests and the page share them: api.ts reads the ConfigMap once a page load, Settings and
 // the Dev menu's Live section say what was read. Plain JavaScript with no imports, as live-menu.mjs needs.
@@ -57,6 +59,14 @@ export function releasePinStops(pin, ours) {
 }
 
 /**
+ * Whether the pin names release `ours` (Phase 5c): then a tab of it installs over a later release's stamp, since a
+ * pin on an older release is a rollback to it, and the version order would otherwise keep the later release's objects.
+ */
+export function releasePinHere(pin, ours) {
+  return !!pin && pin.state === 'pin' && !!ours && pin.pin === String(ours);
+}
+
+/**
  * The sentence Settings and the product's log say about the pin, for a tab of release `ours`. A pin's reason and time
  * follow it when the pin has them.
  */
@@ -73,7 +83,7 @@ export function releasePinLine(pin, ours) {
   const said = [pin.reason, pin.at ? `set ${ pin.at }` : ''].filter(Boolean).join(', ');
   const why = said ? ` (${ said })` : '';
 
-  return releasePinStops(pin, ours) ? `Pinned to ${ pin.pin }${ why }: this tab runs ${ ours }, so it installs nothing.` : `Pinned to ${ pin.pin }, this release${ why }: installs follow the version order.`;
+  return releasePinStops(pin, ours) ? `Pinned to ${ pin.pin }${ why }: this tab runs ${ ours }, so it installs nothing.` : `Pinned to ${ pin.pin }, this release${ why }: its installs put it back over any later release's.`;
 }
 
 /**

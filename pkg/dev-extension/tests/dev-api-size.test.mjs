@@ -104,7 +104,8 @@ test('a page whose write of the source fails does not roll dev-api onto the old 
   const at = helper.indexOf("const written = await devFetch(url, { method: 'PUT'");
 
   assert.ok(at > 0, 'the PUT is checked');
-  assert.match(helper.slice(at, at + 1200), /\.then\(\(\) => true\)\.catch\([\s\S]*?return false;\s+\}\);\s+return written;/);
+  // Since live dev's Phase 5c a write that only put the release label back (under a pin naming this release) rolls nothing either.
+  assert.match(helper.slice(at, at + 1400), /\.then\(\(\) => true\)\.catch\([\s\S]*?return false;\s+\}\);\s+(?:\/\/[^\n]*\n\s+)?return written(?: && changed)?;/);
   assert.equal((helper.match(/return true/g) || []).length, 0, 'nothing but the PUT answers true');
   assert.match(api, /if \(await ensureSourceConfigMap\(base, namespace, API_NAME, labels, data\)\) \{\s+await rollWorkspaceApi\(namespace, base\);/);
   assert.match(api, /if \(await ensureSourceConfigMap\(base, namespace, EXT_API_NAME, [^)]*\)\) \{\s+await rollDeployment\(namespace, EXT_API_NAME, base\);/);

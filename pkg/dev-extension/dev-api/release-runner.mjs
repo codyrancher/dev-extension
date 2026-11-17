@@ -1,7 +1,7 @@
 // The release runner (docs/live-dev/plan.md §8, "Phase 5b"): what an experiment's Ship becomes once its agent has
 // pushed `main` with a version bump. dev-api's Lease holder builds and publishes it in the cluster, in a Job in the
-// experiment workspace's namespace, as that workspace's own account (decision D); installing it stays the owner's
-// (install-local.sh until Phase 5c, then the owner's open tab).
+// experiment workspace's namespace, as that workspace's own account (decision D); installing it stays the owner's:
+// since Phase 5c an open admin tab installs it as the person (release-install.mjs), and release-verify.mjs checks it.
 //
 // The rules, all here so the tests run them without a cluster:
 //   - **Only what an experiment's Ship reported** (decision E): a sha comes in by `POST /live/shipped` from the
@@ -24,6 +24,7 @@
 // `RELEASE_RUNNER_`, and nothing is imported but local modules: fs and the clock come in from the caller.
 import { LIVE_SLOT_REPOS } from './live-slot.mjs';
 import { RELEASE_COPY_VERSION, releaseCopyCompare } from './release-copies.mjs';
+import { RELEASE_VERIFY_SETTLING } from './release-verify.mjs';
 
 /** The repository the experiments are checkouts of, and the one the release is built from and published to. */
 export const RELEASE_RUNNER_REPO = LIVE_SLOT_REPOS[0];
@@ -89,8 +90,17 @@ export const RELEASE_RUNNER_LOG_BYTES = 24_000;
 /** Shipped shas and finished releases remembered. */
 export const RELEASE_RUNNER_SHIPPED_MAX = 10;
 export const RELEASE_RUNNER_HISTORY_MAX = 8;
-/** What the release's record says it is doing: one word a page draws. */
-export const RELEASE_RUNNER_STATES = ['idle', 'queued', 'waiting', 'building', 'published', 'ready', 'failed', 'skipped', 'dropped'];
+/**
+ * What the release's record says it is doing: one word a page draws. Since Phase 5c a release goes on from `ready`:
+ * installing, verifying, then verified; or rolling-back and rolled-back; or install-failed, unverified (failed with
+ * nothing to go back to), rollback-failed, superseded (a later release went in on top).
+ */
+export const RELEASE_RUNNER_STATES = ['idle', 'queued', 'waiting', 'building', 'published', 'ready', 'failed', 'skipped', 'dropped', 'installing', 'verifying', 'verified', 'rolling-back', 'rolled-back', 'unverified', 'install-failed', 'rollback-failed', 'superseded'];
+/**
+ * The `charts` commit's author when the owner's secret stores do not name both GIT_NAME and GIT_EMAIL: the runner's own
+ * name and address together, never the owner's name beside the runner's address.
+ */
+export const RELEASE_RUNNER_AUTHOR = { name: 'Dev extension release runner', email: 'dev-api@dev-system.invalid' };
 
 const RELEASE_RUNNER_SHA = /^[0-9a-f]{40}$/;
 
@@ -230,6 +240,10 @@ export function releaseRunnerDecide({
     return {
       act: 'skip', entry, why: (index.versions || []).includes(entry.version) ? `The charts index lists ${ entry.version } already: there is nothing to publish.` : `${ entry.version } is not newer than ${ index.newest }, the newest the charts index lists: there is nothing to publish.`,
     };
+  }
+  // Phase 5c: one release in the cluster at a time, its install and checks included, so a rollback has one release to undo.
+  if (RELEASE_VERIFY_SETTLING.includes(state?.release?.state)) {
+    return { act: 'wait', entry, why: `${ state.release.version } is still being installed and checked (${ state.release.state }): ${ entry.version } waits for it.` };
   }
 
   return { act: 'start', entry };
@@ -388,6 +402,7 @@ export function releaseRunnerJob({
 }) {
   const name = releaseRunnerJobName(version);
   const labels = { app: 'dev-release', 'dev.rancher.io/release': version, 'dev.rancher.io/workspace': workspace };
+  const author = gitName && gitEmail ? { name: gitName, email: gitEmail } : RELEASE_RUNNER_AUTHOR;
   const env = (more = []) => [
     { name: 'SHA', value: sha },
     { name: 'VERSION', value: version },
@@ -437,7 +452,7 @@ export function releaseRunnerJob({
             step('site', RELEASE_RUNNER_IMAGES.helm, RELEASE_RUNNER_SITE, {
               env: env([
                 { name: 'KEEP', value: String(RELEASE_RUNNER_KEEP) }, { name: 'REPO_URL', value: RELEASE_RUNNER_REPO_URL },
-                { name: 'GIT_NAME', value: gitName || 'Dev extension release runner' }, { name: 'GIT_EMAIL', value: gitEmail || 'dev-api@dev-system.invalid' },
+                { name: 'GIT_NAME', value: author.name }, { name: 'GIT_EMAIL', value: author.email },
               ]),
               volumeMounts: [release],
             }),
@@ -586,6 +601,13 @@ export function releaseRunnerView({
     index: index ? { newest: String(index.newest || ''), versions: (index.versions || []).slice(0, RELEASE_RUNNER_KEEP), error: String(index.error || '') } : null,
     main:    state?.main ? { sha: String(state.main.sha || ''), at: String(state.main.at || '') } : null,
     history: (state?.history || []).slice(-RELEASE_RUNNER_HISTORY_MAX),
+    // Phase 5c: the install record, the checks and the rollback (release-verify.mjs), the last good release, the pin.
+    install:  release?.install || null,
+    checks:   Array.isArray(release?.checks) ? release.checks : [],
+    deadline: String(release?.deadline || ''),
+    rollback: release?.rollback || null,
+    good:     state?.good || null,
+    pin:      state?.pin || null,
   };
 }
 

@@ -1,0 +1,395 @@
+/**
+ * The install hand-off in the page (docs/live-dev/plan.md §8, "Install, as the current user", and "Phase 5c, as
+ * built"): install-local.sh's loop, ported, run by an open admin tab as the person (decisions 5 and 9). dev-api's
+ * release runner publishes; this installs; dev-api never makes a catalog call and gains no catalog rights.
+ *
+ * live-feed.ts hands every `/live` push an admin's stable tab hears to releaseHandOff. When the runner's release is
+ * `ready` (published, and dev-extension-repo lists it), or the runner has pinned a rollback (`rolling-back`):
+ *   1. read ConfigMap `dev-system/dev-release` and take its `install` claim with the resourceVersion it read, so of two
+ *      open admin tabs exactly one upgrades: the other is told 409 and writes nothing more (release-install.mjs has
+ *      the rules);
+ *   2. patch the `dev-extension` ClusterRepo's `spec.forceUpdate`, wait eight seconds, and POST
+ *      `/v1/catalog.cattle.io.clusterrepos/dev-extension?action=upgrade` with install-local.sh's body;
+ *   3. read `uiplugin/dev-extension` every ten seconds for five minutes until it reports the version, six attempts in
+ *      all, keeping the claim fresh as it goes; then record `installed` (or `failed`), and say "<v> installed: reload".
+ * No admin tab open: the release waits ("needs an admin page"), and the next admin page load finishes it. A claim
+ * whose tab closed mid-install is taken over once it has been quiet for three minutes.
+ *
+ * And two small things around it: the first page of the installed release says so (`loadedAt`, when its installers
+ * have run, which starts the runner's ten minutes of checks), and every admin tab is told what happened, once.
+ *
+ * Page code that Chrome runs: every browser function is called on its own object or bare, never kept as a property of
+ * something else.
+ */
+import { CHANNEL } from './channel';
+import { clusterBase, devFetch, OUR_VERSION } from './api';
+import { dashboardStore } from './dashboard-app';
+import { log } from './dev-log.mjs';
+import { setReleaseInstallProbe } from './page-calls';
+import { RELEASE_PIN_NAMESPACE, RELEASE_PIN_NAME } from './release-pin.mjs';
+import {
+  RELEASE_INSTALL_REPO, RELEASE_INSTALL_CHART, RELEASE_INSTALL_NAMESPACE, RELEASE_INSTALL_ATTEMPTS, RELEASE_INSTALL_REFRESH_WAIT_MS,
+  RELEASE_INSTALL_POLL_MS, RELEASE_INSTALL_POLLS, RELEASE_INSTALL_PAUSE_MS, RELEASE_INSTALL_BEAT_MS,
+  releaseInstallCompare, releaseInstallUpgradeBody, releaseInstallOf, releaseInstallWanted, releaseInstallDecide, releaseInstallClaim,
+  releaseInstallData, releaseInstallLoadDue, releaseInstallNews,
+} from './release-install.mjs';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any;
+
+/** Where the record is, and what is installed: on `local`, as the person, through Steve. */
+const RECORD = `${ clusterBase('local') }/v1/configmaps/${ RELEASE_PIN_NAMESPACE }/${ RELEASE_PIN_NAME }`;
+const REPO = `${ clusterBase('local') }/v1/catalog.cattle.io.clusterrepos/${ RELEASE_INSTALL_REPO }`;
+const PLUGIN = `${ clusterBase('local') }/v1/catalog.cattle.io.uiplugins/${ RELEASE_INSTALL_NAMESPACE }/${ RELEASE_INSTALL_CHART }`;
+/** The catalog's action on Rancher's own Steve, where install-local.sh and the shell's Extensions page ask for it. */
+const UPGRADE = `/v1/catalog.cattle.io.clusterrepos/${ RELEASE_INSTALL_REPO }?action=upgrade`;
+
+/** This page load, as the record names whoever holds a claim: its release, and something no other load shares. */
+export const RELEASE_INSTALL_TAB = `${ OUR_VERSION }/${ Date.now().toString(36) }-${ Math.random().toString(36).slice(2, 8) }`;
+
+/** What this tab has done, for `window.__devCalls.install()`: the steps, newest last, and what it told the person. */
+const steps: Json[] = [];
+const told: Json[] = [];
+const toldKeys = new Set<string>();
+/** One hand-off at a time in a tab; what it is for, and the last /live release it was handed. */
+let running: Promise<void> | null = null;
+let runningFor = '';
+let lastRelease: Json = null;
+/** A claim this tab lost or found held: not looked at again before it could have gone stale. */
+const quietUntil = new Map<string, number>();
+/** What this tab finished with (installed, lost for good, failed): not asked again this page load. */
+const settled = new Set<string>();
+let looking: ReturnType<typeof setTimeout> | null = null;
+const loadsSaid = new Set<string>();
+
+function step(what: string, detail = ''): void {
+  steps.push({ at: new Date().toISOString(), what, detail: String(detail).slice(0, 300) });
+  if (steps.length > 60) {
+    steps.shift();
+  }
+  log.record({
+    source: 'release install', key: what, ms: 0, outcome: 'step', detail: String(detail).slice(0, 300),
+  });
+}
+
+setReleaseInstallProbe(() => ({
+  tab: RELEASE_INSTALL_TAB, release: OUR_VERSION, running: runningFor, steps: steps.slice(), told: told.slice(),
+}));
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The record as it is now: the ConfigMap (null when there is none) and the `install` record in it. */
+export async function readReleaseRecord(): Promise<{ configMap: Json; record: Json; pin: string; reason: string; at: string }> {
+  const configMap = await devFetch(RECORD).catch((e: Json) => {
+    if (Number(e?.status) === 404) {
+      return null;
+    }
+    throw e;
+  });
+  const data = configMap?.data || {};
+
+  return {
+    configMap, record: releaseInstallOf(configMap), pin: String(data.pin || '').trim(), reason: String(data.reason || ''), at: String(data.at || ''),
+  };
+}
+
+/**
+ * Write dev-release's data with the resourceVersion `configMap` was read at, or create it when there was none: true when
+ * it was taken, false when somebody wrote it in between (409), which is how a second tab loses. Install in step C4's
+ * table: a live build never writes it.
+ */
+async function writeReleaseRecord(configMap: Json, data: Record<string, string>): Promise<boolean> {
+  if (CHANNEL === 'live') {
+    return false;
+  }
+  try {
+    if (configMap) {
+      await devFetch(RECORD, { method: 'PUT', body: JSON.stringify({ ...configMap, data }) });
+    } else {
+      await devFetch(`${ clusterBase('local') }/v1/configmaps`, {
+        method: 'POST',
+        body:   JSON.stringify({
+          apiVersion: 'v1', kind: 'ConfigMap', metadata: { namespace: RELEASE_PIN_NAMESPACE, name: RELEASE_PIN_NAME }, data,
+        }),
+      });
+    }
+
+    return true;
+  } catch (e) {
+    if (Number((e as Json)?.status) === 409) {
+      return false;
+    }
+    throw e;
+  }
+}
+
+/** install-local.sh's refresh: the ClusterRepo told to read its index again, so the upgrade can find the version. */
+async function refreshChartRepo(): Promise<void> {
+  if (CHANNEL === 'live') {
+    return;
+  }
+  await devFetch(REPO, {
+    method:  'PATCH',
+    headers: { 'Content-Type': 'application/merge-patch+json' },
+    body:    JSON.stringify({ spec: { forceUpdate: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z') } }),
+  });
+}
+
+/** install-local.sh's upgrade, with its body: the HTTP status, or the error's. */
+async function askUpgrade(version: string): Promise<{ status: number; said: string }> {
+  if (CHANNEL === 'live') {
+    return { status: 0, said: 'a live build installs nothing' };
+  }
+  try {
+    await devFetch(UPGRADE, { method: 'POST', body: releaseInstallUpgradeBody(version), timeoutMs: 60_000 });
+
+    return { status: 201, said: '' };
+  } catch (e) {
+    return { status: Number((e as Json)?.status) || 0, said: String((e as Json)?.message || e).slice(0, 300) };
+  }
+}
+
+/** The version `uiplugin/dev-extension` reports, or '' when it cannot be read. */
+async function pluginVersion(): Promise<string> {
+  const plugin = await devFetch(PLUGIN).catch(() => null);
+
+  return String(plugin?.spec?.plugin?.version || '');
+}
+
+/**
+ * The claim's next word, written only while it is still this tab's: a 409 is read again, and the claim goes on only
+ * if the record still names this tab (somebody wrote the pin beside it, say). Answers whether it is still ours.
+ */
+async function keepClaim(change: Json): Promise<boolean> {
+  for (let i = 0; i < 3; i++) {
+    const now = await readReleaseRecord();
+
+    if (!now.record || now.record.by !== RELEASE_INSTALL_TAB || now.record.version !== change.version || now.record.purpose !== change.purpose) {
+      step('claim lost', now.record ? `${ now.record.by } holds ${ now.record.purpose } ${ now.record.version }` : 'the record is gone');
+
+      return false;
+    }
+    const record = { ...now.record, ...change, at: new Date().toISOString() };
+
+    if (await writeReleaseRecord(now.configMap, releaseInstallData(now.configMap?.data, record))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/** Say something to the person in this tab, once per key: the shell's growl, and the probe. */
+function tell(news: Json): void {
+  if (!news || toldKeys.has(news.key)) {
+    return;
+  }
+  toldKeys.add(news.key);
+  told.push({ at: new Date().toISOString(), ...news });
+  dashboardStore()?.dispatch(`growl/${ news.kind || 'info' }`, { title: news.title, message: news.message, timeout: 0 }, { root: true })?.catch?.(() => undefined);
+}
+
+/**
+ * The loop, once this tab holds the claim: install-local.sh's, step for step. Answers the record's last word.
+ */
+async function installAs(wanted: Json): Promise<Json> {
+  // A release (not a rollback) the UIPlugin already runs, or is past: nothing to upgrade, and the record says so.
+  if (wanted.purpose === 'release') {
+    const running = await pluginVersion();
+
+    if (running && releaseInstallCompare(running, wanted.version) >= 0) {
+      const same = running === wanted.version;
+
+      step(same ? 'already installed' : 'skipped', `the UIPlugin runs ${ running }`);
+
+      return { state: same ? 'installed' : 'skipped', why: same ? `the UIPlugin already ran ${ running }` : `the UIPlugin runs ${ running }, later than ${ wanted.version }` };
+    }
+  }
+  for (let attempt = 1; attempt <= RELEASE_INSTALL_ATTEMPTS; attempt++) {
+    if (!await keepClaim({ ...wanted, attempt, state: 'installing' })) {
+      return null;
+    }
+    try {
+      await refreshChartRepo();
+    } catch (e) {
+      step('refresh failed', String((e as Json)?.message || e));
+
+      return { state: 'failed', why: `the dev-extension ClusterRepo could not be refreshed: ${ String((e as Json)?.message || e).slice(0, 200) }` };
+    }
+    await sleep(RELEASE_INSTALL_REFRESH_WAIT_MS);
+    const asked = await askUpgrade(wanted.version);
+
+    step(`upgrade attempt ${ attempt }`, `HTTP ${ asked.status || 'none' }${ asked.said ? `: ${ asked.said }` : '' }`);
+    if (asked.status === 200 || asked.status === 201) {
+      for (let poll = 1; poll <= RELEASE_INSTALL_POLLS; poll++) {
+        const got = await pluginVersion();
+
+        if (got === wanted.version) {
+          step('installed', `the UIPlugin reports ${ got }`);
+
+          return { state: 'installed', why: '' };
+        }
+        if (poll % Math.max(1, Math.round(RELEASE_INSTALL_BEAT_MS / RELEASE_INSTALL_POLL_MS)) === 0 && !await keepClaim({ ...wanted, attempt, state: 'installing' })) {
+          return null;
+        }
+        await sleep(RELEASE_INSTALL_POLL_MS);
+      }
+      step('not yet', `no ${ wanted.version } after five minutes; asking again`);
+    }
+    await sleep(RELEASE_INSTALL_PAUSE_MS);
+  }
+
+  return { state: 'failed', why: `the UIPlugin did not report ${ wanted.version } after ${ RELEASE_INSTALL_ATTEMPTS } upgrades` };
+}
+
+/** One hand-off: the claim, then the loop, then the record's last word. */
+async function handOff(wanted: Json, key: string): Promise<void> {
+  const read = await readReleaseRecord();
+  // The rules are plain JavaScript, whose answers TypeScript reads one shape at a time; `until` is there when it is held.
+  const decision: Json = releaseInstallDecide({ record: read.record, wanted, now: Date.now() });
+
+  if (decision.act === 'held') {
+    step('held', decision.why);
+    quietUntil.set(key, decision.until);
+    lookAgainAt(decision.until + 1_000);
+
+    return;
+  }
+  if (decision.act !== 'claim') {
+    step(decision.act, decision.why);
+    settled.add(key);
+
+    return;
+  }
+  const claim = releaseInstallClaim({
+    wanted, tab: RELEASE_INSTALL_TAB, from: OUR_VERSION, took: decision.took,
+  });
+
+  if (!await writeReleaseRecord(read.configMap, releaseInstallData(read.configMap?.data, claim))) {
+    // Another tab wrote first: that tab installs; this one writes nothing more, and looks again only once that claim could have gone quiet.
+    step('lost', 'another page took the claim first');
+    quietUntil.set(key, Date.now() + RELEASE_INSTALL_BEAT_MS * 6);
+    lookAgainAt(Date.now() + RELEASE_INSTALL_BEAT_MS * 6 + 1_000);
+
+    return;
+  }
+  step('claimed', `${ wanted.purpose } ${ wanted.version }${ decision.took ? `, taken over from ${ decision.took }` : '' }`);
+  const outcome = await installAs(wanted);
+
+  settled.add(key);
+  if (!outcome) {
+    return;
+  }
+  for (let i = 0; i < 3; i++) {
+    const now = await readReleaseRecord();
+
+    if (!now.record || now.record.by !== RELEASE_INSTALL_TAB) {
+      return;
+    }
+    const record = {
+      ...now.record, state: outcome.state, why: outcome.why, at: new Date().toISOString(),
+    };
+
+    if (await writeReleaseRecord(now.configMap, releaseInstallData(now.configMap?.data, record))) {
+      step(`recorded ${ outcome.state }`, outcome.why);
+      break;
+    }
+  }
+  if (outcome.state === 'installed') {
+    tell(wanted.purpose === 'rollback' ? {
+      key: `rolled-back ${ lastRelease?.version || '' } ${ wanted.version }`, kind: 'warning', title: `Rolled back to ${ wanted.version }`, message: `${ wanted.version } is installed again: reload this page to run it.`,
+    } : {
+      key: `installed ${ wanted.version }`, kind: 'success', title: `${ wanted.version } installed`, message: `${ wanted.version } is installed: reload this page to run it.`,
+    });
+  } else if (outcome.state === 'failed') {
+    tell({
+      key: `failed ${ wanted.purpose } ${ wanted.version }`, kind: 'error', title: `${ wanted.version } was not installed`, message: `${ outcome.why }. Install it from the workstation: scripts/install-local.sh ${ wanted.version }.`,
+    });
+  }
+}
+
+/** The first page of the release just installed: say so, once, so the runner's checks have their ten minutes from here. */
+async function sayLoaded(release: Json): Promise<void> {
+  const key = `${ release.state } ${ release.version } ${ release.rollback?.to || '' }`;
+
+  if (CHANNEL === 'live' || loadsSaid.has(key)) {
+    return;
+  }
+  loadsSaid.add(key);
+  const now = await readReleaseRecord();
+  const record = now.record;
+
+  if (!record || record.version !== OUR_VERSION || record.state !== 'installed' || record.loadedAt) {
+    return;
+  }
+  if (await writeReleaseRecord(now.configMap, releaseInstallData(now.configMap?.data, { ...record, loadedAt: new Date().toISOString(), loadedBy: RELEASE_INSTALL_TAB }))) {
+    step('loaded', `the first page of ${ OUR_VERSION } since it was installed`);
+  }
+}
+
+function lookAgainAt(when: number): void {
+  if (looking !== null) {
+    clearTimeout(looking);
+  }
+  looking = setTimeout(() => {
+    looking = null;
+    releaseHandOff(lastRelease);
+  }, Math.max(1_000, when - Date.now()));
+}
+
+/**
+ * What an admin's stable tab does with each `/live` push (live-feed.ts): tell the person what happened, say this page
+ * loaded when it is the first of a release just installed, and hand off an install the runner is waiting on.
+ */
+export function releaseHandOff(release: Json): void {
+  if (CHANNEL === 'live' || !release || typeof release !== 'object') {
+    return;
+  }
+  lastRelease = release;
+  tell(releaseInstallNews(release, OUR_VERSION));
+  if (releaseInstallLoadDue(release, OUR_VERSION)) {
+    sayLoaded(release).catch((e: Json) => step('loaded not said', String(e?.message || e)));
+  }
+  const wanted = releaseInstallWanted(release);
+
+  if (!wanted || running) {
+    return;
+  }
+  const key = `${ wanted.purpose } ${ wanted.version }`;
+
+  if (settled.has(key) || (quietUntil.get(key) || 0) > Date.now()) {
+    return;
+  }
+  runningFor = key;
+  running = handOff(wanted, key)
+    .catch((e: Json) => {
+      step('stopped', String(e?.message || e));
+      // Something it could not read or write: tried again on a later push, not at once.
+      quietUntil.set(key, Date.now() + RELEASE_INSTALL_BEAT_MS);
+    })
+    .finally(() => {
+      running = null;
+      runningFor = '';
+    });
+}
+
+/**
+ * The owner's Clear from the Ship view: the pin taken off, as the person, with the resourceVersion read, and why. The
+ * install record beside it is kept.
+ */
+export async function clearReleasePin(): Promise<string> {
+  const now = await readReleaseRecord();
+
+  if (!now.pin) {
+    return 'There is no pin to clear.';
+  }
+  const data = {
+    ...(now.configMap?.data || {}), pin: '', reason: `cleared from the Ship view (it pinned ${ now.pin })`, at: new Date().toISOString(),
+  };
+
+  if (!await writeReleaseRecord(now.configMap, data)) {
+    throw new Error('dev-release moved while it was being cleared: read it again and clear it again.');
+  }
+
+  return `The pin to ${ now.pin } is cleared: installs follow the version order from the next page load.`;
+}

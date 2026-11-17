@@ -36,7 +36,7 @@ import { note } from './dev-log.mjs';
 // The same-origin fetch and cluster path every other Rancher call in this product goes through.
 // Imported rather than reinvented so the CSRF header and the error shape stay in one place.
 import {
-  devFetch, clusterBase, activeCluster, currentOwner, installPinned, GITHUB_BROWSER_CDP,
+  devFetch, clusterBase, activeCluster, currentOwner, installPinned, pinnedHere, GITHUB_BROWSER_CDP,
 } from './api';
 import { notePageWrite } from './page-calls';
 import { uiAggKubePath, uiAggKubeWriteOr } from './ui-aggregator-write.mjs';
@@ -1713,7 +1713,7 @@ export async function ensureDefaultApp(store: Store): Promise<void> {
       const app = await store.dispatch('management/create', { type: APP, ...body });
 
       await app.save().catch(() => {});
-    } else if (shouldRewrite(existing.metadata?.annotations?.[DEFINITION_STAMP], fingerprint)) {
+    } else if (shouldRewrite(existing.metadata?.annotations?.[DEFINITION_STAMP], fingerprint, pinnedHere())) {
       existing.spec = body.spec;
       existing.metadata.annotations = { ...(existing.metadata.annotations || {}), ...annotations };
       await existing.save().catch(() => {});
@@ -1780,15 +1780,18 @@ function olderThan(a: string, b: string): boolean {
   return false;
 }
 
-/** Rewrite when the definition moved on, unless a newer dashboard wrote what is there. */
-function shouldRewrite(stamp: string | undefined, fingerprint: string): boolean {
+/**
+ * Rewrite when the definition moved on, unless a newer dashboard wrote what is there; or whoever wrote it, when the
+ * release pin names this release (`pinned`, live dev's Phase 5c), since that is a rollback to this release's Apps.
+ */
+function shouldRewrite(stamp: string | undefined, fingerprint: string, pinned = false): boolean {
   const [wroteVersion = '0.0.0', wroteFingerprint = ''] = String(stamp || '').split('|');
 
   if (wroteFingerprint === fingerprint) {
     return false;
   }
 
-  return !olderThan(extensionVersion(), wroteVersion);
+  return pinned || !olderThan(extensionVersion(), wroteVersion);
 }
 
 function definitionVersion(spec: Json): string {

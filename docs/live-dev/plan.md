@@ -2681,6 +2681,226 @@ it in step 6; the `charts` commit's author should not pair the owner's name with
   upgrades (a no-op upgrade to the installed version). Then a throwaway release whose UI init throws is rolled back by the pin, live.
 - **What could break:** releases themselves. **Rollback:** `install-local.sh` by hand; clear the pin.
 
+#### Phase 5c, as built (2026-11-16; committed on `live-5c`, not pushed, not released, not live-checked yet)
+
+One release: the page (the hand-off, the installers' rule under a pin, the Ship view), dev-api (the checks after the
+install, the pin it writes, its own restore, Ship's email check) and their tests. No external-services-api or
+ui-aggregator-api change (their generated files did not move; the aggregator keeps its 580 bytes: its `/status` has
+named `release` since step C1, and the page writes Steve, not dev-api, so no allowlist entry), no seed, no workspace or
+tool App spec, no RBAC, and no catalog right for dev-api: every catalog call is the person's, from an admin tab.
+
+**The install hand-off, in the page** (`release-install.ts`, rules in `release-install.mjs`, which dev-api inlines to
+read the same record). live-feed.ts's `followSlot`, the watch of `/live` an admin's stable tab keeps (decision 5),
+hands each push's `release` to `releaseHandOff`; a live build does nothing (C4's install sites, each first
+`if (CHANNEL === 'live')`). When `release` is `ready` (published, and dev-extension-repo lists it), or `installing`
+with a claim that may have gone quiet:
+- **The claim** is the `install` key of ConfigMap `dev-system/dev-release`, beside the pin: a JSON record `{version,
+  purpose: release | rollback, state: installing | installed | failed | skipped, by, from, startedAt, at, attempt,
+  loadedAt, loadedBy, why, took}`. The tab reads the ConfigMap through Steve as the person and writes its claim with
+  the resourceVersion it read, or creates the ConfigMap when there is none: of two tabs exactly one is taken and the
+  other is told 409, writes nothing more, and looks again only once the winner's claim could have gone quiet. `by` is
+  the page load (`<release>/<time>-<random>`), `from` the release the tab runs.
+- **install-local.sh's loop, ported:** six attempts, each the claim kept fresh (`at`, with its resourceVersion; a 409
+  is read again and the loop goes on only while the record still names this tab), `PATCH` of the `dev-extension`
+  ClusterRepo's `spec.forceUpdate` (a time to the second, as `date -u +%Y-%m-%dT%H:%M:%SZ`), eight seconds, then
+  `POST /v1/catalog.cattle.io.clusterrepos/dev-extension?action=upgrade` with install-local.sh's body byte for byte
+  (the test reads it out of the script), then `uiplugin/dev-extension` read every ten seconds for five minutes until it
+  reports the version, ten seconds between attempts. Then `installed` (or `failed`, with why) in the same record.
+- **A quiet claim** (its `at` three minutes old: its tab closed mid-install) is taken over by the next admin page that
+  looks, with the resourceVersion it read; `took` names the tab it took over from. With no admin page open the release
+  waits: /live says "It needs an admin page: an open one installs it as you, else the next one to load".
+- **Said:** the installing tab's growl "<v> installed: reload this page to run it"; every other admin tab hears the
+  same from /live (the runner's record moves to `verifying`), once per tab, and a tab already on the release is told
+  nothing. `window.__devCalls.install()`: `{ tab, release, running, steps, told }`.
+- **The first page of the release** (its `OUR_VERSION` is the release just installed, and nobody said so yet) writes
+  `loadedAt`/`loadedBy` into the record once: its installers have just run, which is what the runner's ten minutes are
+  counted from (below).
+- **Deviations, said:** the page does not re-read dev-extension-repo's index (install-local.sh's step 1): `ready` is
+  the runner's word that it lists the version, read moments before. A release the UIPlugin already runs is recorded
+  `installed` with no upgrade; one it is past is recorded `skipped` (never a downgrade for a release; the runner
+  calls it `superseded`). A `failed` record is final for that version: no page tries it again on its own, and the
+  Ship view and the growl say `scripts/install-local.sh <v>`.
+- **Only the runner's releases** come this way (decision E): /live's `release` names no workstation publish.
+
+**The runner after the install** (`dev-api/release-verify.mjs` the rules, inlined; `server.mjs` the look, run in the
+runner's own pass after its Job look, on the holder, one at a time):
+- **States after `ready`:** `installing` (the record's claim, who and which attempt, and when its page went quiet),
+  `verifying`, `verified`; `rolling-back`, `rolled-back`; `install-failed`, `unverified` (failed, nothing to go back
+  to), `rollback-failed`, `superseded` (a later release went in on top: a Ready dev-api of a later release, or dev-api
+  already past a `ready` one, which also retires a 5b `ready` record from before this phase). /live's `release` gains
+  `install`, `checks`, `deadline`, `rollback`, `good` (the last release that passed) and `pin` (as last read).
+- **The four checks**, each `{name, ok, said}` in the record and drawn by the Ship view, read every 15 s once the record
+  says installed: `labels` (the dev-api, external-services-api and ui-aggregator-api ConfigMaps' `dev.rancher.io/version`,
+  PartialObjectMetadata), `dev-api` (every Ready dev-api pod's own `GET /`, by pod IP), `aggregator` (its `/status`
+  through the apiserver's service proxy, as the page's gate reads it, which dev-api's `edit` allows: `ready` and
+  `release`), `seed` (agents-api answering through dev-api's own client, its `X-State-Seed` not `stale`, and the
+  `dev-agents/agent` ConfigMap naming no release later than v). **What the seed check cannot say:** the agent seed is
+  rewritten only when its content changes (5a's verified note), and the release's own seed fingerprint is the page's
+  to compute (agent.ts `agentSourceVersion`) and is not known to dev-api; §8's "the Job writes the seed's fingerprint
+  into release.json" is not built. So it checks that agents-api runs what is mounted and that no later release's seed
+  is there, not that this release's seed was written.
+- **All four pass:** `verified`, the release is `good`, and a pin naming another release is cleared. **Deviation, said:
+  the ten minutes count from the first page of the release** (`loadedAt`), not from the upgrade: no tab reloads by
+  itself (decision 6), and the installers run on a page load, so a release nobody has loaded yet is waiting ("No page
+  has loaded it yet: reload one"), never failed for that, however long. A release whose page loaded and whose checks
+  still fail ten minutes later is failed.
+- **The rollback:** the pin is written by dev-api (GET, then PUT with the resourceVersion read, beside the install
+  record; a create when there is none) to the last good release with the reason ("0.3.817 failed its checks within 10
+  minutes: labels (...)"), and the record says `rolling-back` with `rollback: {to, reason, at}`. **Last good,
+  decided here:** the newest release the runner verified, else the release whose tab installed the failed one (`from`:
+  it ran the hand-off, so it has this phase's pin rule), as long as it is earlier and the charts index still lists it;
+  with neither, `unverified` and install-local.sh. The upgrade back is the page's: `releaseInstallWanted` asks an admin
+  tab for `{version: to, purpose: rollback}`, the same claim and loop; dev-api makes no catalog call. The pinned
+  release's checks are then run the same way from its own first page: `rolled-back` when they pass, `rollback-failed`
+  after its ten minutes (never a second pin).
+- **One release in the cluster at a time:** while a release is `ready`, `installing`, `verifying` or `rolling-back`, the
+  runner's decision for the next shipped sha is `wait` ("0.3.900 is still being installed and checked"), and the Ship
+  view does not offer Ship (published and ready count as on their way too).
+- **Clearing the pin:** the next runner release's install clears it, in the same write as its `installed` (a release
+  later than the pin; a rollback never touches it). **Deviation, said:** the plan said "the next successful release";
+  under a pin naming another release a new release's own installers write nothing, so it could never pass its checks,
+  and the clear has to come with the install. The runner clears any pin still left when a release passes. And the
+  owner clears it from the Ship view (`clearReleasePin`, as the person, with the resourceVersion read, the reason said,
+  the install record kept). A pin the owner set by hand is cleared by the next runner release too.
+
+**The pinned tab (5a's gap closed):** `pinnedHere()` (api.ts, `releasePinHere` in release-pin.mjs) is true when this
+load's pin names this tab's own release. Every version comparison of the version-ordered installers gives way to it:
+`ensureSourceConfigMap` (both the slim read's and the full read's), `ensureVersioned` (`putBack`), `ensureUiAggregatorApi`'s
+cheap read, `ensureUiAggregatorApiService`'s gate (under its own pin only a pod of exactly this release will do: a
+later one's is being replaced), `replaceIfStale`, and `ensureDefaultApp` (`shouldRewrite(..., pinnedHere())`). So a
+pinned release's tab writes over a later release's stamps exactly what it would write over an older release's (the
+test runs both and compares the objects written), once, and every other tab writes nothing (5a's rule, unchanged). One
+case had no write at all before: a later stamp over this release's own keys (only the label later). Under its own pin
+the label is put right, and the helper answers false so nothing rolls for it. Settings says "Pinned to 0.3.816, this
+release: its installs put it back over any later release's."
+
+**dev-api restores its own source** (plan §9): every process, every minute (`releaseVerifyRestoreLook`; one GET of
+dev-release a minute per process, and more only when the pin names its release): when the pin names the release this
+process runs and knows it runs (5a's `verified`), the dev-api ConfigMap carries a later release's label, no pod of
+another pod-template-hash is Ready ("its successor never became Ready": under `maxUnavailable: 0` the old pod stays
+only while the new one is not Ready), and its copy under `/dev-workspaces/.release/<v>/dev-api/` is intact, it PUTs
+the copy's keys back with its own label (the resourceVersion read, its other labels kept), straight to the apiserver
+(no proxy limit), once per (release, label, resourceVersion). The new pod picks it up when it next starts; no roll is
+asked for. Unit-tested over a fake cluster; the live negative below does not make a dev-api that never becomes Ready.
+
+**Ship's email check** (5b's first leftover): `templatePrompt`'s `ship` branch, after the repository's check and before
+the prompt is written, reads the experiment's `$WS/dashboard/.git/config` and `$WS/.home/.gitconfig` off the
+workspaces disk (lstat, a file, 64 KiB at most, never followed) for a `[user] email`. None: a 409 before anything is
+sent to the conversation, "Ship stopped before anything was sent: <ws>'s checkout has no commit email ... Provisioning
+sets user.email in $WS/dashboard from GIT_EMAIL in your secret stores, which is (not) set ...". The Live tab shows it
+under Ship (the rig's drawer-ship scenario). **Where the email should come from stays the owner's open decision:**
+GIT_EMAIL stays the source, named in the message; no key added and no address written anywhere.
+
+**The charts commit's author** (5b's second leftover): `releaseRunnerJob` pairs the owner's `GIT_NAME` and `GIT_EMAIL`
+only when both are set, and otherwise uses `RELEASE_RUNNER_AUTHOR` whole ("Dev extension release runner
+<dev-api@dev-system.invalid>"), never the owner's name beside the runner's address.
+
+**The Live tab's Ship view:** titles for each new state ("0.3.900 ready: an admin page installs it", "Installing
+0.3.900", "0.3.900 installed · checking", "0.3.900 is in: every check passed", "0.3.900 failed its checks: rolling back
+to 0.3.899", "Rolled back to 0.3.899", ...), the install line (`live-ship-install`: who, how far, first loaded when),
+the checks (`live-ship-checks`, each `data-check`/`data-ok`, with what it read), and the pin (`live-ship-pin-line`, read
+fresh as the person when the view opens and each time the release moves) with **Clear the pin** (`live-ship-unpin`).
+All inside the section's own `menu.show && workspace` block, as 5b's Ship.
+
+**Tests** (1,851, up from 1,817; `tests/livedev-phase5c.test.mjs`, 34; the installers' harness moved from
+`livedev-phase5a.test.mjs` into `tests/livedev-installers.mjs`, shared): install-local.sh's body byte for byte, its
+loop's numbers and roads; the record, what /live asks, the claim (nobody, held, quiet, done, failed), the pin cleared
+by the next release's install and never by a rollback, the loaded mark and the news; **release-install.ts run** over
+a fake Steve with resourceVersions: one tab's claim, refresh, upgrade and record in order; two tabs at once (with and
+without a dev-release) one upgrade, the other's one refused write and nothing more; a fresh claim held, a quiet one
+taken over; six refusals failed and not retried by another page; a UIPlugin past it skipped, one on it recorded; the
+rollback keeping the pin; the next release clearing it; the loaded mark once, a tab of another release told and
+writing nothing; a live build reading nothing; the owner's Clear; **the pinned tab** over 5a's harness (the same
+objects written over a later cluster under its own pin as over an older one with none, every stamp back, idempotent,
+a label-only later stamp put right with no roll, no pin leaving it) and a static rule that every `laterThan(` line of
+the ordered installers gives way to `pinnedHere()`; **release-verify.mjs**: each check failing alone, superseded, the
+rollback's target, every step from ready to verified, rolling-back, unverified, rolled-back and rollback-failed,
+checkedAt stable, the restore's six conditions, the git config parser and the Ship refusal (no address in the code),
+the author's pairing, the runner waiting while one settles; **server.mjs's block run** over a fake cluster: ready to
+verified with the pin cleared, the pin written with the resourceVersion read, the restore once and not when a
+successor is Ready, Ship's check reading the two configs and never a link, the pass and ready hand-over; the Ship
+view's states, lines and Clear (the panel's own methods run); the sizes. **Earlier tests changed, said:** 5a's
+byte-for-byte run skips the one case 5c changes on purpose (a pin naming this release over a later cluster); 5a's
+"nothing in the page writes the pin" allows release-install.ts's one writer; 5a's pin line for its own release;
+5b's `ready` and `published` are busy, `ready`'s title and why; 5b's runner harness stubs the verify look; phase 3,
+3b and 4's harnesses stub `./release-install`; phase 2's install-site list gains the three hand-off sites; text
+assertions in dev-api-size, B1, C1 and seed-order accept `&& !pinnedHere()` / `return written && changed`; every
+size pin of the refactor's steps and the earlier phases measures Phase 5c out (`tests/livedev-p5c-share.mjs`: 29,190
+bytes whole, 1,087 scattered, held at 1,200), and the "< 355,000 as sent" pins are 370,000. In this worktree the
+tests that read git (5a's baseline, 0b's prepare) need the main checkout's `.git` mounted read-only into the container
+(a worktree's `.git` is a file pointing there); with it, all 1,851 pass. Node load ran to 35 during the runs; no
+timing test failed this time.
+
+**The Chrome rig** (`scripts/livedev-p2-rig.sh`, the real bundles in headless Chrome 131): **all 34 scenarios hold**, the 30 before (drawer-ship changed as below) and four new. The first run of `pinned-overwrite` failed on the rig, not the page: the shell's installer stops at the first object it cannot make and the rig makes nothing, so the seed was never reached; the scenario now has the agent's namespace, account and binding there already. In this worktree the rig ran from a copy of its script that mounts the main checkout's node_modules. The rig's Steve now keeps dev-release
+with resourceVersions (a create races to one 201 and one 409), the ClusterRepo, the catalog's upgrade and the UIPlugin,
+and can answer a later release's agent seed; `runFlow` gains a second tab in the same browser. New:
+- `handoff-one`: an admin's stable tab when /live's release goes ready: POST (the claim) and PUT (attempt 1) of
+  dev-release, PATCH of the ClusterRepo (a time to the second), POST `?action=upgrade` with install-local.sh's body,
+  PUT (installed); dev-release names the tab and `from`; the UIPlugin reports the version; told "<v> installed"; no
+  reload, no page error.
+- `handoff-two-tabs`: two admin tabs reading /live together: one refresh and one upgrade between them; one recorded
+  installed, the other's only step `lost` (or `held`); dev-release names the winner.
+- `handoff-no-admin`: a non-admin's tab with the release ready and a claim three minutes quiet: no /live read and
+  nothing written; then an admin tab loads, takes the claim over (`took: closed-tab`, a PUT with the resourceVersion
+  read) and installs it with one upgrade.
+- `pinned-overwrite`: the agent's seed stamped 9.9.9 with another fingerprint: no pin, left; the pin naming this tab's
+  release, written back once with its own stamp and the resourceVersion read, nothing held back; a pin naming another
+  release, nothing written.
+- `drawer-ship` changed: `ready` reads "0.3.813 ready: an admin page installs it" with Ship not offered, and a Ship
+  dev-api refuses (409, no commit email) is said under the button.
+
+**Sizes:** dev-api as sent 358,561 bytes (348,453 at 0.3.814; budget 900,000), unpacked 1,008,144 (977,867): 29,190 in
+its whole pieces (release-verify.mjs, release-install.mjs and release-pin.mjs as inlined, the server's block) and
+1,087 scattered. ui-aggregator-api 91,420 and external-services-api unchanged (their generated files byte for byte as
+`cbe338eb`'s). The page's main file 5,495,176 bytes minified, +26,010 on `cbe338eb` built the same way (5,469,166).
+
+**Rollout:** a release as usual, from the workstation (publish-local.sh, install-local.sh): the first runner release
+after it is the first one an admin tab installs. The first page of this release rolls dev-api (its source changed).
+From then on Ship ends in an install by the owner's open tab, and the runner's checks; nothing changes for a
+workstation publish. A runner record from 5b left at `ready` (0.3.814's) is `superseded` at the first look (dev-api
+already runs a later release). **Rollback:** the release recipe (publish 0.3.814's code as the next version), or
+install-local.sh by hand; delete the pin if one is set (`kubectl -n dev-system delete configmap dev-release`, which
+also drops the install record: nothing reads an old one); `runner.json` can go whole.
+
+**The live check** (`scratchpad/mob/livep5c.mjs` with `livep5c-run.sh`, written, not run). Flags: `--read-only`,
+`--go`, `--commit-email <address>` (required with `--go`, never written into the script; the run's output redacts it),
+`--no-negative`, `--keep`, `--reuse`, `--anyway`, `--setup-minutes`, `--agent-minutes`, `--release-minutes`,
+`--verify-minutes`; the wrapper passes `--main-sha`, `--main-version`, `--charts-sha` read with the workstation's git.
+No exec into any pod. Read-only first: dev-api's ConfigMap's server has 5c, the UIPlugin is dev-api's release, /live's
+release settled with no lock and no pin, the index, the slot free, the throwaway's name free. Then two admin tabs (the
+CDP browser's open one and a second, signed in with the token as a cookie, never printed), the throwaway
+`lte-dx-p5c-check`, the slot on it. **Ship refused** for want of a commit email (409, GIT_EMAIL named, nothing sent);
+the agent asked as Ask asks to `git config --local user.email <address>` in `$WS/dashboard` (a 503 asked again; a
+dialog answered 1 only when option 1 sets it). **Positive:** Ship P through the agent; the hand-off with both tabs
+open: one claims and upgrades, the other lost or found it held (an owner's tab winning is said); the UIPlugin reports
+P; both tabs reloaded; `loadedAt`; /live verified with four passing checks, and the check reads the labels, `GET /`,
+the aggregator and agents-api's seed itself; `good` is P. **Negative:** Ship N (version bump only). The moment /live
+says N is ready, before any page of N can load, external-services-api's ConfigMap label is set to 9.9.9 as the person
+(its data, P's source, untouched, so its pod never rolls). N is installed by a tab, both tabs reloaded into N, whose
+installers write dev-api and ui-aggregator-api (N) and leave the later 9.9.9 alone; the label check cannot pass, so
+ten minutes after the first page of N the runner pins P ("labels (... external-services-api 9.9.9 ...)"), a tab
+upgrades back to P, both tabs are reloaded into P, and P's tabs (their own pin) put 9.9.9 and N's stamps back (dev-api
+and ui-aggregator-api rewritten and rolled; external-services-api's label alone, no roll); /live says rolled-back when
+P's checks pass, and the check reads P everywhere. Then the pin is cleared as the Ship view's Clear writes it. **What
+it changes and for how long:** two version-bump commits on main and two releases in `charts` (N stays listed, rolled
+back; the next Ship goes above it); external-services-api's label at 9.9.9 for about twelve minutes (from N ready to
+P's first page under the pin); the pin for a few minutes. **What an open owner's tab sees:** "N installed: reload",
+about ten minutes later "N failed its checks: rolling back to P", then "Rolled back to P: reload"; Settings shows the
+pin while it is set. N's code is P's but for the version, so a tab on either runs the same product; dev-api and
+ui-aggregator-api roll twice (RollingUpdate, maxUnavailable 0, no gap), external-services-api and the agent pod never.
+If the owner reloads into N before the label is held, N's installers write external-services-api and the negative
+cannot fail N: the script says so and stops the negative there. **The plan's negative, a release whose UI init
+throws, was not used:** it would break every open tab of the owner's until the rollback and needs a broken commit on
+main. Cleanup in a finally: the label put back to its own version key if it still says 9.9.9, a pin set during the
+run cleared, the slot stopped, the throwaway deleted with its tree, its tokens deleted, the second tab closed, the
+first on about:blank. Left: P installed, the newest release that passed its checks.
+
+**Not built, left:** the Ship view (and so the pin's Clear) when no workspace holds the slot, as in 5b; the release's
+own seed fingerprint check (release.json); §8's "your change is in stable" for the live tab (merge-base in the Job);
+a "try the install again" in the page after a `failed` record (install-local.sh by hand); telling non-admin tabs
+(they do not follow /live; one person); dev-api's restore exercised live (unit tests only); §12's pausing of the
+live watch during a release (5b's leftover).
+
 ### Phase 6a: stable dev-api ready for a twin
 
 - **Changes:** the `DEV_API_ROLE` gate; `EXT_SERVICES_URL` from env; `holderPeerAt` selecting `app in (dev-api, dev-api-live)`; the agents-api

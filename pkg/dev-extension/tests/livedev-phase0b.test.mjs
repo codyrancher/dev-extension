@@ -38,6 +38,7 @@ import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
 import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
 import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
 import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
+import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -660,9 +661,9 @@ test('dev-api stays under its budget, grown by Phase 0b\'s pieces and little els
   const share = livedevP0bShare(devSource);
 
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
-  assert.ok(devApiAsSent() < 355_000, 'about 320,000, about 332,600 since Phase 5a, and about 348,400 since Phase 5b');
+  assert.ok(devApiAsSent() < 370_000, 'about 320,000, about 332,600 since Phase 5a, about 348,400 since Phase 5b, and about 358,600 since Phase 5c');
   assert.ok(share > 2_000 && share < 4_000, `Phase 0b's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED <= LIVEDEV_P0A_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 0b's`);
+  assert.ok(devSource.length - share - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED <= LIVEDEV_P0A_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 0b's`);
   for (const name of ['async function credentialLayEarly(', 'function credentialEarlyWanted(', 'async function wsCredentialsEarly(', 'function credentialGitconfig(']) {
     assert.ok(devSource.includes(name), name);
   }

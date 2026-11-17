@@ -136,6 +136,12 @@ import {
   releaseRunnerView, releaseRunnerNote,
 } from './release-runner.mjs';
 import {
+  RELEASE_VERIFY_SETTLING, RELEASE_VERIFY_CHECK_MS, RELEASE_VERIFY_AGGREGATOR, RELEASE_VERIFY_RESTORE_MS,
+  releaseVerifyTarget, releaseVerifyNext, releaseVerifyRestore, releaseVerifyShipRefusal,
+} from './release-verify.mjs';
+import { releaseInstallOf } from '../release-install.mjs';
+import { RELEASE_PIN_NAME, releasePinOf } from '../release-pin.mjs';
+import {
   extServicesClient, extServicesRetry, EXT_SERVICES_AUDIENCE, EXT_SERVICES_TOKEN_SECONDS, EXT_SERVICES_URL,
 } from './external-services.mjs';
 import {
@@ -6629,6 +6635,231 @@ async function liveSlotPluginKeep({ gone = '', binding: known } = {}) {
     });
 }
 
+// -- After the install (live dev, Phase 5c) ------------------------------------------------------
+//
+// An open admin tab installs a `ready` release as the person and records it in ConfigMap dev-system/dev-release
+// (release-install.mjs); the holder reads that record, then checks that each piece took the release: the three source
+// ConfigMaps' labels, every Ready dev-api's GET /, the aggregator's /status.release and agents-api's seed. Each check
+// goes into the release record, so the Live tab's Ship view draws it. Checks still failing ten minutes after the first
+// page of the release loaded write the pin to the last good release, and an admin tab upgrades back to it as the
+// person: dev-api makes no catalog call. And every process puts its own source back from its copy when the pin names
+// its release and its successor never became Ready (plan §9). The rules are release-verify.mjs's.
+
+const RELEASE_VERIFY_RECORD = `/api/v1/namespaces/${ NAMESPACE }/configmaps/${ RELEASE_PIN_NAME }`;
+const RELEASE_VERIFY_META = { headers: { accept: 'application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1' } };
+/** The verify look's own timer (the runner's is for the Job), and which restore this process has made. */
+const releaseVerifyHeld = { timer: null, restored: '' };
+
+/** Look again in `ms`, as the runner does: one look at a time, through releaseRunnerPass. */
+function releaseVerifyKick(ms = 0) {
+  clearTimeout(releaseVerifyHeld.timer);
+  releaseVerifyHeld.timer = setTimeout(() => releaseRunnerPass().catch((e) => console.error('[dev-api] release runner:', e.message || e)), ms);
+}
+
+/** dev-release as the apiserver has it: the ConfigMap, null when there is none, undefined when it could not be read. */
+function releaseVerifyRead() {
+  return k8s(RELEASE_VERIFY_RECORD).catch((e) => (e.status === 404 ? null : undefined));
+}
+
+/** Write the pin's keys into dev-release, beside the install record, with the resourceVersion read; a conflict is read again. */
+async function releaseVerifyPinWrite({ pin, reason, at }) {
+  for (let i = 0; i < 4; i++) {
+    const configMap = await releaseVerifyRead();
+
+    if (configMap === undefined) {
+      throw new Error(`${ RELEASE_PIN_NAME } could not be read`);
+    }
+    const data = {
+      ...(configMap?.data || {}), pin, reason, at,
+    };
+
+    try {
+      await (configMap
+        ? k8s(RELEASE_VERIFY_RECORD, { method: 'PUT', body: JSON.stringify({ ...configMap, data }) })
+        : k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps`, {
+          method: 'POST',
+          body:   JSON.stringify({
+            apiVersion: 'v1', kind: 'ConfigMap', metadata: { namespace: NAMESPACE, name: RELEASE_PIN_NAME }, data,
+          }),
+        }));
+
+      return;
+    } catch (e) {
+      if (e.status !== 409) {
+        throw e;
+      }
+    }
+  }
+  throw new Error(`${ RELEASE_PIN_NAME } kept moving while the pin was written`);
+}
+
+/** Whether a pod is Ready and not on its way out. */
+function releaseVerifyPodReady(pod) {
+  return !pod?.metadata?.deletionTimestamp && (pod?.status?.conditions || []).some((c) => c.type === 'Ready' && c.status === 'True');
+}
+
+/** What the four checks look at, read now: labels, each dev-api pod's GET /, the aggregator's /status, agents-api's seed. */
+async function releaseVerifyFacts() {
+  const labelOf = (path) => k8s(path, RELEASE_VERIFY_META).then((m) => String(m?.metadata?.labels?.[RELEASE_COPY_LABEL] || ''), () => '');
+  const labels = {};
+
+  for (const service of RELEASE_COPY_SERVICES) {
+    labels[service] = await labelOf(`/api/v1/namespaces/${ NAMESPACE }/configmaps/${ service }`);
+  }
+  const pods = await k8s(`/api/v1/namespaces/${ NAMESPACE }/pods?labelSelector=app%3Ddev-api`).catch(() => null);
+  const devApi = [];
+
+  for (const pod of pods?.items || []) {
+    const ready = releaseVerifyPodReady(pod);
+    const said = ready && pod.status?.podIP
+      ? await fetch(`http://${ pod.status.podIP }:${ PORT }/`, { signal: AbortSignal.timeout(3000) }).then((r) => r.json()).catch(() => null)
+      : null;
+
+    devApi.push({ pod: pod.metadata.name, ready, release: String(said?.release || '') });
+  }
+  const aggregator = await k8s(RELEASE_VERIFY_AGGREGATOR).then(
+    (s) => ({ ready: !!s?.ready, release: String(s?.release || ''), error: '' }),
+    (e) => ({ ready: false, release: '', error: String(e?.message || e).slice(0, 160) }),
+  );
+  const agents = await agentsApiStatus().catch(() => null);
+
+  return {
+    labels,
+    devApi,
+    aggregator,
+    seed: {
+      ok: !!agents?.ok, seed: String(agents?.seed || ''), error: String(agents?.lastError || '').slice(0, 160), label: await labelOf(`/api/v1/namespaces/${ AGENT_NAMESPACE }/configmaps/agent`),
+    },
+  };
+}
+
+/**
+ * The holder's look at a release between `ready` and settled, after the runner's own: the install record, the checks
+ * once it is installed, the pin when they fail, and the pin cleared when the next release passes them.
+ */
+async function releaseVerifyLook() {
+  const state = releaseRunnerLoad();
+  const release = state.release;
+
+  if (!release || !RELEASE_VERIFY_SETTLING.includes(release.state)) {
+    return;
+  }
+  const configMap = await releaseVerifyRead();
+
+  if (configMap === undefined) {
+    releaseVerifyKick(RELEASE_VERIFY_CHECK_MS);
+
+    return;
+  }
+  const record = releaseInstallOf(configMap);
+  const pin = releasePinOf(configMap);
+  const target = releaseVerifyTarget(release);
+  const installed = !!record && record.version === target.version && record.purpose === target.purpose && record.state === 'installed';
+  const now = Date.now();
+
+  state.pin = pin.state === 'pin' ? { pin: pin.pin, reason: pin.reason, at: pin.at } : null;
+  const next = releaseVerifyNext({
+    release, record, facts: installed ? await releaseVerifyFacts() : null, pin: state.pin?.pin || '', now, good: state.good?.version || '', versions: (await releaseRunnerIndex()).versions, mine: releaseCopyState.release,
+  });
+
+  Object.assign(release, next.release);
+  if (next.pin) {
+    await releaseVerifyPinWrite(next.pin).then(() => {
+      state.pin = { ...next.pin };
+    }, (e) => {
+      Object.assign(release, { state: 'unverified', rollback: null, why: `${ next.pin.reason }. The pin to ${ next.pin.pin } could not be written (${ String(e?.message || e).slice(0, 160) }): install ${ next.pin.pin } with scripts/install-local.sh.` });
+    });
+  }
+  if (next.clearPin) {
+    await releaseVerifyPinWrite({ pin: '', reason: `cleared: ${ release.version } passed its checks`, at: new Date(now).toISOString() }).then(() => {
+      state.pin = null;
+    }, (e) => console.error(`[dev-api] release runner: the pin could not be cleared: ${ e.message || e }`));
+  }
+  if (next.good) {
+    state.good = { version: next.good, at: new Date(now).toISOString() };
+  }
+  if (next.said) {
+    console.log(`[dev-api] release runner: ${ next.said }`);
+  }
+  releaseRunnerSave(state);
+  if (next.again) {
+    releaseVerifyKick(next.again);
+  }
+}
+
+/**
+ * Every process, every minute: put dev-api's own source back from this process's copy when the pin names the release
+ * it runs and its successor never became Ready (release-verify.mjs releaseVerifyRestore). Written straight to the
+ * apiserver, so Rancher's 1 MiB proxy limit does not apply; the successor's pod picks it up when it next starts.
+ */
+async function releaseVerifyRestoreLook() {
+  const mine = releaseCopyState.release;
+
+  if (!mine || !releaseCopyState.verified) {
+    return;
+  }
+  const configMap = await releaseVerifyRead();
+  const pin = releasePinOf(configMap || null);
+
+  if (pin.state !== 'pin' || pin.pin !== mine) {
+    return;
+  }
+  const url = `/api/v1/namespaces/${ NAMESPACE }/configmaps/dev-api`;
+  const [source, own, pods] = await Promise.all([
+    k8s(url),
+    k8s(`/api/v1/namespaces/${ NAMESPACE }/pods/${ AUTO_HOST }`),
+    k8s(`/api/v1/namespaces/${ NAMESPACE }/pods?labelSelector=app%3Ddev-api`),
+  ]);
+  const hash = own?.metadata?.labels?.['pod-template-hash'] || '';
+
+  // Which pods are this one's successors is told by the template: without its own, this process cannot tell.
+  if (!hash) {
+    return;
+  }
+  const label = String(source?.metadata?.labels?.[RELEASE_COPY_LABEL] || '');
+  const copy = releaseCopyList(releaseCopyIo, RELEASE_ROOT).find((c) => c.version === mine)?.services?.['dev-api'];
+  const decision = releaseVerifyRestore({
+    pin:         pin.pin,
+    mine,
+    verified:    releaseCopyState.verified,
+    label,
+    othersReady: (pods?.items || []).filter((p) => p.metadata?.name !== AUTO_HOST && p.metadata?.labels?.['pod-template-hash'] !== hash && releaseVerifyPodReady(p)).length,
+    copyIntact:  !!copy?.intact,
+  });
+  const key = `${ mine } over ${ label } at ${ source?.metadata?.resourceVersion }`;
+
+  if (decision.act !== 'restore' || releaseVerifyHeld.restored === key) {
+    return;
+  }
+  releaseVerifyHeld.restored = key;
+  const dir = path.join(RELEASE_ROOT, mine, 'dev-api');
+  const data = Object.fromEntries(copy.files.map((f) => [f.name, fs.readFileSync(path.join(dir, f.name), 'utf8')]));
+
+  await k8s(url, { method: 'PUT', body: JSON.stringify({ ...source, metadata: { ...source.metadata, labels: { ...(source.metadata.labels || {}), [RELEASE_COPY_LABEL]: mine } }, data }) });
+  console.log(`[dev-api] release: ${ decision.why }: put ${ mine }'s own source back from ${ dir }`);
+}
+
+/** Ship's check (POST /workspaces with the ship template): the experiment's checkout must be able to commit. */
+async function releaseVerifyShipCheck(workspace) {
+  const small = (file) => {
+    try {
+      const seen = fs.lstatSync(file);
+
+      return seen.isFile() && seen.size <= 64 * 1024 ? fs.readFileSync(file, 'utf8') : '';
+    } catch {
+      return '';
+    }
+  };
+  const tree = path.join(WORKSPACES_ROOT, workspace);
+  const refusal = releaseVerifyShipRefusal({
+    workspace, local: small(path.join(tree, 'dashboard', '.git', 'config')), global: small(path.join(tree, '.home', '.gitconfig')), storeHas: !!(await secretFromStores('GIT_EMAIL').catch(() => '')),
+  });
+
+  if (refusal) {
+    throw failure(409, refusal);
+  }
+}
+
 // -- The release runner (live dev, Phase 5b) ---------------------------------------------------
 //
 // The owner's Ship has the experiment's agent push `main` with a version bump and then say so: POST /live/shipped
@@ -6739,7 +6970,7 @@ function releaseRunnerPass() {
 
     return releaseRunnerHeld.running;
   }
-  releaseRunnerHeld.running = releaseRunnerLook().finally(() => {
+  releaseRunnerHeld.running = releaseRunnerLook().then(() => releaseVerifyLook()).finally(() => {
     releaseRunnerHeld.running = null;
     if (releaseRunnerHeld.again) {
       releaseRunnerHeld.again = false;
@@ -6778,7 +7009,9 @@ async function releaseRunnerLook() {
     const index = await releaseRunnerIndex({ fresh: true });
 
     if (index.versions.includes(state.release.version)) {
-      Object.assign(state.release, { state: 'ready', listedAt: now, why: `dev-extension-repo lists ${ state.release.version }. Install it from the workstation: scripts/install-local.sh ${ state.release.version }.` });
+      Object.assign(state.release, { state: 'ready', listedAt: now, why: `dev-extension-repo lists ${ state.release.version }. It needs an admin page: an open one installs it as you, else the next one to load.` });
+      // Phase 5c: the hand-off is followed from here (releaseVerifyLook).
+      releaseVerifyKick(1_000);
     } else if (Date.now() - Date.parse(state.release.finishedAt || now) > RELEASE_RUNNER_LISTED_MS) {
       Object.assign(state.release, { listGaveUp: true, why: `charts was pushed, but dev-extension-repo has not listed ${ state.release.version } in ${ RELEASE_RUNNER_LISTED_MS / 60_000 } minutes: its sync may be stuck.` });
     } else {
@@ -16320,6 +16553,8 @@ async function templatePrompt(template, {
     if (repo !== RELEASE_RUNNER_REPO) {
       throw failure(400, `A "ship" message is for a checkout of ${ RELEASE_RUNNER_REPO }, and ${ workspace } is one of ${ repo }.`);
     }
+    // Phase 5c: a checkout that cannot commit stops Ship here, said in the Live tab, rather than at the agent's step 6.
+    await releaseVerifyShipCheck(workspace);
     const [main, index] = await Promise.all([releaseRunnerVersionAt('main').catch(() => ''), releaseRunnerIndex({ fresh: true })]);
 
     return releaseRunnerShipPrompt({ workspace, main, newest: index.newest });
@@ -18081,6 +18316,8 @@ server.listen(PORT, () => {
   // the Lease is taken, and the backstop looks at what an experiment shipped every few minutes.
   setTimeout(releaseRunnerKick, 20_000);
   setInterval(releaseRunnerKick, RELEASE_RUNNER_BACKSTOP_MS);
+  // Live dev Phase 5c: every process looks whether the pin names its release while its successor never became Ready.
+  setInterval(() => releaseVerifyRestoreLook().catch((e) => console.error('[dev-api] release restore look failed:', e.message || e)), RELEASE_VERIFY_RESTORE_MS);
   setTimeout(kickGithubWanted, 10_000);
   setInterval(kickGithubWanted, GITHUB_WANTED_MS);
   // Workspace setups: anything a restart interrupted is picked up where it was, then every few seconds.

@@ -10,8 +10,9 @@
 //   person is, which build this tab runs); the conversation is drawn under it, chat first as everywhere else.
 // - **Build log**, **Changes** and **Ship** (Phase 5b): Ship sends the experiment's agent dev-api's `ship` template (the
 //   release checklist, ending with its push to main and POST /live/shipped), as Ask sends a question, and draws the
-//   release dev-api's runner then builds and publishes from /live's `release`. It installs nothing: that is still
-//   install-local.sh's, from the workstation, until Phase 5c.
+//   release dev-api's runner then builds and publishes from /live's `release`. Since Phase 5c an open admin tab
+//   installs it as the person (release-install.ts, from live-feed.ts, not from here), and the view draws the install,
+//   the runner's checks after it, a rollback, and the release pin with the owner's Clear.
 //
 // What the tab does is pushed, not polled: the section follows /live on dev-api's hub, and the log, the diff and the
 // conversations are read when somebody looks and again when the slot reports a new build. Nothing here keeps a timer;
@@ -27,6 +28,7 @@ import {
   LIVE_ASK_TITLE, LIVE_VIEWS,
 } from '../live-panel.mjs';
 import { liveTabOf } from '../live-menu.mjs';
+import { readReleaseRecord, clearReleasePin } from '../release-install';
 
 /** What dev-api did with an Ask, said the way the tab says it. */
 const DELIVERED = {
@@ -90,6 +92,13 @@ export default {
       shipping:  false,
       shipError: '',
       shipNote:  '',
+
+      /** The release pin as the Ship view last read it (Phase 5c), and the owner's Clear. */
+      pinRead:    null,
+      pinReadFor: '',
+      unpinning:  false,
+      pinNote:    '',
+      pinError:   '',
     };
   },
 
@@ -149,6 +158,20 @@ export default {
     release() {
       return liveReleaseView(this.record?.release);
     },
+
+    /** The pin as this view read it, else as the runner last read it; '' with none. */
+    pinLine() {
+      if (this.pinRead) {
+        return this.pinRead.pin ? `Pinned to ${ this.pinRead.pin }${ this.pinRead.reason ? `: ${ this.pinRead.reason }` : '' }${ this.pinRead.at ? ` (${ this.pinRead.at })` : '' }` : '';
+      }
+
+      return this.release.pin;
+    },
+
+    /** When the pin is read again: the view opened, and each time the release moves. */
+    pinStamp() {
+      return `${ this.release.state } ${ this.record?.release?.version || '' } ${ this.record?.release?.pin?.pin || '' }`;
+    },
   },
 
   watch: {
@@ -164,6 +187,10 @@ export default {
     },
 
     stamp() {
+      this.refresh();
+    },
+
+    pinStamp() {
       this.refresh();
     },
 
@@ -220,6 +247,8 @@ export default {
         this.readLog();
       } else if (this.pane === 'conversation') {
         this.readConversations();
+      } else if (this.pane === 'ship') {
+        this.readPin();
       }
       // Changes reads itself (LiveChanges), from the same `active` and the save's stamp.
     },
@@ -299,6 +328,41 @@ export default {
         this.askError = e?.message || String(e);
       } finally {
         this.asking = false;
+      }
+    },
+
+    /** The release pin, read as the person (release-install.ts), once per move of the release. */
+    async readPin(force = false) {
+      const want = this.pinStamp;
+
+      if (!force && want === this.pinReadFor) {
+        return;
+      }
+      this.pinReadFor = want;
+      try {
+        const read = await readReleaseRecord();
+
+        this.pinRead = { pin: read.pin, reason: read.reason, at: read.at };
+      } catch (e) {
+        this.pinRead = null;
+      }
+    },
+
+    /** The owner's Clear: the pin off, as the person, so installs follow the version order from the next page load. */
+    async unpin() {
+      if (this.unpinning) {
+        return;
+      }
+      this.unpinning = true;
+      this.pinError = '';
+      this.pinNote = '';
+      try {
+        this.pinNote = await clearReleasePin();
+        await this.readPin(true);
+      } catch (e) {
+        this.pinError = e?.message || String(e);
+      } finally {
+        this.unpinning = false;
       }
     },
 
@@ -506,8 +570,9 @@ export default {
           >
             <p class="live-panel__note">
               Ship sends {{ workspace }}'s agent the release checklist: rebase on main, the generators, the tests, a
-              version bump, a push to main. dev-api then builds and publishes that commit in the cluster. Installing it is
-              still yours: scripts/install-local.sh from the workstation.
+              version bump, a push to main. dev-api then builds and publishes that commit in the cluster, an open admin
+              page installs it as you, and dev-api checks that every piece took it, rolling back to the last good release
+              if not.
             </p>
             <div class="live-panel__ship-row">
               <button
@@ -569,11 +634,65 @@ export default {
                   {{ step.label }}: {{ step.state }}
                 </li>
               </ol>
+              <p
+                v-if="release.install"
+                class="live-panel__note"
+                data-testid="live-ship-install"
+              >
+                {{ release.install }}
+              </p>
+              <ul
+                v-if="release.checks.length"
+                class="live-panel__checks"
+                data-testid="live-ship-checks"
+              >
+                <li
+                  v-for="check in release.checks"
+                  :key="check.name"
+                  :data-check="check.name"
+                  :data-ok="check.ok ? 'true' : 'false'"
+                >
+                  {{ check.label }}: {{ check.ok ? 'yes' : 'not yet' }} · {{ check.said }}
+                </li>
+              </ul>
               <pre
                 v-if="release.log"
                 class="live-panel__log"
                 data-testid="live-ship-log"
               >{{ release.log }}</pre>
+            </div>
+            <div
+              v-if="pinLine || pinNote || pinError"
+              class="live-panel__ship-row"
+              data-testid="live-ship-pin"
+            >
+              <span
+                v-if="pinLine"
+                class="live-panel__note"
+                data-testid="live-ship-pin-line"
+              >{{ pinLine }}</span>
+              <button
+                v-if="pinLine"
+                type="button"
+                class="live-panel__send"
+                data-testid="live-ship-unpin"
+                :disabled="unpinning"
+                title="Take the release pin off: installs follow the version order from the next page load"
+                @click="unpin"
+              >
+                {{ unpinning ? 'Clearing…' : 'Clear the pin' }}
+              </button>
+              <span
+                v-if="pinError"
+                class="live-panel__error"
+                role="alert"
+                data-testid="live-ship-pin-error"
+              >{{ pinError }}</span>
+              <span
+                v-else-if="pinNote"
+                class="live-panel__note"
+                data-testid="live-ship-pin-note"
+              >{{ pinNote }}</span>
             </div>
           </div>
         </div>
@@ -811,6 +930,16 @@ export default {
     &--busy { background: var(--warning); }
     &--ok { background: var(--success); }
     &--failed { background: var(--error); }
+  }
+
+  &__checks {
+    margin:       0;
+    padding-left: var(--dev-space-5, 20px);
+    font-size:    12px;
+    line-height:  1.5;
+
+    li[data-ok='true'] { color: var(--success); }
+    li[data-ok='false'] { color: var(--muted); }
   }
 
   &__steps {

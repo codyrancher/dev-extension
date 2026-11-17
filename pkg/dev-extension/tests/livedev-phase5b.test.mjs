@@ -38,6 +38,7 @@ import { EXT_SERVICES_URL } from '../dev-api/external-services.mjs';
 import { liveShipRequest, liveReleaseView, LIVE_ASK_TITLE } from '../live-panel.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { livedevP5bShare, LIVEDEV_P5B_SCATTERED, LIVEDEV_P5A_DEV_API } from './livedev-p5b-share.mjs';
+import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
 import { siteRig, compareSites, siteFiles, siteHas } from './livedev-p5b-site.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -312,6 +313,10 @@ function runnerRig({ holder = true } = {}) {
       }
     },
     failure:               (status, message) => Object.assign(new Error(message), { status }),
+    // Phase 5c's look after the runner's own (the install, the checks, the rollback): run for real in
+    // tests/livedev-phase5c.test.mjs; here the runner's Job alone.
+    releaseVerifyLook:     async() => {},
+    releaseVerifyKick:     () => {},
     secretFromStores:      async(key) => ({ GIT_NAME: 'Owner', GIT_EMAIL: 'owner@example.invalid' })[key] || '',
     liveSlotBound:         async() => binding.value,
     callerOf:              async() => caller,
@@ -494,7 +499,8 @@ test('the runner: a shipped sha newer than the index takes the lock and makes Jo
   await rig.tick();
   view = await rig.releaseRunnerAnswer();
   assert.equal(view.state, 'ready');
-  assert.match(view.why, /dev-extension-repo lists 0\.3\.812\. Install it from the workstation: scripts\/install-local\.sh 0\.3\.812\./);
+  // Since Phase 5c an open admin page installs it as the person (tests/livedev-phase5c.test.mjs).
+  assert.match(view.why, /dev-extension-repo lists 0\.3\.812\. It needs an admin page: an open one installs it as you, else the next one to load\./);
   assert.ok(view.listedAt);
   assert.equal(rig.cluster.posted.length, 1, 'still one Job: the Job installs nothing and nothing else is made');
 });
@@ -960,7 +966,8 @@ test('/live\'s release field: every state, bounded, and what the Ship view draws
   };
 
   assert.deepEqual(Object.entries(views).map(([k, v]) => [k, v.state]), Object.keys(views).map((k) => [k, k]));
-  assert.deepEqual(runner.RELEASE_RUNNER_STATES, ['idle', 'queued', 'waiting', 'building', 'published', 'ready', 'failed', 'skipped', 'dropped']);
+  // Phase 5c's states after `ready` follow these (tests/livedev-phase5c.test.mjs).
+  assert.deepEqual(runner.RELEASE_RUNNER_STATES.slice(0, 9), ['idle', 'queued', 'waiting', 'building', 'published', 'ready', 'failed', 'skipped', 'dropped']);
   assert.equal(views.queued.pending.sha, SHA);
   assert.equal(views.waiting.pending.why, 'The charts index could not be read (x).');
   assert.equal(views.building.lock.job, 'dev-release-0-3-812');
@@ -974,8 +981,9 @@ test('/live\'s release field: every state, bounded, and what the Ship view draws
     queued:    ['Shipped aaaaaaaaaaaa: reading its version', 'busy', true],
     waiting:   ['0.3.812 from aaaaaaaaaaaa waits', 'busy', true],
     building:  ['Building 0.3.812 · install, test, build', 'busy', true],
-    published: ['0.3.812 published', 'busy', false],
-    ready:     ['0.3.812 ready to install', 'ok', false],
+    // Since Phase 5c a published release is on its way until it is installed and checked: an admin page installs it.
+    published: ['0.3.812 published', 'busy', true],
+    ready:     ['0.3.812 ready: an admin page installs it', 'busy', true],
     failed:    ['0.3.812 failed: nothing was published', 'failed', false],
     skipped:   ['Nothing published for 0.3.811', 'off', false],
     dropped:   ['Nothing published', 'off', false],
@@ -1071,8 +1079,11 @@ test('the Ship view: one press sends once, says where it went, and is not offere
   ].join('\n'));
   const code = scriptOf(vue)
     .replace('from \'./LiveMenu.vue\';', 'from \'./comp.mjs\';').replace('from \'./LiveChanges.vue\';', 'from \'./comp.mjs\';').replace('from \'./PodTerminal\';', 'from \'./comp.mjs\';')
-    .replace('from \'../live-tab\';', 'from \'./tab.mjs\';').replace('from \'../live-panel.mjs\';', 'from \'./live-panel.mjs\';').replace('from \'../live-menu.mjs\';', 'from \'./live-menu.mjs\';');
+    .replace('from \'../live-tab\';', 'from \'./tab.mjs\';').replace('from \'../live-panel.mjs\';', 'from \'./live-panel.mjs\';').replace('from \'../live-menu.mjs\';', 'from \'./live-menu.mjs\';')
+    // Phase 5c's pin line in the Ship view, run for real in tests/livedev-phase5c.test.mjs.
+    .replace('from \'../release-install\';', 'from \'./release-install.mjs\';');
 
+  fs.writeFileSync(path.join(dir, 'release-install.mjs'), 'export async function readReleaseRecord() { return { pin: \'\', reason: \'\', at: \'\' }; } export async function clearReleasePin() { return \'\'; }');
   fs.writeFileSync(path.join(dir, 'panel.mjs'), code);
   globalThis.window = { location: { pathname: '/dashboard/x', search: '' } };
   globalThis.document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} };
@@ -1101,7 +1112,7 @@ test('the Ship view: one press sends once, says where it went, and is not offere
     }
     assert.equal(calls.filter((c) => c[0] === 'ship').length, 1);
     // A refusal is said under the button.
-    vm.record = { ...vm.record, release: { state: 'ready', version: '0.3.812' } };
+    vm.record = { ...vm.record, release: { state: 'failed', version: '0.3.812' } };
     globalThis.__p5b.refuse = 'A "ship" message is for a checkout of codyrancher/dev-extension-priv.';
     await vm.ship();
     assert.equal(vm.shipError, globalThis.__p5b.refuse);
@@ -1127,12 +1138,12 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5b\'s piece
 
   assert.equal(JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length, 91_420, 'ui-aggregator-api as the PUT carries it: 580 bytes left of 92,000, untouched');
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
-  assert.ok(devApiAsSent() < 355_000, `about 348,400 (${ devApiAsSent() })`);
+  assert.ok(devApiAsSent() < 370_000, `about 348,400, and about 358,600 since Phase 5c (${ devApiAsSent() })`);
   const devSource = devApiSource();
   const share = livedevP5bShare(devSource);
 
   assert.ok(share > 30_000 && share < 46_000, `Phase 5b's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - LIVEDEV_P5B_SCATTERED <= LIVEDEV_P5A_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 5b's`);
+  assert.ok(devSource.length - share - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED <= LIVEDEV_P5A_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 5b's`);
   for (const name of ['function releaseRunnerDecide(', 'function releaseRunnerJob(', 'async function releaseRunnerLook(', 'async function releaseRunnerFollow(', 'async function releaseRunnerShipped(']) {
     assert.ok(devSource.includes(name), name);
   }

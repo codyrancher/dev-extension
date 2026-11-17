@@ -141,10 +141,16 @@ const LIVE_RELEASE_STEPS = {
   fetch: 'fetch the commit', build: 'install, test, build', site: 'lay out the charts site', push: 'push charts',
 };
 
+/** How each of the runner's checks after the install is named where the Ship view lists them (Phase 5c). */
+const LIVE_RELEASE_CHECKS = {
+  labels: 'source labels', 'dev-api': 'dev-api says it', aggregator: 'the aggregator says it', seed: 'agents-api\'s seed',
+};
+
 /**
  * The release's progress as the Ship view draws it, from /live's `release` (dev-api's release runner): `{ state,
- * tone, title, detail, steps, log, busy }`. `busy` while a release is queued, waiting or building, when Ship is not
- * offered again; `tone` the dot's colour, as the tab's other dots.
+ * tone, title, detail, steps, log, busy, checks, install, pin }`. `busy` while a release is on its way (queued,
+ * waiting, building, published, and since Phase 5c installing, checking or rolling back: one release in the cluster
+ * at a time), when Ship is not offered again; `tone` the dot's colour, as the tab's other dots.
  */
 export function liveReleaseView(release) {
   const r = release && typeof release === 'object' ? release : {};
@@ -168,8 +174,35 @@ export function liveReleaseView(release) {
     title = `${ version } published`;
     tone = 'busy';
   } else if (state === 'ready') {
-    title = `${ version } ready to install`;
+    title = `${ version } ready: an admin page installs it`;
+    tone = 'busy';
+  } else if (state === 'installing') {
+    title = `Installing ${ version }`;
+    tone = 'busy';
+  } else if (state === 'verifying') {
+    title = `${ version } installed · checking`;
+    tone = 'busy';
+  } else if (state === 'verified') {
+    title = `${ version } is in: every check passed`;
     tone = 'ok';
+  } else if (state === 'rolling-back') {
+    title = `${ version } failed its checks: rolling back to ${ r.rollback?.to || 'the last good release' }`;
+    tone = 'failed';
+  } else if (state === 'rolled-back') {
+    title = `Rolled back to ${ r.rollback?.to || 'the last good release' }`;
+    tone = 'failed';
+  } else if (state === 'unverified') {
+    title = `${ version } failed its checks: nothing to roll back to`;
+    tone = 'failed';
+  } else if (state === 'install-failed') {
+    title = `${ version } was not installed`;
+    tone = 'failed';
+  } else if (state === 'rollback-failed') {
+    title = `The rollback to ${ r.rollback?.to || 'the last good release' } failed`;
+    tone = 'failed';
+  } else if (state === 'superseded') {
+    title = `${ version } was overtaken by a later release`;
+    tone = 'off';
   } else if (state === 'failed') {
     title = `${ version } failed: nothing was published`;
     tone = 'failed';
@@ -179,6 +212,7 @@ export function liveReleaseView(release) {
   }
   const detail = ['queued', 'waiting'].includes(state) ? String(pending?.why || '') : String(r.why || '');
   const lines = String(r.log || '').split('\n');
+  const install = r.install && typeof r.install === 'object' ? r.install : null;
 
   return {
     state,
@@ -190,7 +224,13 @@ export function liveReleaseView(release) {
     where: r.namespace ? `${ r.job } in ${ r.namespace }` : '',
     steps: (Array.isArray(r.steps) ? r.steps : []).map((step) => ({ name: step.name, state: step.state, label: LIVE_RELEASE_STEPS[step.name] || step.name })),
     log:   ['building', 'failed', 'published', 'ready'].includes(state) ? lines.slice(-LIVE_RELEASE_LOG_LINES).join('\n') : '',
-    busy:  ['queued', 'waiting', 'building'].includes(state),
+    busy:  ['queued', 'waiting', 'building', 'published', 'ready', 'installing', 'verifying', 'rolling-back'].includes(state),
+    // Phase 5c: who installs it and how far it got, the checks after the install, and the pin as the runner last read it.
+    install: install ? `${ install.purpose === 'rollback' ? 'Upgrade back to' : 'Install of' } ${ install.version }: ${ install.state }${ install.by ? ` by ${ install.by }` : '' }${ install.loadedAt ? `; first loaded ${ install.loadedAt }` : '' }` : '',
+    checks:  (Array.isArray(r.checks) ? r.checks : []).map((c) => ({
+      name: String(c.name), ok: !!c.ok, label: LIVE_RELEASE_CHECKS[c.name] || String(c.name), said: String(c.said || ''),
+    })),
+    pin: r.pin?.pin ? `Pinned to ${ r.pin.pin }${ r.pin.reason ? `: ${ r.pin.reason }` : '' }` : '',
   };
 }
 

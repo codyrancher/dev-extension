@@ -156,6 +156,17 @@ export function setReleasePinProbe(probe: () => Any): void {
   releasePinProbe = probe;
 }
 
+/**
+ * What `window.__devCalls.install()` answers: release-install.ts says what this tab did about the runner's releases
+ * (Phase 5c: the claim it took or lost, each upgrade attempt, what it recorded and what it told the person), so a
+ * check can see which of two tabs upgraded without reading the page.
+ */
+let releaseInstallProbe: (() => Any) | null = null;
+
+export function setReleaseInstallProbe(probe: () => Any): void {
+  releaseInstallProbe = probe;
+}
+
 /** What kind of socket a URL opens. */
 function socketKind(url: string): string {
   if (/\/exec\?/.test(url)) {
@@ -241,4 +252,6 @@ export function countPageCalls(): void {
   w.__devCalls.prFrames = () => prFramesProbe?.() ?? null;
   // Live dev Phase 5a: the release pin as this load read it, and the installers it held back (setReleasePinProbe).
   w.__devCalls.pin = () => releasePinProbe?.() ?? null;
+  // Live dev Phase 5c: what this tab did about the runner's releases (setReleaseInstallProbe).
+  w.__devCalls.install = () => releaseInstallProbe?.() ?? null;
 }

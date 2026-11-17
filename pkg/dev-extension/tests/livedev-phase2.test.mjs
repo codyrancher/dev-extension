@@ -957,8 +957,8 @@ test('every install and reconciler site of step C4\'s table, and every entry poi
     'api.ts:reconcileApiMounts', 'api.ts:rollDeployment', 'apps-plus.ts:ensureAppsPlusCrds', 'apps.ts:ensureDefaultApp', 'apps.ts:stampRendered',
     'certs.ts:ensureCertController', 'certs.ts:ensureOn', 'ensure.ts:replaceIfStale', 'live-feed.ts:createLivePlugin', 'models/appsplus.io.appinstance.js:applyClusterDocument',
     'models/appsplus.io.appinstance.js:pruneBundles', 'models/appsplus.io.appinstance.js:writeBundle', 'pod.ts:createIfAbsent',
-    'ranchers.ts:ensureRancherHosts',
-  ], 'C4\'s install and reconciler sites, as Phase 2 found them and Phase 3 added (the live UIPlugin): a new one is held below like these');
+    'ranchers.ts:ensureRancherHosts', 'release-install.ts:askUpgrade', 'release-install.ts:refreshChartRepo', 'release-install.ts:writeReleaseRecord',
+  ], 'C4\'s install and reconciler sites, as Phase 2 found them, Phase 3 added (the live UIPlugin) and Phase 5c (the install hand-off): a new one is held below like these');
   for (const key of [...silent, ...ENTRY_POINTS]) {
     const [file, name] = key.split(':');
 

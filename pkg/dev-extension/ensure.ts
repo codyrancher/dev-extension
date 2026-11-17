@@ -9,7 +9,7 @@
 // given, nothing anywhere reports a mismatch, and the source or the version being advertised
 // stops being the one that is running. So an object that carries generated content records a
 // fingerprint of that content, and is replaced when the fingerprint no longer matches.
-import { devFetch, laterThan, VERSION_LABEL, installPinned } from './api';
+import { devFetch, laterThan, VERSION_LABEL, installPinned, pinnedHere } from './api';
 import { CHANNEL } from './channel';
 import { objectPath, createIfAbsent } from './pod';
 
@@ -119,7 +119,8 @@ async function replaceIfStale(step: InstallStep): Promise<void> {
   const ours = (step.body().metadata as any)?.labels?.[VERSION_LABEL];
   const theirs = existing.metadata?.labels?.[VERSION_LABEL];
 
-  if (ours && theirs && laterThan(theirs, ours)) {
+  // Unless the release pin names this release (live dev's Phase 5c): then this tab is the rollback, and puts it back.
+  if (ours && theirs && laterThan(theirs, ours) && !pinnedHere()) {
     return;
   }
 

@@ -82,12 +82,12 @@ server's one scope. So:
 
 ## How to test
 
-`node --test pkg/dev-extension/tests/*.test.mjs` (`yarn test` is the same): 1,817 tests at live dev's Phase 5b,
+`node --test pkg/dev-extension/tests/*.test.mjs` (`yarn test` is the same): 1,851 tests at live dev's Phase 5c,
 about a minute and a half. Run the affected file first: `node --test pkg/dev-extension/tests/<name>.test.mjs`.
 
 The size budgets, as the page's PUT carries each source through Rancher's proxy, which refuses a body
 over 1 MiB and leaves the service on its old source:
-- **dev-api: 900,000 bytes as sent** (its loader, its gzipped server and the agent seed; about 348,000
+- **dev-api: 900,000 bytes as sent** (its loader, its gzipped server and the agent seed; about 358,600
   today), and 3,000,000 for the unpacked server (`dev-api-size.test.mjs`);
 - **ui-aggregator-api: 92,000** (91,420 today, so a change there must take out about what it adds;
   `ui-aggregator-api-size.test.mjs`);
@@ -144,9 +144,11 @@ methods, which Chrome refuses ("Illegal invocation") and node allows (refactor-p
   Phase 5a): right after that guard, `if (await installPinned('<what>')) { return; }` (api.ts), so a pin
   naming another release makes it write nothing. `tests/livedev-phase5a.test.mjs` holds the list: every
   page function that calls `laterThan`, `olderThan` or `shouldRewrite` must be one of the functions that
-  ask the pin.
+  ask the pin. And since Phase 5c every version comparison in them gives way to a pin naming this tab's
+  own release (`&& !pinnedHere()`): that pin is a rollback to this release, which puts it back over a
+  later release's stamp. `tests/livedev-phase5c.test.mjs` holds each comparison to it.
 
-## Live dev (Phases 1 to 5b of `docs/live-dev/plan.md`)
+## Live dev (Phases 1 to 5c of `docs/live-dev/plan.md`)
 
 The `extension-live` tool builds a workspace's `pkg/dev-extension` with webpack `--watch` in a pod of its
 own (`dev-<workspace>-extension-live`) and serves the last good build. One runs for the whole cluster, and
@@ -185,5 +187,14 @@ the tests, the version one patch above main's and the charts index's newest, one
 then `POST $CLAUDE_HARNESS_API/live/shipped {"sha": ...}` from here. dev-api's release runner then builds that commit
 in Job `dev-release-<version>` in this workspace's namespace, as this workspace's account: the tests, `build-pkg`,
 `scripts/release-site.sh`, and a push of `charts`, but only if the commit is on main. `/live`'s `release` follows
-it. Nothing is installed by it: the owner installs. Never ship without that message, and never run
-publish-local.sh or install-local.sh.
+it. dev-api sends no `ship` message at all while this checkout has no commit email (`git config user.email`, which
+provisioning sets from GIT_EMAIL in the owner's secret stores): the owner is told in the Live tab. Never ship
+without that message, and never run publish-local.sh or install-local.sh.
+
+Since Phase 5c the rest is the owner's open admin page, not yours and not dev-api's: it installs the published release
+as the person (`release-install.ts`, install-local.sh's loop in the page, its claim in `dev-system/dev-release` so
+that one tab of several does it), and the runner checks that every piece took it (the three source labels, dev-api's
+GET /, the aggregator's `/status.release`, agents-api's seed). Checks still failing ten minutes after the first page
+of the release loaded pin the last good release, an admin page upgrades back to it, and that release's pages put it
+back. `/live`'s `release` says each step, and the Live tab's Ship view draws it. A release you shipped that is
+rolled back is still in `charts`; the next Ship goes above it.

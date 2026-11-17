@@ -26,6 +26,7 @@ import { dashboardStore } from './dashboard-app';
 import { DEFAULT_LEASE_MINUTES } from './config/constants';
 import { LIVE_TOOL_KIND } from './live-tool.mjs';
 import { livePluginBody, livePluginWanted } from './live-plugin.mjs';
+import { releaseHandOff } from './release-install';
 import { liveExperimentRequest } from './live-menu.mjs';
 import {
   liveNewsOf, liveRenewDue, LIVE_FEED_EVERY_MS, LIVE_RENEW_CHECK_MS, LIVE_RENEW_MINUTES,
@@ -88,7 +89,10 @@ export async function ensureLivePlugin(record: Json): Promise<string> {
   return createLivePlugin(namespace);
 }
 
-/** A stable tab's watch of the slot: the UIPlugin, once the first build is served and none is there. */
+/**
+ * A stable tab's watch of the slot: the UIPlugin, once the first build is served and none is there; and (Phase 5c) the
+ * release runner's record, which an admin's tab installs as the person when it is ready (release-install.ts).
+ */
 function followSlot(): void {
   if (following) {
     return;
@@ -96,6 +100,7 @@ function followSlot(): void {
   following = watch('/live', (record: Json) => {
     last = record;
     ensureLivePlugin(record).catch(() => undefined);
+    releaseHandOff(record?.release);
   }, { every: LIVE_FEED_EVERY_MS });
 }
 

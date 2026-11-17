@@ -340,6 +340,30 @@ let rigRegistrar = [];
 let rigLog = '';
 // The release pin as `dev-system/dev-release` answers it (Phase 5a): a version, or null for no ConfigMap at all.
 let rigPin = null;
+// Phase 5c: the rest of dev-release (its `install` record) as Steve keeps it, with its resourceVersion; the UIPlugin's
+// version and an upgrade the catalog was asked for, reported from the next read; objects a GET finds; Ship refused.
+let rigRelease = null;
+let rigReleaseRv = 1;
+let rigPlugin = VERSION;
+let rigPluginNext = '';
+let rigObjects = {};
+let rigShipRefusal = '';
+const RIG_RELEASE_PATH = '/k8s/clusters/local/v1/configmaps/dev-system/dev-release';
+const RIG_REPO_PATH = '/k8s/clusters/local/v1/catalog.cattle.io.clusterrepos/dev-extension';
+const RIG_UPGRADE_PATH = '/v1/catalog.cattle.io.clusterrepos/dev-extension';
+const RIG_PLUGIN_PATH = '/k8s/clusters/local/v1/catalog.cattle.io.uiplugins/cattle-ui-plugin-system/dev-extension';
+/** dev-release's data as a read finds it: the record, and the pin the scenario set; null when there is none. */
+const rigReleaseData = () => (rigRelease || rigPin ? { ...(rigRelease || {}), ...(rigPin ? { pin: rigPin } : {}) } : null);
+/** A request's body, read whole. */
+async function bodyOf(req) {
+  const chunks = [];
+
+  for await (const chunk of req) {
+    chunks.push(chunk);
+  }
+
+  return Buffer.concat(chunks).toString('utf8');
+}
 // The conversation dev-api's workspace service answers an Ask with (Phase 4's drawer: Ask).
 const RIG_ASKED = 'p-lte-rig_live-1';
 const RIG_EXPERIMENT = {
@@ -481,15 +505,115 @@ const server = http.createServer(async(req, res) => {
     } catch (e) {
       // Not JSON: answered below all the same, and the scenario reads the body as it came.
     }
-    res.writeHead(viaAggregator ? 404 : 200, { 'content-type': 'application/json' });
-    res.end(viaAggregator ? '{"error":"the rig serves nothing here"}' : JSON.stringify({
+    // Phase 5c: Ship refused by dev-api before anything is sent (the checkout has no commit email).
+    const refused = !viaAggregator && rigShipRefusal && asked.message?.template === 'ship';
+
+    res.writeHead(viaAggregator ? 404 : refused ? 409 : 200, { 'content-type': 'application/json' });
+    res.end(viaAggregator ? '{"error":"the rig serves nothing here"}' : refused ? JSON.stringify({ error: rigShipRefusal }) : JSON.stringify({
       name: asked.name, created: false, app: 'lte-workspace', repo: 'codyrancher/dev-extension-priv', conversation: { id: RIG_ASKED, title: 'Live dev', reused: false, delivery: 'queued' }, setup: null,
     }));
-  } else if (p === '/k8s/clusters/local/v1/configmaps/dev-system/dev-release') {
-    // The release pin (Phase 5a), read once a page load by the installers, as the person through Steve.
+  } else if (p === RIG_RELEASE_PATH) {
+    // dev-release (Phase 5a's pin, read once a page load by the installers; Phase 5c's install record, read and written by
+    // the hand-off with its resourceVersion), as the person through Steve.
+    const body = req.method === 'PUT' ? await bodyOf(req) : '';
+    const data = rigReleaseData();
+
+    requests.push({
+      method: req.method, path: p, at: Date.now(), body,
+    });
+    if (req.method === 'PUT') {
+      const sent = JSON.parse(body);
+
+      if (!data || String(sent?.metadata?.resourceVersion) !== String(rigReleaseRv)) {
+        res.writeHead(409, { 'content-type': 'application/json' });
+        res.end('{"message":"the object has been modified"}');
+      } else {
+        rigRelease = { ...sent.data };
+        rigPin = null;
+        rigReleaseRv++;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(sent));
+      }
+    } else {
+      res.writeHead(data ? 200 : 404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(data ? { id: 'dev-system/dev-release', metadata: { namespace: 'dev-system', name: 'dev-release', resourceVersion: String(rigReleaseRv) }, data } : { error: 'no pin here' }));
+    }
+  } else if (req.method === 'POST' && p === '/k8s/clusters/local/v1/configmaps') {
+    // A ConfigMap made through Steve: dev-release's create is the hand-off's claim (Phase 5c), and two tabs' creates are
+    // one 201 and one 409; any other is an installer's, kept and answered as the rest are.
+    const body = await bodyOf(req);
+    let sent = {};
+
+    try {
+      sent = JSON.parse(body);
+    } catch (e) {
+      // Not JSON: an installer's, answered below.
+    }
+    const name = String(sent?.metadata?.name || '');
+
+    requests.push({
+      method: req.method, path: p, at: Date.now(), name, body,
+    });
+    if (name === 'dev-release') {
+      const there = !!rigReleaseData();
+
+      if (!there) {
+        rigRelease = { ...(sent.data || {}) };
+        rigReleaseRv++;
+      }
+      res.writeHead(there ? 409 : 201, { 'content-type': 'application/json' });
+      res.end(there ? '{"message":"configmaps \\"dev-release\\" already exists"}' : JSON.stringify(sent));
+    } else {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end('{"error":"the rig serves nothing here"}');
+    }
+  } else if (req.method === 'PATCH' && p === RIG_REPO_PATH) {
+    // Phase 5c: the ClusterRepo refreshed by the hand-off, as install-local.sh refreshes it.
+    requests.push({
+      method: req.method, path: p, at: Date.now(), body: await bodyOf(req),
+    });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end('{}');
+  } else if (req.method === 'POST' && p === RIG_UPGRADE_PATH) {
+    // Phase 5c: the catalog's upgrade, with install-local.sh's body; the UIPlugin reports the version from its next read.
+    const body = await bodyOf(req);
+
+    requests.push({
+      method: req.method, path: `${ p }${ url.search }`, at: Date.now(), body,
+    });
+    try {
+      rigPluginNext = String(JSON.parse(body).charts[0].version);
+    } catch (e) {
+      rigPluginNext = '';
+    }
+    res.writeHead(201, { 'content-type': 'application/json' });
+    res.end('{}');
+  } else if (req.method === 'GET' && p === RIG_PLUGIN_PATH) {
     requests.push({ method: req.method, path: p, at: Date.now() });
-    res.writeHead(rigPin ? 200 : 404, { 'content-type': 'application/json' });
-    res.end(JSON.stringify(rigPin ? { id: 'dev-system/dev-release', data: { pin: rigPin } } : { error: 'no pin here' }));
+    if (rigPluginNext) {
+      rigPlugin = rigPluginNext;
+      rigPluginNext = '';
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ spec: { plugin: { version: rigPlugin } } }));
+  } else if (rigObjects[p] && (req.method === 'GET' || req.method === 'PUT')) {
+    // Phase 5c: an object the scenario put in the cluster (the agent's seed a later release stamped), and its write.
+    const body = req.method === 'PUT' ? await bodyOf(req) : '';
+    let name = '';
+
+    try {
+      name = body ? String(JSON.parse(body)?.metadata?.name || '') : '';
+    } catch (e) {
+      name = '';
+    }
+    requests.push({
+      method: req.method, path: p, at: Date.now(), name, body,
+    });
+    if (req.method === 'PUT') {
+      rigObjects[p] = JSON.parse(body);
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(rigObjects[p]));
   } else if (req.method === 'POST' && p === '/k8s/clusters/local/v1/catalog.cattle.io.uiplugins') {
     // The live UIPlugin, made by the tab as the person, through Steve (decision A).
     requests.push({ method: req.method, path: p, at: Date.now() });
@@ -631,6 +755,56 @@ const liveEntry = (delay = 0, road = 'live-raw') => ({
   name: 'dev-extension-live', version: '1.0.0', endpoint: `/${ road }/entry.js${ delay ? `?delay=${ delay }` : '' }`, metadata: { direct: 'true' },
 });
 const SLOW = 2500;
+// Phase 5c: the release after this tree's, which the runner has ready; where the agent's seed is; what a tab did about a release.
+const RIG_NEXT = VERSION.replace(/\d+$/, (n) => String(Number(n) + 1));
+const AGENT_SEED_PATH = '/k8s/clusters/local/v1/configmaps/dev-agents/agent';
+const INSTALL_PROBE = 'JSON.parse(JSON.stringify((window.__devCalls && window.__devCalls.install && window.__devCalls.install()) || null))';
+/** The agent's seed ConfigMap as a later release left it: its stamp later than this tree's, its fingerprint not this tree's. */
+const laterSeed = () => ({
+  id:         'dev-agents/agent',
+  apiVersion: 'v1',
+  kind:       'ConfigMap',
+  metadata:   {
+    namespace: 'dev-agents', name: 'agent', resourceVersion: '7', labels: { app: 'agent', 'dev.rancher.io/version': '9.9.9' }, annotations: { 'barn.rancher.io/source-version': 'a-later-seed' },
+  },
+  data: { 'boot.sh': '# a later release\'s seed' },
+});
+/**
+ * The agent's objects ensureAgent makes before its seed (its namespace, account and binding), there already: the shell's
+ * installer stops at the first object it cannot make, and the rig makes nothing, so the seed is reached only past these.
+ */
+const agentBasics = () => ({
+  '/k8s/clusters/local/v1/namespaces/dev-agents':                                               { id: 'dev-agents', metadata: { name: 'dev-agents', resourceVersion: '3' } },
+  '/k8s/clusters/local/v1/serviceaccounts/dev-agents/agent':                                    { id: 'dev-agents/agent', metadata: { namespace: 'dev-agents', name: 'agent', resourceVersion: '4' } },
+  '/k8s/clusters/local/v1/rbac.authorization.k8s.io.clusterrolebindings/dev-agents-cluster-admin': { id: 'dev-agents-cluster-admin', metadata: { name: 'dev-agents-cluster-admin', resourceVersion: '5' } },
+});
+/** /live as the runner says a release is ready. */
+const readyRelease = (version = RIG_NEXT) => ({
+  state: 'ready', version, sha: 'c'.repeat(40), outcome: 'ready', why: `dev-extension-repo lists ${ version }. It needs an admin page: an open one installs it as you, else the next one to load.`,
+});
+/** A tab's /live read again, as a tab coming back reads it: the rig has no hub to push it. */
+async function rereadLive(page) {
+  await page.js(HIDE);
+  await wait(300);
+  await page.js(SHOW);
+}
+/** What a tab did about the runner's releases (`__devCalls.install()`), once `test` holds of it, within `ms`. */
+async function installWait(page, test, ms) {
+  const t0 = Date.now();
+  let probe = null;
+
+  while (Date.now() - t0 < ms) {
+    probe = await page.js(INSTALL_PROBE);
+    if (test(probe)) {
+      return { ...probe, ms: Date.now() - t0 };
+    }
+    await wait(250);
+  }
+
+  return { ...(probe || {}), ms: -1 };
+}
+/** The hand-off's requests since `from`: dev-release's writes, the refresh, the upgrade. */
+const handOffOf = (from) => requests.slice(from).filter((r) => r.method !== 'GET' && (r.path === RIG_RELEASE_PATH || (r.path === '/k8s/clusters/local/v1/configmaps' && r.name === 'dev-release') || r.path === RIG_REPO_PATH || r.path.startsWith(RIG_UPGRADE_PATH)));
 
 /*
  * Each: the listing anonymous and signed in, whether the boot has a session, the URL's query, the steps
@@ -1298,19 +1472,28 @@ const SCENARIOS = [
       await reread();
       const failed = await drawerWait(page, (d) => d.shipState === 'failed', 10_000);
 
+      // Phase 5c: a ready release is an admin page's to install (this one would; the rig's UIPlugin already runs a later
+      // release, so it records `skipped` and asks for no upgrade), and Ship waits for it.
       release({
-        state: 'ready', version: '0.3.813', sha: 'b'.repeat(40), job: 'dev-release-0-3-813', namespace: 'dev-lte-rig', outcome: 'ready', why: 'dev-extension-repo lists 0.3.813. Install it from the workstation: scripts/install-local.sh 0.3.813.',
+        state: 'ready', version: '0.3.813', sha: 'b'.repeat(40), job: 'dev-release-0-3-813', namespace: 'dev-lte-rig', outcome: 'ready', why: 'dev-extension-repo lists 0.3.813. It needs an admin page: an open one installs it as you, else the next one to load.',
         steps: [{ name: 'fetch', state: 'ok' }, { name: 'build', state: 'ok' }, { name: 'site', state: 'ok' }, { name: 'push', state: 'ok' }], log: '[release] pushed charts: dev-extension 0.3.813',
       });
       await reread();
       const ready = await drawerWait(page, (d) => d.shipState === 'ready', 10_000);
+      // Phase 5c: dev-api refusing Ship before anything is sent (a checkout with no commit email) is said under the button.
+      release({ state: 'verified', version: '0.3.813', why: 'Every check passed: 0.3.813 is in.' });
+      await reread();
+      await drawerWait(page, (d) => d.shipState === 'verified', 10_000);
+      rigShipRefusal = 'Ship stopped before anything was sent: lte-rig\'s checkout has no commit email, so its agent could not commit the release.';
+      await page.js(press('live-ship-send'));
+      const refused = await drawerWait(page, (d) => !!d.shipError, 10_000);
       const after = await snap();
 
       rigLive = null;
       rigRegistrar = [];
 
       return {
-        idle, sent, bodies, building, pressedWhileBusy, failed, ready, after,
+        idle, sent, bodies, building, pressedWhileBusy, failed, ready, refused, after,
       };
     },
     verify: (out, expect) => {
@@ -1333,10 +1516,217 @@ const SCENARIOS = [
         && JSON.stringify(out.building.shipSteps) === JSON.stringify(['fetch:ok', 'build:running', 'site:waiting', 'push:waiting']) && /\[release\] tests: node --test/.test(out.building.shipLog), `building: the step, the steps, the log, Ship not offered (${ out.building.shipTitle }, ${ JSON.stringify(out.building.shipSteps) })`);
       expect(out.pressedWhileBusy === 0, `pressed while building: nothing sent (${ out.pressedWhileBusy })`);
       expect(out.failed.ms >= 0 && out.failed.shipTitle === '0.3.812 failed: nothing was published' && out.failed.shipDetail === 'the tests failed (exit 1): nothing was published.' && /\[release\] FAILED: the tests failed/.test(out.failed.shipLog) && out.failed.shipSend?.disabled === false, `failed: why, the log, Ship offered again (${ out.failed.shipTitle }, ${ out.failed.shipDetail })`);
-      expect(out.ready.ms >= 0 && out.ready.shipTitle === '0.3.813 ready to install' && /scripts\/install-local\.sh 0\.3\.813/.test(out.ready.shipDetail), `ready: the install is the workstation's (${ out.ready.shipTitle }, ${ out.ready.shipDetail })`);
+      expect(out.ready.ms >= 0 && out.ready.shipTitle === '0.3.813 ready: an admin page installs it' && /It needs an admin page/.test(out.ready.shipDetail) && out.ready.shipSend?.disabled === true, `ready: an admin page's to install, and Ship waits (${ out.ready.shipTitle }, ${ out.ready.shipDetail })`);
+      expect(out.refused.ms >= 0 && /^Ship stopped before anything was sent: lte-rig's checkout has no commit email/.test(out.refused.shipError), `Phase 5c: Ship refused by dev-api is said under the button (${ out.refused.shipError })`);
       expect(out.ready.buttonHeights.length > 0 && out.ready.buttonHeights.every((h) => h <= 34), `no button at Rancher's 40px line-height (${ JSON.stringify(out.ready.buttonHeights) })`);
       expect(out.after.boots === 1 && out.after.channel?.active === 'stable', 'nothing reloaded');
       expect(!out.consoleErrors.some((e) => /\[Vue warn\]|Error/.test(e)) && !(out.after.errors || []).some((e) => e.kind === 'error' || e.kind === 'rejection' && /Live|live-|drawer|ship/i.test(e.what)), `no page or Vue errors from the drawer (${ JSON.stringify(out.consoleErrors.slice(0, 3)) } ${ JSON.stringify((out.after.errors || []).slice(0, 3)) })`);
+    },
+  },
+  // ── Phase 5c ──────────────────────────────────────────────────────────────────────────────────────
+  {
+    name: 'handoff-one', why: 'an admin\'s stable tab when the runner\'s release is ready: it claims dev-release as the person, refreshes the ClusterRepo, asks for the upgrade with install-local.sh\'s body, reads the UIPlugin until it reports the version, records installed and says "<v> installed: reload"; nothing reloads by itself',
+    signedIn: true, admin: true, listing: { signedIn: [stableEntry(0)] },
+    before: () => {
+      rigLive = { ...SLOT_OFF, release: { state: 'idle' } };
+      rigRegistrar = [RIG_EXPERIMENT];
+    },
+    script: async({ load, page, snap }) => {
+      await load();
+      await page.js(VISIBLE);
+      const idle = await page.js(INSTALL_PROBE);
+      const from = requests.length;
+
+      rigLive = { ...rigLive, release: readyRelease() };
+      await rereadLive(page);
+      const done = await installWait(page, (p) => (p?.steps || []).some((st) => st.what === 'recorded installed'), 45_000);
+      const handOff = handOffOf(from).map((r) => ({ method: r.method, path: r.path, body: r.body || '' }));
+      const record = rigRelease?.install ? JSON.parse(rigRelease.install) : null;
+      const after = await snap();
+
+      rigLive = null;
+      rigRegistrar = [];
+
+      return {
+        idle, done, handOff, record, plugin: rigPlugin, after,
+      };
+    },
+    verify: (out, expect) => {
+      expect(out.idle?.release === VERSION && (out.idle.steps || []).length === 0, `before: nothing done (${ JSON.stringify(out.idle) })`);
+      expect(out.done.ms >= 0, `the install recorded (${ JSON.stringify(out.done.steps) })`);
+      expect(JSON.stringify(out.handOff.map((r) => `${ r.method } ${ r.path }`)) === JSON.stringify([
+        'POST /k8s/clusters/local/v1/configmaps', `PUT ${ RIG_RELEASE_PATH }`, `PATCH ${ RIG_REPO_PATH }`, `POST ${ RIG_UPGRADE_PATH }?action=upgrade`, `PUT ${ RIG_RELEASE_PATH }`,
+      ]), `the claim, the attempt, the refresh, the upgrade, installed (${ JSON.stringify(out.handOff.map((r) => `${ r.method } ${ r.path }`)) })`);
+      const upgrade = out.handOff.find((r) => r.path.startsWith(RIG_UPGRADE_PATH));
+      let body = null;
+
+      try {
+        body = JSON.parse(upgrade?.body || 'null');
+      } catch (e) {
+        body = null;
+      }
+      expect(JSON.stringify(body) === JSON.stringify({
+        charts: [{
+          chartName: 'dev-extension', version: RIG_NEXT, releaseName: 'dev-extension', namespace: 'cattle-ui-plugin-system', annotations: { 'catalog.cattle.io/ui-source-repo': 'dev-extension', 'catalog.cattle.io/ui-source-repo-type': 'cluster' }, values: {},
+        }],
+        namespace: 'cattle-ui-plugin-system',
+        projectId: '',
+        wait:      true,
+        timeout:   '600s',
+      }), `install-local.sh's body on the wire (${ upgrade?.body })`);
+      expect(/^\{"spec":\{"forceUpdate":"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"\}\}$/.test(out.handOff[2]?.body || ''), `the refresh is a forceUpdate time (${ out.handOff[2]?.body })`);
+      expect(out.record?.state === 'installed' && out.record.version === RIG_NEXT && out.record.purpose === 'release' && out.record.by === out.done.tab && out.record.from === VERSION, `dev-release says installed, by this tab, over ${ VERSION } (${ JSON.stringify(out.record) })`);
+      expect(out.plugin === RIG_NEXT, `the UIPlugin reports ${ RIG_NEXT } (${ out.plugin })`);
+      expect(JSON.stringify((out.done.told || []).map((t) => t.title)) === JSON.stringify([`${ RIG_NEXT } installed`]), `told "${ RIG_NEXT } installed: reload" (${ JSON.stringify(out.done.told) })`);
+      expect(out.after.boots === 1 && out.after.channel?.active === 'stable', 'nothing reloaded by itself');
+      expect(!(out.after.errors || []).some((e) => e.kind === 'error' || e.kind === 'rejection'), `no page error (${ JSON.stringify((out.after.errors || []).slice(0, 3)) })`);
+    },
+  },
+  {
+    name: 'handoff-two-tabs', why: 'two admin tabs open when the release becomes ready: both read dev-release and claim with what they read; exactly one is taken and upgrades, and the other is told 409 (or finds the claim held) and writes nothing more',
+    signedIn: true, admin: true, listing: { signedIn: [stableEntry(0)] },
+    before: () => {
+      rigLive = { ...SLOT_OFF, release: { state: 'idle' } };
+      rigRegistrar = [RIG_EXPERIMENT];
+    },
+    script: async({ load, page, second }) => {
+      await load();
+      const other = await second();
+
+      await other.load();
+      await Promise.all([page.js(VISIBLE), other.js(VISIBLE)]);
+      const from = requests.length;
+
+      rigLive = { ...rigLive, release: readyRelease() };
+      await Promise.all([rereadLive(page), rereadLive(other)]);
+      const settled = (p) => !!p && !p.running && (p.steps || []).length > 0;
+      const [a, b] = await Promise.all([installWait(page, settled, 45_000), installWait(other, settled, 45_000)]);
+      // Both finished: whichever won has recorded installed.
+      const winner = (a.steps || []).some((st) => st.what === 'recorded installed') ? a : b;
+
+      await installWait(winner === a ? page : other, (p) => (p?.steps || []).some((st) => st.what === 'recorded installed'), 30_000);
+      const handOff = handOffOf(from);
+      const record = rigRelease?.install ? JSON.parse(rigRelease.install) : null;
+
+      rigLive = null;
+      rigRegistrar = [];
+
+      return {
+        a, b, handOff: handOff.map((r) => ({ method: r.method, path: r.path })), record,
+      };
+    },
+    verify: (out, expect) => {
+      const upgrades = out.handOff.filter((r) => r.path.startsWith(RIG_UPGRADE_PATH)).length;
+      const refreshes = out.handOff.filter((r) => r.path === RIG_REPO_PATH).length;
+      const won = [out.a, out.b].filter((p) => (p.steps || []).some((st) => st.what === 'recorded installed'));
+      const lost = [out.a, out.b].filter((p) => !(p.steps || []).some((st) => st.what === 'recorded installed'));
+
+      expect(upgrades === 1 && refreshes === 1, `one refresh and one upgrade between them (${ refreshes }, ${ upgrades })`);
+      expect(won.length === 1 && lost.length === 1, `one tab installed, one did not (${ JSON.stringify([out.a.steps, out.b.steps].map((st) => (st || []).map((x) => x.what))) })`);
+      expect(lost.length === 1 && ['lost', 'held'].includes(lost[0].steps?.[0]?.what) && lost[0].steps.length === 1, `the other lost the claim or found it held, and did nothing else (${ JSON.stringify(lost[0]?.steps) })`);
+      expect(out.record?.state === 'installed' && won.length === 1 && out.record.by === won[0].tab, `dev-release names the winner (${ JSON.stringify(out.record) })`);
+      expect(out.a.tab !== out.b.tab, 'two tabs, two names');
+    },
+  },
+  {
+    name: 'handoff-no-admin', why: 'a ready release with no admin page open: a non-admin\'s tab follows nothing and writes nothing, so it waits; the next admin page to load takes over the claim a closed tab left quiet and finishes the install',
+    signedIn: true, admin: false, listing: { signedIn: [stableEntry(0)] },
+    before: () => {
+      const old = new Date(Date.now() - 4 * 60_000).toISOString();
+
+      rigLive = { ...SLOT_OFF, release: { ...readyRelease(), state: 'installing' } };
+      rigRegistrar = [RIG_EXPERIMENT];
+      rigRelease = {
+        install: JSON.stringify({
+          version: RIG_NEXT, purpose: 'release', state: 'installing', by: 'closed-tab', from: VERSION, startedAt: old, at: old, attempt: 1,
+        }),
+      };
+    },
+    script: async({ load, page, second }) => {
+      await load();
+      await page.js(VISIBLE);
+      await rereadLive(page);
+      await wait(4_000);
+      const quiet = { handOff: handOffOf(0).length, live: requests.filter((r) => r.path === `${ DEV_API }/live`).length, probe: await page.js(INSTALL_PROBE) };
+      const admin = await second({ admin: true });
+      const from = requests.length;
+
+      await admin.load();
+      await admin.js(VISIBLE);
+      const done = await installWait(admin, (p) => (p?.steps || []).some((st) => st.what === 'recorded installed'), 45_000);
+      const handOff = handOffOf(from).map((r) => `${ r.method } ${ r.path }`);
+      const record = rigRelease?.install ? JSON.parse(rigRelease.install) : null;
+
+      rigLive = null;
+      rigRegistrar = [];
+
+      return {
+        quiet, done, handOff, record,
+      };
+    },
+    verify: (out, expect) => {
+      expect(out.quiet.handOff === 0 && out.quiet.live === 0, `the non-admin's tab read no /live and wrote nothing: the release waits (${ JSON.stringify(out.quiet) })`);
+      expect((out.quiet.probe?.steps || []).length === 0, 'and did nothing about it');
+      expect(out.done.ms >= 0, `the admin page's load finished it (${ JSON.stringify(out.done.steps) })`);
+      expect(/taken over from closed-tab/.test(out.done.steps?.[0]?.detail || ''), `the quiet claim taken over (${ JSON.stringify(out.done.steps?.[0]) })`);
+      expect(out.record?.state === 'installed' && out.record.took === 'closed-tab' && out.record.by === out.done.tab, `dev-release: installed by the admin page, taken over from closed-tab (${ JSON.stringify(out.record) })`);
+      expect(out.handOff[0] === `PUT ${ RIG_RELEASE_PATH }` && out.handOff.filter((w) => w.startsWith(`POST ${ RIG_UPGRADE_PATH }`)).length === 1, `the takeover is a write with the resourceVersion read, then one upgrade (${ JSON.stringify(out.handOff) })`);
+    },
+  },
+  {
+    name: 'pinned-overwrite', why: 'an admin\'s stable tab, the agent\'s seed stamped by a later release (5a\'s gap): with no pin it is left alone; under a pin naming this tab\'s release the tab writes it back, once, with its own stamp; under a pin naming another release nothing is written',
+    signedIn: true, admin: true, listing: { signedIn: [stableEntry(0)] },
+    before: () => {
+      rigPin = null;
+      rigLive = SLOT_OFF;
+      rigObjects = { ...agentBasics(), [AGENT_SEED_PATH]: laterSeed() };
+    },
+    script: async({ load, page }) => {
+      const probeOf = 'JSON.parse(JSON.stringify((window.__devCalls && window.__devCalls.pin && window.__devCalls.pin()) || null))';
+      const seedWrites = (from) => requests.slice(from).filter((r) => r.method === 'PUT' && r.path === AGENT_SEED_PATH);
+      const settled = async(ms) => {
+        for (let i = 0; i < ms / 250 && !(await page.js(probeOf))?.read; i++) {
+          await wait(250);
+        }
+        await wait(3_000);
+      };
+
+      await load();
+      await settled(15_000);
+      const free = { writes: seedWrites(0).length, probe: await page.js(probeOf) };
+      // Pinned to this release: the next load puts the seed back over the later stamp.
+      let mark = requests.length;
+
+      rigPin = VERSION;
+      await load({ boots: 2 });
+      await settled(15_000);
+      for (let i = 0; i < 40 && !seedWrites(mark).length; i++) {
+        await wait(250);
+      }
+      const put = seedWrites(mark).map((r) => JSON.parse(r.body));
+      const pinnedProbe = await page.js(probeOf);
+      // Pinned to another release, the later stamp back: this tab writes nothing (Phase 5a's rule, unchanged).
+      mark = requests.length;
+      rigRelease = null;
+      rigPin = '0.0.1';
+      rigObjects = { ...agentBasics(), [AGENT_SEED_PATH]: laterSeed() };
+      await load({ boots: 3 });
+      await settled(15_000);
+      const other = { writes: seedWrites(mark).length, probe: await page.js(probeOf) };
+
+      rigPin = null;
+      rigLive = null;
+
+      return {
+        free, put, pinnedProbe, other,
+      };
+    },
+    verify: (out, expect) => {
+      expect(out.free.probe?.read?.state === 'none' && out.free.writes === 0, `no pin: the later release's seed left alone (${ out.free.writes } writes)`);
+      expect(out.put.length === 1, `pinned to ${ VERSION }: written back once (${ out.put.length })`);
+      expect(out.put[0]?.metadata?.labels?.['dev.rancher.io/version'] === VERSION && out.put[0]?.metadata?.resourceVersion === '7', `with this release's stamp and the resourceVersion read (${ JSON.stringify(out.put[0]?.metadata) })`);
+      expect(out.pinnedProbe?.stops === false && (out.pinnedProbe.skipped || []).length === 0 && out.pinnedProbe.read?.pin === VERSION, `nothing held back under its own pin (${ JSON.stringify(out.pinnedProbe) })`);
+      expect(out.other.writes === 0 && out.other.probe?.stops === true, `pinned to another release: nothing written (${ out.other.writes })`);
     },
   },
 ];
@@ -1532,6 +1922,12 @@ async function runFlow(browser, sc) {
   rigLive = null;
   rigRegistrar = [];
   rigLog = '';
+  rigRelease = null;
+  rigReleaseRv = 1;
+  rigPlugin = VERSION;
+  rigPluginNext = '';
+  rigObjects = {};
+  rigShipRefusal = '';
   sc.before?.();
   await page.send('Page.enable');
   await page.send('Runtime.enable');
@@ -1571,7 +1967,32 @@ async function runFlow(browser, sc) {
 
     return other;
   };
-  const out = { name: sc.name, why: sc.why, ...(await sc.script({ load, page, snap, booted, opened })) };
+  /** A second tab in the same browser (Phase 5c's two admin tabs), with the scenario's particulars, or `over` them. */
+  const second = async(over = {}) => {
+    const { targetId: t2 } = await browser.send('Target.createTarget', { url: 'about:blank', browserContextId });
+    const attached = await browser.send('Target.attachToTarget', { targetId: t2, flatten: true });
+    const other = pageOf(browser, attached.sessionId);
+
+    browser.on((m) => {
+      if (m.sessionId === attached.sessionId && m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') {
+        console_.push(m.params.args.map((a) => a.value ?? a.description ?? '').join(' ').slice(0, 300));
+      }
+    });
+    await other.send('Page.enable');
+    await other.send('Runtime.enable');
+    await other.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await other.send('Page.addScriptToEvaluateOnNewDocument', { source: instrument({ ...scenarioOf(sc), ...over }) });
+    other.load = async({ boots = 1 } = {}) => {
+      await other.send('Page.navigate', { url: `${ ORIGIN }/rig/page.html${ sc.query || '' }` });
+      await other.until(`Number(sessionStorage.getItem('rig.boots')) >= ${ boots } && window.__rigBooted === true`, 40_000);
+      await wait(2000);
+
+      return other.js(SNAPSHOT);
+    };
+
+    return other;
+  };
+  const out = { name: sc.name, why: sc.why, ...(await sc.script({ load, page, snap, booted, opened, second })) };
 
   out.ms = Date.now() - t0;
   out.writes = requests.filter((r) => r.method !== 'GET' && r.method !== 'HEAD').map((r) => `${ r.method } ${ r.path }`);

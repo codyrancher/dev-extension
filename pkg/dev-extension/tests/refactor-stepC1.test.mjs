@@ -53,6 +53,7 @@ import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
 import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
 import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
 import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
+import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
 import {
   uiAggregatorObjects, uiAggMerge, UI_AGG_OWNED, UI_AGG_AUTH_READER,
 } from '../ui-aggregator-install.mjs';
@@ -789,7 +790,8 @@ test('the page installs in order: its source (rolled only on a write that landed
   assert.match(api, /import \{ UI_AGG_SERVER \} from '\.\/ui-aggregator-api\.generated';/);
   // The cheap read after the source: an APIService stamped by this release or a later one ends it.
   assert.ok(install.indexOf('ensureSourceConfigMap(') < install.indexOf('apiregistration.k8s.io.apiservices/'));
-  assert.match(install, /stamped === OUR_VERSION \|\| laterThan\(stamped, OUR_VERSION\)\)\) \{\s+return;/);
+  // Live dev's Phase 5c: a later stamp ends it unless the release pin names this release (api.ts pinnedHere).
+  assert.match(install, /stamped === OUR_VERSION \|\| \(?laterThan\(stamped, OUR_VERSION\)(?: && !pinnedHere\(\)\))?\)\) \{\s+return;/);
   const order = ['objects.serviceAccount,', 'objects.role,', 'objects.roleBinding,', 'objects.authReaderBinding,', 'objects.clusterRole,', 'objects.clusterRoleBinding,', 'objects.callersRole,', 'objects.callersBinding,', 'objects.deployment,', 'objects.service,', 'ensureUiAggregatorApiService(objects, base)'];
 
   for (let i = 1; i < order.length; i++) {
@@ -799,7 +801,8 @@ test('the page installs in order: its source (rolled only on a write that landed
   // front proxy), ready, a caBundle, and this release or a later one, before the APIService is written.
   assert.match(gate, /services\/https:\$\{ UI_AGG_NAME \}:\$\{ UI_AGG_SERVICE_PORT \}\/proxy\$\{ UI_AGG_STATE_PATH \}/);
   assert.ok(gate.indexOf('if (!served?.ready || !served.caBundle || !current)') < gate.indexOf("ensureVersioned('apiregistration.k8s.io.apiservices'"));
-  assert.match(gate, /release === OUR_VERSION \|\| laterThan\(release, OUR_VERSION\)/);
+  // Live dev's Phase 5c: a later release's pod does not count under a pin naming this release (api.ts pinnedHere).
+  assert.match(gate, /release === OUR_VERSION \|\| \(?laterThan\(release, OUR_VERSION\)(?: && !pinnedHere\(\)\))?/);
   assert.match(gate, /objects\.apiService\(served\.caBundle\)/);
   assert.match(gate, /UI_AGG_RETRY_S\[uiAggRetries\+\+\]/, 'asked again a bounded number of times');
   assert.doesNotMatch(install + gate, /http:dev-api|PROXIED_API/, 'dev-api is not asked');
@@ -883,7 +886,7 @@ test('the three size budgets hold, and dev-api did not grow', () => {
   // Step B4c shipped dev-api at 760,471 bytes; C1 adds nothing to it. C3's caller gate, C4a's callers'
   // writes and C4b's automation writes are measured out (tests/c3-share.mjs, tests/c4-share.mjs,
   // tests/c4b-share.mjs).
-  assert.ok(devSource.length - c3Share(devSource) - C3_SCATTERED - c4Share(devSource) - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED <= 760_471, `dev-api ships at ${ devSource.length }`);
+  assert.ok(devSource.length - c3Share(devSource) - C3_SCATTERED - c4Share(devSource) - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED <= 760_471, `dev-api ships at ${ devSource.length }`);
   for (const name of ['function uiAggregator(', 'function uiAggIdentity(', 'function uiAggAnswer(', 'function uiAggCertificate(', 'function uiAggTlsPlan(', 'function uiAggReadiness(', 'async function kube(']) {
     assert.ok(aggSource.includes(name), name);
   }

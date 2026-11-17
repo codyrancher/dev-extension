@@ -179,6 +179,11 @@ export const SITES = {
   'ranchers.ts:ensureRancherHosts':                   ['reconciler'],
   'ranchers.ts:storeAgentBearer':                     ['aggregator'],
   'ranchers.ts:storeAgentBearerViaSteve':             ['fallback'],
+  // Live dev Phase 5c: the install hand-off, as the person through Steve: the claim and its record, the ClusterRepo's
+  // refresh and the catalog's upgrade, install-local.sh's loop in the page (decisions 5 and 9).
+  'release-install.ts:askUpgrade':                    ['install'],
+  'release-install.ts:refreshChartRepo':              ['install'],
+  'release-install.ts:writeReleaseRecord':            ['install'],
   'reviews.ts:addComment':                            ['dev-api'],
   'reviews.ts:approveAndMerge':                       ['dev-api'],
   'reviews.ts:approvePr':                             ['dev-api'],

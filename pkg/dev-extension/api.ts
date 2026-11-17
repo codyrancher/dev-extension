@@ -43,7 +43,7 @@ import { HOLDER_LEASE_NAME } from './dev-api/holder-lease.mjs';
 import { LIVE_PLUGIN_NAMESPACE, LIVE_PLUGIN_RULES } from './live-plugin.mjs';
 import { note, log } from './dev-log.mjs';
 import {
-  RELEASE_PIN_NAMESPACE, RELEASE_PIN_NAME, releasePinOf, releasePinUnread, releasePinStops, releasePinLine,
+  RELEASE_PIN_NAMESPACE, RELEASE_PIN_NAME, releasePinOf, releasePinUnread, releasePinStops, releasePinLine, releasePinHere,
 } from './release-pin.mjs';
 import { source } from './source-cache.mjs';
 import { runningPods, forgetPod } from './pod-memo.mjs';
@@ -2360,6 +2360,15 @@ export function pinnedInstalls(): string[] {
   return [...releasePinSkips];
 }
 
+/**
+ * Whether this load's pin names this tab's own release (live dev's Phase 5c, plan §9): then an installer writes over a
+ * *later* release's stamp, which the version order would otherwise leave, since a pin on this release is a rollback to
+ * it. Asked after installPinned, which has read the pin; every other tab writes nothing while a pin is set.
+ */
+export function pinnedHere(): boolean {
+  return releasePinHere(releasePinKnown, OUR_VERSION);
+}
+
 // `window.__devCalls.pin()`: what this load read of the pin and what it held back, for a check to read without a page.
 setReleasePinProbe(() => ({
   release: OUR_VERSION, read: releasePinKnown, stops: releasePinStops(releasePinKnown, OUR_VERSION), skipped: pinnedInstalls(),
@@ -2542,8 +2551,9 @@ async function ensureSourceConfigMap(base: string, namespace: string, name: stri
     return false;
   }
   // A later release wrote it; see the note below. Decided here, off the slim read, so an older
-  // tab costs 3.4KB per load rather than a megabyte.
-  if (slim && stamped && laterThan(stamped, OUR_VERSION)) {
+  // tab costs 3.4KB per load rather than a megabyte. Unless the pin names this release (Phase 5c):
+  // then this tab is the rollback, and puts its own source back over the later one.
+  if (slim && stamped && laterThan(stamped, OUR_VERSION) && !pinnedHere()) {
     return false;
   }
 
@@ -2559,9 +2569,9 @@ async function ensureSourceConfigMap(base: string, namespace: string, name: stri
 
     return false;
   }
-  if (laterThan(String((existing.data || {}).version || ''), OUR_VERSION)) {
+  if (laterThan(String((existing.data || {}).version || ''), OUR_VERSION) && !pinnedHere()) {
     /*
-     * A newer release wrote this; leave it alone.
+     * A newer release wrote this; leave it alone (unless the pin names this release: see above).
      *
      * Every open tab runs `ensureWorkspaceApi` on load, with the `server.mjs` ITS bundle was
      * built from - so a tab still on an older release would rewrite what a newer one had just
@@ -2578,7 +2588,11 @@ async function ensureSourceConfigMap(base: string, namespace: string, name: stri
      */
     return false;
   }
-  if (Object.keys(data).some((key) => (existing.data || {})[key] !== data[key]) || Object.keys(existing.data || {}).some((key) => !(key in data))) {
+  const changed = Object.keys(data).some((key) => (existing.data || {})[key] !== data[key]) || Object.keys(existing.data || {}).some((key) => !(key in data));
+
+  // Under a pin naming this release, a later release's stamp over this release's own keys is put right too: the label
+  // is what the runner's checks and every other tab read, and nothing else would ever move it back.
+  if (changed || (pinnedHere() && laterThan(stamped, OUR_VERSION))) {
     // Key by key: the apiserver hands the keys back sorted, so comparing the two objects as
     // JSON said "changed" on every load - and deleted the pod every time, which is where the
     // minute of "no endpoints available" after every dashboard load came from.
@@ -2598,7 +2612,8 @@ async function ensureSourceConfigMap(base: string, namespace: string, name: stri
       return false;
     });
 
-    return written;
+    // The label alone put right is no new source, so nothing is rolled for it.
+    return written && changed;
   }
 
   return false;
@@ -2969,7 +2984,10 @@ async function ensureVersioned(type: string, namespace: string | null, name: str
       const stamped = String(live.metadata?.labels?.[VERSION_LABEL] || '');
       const same = JSON.stringify(UI_AGG_OWNED[owned](live)) === JSON.stringify(UI_AGG_OWNED[owned](body));
 
-      if ((stamped && laterThan(stamped, OUR_VERSION)) || (same && (!restamp || stamped === OUR_VERSION))) {
+      // A later release's object is left alone, unless the pin names this release (Phase 5c): then it is put back.
+      const putBack = !!stamped && laterThan(stamped, OUR_VERSION) && pinnedHere();
+
+      if (!putBack && ((stamped && laterThan(stamped, OUR_VERSION)) || (same && (!restamp || stamped === OUR_VERSION)))) {
         noteInstall(`${ type }/${ name }`, null);
 
         return;
@@ -3030,7 +3048,8 @@ export async function ensureUiAggregatorApi(): Promise<void> {
   const live = await devFetch(`${ base }/v1/apiregistration.k8s.io.apiservices/${ UI_AGG_APISERVICE }`).catch(() => null);
   const stamped = String(live?.metadata?.labels?.[VERSION_LABEL] || '');
 
-  if (live && stamped && (stamped === OUR_VERSION || laterThan(stamped, OUR_VERSION))) {
+  // A later release's stamp ends it too, unless the pin names this release (Phase 5c): then the rest is put back.
+  if (live && stamped && (stamped === OUR_VERSION || (laterThan(stamped, OUR_VERSION) && !pinnedHere()))) {
     return;
   }
   await ensure('serviceaccounts', namespace, UI_AGG_NAME, objects.serviceAccount, base);
@@ -3071,7 +3090,8 @@ async function ensureUiAggregatorApiService(objects: Json, base: string): Promis
   }
   const served =await devFetch(`${ base }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/services/https:${ UI_AGG_NAME }:${ UI_AGG_SERVICE_PORT }/proxy${ UI_AGG_STATE_PATH }`, { timeoutMs: 10_000 }).catch((e: Error) => ({ unreachable: e?.message || String(e) }));
   const release = String(served?.release || '');
-  const current = !!release && (release === OUR_VERSION || laterThan(release, OUR_VERSION));
+  // Under a pin naming this release (Phase 5c), only a pod of this release will do: a later one's is being replaced.
+  const current = !!release && (release === OUR_VERSION || (laterThan(release, OUR_VERSION) && !pinnedHere()));
 
   if (!served?.ready || !served.caBundle || !current) {
     const why = served?.unreachable ? `its Service reaches no Ready pod yet (${ served.unreachable })` : !current ? `the Ready pod runs ${ release || 'an unknown release' }, not ${ OUR_VERSION }` : served.why || 'it is not serving yet';

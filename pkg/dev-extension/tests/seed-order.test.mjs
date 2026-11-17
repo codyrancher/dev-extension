@@ -14,7 +14,8 @@ test('replaceIfStale leaves an object a later release wrote, by its release labe
   const body = ensure.slice(ensure.indexOf('async function replaceIfStale'), ensure.indexOf('\n}\n', ensure.indexOf('async function replaceIfStale')));
 
   assert.match(body, /const ours = \(step\.body\(\)\.metadata as any\)\?\.labels\?\.\[VERSION_LABEL\];/);
-  assert.match(body, /if \(ours && theirs && laterThan\(theirs, ours\)\) \{\s+return;/);
+  // Unless the release pin names this release (live dev's Phase 5c, api.ts pinnedHere): then it is put back.
+  assert.match(body, /if \(ours && theirs && laterThan\(theirs, ours\)(?: && !pinnedHere\(\))?\) \{\s+return;/);
   assert.ok(body.indexOf('laterThan(theirs, ours)') < body.indexOf("method: 'PUT'"), 'checked before the PUT');
 });
 

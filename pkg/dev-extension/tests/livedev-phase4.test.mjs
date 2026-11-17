@@ -72,6 +72,8 @@ const STUBS = {
     'export async function stopTool(ws, kind) { globalThis.__p4.calls.push([\'stop\', ws, kind]); }',
   ].join('\n'),
   'stub-dashboard.mjs': 'export function dashboardStore() { return globalThis.__p4.store; }',
+  // Phase 5c: the feed's install hand-off and the Ship view's pin, run for real in tests/livedev-phase5c.test.mjs.
+  'stub-release-install.mjs': 'export function releaseHandOff() {} export async function readReleaseRecord() { return { configMap: null, record: null, pin: \'\', reason: \'\', at: \'\' }; } export async function clearReleasePin() { return \'\'; }',
   'stub-constants.mjs': 'export const DEFAULT_LEASE_MINUTES = 90; export const DEV_PRODUCT = \'dev\'; export const BLANK_CLUSTER = \'_\'; export const WORKSPACE_ROUTE = \'dev-c-cluster-workspaces-workspace\';',
   'stub-registrar.mjs': 'export const registrarState = { get list() { return { workspaces: globalThis.__p4.rows }; } }; export async function listAllWorkspaces() { globalThis.__p4.calls.push([\'registrar\']); return globalThis.__p4.rows; }' +
     // Phase 5a: the release pin as api.ts's one read a load answers it, null (nothing drawn) unless a test sets one.
@@ -116,7 +118,7 @@ fs.writeFileSync(path.join(scratch, 'ws.mjs'), rewire(stripTypeScriptTypes(read(
   vue: pathToFileURL(path.join(ROOT, 'node_modules', '@vue', 'reactivity', 'index.js')).href, './api': './api-real.mjs', './events': './stub-events.mjs',
 }));
 fs.writeFileSync(path.join(scratch, 'feed.ts.mjs'), rewire(stripTypeScriptTypes(read('live-feed.ts')), {
-  '@shell/store/type-map': './stub-admin.mjs', './channel': './channel.mjs', './events': './stub-events.mjs', './api': './api-real.mjs', './tools': './stub-tools.mjs', './dashboard-app': './stub-dashboard.mjs', './config/constants': './stub-constants.mjs',
+  '@shell/store/type-map': './stub-admin.mjs', './channel': './channel.mjs', './events': './stub-events.mjs', './api': './api-real.mjs', './tools': './stub-tools.mjs', './dashboard-app': './stub-dashboard.mjs', './config/constants': './stub-constants.mjs', './release-install': './stub-release-install.mjs',
 }));
 fs.writeFileSync(path.join(scratch, 'live-tab.ts.mjs'), rewire(stripTypeScriptTypes(read('live-tab.ts')), {
   './api': './api-real.mjs', './workspace-service': './ws.mjs', './workspace-tools': './stub-wstools.mjs', './conversations': './stub-convs.mjs',
@@ -125,7 +127,7 @@ fs.writeFileSync(path.join(scratch, 'menu.vue.mjs'), rewire(scriptOf(read('compo
   '@shell/store/type-map': './stub-admin.mjs', '../events': './stub-events.mjs', '../api': './stub-registrar.mjs', '../live-feed': './feed.ts.mjs', '../channel': './channel.mjs', '../live-menu.mjs': './live-menu.mjs', '../live-feed.mjs': './live-feed.mjs', '../config/constants': './stub-constants.mjs',
 }));
 fs.writeFileSync(path.join(scratch, 'panel.vue.mjs'), rewire(scriptOf(read('components/LivePanel.vue')), {
-  './LiveMenu.vue': './stub-comp.mjs', './LiveChanges.vue': './stub-comp.mjs', './PodTerminal': './stub-comp.mjs', '../live-tab': './live-tab.ts.mjs', '../live-panel.mjs': './live-panel.mjs', '../live-menu.mjs': './live-menu.mjs',
+  './LiveMenu.vue': './stub-comp.mjs', './LiveChanges.vue': './stub-comp.mjs', './PodTerminal': './stub-comp.mjs', '../live-tab': './live-tab.ts.mjs', '../live-panel.mjs': './live-panel.mjs', '../live-menu.mjs': './live-menu.mjs', '../release-install': './stub-release-install.mjs',
 }));
 fs.writeFileSync(path.join(scratch, 'changes.vue.mjs'), rewire(scriptOf(read('components/LiveChanges.vue')), {
   './code/CodeView.vue': './stub-comp.mjs', './code/rows': './stub-rows.mjs', './pr/diff': './stub-diff.mjs', '../live-tab': './live-tab.ts.mjs', '../live-panel.mjs': './live-panel.mjs',

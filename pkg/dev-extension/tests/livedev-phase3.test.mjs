@@ -40,6 +40,7 @@ import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { livedevP3Share, LIVEDEV_P3_SCATTERED, LIVEDEV_P1_DEV_API } from './livedev-p3-share.mjs';
 import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
 import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
+import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
 import { shellStore } from './shell-store.mjs';
 import { page, chromeTimers } from './live-page.mjs';
 
@@ -84,6 +85,8 @@ const STUBS = {
   './tools':               'export async function startTool(ws, kind, minutes) { globalThis.__p3.tools.push([\'start\', ws, kind, minutes]); return { kind, workspace: ws, running: true }; } export async function renewTool(ws, kind, minutes) { globalThis.__p3.tools.push([\'renew\', ws, kind, minutes]); return {}; } export async function stopTool(ws, kind) { globalThis.__p3.tools.push([\'stop\', ws, kind]); }',
   './dashboard-app':       'export function dashboardStore() { return globalThis.__p3.store; }',
   './config/constants':    'export const DEFAULT_LEASE_MINUTES = 90;',
+  // Phase 5c: the feed hands each /live push to the install hand-off, run for real in tests/livedev-phase5c.test.mjs.
+  './release-install':     'export function releaseHandOff(release) { (globalThis.__p3.handOffs ||= []).push(release); }',
 };
 
 fs.writeFileSync(path.join(scratch, 'feed.ts.mjs'), Object.entries(STUBS).reduce(
@@ -846,9 +849,9 @@ test('the sizes: dev-api as sent under its budget, grown by Phase 3\'s pieces an
 
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   // About 332,600 since Phase 5a, whose pieces are measured out below as well.
-  assert.ok(devApiAsSent() < 355_000, `about 327,300, and about 348,400 since Phase 5b (${ devApiAsSent() })`);
+  assert.ok(devApiAsSent() < 370_000, `about 327,300, about 348,400 since Phase 5b, and about 358,600 since Phase 5c (${ devApiAsSent() })`);
   assert.ok(share > 3_000 && share < 6_000, `Phase 3's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED <= LIVEDEV_P1_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 3's`);
+  assert.ok(devSource.length - share - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED <= LIVEDEV_P1_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 3's`);
   // The page's pieces are not in dev-api: no tab code, no create.
   assert.ok(!devSource.includes('createLivePlugin') && !devSource.includes('liveRenewDue'));
 });
