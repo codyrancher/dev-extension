@@ -51,7 +51,8 @@ function liveMenuError(build) {
  * The kinds: `reading` (no record yet), `starting` (dev-api is bringing the build up: nothing holds the slot yet, or
  * it is moving), `building` and `failed` (no build served yet), `serving` (a build served), and `live-tab` (this tab
  * runs the live build). The actions, in the order they are drawn: `switch` (this tab goes live), `open` (a new live
- * tab), `reload` (a newer build is ready: decision 6, nothing reloads by itself), `stable` (this tab goes back), and
+ * tab), `reload` (a newer build is ready: the tab reloads itself once the person is free, live-reload.ts, and this goes
+ * now), `stable` (this tab goes back), and
  * `workspace` (open lte-live's page). `tone` is the status dot's: `live`, `busy` (on its way), `failed` (the newest
  * compile failed) or `off`.
  */

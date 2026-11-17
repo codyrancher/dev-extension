@@ -69,6 +69,11 @@ process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }));
 fs.copyFileSync(path.join(PKG, 'live-tool.mjs'), path.join(scratch, 'live-tool.mjs'));
 fs.copyFileSync(path.join(PKG, 'live-plugin.mjs'), path.join(scratch, 'live-plugin.mjs'));
 fs.copyFileSync(path.join(PKG, 'live-feed.mjs'), path.join(scratch, 'live-feed.mjs'));
+// Live reload (2026-11-17), run for real: the feed hands it every push, and tests/live-reload.test.mjs holds what it does.
+for (const file of ['live-reload.mjs', 'live-menu.mjs', 'release-pin.mjs']) {
+  fs.copyFileSync(path.join(PKG, file), path.join(scratch, file));
+}
+fs.writeFileSync(path.join(scratch, 'live-reload.ts.mjs'), stripTypeScriptTypes(read('live-reload.ts')).replace('from \'./channel\';', 'from \'./channel.mjs\';'));
 fs.writeFileSync(path.join(scratch, 'channel.mjs'), stripTypeScriptTypes(read('channel.ts')));
 fs.writeFileSync(path.join(scratch, 'index.mjs'), stripTypeScriptTypes(read('index.ts')).replace(/^import type [^\n]*\n/m, '').replace('from \'./channel\'', 'from \'./channel.mjs\''));
 // live-feed.ts with the page's roads replaced by stubs that record what the feed asks of them.
@@ -85,7 +90,7 @@ const STUBS = {
 
 fs.writeFileSync(path.join(scratch, 'feed.ts.mjs'), Object.entries(STUBS).reduce(
   (code, [from], i) => code.replace(new RegExp(`from '${ from.replace(/[./]/g, (c) => `\\${ c }`) }';`, 'g'), `from './stub-${ i }.mjs';`),
-  stripTypeScriptTypes(read('live-feed.ts')).replace(/from '\.\/channel';/g, 'from \'./channel.mjs\';'),
+  stripTypeScriptTypes(read('live-feed.ts')).replace(/from '\.\/channel';/g, 'from \'./channel.mjs\';').replace('from \'./live-reload\';', 'from \'./live-reload.ts.mjs\';'),
 ));
 Object.values(STUBS).forEach((code, i) => fs.writeFileSync(path.join(scratch, `stub-${ i }.mjs`), code));
 
@@ -566,7 +571,7 @@ test('the Role: get, patch and delete on the one name in cattle-ui-plugin-system
 // A visible live tab renewed the slot's lease, which was what ended a slot nobody looked at (liveRenewDue). The build
 // is always on since 2026-11-16: the sweep never ends its lease (tests/live-always.test.mjs), so no tab renews it.
 
-test('no tab renews or starts the build: a live tab follows nothing, and a stable tab\'s follow asks only for the UIPlugin', async() => {
+test('no tab renews or starts the build: a non-admin\'s live tab follows nothing, and a stable tab\'s follow asks only for the UIPlugin', async() => {
   const p = page({ storage: { 'dev.channel': 'live' } });
   const tab = onPage(p);
 
@@ -576,7 +581,8 @@ test('no tab renews or starts the build: a live tab follows nothing, and a stabl
     live.gate({ id: 'live' }, tab.internal);
     assert.equal(p.window.__devChannel.active, 'live');
     live.feed.startLiveFeed();
-    assert.deepEqual(tab.stubs.watches, [], 'a live build writes nothing the release owns, and follows nothing for it');
+    // An admin's live tab follows /live for live reload alone (tests/live-reload.test.mjs); this person is not one.
+    assert.deepEqual(tab.stubs.watches, [], 'a live build writes nothing the release owns, and a non-admin\'s follows nothing');
     assert.equal(tab.timers.pending.size, 0, 'no beat');
     assert.deepEqual(tab.stubs.tools, []);
 
@@ -723,7 +729,7 @@ test('a stable tab draws nothing, admin or not, live plugin on the page or not: 
   }
 });
 
-test('a live tab: "Live" and nothing more; the live product tells it nothing, nothing reloads by itself, and a click goes back', async() => {
+test('a live tab: "Live" and nothing more; a non-admin\'s live product follows nothing and never reloads, and a click goes back', async() => {
   const p = page({ storage: { 'dev.channel': 'live' } });
   const tab = onPage(p);
 
@@ -740,7 +746,7 @@ test('a live tab: "Live" and nothing more; the live product tells it nothing, no
     const el = badge(p);
 
     assert.deepEqual([el.dataset.state, el.textContent, el.children.length], ['live', 'Live', 0], 'no build number, no news, no buttons');
-    // The live product follows nothing for it: a newer build is the Dev menu's to say.
+    // A non-admin's live product follows nothing: an admin's follows /live for live reload (tests/live-reload.test.mjs).
     live.feed.startLiveFeed();
     assert.deepEqual(tab.stubs.watches, []);
     assert.equal(p.log.reloads, 0);

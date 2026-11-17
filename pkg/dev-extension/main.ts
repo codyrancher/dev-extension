@@ -60,9 +60,9 @@ export default function(plugin: IPlugin): void {
   // And the chord that opens a terminal into it, from any page in Rancher.
   registerAgentOverlay();
 
-  // The live slot (live-feed.ts): in a live tab, the pill's news and the slot's lease; in an admin's stable tab,
-  // the live UIPlugin once a slot serves its first build and none is there. After sign-in, like the agent: the
-  // login page has nobody to ask for.
+  // The live slot (live-feed.ts): in a live tab, live reload onto each new build; in an admin's stable tab, the live
+  // UIPlugin once a slot serves its first build and none is there, and the release. After sign-in, like the agent:
+  // the login page has nobody to ask for.
   whenLoggedIn(startLiveFeed);
 
   // The theme belongs to this browser, not to the account every agent is signed in as. See

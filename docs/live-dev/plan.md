@@ -2974,6 +2974,33 @@ right, on a live tab only.
   builds on the node). The first install needs a live check: `lte-live` made and ready, the slot moved onto it, `/live` serving, a
   live tab's badge, and a start through the tool route refused.
 
+### Live reload (the owner's word, 2026-11-17)
+
+The owner used a live tab while an agent edited `lte-live`, and the edits did not show until they reloaded by hand: "Can we get
+live reload working?" Decision 6's prompt becomes a reload. Not hot module replacement (§16 still leaves it out): the live build is
+a UMD library Rancher loads once per page, so loading a build is a page load, as it was.
+
+- **Who follows the build:** an admin's live tab follows `/live` (live-feed.ts `followAsLiveTab`), for nothing but the reload; the
+  UIPlugin and the release stay an admin's stable tab's (`followSlot`). dev-api already pushes `/live` on every frame of the tool's
+  `/events`, so a tab hears of a build within a second of its compile.
+- **The rule** (live-reload.mjs `liveReloadStep`): a live tab reloads when the build served is not the one it runs (`__devChannel.build`,
+  from the served wrapper's first line), by any number, since the numbers start again when `lte-live` is made again. A tab that
+  wanted live and runs stable (it fell back) goes live again, with the Dev menu's own switch, once the live UIPlugin is there.
+- **No loop:** a tab notes the build it reloads for, and the gate notes the build it falls back from, as
+  `sessionStorage['dev.channel.tried']`; neither ever reloads for the noted build again. A build that throws costs one reload into
+  it and the fallback's one reload out, and the next build gets its own try. A tab whose storage will not keep the note does not
+  reload by itself at all.
+- **Never under the person** (`liveReloadWait`): the reload waits while the tab is hidden (it reloads when shown, once for however
+  many builds came); while a newer build compiles (`build.state` building), rather than load one about to be replaced; on a Rancher
+  form (`/create`, `?mode=edit` or `clone`); while text typed into a textarea, or into an input in a dialog, is unsent (a chat
+  composer keeps no draft over a reload); while focus is in a field with text; and for two seconds after any key or click. The
+  three that last put "Live ↻" on the badge with the reason in its tooltip (channel.ts `noteOnBadge`, which words the badge the
+  gate drew and draws none). The Dev menu's `#n ready` and Reload stay, for now.
+- **Agents measuring a live tab hold the build** (`/live/hold/<minutes>`), as they already did: a held build is what `/live`
+  says is served, so no tab reloads off it. pkg/dev-extension/CLAUDE.md says so.
+- **Tests:** tests/live-reload.test.mjs runs the rules, and the gate, the feed and the reload in tests/live-page.mjs's page.
+  Not yet run in Chrome: the rig (scripts/livedev-p2-rig.sh) is still the one that expects the pill.
+
 ---
 
 ## 15. The owner's decisions (2026-11-15)
@@ -2989,7 +3016,7 @@ right, on a live tab only.
 4. **Push straight to `main`,** with the agent bumping the version.
 5. **Install as the current user,** and show the feature only to admins: no handed-over token; an open admin tab makes the catalog upgrade
    with its own session (§8, §11).
-6. **Auto-reload off, with a prompt** (the recommendation).
+6. **Auto-reload off, with a prompt** (the recommendation). *Changed 2026-11-17: on, never under the person (see "Live reload").*
 7. **Live data is shared with stable,** writing only through explicit routes (the proposal; "one for the whole cluster").
 8. **One live slot, cluster-wide** (the recommendation).
 9. **Left to the design: installation stays in the browser.** With decision 5 the install is an admin tab's anyway, so one install path is

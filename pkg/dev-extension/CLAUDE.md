@@ -179,9 +179,17 @@ tab is showing stable. To check your change: wait for the build that has it (`li
 open a tab of your own at `<page>?dev-channel=live` in the shared browser (never one of the owner's), and assert
 `active: 'live'` and `build` first. A build that throws while it starts sends the tab back to stable with the reason
 in `__devChannel.fallback`; it stays stable until it is asked for live again. A live tab shows a "Live" badge in the
-top-right corner (drawn by the stable bundle; a click goes back to stable), and a stable tab shows nothing. Nothing
-reloads by itself: the Dev dropdown's Live section (`LiveMenu.vue`, admins only) says `#n ready`, switches a tab to
-live, opens a live tab and goes back to stable. It starts and stops nothing.
+top-right corner (drawn by the stable bundle; a click goes back to stable), and a stable tab shows nothing.
+
+**Live reload** (`live-reload.ts`, rules in `live-reload.mjs`): an admin's live tab follows `/live` and reloads itself
+onto each build served, and a tab that fell back to stable goes live again on a build it has not tried. Each build is
+tried once per tab (`sessionStorage['dev.channel.tried']`), so a build that throws costs one reload. It never reloads
+under the person: it waits while the tab is hidden, while a newer build compiles, on a Rancher create/edit/clone
+form, while text typed into a textarea (or an input in a dialog) is unsent, while focus is in a field with text, and
+for two seconds after a key or click; the badge reads "Live ↻" while a wait lasts. So **hold the build while you
+measure** in your own live tab, or it reloads under you when the next save lands. The Dev dropdown's Live section
+(`LiveMenu.vue`, admins only) says `#n ready` while a reload waits (its Reload goes now), switches a tab to live,
+opens a live tab and goes back to stable. It starts and stops nothing.
 
 **Ship** is the owner's, and only when the person asks for it: there is no Ship button. Follow the release checklist
 in order, and stop at the first step that fails: rebase on origin/main, every generator with nothing stale, the

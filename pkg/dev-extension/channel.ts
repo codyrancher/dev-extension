@@ -17,7 +17,9 @@
  *   "Live" and nothing else, in the top-right corner, and only in a tab running the live build (the
  *   owner's word, 2026-11-16): a stable tab draws nothing. Clicking it goes back to stable. Going live,
  *   a new build being ready and why a tab fell back are the Dev menu's Live section's
- *   (components/LiveMenu.vue), through the functions exported here.
+ *   (components/LiveMenu.vue), through the functions exported here. A live tab reloads itself onto each
+ *   new build (live-reload.ts, 2026-11-17), through the same functions; its only word on the badge is
+ *   noteOnBadge's, while a reload waits for the person.
  *
  * The parameter is taken out of the shell's first route as well as the address bar, and every reload the
  * gate makes is marked, so a parameter left in an address can never ask for live again on the reload that
@@ -62,6 +64,12 @@ export const RELOAD_KEY = 'dev.channel.reload';
 
 /** How long the reload marker speaks for: a reload is seconds, so an older one belongs to a load the gate never reached. */
 export const RELOAD_FRESH_MS = 60_000;
+
+/**
+ * The live build this tab last reloaded for, or fell back from, in sessionStorage (live reload, live-reload.mjs): a
+ * tab never reloads twice for one build, so a build that cannot load, or throws, costs one reload and no more.
+ */
+export const TRIED_KEY = 'dev.channel.tried';
 
 /**
  * The live plugin's script, which is also its UMD global: Rancher gives a plugin's script the id
@@ -533,6 +541,23 @@ export function backToStable(): void {
 }
 
 /**
+ * Note the live build that did not start as this tab's tried one (TRIED_KEY), so live reload tries live again only on
+ * another. Its number is the claim's, else the served wrapper's first line's; with neither (the entry never ran) the
+ * note stays as it was: the build a retry went for, which is the one that failed.
+ */
+function noteTriedBuild(): void {
+  try {
+    const build = Number(shared().build) || Number((window as Any).__devLiveConfig?.build) || 0;
+
+    if (build > 0) {
+      window.sessionStorage.setItem(TRIED_KEY, String(build));
+    }
+  } catch (e) {
+    // Without storage the tab cannot hold a channel either, and live reload does nothing in it.
+  }
+}
+
+/**
  * Give the page to stable after the live build did not start. Stable cannot start in place: Rancher
  * applied this bundle's plugin when its gate returned, with nothing in it, so a reload is the only way
  * to start it. The note makes the next load start stable at once, and keeps it there until the person
@@ -542,6 +567,7 @@ function fallBackByReload(why: string): void {
   const state = shared();
   let kept = false;
 
+  noteTriedBuild();
   state.fallback = why;
   try {
     window.sessionStorage.setItem(FALLBACK_KEY, why);
@@ -655,6 +681,7 @@ export function stableStepsAside(internal: Any): boolean {
     const why = liveFailureReason();
 
     // Kept, so the next load does not wait on the same build again.
+    noteTriedBuild();
     state.fallback = why;
     try {
       window.sessionStorage.setItem(FALLBACK_KEY, why);
@@ -788,6 +815,9 @@ type PillState = 'signin' | 'waiting' | 'live' | 'off' | 'fallback' | 'stuck' | 
  */
 const LIVE_STATES: PillState[] = ['live', 'waiting', 'signin', 'stuck'];
 
+/** What the live badge's tooltip says, as the gate draws it. */
+const LIVE_TITLE = 'This tab runs the live build. Click to go back to stable.';
+
 /**
  * The live badge: "Live" in the top-right corner of a tab that runs the live build, and nothing at all in a
  * stable tab (the owner's word, 2026-11-16: it was a status pill in the bottom-left that every tab drew, with
@@ -823,7 +853,22 @@ function drawPill(pill: PillState, why = ''): void {
     host.appendChild(el);
   }
   el.dataset.state = pill;
-  el.title = pill === 'stuck' ? `The live build did not start (${ why }). Click to go back to stable.` : 'This tab runs the live build. Click to go back to stable.';
+  el.title = pill === 'stuck' ? `The live build did not start (${ why }). Click to go back to stable.` : LIVE_TITLE;
+}
+
+/**
+ * A note on the live badge from the product in a live tab (live-reload.ts): a newer build waiting for the person to be
+ * free, as "Live ↻" and the tooltip. The badge stays the gate's: this changes the words of one it drew as `live`,
+ * draws none, and '' puts them back.
+ */
+export function noteOnBadge(note: string): void {
+  const el = document.getElementById(PILL_ID);
+
+  if (!el || el.dataset.state !== 'live') {
+    return;
+  }
+  el.textContent = note ? 'Live ↻' : 'Live';
+  el.title = note ? `${ note } Click to go back to stable.` : LIVE_TITLE;
 }
 
 /**

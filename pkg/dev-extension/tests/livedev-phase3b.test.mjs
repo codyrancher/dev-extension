@@ -45,10 +45,12 @@ const scriptOf = (vue) => /<script>\n([\s\S]*?)<\/script>/.exec(vue)[1];
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'livedev-p3b-'));
 
 process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }));
-for (const file of ['live-tool.mjs', 'live-plugin.mjs', 'live-feed.mjs', 'live-menu.mjs', 'release-pin.mjs', 'live-release.mjs']) {
+for (const file of ['live-tool.mjs', 'live-plugin.mjs', 'live-feed.mjs', 'live-menu.mjs', 'release-pin.mjs', 'live-release.mjs', 'live-reload.mjs']) {
   fs.copyFileSync(path.join(PKG, file), path.join(scratch, file));
 }
 fs.writeFileSync(path.join(scratch, 'channel.mjs'), stripTypeScriptTypes(read('channel.ts')));
+// Live reload (2026-11-17), run for real: the feed hands it every push, and tests/live-reload.test.mjs holds what it does.
+fs.writeFileSync(path.join(scratch, 'live-reload.ts.mjs'), stripTypeScriptTypes(read('live-reload.ts')).replace('from \'./channel\';', 'from \'./channel.mjs\';'));
 
 /** Replace each `from '<path>';` named in `map` with its stand-in, in code that is otherwise the page's own. */
 function rewire(code, map) {
@@ -74,7 +76,7 @@ const STUBS = {
 
 Object.entries(STUBS).forEach(([file, code]) => fs.writeFileSync(path.join(scratch, file), code));
 fs.writeFileSync(path.join(scratch, 'feed.ts.mjs'), rewire(stripTypeScriptTypes(read('live-feed.ts')), {
-  '@shell/store/type-map': './stub-admin.mjs', './channel': './channel.mjs', './events': './stub-events.mjs', './api': './api-real.mjs', './dashboard-app': './stub-dashboard.mjs', './release-install': './stub-release-install.mjs',
+  '@shell/store/type-map': './stub-admin.mjs', './channel': './channel.mjs', './events': './stub-events.mjs', './api': './api-real.mjs', './dashboard-app': './stub-dashboard.mjs', './release-install': './stub-release-install.mjs', './live-reload': './live-reload.ts.mjs',
 }));
 fs.writeFileSync(path.join(scratch, 'menu.vue.mjs'), rewire(scriptOf(read('components/LiveMenu.vue')), {
   '@shell/store/type-map': './stub-admin.mjs', '../events': './stub-events.mjs', '../api': './stub-api.mjs', '../channel': './channel.mjs', '../live-menu.mjs': './live-menu.mjs', '../live-feed.mjs': './live-feed.mjs', '../config/constants': './stub-constants.mjs', '../live-release.mjs': './live-release.mjs', '../release-install': './stub-release-install.mjs',
