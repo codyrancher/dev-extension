@@ -37,9 +37,10 @@ export function vpnWatchEvery(status, loggingIn = false) {
   if (loggingIn || VPN_MOVING_PHASES.includes(status?.phase)) {
     return VPN_BUSY_EVERY_MS;
   }
-  // Something is waiting on a login that the store cannot make yet. The person fills it in on
-  // Settings, which writes the Secret directly, so this read is the only way the prompt finds out.
-  if (status?.asks?.length && status.configured === false) {
+  // Something is waiting on a login that the store cannot make yet, or that could not be read. The
+  // person fills it in on Settings, which writes the Secret directly, so this read is the only way the
+  // prompt finds out; a read that failed is tried again as soon.
+  if (status?.asks?.length && status.configured !== true) {
     return VPN_BUSY_EVERY_MS;
   }
 

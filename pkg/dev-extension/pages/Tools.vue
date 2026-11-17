@@ -218,8 +218,8 @@ export default {
       if (v.asks?.length) {
         return `Waiting for a login: ${ v.asks.map((a) => `${ a.who } asked ${ ago(a.at) }`).join('; ') }.`;
       }
-      if (!v.configured) {
-        return `Not set up: ${ (v.missing || []).join(', ') } go in Settings → VPN.`;
+      if (v.configured === false && v.missing?.length) {
+        return `Not set up: ${ v.missing.join(', ') } go in Settings → VPN.`;
       }
 
       return v.note || '';

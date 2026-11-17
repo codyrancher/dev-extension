@@ -35,7 +35,7 @@ import {
   LIVE_BUILD_SCRIPT, liveConfigFiles, liveDirOf,
 } from '../live-tool.mjs';
 import {
-  LIVE_SLOT_KIND, LIVE_SLOT_HOLD_MAX_MINUTES, liveSlotFrames, liveSlotBinding, liveSlotUrl, liveSlotBuild, liveSlotRecord, liveSlotStartRefusal,
+  LIVE_SLOT_KIND, LIVE_SLOT_HOLD_MAX_MINUTES, liveSlotFrames, liveSlotBinding, liveSlotUrl, liveSlotBuild, liveSlotRecord,
   liveSlotHoldRefusal, liveSlotRetry, liveSlotFollow,
 } from '../dev-api/live-slot.mjs';
 import { TOOL_LIMITS, toolLimit, toolSlotRefusal } from '../tool-limits.mjs';
@@ -48,6 +48,7 @@ import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
 import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
 import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
 import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
+import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -282,23 +283,11 @@ test('TOOL_LIMITS: one live slot of its own beside the three dev servers; the se
   assert.equal(toolSlotRefusal('dev-server', 'x', [{ workspace: 'a' }, { workspace: 'b' }], NOW), '');
 });
 
-// ── The start, refused from a workspace ────────────────────────────────────────────────────────
-
-test('liveSlotStartRefusal: an agent, and anything that is not a page through the aggregator, is refused; another repository is told why', () => {
-  const ok = { fromPage: true, workspace: 'lte-dx-p1', repo: 'codyrancher/dev-extension-priv' };
-
-  assert.equal(liveSlotStartRefusal(ok), null);
-  const agent = liveSlotStartRefusal({ ...ok, fromPage: false, callerWorkspace: 'lte-dx-p1' });
-
-  assert.equal(agent.status, 403);
-  assert.match(agent.message, /an agent never starts it \(this came from lte-dx-p1\)/);
-  assert.equal(liveSlotStartRefusal({ ...ok, fromPage: false }).status, 403);
-  assert.match(liveSlotStartRefusal({ ...ok, fromPage: false }).message, /through ui-aggregator-api/);
-  const other = liveSlotStartRefusal({ ...ok, repo: '' });
-
-  assert.equal(other.status, 409);
-  assert.match(other.message, /lte-dx-p1 is a checkout of rancher\/dashboard: start it on a workspace of codyrancher\/dev-extension-priv/);
-});
+// ── The start: the keeper's alone (always on, 2026-11-16) ──────────────────────────────────────
+//
+// It was the owner's, from a page through the aggregator, and refused from a workspace (liveSlotStartRefusal). Since the
+// build became always on, no route starts or stops it (tests/live-always.test.mjs) and dev-api's keeper is the only
+// caller of startTool for the slot.
 
 /** startTool from server.mjs, with what it calls recorded. */
 function starting({ caller = '', instance = {}, holders = [] } = {}) {
@@ -309,7 +298,6 @@ function starting({ caller = '', instance = {}, holders = [] } = {}) {
     INSTANCES:    '/apis/appsplus.io/v1alpha1/appinstances',
     APPS:         '/apis/appsplus.io/v1alpha1/apps',
     LIVE_SLOT_KIND,
-    liveSlotStartRefusal,
     toolLimit,
     toolSlotRefusal,
     failure:      (status, message) => Object.assign(new Error(message), { status }),
@@ -341,35 +329,21 @@ function starting({ caller = '', instance = {}, holders = [] } = {}) {
   return { startTool, calls };
 }
 
-test('dev-api refuses a start of the slot from a workspace before anything is counted or made; a page\'s start goes on to the ceiling', async() => {
+test('the keeper\'s start of the slot goes to the ceiling and renders; every other kind starts as before; the routes refuse the slot', async() => {
   const priv = { spec: { values: { repo: 'codyrancher/dev-extension-priv' } } };
-  const fromAgent = starting({ caller: 'lte-dx-p1', instance: priv });
+  const keeper = starting({ instance: priv });
 
-  await assert.rejects(fromAgent.startTool('lte-dx-p1', 'extension-live', {}, { socket: {} }), (e) => e.status === 403 && /an agent never starts it/.test(e.message));
-  assert.deepEqual(fromAgent.calls, ['GET /apis/appsplus.io/v1alpha1/appinstances/lte-dx-p1'], 'nothing counted, nothing rendered');
-
-  const unvouched = starting({ instance: priv });
-
-  await assert.rejects(unvouched.startTool('lte-dx-p1', 'extension-live', {}, { socket: {} }), (e) => e.status === 403);
-
-  const page = { devCaller: { username: 'u-owner' } };
-  const fromPage = starting({ caller: 'system', instance: priv });
-
-  assert.deepEqual(await fromPage.startTool('lte-dx-p1', 'extension-live', {}, page), { kind: 'extension-live', workspace: 'lte-dx-p1', running: true });
-  assert.deepEqual(fromPage.calls.slice(-4), ['holders', 'render lte-dx-p1 extension-live', 'moved', 'plugin dev-lte-dx-p1-extension-live']);
+  assert.deepEqual(await keeper.startTool('lte-live', 'extension-live', {}, null), { kind: 'extension-live', workspace: 'lte-live', running: true });
+  assert.deepEqual(keeper.calls.slice(-4), ['holders', 'render lte-live extension-live', 'moved', 'plugin dev-lte-live-extension-live']);
 
   const taken = starting({ instance: priv, holders: [{ workspace: 'lte-dx-first', expires: new Date(Date.now() + 600_000).toISOString() }] });
 
-  await assert.rejects(taken.startTool('lte-dx-p1', 'extension-live', {}, page), (e) => e.status === 409 && /slot is in use: lte-dx-first/.test(e.message));
-  const dashboard = starting({ instance: { spec: { values: { repo: 'rancher/dashboard' } } } });
-
-  await assert.rejects(dashboard.startTool('lte-pr-1', 'extension-live', {}, page), (e) => e.status === 409 && /builds pkg\/dev-extension/.test(e.message));
-  // Every other kind starts as before, from anywhere.
+  await assert.rejects(taken.startTool('lte-live', 'extension-live', {}, null), (e) => e.status === 409 && /slot is in use: lte-dx-first/.test(e.message));
   const devServer = starting({ caller: 'lte-dx-p1' });
 
   assert.equal((await devServer.startTool('lte-dx-p1', 'dev-server', {}, { socket: {} })).kind, 'dev-server');
-  // The route hands the request in, so the start can see who sent it.
-  assert.match(server, /\['POST', \/\^\\\/tools\\\/\(\[a-z0-9-\]\+\)\\\/\(\[a-z-\]\+\)\$\/, async\(m, url, body, req\) => startTool\(m\[1\], m\[2\], body, req\)\],/);
+  // The route still hands the request in, and refuses the slot before startTool is reached.
+  assert.match(server, /\['POST', \/\^\\\/tools\\\/\(\[a-z0-9-\]\+\)\\\/\(\[a-z-\]\+\)\$\/, async\(m, url, body, req\) => \{\n\s+if \(m\[2\] === LIVE_SLOT_KIND\) \{\n\s+throw failure\(409, LIVE_SLOT_ALWAYS_ON\);\n\s+\}\n\n\s+return startTool\(m\[1\], m\[2\], body, req\);/);
 });
 
 // ── /live, and its feed ────────────────────────────────────────────────────────────────────────
@@ -789,6 +763,8 @@ test('server.mjs\'s follower: idle with nothing bound, follows the bound tool, p
     LIVE_SLOT_KIND,
     LIVE_SLOT_IDLE_MS: 30_000,
     hubPublish:        (test) => published.push(test('/live') ? '/live' : 'other'),
+    // The always-on keeper looks again after a move (tests/live-always.test.mjs); not this test's business.
+    liveAlwaysSoon:    () => {},
     fetch,
     setTimeout:        unref,
   }, code, '{ followLiveSlot, liveSlotMoved, liveSlotHeld }');
@@ -1229,8 +1205,8 @@ test('dev-api stays under its budget, grown by Phase 1\'s pieces and little else
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   assert.ok(devApiAsSent() < 370_000, 'about 325,500, about 332,600 since Phase 5a, about 348,400 since Phase 5b, and about 358,600 since Phase 5c');
   assert.ok(share > 10_000 && share < 16_000, `Phase 1's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED <= LIVEDEV_P0B_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 1's`);
-  for (const name of ['async function followLiveSlot(', 'async function liveSlotAnswer(', 'async function liveSlotHold(', 'function liveSlotStartRefusal(', 'async function liveSlotFollow(']) {
+  assert.ok(devSource.length - share - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= LIVEDEV_P0B_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 1's`);
+  for (const name of ['async function followLiveSlot(', 'async function liveSlotAnswer(', 'async function liveSlotHold(', 'function liveSlotAlwaysStep(', 'async function liveSlotFollow(']) {
     assert.ok(devSource.includes(name), name);
   }
   // The tool's own files are the page's, carried in the App; none of them is in dev-api.

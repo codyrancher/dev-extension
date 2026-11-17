@@ -22,6 +22,7 @@ const pr = (over = {}) => ({
   localComments:  over.localComments || [],
   run:            over.run || null,
   viewer:         ME,
+  ...(over.threads ? { threads: over.threads } : {}),
 });
 
 test('names: a pull request, an issue, a SURE bug - and a PR number is not a Jira key', () => {
@@ -69,6 +70,61 @@ test('a fix: assess and code before a PR, then draft, review, feedback, merged',
   assert.equal(fixWork(pr(), 'idle').stage, 'review');
   assert.equal(fixWork(pr({ discussion: [{ author: 'reviewer', createdAt: T1 }] }), 'idle').stage, 'feedback');
   assert.equal(fixWork(pr({ meta: { merged: true } }), 'idle').stage, 'merged');
+});
+
+test('a fix\'s feedback: what is waiting on the author, and what a push does not answer', () => {
+  const T2 = '2026-11-03T10:00:00Z';
+  const stage = (over, agent = 'idle') => fixWork(pr(over), agent);
+  const thread = (lastAuthor, resolved = false) => ({ resolved, lastAuthor });
+
+  // A thread whose last word is the reviewer's is the author's to answer, and a push does not answer it:
+  // that is the case that read "In review" before (lte-issue-7468, 2026-11-12).
+  assert.equal(stage({ threads: [thread('reviewer')], commits: [{ date: T2, login: 'dev' }] }).stage, 'feedback');
+  assert.equal(stage({ threads: [thread('reviewer'), thread('reviewer')] }).label, '2 threads to answer');
+  // Answered in the thread, or resolved by anyone, it is the reviewer's again.
+  assert.equal(stage({ threads: [thread('dev')] }).stage, 'review');
+  assert.equal(stage({ threads: [thread('reviewer', true)] }).stage, 'review');
+  // Asked to look again: GitHub took the reviewer off the list when they reviewed, so their name back
+  // on it is the author handing the thread back.
+  assert.equal(stage({ threads: [thread('reviewer')], meta: { reviewers: ['reviewer'] } }).stage, 'review');
+  // A bot's last word is nobody's turn.
+  assert.equal(stage({ threads: [thread('github-actions[bot]')] }).stage, 'review');
+
+  // A change request stands until the reviewer is asked again or dismisses it, whatever is pushed.
+  const asked = { reviews: [{ author: 'reviewer', state: 'CHANGES_REQUESTED', submittedAt: T1, said: true }], threads: [] };
+
+  assert.equal(stage({ ...asked, commits: [{ date: T2, login: 'dev' }] }).label, 'changes requested by reviewer');
+  assert.equal(stage({ ...asked, meta: { reviewers: ['reviewer'] } }).stage, 'review', 'asked again (PR #18864)');
+  assert.equal(stage({ ...asked, reviews: [...asked.reviews, { author: 'reviewer', state: 'DISMISSED', submittedAt: T2 }] }).stage, 'review');
+  // Approved since: the request no longer stands (whether the PR as a whole is approved is the store's `approved`).
+  assert.equal(stage({ ...asked, reviews: [...asked.reviews, { author: 'reviewer', state: 'APPROVED', submittedAt: T2 }] }).stage, 'review');
+
+  // The conversation tab: a comment from somebody else since the author last said anything. A push is
+  // not saying anything; a word anywhere on the pull request is.
+  const remark = { discussion: [{ author: 'reviewer', createdAt: T1 }], threads: [] };
+
+  assert.equal(stage({ ...remark, commits: [{ date: T2, login: 'dev' }] }).label, '1 comment to answer');
+  assert.equal(stage({ ...remark, discussion: [...remark.discussion, { author: 'dev', createdAt: T2 }] }).stage, 'review');
+  assert.equal(stage({ ...remark, reviews: [{ author: 'dev', state: 'COMMENTED', submittedAt: T2 }] }).stage, 'review');
+  // Still requested is no answer to a comment on the conversation tab, which takes nobody off the list.
+  assert.equal(stage({ ...remark, meta: { reviewers: ['reviewer'] } }).stage, 'feedback');
+  // A review's summary is a remark; an empty one only carries its inline comments, which its threads are.
+  assert.equal(stage({ threads: [], reviews: [{ author: 'reviewer', state: 'COMMENTED', submittedAt: T1, said: true }] }).stage, 'feedback');
+  assert.equal(stage({ threads: [], reviews: [{ author: 'reviewer', state: 'COMMENTED', submittedAt: T1, said: false }] }).stage, 'review');
+
+  // Before the store holds the threads, the inline comments are counted as remarks.
+  assert.equal(stage({ reviewComments: [{ author: 'reviewer', createdAt: T1 }] }).stage, 'feedback');
+  assert.equal(stage({ reviewComments: [{ author: 'reviewer', createdAt: T1 }], threads: [] }).stage, 'review', 'held threads decide');
+
+  // Feedback is shown while an agent works, and everything is said at once.
+  assert.equal(stage({ ...asked, threads: [thread('reviewer')], discussion: remark.discussion }, 'working').label,
+    '1 thread to answer · changes requested by reviewer · 1 comment to answer');
+  // A closed pull request waits on nobody.
+  assert.equal(stage({ ...asked, meta: { state: 'CLOSED' } }).stageLabel, 'Closed');
+  // The stage's inputs carry the threads only once read, and a review's summary flag.
+  assert.equal('threads' in stageInputs(pr()), false);
+  assert.deepEqual(stageInputs(pr({ threads: [{ resolved: false, lastAuthor: 'r', lastAt: T1, outdated: true }] })).threads, [{ resolved: false, lastAuthor: 'r' }]);
+  assert.equal(stageInputs(pr(asked)).reviews[0].said, true);
 });
 
 test('the store: hard facts win, soft guesses only move forward, a hand-set stage holds', () => {

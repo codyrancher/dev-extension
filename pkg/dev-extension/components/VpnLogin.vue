@@ -3,8 +3,11 @@
  * Logging in to the shared VPN: the one-time code, and who is waiting for it.
  *
  * The username, password and the profile are in the person's secret store (Settings → VPN), so all
- * a daily login asks for is the code. Shown over every Dev page when something asked for the VPN
- * while it was down (DevShell), and from the Tools page's VPN card.
+ * a daily login asks for is the code. The code field is always offered: dev-api reads the store again
+ * for the login, so a status that said a key was missing cannot stand between the person and the VPN.
+ *
+ * Shown over every Dev page when something asked for the VPN while it was down (DevShell), and from the
+ * Tools page's VPN card.
  */
 import DevModal from './DevModal.vue';
 import { LabeledInput } from '@components/Form/LabeledInput';
@@ -37,6 +40,11 @@ export default {
   computed: {
     asks() {
       return this.status?.asks || [];
+    },
+
+    /** The keys the last read of the store did not hold; none when it held them or could not be read. */
+    missing() {
+      return this.status?.configured === false ? this.status.missing || [] : [];
     },
 
     settingsTo() {
@@ -115,12 +123,17 @@ export default {
           Last: {{ status.note }}
         </template>
       </p>
+      <!--
+        What the last read of the store said, beside the form rather than instead of it: that read can be
+        older than the store, and a login reads the store again and answers with what it really lacks.
+      -->
       <Banner
-        v-if="!status.configured"
+        v-if="missing.length"
         color="warning"
+        data-testid="vpn-login-missing"
       >
         <span>
-          A login needs {{ (status.missing || []).join(', ') }} in your secret store first.
+          A login needs {{ missing.join(', ') }} in your secret store.
           <router-link
             :to="settingsTo"
             @click="$emit('close')"
@@ -128,7 +141,6 @@ export default {
         </span>
       </Banner>
       <form
-        v-else
         class="vpn-login__form"
         @submit.prevent="submit"
       >
@@ -152,7 +164,7 @@ export default {
       <button
         type="button"
         class="btn role-primary"
-        :disabled="busy || !status.configured || !otp.trim()"
+        :disabled="busy || !otp.trim()"
         data-testid="vpn-login-submit"
         @click="submit"
       >

@@ -1,8 +1,8 @@
 /**
  * Which build a tab runs, stable or live: the entry gate's logic (docs/live-dev/plan.md §6.3 and §6.4).
  *
- * Rancher loads every listed extension on every page, the released `dev-extension` and, while an
- * experiment holds the live slot, `dev-extension-live`. Both are this package, so a page that let both
+ * Rancher loads every listed extension on every page, the released `dev-extension` and the always-on
+ * live build on lte-live, `dev-extension-live`. Both are this package, so a page that let both
  * start would have two products, two drawers and two of every poll. index.ts asks this module which
  * one starts, before either has evaluated anything else: webpack evaluates a module only on its first
  * `require`, so a bundle that steps aside injects no stylesheet, starts no timer and installs nothing.
@@ -12,13 +12,12 @@
  *   route changes, cluster switches and sign-in), and `?dev-channel=live|stable` only sets it and is
  *   then taken off the URL. localStorage would switch every tab at once.
  * - One bundle per page: whichever claims the page first starts its product, and the other returns.
- * - The way back lives in the stable bundle: a live tab's pill is plain DOM drawn by the stable bundle's
- *   gate, so a live build that cannot start does not take its own escape hatch down with it. The same
- *   pill offers an admin's stable tab the way in (Live, Open live tab) while the live plugin is on the page,
- *   and in a live tab says when a newer build is ready (the live product's news, tellPill); nothing
- *   reloads by itself (decision 6). The Dev menu's Live section (components/LiveMenu.vue) offers the same
- *   switches through the functions exported here; it is a convenience drawn by whichever product runs, so
- *   the pill stays the guaranteed way back.
+ * - The way back lives in the stable bundle: a live tab's badge is plain DOM drawn by the stable bundle's
+ *   gate, so a live build that cannot start does not take its own escape hatch down with it. It says
+ *   "Live" and nothing else, in the top-right corner, and only in a tab running the live build (the
+ *   owner's word, 2026-11-16): a stable tab draws nothing. Clicking it goes back to stable. Going live,
+ *   a new build being ready and why a tab fell back are the Dev menu's Live section's
+ *   (components/LiveMenu.vue), through the functions exported here.
  *
  * The parameter is taken out of the shell's first route as well as the address bar, and every reload the
  * gate makes is marked, so a parameter left in an address can never ask for live again on the reload that
@@ -64,9 +63,6 @@ export const RELOAD_KEY = 'dev.channel.reload';
 /** How long the reload marker speaks for: a reload is seconds, so an older one belongs to a load the gate never reached. */
 export const RELOAD_FRESH_MS = 60_000;
 
-/** The event the live product sends the pill the slot's news on (live-feed.ts): a new build, a failed one, a stop. */
-export const NEWS_EVENT = 'dev-extension:live-news';
-
 /**
  * The live plugin's script, which is also its UMD global: Rancher gives a plugin's script the id
  * `${name}-${version}`, and the live UIPlugin is `dev-extension-live` at a fixed 1.0.0.
@@ -84,7 +80,7 @@ export const LIVE_SCRIPT_ID = LIVE_LIBRARY;
  */
 export const LIVE_WAIT_MS = 20_000;
 
-/** The pill's element. */
+/** The live badge's element (the pill, before it said only "Live"). */
 export const PILL_ID = 'dev-channel-pill';
 
 /** What the pill and `__devChannel.fallback` say when no live build is on the page. */
@@ -102,19 +98,6 @@ interface ChannelState {
   failed?: string;
   /** The live build this page runs, as the served wrapper numbered it: set when the live bundle claims the page. */
   build?: number;
-  /** What the slot last said, for the pill (tellPill): kept here so a pill drawn after the news still has it. */
-  news?: LiveNews;
-}
-
-/**
- * The slot's news, as the live product hands it to the pill: the build the tool serves now, the newest compile and
- * how it went, and whether the slot is still held at all. Nothing else of the slot's record reaches the pill.
- */
-export interface LiveNews {
-  serving: number;
-  build: number;
-  state: string;
-  held: boolean;
 }
 
 /** What a check reads: `window.__devChannel`, a frozen copy. */
@@ -516,7 +499,7 @@ export function liveTabUrl(): string {
 }
 
 /**
- * The pill's Open live tab, and the Dev menu's: this page in a new tab, live. `noopener`, so the new tab starts
+ * The Dev menu's Open a live tab: this page in a new tab, live. `noopener`, so the new tab starts
  * with storage of its own (Chrome copies sessionStorage into a tab its opener can reach), and the parameter is
  * what makes it live; this tab stays as it is.
  */
@@ -525,8 +508,8 @@ export function openLiveTab(): void {
 }
 
 /**
- * The pill's Live, and the Dev menu's "Switch this tab to live", in a stable tab: this tab goes live, with one
- * reload and no URL parameter (the channel is set here, in this tab's storage).
+ * The Dev menu's "Switch this tab to live", in a stable tab: this tab goes live, with one reload and no URL
+ * parameter (the channel is set here, in this tab's storage).
  */
 export function switchToLive(): void {
   try {
@@ -538,7 +521,7 @@ export function switchToLive(): void {
   reloadPage();
 }
 
-/** The pill's Stable ↩, and the Dev menu's "Back to stable": this tab goes back to stable, for good, with one reload. */
+/** The live badge's click, and the Dev menu's "Back to stable": this tab goes back to stable, for good, with one reload. */
 export function backToStable(): void {
   try {
     window.sessionStorage.setItem(CHANNEL_KEY, 'stable');
@@ -549,21 +532,11 @@ export function backToStable(): void {
   reloadPage();
 }
 
-/** The pill's Retry live, after a fallback: forget why it fell back and load the page again. */
-function retryLive(): void {
-  try {
-    window.sessionStorage.removeItem(FALLBACK_KEY);
-  } catch (e) {
-    // Nothing kept, nothing to forget.
-  }
-  reloadPage();
-}
-
 /**
  * Give the page to stable after the live build did not start. Stable cannot start in place: Rancher
  * applied this bundle's plugin when its gate returned, with nothing in it, so a reload is the only way
  * to start it. The note makes the next load start stable at once, and keeps it there until the person
- * asks for live again (Retry live, or `?dev-channel=live`).
+ * asks for live again (the Dev menu's switch, or `?dev-channel=live`).
  */
 function fallBackByReload(why: string): void {
   const state = shared();
@@ -578,7 +551,7 @@ function fallBackByReload(why: string): void {
   }
   if (!kept) {
     // Without the note a reload would only wait for the same build again: the person decides instead,
-    // and Stable ↩ is the way out (it sets the channel, which needs no note).
+    // and the live badge is the way out (it sets the channel, which needs no note).
     drawPill('stuck', why);
 
     return;
@@ -715,25 +688,14 @@ export function stableStepsAside(internal: Any): boolean {
  *
  * A stable tab must never be left without its product by the gate itself, which is the one piece of
  * code every tab runs. So anything that goes wrong in here starts stable, unless the live bundle
- * already has the page. A stable tab on a page the live plugin is on also gets the pill's offer to go
- * live (offerLive), once the shell says the person is an admin.
+ * already has the page. A stable tab draws nothing: going live is the Dev menu's.
  */
 export function stableMayStart(internal?: Any): boolean {
   try {
     if (wantedChannel(internal) === 'live' && stableStepsAside(internal)) {
       return false;
     }
-    const mine = claimPage('stable');
-
-    if (mine && shared().wanted === 'stable') {
-      try {
-        offerLive(internal);
-      } catch (e) {
-        // The offer is a convenience; the product starts without it.
-      }
-    }
-
-    return mine;
+    return claimPage('stable');
   } catch (e) {
     try {
       const state = shared();
@@ -784,35 +746,13 @@ export function liveMayStart(internal?: Any): boolean {
 }
 
 /**
- * Whether the shell says this person is a Rancher admin: shell 3.0.11's isAdminUser, the same five schemas
- * that can be PUT, read here without importing the shell (the gate imports nothing that runs). Asked only once
- * the shell has loaded them (whenManagementReady): before that its `schemaFor` throws "Schemas aren't loaded
- * yet", which is a no here too.
- */
-const ADMIN_SCHEMAS = ['management.cattle.io.setting', 'management.cattle.io.feature', 'catalog.cattle.io.app', 'catalog.cattle.io.clusterrepo', 'catalog.cattle.io.operation'];
-
-function adminNow(getters: Any): boolean {
-  try {
-    const schemaFor = getters?.['management/schemaFor'];
-
-    if (typeof schemaFor !== 'function') {
-      return false;
-    }
-
-    return ADMIN_SCHEMAS.every((type) => ((schemaFor(type)?.resourceMethods || []) as string[]).includes('PUT'));
-  } catch (e) {
-    return false;
-  }
-}
-
-/**
  * Run `then` once, when the shell has loaded its management store: now if it has, else when it does.
  *
  * Watched on the shell's own reactive flag, the root state's `managementReady` (shell 3.0.11's store/index.js,
  * committed true by loadManagement once the schemas are in), and never on what the schemas say. Rancher's
  * `management/schemaFor` is a getter whose value is a function, and the gate runs before loadManagement: asked
- * then, it throws ("Schemas aren't loaded yet"). In 0.3.806 that throw left the pill's offer before its watcher
- * was set (stableMayStart swallowed it), so the real dashboard drew no offer, while the rig's stand-in, which
+ * then, it throws ("Schemas aren't loaded yet"). In 0.3.806 that throw left the pill's old offer to go live before its
+ * watcher was set (stableMayStart swallowed it), so the real dashboard drew no offer, while the rig's stand-in, which
  * answered at once and re-ran every watcher on any change, passed. Whether a watcher through that getter would
  * run again when the schemas arrive depends on how the shell caches them, which nothing here should lean on;
  * the flag is the shell's own word that they are in. Whoever asks whether the person is an admin asks once,
@@ -838,191 +778,52 @@ export function whenManagementReady(store: Any, then: () => void): void {
   });
 }
 
-/**
- * In a stable tab, the pill's offer to go live: only on a page the live plugin is on (its script, or the config
- * the served wrapper set as it ran), and only for an admin (decision 5), which the shell knows once its
- * management store has loaded (whenManagementReady). A live script that fails to load takes the offer away with it.
- */
-function offerLive(internal: Any): void {
-  const script = document.getElementById(LIVE_SCRIPT_ID);
-
-  if (!script && !(window as Any).__devLiveConfig) {
-    return;
-  }
-  const store = internal?.store;
-  const offer = () => {
-    if (shared().active === 'stable' && !document.getElementById(PILL_ID)) {
-      drawPill('stable');
-    }
-  };
-
-  if (script) {
-    // The offer names the live build once its script has run (the wrapper sets the config first thing), and goes
-    // when the script does not load.
-    script.addEventListener('load', () => {
-      const el = document.getElementById(PILL_ID);
-
-      if (el && el.dataset.state === 'stable') {
-        drawPill('stable');
-      }
-    });
-    script.addEventListener('error', () => {
-      const el = document.getElementById(PILL_ID);
-
-      if (el && el.dataset.state === 'stable') {
-        el.remove();
-      }
-    });
-  }
-  whenManagementReady(store, () => {
-    if (adminNow(store.getters)) {
-      offer();
-    }
-  });
-}
-
-/**
- * The live product's news for the pill (live-feed.ts): what the slot serves now, its newest compile, and
- * whether it is still held. Kept on the page's shared state, so a pill drawn later still has it, and
- * announced, so the stable gate's pill (the way back lives in the stable bundle) draws it. The live product
- * never draws the pill itself: a branch that breaks this file must not take the way back down with it.
- */
-export function tellPill(news: LiveNews): void {
-  shared().news = {
-    serving: Number(news?.serving) || 0, build: Number(news?.build) || 0, state: String(news?.state || ''), held: !!news?.held,
-  };
-  window.dispatchEvent(new CustomEvent(NEWS_EVENT));
-}
-
-// ── The pill ─────────────────────────────────────────────────────────────────────────────────────
+// ── The live badge ───────────────────────────────────────────────────────────────────────────────
 
 type PillState = 'signin' | 'waiting' | 'live' | 'off' | 'fallback' | 'stuck' | 'stable';
 
-const PILL_TEXT: Record<PillState, string> = {
-  signin:   'LIVE · the live build starts after sign-in',
-  waiting:  'LIVE · waiting for the live build',
-  live:     'LIVE',
-  off:      'STABLE · ',
-  fallback: 'STABLE · ',
-  stuck:    'LIVE failed · ',
-  stable:   'STABLE',
-};
-
 /**
- * What a live tab's pill says, from the build it runs and the slot's news: `LIVE #44`; `LIVE #44 · #45 ready`
- * when the tool serves a newer build (decision 6: nothing reloads by itself, the pill offers it);
- * `LIVE #44 · #45 failed` when the newest compile failed and #44 is still what is served; `LIVE #44 · #45
- * building`; `LIVE #44 · the live slot stopped`. `ready` is the build a reload would get, or 0.
+ * The states in which this tab runs, or is waiting to run, the live build: the only ones that draw anything.
+ * `stuck` is among them because the badge is that tab's only way out (fallBackByReload).
  */
-export function liveLine(running: number, news?: LiveNews | null): { text: string; ready: number } {
-  const head = running ? `LIVE #${ running }` : 'LIVE';
-
-  if (!news) {
-    return { text: head, ready: 0 };
-  }
-  if (!news.held) {
-    return { text: `${ head } · the live slot stopped`, ready: 0 };
-  }
-  if (news.serving > running && running) {
-    return { text: `${ head } · #${ news.serving } ready`, ready: news.serving };
-  }
-  if (news.build > running && running && news.state === 'failed') {
-    return { text: `${ head } · #${ news.build } failed`, ready: 0 };
-  }
-  if (news.build > running && running && news.state === 'building') {
-    return { text: `${ head } · #${ news.build } building`, ready: 0 };
-  }
-
-  return { text: head, ready: 0 };
-}
-
-/** Whether the pill listens for the live product's news yet: once per page. */
-let hearing = false;
-
-function hearNews(): void {
-  if (hearing) {
-    return;
-  }
-  hearing = true;
-  try {
-    window.addEventListener(NEWS_EVENT, () => {
-      const el = document.getElementById(PILL_ID);
-
-      if (el && el.dataset.state === 'live') {
-        drawPill('live');
-      }
-    });
-  } catch (e) {
-    // A page that cannot listen still has its pill and the way back; it only misses the news.
-  }
-}
+const LIVE_STATES: PillState[] = ['live', 'waiting', 'signin', 'stuck'];
 
 /**
- * The pill, in the bottom-left corner: in a live tab, what the tab runs and the way back; in an admin's
- * stable tab on a page the live plugin is on, the way to live.
+ * The live badge: "Live" in the top-right corner of a tab that runs the live build, and nothing at all in a
+ * stable tab (the owner's word, 2026-11-16: it was a status pill in the bottom-left that every tab drew, with
+ * the build's number and news in it). Clicking it goes back to stable, which is why it is drawn by the stable
+ * bundle's gate: a live build that breaks the page must not take its own way out down with it.
  *
- * Plain DOM with inline styles, no Vue and no stylesheet: it belongs to the stable bundle's gate, which
- * must draw it without starting the product, and without leaving a `<style>` on a page the live
- * bundle runs. Drawn again in place as the state moves.
+ * Plain DOM with inline styles, no Vue and no stylesheet: it belongs to the gate, which must draw it without
+ * starting the product, and without leaving a `<style>` on a page the live bundle runs.
  */
 function drawPill(pill: PillState, why = ''): void {
   const host = document.body || document.documentElement;
   let el = document.getElementById(PILL_ID);
 
+  if (!LIVE_STATES.includes(pill)) {
+    el?.remove();
+
+    return;
+  }
   if (!host) {
     return;
   }
   if (!el) {
-    el = document.createElement('div');
+    el = document.createElement('button');
     el.id = PILL_ID;
-    el.setAttribute('role', 'status');
+    el.setAttribute('type', 'button');
+    el.textContent = 'Live';
     el.style.cssText = [
-      'position:fixed', 'left:8px', 'bottom:8px', 'z-index:2147483000', 'display:flex', 'gap:8px', 'align-items:center',
-      'max-width:calc(100vw - 16px)', 'padding:4px 6px 4px 10px', 'border-radius:14px', 'font:12px/18px system-ui,sans-serif',
-      'color:#fff', 'box-shadow:0 1px 4px rgba(0,0,0,.35)',
+      'all:unset', 'position:fixed', 'top:6px', 'right:8px', 'z-index:2147483000', 'cursor:pointer', 'padding:0 8px',
+      'border-radius:9px', 'background:#b5179e', 'color:#fff', 'font:600 11px/18px system-ui,sans-serif', 'letter-spacing:.02em',
+      'box-shadow:0 1px 3px rgba(0,0,0,.35)',
     ].join(';');
+    el.addEventListener('click', () => backToStable());
     host.appendChild(el);
   }
-  const running = Number(shared().build || (window as Any).__devLiveConfig?.build) || 0;
-  const line = pill === 'live' ? liveLine(running, shared().news) : { text: `${ PILL_TEXT[pill] }${ pill === 'stable' && running ? ` · live #${ running }` : why }`, ready: 0 };
-
   el.dataset.state = pill;
-  el.style.background = pill === 'live' || pill === 'waiting' || pill === 'signin' ? '#b5179e' : '#5c5c70';
-  el.textContent = '';
-  const label = document.createElement('span');
-
-  label.dataset.part = 'text';
-  label.textContent = line.text;
-  label.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
-  el.appendChild(label);
-  if (pill === 'stable') {
-    el.appendChild(pillButton('live', 'Live', switchToLive));
-    el.appendChild(pillButton('open', 'Open live tab', openLiveTab));
-
-    return;
-  }
-  if (pill === 'live') {
-    hearNews();
-    if (line.ready) {
-      el.appendChild(pillButton('reload', 'Reload', reloadPage));
-    }
-  }
-  if (pill === 'fallback') {
-    el.appendChild(pillButton('retry', 'Retry live', retryLive));
-  }
-  el.appendChild(pillButton('stable', 'Stable ↩', backToStable));
-}
-
-function pillButton(action: string, text: string, then: () => void): HTMLButtonElement {
-  const button = document.createElement('button');
-
-  button.type = 'button';
-  button.dataset.action = action;
-  button.textContent = text;
-  button.style.cssText = 'all:unset;cursor:pointer;padding:0 8px;border-radius:10px;background:rgba(255,255,255,.22);white-space:nowrap';
-  button.addEventListener('click', () => then());
-
-  return button;
+  el.title = pill === 'stuck' ? `The live build did not start (${ why }). Click to go back to stable.` : 'This tab runs the live build. Click to go back to stable.';
 }
 
 /**

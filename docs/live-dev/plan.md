@@ -2938,6 +2938,42 @@ live watch during a release (5b's leftover).
 Element picker and page-context chips (Studio's "point at what you mean"); in-place swap without a reload; the stub entry so stable tabs pay
 about 2 KB; per-tab build pins; an HMR mode. Each is judged on its own.
 
+### Always on (the owner's word, 2026-11-16)
+
+The owner's decisions, in their words where they gave them: "always keep a live instance running, it doesn't need to start and
+stop"; one permanent live checkout, "if empty it should initialize to main, otherwise it should reflect what's stored on the dev
+server unless an irrecoverable build failure occurs and it swaps back to main/last commit", with the uncommitted changes stashed
+first; the custom live window goes, and "all global windows [are] aware of the live instance", knowing it and working on it;
+Build log, Changes and Ship are dropped, not moved; a permanent 1.5 to 4 GiB pod on the node is accepted; the badge is "Live", top
+right, on a live tab only.
+
+- **The checkout:** `lte-live`, a leased workspace of dev-extension-priv (`LIVE_SLOT_WORKSPACE`, live-slot.mjs). dev-api's Lease
+  holder keeps the build running there (`liveAlwaysTick`, once a minute and five seconds after the tool namespaces move): it makes
+  the workspace with `workspaceRequest` when there is none (so from main), stops the slot on any other workspace (an experiment from
+  before), and starts it when nothing holds it. `liveSlotAlwaysStep` is the rule. The tool routes refuse `extension-live`
+  (`LIVE_SLOT_ALWAYS_ON`), `liveSlotStartRefusal` is gone, and the sweep never ends the slot's lease (a workspace deleted under it
+  still takes it, and the keeper makes `lte-live` again).
+- **Back to something that builds:** the build script (live-tool.mjs) counts a run whose first build failed, with nothing changed for
+  `LIVE_RECOVER_AFTER` seconds (600), as stuck. Then, one step a run: the changes into a stash named `live: the build stayed broken
+  ...` and the last commit built; then origin/main, the old commit kept as `live/failed-<time>`; then it waits for a change. A change,
+  or a run that built, starts the count again. tests/live-always.test.mjs runs it against a real repository.
+- **The page:** the drawer's Live tab, the phone list's Live row, LivePanel.vue, LiveChanges.vue, live-panel.mjs and live-tab.ts are
+  gone. The Dev menu's Live section starts, stops and makes nothing; it says how the build is and moves the tab. The Tools strip's
+  Live build entry is on `lte-live` only, read-only. live-feed.ts only creates the UIPlugin from an admin's stable tab. The pill is a
+  "Live" badge in the top-right corner of a live tab, whose click goes back to stable; a stable tab draws nothing.
+- **The agents:** seed/agent/session-claude.md tells every global conversation where the checkout is, to edit it there and run
+  commands through `/workspaces/lte-live/bin/dev-shell`, how to read `/live`, what the recovery does, and to ship only when asked.
+  pkg/dev-extension/CLAUDE.md's Live dev section says the same for a conversation in `lte-live`.
+- **With Phase 5c (0.3.815, released while this was being made):** rebased onto it. Its install hand-off stays where it was, in
+  the admin stable tab's /live watch (live-feed.ts `followSlot`). What its Ship view drew - the release's state, the install, the
+  checks still failing, the pin and the owner's Clear - is the Dev menu's Live section's now (LiveMenu.vue, from
+  `liveReleaseView`, kept in live-release.mjs). Its "no commit email, no ship" is said to the agent instead: the ship checklist in
+  pkg/dev-extension/CLAUDE.md stops when the checkout has no `user.email`.
+- **Sizes:** tests/after-p5b-share.mjs measures this out of the earlier pins, with the developer feedback stage made at the same time.
+- **Not done yet:** scripts/livedev-p2-rig.sh still expects the pill, the Live tab and the Ship view, and was not run (five webpack
+  builds on the node). The first install needs a live check: `lte-live` made and ready, the slot moved onto it, `/live` serving, a
+  live tab's badge, and a start through the tool route refused.
+
 ---
 
 ## 15. The owner's decisions (2026-11-15)

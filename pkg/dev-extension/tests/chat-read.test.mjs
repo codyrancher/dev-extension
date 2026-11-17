@@ -57,3 +57,57 @@ test('two reads with different nonces differ only by the nonce', () => {
 
   assert.equal(a.split('aaaa').join('X'), b.split('bbbb').join('X'));
 });
+
+test('no read carries more than the cap, and following the sizes it reports reads every byte once', async() => {
+  const { execFileSync } = await import('node:child_process');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { CHAT_READ_CAP } = await import('../chat-read.mjs');
+  const { readFrames } = await import('../chat-frames.mjs');
+  // The layout the script reads: the id file beside the home, the transcript under the project's directory.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-read-'));
+  const home = path.join(root, 'home');
+  const proj = path.join(home, '.claude', 'projects', '-workspaces-demo');
+
+  fs.mkdirSync(proj, { recursive: true });
+  fs.mkdirSync(path.join(root, 'sessions'));
+  fs.writeFileSync(path.join(root, 'sessions', 'p-demo-1.id'), 'u1\n');
+  // A short line, then three lines of most of a megabyte each - a turn's screenshots and the request blob
+  // beside them - then another short one: well past the cap since the first read, and lines the cap cuts.
+  const big = (c) => `{"type":"user","blob":"${ c.repeat(900_000) }"}\n`;
+  const whole = `{"type":"user","n":1}\n${ big('a') }${ big('b') }${ big('c') }{"type":"user","n":2}\n`;
+  const transcript = path.join(proj, 'u1.jsonl');
+  const read = (off) => {
+    const out = execFileSync('bash', ['-c', at({ off })], { env: { ...process.env, HOME: home }, maxBuffer: 16 * 1024 * 1024 }).toString();
+
+    return readFrames(out, 'n0nce123');
+  };
+
+  try {
+    fs.writeFileSync(transcript, '{"type":"user","n":0}\n');
+    const first = read(0);
+    let off = first.size;
+    let got = '';
+
+    fs.appendFileSync(transcript, whole);
+    for (let reads = 0; off < 22 + whole.length; reads++) {
+      assert.ok(reads < 10, 'it gets to the end');
+      const r = read(off);
+
+      assert.ok(r.data.length <= CHAT_READ_CAP, `a read of ${ r.data.length } bytes`);
+      assert.equal(r.from, off);
+      assert.equal(r.size, off + Buffer.byteLength(r.data), 'the size is where this read ended');
+      got += r.data;
+      off = r.size;
+    }
+    assert.equal(got, whole, 'joined, the reads are the transcript: no byte twice, none missed');
+    assert.equal(read(off).data, null, 'caught up: nothing more');
+    // The first read of a long transcript is still its tail, and a file shorter than the offset still says so.
+    assert.equal(read(0).from, 22 + whole.length - CHAT_READ_CAP);
+    fs.writeFileSync(transcript, '{"type":"user","n":0}\n');
+    assert.equal(read(off).size, 22, 'a shorter file reports its own size, which the reader takes as a restart');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -16,8 +16,8 @@ to run; the rules below still say what a workspace must never do.
   namespace and little else.
 - **The tree's own `CLAUDE.md`** (one directory up) is laid out by ai-skills-priv's layout.mjs for
   rancher/dashboard. Where it and this file disagree about this repository, this file is right.
-- **Only a live tab runs your edit.** An edit changes this checkout, and the live build below when the
-  owner has started it on this workspace; a tab loads that build only when its channel is live
+- **Only a live tab runs your edit.** An edit changes this checkout, and the live build below when this
+  checkout is `lte-live`'s, the one it always builds; a tab loads that build only when its channel is live
   (`?dev-channel=live`). Every other tab, and every service, runs the release the owner last shipped;
   dev-api answers at `$CLAUDE_HARNESS_API`, with its routes in `$CLAUDE_HARNESS_API/openapi.json`.
 
@@ -132,7 +132,7 @@ methods, which Chrome refuses ("Illegal invocation") and node allows (refactor-p
 - **Comments are full sentences that say why.** What the code does is the code's job.
 - No dev server or webpack in the workspace pod (`yarn dev`, `yarn build`, `vue-cli-service serve`): it
   is meant to run nothing, webpack there has OOM-killed workspace pods before, and many at once starve
-  the node. The live build will be a tool with a pod of its own (below).
+  the node. The live build is a tool with a pod of its own (below).
 - `dev-api/automation-events.mjs` and the automation poll stay byte for byte until step B4c's switch
   (about 2026-11-22): `tests/refactor-stepB4c.test.mjs` pins them.
 - Anything you try that writes uses a scratch workspace or conversation, never the owner's.
@@ -148,53 +148,55 @@ methods, which Chrome refuses ("Illegal invocation") and node allows (refactor-p
   own release (`&& !pinnedHere()`): that pin is a rollback to this release, which puts it back over a
   later release's stamp. `tests/livedev-phase5c.test.mjs` holds each comparison to it.
 
-## Live dev (Phases 1 to 5c of `docs/live-dev/plan.md`)
+## Live dev (Phases 1 to 5c and "Always on" of `docs/live-dev/plan.md`)
 
-The `extension-live` tool builds a workspace's `pkg/dev-extension` with webpack `--watch` in a pod of its
-own (`dev-<workspace>-extension-live`) and serves the last good build. One runs for the whole cluster, and
-only the owner starts it, from the dashboard's road (`POST /tools/<workspace>/extension-live` through
-ui-aggregator-api); a start from inside a workspace is refused. When it is on yours:
-- `curl -s $CLAUDE_HARNESS_API/live` says who holds it and where its build is: `state` (waiting, building,
-  ok, failed), `build.build` (the last attempt), `build.serving`, `build.startedAt` and the first `errors`.
-  A save is built again in seconds; a failed build leaves the one before it served.
+The `extension-live` tool builds one checkout's `pkg/dev-extension`, **`/workspaces/lte-live/dashboard`** (workspace
+`lte-live`, a checkout of dev-extension-priv), with webpack `--watch` in a pod of its own (`dev-lte-live-extension-live`),
+and serves the last good build. It is always on: dev-api's Lease holder keeps it running there, makes `lte-live`
+from main when it is not there, and refuses `POST` and `DELETE /tools/<workspace>/extension-live`. Nobody starts,
+stops, moves or leases it, and every save in that checkout is built in seconds.
+- `curl -s $CLAUDE_HARNESS_API/live` says where its build is: `state` (waiting, building, ok, failed),
+  `build.build` (the last attempt), `build.serving`, `build.startedAt` and the first `errors`. A failed build
+  leaves the one before it served.
 - The build writes into the tree's `.live/` (its log is `.live/build.log`), and links
   `pkg/dev-extension/.shell`, which git ignores. Leave both alone.
 - `curl -s -X POST $CLAUDE_HARNESS_API/live/hold/10` keeps the build served now for ten minutes while you
   measure it; `/live/hold/0` lets go.
+- **When it stays broken.** A run whose first build fails, with nothing changed in the checkout for ten minutes,
+  goes back a step: its uncommitted changes go into a stash named `live: the build stayed broken ...`
+  (`git stash list`; `git stash pop` brings them back) and its last commit is built; if that does not build
+  either, the checkout goes to origin/main, and the commit it was on is kept as the branch `live/failed-<time>`.
 
-While the slot serves a build, UIPlugin `dev-extension-live` (made by the owner's tab, moved and deleted by
-dev-api) makes every tab load it; the served wrapper runs it only in a live tab. A tab's channel is
-`sessionStorage['dev.channel']`; `?dev-channel=live` or `stable` sets it and is taken off the URL.
-`window.__devChannel` says `{active, wanted, build, fallback, failed}`: which build started its product, the
-live build's number, and why a live tab is showing stable. To check your change: wait for the build that has
-it (`live wait`, or `/live` above), hold it, open a tab of your own at `<page>?dev-channel=live` in the shared
-browser (never one of the owner's), and assert `active: 'live'` and `build` first. A build that throws while
-it starts sends the tab back to stable with the reason in `__devChannel.fallback` and the pill (bottom left);
-it stays stable until it is asked for live again. Nothing reloads by itself: the pill says `#n ready`.
-The owner also starts, switches and stops live dev from the Dev dropdown's Live section (`LiveMenu.vue`,
-admins only); it is drawn by whichever build runs the tab, so the pill stays the way back.
+Who works on it: `lte-live`'s own conversations, and any of the drawer's global conversations, which are told where
+the checkout is (`seed/agent/session-claude.md`). From a global conversation, edit the checkout where it is and run
+commands in `lte-live`'s pod: `cd /workspaces/lte-live/dashboard && /workspaces/lte-live/bin/dev-shell '<command>'`.
 
-The drawer has a pinned Live tab (`LivePanel.vue`, admins only; the phone list's Live row opens the same): the Dev
-menu's section, Ask (a question to this workspace's conversation, through dev-api's POST /workspaces, with a context
-line), the build's log, the branch's changes against origin/main, and Ship. A question from it reaches you
-here with that context line. In this workspace `live` (bin/live) reads and waits on the slot, and
-`.claude/rules/live.md` says how to check a change in a live tab of your own. An agent never starts the slot,
-switches the owner's tabs or ships on its own.
+While the build serves, UIPlugin `dev-extension-live` (made by the owner's tab, moved and deleted by dev-api) makes
+every tab load it; the served wrapper runs it only in a live tab. A tab's channel is `sessionStorage['dev.channel']`;
+`?dev-channel=live` or `stable` sets it and is taken off the URL. `window.__devChannel` says
+`{active, wanted, build, fallback, failed}`: which build started its product, the live build's number, and why a live
+tab is showing stable. To check your change: wait for the build that has it (`live wait`, or `/live` above), hold it,
+open a tab of your own at `<page>?dev-channel=live` in the shared browser (never one of the owner's), and assert
+`active: 'live'` and `build` first. A build that throws while it starts sends the tab back to stable with the reason
+in `__devChannel.fallback`; it stays stable until it is asked for live again. A live tab shows a "Live" badge in the
+top-right corner (drawn by the stable bundle; a click goes back to stable), and a stable tab shows nothing. Nothing
+reloads by itself: the Dev dropdown's Live section (`LiveMenu.vue`, admins only) says `#n ready`, switches a tab to
+live, opens a live tab and goes back to stable. It starts and stops nothing.
 
-**Ship** (Phase 5b) is the owner's: it sends you dev-api's `ship` message, the release checklist. Follow it as it
-says, in order, and stop at the first step that fails: rebase on origin/main, every generator with nothing stale,
-the tests, the version one patch above main's and the charts index's newest, one commit, `git push origin HEAD:main`,
-then `POST $CLAUDE_HARNESS_API/live/shipped {"sha": ...}` from here. dev-api's release runner then builds that commit
-in Job `dev-release-<version>` in this workspace's namespace, as this workspace's account: the tests, `build-pkg`,
+**Ship** is the owner's, and only when the person asks for it: there is no Ship button. Follow the release checklist
+in order, and stop at the first step that fails: rebase on origin/main, every generator with nothing stale, the
+tests, the version one patch above main's and the charts index's newest, one commit, `git push origin HEAD:main`,
+then `POST $CLAUDE_HARNESS_API/live/shipped {"sha": ...}` from `lte-live`'s pod. dev-api's release runner then builds
+that commit in Job `dev-release-<version>` in `lte-live`'s namespace, as its account: the tests, `build-pkg`,
 `scripts/release-site.sh`, and a push of `charts`, but only if the commit is on main. `/live`'s `release` follows
-it. dev-api sends no `ship` message at all while this checkout has no commit email (`git config user.email`, which
-provisioning sets from GIT_EMAIL in the owner's secret stores): the owner is told in the Live tab. Never ship
-without that message, and never run publish-local.sh or install-local.sh.
+it. Commit only with a commit email in the checkout (`git config user.email`, which provisioning sets from GIT_EMAIL in
+the owner's secret stores): with none, stop and tell the person rather than commit as nobody. Never run
+publish-local.sh or install-local.sh.
 
 Since Phase 5c the rest is the owner's open admin page, not yours and not dev-api's: it installs the published release
 as the person (`release-install.ts`, install-local.sh's loop in the page, its claim in `dev-system/dev-release` so
 that one tab of several does it), and the runner checks that every piece took it (the three source labels, dev-api's
 GET /, the aggregator's `/status.release`, agents-api's seed). Checks still failing ten minutes after the first page
 of the release loaded pin the last good release, an admin page upgrades back to it, and that release's pages put it
-back. `/live`'s `release` says each step, and the Live tab's Ship view draws it. A release you shipped that is
-rolled back is still in `charts`; the next Ship goes above it.
+back. `/live`'s `release` says each step, and the Dev dropdown's Live section draws it, with the pin and its Clear. A
+release you shipped that is rolled back is still in `charts`; the next Ship goes above it.

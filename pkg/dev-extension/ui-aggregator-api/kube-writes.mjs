@@ -49,11 +49,17 @@ const uiAggIsObject = (value) => !!value && typeof value === 'object' && !Array.
  * A person's secret store: `PATCH secretstores/<owner>` with `{ data: { <key>: <base64> | null } }`,
  * the keys that change and null for one to clear, as a merge patch of `dev-secrets-<owner>`'s data; a
  * store that is not there yet is made with the keys that are set. Only the person whose principal names
- * the store may write it: `<owner>` must be one of the principals the front proxy forwarded for them,
- * named as the page names its store (owner-name.mjs), so this road reaches no one else's tokens.
+ * the store may write it: `<owner>` must be one of their principals, named as the page names its store
+ * (owner-name.mjs), so this road reaches no one else's tokens.
+ *
+ * Their principals are the ones the front proxy forwarded and `local://<user>`. Rancher forwards only
+ * the principals of the provider the session was made with: a person who signed in with GitHub arrives
+ * with `github_user://…` alone, while the page names the store after the first of the user's
+ * principalIds, `local://<user>` for a local user with GitHub linked. Every Rancher user has that local
+ * principal, and `<user>` is the user the apiserver authenticated, so it is the person's own.
  */
 async function uiAggSecretStore({ name, body, identity, as }) {
-  const principals = identity.user.extra?.principalid || [];
+  const principals = [...(identity.user.extra?.principalid || []), `local://${ identity.user.username }`];
 
   if (!principals.some((principal) => uiAggOwnerName(principal) === name)) {
     return uiAggBad(403, 'Forbidden', `a secret store is written only by its own person: ${ name } is not one of ${ identity.user.username }'s principals`);

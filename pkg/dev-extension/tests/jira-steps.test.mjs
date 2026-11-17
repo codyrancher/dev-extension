@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  TRIAGE_ACTIONS, TRIAGE_MOVES, actionForStatus, actionForBug, jiraWorkspaceName, jiraStageOf, roleForStep
+  TRIAGE_ACTIONS, TRIAGE_MOVES, actionForStatus, actionForBug, jiraWorkspaceName, jiraStageOf, roleForStep, conclusionOf,
 } from '../jira-steps.mjs';
 
 test('each step names a skill, and no status belongs to two of them', () => {
@@ -261,5 +261,34 @@ test('every move names fields answeredBy knows how to answer', () => {
     for (const field of move.needs) {
       assert.ok(known.includes(field), `${ move.id } needs "${ field }", which answeredBy cannot map`);
     }
+  }
+});
+
+test('the press says what the agent concluded, as the move it amounts to', () => {
+  const rec = (over = {}) => ({
+    action: 'reproduce', toStatus: null, assignee: null, comment: 'x', fields: {}, ...over,
+  });
+  const moves = new Set(TRIAGE_MOVES.map((m) => m.id));
+
+  assert.equal(conclusionOf(null), null);
+  assert.deepEqual(conclusionOf(rec({ toStatus: 'To Prioritize' })), { move: 'reproduced', label: 'Reproduced' });
+  // One status, two answers: the reproduce step could not, any other step needs more to start.
+  assert.deepEqual(conclusionOf(rec({ toStatus: 'Waiting for Reporter' })), { move: 'cannot-reproduce', label: 'Could not reproduce' });
+  assert.deepEqual(conclusionOf(rec({ action: 'review', toStatus: 'Waiting for Reporter' })), { move: 'need-more', label: 'Ask the reporter' });
+  // "team Collie, owns #56362, no transition" - the case answeredBy exists for.
+  assert.deepEqual(conclusionOf(rec({ fields: { team: 'Collie' } })), { move: 'not-ours', label: 'Another team: Collie' });
+  assert.deepEqual(conclusionOf(rec({ action: 'review', toStatus: 'In Triage', fields: { team: 'UI' } })), { move: 'to-triage', label: 'Move to In Triage' });
+  // A resolution ends the bug, whatever else the proposal sets.
+  assert.deepEqual(conclusionOf(rec({ toStatus: 'In Triage', fields: { resolution: 'Duplicate', links: [{ type: 'Duplicate', key: 'SURE-9' }] } })), { move: 'duplicate', label: 'Duplicate of SURE-9' });
+  assert.deepEqual(conclusionOf(rec({ fields: { resolution: 'Fixed', fixVersions: ['v2.12.1'] } })), { move: 'already-fixed', label: 'Already fixed in v2.12.1' });
+  assert.deepEqual(conclusionOf(rec({ fields: { resolution: 'Won\'t Do' } })), { move: '', label: 'Resolve as Won\'t Do' });
+  // Nothing the runbook names: said in Jira's terms.
+  assert.deepEqual(conclusionOf(rec({ toStatus: 'Closed' })), { move: '', label: 'Move to Closed' });
+  assert.deepEqual(conclusionOf(rec({ assignee: 'jdoe', assigneeLabel: 'J Doe' })), { move: '', label: 'Assign to J Doe' });
+  assert.equal(conclusionOf(rec()).label, 'Comment on the ticket');
+  assert.equal(conclusionOf(rec({ comment: '' })).label, 'Apply what it concluded');
+  // Every move it names is one the menu would otherwise offer, so leaving it out is not leaving out a move.
+  for (const over of [{ toStatus: 'To Prioritize' }, { toStatus: 'Waiting for Reporter' }, { fields: { team: 'Collie' } }, { toStatus: 'In Triage' }, { fields: { resolution: 'Fixed' } }, { fields: { resolution: 'Duplicate' } }]) {
+    assert.ok(moves.has(conclusionOf(rec(over)).move), JSON.stringify(over));
   }
 });

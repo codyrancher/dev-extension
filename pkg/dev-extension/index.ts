@@ -1,8 +1,8 @@
 /*
  * The entry gate (docs/live-dev/plan.md §6.3): which of this package's two bundles starts on a page.
  *
- * Rancher loads the released bundle on every page and, while an experiment holds the live slot, the
- * live build of the same package beside it. This file decides, and imports nothing that does anything
+ * Rancher loads the released bundle on every page and, beside it, the always-on live build of the same
+ * package (lte-live's). This file decides, and imports nothing that does anything
  * when evaluated: the product is main.ts, reached only by the `require` below, and webpack evaluates a
  * module on its first `require`. So a bundle that steps aside has run this file and channel.ts, and
  * nothing else of its own - no stylesheet, no timer, no installer. channel.ts says how the decision is

@@ -1,8 +1,8 @@
 // The live slot, as dev-api serves it (docs/live-dev/plan.md, §6.1, §6.5 and Phase 1): GET /live, the record of
 // which workspace holds the one `extension-live` tool, what the tool is doing and where its build is; the feed
 // that keeps it current, which is the tool's own /events followed over one connection by every dev-api process
-// (each pushes to the pages on its own hub, as each follows external-services-api's stream); and the rules for
-// who may start the slot and hold its build.
+// (each pushes to the pages on its own hub, as each follows external-services-api's stream); and the rules that keep
+// it running (always on: the owner's word, 2026-11-16) and that hold its build.
 //
 // What the tool says is data from a pod that builds a branch's code, so it is read field by field, bounded,
 // and nothing else of it is passed on.
@@ -30,6 +30,20 @@ export const LIVE_SLOT_RETRY_MAX_MS = 10_000;
 export const LIVE_SLOT_FRAME_MAX = 256 * 1024;
 /** The states the tool's build is in, and nothing else is passed on as one. */
 export const LIVE_SLOT_STATES = ['starting', 'waiting', 'building', 'ok', 'failed'];
+
+/**
+ * The one workspace the live build runs on, always (the owner's word, 2026-11-16): a checkout of this extension's
+ * repository of its own, made from main when it is not there, and from then on built as it is - the global
+ * conversations edit it, and its agent ships it. Nobody starts, stops, switches or leases the build: the Lease
+ * holder keeps it running here (liveSlotAlwaysStep), and the tool routes refuse it (LIVE_SLOT_ALWAYS_ON).
+ */
+export const LIVE_SLOT_WORKSPACE = 'lte-live';
+/** What the workspace is called in the nav. */
+export const LIVE_SLOT_TITLE = 'Live';
+/** How often the holder looks: a minute, as the tools' sweep does, and sooner after the tool namespaces move. */
+export const LIVE_SLOT_ALWAYS_EVERY_MS = 60_000;
+/** What a start or a stop of the slot from a route is told. */
+export const LIVE_SLOT_ALWAYS_ON = `The live build is always on: dev-api keeps it running on ${ LIVE_SLOT_WORKSPACE }, and nothing starts, stops or moves it. Edit /workspaces/${ LIVE_SLOT_WORKSPACE }/dashboard and it builds; read it with GET /live.`;
 
 /**
  * Server-sent events out of what has arrived so far: each complete event's `data:` lines, joined and read as
@@ -151,28 +165,41 @@ export function liveSlotRecord({
 }
 
 /**
- * Why a start of the slot is refused, as `{ status, message }`, or null when it may go ahead.
+ * What the Lease holder does next to keep the build running on LIVE_SLOT_WORKSPACE, from the workspace's
+ * Installation (`{ deleting, uid }`, null when there is none, undefined when it could not be read) and the slot's
+ * binding (liveSlotBinding: null when nothing holds it). `{ act, why, from? }`, one act a look:
  *
- * Only the owner binds it (decision 3), and dev-api knows the owner as a person ui-aggregator-api vouched for:
- * a page's write through it carries one. An agent's call comes from its workspace's pod, and is refused by
- * name; anything else (dev-api's service proxy, which says nobody) is refused too, since nothing says who it is.
- * And it builds pkg/dev-extension, so a workspace of another repository is told so rather than left building
- * nothing.
+ *   - `none`: it is running there, or nothing could be read and nothing is done on a guess;
+ *   - `make-workspace`: there is no lte-live, so it is made, from main, as the Create Workspace dialog makes one;
+ *   - `wait`: the workspace is going or not named yet, or the slot is moving; the next look decides;
+ *   - `move`: another workspace holds the slot (an experiment from before it was always on), so its tool is stopped,
+ *     and the next look starts it here;
+ *   - `start`: nothing holds it, so it is started here.
  */
-export function liveSlotStartRefusal({
-  fromPage = false, callerWorkspace = '', workspace = '', repo = '',
-} = {}) {
-  if (callerWorkspace) {
-    return { status: 403, message: `The live slot is started by the owner, from the dashboard; an agent never starts it (this came from ${ callerWorkspace }). Read it with \`live\` and wait on it with \`live wait\`.` };
+export function liveSlotAlwaysStep({ instance, binding } = {}) {
+  if (instance === undefined) {
+    return { act: 'none', why: `${ LIVE_SLOT_WORKSPACE } could not be read` };
   }
-  if (!fromPage) {
-    return { status: 403, message: 'The live slot is started from the owner\'s dashboard, through ui-aggregator-api, which says who is asking; this request came another way.' };
+  if (!instance) {
+    return { act: 'make-workspace', why: `there is no ${ LIVE_SLOT_WORKSPACE }, so it is being made from main` };
   }
-  if (!LIVE_SLOT_REPOS.includes(String(repo || '').trim())) {
-    return { status: 409, message: `extension-live builds pkg/dev-extension, and ${ workspace } is a checkout of ${ repo || 'rancher/dashboard' }: start it on a workspace of ${ LIVE_SLOT_REPOS[0] }.` };
+  if (instance.deleting) {
+    return { act: 'wait', why: `${ LIVE_SLOT_WORKSPACE } is being deleted; it is made again once it has gone` };
+  }
+  if (!instance.uid) {
+    return { act: 'wait', why: `${ LIVE_SLOT_WORKSPACE } has no uid yet` };
+  }
+  if (binding?.removing) {
+    return { act: 'wait', why: `the build on ${ binding.workspace } is stopping` };
+  }
+  if (binding && binding.workspace !== LIVE_SLOT_WORKSPACE) {
+    return { act: 'move', from: binding.workspace, why: `${ binding.workspace } held the slot; it moves to ${ LIVE_SLOT_WORKSPACE }` };
+  }
+  if (!binding) {
+    return { act: 'start', why: `starting the live build on ${ LIVE_SLOT_WORKSPACE }` };
   }
 
-  return null;
+  return { act: 'none', why: `running on ${ LIVE_SLOT_WORKSPACE }` };
 }
 
 /** Why a hold of `minutes` is refused, or '': whole minutes, 0 (let go) to LIVE_SLOT_HOLD_MAX_MINUTES. */

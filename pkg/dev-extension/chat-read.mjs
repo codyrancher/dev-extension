@@ -17,6 +17,21 @@
  */
 
 /**
+ * The most bytes of one transcript a read carries, past where it was asked from.
+ *
+ * The first read of a long transcript takes only its last CAP bytes (below), and every read after
+ * it is the delta from where the last one ended. That delta had no bound, and a single turn can
+ * write megabytes at once: a tool result holding screenshots or video frames, and the CLI's
+ * request blobs beside it, are a megabyte a line. A delta of four of them was more than agents-api
+ * takes from one script (MAX_OUTPUT, 4 MiB), so the read was killed - and every read after it was
+ * asked from the same offset and killed the same way, and the chat sat on "Not read just now"
+ * until the page was reloaded. So every read stops at CAP bytes, wherever that is in a line, and
+ * says it ended there (`@@SIZE`): the view keeps a cut line as its remainder until the next read
+ * finishes it, and the reader reads again at once while it is behind (state-api.mjs, readOnce).
+ */
+export const CHAT_READ_CAP = 1048576;
+
+/**
  * @param {object} at
  * @param {string} at.id      The pane's id, e.g. `p-lte-issue-14904-1`.
  * @param {number|string} at.off   Bytes of the main transcript already read; 0 for a first read.
@@ -38,7 +53,8 @@ export function chatReadScript({ id, off, sub, soff, nonce, projKey, cli }) {
     // view is for, small enough to arrive every time. A partial first line from cutting
     // mid-file is dropped by parseTranscript, and the browser sets its offset to the true
     // size, so every read after this one is just the delta.
-    `ID=${ JSON.stringify(id) }; OFF=${ off }; SUB=${ JSON.stringify(sub) }; SOFF=${ soff }; CAP=1048576; N=${ JSON.stringify(nonce) }`,
+    // Every read after the first stops at CAP bytes too (CHAT_READ_CAP says why).
+    `ID=${ JSON.stringify(id) }; OFF=${ off }; SUB=${ JSON.stringify(sub) }; SOFF=${ soff }; CAP=${ CHAT_READ_CAP }; N=${ JSON.stringify(nonce) }`,
     `PROJ="$HOME/.claude/projects/${ projKey }"`,
     'uuid=$(cat "$(dirname "$HOME")/sessions/$ID.id" 2>/dev/null)',
     'FILE=""',
@@ -92,7 +108,9 @@ export function chatReadScript({ id, off, sub, soff, nonce, projKey, cli }) {
      * between `wc` and `tail` when the read was a poll; once agents-api reads the moment the file
      * changes (step A5c's stream), the read and the write come together as a rule.
      */
-    'if [ -n "$FILE" ] && [ -f "$FILE" ]; then size=$(wc -c < "$FILE"); echo "@@SIZE-$N $size"; FROM=$OFF; if [ "$OFF" -eq 0 ] && [ "$size" -gt "$CAP" ]; then FROM=$((size - CAP)); fi; echo "@@FROM-$N $FROM"; if [ "$size" -gt "$FROM" ]; then echo "@@DATA-$N"; tail -c +$((FROM+1)) "$FILE" | head -c $((size - FROM)); echo; echo "@@ENDDATA-$N"; fi; fi',
+    // `@@SIZE` is where this read ended, which is the file's size unless the read stopped at CAP:
+    // the reader's next offset either way. A file shorter than the offset still says so.
+    'if [ -n "$FILE" ] && [ -f "$FILE" ]; then size=$(wc -c < "$FILE"); FROM=$OFF; if [ "$OFF" -eq 0 ] && [ "$size" -gt "$CAP" ]; then FROM=$((size - CAP)); fi; if [ $((size - FROM)) -gt "$CAP" ]; then size=$((FROM + CAP)); fi; echo "@@SIZE-$N $size"; echo "@@FROM-$N $FROM"; if [ "$size" -gt "$FROM" ]; then echo "@@DATA-$N"; tail -c +$((FROM+1)) "$FILE" | head -c $((size - FROM)); echo; echo "@@ENDDATA-$N"; fi; fi',
     /*
      * The chosen subagent's own transcript, capped the same way as the session's.
      *
@@ -106,7 +124,7 @@ export function chatReadScript({ id, off, sub, soff, nonce, projKey, cli }) {
     ] : [
       'if [ -n "$SUB" ] && [ -n "$FILE" ]; then SF="${FILE%.jsonl}/subagents/agent-$SUB.jsonl"; fi',
     ]),
-    'if [ -n "$SF" ] && [ -f "$SF" ]; then ssize=$(wc -c < "$SF"); echo "@@SSIZE-$N $ssize"; SFROM=$SOFF; if [ "$SOFF" -eq 0 ] && [ "$ssize" -gt "$CAP" ]; then SFROM=$((ssize - CAP)); fi; if [ "$ssize" -gt "$SFROM" ]; then echo "@@SDATA-$N"; tail -c +$((SFROM+1)) "$SF" | head -c $((ssize - SFROM)); echo; echo "@@ENDSDATA-$N"; fi; fi',
+    'if [ -n "$SF" ] && [ -f "$SF" ]; then ssize=$(wc -c < "$SF"); SFROM=$SOFF; if [ "$SOFF" -eq 0 ] && [ "$ssize" -gt "$CAP" ]; then SFROM=$((ssize - CAP)); fi; if [ $((ssize - SFROM)) -gt "$CAP" ]; then ssize=$((SFROM + CAP)); fi; echo "@@SSIZE-$N $ssize"; if [ "$ssize" -gt "$SFROM" ]; then echo "@@SDATA-$N"; tail -c +$((SFROM+1)) "$SF" | head -c $((ssize - SFROM)); echo; echo "@@ENDSDATA-$N"; fi; fi',
     /*
      * Every subagent's last line and when it was written, for the list of them.
      *

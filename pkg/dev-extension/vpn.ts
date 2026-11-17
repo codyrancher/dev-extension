@@ -19,9 +19,13 @@ export interface VpnStatus {
   note: string;
   since: string;
   address: string;
-  /** Whether the secret store holds what a login needs; `missing` names what it does not. */
-  configured: boolean;
+  /**
+   * Whether the secret store holds what a login needs; `missing` names what it does not. null when the
+   * store could not be read just now (`secretsUnread` says why), which a login reads again.
+   */
+  configured: boolean | null;
   missing: string[];
+  secretsUnread?: string;
   /** Things waiting for the person to log in, newest last. Empty while connected. */
   asks: VpnAsk[];
 }

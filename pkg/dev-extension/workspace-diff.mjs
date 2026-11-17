@@ -1,6 +1,6 @@
 // git's unified diff of a workspace's checkout, split into the files the pull request tab's diff components draw
-// (components/pr/diff.ts, components/code/CodeView.vue). The Review tab (WorkspaceReview.vue) and the drawer's Live
-// tab (LivePanel.vue, its Changes view) both read a checkout's changes and draw them, so they split them one way.
+// (components/pr/diff.ts, components/code/CodeView.vue). The Review tab (WorkspaceReview.vue) reads a checkout's
+// changes and draws them; the drawer's Live tab did too until the live build became always on (2026-11-16).
 //
 // Pure and import-free.
 

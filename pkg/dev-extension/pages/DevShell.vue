@@ -243,8 +243,8 @@ export default {
                 <FocusMark class="dev-top__item-mark" /> Focus
               </router-link>
               <!--
-                Live dev, for an admin (decision 5): start it on an experiment, switch this tab, stop it.
-                It draws nothing for anyone else. A convenience in either build; the pill is the way back.
+                Live dev, for an admin (decision 5): where the always-on build on lte-live stands, and switching this
+                tab to it. Nothing to start or stop. It draws nothing for anyone else; the Live badge is the way back.
               -->
               <LiveMenu @close="menu = false" />
               <span

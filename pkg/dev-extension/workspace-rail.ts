@@ -25,6 +25,7 @@ import { isBot, repoOf, STAGE_LABELS } from './workspace-status';
 import type { WorkspaceStatus, Stage } from './workspace-status';
 import { artifactKind } from './artifact-kind';
 import { jiraDetail, jiraProposal, JIRA_BASE } from './jira';
+import { conclusionOf } from './jira-steps.mjs';
 import type { JiraDetail, JiraProposal } from './jira';
 import { numberTaskBoxes } from './pr-body.mjs';
 import { ago as agoOf } from './chat-state.mjs';
@@ -146,6 +147,11 @@ export interface EvidenceSection {
   items: EvidenceItem[];
   /** Drawn shut, for a section that is reference rather than news. The page remembers the rest. */
   collapsed?: boolean;
+  /**
+   * A bug's proposal only: what the triage step concluded, as the move it amounts to and the words
+   * the Actions row's press says it in (conclusionOf, jira-steps.mjs).
+   */
+  conclusion?: { move: string; label: string } | null;
 }
 
 /** One row of a diff as the page draws it: highlighted code, and whether it is the commented line. */
@@ -1166,7 +1172,9 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
           : { label: 'The issue that already covers it', url: rec.github.existingUrl as string }],
       });
     }
-    sections.push({ id: 'bug-proposal', title: `What the ${ rec.action } step concluded`, items });
+    sections.push({
+      id: 'bug-proposal', title: `What the ${ rec.action } step concluded`, items, conclusion: conclusionOf(rec),
+    });
   };
 
   const issueSection = () => have.issue && sections.push({ id: 'issue-body', title: `The issue: ${ have.issue.title }`, items: [{ kind: 'text', text: have.issue.body, html: renderMd(have.issue.body || '_(no description)_') }, { kind: 'links', items: [{ label: 'On GitHub', url: have.issue.url }] }] });

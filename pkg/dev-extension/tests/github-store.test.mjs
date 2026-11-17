@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   itemKey, parseItemKey, itemFileName, newItem, takeDetail, isWanted, PART_FROM, assemblePull, ciFromRest,
-  issueDetailFrom, itemSummary, clockQuery, clockOf, clockMoved, feedMoves, newerId, textHash,
+  issueDetailFrom, itemSummary, clockQuery, clockOf, clockMoved, feedMoves, newerId, textHash, threadsFrom,
 } from '../ext-api/github-store.mjs';
 
 test('keys round-trip and make safe file names', () => {
@@ -99,6 +99,35 @@ test('a pull request is put together from its parts the way GET /my-work/pr/{n} 
   assert.equal(d.commits[0].message, 'one');
   assert.equal(d.commits[0].login, 'dev');
   assert.equal(d.discussion[0].author, 'c');
+});
+
+test('review threads: who said the last word and whether anyone resolved it, once read', () => {
+  const answer = {
+    repository: {
+      pullRequest: {
+        reviewThreads: {
+          nodes: [
+            { isResolved: false, isOutdated: true, comments: { nodes: [{ author: { login: 'reviewer' }, createdAt: '2026-11-12T11:00:00Z' }] } },
+            { isResolved: true, isOutdated: false, comments: { nodes: [] } },
+          ],
+        },
+      },
+    },
+  };
+  const threads = threadsFrom(answer);
+
+  assert.deepEqual(threads, [
+    {
+      resolved: false, outdated: true, lastAuthor: 'reviewer', lastAt: '2026-11-12T11:00:00Z',
+    },
+    {
+      resolved: true, outdated: false, lastAuthor: '', lastAt: null,
+    },
+  ]);
+  assert.equal(threadsFrom({ repository: { pullRequest: null } }), null, 'no pull request is no answer, not no threads');
+  assert.deepEqual(assemblePull('o/r', { meta: PART_FROM.meta(META), threads }).threads, threads);
+  assert.equal('threads' in assemblePull('o/r', { meta: PART_FROM.meta(META) }), false, 'not read yet is not none');
+  assert.deepEqual(PART_FROM.reviews([{ id: 1, user: { login: 'a' }, state: 'COMMENTED', body: '  ' }, { id: 2, user: { login: 'a' }, state: 'COMMENTED', body: 'why?' }]).map((r) => r.said), [false, true]);
 });
 
 test('changes asked for after an approval undo it', () => {
@@ -275,7 +304,9 @@ test('a review asking for changes is on the item at once: the review, its commen
     meta: { reviewers: ['codyrancher', 'someone'], updatedAt: '2026-11-13T14:00:00Z' }, reviews: [], comments: [],
   }, effect.ops);
 
-  assert.deepEqual(values.reviews, [{ id: 99, author: 'codyrancher', state: 'CHANGES_REQUESTED', submittedAt: '2026-11-13T15:00:37Z' }]);
+  assert.deepEqual(values.reviews, [{
+    id: 99, author: 'codyrancher', state: 'CHANGES_REQUESTED', submittedAt: '2026-11-13T15:00:37Z', said: false,
+  }]);
   assert.deepEqual(values.meta.reviewers, ['someone']);
   assert.equal(values.comments.length, 1);
   assert.equal(values.comments[0].body, 'Automatic removal assumes the worst');

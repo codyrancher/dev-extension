@@ -22,7 +22,7 @@ import {
   ISSUE_QUERY, issueDetailFrom, itemSummary, itemGen, clockQuery, clockOf, clockParts, clockFieldsRefused, feedMoves,
   CLOCK_POLL_MS, FEED_POLL_MS, REVALIDATE_MS, VIEWED_KEEP_MS, READ_CONCURRENCY, RETRY_MS, CLOCK_BATCH, CLOCK_ACCEPT,
   PULL_PARTS, PUSH_PARTS, partsUnion, isFullRead, partShape, partCurrent, metaCounts, metaParts, writeParts, itemOpen,
-  CI_BAD_CONCLUSIONS, ciJobId, ciFromParts,
+  CI_BAD_CONCLUSIONS, ciJobId, ciFromParts, GH_THREADS_QUERY, threadsFrom,
 } from './github-store.mjs';
 import { secretFromList } from '../secret-stores.mjs';
 
@@ -1259,6 +1259,20 @@ export function githubService({
     } else {
       delete parts.checkRuns;
       delete parts.statuses;
+    }
+    // The review threads, with the comments: a reply moves both, and a thread resolved or reopened
+    // marks the comments (EVENT_PARTS) though their REST answer is the same. Only while the pull
+    // request is open, since a closed one waits on nobody, and only through GraphQL, which has them.
+    const open = ['OPEN', 'DRAFT'].includes(parts.meta?.value?.state || '');
+
+    if (open && (asked.has('comments') || !parts.threads)) {
+      const [owner, name] = repo.split('/');
+      const threads = await graphql(GH_THREADS_QUERY, { owner, name, number: Number(number) }).then(threadsFrom).catch(() => null);
+
+      // A read that failed keeps what was held, as a REST part that would not read does.
+      if (threads) {
+        parts.threads = { path: 'graphql:reviewThreads', value: threads };
+      }
     }
     item.parts = parts;
 

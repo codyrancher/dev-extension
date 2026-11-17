@@ -297,3 +297,63 @@ export function answeredBy(move, rec) {
 
   return out;
 }
+
+/**
+ * What a triage step concluded, as the move it amounts to and the words the rail's press says it in.
+ *
+ * A bug's Actions row is one split button (the owner's word, 2026-11-16), and its press is the
+ * agent's conclusion where there is one: "Reproduced", "Another team: Collie", "Duplicate of
+ * SURE-123" - not "Read it and apply", which said a conclusion existed and made you open it to
+ * learn what it was. `move` is the runbook move it is (TRIAGE_MOVES), so the menu does not offer
+ * the same move a second time beside it; '' where it is none of them, and the label then says
+ * what it does in Jira's own terms.
+ *
+ * The order is the order the edits decide things: a resolution ends the bug whatever else is set,
+ * then where the status goes, then a team other than ours with nowhere to move, then the lesser
+ * edits.
+ *
+ * @param {object|null} rec The pending recommendation (JiraRecommendation), or null.
+ * @param {string} [ours] The team a UI bug carries, which is not "another team": dev-api's `TEAM`.
+ * @returns {{ move: string, label: string } | null}
+ */
+export function conclusionOf(rec, ours = 'UI') {
+  if (!rec) {
+    return null;
+  }
+  const fields = rec.fields || {};
+  const to = rec.toStatus || '';
+  const dupes = (fields.links || []).filter((l) => /duplicate/i.test(l?.type || '')).map((l) => l?.key).filter(Boolean);
+  const fixed = (fields.fixVersions || []).filter(Boolean);
+
+  if (fields.resolution === 'Duplicate' || dupes.length) {
+    return { move: 'duplicate', label: dupes.length ? `Duplicate of ${ dupes.join(', ') }` : 'Duplicate' };
+  }
+  if (fields.resolution === 'Fixed') {
+    return { move: 'already-fixed', label: fixed.length ? `Already fixed in ${ fixed.join(', ') }` : 'Already fixed' };
+  }
+  if (fields.resolution) {
+    return { move: '', label: `Resolve as ${ fields.resolution }` };
+  }
+  if (to === 'To Prioritize') {
+    return { move: 'reproduced', label: 'Reproduced' };
+  }
+  if (to === 'Waiting for Reporter') {
+    // The same status for two different answers: the reproduce step tried and could not, any other
+    // step is asking for what it needs to start.
+    return rec.action === 'reproduce' ? { move: 'cannot-reproduce', label: 'Could not reproduce' } : { move: 'need-more', label: 'Ask the reporter' };
+  }
+  if (fields.team && fields.team !== ours) {
+    return { move: 'not-ours', label: `Another team: ${ fields.team }` };
+  }
+  if (to === 'In Triage') {
+    return { move: 'to-triage', label: 'Move to In Triage' };
+  }
+  if (to) {
+    return { move: '', label: `Move to ${ to }` };
+  }
+  if (rec.assignee) {
+    return { move: '', label: `Assign to ${ rec.assigneeLabel || rec.assignee }` };
+  }
+
+  return { move: '', label: rec.comment ? 'Comment on the ticket' : 'Apply what it concluded' };
+}

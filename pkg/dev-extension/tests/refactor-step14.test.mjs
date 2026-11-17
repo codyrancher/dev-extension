@@ -47,6 +47,7 @@ import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
 import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
 import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
 import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
+import { afterP5bShare, AFTER_P5B_SCATTERED, AFTER_P5B_AGGREGATOR } from './after-p5b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -1032,13 +1033,13 @@ test('the sizes: dev-api as sent under its budget and grown by step 14\'s pieces
   const agg = JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length;
 
   assert.ok(agg < 92_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
-  assert.ok(agg - 91_358 - 2 <= STEP14_AGGREGATOR, `step 14 adds ${ agg - 91_360 } bytes to the aggregator`);
+  assert.ok(agg - AFTER_P5B_AGGREGATOR - 91_358 - 2 <= STEP14_AGGREGATOR, `step 14 adds ${ agg - AFTER_P5B_AGGREGATOR - 91_360 } bytes to the aggregator`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   const devSource = devApiSource();
   const share = step14Share(devSource);
 
   assert.ok(share > 20_000 && share < 40_000, `step 14's pieces are ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED <= STEP13_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 14's`);
+  assert.ok(devSource.length - share - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= STEP13_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 14's`);
   // The modules are inlined, the page's GitHub client is not.
   for (const name of ['function reviewDocsFor(', 'function reviewSubmitFor(', 'function resolveAnchors(', 'function prRepoOf(']) {
     assert.ok(devSource.includes(name), name);

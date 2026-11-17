@@ -41,7 +41,8 @@ import {
 } from '../dev-api/release-verify.mjs';
 import * as runner from '../dev-api/release-runner.mjs';
 import { releaseCopyKeep, releaseCopyList, RELEASE_COPY_SERVICES, RELEASE_COPY_LABEL } from '../dev-api/release-copies.mjs';
-import { liveReleaseView } from '../live-panel.mjs';
+import { liveReleaseView } from '../live-release.mjs';
+import { afterP5bShare, AFTER_P5B_SCATTERED, AFTER_P5B_AGGREGATOR } from './after-p5b-share.mjs';
 import { UI_AGG_NAME, UI_AGG_SERVICE_PORT, UI_AGG_STATE_PATH } from '../ui-aggregator-api/names.mjs';
 import { SITES } from './page-write-sites.mjs';
 import {
@@ -539,11 +540,12 @@ test('the hand-off\'s writes are C4\'s install sites, each first silent in a liv
   const feed = read('live-feed.ts');
 
   // followSlot is the admin's stable tab's watch (whenAdmin(followSlot)); a live tab's follows the pill alone.
-  assert.match(feed, /following = watch\('\/live', \(record: Json\) => \{\n\s+last = record;\n\s+ensureLivePlugin\(record\)\.catch\(\(\) => undefined\);\n\s+releaseHandOff\(record\?\.release\);/);
+  assert.match(feed, /following = watch\('\/live', \(record: Json\) => \{\n(\s+last = record;\n)?\s+ensureLivePlugin\(record\)\.catch\(\(\) => undefined\);\n\s+releaseHandOff\(record\?\.release\);/);
   assert.match(feed, /whenAdmin\(followSlot\);/);
   assert.doesNotMatch(feed.slice(feed.indexOf('function followAsLiveTab('), feed.indexOf('\n}\n', feed.indexOf('function followAsLiveTab('))), /releaseHandOff/);
   // No catalog call anywhere else in the page.
-  for (const file of ['api.ts', 'live-tab.ts', 'live-feed.ts', 'components/LivePanel.vue', 'components/LiveMenu.vue']) {
+  // live-tab.ts and LivePanel.vue went with the Live tab (always on, 2026-11-16).
+  for (const file of ['api.ts', 'live-feed.ts', 'components/LiveMenu.vue']) {
     assert.doesNotMatch(read(file), /clusterrepos|action=upgrade/, file);
   }
 });
@@ -1164,9 +1166,9 @@ test('server.mjs: the verify look runs after the runner\'s own, on the holder, i
   assert.doesNotMatch(read('dev-api/release-verify.mjs'), /k8s\(|fetch\(/);
 });
 
-// ── 6. The Ship view, and the sizes ────────────────────────────────────────────────────────────────
+// ── 6. The release's view (the Ship view's, the Dev menu's Live section's since the Live tab went), and the sizes ────────────────────────────────────────────────────────────────
 
-test('the Ship view draws each state after ready, the install, the checks, the pin and the owner\'s Clear', async() => {
+test('the Live section draws each state after ready, the install, the checks, the pin and the owner\'s Clear', async() => {
   const view = (release) => liveReleaseView(release);
   const titles = {
     ready:             ['0.3.900 ready: an admin page installs it', 'busy', true],
@@ -1197,34 +1199,36 @@ test('the Ship view draws each state after ready, the install, the checks, the p
     name: 'seed', ok: true, label: 'agents-api\'s seed', said: 's',
   }]);
   assert.equal(drawn.pin, 'Pinned to 0.3.899: r');
-  // The template draws them, inside the section's admin block, and Clear is the hand-off module's.
-  const vue = read('components/LivePanel.vue');
+  // The template draws them (the section is the owner's: liveMenuView draws nothing for anyone else), and Clear is the
+  // hand-off module's.
+  const vue = read('components/LiveMenu.vue');
 
-  for (const id of ['live-ship-install', 'live-ship-checks', 'live-ship-pin', 'live-ship-pin-line', 'live-ship-unpin']) {
+  for (const id of ['dev-menu-live-release', 'dev-menu-live-release-install', 'dev-menu-live-release-check', 'dev-menu-live-pin-now', 'dev-menu-live-unpin']) {
     assert.match(vue, new RegExp(`data-testid="${ id }"`), id);
-    assert.ok(vue.indexOf(`data-testid="${ id }"`) > vue.indexOf('<template v-if="menu.show && workspace">'), `${ id } is inside the admin's block`);
   }
   assert.match(scriptOf(vue), /import \{ readReleaseRecord, clearReleasePin \} from '\.\.\/release-install';/);
-  // The panel's own methods, run: Clear once, then the pin read again.
-  const dir = freshDir('panel');
+  // The section's own methods, run: Clear once, then the pin read again.
+  const dir = freshDir('menu');
   const calls = [];
 
   globalThis.__p5cPanel = { calls, pin: '0.3.899' };
-  fs.copyFileSync(path.join(PKG, 'live-panel.mjs'), path.join(dir, 'live-panel.mjs'));
-  fs.copyFileSync(path.join(PKG, 'conversation-pick.mjs'), path.join(dir, 'conversation-pick.mjs'));
-  fs.writeFileSync(path.join(dir, 'live-menu.mjs'), 'export function liveTabOf() { return { active: \'stable\', build: 0 }; }');
-  fs.writeFileSync(path.join(dir, 'comp.mjs'), 'export default {};');
-  fs.writeFileSync(path.join(dir, 'tab.mjs'), 'export const LIVE_RELEASE = \'0.3.899\'; export async function shipLive() {} export async function askLive() {} export async function readLiveLog() { return \'\'; } export async function liveConversations() { return []; } export function liveConversationCommand() { return []; }');
-  fs.writeFileSync(path.join(dir, 'install.mjs'), 'export async function readReleaseRecord() { globalThis.__p5cPanel.calls.push(\'read\'); return { pin: globalThis.__p5cPanel.pin, reason: \'r\', at: \'t\' }; } export async function clearReleasePin() { globalThis.__p5cPanel.calls.push(\'clear\'); globalThis.__p5cPanel.pin = \'\'; return \'cleared\'; }');
-  fs.writeFileSync(path.join(dir, 'panel.mjs'), scriptOf(vue)
-    .replace('from \'./LiveMenu.vue\';', 'from \'./comp.mjs\';').replace('from \'./LiveChanges.vue\';', 'from \'./comp.mjs\';').replace('from \'./PodTerminal\';', 'from \'./comp.mjs\';')
-    .replace('from \'../live-tab\';', 'from \'./tab.mjs\';').replace('from \'../live-panel.mjs\';', 'from \'./live-panel.mjs\';').replace('from \'../live-menu.mjs\';', 'from \'./live-menu.mjs\';')
-    .replace('from \'../release-install\';', 'from \'./install.mjs\';'));
+  for (const file of ['live-menu.mjs', 'release-pin.mjs', 'live-release.mjs', 'live-feed.mjs']) {
+    fs.copyFileSync(path.join(PKG, file), path.join(dir, file));
+  }
+  fs.writeFileSync(path.join(dir, 'admin.mjs'), 'export function isAdminUser() { return true; }');
+  fs.writeFileSync(path.join(dir, 'events.mjs'), 'export function watch() { return () => {}; }');
+  fs.writeFileSync(path.join(dir, 'api.mjs'), 'export const OUR_VERSION = \'0.3.899\'; export function releasePin() { return Promise.resolve(null); }');
+  fs.writeFileSync(path.join(dir, 'channel.mjs'), 'export function switchToLive() {} export function backToStable() {} export function openLiveTab() {} export function reloadPage() {}');
+  fs.writeFileSync(path.join(dir, 'constants.mjs'), 'export const DEV_PRODUCT = \'dev\'; export const BLANK_CLUSTER = \'_\'; export const WORKSPACE_ROUTE = \'w\';');
+  fs.writeFileSync(path.join(dir, 'install.mjs'), 'export async function readReleaseRecord() { globalThis.__p5cPanel.calls.push(\'read\'); return { pin: globalThis.__p5cPanel.pin, reason: \'r\', at: \'t\' }; } export async function clearReleasePin() { globalThis.__p5cPanel.calls.push(\'clear\'); globalThis.__p5cPanel.pin = \'\'; await new Promise((resolve) => setTimeout(resolve, 5)); return \'cleared\'; }');
+  fs.writeFileSync(path.join(dir, 'menu.mjs'), scriptOf(vue)
+    .replace('from \'@shell/store/type-map\';', 'from \'./admin.mjs\';').replace('from \'../events\';', 'from \'./events.mjs\';').replace('from \'../api\';', 'from \'./api.mjs\';')
+    .replace('from \'../channel\';', 'from \'./channel.mjs\';').replace('from \'../live-menu.mjs\';', 'from \'./live-menu.mjs\';').replace('from \'../live-release.mjs\';', 'from \'./live-release.mjs\';')
+    .replace('from \'../release-install\';', 'from \'./install.mjs\';').replace('from \'../live-feed.mjs\';', 'from \'./live-feed.mjs\';').replace('from \'../config/constants\';', 'from \'./constants.mjs\';'));
   globalThis.window = { location: { pathname: '/dashboard/x', search: '' } };
-  globalThis.document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} };
   try {
-    const options = (await import(pathToFileURL(path.join(dir, 'panel.mjs')).href)).default;
-    const vm = { $emit() {}, $nextTick: (fn) => Promise.resolve().then(fn), $refs: {}, shown: true };
+    const options = (await import(pathToFileURL(path.join(dir, 'menu.mjs')).href)).default;
+    const vm = { $emit() {}, $store: { state: { managementReady: true }, getters: {} } };
 
     Object.assign(vm, options.data.call(vm));
     for (const [name, get] of Object.entries(options.computed)) {
@@ -1233,21 +1237,20 @@ test('the Ship view draws each state after ready, the install, the checks, the p
     for (const [name, fn] of Object.entries(options.methods)) {
       vm[name] = fn.bind(vm);
     }
-    vm.menu = { ...vm.menu, show: true };
-    vm.record = { bound: { workspace: 'lte-x', removing: false }, release: { state: 'rolled-back', version: V, rollback: { to: '0.3.899' } } };
-    vm.pane = 'ship';
-    vm.visible = true;
+    vm.record = { bound: { workspace: 'lte-live', removing: false }, build: { serving: 3, build: 3 }, release: { state: 'rolled-back', version: V, rollback: { to: '0.3.899' } } };
+    assert.equal(vm.release.title, 'Rolled back to 0.3.899');
     await vm.readPin();
     assert.equal(vm.pinLine, 'Pinned to 0.3.899: r (t)');
+    assert.equal(vm.pinNow, '0.3.899', 'so Clear is offered');
     await vm.readPin();
     assert.deepEqual(calls, ['read'], 'read once per move of the release');
     await Promise.all([vm.unpin(), vm.unpin()]);
     assert.deepEqual(calls, ['read', 'clear', 'read'], 'one Clear, then read again');
     assert.equal(vm.pinNote, 'cleared');
     assert.equal(vm.pinLine, '');
+    assert.equal(vm.pinNow, '', 'and Clear is not offered again');
   } finally {
     delete globalThis.window;
-    delete globalThis.document;
     delete globalThis.__p5cPanel;
   }
 });
@@ -1256,8 +1259,11 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5c\'s piece
   const generated = read('ui-aggregator-api.generated.ts');
   const shipped = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
 
-  assert.equal(JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length, 91_420, 'ui-aggregator-api as the PUT carries it: 580 bytes left of 92,000, untouched');
-  for (const file of ['ui-aggregator-api.generated.ts', 'ext-api.generated.ts', 'seed.generated.ts', 'agent-seed.generated.ts']) {
+  assert.equal(JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length - AFTER_P5B_AGGREGATOR, 91_420, 'ui-aggregator-api as the PUT carries it: 580 bytes left of 92,000, untouched (what came after measured out)');
+  // Phase 5c changed none of these. What came after it did (tests/after-p5b-share.mjs: the aggregator's secret store
+  // owner, external-services-api's review threads, the agent seed's chat read and live guide), so only the one it left
+  // alone is still held to Phase 5b's copy.
+  for (const file of ['agent-seed.generated.ts']) {
     const before = gitShow('cbe338eb', `pkg/dev-extension/${ file }`);
 
     if (before !== null) {
@@ -1270,7 +1276,7 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5c\'s piece
   const share = livedevP5cShare(devSource);
 
   assert.ok(share > 24_000 && share < 36_000, `Phase 5c's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - LIVEDEV_P5C_SCATTERED <= LIVEDEV_P5B_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 5c's`);
+  assert.ok(devSource.length - share - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= LIVEDEV_P5B_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 5c's`);
   for (const name of ['function releaseVerifyNext(', 'function releaseInstallOf(', 'async function releaseVerifyLook(', 'async function releaseVerifyRestoreLook(', 'async function releaseVerifyShipCheck(']) {
     assert.ok(devSource.includes(name), name);
   }

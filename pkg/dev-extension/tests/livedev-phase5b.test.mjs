@@ -13,16 +13,18 @@
 //   - the Job's spec, and its four steps' scripts run as they are against local repositories: fetch, build (with
 //     stand-ins for yarn and the tests), site (the real release-site.sh) and push (only a sha on main, only over the
 //     `charts` fetch saw);
-//   - the Live tab's Ship: its request on the wire, the view of the release, admins only;
 //   - the sizes.
+//
+// The Live tab's Ship - its request on the wire and its view of the release - went with the tab when the live build
+// became always on (2026-11-16): an agent ships when the person asks (pkg/dev-extension/CLAUDE.md, "Ship"), by the same
+// POST /live/shipped, and GET /live's `release` is still dev-api's.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { stripTypeScriptTypes } from 'node:module';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 import * as runner from '../dev-api/release-runner.mjs';
 import {
@@ -35,10 +37,11 @@ import { MESSAGE_TEMPLATES, setupRequest } from '../dev-api/workspace-setup.mjs'
 import { writeForwardWanted } from '../dev-api/write-forward.mjs';
 import { credentialHelperSource } from '../workspace-credential.mjs';
 import { EXT_SERVICES_URL } from '../dev-api/external-services.mjs';
-import { liveShipRequest, liveReleaseView, LIVE_ASK_TITLE } from '../live-panel.mjs';
+import { liveReleaseView } from '../live-release.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { livedevP5bShare, LIVEDEV_P5B_SCATTERED, LIVEDEV_P5A_DEV_API } from './livedev-p5b-share.mjs';
 import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
+import { afterP5bShare, AFTER_P5B_SCATTERED, AFTER_P5B_AGGREGATOR } from './after-p5b-share.mjs';
 import { siteRig, compareSites, siteFiles, siteHas } from './livedev-p5b-site.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -950,7 +953,7 @@ test('the Job\'s steps, run: a sha not on main, a failing test, a moved charts, 
 
 // ── 7. /live's release field ────────────────────────────────────────────────────────────────────────
 
-test('/live\'s release field: every state, bounded, and what the Ship view draws of each', () => {
+test('/live\'s release field: every state, bounded', () => {
   const at = '2026-11-16T20:00:00.000Z';
   const steps = (states) => RELEASE_RUNNER_STEPS.map((name, i) => ({ name, state: states[i] || 'waiting' }));
   const views = {
@@ -973,7 +976,7 @@ test('/live\'s release field: every state, bounded, and what the Ship view draws
   assert.equal(views.building.lock.job, 'dev-release-0-3-812');
   assert.deepEqual(views.ready.index, { newest: '0.3.812', versions: ['0.3.812', '0.3.811'], error: '' });
   assert.ok(!('at' in views.ready.index), 'no time in it, so a read of the index that found the same versions pushes nothing');
-  // What the page draws of each.
+  // What the Live section draws of each (live-release.mjs; the Ship view's until the Live tab went).
   const page = Object.fromEntries(Object.entries(views).map(([k, v]) => [k, liveReleaseView(v)]));
 
   assert.deepEqual(Object.fromEntries(Object.entries(page).map(([k, v]) => [k, [v.title, v.tone, v.busy]])), {
@@ -1025,110 +1028,10 @@ test('releaseRunnerTake: the newest Ship last, the same sha once, an older one s
 });
 
 // ── 8. The Live tab's Ship ──────────────────────────────────────────────────────────────────────────
-
-test('Ship on the wire: the `ship` template to the experiment\'s conversation through POST /workspaces, Ask\'s road', async() => {
-  assert.deepEqual(liveShipRequest({ workspace: WS }), {
-    name: WS, create: false, message: {
-      title: LIVE_ASK_TITLE, template: 'ship', from: 'live', find: 'any', open: 'send',
-    },
-  });
-  assert.equal(liveShipRequest({ workspace: '' }), null);
-  // live-tab.ts's shipLive, with workspace-service.ts's requestWorkspace as a stand-in that keeps what it was given.
-  const dir = freshDir('tab');
-  const sent = [];
-
-  globalThis.__p5b = { sent };
-  fs.copyFileSync(path.join(PKG, 'live-panel.mjs'), path.join(dir, 'live-panel.mjs'));
-  fs.copyFileSync(path.join(PKG, 'conversation-pick.mjs'), path.join(dir, 'conversation-pick.mjs'));
-  fs.copyFileSync(path.join(PKG, 'workspace-diff.mjs'), path.join(dir, 'workspace-diff.mjs'));
-  fs.writeFileSync(path.join(dir, 'live-tool.mjs'), 'export const LIVE_TOOL_KIND = \'extension-live\';');
-  fs.writeFileSync(path.join(dir, 'api.mjs'), 'export const DEV_API = \'/dev-api\'; export const OUR_VERSION = \'0.3.812\'; export async function devFetch() { throw new Error(\'no read here\'); }');
-  fs.writeFileSync(path.join(dir, 'ws.mjs'), 'export async function requestWorkspace(r) { globalThis.__p5b.sent.push(r); return { name: r.name, conversation: { id: \'p-lte-dx-exp_live-1\', title: \'Live dev\', delivery: \'typed\' } }; }');
-  fs.writeFileSync(path.join(dir, 'stub.mjs'), 'export async function readInWorkspace() {} export async function listConversations() { return []; } export function paneCommand() { return []; }');
-  const tab = stripTypeScriptTypes(read('live-tab.ts'))
-    .replace('from \'./api\';', 'from \'./api.mjs\';').replace('from \'./workspace-service\';', 'from \'./ws.mjs\';')
-    .replace('from \'./workspace-tools\';', 'from \'./stub.mjs\';').replace('from \'./conversations\';', 'from \'./stub.mjs\';');
-
-  fs.writeFileSync(path.join(dir, 'live-tab.mjs'), tab);
-  const { shipLive } = await import(pathToFileURL(path.join(dir, 'live-tab.mjs')).href);
-  const answer = await shipLive(WS);
-
-  assert.deepEqual(sent, [liveShipRequest({ workspace: WS })]);
-  assert.equal(answer.conversation.id, 'p-lte-dx-exp_live-1');
-  await assert.rejects(shipLive(''), /Nothing holds the live slot/);
-  delete globalThis.__p5b;
-});
-
-test('the Ship view: one press sends once, says where it went, and is not offered again while a release is on its way; admins only, inside the Live tab\'s section', async() => {
-  const vue = read('components/LivePanel.vue');
-  const dir = freshDir('panel');
-  const calls = [];
-
-  globalThis.__p5b = { calls };
-  fs.copyFileSync(path.join(PKG, 'live-panel.mjs'), path.join(dir, 'live-panel.mjs'));
-  fs.copyFileSync(path.join(PKG, 'conversation-pick.mjs'), path.join(dir, 'conversation-pick.mjs'));
-  fs.writeFileSync(path.join(dir, 'live-menu.mjs'), 'export function liveTabOf() { return { active: \'stable\', build: 0 }; }');
-  fs.writeFileSync(path.join(dir, 'comp.mjs'), 'export default {};');
-  fs.writeFileSync(path.join(dir, 'tab.mjs'), [
-    'export const LIVE_RELEASE = \'0.3.812\';',
-    'export async function shipLive(ws) { globalThis.__p5b.calls.push([\'ship\', ws]); if (globalThis.__p5b.refuse) { throw new Error(globalThis.__p5b.refuse); } return { conversation: { id: \'p-lte-dx-exp_live-1\', title: \'Live dev\', delivery: \'queued\' } }; }',
-    'export async function askLive() { throw new Error(\'not here\'); }',
-    'export async function readLiveLog() { return \'\'; }',
-    'export async function liveConversations(ws) { globalThis.__p5b.calls.push([\'conversations\', ws]); return []; }',
-    'export function liveConversationCommand() { return []; }',
-  ].join('\n'));
-  const code = scriptOf(vue)
-    .replace('from \'./LiveMenu.vue\';', 'from \'./comp.mjs\';').replace('from \'./LiveChanges.vue\';', 'from \'./comp.mjs\';').replace('from \'./PodTerminal\';', 'from \'./comp.mjs\';')
-    .replace('from \'../live-tab\';', 'from \'./tab.mjs\';').replace('from \'../live-panel.mjs\';', 'from \'./live-panel.mjs\';').replace('from \'../live-menu.mjs\';', 'from \'./live-menu.mjs\';')
-    // Phase 5c's pin line in the Ship view, run for real in tests/livedev-phase5c.test.mjs.
-    .replace('from \'../release-install\';', 'from \'./release-install.mjs\';');
-
-  fs.writeFileSync(path.join(dir, 'release-install.mjs'), 'export async function readReleaseRecord() { return { pin: \'\', reason: \'\', at: \'\' }; } export async function clearReleasePin() { return \'\'; }');
-  fs.writeFileSync(path.join(dir, 'panel.mjs'), code);
-  globalThis.window = { location: { pathname: '/dashboard/x', search: '' } };
-  globalThis.document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} };
-  try {
-    const options = (await import(pathToFileURL(path.join(dir, 'panel.mjs')).href)).default;
-    const vm = { $emit() {}, $nextTick: (fn) => Promise.resolve().then(fn), $refs: {}, shown: true };
-
-    Object.assign(vm, options.data.call(vm));
-    for (const [name, get] of Object.entries(options.computed)) {
-      Object.defineProperty(vm, name, { get: () => get.call(vm) });
-    }
-    for (const [name, fn] of Object.entries(options.methods)) {
-      vm[name] = fn.bind(vm);
-    }
-    vm.menu = { ...vm.menu, show: true };
-    vm.record = { bound: { workspace: WS, removing: false }, release: { state: 'idle' } };
-    await Promise.all([vm.ship(), vm.ship()]);
-    assert.deepEqual(calls.filter((c) => c[0] === 'ship'), [['ship', WS]], 'one press, one send');
-    assert.equal(vm.shipNote, 'Sent the ship checklist to Live dev: its agent starts with it. The release below follows what its agent pushes.');
-    assert.equal(vm.conversationId, 'p-lte-dx-exp_live-1', 'the conversation it went to is the one drawn');
-    // While a release is on its way, Ship is not offered.
-    for (const state of ['queued', 'waiting', 'building']) {
-      vm.record = { ...vm.record, release: { state, pending: { sha: SHA } } };
-      assert.equal(vm.release.busy, true);
-      await vm.ship();
-    }
-    assert.equal(calls.filter((c) => c[0] === 'ship').length, 1);
-    // A refusal is said under the button.
-    vm.record = { ...vm.record, release: { state: 'failed', version: '0.3.812' } };
-    globalThis.__p5b.refuse = 'A "ship" message is for a checkout of codyrancher/dev-extension-priv.';
-    await vm.ship();
-    assert.equal(vm.shipError, globalThis.__p5b.refuse);
-  } finally {
-    delete globalThis.window;
-    delete globalThis.document;
-    delete globalThis.__p5b;
-  }
-  // Drawn only inside the section's own `menu.show && workspace` block, which is the admin's (Phase 4): no second gate to drift.
-  const template = vue.slice(vue.indexOf('<template>'));
-  const gate = template.indexOf('<template v-if="menu.show && workspace">');
-
-  assert.ok(gate > 0 && template.indexOf('data-testid="live-ship-send"') > gate && template.indexOf('data-testid="live-ship-send"') < template.indexOf('</template>', gate));
-  assert.match(template, /:disabled="shipping \|\| release\.busy"/);
-  assert.match(template, /data-testid="live-ship-release"\n\s+:data-state="release\.state"/);
-});
+//
+// Gone with the Live tab when the live build became always on (2026-11-16): its button sent the `ship` template to the
+// experiment's conversation, and its view drew `release`. The template (section 2), POST /live/shipped (section 3) and
+// `release` (section 7) are dev-api's and stay; an agent ships when the person asks.
 
 // ── 9. Sizes ────────────────────────────────────────────────────────────────────────────────────────
 
@@ -1136,14 +1039,14 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5b\'s piece
   const generated = read('ui-aggregator-api.generated.ts');
   const shipped = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
 
-  assert.equal(JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length, 91_420, 'ui-aggregator-api as the PUT carries it: 580 bytes left of 92,000, untouched');
+  assert.equal(JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length - AFTER_P5B_AGGREGATOR, 91_420, 'ui-aggregator-api as the PUT carries it: 580 bytes left of 92,000, untouched (what came after Phase 5b measured out)');
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   assert.ok(devApiAsSent() < 370_000, `about 348,400, and about 358,600 since Phase 5c (${ devApiAsSent() })`);
   const devSource = devApiSource();
   const share = livedevP5bShare(devSource);
 
   assert.ok(share > 30_000 && share < 46_000, `Phase 5b's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED <= LIVEDEV_P5A_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 5b's`);
+  assert.ok(devSource.length - share - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= LIVEDEV_P5A_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 5b's`);
   for (const name of ['function releaseRunnerDecide(', 'function releaseRunnerJob(', 'async function releaseRunnerLook(', 'async function releaseRunnerFollow(', 'async function releaseRunnerShipped(']) {
     assert.ok(devSource.includes(name), name);
   }

@@ -565,6 +565,11 @@ export default {
       return section ? section.items : null;
     },
 
+    /** What that proposal concluded, as a move and the words the Actions row's press says it in (conclusionOf). */
+    bugConclusion() {
+      return this.evidence.find((e) => e.id === 'bug-proposal')?.conclusion || null;
+    },
+
     current() {
       return this.status?.stage || '';
     },
@@ -689,6 +694,27 @@ export default {
       }));
       const all = [...mine, ...theirs, ...skills];
       const ordered = [...all.filter((a) => a.isPrimary), ...all.filter((a) => !a.isPrimary)];
+
+      /*
+       * A bug's row is one control (the owner's word, 2026-11-16): the press is the agent's
+       * conclusion, or the step the ticket is waiting on, and everything else is behind the caret.
+       * Eight buttons of the same weight made the one that mattered one of eight. Keyed by the
+       * row's own keys rather than by `run`, because most of them are `openTriage` with a move.
+       */
+      if (this.status?.kind === 'jira' && ordered.length > 1) {
+        return [{
+          key:       'jira',
+          split:     true,
+          variant:   'primary',
+          isPrimary: true,
+          chosen:    ordered[0],
+          value:     ordered[0].key,
+          actions:   ordered,
+          options:   ordered.map((a) => ({
+            id: a.key, label: a.label, icon: a.ai ? 'icon-ai' : '', what: a.title || '',
+          })),
+        }];
+      }
       const verdicts = ordered.filter((a) => GITHUB_VERDICTS.includes(a.run));
 
       // One verdict is a button; it takes two before a caret is worth anything.
@@ -707,6 +733,7 @@ export default {
         split:     true,
         isPrimary: verdicts.some((a) => a.isPrimary),
         chosen:    verdicts[0],
+        value:     verdicts[0].run,
         options:   verdicts.map((a) => ({ id: a.run, label: a.label, icon: 'icon-github' })),
       };
       // Where the first of them was, so the row keeps the order the stage decided.
@@ -868,7 +895,10 @@ export default {
         const waiting = !!this.proposal;
         // The agent's own step for where the ticket is, where the process has one for it.
         const step = this.bugAction;
-        const moves = this.bugMoves.map((m) => ({
+        const concluded = waiting ? this.bugConclusion : null;
+        // The move the conclusion amounts to is the press itself, filled in from the proposal; the
+        // same move again in the menu would be the runbook's empty version of it.
+        const moves = this.bugMoves.filter((m) => m.id !== concluded?.move).map((m) => ({
           label: m.short || m.label, run: 'openTriage', arg: m.id, title: m.about,
         }));
 
@@ -888,10 +918,16 @@ export default {
           detail: waiting
             ? 'What it concluded is on the left, with the comment it would leave and the evidence behind it. Nothing is written to the customer\'s ticket until you apply it.'
             : BUG_DETAIL[this.bugPosition] || 'The ticket is on the left.',
-          // Whatever is most waiting on a person: a conclusion to say yes to, else the step of
-          // the process this status is waiting on, else nothing and the moves alone.
+          // Whatever is most waiting on a person: the agent's conclusion, said as what it is and
+          // opening on the form filled in from it, else the step of the process this status is
+          // waiting on, else nothing and the moves alone. Nothing is written until Apply.
           primary: waiting
-            ? { label: 'Read it and apply', run: 'openTriage' }
+            ? {
+              label: concluded?.label || 'Read it and apply',
+              run:   'openTriage',
+              arg:   'recommendation',
+              title: 'What the agent concluded: opens with the form filled in from it, and nothing is written to the ticket until you apply it',
+            }
             : (step ? { label: `${ TRIAGE_ACTIONS[step].label } it`, run: JIRA_STEP_RUN[step] } : null),
           tools: [
             { label: 'Triage it', run: 'openTriage' },
@@ -2054,6 +2090,29 @@ export default {
      * is where the dev server that serves it is started and stopped. A second place to open the
      * same app, with its own heading, was a group label and a border spent on two links.
      */
+    /**
+     * A pick from a split entry on the Actions row. The verdicts' options are their `run`s; a bug's
+     * row is keyed by each action's own key, and the action is run the way its button would have.
+     */
+    pickSplit(entry, id) {
+      const action = (entry.actions || []).find((a) => a.key === id);
+
+      if (!action) {
+        return this.run({ run: id });
+      }
+
+      return action.skill ? this.runSkill(action.button) : this.run(action);
+    },
+
+    /** Whether something a split entry offers is running now, for its spinner. */
+    splitBusy(entry) {
+      if (!this.busy) {
+        return false;
+      }
+
+      return entry.actions ? entry.actions.some((a) => this.busy === (a.skill || a.run)) : entry.options.some((o) => o.id === this.busy);
+    },
+
     async runSkill(button) {
       if (this.busy) {
         return;
@@ -3966,15 +4025,15 @@ export default {
                 <SplitButton
                   v-if="a.split"
                   :options="a.options"
-                  :value="a.chosen.run"
+                  :value="a.value"
                   :label="a.chosen.label"
                   :disabled="!!busy"
-                  variant="secondary"
+                  :variant="a.variant || 'secondary'"
                   class="workspace-rail__verdict"
-                  @pick="(verdict) => run({ run: verdict })"
+                  @pick="(id) => pickSplit(a, id)"
                 >
                   <i
-                    v-if="busy && a.options.some((o) => o.id === busy)"
+                    v-if="splitBusy(a)"
                     class="icon icon-spinner icon-spin"
                   />
                   {{ a.chosen.label }}

@@ -90,7 +90,8 @@ import { withoutReviewAction } from '../automation-scripts.mjs';
 import { VPN_NAME, VPN_CONTROL_PORT, vpnObjects } from '../vpn-pod.mjs';
 import { TOOL_LIMITS, toolLimit, toolSlotRefusal } from '../tool-limits.mjs';
 import {
-  LIVE_SLOT_KIND, LIVE_SLOT_IDLE_MS, liveSlotBinding, liveSlotUrl, liveSlotRecord, liveSlotStartRefusal, liveSlotHoldRefusal, liveSlotRetry, liveSlotFollow,
+  LIVE_SLOT_KIND, LIVE_SLOT_IDLE_MS, LIVE_SLOT_REPOS, LIVE_SLOT_WORKSPACE, LIVE_SLOT_TITLE, LIVE_SLOT_ALWAYS_EVERY_MS, LIVE_SLOT_ALWAYS_ON,
+  liveSlotBinding, liveSlotUrl, liveSlotRecord, liveSlotAlwaysStep, liveSlotHoldRefusal, liveSlotRetry, liveSlotFollow,
 } from './live-slot.mjs';
 import {
   LIVE_PLUGIN_NAME, LIVE_PLUGIN_NAMESPACE, livePluginState, livePluginAction,
@@ -2877,8 +2878,8 @@ const OPENAPI = {
       },
     },
     /*
-     * The live slot (live dev, Phase 1): the one `extension-live` tool, which builds this extension from a
-     * dev-extension-priv workspace and serves its last good build. `bin/live` reads these.
+     * The live slot (live dev, Phase 1; always on since 2026-11-16): the one `extension-live` tool, which builds
+     * this extension from lte-live's checkout and serves its last good build. `bin/live` reads these.
      */
     '/live': {
       get: {
@@ -2890,8 +2891,8 @@ const OPENAPI = {
           'status: `build` the last attempt, `current` the newest good build, `serving` what its entry serves (a',
           'held build while a hold lasts), `startedAt` when the last attempt started, `ms` how long it took, the',
           'first `errors`, and the commit (`sha`, `dirty`). Pushed on the hub as the tool reports each build.',
-          'The owner starts and stops the slot with POST and DELETE /tools/{workspace}/extension-live from the',
-          'dashboard; a start from a workspace is refused. `plugin` is the live UIPlugin while the slot is held:',
+          'It is always on: dev-api keeps it running on lte-live (made from main when it is not there), and POST and',
+          'DELETE /tools/{workspace}/extension-live are refused. `plugin` is the live UIPlugin while the slot is held:',
           'absent (a person\'s tab creates it once a build is served), present, stale (dev-api moves it), unknown.',
           '`release` is the release runner\'s (Phase 5b), held or not: `state` idle, queued or waiting (a shipped sha',
           'in `pending`), building (the Job\'s `steps` and the end of its `log`), published, ready (the charts index',
@@ -6185,18 +6186,6 @@ async function startTool(workspace, kind, body = {}, req = null) {
   if (!instance) {
     throw failure(404, `There is no workspace called ${ workspace } to attach a tool to.`);
   }
-  // The live slot is the owner's to bind (decision 3): from a page, through the aggregator, on a checkout of
-  // this extension. Asked before the ceiling, so an agent is told why, not who holds it.
-  if (kind === LIVE_SLOT_KIND) {
-    const refused = liveSlotStartRefusal({
-      fromPage: !!req?.devCaller, callerWorkspace: req?.devCaller ? '' : (await callerOf(req)).workspace, workspace, repo: instance.spec?.values?.repo || '',
-    });
-
-    if (refused) {
-      throw failure(refused.status, refused.message);
-    }
-  }
-
   if (kind === 'browser') {
     // Nothing to create: the shared browser is already there, and saying where it is is the
     // whole of "starting" it.
@@ -6393,7 +6382,8 @@ async function reapTools() {
     const owner = ns.metadata?.labels?.[LABEL_TOOL_OF] || '';
     const expires = Date.parse(ns.metadata?.annotations?.[LEASE_ANNOTATION] || '');
     const orphaned = !!owner && !live.has(owner);
-    const expired = Number.isFinite(expires) && expires < now;
+    // The live build's lease never runs out (always on); a workspace deleted under it still takes it.
+    const expired = kind !== LIVE_SLOT_KIND && Number.isFinite(expires) && expires < now;
 
     if (!orphaned && !expired) {
       continue;
@@ -6479,6 +6469,7 @@ function liveSlotMoved() {
   }
   liveSlotHeld.wake?.();
   hubPublish((p) => p === '/live');
+  liveAlwaysSoon();
 }
 
 /** A status the followed tool said. */
@@ -6564,7 +6555,7 @@ async function liveSlotHold(minutes, req) {
   const binding = await liveSlotBound();
 
   if (!binding || binding.removing) {
-    throw failure(409, 'Nothing holds the live slot: the owner starts extension-live from the dashboard.');
+    throw failure(409, `Nothing holds the live slot yet: dev-api is starting it on ${ LIVE_SLOT_WORKSPACE }. Try again in a minute.`);
   }
   const caller = req?.devCaller ? '' : (await callerOf(req)).workspace;
 
@@ -6586,6 +6577,66 @@ async function liveSlotHold(minutes, req) {
   liveSlotFrame(binding.namespace, said);
 
   return liveSlotAnswer();
+}
+
+// -- Always on (the owner's word, 2026-11-16) ----------------------------------------------------
+//
+// Nobody starts, stops, switches or leases the live build any more. The Lease holder keeps it running on lte-live, a
+// checkout of this extension's repository of its own: made from main when it is not there (as the Create Workspace
+// dialog makes one), the slot moved there off any other workspace, and started when nothing holds it. Once a minute,
+// and a few seconds after the tool namespaces move. What to do is live-slot.mjs's liveSlotAlwaysStep; a step that
+// fails is said once and tried again on the next look. The build itself goes back to its last commit, then to main,
+// when it stays broken (live-tool.mjs's build script).
+
+const liveAlwaysHeld = { running: false, said: '', soon: null };
+
+/** Say what the keeper did, once a change: the same line every minute would be a log of nothing. */
+function liveAlwaysSay(line) {
+  if (line !== liveAlwaysHeld.said) {
+    liveAlwaysHeld.said = line;
+    console.log(`[dev-api] live build: ${ line }`);
+  }
+}
+
+/** One look: the next step towards the build running on lte-live, on the Lease holder only. */
+async function liveAlwaysTick() {
+  if (!auto.holder || liveAlwaysHeld.running) {
+    return;
+  }
+  liveAlwaysHeld.running = true;
+  try {
+    const got = await k8s(`${ INSTANCES }/${ LIVE_SLOT_WORKSPACE }`).catch((e) => (e.status === 404 ? null : undefined));
+    const instance = got && {
+      deleting: !!got.metadata?.deletionTimestamp || wsDeletingNames().has(LIVE_SLOT_WORKSPACE), uid: got.metadata?.uid || '',
+    };
+    const step = liveSlotAlwaysStep({ instance: got === undefined ? undefined : instance || null, binding: await liveSlotBound() });
+
+    if (step.act === 'make-workspace') {
+      await workspaceRequest({
+        name: LIVE_SLOT_WORKSPACE, repo: LIVE_SLOT_REPOS[0], title: LIVE_SLOT_TITLE, role: 'other',
+      }, null);
+    } else if (step.act === 'move') {
+      await stopTool(step.from, LIVE_SLOT_KIND);
+    } else if (step.act === 'start') {
+      await startTool(LIVE_SLOT_WORKSPACE, LIVE_SLOT_KIND, {}, null);
+    }
+    liveAlwaysSay(step.why);
+  } catch (e) {
+    liveAlwaysSay(`could not keep it running (${ e.message || e }); trying again in a minute`);
+  } finally {
+    liveAlwaysHeld.running = false;
+  }
+}
+
+/** A look a few seconds from now: the tool namespaces moved, so a step may be due. */
+function liveAlwaysSoon() {
+  if (liveAlwaysHeld.soon || !auto.holder) {
+    return;
+  }
+  liveAlwaysHeld.soon = setTimeout(() => {
+    liveAlwaysHeld.soon = null;
+    liveAlwaysTick().catch(() => {});
+  }, 5_000);
 }
 
 // -- The live UIPlugin (live dev, Phase 3) -----------------------------------------------------
@@ -9425,10 +9476,23 @@ const routes = [
     return { installed: false };
   }],
   ['GET', /^\/tools\/([a-z0-9-]+)\/([a-z-]+)$/, async(m) => toolState(m[1], m[2])],
-  ['POST', /^\/tools\/([a-z0-9-]+)\/([a-z-]+)$/, async(m, url, body, req) => startTool(m[1], m[2], body, req)],
+  // The live build is always on (liveAlwaysTick keeps it): no route starts or stops it.
+  ['POST', /^\/tools\/([a-z0-9-]+)\/([a-z-]+)$/, async(m, url, body, req) => {
+    if (m[2] === LIVE_SLOT_KIND) {
+      throw failure(409, LIVE_SLOT_ALWAYS_ON);
+    }
+
+    return startTool(m[1], m[2], body, req);
+  }],
   ['POST', /^\/tools\/([a-z0-9-]+)\/([a-z-]+)\/renew$/, async(m, url, body) => renewTool(m[1], m[2], body?.minutes)],
   ['GET', /^\/tools\/([a-z0-9-]+)\/([a-z-]+)\/logs$/, async(m, url) => toolLogs(m[1], m[2], url.searchParams.get('tail'))],
-  ['DELETE', /^\/tools\/([a-z0-9-]+)\/([a-z-]+)$/, async(m) => stopTool(m[1], m[2])],
+  ['DELETE', /^\/tools\/([a-z0-9-]+)\/([a-z-]+)$/, async(m) => {
+    if (m[2] === LIVE_SLOT_KIND) {
+      throw failure(409, LIVE_SLOT_ALWAYS_ON);
+    }
+
+    return stopTool(m[1], m[2]);
+  }],
   // The live slot (live dev, Phase 1): who holds it, the tool, and its build; and a hold on the build served now.
   ['GET', /^\/live$/, async() => liveSlotAnswer()],
   ['POST', /^\/live\/hold\/(\d{1,3})$/, async(m, url, body, req) => liveSlotHold(Number(m[1]), req)],
@@ -17499,7 +17563,11 @@ async function vpnControl(method, route, body = null, timeoutMs = 8_000) {
   return answer;
 }
 
-/** Which of the four the secret store holds: the login needs all of them. */
+/**
+ * The four from the secret store: the login needs all of them. A store that could not be read throws
+ * rather than reading as four empty keys - "set them in Settings" for keys that are there sent the person
+ * to a page with nothing to fix, and kept the login prompt from offering the code field at all.
+ */
 async function vpnSecrets(caller = '', fresh = false) {
   if (fresh) {
     secretStores.forget();
@@ -17507,10 +17575,15 @@ async function vpnSecrets(caller = '', fresh = false) {
   const out = {};
 
   for (const [name, key] of Object.entries(VPN_SECRETS)) {
-    out[name] = await secretFromStores(key, caller).catch(() => '');
+    out[name] = await secretFromStores(key, caller);
   }
 
   return out;
+}
+
+/** The secret store's keys a login needs and it does not hold. */
+function vpnMissing(secrets) {
+  return Object.entries(VPN_SECRETS).filter(([name]) => !secrets[name]).map(([, key]) => key);
 }
 
 /**
@@ -17548,21 +17621,24 @@ function vpnChanged() {
  * `off` when there is none; the asks still waiting, and whether a login could be made at all.
  */
 async function vpnStatus() {
-  const [doc, secrets] = await Promise.all([vpnDoc(), vpnSecrets()]);
+  const [doc, secrets] = await Promise.all([vpnDoc(), vpnSecrets().catch((e) => ({ unread: String(e?.message || e) }))]);
   const live = await vpnControl('GET', '/status', null, 3_000).catch(() => null);
   const deployment = live ? null : await k8s(`/apis/apps/v1/namespaces/${ NAMESPACE }/deployments/${ VPN_NAME }`).catch(() => null);
   const phase = live?.phase || (deployment ? 'starting' : 'off');
   const connected = phase === 'connected';
-  const missing = Object.entries(VPN_SECRETS).filter(([name]) => !secrets[name]).map(([, key]) => key);
+  const missing = secrets.unread ? [] : vpnMissing(secrets);
 
   return {
     phase,
-    note:       live?.note || (deployment ? 'The VPN pod is starting.' : 'Not started: the first ask or login starts it.'),
+    // The pod's own word whenever it answers; the guesses below are only for a pod that does not.
+    note:       live ? live.note || '' : deployment ? 'The VPN pod is starting.' : 'Not started: the first ask or login starts it.',
     since:      live?.since || '',
     address:    live?.address || '',
     server:     live?.server || '',
-    configured: !missing.length,
+    // null when the store could not be read just now: not known, and a login reads it again.
+    configured: secrets.unread ? null : !missing.length,
     missing,
+    ...(secrets.unread ? { secretsUnread: secrets.unread } : {}),
     // An ask is news only while the tunnel is down, and only if it came after the last "not now".
     asks:       connected ? [] : doc.asks.filter((a) => !doc.dismissedAt || a.at > doc.dismissedAt),
     lastLogin:  doc.lastLogin || null,
@@ -17600,9 +17676,9 @@ async function vpnRequest(req, body = {}, waitSeconds = 0) {
   return {
     connected: false,
     waiting:   true,
-    note:      status.configured
-      ? 'The VPN is down. The person has been asked to log in on the dashboard; ask again (or pass ?wait=) once they have.'
-      : `The VPN is down and cannot be logged in to yet: ${ status.missing.join(', ') } ${ status.missing.length === 1 ? 'is' : 'are' } not in the secret store (Settings → VPN). The person has been asked.`,
+    note:      status.configured === false
+      ? `The VPN is down and cannot be logged in to yet: ${ status.missing.join(', ') } ${ status.missing.length === 1 ? 'is' : 'are' } not in the secret store (Settings → VPN). The person has been asked.`
+      : 'The VPN is down. The person has been asked to log in on the dashboard; ask again (or pass ?wait=) once they have.',
   };
 }
 
@@ -17613,8 +17689,10 @@ async function vpnLogin(req, body = {}) {
   if (!/^[0-9A-Za-z]{4,12}$/.test(otp)) {
     throw failure(400, 'Send the one-time code: {otp}.');
   }
-  const secrets = await vpnSecrets(await ownerOfCaller(req), true);
-  const missing = Object.entries(VPN_SECRETS).filter(([name]) => !secrets[name]).map(([, key]) => key);
+  const secrets = await vpnSecrets(await ownerOfCaller(req), true).catch((e) => {
+    throw failure(Number(e?.status) === 409 ? 409 : 503, `Your secret store could not be read, so nothing was sent to the VPN: ${ e?.message || e }`);
+  });
+  const missing = vpnMissing(secrets);
 
   if (missing.length) {
     throw failure(409, `Set ${ missing.join(', ') } in Settings → VPN first.`);
@@ -18274,6 +18352,10 @@ server.listen(PORT, () => {
 
   setTimeout(tools, 20_000);
   setInterval(tools, 60_000);
+
+  // The live build, always on: kept running on lte-live by the Lease holder (liveAlwaysTick).
+  setTimeout(() => liveAlwaysTick().catch(() => {}), 25_000);
+  setInterval(() => liveAlwaysTick().catch(() => {}), LIVE_SLOT_ALWAYS_EVERY_MS);
 
   // Idle workspaces stopped, by the lease holder (step 11): once a minute is finer than the 45 it waits.
   setInterval(() => idleStopTick().catch((e) => console.error('[dev-api] idle stop tick failed:', e.message || e)), 60_000);

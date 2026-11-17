@@ -865,12 +865,53 @@ done
 IONICE=""
 command -v ionice >/dev/null 2>&1 && IONICE="ionice -c 3"
 
+# Back to something that builds when nothing else will (the owner's word, 2026-11-16: the live build is always on, so
+# it must not stay stuck). A run whose first build fails, with nothing changed in the checkout for RECOVER_AFTER
+# seconds, is stuck. Then, a step at a time, each tried by the next run: the checkout's uncommitted changes go into a
+# named stash, so nothing is lost, and its last commit is built; if that does not build either, the checkout goes to
+# origin/main, with the commit it was on kept as a branch live/failed-<time>. If main does not build, it waits for a
+# change. A change, or a run that built, starts the count again: somebody is working on it, or it works.
+RECOVER_AFTER=$LIVE_RECOVER_AFTER
+[ -n "$RECOVER_AFTER" ] || RECOVER_AFTER=600
+STAGE=0
+# A stash is a commit, and git will not make one without a name; this home may not have one.
+WHO="-c user.name=extension-live -c user.email=extension-live@localhost"
+good() { node -e 'try { process.stdout.write(String(require(process.argv[1]).build || 0)); } catch (e) { process.stdout.write("0"); }' "$LIVE/current.json"; }
+recover() {
+  stamp=$(date -u +%Y-%m-%dT%H%M%SZ)
+  if [ "$STAGE" -eq 0 ] && [ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ] \
+    && git -C "$ROOT" $WHO stash push -u -q -m "live: the build stayed broken for $RECOVER_AFTER seconds ($stamp)"; then
+    STAGE=1
+    echo "[extension-live] the build stayed broken for $RECOVER_AFTER seconds: the checkout's changes are stashed (git stash list), and its last commit is being built"
+    report waiting "the build stayed broken for $RECOVER_AFTER seconds, so the checkout's changes are stashed ('git stash list' in it) and its last commit is being built"
+    return 0
+  fi
+  if [ "$STAGE" -le 1 ]; then
+    git -C "$ROOT" fetch -q origin main 2>/dev/null
+    if git -C "$ROOT" rev-parse -q --verify origin/main >/dev/null 2>&1; then
+      [ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ] && git -C "$ROOT" $WHO stash push -u -q -m "live: put aside before going to main ($stamp)"
+      git -C "$ROOT" branch -f "live/failed-$stamp" HEAD 2>/dev/null
+      if git -C "$ROOT" checkout -q -B main origin/main; then
+        STAGE=2
+        echo "[extension-live] the last commit does not build either: the checkout is on origin/main now, and the commit it was on is the branch live/failed-$stamp"
+        report waiting "the last commit did not build either, so the checkout is on origin/main now; the commit it was on is the branch live/failed-$stamp"
+        return 0
+      fi
+    fi
+  fi
+  STAGE=3
+  echo "[extension-live] neither the last commit nor main builds; it starts again after the next change in $PKG"
+  report failed "neither the checkout's last commit nor main builds; waiting for a change"
+  return 1
+}
+
 cd "$PKG" || exit 1
 export VUE_CLI_SERVICE_CONFIG_PATH=/live-config/vue.config.js IONICE
 while :; do
   : > "$LIVE/build.log"
   touch "$LIVE/.started"
   rm -f "$LIVE/.exit"
+  GOOD=$(good)
   report starting "webpack is starting"
   echo "[extension-live] building $PKG, watching it for changes"
   # setsid, so the watch and everything it starts are one group the trap can stop; tee, so the log is in the
@@ -884,13 +925,21 @@ while :; do
   CHILD=""
   code=$(cat "$LIVE/.exit" 2>/dev/null || echo 1)
   node /live-config/live-done-plugin.js stopped "$code"
+  [ "$(good)" != "$GOOD" ] && STAGE=0
   # vue-cli ends its watch when the first build of a run fails. Building again at once would be another cold
   # build of the same broken tree, so this waits for a change: one made since that build started counts, since
-  # the watch that would have seen it is gone.
+  # the watch that would have seen it is gone. Or, past RECOVER_AFTER with none, for the next step back.
   echo "[extension-live] the build stopped (exit $code); it starts again after the next change in $PKG"
+  waited=0
+  recovered=""
   until [ -n "$(find "$PKG" -name node_modules -prune -o -type f -newer "$LIVE/.started" -print 2>/dev/null | head -n 1)" ]; do
+    if [ "$STAGE" -lt 3 ] && [ "$waited" -ge "$RECOVER_AFTER" ]; then
+      recover && { recovered=1; break; }
+    fi
     sleep 3 & wait $!
+    waited=$((waited + 3))
   done
+  [ -z "$recovered" ] && STAGE=0
 done
 `;
 

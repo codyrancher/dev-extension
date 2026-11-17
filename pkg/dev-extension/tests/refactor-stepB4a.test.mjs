@@ -323,7 +323,9 @@ test('the check parts keep the ids and what each run said, cut where the answer 
   assert.deepEqual(PART_FROM.statuses(STATUS).statuses[0], {
     id: 21, context: 'ci/jenkins', state: 'failure', description: 'Jenkins said no', created_at: '2026-11-14T10:00:00Z', target_url: 'https://ci/1',
   });
-  assert.deepEqual(PART_SHAPE, { meta: 2, checkRuns: 2, statuses: 2 });
+  assert.deepEqual(PART_SHAPE, {
+    meta: 2, checkRuns: 2, statuses: 2, reviews: 2,
+  });
   assert.equal(partCurrent('checkRuns', { value: {} }), false, 'held from before: read again without its ETag');
   assert.equal(partCurrent('checkRuns', { shape: 2 }), true);
   assert.equal(partCurrent('files', { value: [] }), true, 'a part whose shape never changed');
@@ -399,6 +401,9 @@ function fakeGithub({ refuseMerge = false } = {}) {
       }
       if (/issue\(number: \$number\)/.test(query)) {
         return answer(json(200, { data: { repository: { issue: variables.number === 9 ? gh.issue : null } } }));
+      }
+      if (/reviewThreads/.test(query)) {
+        return answer(json(200, { data: { repository: { pullRequest: variables.number === 5 ? { reviewThreads: { nodes: gh.threads || [] } } : null } } }));
       }
       const data = { rateLimit: { remaining: 4900, resetAt: '2026-11-14T11:00:00Z' } };
 

@@ -1,5 +1,5 @@
-// Live dev Phase 3: the live UIPlugin, the served wrapper's fallback check, the pill and the switch
-// (docs/live-dev/plan.md §6.2-6.5, decision A, and "Phase 3, as built").
+// Live dev Phase 3: the live UIPlugin, the served wrapper's fallback check, the badge and the switch
+// (docs/live-dev/plan.md §6.2-6.5, decision A, "Phase 3, as built" and "Always on").
 //
 // What is checked here, in node (the Chrome rig, scripts/livedev-p2-rig.sh, runs the real bundles):
 //   - the URL fix first: `?dev-channel=` taken out of the route the shell navigates to first, so its router never
@@ -10,9 +10,10 @@
 //     its body, created as the person through Steve once a build is served, once per binding, never by a live build;
 //   - dev-api's patch and delete, by name only, on the Lease holder, from the stop, the sweep and the start;
 //   - the Role's rules: get, patch and delete on that one name, no create;
-//   - the lease renewed from a visible live tab only;
+//   - nothing leasing the build any more (always on, 2026-11-16): no tab renews it, and no tab starts it;
 //   - the served wrapper's fallback check, run in a VM as a tab runs it;
-//   - the pill: the stable tab's offer (admin only), Open live tab, Live, LIVE #n and "#n+1 ready";
+//   - the badge: "Live" in a live tab and nothing in a stable one, and the Dev menu's moves (Open live tab,
+//     switch to live) that took over the stable tab's offer;
 //   - static: no browser host function kept as a property in live-feed.ts; the sizes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,14 +26,11 @@ import { spawn } from 'node:child_process';
 import { stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { LIVE_LIBRARY, LIVE_SERVE, LIVE_TOOL_KIND, liveConfigFiles } from '../live-tool.mjs';
+import { LIVE_LIBRARY, LIVE_SERVE, liveConfigFiles } from '../live-tool.mjs';
 import {
   LIVE_PLUGIN_NAME, LIVE_PLUGIN_NAMESPACE, LIVE_PLUGIN_VERSION, LIVE_PLUGIN_REPOS, LIVE_PLUGIN_RULES,
   livePluginEndpoint, livePluginNamespaceOf, livePluginBody, livePluginState, livePluginAction, livePluginWanted,
 } from '../live-plugin.mjs';
-import {
-  liveNewsOf, liveRenewDue, LIVE_RENEW_BELOW_MS, LIVE_RENEW_CHECK_MS, LIVE_RENEW_MINUTES,
-} from '../live-feed.mjs';
 import { LIVE_SLOT_REPOS, liveSlotRecord, liveSlotUrl } from '../dev-api/live-slot.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { SITES } from './page-write-sites.mjs';
@@ -41,6 +39,7 @@ import { livedevP3Share, LIVEDEV_P3_SCATTERED, LIVEDEV_P1_DEV_API } from './live
 import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
 import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
 import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
+import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
 import { shellStore } from './shell-store.mjs';
 import { page, chromeTimers } from './live-page.mjs';
 
@@ -70,11 +69,6 @@ process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }));
 fs.copyFileSync(path.join(PKG, 'live-tool.mjs'), path.join(scratch, 'live-tool.mjs'));
 fs.copyFileSync(path.join(PKG, 'live-plugin.mjs'), path.join(scratch, 'live-plugin.mjs'));
 fs.copyFileSync(path.join(PKG, 'live-feed.mjs'), path.join(scratch, 'live-feed.mjs'));
-// Phase 3b: live-feed.ts makes the Dev menu's New experiment from live-menu.mjs's request.
-fs.copyFileSync(path.join(PKG, 'live-menu.mjs'), path.join(scratch, 'live-menu.mjs'));
-// Phase 5a: live-menu.mjs says the release pin, from release-pin.mjs's rules.
-fs.copyFileSync(path.join(PKG, 'release-pin.mjs'), path.join(scratch, 'release-pin.mjs'));
-fs.copyFileSync(path.join(PKG, 'workspace-identity.mjs'), path.join(scratch, 'workspace-identity.mjs'));
 fs.writeFileSync(path.join(scratch, 'channel.mjs'), stripTypeScriptTypes(read('channel.ts')));
 fs.writeFileSync(path.join(scratch, 'index.mjs'), stripTypeScriptTypes(read('index.ts')).replace(/^import type [^\n]*\n/m, '').replace('from \'./channel\'', 'from \'./channel.mjs\''));
 // live-feed.ts with the page's roads replaced by stubs that record what the feed asks of them.
@@ -317,8 +311,8 @@ test('a live build that claims the page and throws, with the parameter present: 
     live2.gate({ id: 'live' }, tab.internal);
     assert.deepEqual(started, ['stable'], 'stable starts; the live bundle declines (and its wrapper would not have run it)');
     assert.equal(p2.log.reloads + p2.log.navigations.length, 0, 'no second reload');
-    assert.equal(p2.pill().state, 'fallback');
-    assert.match(p2.pill().text, /the live build failed to start: boom/);
+    // A tab that fell back is a stable tab: no badge, and the reason kept on __devChannel.
+    assert.equal(p2.pill(), null);
     assert.deepEqual(JSON.parse(JSON.stringify(p2.window.__devChannel)), { active: 'stable', wanted: 'live', fallback: 'the live build failed to start: boom' });
     assert.equal(p2.at.search, '');
   } finally {
@@ -398,15 +392,16 @@ test('a tab creates it as the person, through Steve, once the slot serves a buil
   }
 });
 
-test('Start from the owner\'s tab: the tool through the tools route, then the tab follows the slot and creates the UIPlugin when the build is served', async() => {
+test('an admin\'s stable tab follows the always-on build and creates the UIPlugin when a build is served; it starts nothing', async() => {
   const p = page();
   const tab = onPage(p, { admin: true });
 
   try {
     const { feed } = await bundleFor('stable');
 
-    await feed.startLiveSlot('lte-dx-p3');
-    assert.deepEqual(tab.stubs.tools, [['start', 'lte-dx-p3', LIVE_TOOL_KIND, 90]]);
+    // There is no Start any more: dev-api keeps the build running, and every admin's stable tab follows it.
+    assert.equal(feed.startLiveSlot, undefined);
+    feed.startLiveFeed();
     assert.deepEqual(tab.stubs.watches.map((w) => w.path), ['/live']);
     const [w] = tab.stubs.watches;
 
@@ -417,7 +412,7 @@ test('Start from the owner\'s tab: the tool through the tools route, then the ta
     await settle();
     assert.equal(tab.stubs.fetched.length, 1);
     assert.equal(tab.stubs.fetched[0].init.method, 'POST');
-    // Started from a tab, or by a page that is gone: every admin's stable tab follows, so the next one creates it.
+    assert.deepEqual(tab.stubs.tools, [], 'no tool started, stopped or renewed');
     feed.startLiveFeed();
     assert.equal(tab.stubs.watches.length, 1, 'one watch per tab');
   } finally {
@@ -566,24 +561,12 @@ test('the Role: get, patch and delete on the one name in cattle-ui-plugin-system
   assert.deepEqual(SITES['live-feed.ts:createLivePlugin'], ['install']);
 });
 
-// ── 4. The lease, from a visible live tab only ──────────────────────────────────────────────────
+// ── 4. Nothing leases the build ────────────────────────────────────────────────────────────────
+//
+// A visible live tab renewed the slot's lease, which was what ended a slot nobody looked at (liveRenewDue). The build
+// is always on since 2026-11-16: the sweep never ends its lease (tests/live-always.test.mjs), so no tab renews it.
 
-test('liveRenewDue: a visible live tab, a held slot, a lease running down, not too often', () => {
-  const now = Date.parse('2026-11-15T12:00:00Z');
-  const r = (minutesLeft) => record({ expires: new Date(now + minutesLeft * 60_000).toISOString() });
-
-  assert.equal(liveRenewDue({ live: true, visible: true, record: r(30), now }), 'lte-dx-p3');
-  assert.equal(liveRenewDue({ live: true, visible: false, record: r(30), now }), '', 'hidden');
-  assert.equal(liveRenewDue({ live: false, visible: true, record: r(30), now }), '', 'a stable tab');
-  assert.equal(liveRenewDue({ live: true, visible: true, record: r(LIVE_RENEW_BELOW_MS / 60_000 + 5), now }), '', 'plenty left');
-  assert.equal(liveRenewDue({ live: true, visible: true, record: r(30), now, lastAt: now - 60_000 }), '', 'asked a minute ago');
-  assert.equal(liveRenewDue({ live: true, visible: true, record: r(30), now, lastAt: now - LIVE_RENEW_CHECK_MS }), 'lte-dx-p3');
-  assert.equal(liveRenewDue({ live: true, visible: true, record: { ...r(30), bound: null }, now }), '', 'nothing holds it');
-  assert.equal(liveRenewDue({ live: true, visible: true, record: record({ removing: true }), now }), '');
-  assert.equal(liveRenewDue({ live: true, visible: true, record: { ...r(30), bound: { workspace: 'w', expires: '' } }, now }), 'w', 'no end said: renewed');
-});
-
-test('a live tab renews the lease while visible, through the tools route, and never while hidden; a stable tab never', async() => {
+test('no tab renews or starts the build: a live tab follows nothing, and a stable tab\'s follow asks only for the UIPlugin', async() => {
   const p = page({ storage: { 'dev.channel': 'live' } });
   const tab = onPage(p);
 
@@ -593,25 +576,10 @@ test('a live tab renews the lease while visible, through the tools route, and ne
     live.gate({ id: 'live' }, tab.internal);
     assert.equal(p.window.__devChannel.active, 'live');
     live.feed.startLiveFeed();
-    const [w] = tab.stubs.watches;
-    const renews = () => tab.stubs.tools.filter((t) => t[0] === 'renew');
+    assert.deepEqual(tab.stubs.watches, [], 'a live build writes nothing the release owns, and follows nothing for it');
+    assert.equal(tab.timers.pending.size, 0, 'no beat');
+    assert.deepEqual(tab.stubs.tools, []);
 
-    assert.equal(w.path, '/live');
-    w.fn(record({ expires: new Date(Date.now() + 30 * 60_000).toISOString() }));
-    assert.deepEqual(renews(), [['renew', 'lte-dx-p3', LIVE_TOOL_KIND, LIVE_RENEW_MINUTES]]);
-    w.fn(record({ expires: new Date(Date.now() + 30 * 60_000).toISOString() }));
-    assert.equal(renews().length, 1, 'not again within the check');
-    // Hidden: its beat goes, and nothing renews.
-    p.setVisible(false);
-    assert.equal(tab.timers.pending.size, 0, 'no timer while hidden');
-    tab.timers.elapse();
-    assert.equal(renews().length, 1);
-    // Back in front, past the check: the beat again, and the beat renews.
-    p.setVisible(true);
-    assert.equal(tab.timers.pending.size, 1);
-    assert.equal([...tab.timers.pending.values()][0].ms, LIVE_RENEW_CHECK_MS);
-
-    // The stable bundle's product in a stable tab follows the slot for the UIPlugin, and renews nothing.
     const p2 = page();
     const tab2 = onPage(p2, { admin: true });
 
@@ -622,29 +590,14 @@ test('a live tab renews the lease while visible, through the tools route, and ne
       stable.feed.startLiveFeed();
       tab2.stubs.watches[0].fn(record({ plugin: 'present', expires: new Date(Date.now() + 10 * 60_000).toISOString() }));
       assert.deepEqual(tab2.stubs.tools, []);
+      assert.equal(tab2.stubs.fetched.length, 0, 'the UIPlugin is there: nothing to ask');
     } finally {
       tab2.done();
     }
   } finally {
     tab.done();
   }
-});
-
-test('a live build in a tab whose live product did not start renews nothing', async() => {
-  const p = page({ storage: { 'dev.channel': 'live', 'dev.channel.fallback': 'it fell back' } });
-  const tab = onPage(p);
-
-  try {
-    const live = await bundleFor('live');
-
-    live.gate({ id: 'live' }, tab.internal);
-    assert.notEqual(p.window.__devChannel.active, 'live');
-    live.feed.startLiveFeed();
-    tab.stubs.watches[0].fn(record({ expires: new Date(Date.now() + 5 * 60_000).toISOString() }));
-    assert.deepEqual(tab.stubs.tools, []);
-  } finally {
-    tab.done();
-  }
+  assert.doesNotMatch(read('live-feed.ts'), /renewTool|startTool|stopTool|visibilitychange/);
 });
 
 // ── 5. The served wrapper ───────────────────────────────────────────────────────────────────────
@@ -734,50 +687,43 @@ test('the served wrapper runs the build only in a tab that will start it: a fall
   }
 });
 
-// ── 6. The pill ─────────────────────────────────────────────────────────────────────────────────
+// ── 6. The badge ────────────────────────────────────────────────────────────────────────────────
+//
+// The pill offered an admin's stable tab Live and Open live tab, and told a live tab "#n+1 ready". Since 2026-11-16 a
+// stable tab draws nothing and a live tab's badge says "Live" and no more; the moves are the Dev menu's.
 
-test('an admin\'s stable tab on a page the live plugin is on gets the pill\'s Live and Open live tab; nobody else', async() => {
+/** The badge's element, or null. */
+const badge = (p) => p.pill()?.el || null;
+
+test('a stable tab draws nothing, admin or not, live plugin on the page or not: going live is the Dev menu\'s', async() => {
   const p = page({ url: '/dashboard/c/local/dev/my-work?a=1#x' });
   const tab = onPage(p, { admin: false });
 
   try {
-    const { gate, liveTabUrl } = await bundleFor('stable');
-    const script = p.addScript(LIVE_LIBRARY);
+    const { gate, liveTabUrl, openLiveTab, switchToLive } = await bundleFor('stable');
 
+    p.addScript(LIVE_LIBRARY);
     p.window.__devLiveConfig = { build: 3 };
     gate({ id: 'stable' }, tab.internal);
     assert.deepEqual(tab.started.map((x) => x.id), ['stable']);
-    assert.equal(p.pill(), null, 'not an admin yet: the schemas have not come');
+    assert.equal(badge(p), null);
     tab.shell.becomeAdmin();
-    assert.deepEqual({ state: p.pill().state, text: p.pill().text, buttons: p.pill().buttons }, { state: 'stable', text: 'STABLE · live #3', buttons: ['live', 'open'] });
+    assert.equal(badge(p), null, 'an admin\'s too: the offer to go live is gone');
+    // The Dev menu's Open live tab and Switch this tab to live, the functions the pill's buttons were.
     assert.equal(liveTabUrl(), '/dashboard/c/local/dev/my-work?a=1&dev-channel=live#x');
-    p.press('open');
+    openLiveTab();
     assert.deepEqual(p.log.opened, [{ to: '/dashboard/c/local/dev/my-work?a=1&dev-channel=live#x', target: '_blank', features: 'noopener' }]);
     assert.equal(p.stored.get('dev.channel'), undefined, 'this tab stays stable');
-    p.press('live');
+    switchToLive();
     assert.equal(p.stored.get('dev.channel'), 'live');
     assert.equal(p.log.reloads, 1);
     assert.ok(p.stored.get('dev.channel.reload'));
-    // A live script that does not load takes the offer with it.
-    script.fire('error');
-    assert.equal(p.pill(), null);
-
-    // No live plugin on the page: no pill, admin or not.
-    const p2 = page();
-
-    globalThis.window = p2.window;
-    globalThis.document = p2.document;
-    const fresh = await bundleFor('stable');
-    const admin = shellStore({ admin: true });
-
-    fresh.gate({ id: 'stable' }, { store: admin.store, app: {} });
-    assert.equal(p2.pill(), null);
   } finally {
     tab.done();
   }
 });
 
-test('a live tab: LIVE #n, then "#n+1 ready" with Reload when the live product hears of it; nothing reloads by itself', async() => {
+test('a live tab: "Live" and nothing more; the live product tells it nothing, nothing reloads by itself, and a click goes back', async() => {
   const p = page({ storage: { 'dev.channel': 'live' } });
   const tab = onPage(p);
 
@@ -791,27 +737,16 @@ test('a live tab: LIVE #n, then "#n+1 ready" with Reload when the live product h
     p.window[LIVE_LIBRARY] = { default() {} };
     stable.gate({ id: 'stable' }, tab.internal);
     assert.deepEqual(JSON.parse(JSON.stringify(p.window.__devChannel)), { active: 'live', wanted: 'live', build: 7 });
-    assert.deepEqual([p.pill().state, p.pill().text, p.pill().buttons], ['live', 'LIVE #7', ['stable']]);
+    const el = badge(p);
 
-    // The live product's feed hears the slot and tells the pill; the pill is the stable gate's.
+    assert.deepEqual([el.dataset.state, el.textContent, el.children.length], ['live', 'Live', 0], 'no build number, no news, no buttons');
+    // The live product follows nothing for it: a newer build is the Dev menu's to say.
     live.feed.startLiveFeed();
-    const [w] = tab.stubs.watches;
-
-    w.fn(record({ serving: 7, build: 8, state: 'building' }));
-    assert.equal(p.pill().text, 'LIVE #7 · #8 building');
-    w.fn(record({ serving: 7, build: 8, state: 'failed' }));
-    assert.equal(p.pill().text, 'LIVE #7 · #8 failed', 'a broken build leaves the tab on #7');
-    w.fn(record({ serving: 9, build: 9, state: 'ok' }));
-    assert.deepEqual([p.pill().text, p.pill().buttons], ['LIVE #7 · #9 ready', ['reload', 'stable']]);
-    assert.equal(p.log.reloads, 0, 'decision 6: the prompt is the whole mechanism');
-    p.press('reload');
+    assert.deepEqual(tab.stubs.watches, []);
+    assert.equal(p.log.reloads, 0);
+    el.fire('click');
+    assert.equal(p.stored.get('dev.channel'), 'stable');
     assert.equal(p.log.reloads, 1);
-    w.fn({ ...record(), bound: null, state: 'off' });
-    assert.equal(p.pill().text, 'LIVE #7 · the live slot stopped');
-    // The news is the slot's, slimmed: nothing else of the record reaches the pill.
-    assert.deepEqual(liveNewsOf(record({ serving: 9, build: 10, state: 'failed' })), {
-      serving: 9, build: 10, state: 'failed', held: true,
-    });
   } finally {
     tab.done();
   }
@@ -832,14 +767,15 @@ test('live-feed.ts keeps no browser host function as a property, calls timers ba
     }
   }
   assert.match(read('main.ts'), /whenLoggedIn\(startLiveFeed\);/);
-  // The live product never draws the pill: it hands the news to the stable gate's.
+  // The live product never draws the badge: it is the stable gate's, the way back a broken live build cannot take down.
   assert.doesNotMatch(read('live-feed.ts'), /drawPill|dev-channel-pill/);
 });
 
-test('the roads Phase 3 takes are the aggregator\'s already: no aggregator change', () => {
-  assert.equal(uiAggDevApiAllowed('POST', '/tools/lte-dx-p3/extension-live'), true, 'Start');
-  assert.equal(uiAggDevApiAllowed('DELETE', '/tools/lte-dx-p3/extension-live'), true, 'Stop');
-  assert.equal(uiAggDevApiAllowed('POST', '/tools/lte-dx-p3/extension-live/renew'), true, 'a live tab\'s renewal');
+test('the roads Phase 3 took are the aggregator\'s still: no aggregator change, and dev-api refuses the slot on them', () => {
+  // The aggregator forwards the tools' writes as it did; dev-api answers the live kind with 409 since it is always on.
+  assert.equal(uiAggDevApiAllowed('POST', '/tools/lte-dx-p3/extension-live'), true, 'what was Start');
+  assert.equal(uiAggDevApiAllowed('DELETE', '/tools/lte-dx-p3/extension-live'), true, 'what was Stop');
+  assert.equal(uiAggDevApiAllowed('POST', '/tools/lte-dx-p3/extension-live/renew'), true, 'what was a live tab\'s renewal');
   assert.doesNotMatch(read('ui-aggregator-api/dev-api-writes.mjs'), /uiplugin/i);
 });
 
@@ -851,7 +787,7 @@ test('the sizes: dev-api as sent under its budget, grown by Phase 3\'s pieces an
   // About 332,600 since Phase 5a, whose pieces are measured out below as well.
   assert.ok(devApiAsSent() < 370_000, `about 327,300, about 348,400 since Phase 5b, and about 358,600 since Phase 5c (${ devApiAsSent() })`);
   assert.ok(share > 3_000 && share < 6_000, `Phase 3's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED <= LIVEDEV_P1_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 3's`);
+  assert.ok(devSource.length - share - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= LIVEDEV_P1_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 3's`);
   // The page's pieces are not in dev-api: no tab code, no create.
   assert.ok(!devSource.includes('createLivePlugin') && !devSource.includes('liveRenewDue'));
 });

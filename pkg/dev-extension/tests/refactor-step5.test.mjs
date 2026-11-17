@@ -95,6 +95,8 @@ test('/vpn is read every minute while it is off, settled or up, and every few se
     'an ask the person can answer: the login route publishes when they do');
   assert.equal(vpnWatchEvery({ phase: 'off', asks: [{ who: 'w' }], configured: false }), VPN_BUSY_EVERY_MS,
     'an ask waiting on Settings, which nothing here hears of');
+  assert.equal(vpnWatchEvery({ phase: 'off', asks: [{ who: 'w' }], configured: null }), VPN_BUSY_EVERY_MS,
+    'an ask while the store could not be read: read again as soon, not a minute on');
   assert.equal(vpnWatchEvery(undefined), VPN_IDLE_EVERY_MS, 'before the first answer');
   assert.ok(VPN_IDLE_EVERY_MS >= 60_000 && VPN_BUSY_EVERY_MS <= 5_000);
 });
@@ -306,6 +308,56 @@ test('the wiring: every write of vpn.json goes through vpnWriteDoc, and logins a
   assert.match(login, /\} finally \{\n\s*vpnLoggingIn--;\n\s*vpnChanged\(\);/, 'and as it ends, however it ends');
   assert.match(login, /await vpnWriteDoc\(\{\n\s*\.\.\.doc, asks: \[\], dismissedAt: '', lastLogin:/);
   assert.match(server, /\[\/\^\\\/vpn\$\/, \(status\) => vpnWatchEvery\(status, vpnLoggingIn > 0\)\],/, 'its floor is adaptive');
+});
+
+test('/vpn: a secret store that could not be read is not known rather than four keys missing; the pod\'s own note while it answers', async() => {
+  const status = ({ secrets, live }) => new Function('vpnDoc', 'vpnSecrets', 'vpnControl', 'k8s', 'VPN_SECRETS', 'NAMESPACE', 'VPN_NAME',
+    `${ fnOf('function vpnMissing(') }\n${ between('/**\n * Where the VPN is:', '/** Something wants the lab') }\nreturn vpnStatus();`)(
+    async() => ({ asks: [{ who: 'w', at: '2026-11-17T00:00:00.000Z' }], dismissedAt: '' }),
+    secrets,
+    async() => {
+      if (!live) {
+        throw new Error('no pod');
+      }
+
+      return live;
+    },
+    async() => ({ kind: 'Deployment' }),
+    {
+      username: 'VPN_USERNAME', password: 'VPN_PASSWORD', ca: 'VPN_CA', ta: 'VPN_TLS_AUTH',
+    },
+    'dev-system',
+    'dev-vpn',
+  );
+  const all = async() => ({
+    username: 'u', password: 'p', ca: 'c', ta: 't',
+  });
+
+  const unread = await status({ secrets: async() => Promise.reject(new Error('500 from /api/v1/namespaces/dev-system/secrets')), live: { phase: 'need-login', note: '' } });
+
+  assert.equal(unread.configured, null, 'not known');
+  assert.deepEqual(unread.missing, [], 'and nothing named missing: the keys may well be there');
+  assert.match(unread.secretsUnread, /500 from/);
+  assert.equal(unread.note, '', 'the pod answered, so its word stands, empty or not');
+  assert.equal(vpnWatchEvery(unread), VPN_BUSY_EVERY_MS, 'and read again as soon');
+
+  const some = await status({ secrets: async() => ({ username: 'u', password: '', ca: 'c', ta: '' }), live: { phase: 'need-login', note: 'n' } });
+
+  assert.equal(some.configured, false);
+  assert.deepEqual(some.missing, ['VPN_PASSWORD', 'VPN_TLS_AUTH']);
+  assert.ok(!('secretsUnread' in some));
+
+  const up = await status({ secrets: all, live: { phase: 'connected', note: '', since: 's' } });
+
+  assert.equal(up.configured, true);
+  assert.equal(up.note, '', 'connected: no "Not started" from the fallback');
+  assert.equal((await status({ secrets: all, live: null })).note, 'The VPN pod is starting.', 'no pod answering, a Deployment there');
+
+  // The login reads the store fresh, and a store it cannot read is said as that - never "set them in Settings".
+  const login = fnOf('async function vpnLogin(');
+
+  assert.match(login, /await vpnSecrets\(await ownerOfCaller\(req\), true\)\.catch\(\(e\) => \{\n\s*throw failure\(Number\(e\?\.status\) === 409 \? 409 : 503, `Your secret store could not be read/);
+  assert.doesNotMatch(fnOf('async function vpnSecrets('), /\.catch\(/, 'a failed read is not an empty key');
 });
 
 // ── /tools/<ws> and rancher-master ───────────────────────────────────────────────────────────

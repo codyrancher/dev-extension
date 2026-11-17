@@ -5,7 +5,8 @@
 //     Chrome's do: the URL parameter (saved, then stripped, the rest of the URL as it was), sessionStorage as
 //     the one place the channel is read from, the shared state and its read-only view, the stable gate's
 //     decision in each case (no live plugin, live on its way, live started, live declined, live broken, not
-//     signed in yet), the bounded wait, the fallback note and its reload, the pill and its two actions;
+//     signed in yet), the bounded wait, the fallback note and its reload, and the live badge (a live tab's only:
+//     "Live", top-right, a click back to stable; a stable tab draws nothing since 2026-11-16);
 //   - index.ts run for real over that: which build starts the product, and that a gate in trouble leaves a
 //     stable tab its product;
 //   - the installers' silence: every `install` and `reconciler` site of step C4's table, and every entry point
@@ -144,11 +145,25 @@ function browser({ url = '/dashboard/home', storage = {}, refuseStorage = false 
           throw illegal('appendChild');
         }
         el.children.push(child);
+        child.parent = el;
         if (child.id) {
           elements.set(child.id, child);
         }
 
         return child;
+      },
+      // A live tab that falls back to stable takes its badge off the page.
+      remove() {
+        if (this !== el) {
+          throw illegal('remove');
+        }
+        if (el.parent) {
+          el.parent.children = el.parent.children.filter((c) => c !== el);
+          el.parent = null;
+        }
+        if (el.id && elements.get(el.id) === el) {
+          elements.delete(el.id);
+        }
       },
       addEventListener(type, fn) {
         if (this !== el) {
@@ -199,7 +214,7 @@ function browser({ url = '/dashboard/home', storage = {}, refuseStorage = false 
   };
   // A page answers window[id] with the element of that id until something assigns the name: Chrome's
   // named access, which the gate has to tell from a plugin's global.
-  // The window's own events (Phase 3's news for the pill) and window.open (Open live tab), refusing a wrong `this`.
+  // The window's own events and window.open (Open live tab), refusing a wrong `this`.
   const windowListeners = {};
   const windowOwn = {
     sessionStorage,
@@ -417,10 +432,11 @@ function onPage(page) {
   };
 }
 
+/** The live badge as the person sees it, or null when the page has none: which state drew it, its word, its title. */
 const pill = (page) => {
   const el = page.document.getElementById('dev-channel-pill');
 
-  return el ? { state: el.dataset.state, text: el.children[0]?.textContent, buttons: el.children.slice(1).map((b) => b.dataset.action) } : null;
+  return el ? { state: el.dataset.state, text: el.textContent, title: el.title } : null;
 };
 const view = (page) => JSON.parse(JSON.stringify(page.window.__devChannel ?? null));
 
@@ -584,7 +600,8 @@ test('a live tab with no live plugin (Phase 2 as released): stable starts at onc
     gate({ id: 'stable' }, shellStore().internal);
     assert.equal(tab.started.length, 1);
     assert.deepEqual(view(page), { active: 'stable', wanted: 'live', fallback: NOT_RUNNING });
-    assert.deepEqual(pill(page), { state: 'off', text: `STABLE · ${ NOT_RUNNING }`, buttons: ['stable'] });
+    // A stable tab draws nothing: why it is not live is on __devChannel, and going live is the Dev menu's.
+    assert.equal(pill(page), null);
     assert.equal(page.log.reloads + page.log.navigations.length, 0, 'no reload');
     assert.deepEqual(page.log.timers, []);
     assert.deepEqual(page.log.writes, [], 'nothing kept: the next load looks again');
@@ -650,11 +667,11 @@ test('the live script fails, or does not answer within the bound, or runs and do
       assert.equal(view(page).fallback, expected);
       assert.equal(page.log.reloads, 1, `${ how }: one reload`);
       assert.deepEqual(page.log.navigations, [], 'the parameter was already stripped, so a plain reload');
-      assert.equal(pill(page).state, 'fallback');
+      assert.equal(pill(page), null, 'the waiting badge is taken off as the tab falls back');
     } finally {
       tab.done();
     }
-    // The load after the reload: stable at once, the reason on the pill, and the live build refused.
+    // The load after the reload: stable at once, the reason kept on __devChannel, no badge, and the live build refused.
     const after = browser({ storage: { 'dev.channel': 'live', 'dev.channel.fallback': expected } });
     const next = onPage(after);
 
@@ -667,7 +684,7 @@ test('the live script fails, or does not answer within the bound, or runs and do
       stable.gate({ id: 'stable' }, shellStore().internal);
       assert.deepEqual(next.started.map((p) => p.id), ['stable'], `${ how }: stable alone, whichever ran first`);
       assert.deepEqual(view(after), { active: 'stable', wanted: 'live', fallback: expected });
-      assert.deepEqual(pill(after), { state: 'fallback', text: `STABLE · ${ expected }`, buttons: ['retry', 'stable'] });
+      assert.equal(pill(after), null);
       assert.deepEqual(after.log.timers, [], 'no wait');
       assert.equal(after.log.reloads, 0, 'and no second reload');
     } finally {
@@ -776,7 +793,7 @@ test('a live tab on the login page: nothing starts; after the local sign-in the 
   }
 });
 
-test('a fallback that cannot be kept does not reload: the pill hands the choice to the person', async() => {
+test('a fallback that cannot be kept does not reload: the live badge stays, and its click is the way out', async() => {
   const page = browser({ storage: { 'dev.channel': 'live' } });
   const tab = onPage(page);
 
@@ -791,37 +808,63 @@ test('a fallback that cannot be kept does not reload: the pill hands the choice 
     };
     script.fire('error');
     assert.equal(page.log.reloads, 0);
-    assert.deepEqual(pill(page), { state: 'stuck', text: 'LIVE failed · the live build could not be loaded', buttons: ['stable'] });
+    assert.deepEqual(pill(page), {
+      state: 'stuck', text: 'Live', title: 'The live build did not start (the live build could not be loaded). Click to go back to stable.',
+    });
+    // Storage still refuses, and the click reloads anyway: a tab whose storage takes no channel shows stable.
+    page.document.getElementById('dev-channel-pill').fire('click');
+    assert.equal(page.log.reloads, 1);
   } finally {
     tab.done();
   }
 });
 
-test('the pill: Stable ↩ sets the channel back and reloads without the parameter; Retry live forgets the fallback and reloads', async() => {
+test('the live badge: "Live" in the top-right corner, a click sets the channel back and reloads without the parameter', async() => {
+  const page = browser({ storage: { 'dev.channel': 'live' } });
+  const tab = onPage(page);
+
+  try {
+    const stable = await gateFor('stable');
+    const live = await gateFor('live');
+
+    page.addScript(LIVE_LIBRARY, { ran: true });
+    live.gate({ id: 'live' }, shellStore().internal);
+    stable.gate({ id: 'stable' }, shellStore().internal);
+    const el = page.document.getElementById('dev-channel-pill');
+
+    assert.deepEqual(pill(page), { state: 'live', text: 'Live', title: 'This tab runs the live build. Click to go back to stable.' });
+    assert.equal(el.tagName, 'BUTTON');
+    assert.equal(el.attrs.type, 'button');
+    assert.equal(el.children.length, 0, '"Live" and nothing else: no build number, no news, no buttons');
+    assert.match(el.style.cssText, /position:fixed;top:6px;right:8px/);
+    assert.doesNotMatch(el.style.cssText, /left:|bottom:/);
+    el.fire('click');
+    assert.equal(page.store.get('dev.channel'), 'stable');
+    assert.equal(page.log.reloads, 1);
+    // A Rancher page that wrote the parameter back into the URL: the reload goes to the URL without it.
+    page.window.history.replaceState(null, '', '/dashboard/home?dev-channel=live&a=1');
+    const { reloadPage } = stable;
+
+    reloadPage();
+    assert.deepEqual(page.log.navigations, ['/dashboard/home?a=1']);
+  } finally {
+    tab.done();
+  }
+});
+
+test('Retry live is gone with the pill\'s buttons: the Dev menu\'s switch to live forgets a fallback and reloads', async() => {
   const page = browser({ storage: { 'dev.channel': 'live', 'dev.channel.fallback': 'the live build did not start' } });
   const tab = onPage(page);
 
   try {
-    const { gate, reloadPage } = await gateFor('stable');
+    const { gate, switchToLive } = await gateFor('stable');
 
     gate({ id: 'stable' }, shellStore().internal);
-    const el = page.document.getElementById('dev-channel-pill');
-    const retry = el.querySelector('[data-action="retry"]');
-    const stable = el.querySelector('[data-action="stable"]');
-
-    assert.equal(el.attrs.role, 'status');
-    assert.match(el.style.cssText, /position:fixed;left:8px;bottom:8px/);
-    retry.fire('click');
+    assert.equal(pill(page), null, 'a tab that fell back is a stable tab, and draws nothing');
+    switchToLive();
     assert.equal(page.store.has('dev.channel.fallback'), false);
     assert.equal(page.store.get('dev.channel'), 'live');
     assert.equal(page.log.reloads, 1);
-    stable.fire('click');
-    assert.equal(page.store.get('dev.channel'), 'stable');
-    assert.equal(page.log.reloads, 2);
-    // A Rancher page that wrote the parameter back into the URL: the reload goes to the URL without it.
-    page.window.history.replaceState(null, '', '/dashboard/home?dev-channel=live&a=1');
-    reloadPage();
-    assert.deepEqual(page.log.navigations, ['/dashboard/home?a=1']);
   } finally {
     tab.done();
   }
@@ -963,7 +1006,8 @@ test('every install and reconciler site of step C4\'s table, and every entry poi
     const [file, name] = key.split(':');
 
     assert.match(bodyOf(file, name), GUARD, `${ key } returns first thing in a live build`);
-    assert.match(read(file), new RegExp(`^import \\{ CHANNEL \\} from '${ file.includes('/') ? '\\.\\./' : '\\./' }channel';$`, 'm'), `${ file } has CHANNEL from channel.ts`);
+    // CHANNEL in a named import from channel.ts, alone or beside what else the file takes from it (live-feed.ts's whenManagementReady).
+    assert.match(read(file), new RegExp(`^import \\{ (?:[\\w, ]+, )?CHANNEL(?:, [\\w, ]+)? \\} from '${ file.includes('/') ? '\\.\\./' : '\\./' }channel';$`, 'm'), `${ file } has CHANNEL from channel.ts`);
   }
   // The neutral answers: what a caller of each would make of "nothing was done".
   assert.match(bodyOf('api.ts', 'ensureSourceConfigMap'), /^[^]*?return false;/, 'no source written, so nothing to roll');

@@ -233,9 +233,11 @@ export const PART_FROM = {
   discussion: (comments) => (comments || []).map((c) => ({
     id: c.id, author: c.user?.login, body: c.body, createdAt: c.created_at,
   })),
-  // The id stays: a pending review's comments are read by it.
+  // The id stays: a pending review's comments are read by it. `said` is whether the review has a
+  // summary of its own: one with words and no inline comments is a remark on the conversation tab,
+  // which its author waits to have answered, where an empty one only carries its inline comments.
   reviews: (reviews) => (reviews || []).map((r) => ({
-    id: r.id, author: r.user?.login || '', state: r.state, submittedAt: r.submitted_at || null,
+    id: r.id, author: r.user?.login || '', state: r.state, submittedAt: r.submitted_at || null, said: !!String(r.body || '').trim(),
   })),
   commits: (commits) => (commits || []).map((c) => ({
     sha:     c.sha,
@@ -279,7 +281,43 @@ export const PART_FROM = {
  * is read without its ETag the next time it is read: a 304 would keep the old value for good, and an
  * unchanged check run never answers anything else. 1 for a part not named.
  */
-export const PART_SHAPE = { meta: 2, checkRuns: 2, statuses: 2 };
+export const PART_SHAPE = {
+  meta: 2, checkRuns: 2, statuses: 2, reviews: 2,
+};
+
+/**
+ * A pull request's review threads, which REST does not give: whether each is resolved, and who said
+ * the last word in it. What tells a developer's "the reviewer is waiting on me" from "I am waiting on
+ * the reviewer" - a thread's last word somebody else's and nobody has resolved it - which the inline
+ * comments alone cannot, since a thread a reviewer resolved looks the same as one still open.
+ *
+ * Read with GraphQL beside the comments part, whenever that is read: a thread resolved moves no REST
+ * resource, but its PullRequestReviewThreadEvent marks the comments (EVENT_PARTS). One point a read.
+ */
+export const GH_THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100) { nodes { isResolved isOutdated comments(last: 1) { nodes { author { login } createdAt } } } }
+    }
+  }
+}`;
+
+/** The threads part from the query's answer; null when the answer has no pull request in it. */
+export function threadsFrom(data) {
+  const nodes = data?.repository?.pullRequest?.reviewThreads?.nodes;
+
+  if (!Array.isArray(nodes)) {
+    return null;
+  }
+
+  return nodes.map((t) => {
+    const last = t?.comments?.nodes?.[0] || {};
+
+    return {
+      resolved: !!t?.isResolved, outdated: !!t?.isOutdated, lastAuthor: last.author?.login || '', lastAt: last.createdAt || null,
+    };
+  });
+}
 
 export function partShape(name) {
   return PART_SHAPE[name] || 1;
@@ -615,7 +653,11 @@ export function assemblePull(repo, parts, pending = []) {
     discussion:     parts.discussion || [],
     // Every review submitted, whoever submitted it and from wherever: a review left on GitHub
     // itself counts as submitted.
-    reviews:        reviews.filter((r) => r.state !== 'PENDING').map((r) => ({ author: r.author, state: r.state, submittedAt: r.submittedAt })),
+    reviews:        reviews.filter((r) => r.state !== 'PENDING').map((r) => ({
+      author: r.author, state: r.state, submittedAt: r.submittedAt, said: !!r.said,
+    })),
+    // Only once read: no threads is a fact about the pull request, threads not read yet is not.
+    ...(Array.isArray(parts.threads) ? { threads: parts.threads } : {}),
   };
 }
 

@@ -18,8 +18,9 @@ lets you `/resume` a conversation somebody had in another tab; which one is your
 `/workspace/sessions/<session>.id`. Your session is a tmux session: whoever opened it can close
 the panel, close the browser, or reload the page, and you keep running.
 
-`node`, `npm`, `yarn`, `git`, `curl`, `tmux` and `kubectl` are here. There is no extension source
-in this pod - `/workspace` is yours, not anybody's tree.
+`node`, `npm`, `yarn`, `git`, `curl`, `tmux` and `kubectl` are here. `/workspace` is yours, not
+anybody's tree. Every workspace's tree is mounted at `/workspaces/<name>`, and one of them,
+`lte-live`, is the Dev extension's live build: yours to work on when asked (below).
 
 ## Who you are, and what that reaches
 
@@ -110,6 +111,39 @@ token expires twelve hours after the last time somebody did. Both look the same 
 from Rancher, and `kubectl` failing to authenticate. Say so rather than working around
 it - the fix is for somebody to open the panel, which re-mints it.
 
+## The live build of the Dev extension
+
+The Dev extension - the pages you were opened from, this drawer included - has a live build that is
+always running. It builds one checkout, **`/workspaces/lte-live/dashboard`** (the workspace `lte-live`,
+a checkout of `codyrancher/dev-extension-priv`), on every save, and serves the last build that
+compiled. Any tab the person switches to live (the Dev menu's Live dev section, or
+`?dev-channel=live` on a dashboard URL) runs that build, and shows a "Live" badge in its top-right
+corner. Nobody starts or stops it: dev-api keeps it running, and makes `lte-live` from main if it is
+not there. So when the person asks you to change the Dev extension, this is where you do it, and
+they see the change in a live tab within seconds of your save.
+
+- **Read the checkout's own guide first**: `/workspaces/lte-live/dashboard/pkg/dev-extension/CLAUDE.md`.
+  It says where everything is, the generators to run after a change, the tests, the size budgets,
+  the rules, and how to check a change in a live tab. It is right about that repository wherever
+  this file is not.
+- **Edit the files where they are**: the tree is mounted here. **Run commands in `lte-live`'s pod**,
+  where its toolchain, its git credentials and its identity are:
+  `cd /workspaces/lte-live/dashboard && /workspaces/lte-live/bin/dev-shell 'git status'` (the command
+  runs from the directory you are in). git run here, as this pod's user, refuses the tree as
+  somebody else's.
+- **How the build is**: `curl -s "$API/live"` - `state` (waiting, building, ok, failed), `build.build`,
+  `build.serving` and the first `errors`. A failed build leaves the one before it served, so a live
+  tab is never blank because of your typo; read the error and fix it.
+- **When it stays broken** for ten minutes with nothing changed, the build goes back a step on its
+  own: the uncommitted changes into a stash (`git stash list`, `git stash pop`), then the last
+  commit, then origin/main with the old commit kept as the branch `live/failed-<time>`. Say so if
+  you find your work stashed.
+- **Ship only when the person asks.** The checklist is the guide's "Ship" section, and its last step,
+  `POST $API/live/shipped`, goes through `lte-live`'s `dev-shell`, since dev-api takes it only from
+  that workspace. Never `scripts/publish-local.sh` or `install-local.sh`.
+- `lte-live` may have conversations of its own, in its workspace page. If one is working, say so
+  before you edit the same files.
+
 ## Attribution
 
 Commits and pull requests you make from here are codyrancher's own work, and nothing may suggest
@@ -136,7 +170,8 @@ merge.
   watching the page it serves, and a restart costs them minutes of install and compile as well
   as whatever they were looking at.
 - **Do not edit an extension's tree without being asked to.** Each of those pods has its own
-  claude working in it. Two agents editing one tree is how a change gets half reverted.
+  claude working in it. Two agents editing one tree is how a change gets half reverted. A request
+  to change the Dev extension is a request to edit `lte-live`'s (above).
 - You are acting as a named person. Reading is free. Before you change or delete something that
   was not yours, say what you are about to do - it will be recorded as them having done it.
 - Nothing in `/workspace` reaches a repository by itself. If you are asked to make something

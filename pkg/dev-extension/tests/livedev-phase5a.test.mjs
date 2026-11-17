@@ -28,6 +28,7 @@ import { DEV_API_LOADER, devApiSource, devApiAsSent } from './dev-api-shipped.mj
 import { livedevP5aShare, LIVEDEV_P5A_SCATTERED, LIVEDEV_P4_DEV_API } from './livedev-p5a-share.mjs';
 import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
 import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
+import { afterP5bShare, AFTER_P5B_SCATTERED, AFTER_P5B_AGGREGATOR } from './after-p5b-share.mjs';
 import { pageFiles, ENCLOSING, NOT_A_NAME, WRITE_SITE, SITES } from './page-write-sites.mjs';
 import {
   variantFile, load, stampedBy, PIN_PATH, K,
@@ -755,14 +756,14 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5a\'s piece
   const generated = read('ui-aggregator-api.generated.ts');
   const shipped = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
 
-  assert.equal(JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length, 91_420, 'ui-aggregator-api as the PUT carries it: 580 bytes left of 92,000, untouched');
+  assert.equal(JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length - AFTER_P5B_AGGREGATOR, 91_420, 'ui-aggregator-api as the PUT carries it: 580 bytes left of 92,000, untouched (what came after Phase 5b measured out)');
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   assert.ok(devApiAsSent() < 370_000, `about 332,600, about 348,400 since Phase 5b, and about 358,600 since Phase 5c (${ devApiAsSent() })`);
   const devSource = devApiSource();
   const share = livedevP5aShare(devSource);
 
   assert.ok(share > 10_000 && share < 16_000, `Phase 5a's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED <= LIVEDEV_P4_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 5a's`);
+  assert.ok(devSource.length - share - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= LIVEDEV_P4_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 5a's`);
   assert.ok(DEV_API_LOADER.length < 4_000, `the loader is ${ DEV_API_LOADER.length } bytes`);
   for (const name of ['function releaseCopyMount(', 'function releaseCopyKeep(', 'function releaseCopySweep(', 'function releaseCopyList(', 'async function releaseCopyTick(', 'function releaseCopyAnswer(']) {
     assert.ok(devSource.includes(name), name);

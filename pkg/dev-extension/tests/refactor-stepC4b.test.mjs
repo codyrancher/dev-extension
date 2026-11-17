@@ -57,6 +57,9 @@ import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
 import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
 import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
 import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
+import {
+  afterP5bShare, AFTER_P5B_SCATTERED, afterP5bExtShare, AFTER_P5B_EXT_SCATTERED,
+} from './after-p5b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -452,6 +455,18 @@ test('the guard: the person the front proxy named, and only them, whatever the r
     assert.equal(someone.status, 403);
     assert.match(someone.body.message, /a secret store is written only by its own person: local---user-r4mdd is not one of u-other's principals/);
     assert.equal(state.seen.length, 1);
+    // Signed in with GitHub: Rancher forwards that provider's principal alone, and the store the page names
+    // after the user's first principal (local://user-r4mdd) is still theirs.
+    const github = await ask(port, ca, { at: STORE, headers: { ...person, 'X-Remote-Extra-Principalid': 'github_user://55104481', 'X-Remote-Extra-Username': 'codyrancher' }, body: { data: { GH_TOKEN: 'bmV3' } } });
+
+    assert.equal(github.status, 200, JSON.stringify(github.body));
+    assert.equal(state.seen.length, 2);
+    assert.equal(state.seen[1].path, `/api/v1/namespaces/dev-system/secrets/dev-secrets-${ OWNER }`);
+    // And u-other signed in with GitHub is no closer to user-r4mdd's store.
+    const otherGithub = await ask(port, ca, { at: STORE, headers: { ...person, 'X-Remote-User': 'u-other', 'X-Remote-Extra-Principalid': 'github_user://1' }, body: { data: { GH_TOKEN: 'bmV3' } } });
+
+    assert.equal(otherGithub.status, 403);
+    assert.equal(state.seen.length, 2);
     // A service account, or a member of system:masters, is not acted as (impersonate.mjs): nothing sent.
     for (const who of [{ 'X-Remote-User': 'system:serviceaccount:dev-system:x' }, { 'X-Remote-Group': ['system:masters'] }]) {
       const refused = await ask(port, ca, { at: STORE, headers: { ...person, ...who }, body: { data: { GH_TOKEN: 'bmV3' } } });
@@ -459,12 +474,12 @@ test('the guard: the person the front proxy named, and only them, whatever the r
       assert.equal(refused.status, 403);
       assert.ok(!refused.body[UI_AGG_ANSWERED_BY], 'the process\'s own refusal is not the apiserver\'s');
     }
-    assert.equal(state.seen.length, 1);
+    assert.equal(state.seen.length, 2);
     // A body over the limit: 413, nothing sent.
     const big = await ask(port, ca, { at: STORE, body: { data: { GH_TOKEN: 'A'.repeat(UI_AGG_KUBE_BODY_LIMIT) } } });
 
     assert.equal(big.status, 413);
-    assert.equal(state.seen.length, 1);
+    assert.equal(state.seen.length, 2);
   } finally {
     await agg.stop();
     await apiserver.close();
@@ -1137,9 +1152,11 @@ test('the process makes C4b\'s calls through one function, entered only with a v
 
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   assert.ok(share > 3_500 && share < 6_500, `C4b's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED <= C4A_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C4b's`);
+  assert.ok(devSource.length - share - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= C4A_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C4b's`);
   // external-services-api is as B4c left it.
   const ext = read('ext-api.generated.ts');
+  const extSource = JSON.parse(ext.slice(ext.indexOf('= "') + 2, ext.lastIndexOf('";') + 1));
 
-  assert.ok(JSON.parse(ext.slice(ext.indexOf('= "') + 2, ext.lastIndexOf('";') + 1)).length <= 143_846);
+  // But for the review threads read (tests/after-p5b-share.mjs).
+  assert.ok(extSource.length - afterP5bExtShare(extSource) - AFTER_P5B_EXT_SCATTERED <= 143_846);
 });

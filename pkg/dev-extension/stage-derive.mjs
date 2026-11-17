@@ -211,12 +211,80 @@ export function reviewWork(d, agent) {
   return { label: 'not started', tone: 'muted', stage: 'agent', soft: true };
 }
 
+const OPINIONS = ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'];
+
+/**
+ * What on a pull request is waiting on its author: the feedback a developer has to address or
+ * answer. `{ threads, changes, remarks }`: review threads whose last word is a reviewer's, the
+ * reviewers whose change request still stands, and remarks on the conversation tab said since the
+ * author last said anything.
+ *
+ * A push answers none of them. It used to answer all of them - "somebody spoke after my last
+ * comment or commit" - so a rebase, or a fix for one comment of five, put the pull request back to
+ * In review with every other thread still waiting, and the stage said nothing was the author's to
+ * do. That is the reviewer's half of the same mistake (see `afterSubmission`): a commit is work,
+ * not a reply, and a timestamp cannot tell the two apart. What does end the author's turn:
+ *
+ *   - a thread answered in the thread, or resolved, by anyone;
+ *   - a review asked for again: GitHub takes a reviewer off `requested_reviewers` when they submit
+ *     a review, so their name back on the list, after the threads and summaries their review left,
+ *     is the author saying "look again" - which hands those back to the reviewer;
+ *   - for a conversation comment, which takes nobody off the list, the author saying anything later.
+ *
+ * Bots are nobody's turn. Until the store holds a pull request's threads (`d.threads`, read with
+ * GraphQL), its inline comments are counted as remarks, which is the best the comments alone say.
+ */
+export function feedbackOf(d) {
+  const m = d?.meta || {};
+  const author = m.author || '';
+  const other = (login) => !!login && login !== author && !isBot(login);
+  const asked = new Set(m.reviewers || []);
+  const waiting = (login) => other(login) && !asked.has(login);
+  const reviews = [...(d?.reviews || [])].sort((a, b) => (Date.parse(a.submittedAt || '') || 0) - (Date.parse(b.submittedAt || '') || 0));
+  const opinion = new Map();
+
+  for (const r of reviews) {
+    if (OPINIONS.includes(r.state)) {
+      opinion.set(r.author, r.state);
+    }
+  }
+  const changes = [...opinion].filter(([who, state]) => state === 'CHANGES_REQUESTED' && waiting(who)).map(([who]) => who);
+  const held = Array.isArray(d?.threads);
+  const threads = held ? d.threads.filter((t) => !t.resolved && waiting(t.lastAuthor)).length : 0;
+  const inline = (d?.reviewComments || []).filter((c) => !c.pending);
+  const spoke = latest([
+    ...(d?.discussion || []).filter((c) => c.author === author).map((c) => c.createdAt),
+    ...inline.filter((c) => c.author === author).map((c) => c.createdAt),
+    ...reviews.filter((r) => r.author === author).map((r) => r.submittedAt),
+  ]);
+  const remarks = [
+    ...(d?.discussion || []).filter((c) => other(c.author)).map((c) => c.createdAt),
+    // A review's own words, when it has some: an approval's are not something to answer, and a
+    // change request's are its change request, counted once above.
+    ...reviews.filter((r) => r.said && r.state === 'COMMENTED' && waiting(r.author)).map((r) => r.submittedAt),
+    ...(held ? [] : inline.filter((c) => waiting(c.author)).map((c) => c.createdAt)),
+  ].filter((at) => (Date.parse(at || '') || 0) > spoke).length;
+
+  return { threads, changes, remarks };
+}
+
+/** What a developer has to do about their feedback, in a few words: "2 threads to answer · changes requested by a". */
+export function feedbackLabel({ threads, changes, remarks }) {
+  const plural = (n, one) => `${ n } ${ one }${ n === 1 ? '' : 's' }`;
+
+  return [
+    threads ? `${ plural(threads, 'thread') } to answer` : '',
+    changes.length ? `changes requested by ${ changes.join(', ') }` : '',
+    remarks ? `${ plural(remarks, 'comment') } to answer` : '',
+  ].filter(Boolean).join(' · ');
+}
+
 /**
  * A fix workspace (`issue-<n>`): the agent writes the code and opens a PR the person owns.
  *
  * Without a PR the agent is the story. With one: a draft is the person's to read and mark
- * ready (the skills never do), a review from someone else after the last push is theirs to
- * answer, and otherwise the PR waits for a reviewer.
+ * ready (the skills never do), feedback waiting on the author is theirs to address or answer
+ * (feedbackOf), and otherwise the PR waits for a reviewer.
  */
 export function fixWork(d, agent, coded = false) {
   if (!d) {
@@ -243,23 +311,22 @@ export function fixWork(d, agent, coded = false) {
       label: 'ready to merge', tone: 'green', stage: 'merged', stageLabel: 'Approved',
     };
   }
-  const comments = [...(d.discussion || []), ...(d.reviewComments || [])];
-  const others = latest(comments.filter((c) => c.author && c.author !== m.author && !isBot(c.author)).map((c) => c.createdAt));
-  const mine = Math.max(latest(comments.filter((c) => c.author === m.author).map((c) => c.createdAt)), latest((d.commits || []).map((c) => c.date)));
+  // Before the feedback: a closed pull request waits on nobody, whatever was said on it.
+  if (m.state === 'CLOSED') {
+    return {
+      label: '', tone: 'muted', stage: 'merged', stageLabel: 'Closed',
+    };
+  }
+  const feedback = feedbackOf(d);
 
-  if (others > mine) {
-    return { label: 'respond to the review', tone: 'attention', stage: 'feedback' };
+  if (feedback.threads || feedback.changes.length || feedback.remarks) {
+    return { label: feedbackLabel(feedback), tone: 'attention', stage: 'feedback' };
   }
   if (agent === 'working') {
     return { label: '', tone: 'working', stage: m.draft ? 'draft' : 'review' };
   }
   if (m.draft) {
     return { label: 'read it and mark it ready', tone: 'attention', stage: 'draft' };
-  }
-  if (m.state === 'CLOSED') {
-    return {
-      label: '', tone: 'muted', stage: 'merged', stageLabel: 'Closed',
-    };
   }
 
   return { label: 'waiting for a reviewer', tone: 'waiting', stage: 'review' };
@@ -404,10 +471,14 @@ export function stageInputs(d) {
     commits:        (d.commits || []).map((c) => ({ date: c.date, login: c.login || '' })),
     reviewComments: (d.reviewComments || []).map((c) => ({ author: c.author, createdAt: c.createdAt, pending: !!c.pending })),
     discussion:     (d.discussion || []).map((c) => ({ author: c.author, createdAt: c.createdAt })),
-    reviews:        (d.reviews || []).map((r) => ({ author: r.author, state: r.state, submittedAt: r.submittedAt })),
+    reviews:        (d.reviews || []).map((r) => ({
+      author: r.author, state: r.state, submittedAt: r.submittedAt, said: !!r.said,
+    })),
     localComments:  (d.localComments || []).map((c) => ({ submitted_at: c.submitted_at || null })),
     run:            d.run || null,
     viewer:         d.viewer || '',
+    // Only when the store has read them: feedbackOf tells "none" from "not read yet".
+    ...(Array.isArray(d.threads) ? { threads: d.threads.map((t) => ({ resolved: !!t.resolved, lastAuthor: t.lastAuthor || '' })) } : {}),
   };
 }
 

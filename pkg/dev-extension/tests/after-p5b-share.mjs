@@ -1,0 +1,71 @@
+// How much of dev-api's shipped bundle the changes after live dev's Phase 5b added, by the pieces they added whole:
+//
+//   - the developer's feedback stage (stage-derive.mjs): what is waiting on a pull request's author - review threads
+//     whose last word is a reviewer's, a change request still standing, a remark on the conversation tab not answered
+//     - where a push used to answer all of them. `OPINIONS` to the end of `feedbackLabel`;
+//   - live dev always on (the owner's word, 2026-11-16): the keeper that holds the build running on lte-live
+//     (server.mjs, `liveAlwaysHeld` to the end of `liveAlwaysSoon`) and its rules (live-slot.mjs, `LIVE_SLOT_WORKSPACE`
+//     to `LIVE_SLOT_ALWAYS_ON`, and `liveSlotAlwaysStep`);
+//   - the VPN's secret store read (2026-11-17): a store that could not be read is no longer four missing keys, so the
+//     login prompt keeps its code field. `vpnMissing`.
+//
+// The earlier steps' and phases' tests pin the size dev-api shipped at (tests/b4b-share.mjs says why); this measures
+// its own out as they did, so those pins keep saying what they were written to say. What these changed inside code that
+// was already there is AFTER_P5B_SCATTERED. Not a test file itself.
+
+/**
+ * The bytes changed inside code that was already there: fixWork's feedback branch and stageInputs (-68, the rule it
+ * replaced was longer), and the tool routes' refusal, the sweep's exemption, the clock and the /live text, less the
+ * start refusal they replaced: 767 against 0.3.814 (`cbe338eb`) when built. Then the VPN's status and login telling an
+ * unread secret store from a missing key, and the pod's own note while it answers: 983 in all. Held a little above.
+ */
+export const AFTER_P5B_SCATTERED = 1_050;
+
+/**
+ * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
+ * Rancher forwards only the principals of the provider the session was made with (kube-writes.mjs). 44 bytes. The
+ * pins that hold it as step 14 left it subtract this.
+ */
+export const AFTER_P5B_AGGREGATOR = 44;
+
+/** The bytes of `src` from `from` to the end of the function that starts at `last`, which must come after it. */
+function afterP5bPiece(src, from, last) {
+  const at = src.indexOf(from);
+  const head = at < 0 ? -1 : src.indexOf(last, at);
+  const end = head < 0 ? -1 : src.indexOf('\n}\n', head);
+
+  if (at < 0 || end < 0) {
+    throw new Error(`the piece from ${ from } is not where it was`);
+  }
+
+  return end + 3 - at;
+}
+
+/** The bytes of `src` (dev-api's shipped bundle) that the whole pieces are. */
+export function afterP5bShare(src) {
+  const constants = src.indexOf('const LIVE_SLOT_WORKSPACE = ');
+  const constantsEnd = constants < 0 ? -1 : src.indexOf('\n', src.indexOf('const LIVE_SLOT_ALWAYS_ON = ', constants));
+
+  if (constants < 0 || constantsEnd < 0) {
+    throw new Error('the always-on constants are not where they were');
+  }
+
+  return afterP5bPiece(src, 'const OPINIONS = ', 'function feedbackLabel(')
+    + afterP5bPiece(src, 'const liveAlwaysHeld = ', 'function liveAlwaysSoon(')
+    + (constantsEnd + 1 - constants)
+    + afterP5bPiece(src, 'function liveSlotAlwaysStep(', 'function liveSlotAlwaysStep(')
+    + afterP5bPiece(src, 'function vpnMissing(', 'function vpnMissing(');
+}
+
+// external-services-api grew too: the store reads each open pull request's review threads with its comments. Its whole
+// piece is `GH_THREADS_QUERY` to the end of `threadsFrom` (github-store.mjs); what it changed inside code that was
+// already there - the read in readPullItem, a review's `said`, the threads on the assembled pull request, the reviews'
+// shape and the import - is AFTER_P5B_EXT_SCATTERED. The pins that hold it as B4c left it subtract both.
+
+/** The bytes the threads read changed inside external-services-api's existing code: 657 when it was built. Held a little above. */
+export const AFTER_P5B_EXT_SCATTERED = 700;
+
+/** The bytes of `src` (external-services-api's shipped server) that the threads read's whole piece is. */
+export function afterP5bExtShare(src) {
+  return afterP5bPiece(src, 'const GH_THREADS_QUERY = ', 'function threadsFrom(');
+}

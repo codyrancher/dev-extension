@@ -272,6 +272,22 @@ function entry(key) {
  * child could not be run or had to be killed. `input`, when there is one, is the script's stdin:
  * a message to queue is too long for an argument and is no business of a command line.
  */
+/**
+ * A command as an error names it: whole when it is short, and by its program and length when it is
+ * a script carried inline. asPane's commands are a base64 script, and an error that quoted one was
+ * a screenful of base64 in front of the few words that said what went wrong.
+ */
+function commandName(argv) {
+  const text = argv.join(' ');
+
+  return text.length <= 160 ? text : `${ argv[0] } (a ${ text.length }-character script)`;
+}
+
+/** An error whose `reason` says what went wrong without the command: what a reader that knows which command it ran shows. */
+function runFailure(argv, reason) {
+  return Object.assign(new Error(`${ commandName(argv) } ${ reason }`), { reason });
+}
+
 function runScript(argv, timeoutMs = RUN_TIMEOUT_MS, input = undefined) {
   return new Promise((resolve, reject) => {
     let child;
@@ -279,7 +295,7 @@ function runScript(argv, timeoutMs = RUN_TIMEOUT_MS, input = undefined) {
     try {
       child = spawn(argv[0], argv.slice(1), { stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
     } catch (e) {
-      reject(new Error(`could not start ${ argv.join(' ') }: ${ e?.message || e }`));
+      reject(new Error(`could not start ${ commandName(argv) }: ${ e?.message || e }`));
 
       return;
     }
@@ -318,7 +334,7 @@ function runScript(argv, timeoutMs = RUN_TIMEOUT_MS, input = undefined) {
           child.kill('SIGKILL');
         } catch { /* already gone */ }
       }, 2_000).unref?.();
-      finish(reject, new Error(`${ argv.join(' ') } did not finish in ${ timeoutMs }ms`));
+      finish(reject, runFailure(argv, `did not finish in ${ Math.round(timeoutMs / 1000) } s`));
     }, timeoutMs);
 
     const take = (chunk, into) => {
@@ -345,7 +361,7 @@ function runScript(argv, timeoutMs = RUN_TIMEOUT_MS, input = undefined) {
     child.on('error', (e) => finish(reject, new Error(`${ argv[0] }: ${ e?.message || e }`)));
     child.on('close', (code) => {
       if (capped) {
-        finish(reject, new Error(`${ argv.join(' ') } produced more than ${ MAX_OUTPUT } bytes`));
+        finish(reject, runFailure(argv, `wrote more than ${ MAX_OUTPUT / 1024 / 1024 } MiB`));
 
         return;
       }
@@ -3239,7 +3255,8 @@ function openChat(socket, head, {
 
         text = await chatOfGeneration(id, nonce, out);
       } catch (e) {
-        return failed(String(e?.message || e), asked);
+        // The read is the one command this runs, so its reason alone says it: "the read did not finish in 25 s".
+        return failed(e?.reason ? `the read ${ e.reason }` : String(e?.message || e), asked);
       }
       if (!chat.alive) {
         return;
@@ -3276,6 +3293,15 @@ function openChat(socket, head, {
       }
       if (from.sub && at.sub === from.sub && at.soff === from.soff && read.sdata !== null) {
         at.soff = read.ssize;
+      }
+      // A read that stopped at the cap (CHAT_READ_CAP in chat-read.mjs) left the rest of what was
+      // written behind it, and nothing will change on disk to say so: read again as soon as the
+      // spacing allows, until the view has caught up. A first read's tail is not behind - it began
+      // CAP before the end on purpose - which is what its `from` being other than the offset says.
+      const cap = lib.CHAT_READ_CAP || 1048576;
+
+      if ((read.data !== null && read.from === from.off && read.size - from.off >= cap) || (from.sub && read.sdata !== null && read.ssize - from.soff >= cap)) {
+        dirty = true;
       }
       watchFor();
 

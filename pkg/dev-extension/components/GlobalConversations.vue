@@ -15,13 +15,8 @@
 //
 // The conversations are the drawer's own (panelSessions), in the order the drawer last had them,
 // so the same three show up in the same order on both.
-//
-// Above them, a "Live" row: the drawer's pinned Live tab (LivePanel.vue, docs/live-dev/plan.md §11), opened as a layer
-// of its own the way a conversation is. This list is an admin's already (DevSidebar's entry), and the view inside asks
-// again (decision 5).
 import { RcButton } from '@components/RcButton';
 import DevModal from './DevModal.vue';
-import LivePanel from './LivePanel.vue';
 import SplitButton from './SplitButton.vue';
 import PodTerminal from './PodTerminal';
 import { CLI_CHOICES } from '../agent-clis.mjs';
@@ -43,7 +38,7 @@ export default {
   name: 'GlobalConversations',
 
   components: {
-    DevModal, LivePanel, PodTerminal, RcButton, SplitButton
+    DevModal, PodTerminal, RcButton, SplitButton
   },
 
   emits: ['close'],
@@ -63,8 +58,6 @@ export default {
       draft:      '',
       /** The conversation open over the list, by id, or '' for none. */
       chat:       '',
-      /** Whether the Live view is open over the list: a layer like a conversation. */
-      live:       false,
       /** How many of this component's layers have an entry in history: 0, 1 or 2. */
       entries:    0,
       timer:      null,
@@ -127,9 +120,8 @@ export default {
       if (this.entries) {
         this.entries -= 1;
       }
-      if (this.chat || this.live) {
+      if (this.chat) {
         this.chat = '';
-        this.live = false;
 
         return;
       }
@@ -138,7 +130,7 @@ export default {
 
     /** Close the top layer: back through its history entry if it has one, directly if not. */
     back() {
-      const layers = this.chat || this.live ? 2 : 1;
+      const layers = this.chat ? 2 : 1;
 
       if (this.entries >= layers) {
         history.back();
@@ -195,13 +187,6 @@ export default {
     open(session) {
       this.renaming = '';
       this.chat = session.id;
-      this.push();
-    },
-
-    /** The Live view, over the list, as a conversation opens. */
-    openLive() {
-      this.renaming = '';
-      this.live = true;
       this.push();
     },
 
@@ -318,17 +303,6 @@ export default {
       >
         {{ error }}
       </p>
-      <button
-        type="button"
-        class="global-convs__live"
-        data-testid="phone-live-row"
-        @click="openLive"
-      >
-        <span class="global-convs__dot global-convs__dot--live" />
-        <span class="global-convs__name">Live</span>
-        <span class="global-convs__what">ask, the build's log, the changes</span>
-        <i class="icon icon-chevron-right global-convs__go" />
-      </button>
       <p
         v-if="loading && !sessions.length"
         class="global-convs__note"
@@ -396,19 +370,6 @@ export default {
         New conversation
       </SplitButton>
     </div>
-  </DevModal>
-  <!-- The drawer's Live tab, over the list as a conversation is. Taking the person to the experiment closes both. -->
-  <DevModal
-    v-if="live"
-    size="large"
-    title="Live"
-    @close="back"
-  >
-    <LivePanel
-      class="global-convs__live-panel"
-      shown
-      @close="$emit('close')"
-    />
   </DevModal>
   <!--
     The conversation, over the list rather than instead of it, so closing it lands back on the
@@ -526,45 +487,6 @@ export default {
 .global-convs__dot--working  { background: var(--status-running, var(--primary)); }
 .global-convs__dot--input    { background: var(--status-asking, var(--warning)); }
 .global-convs__dot--finished { background: var(--status-done, var(--success)); }
-
-/*
- * The Live row: a conversation row's height and dot, with what is behind it said under the name. A plain button, so
- * its line-height is set here against Rancher's 40px button rule.
- */
-.global-convs__live {
-  display:       flex;
-  align-items:   center;
-  gap:           10px;
-  width:         100%;
-  box-sizing:    border-box;
-  min-height:    44px;
-  padding:       0 4px 0 14px;
-  line-height:   1.4;
-  border:        1px solid var(--border);
-  border-radius: var(--border-radius, 4px);
-  background:    var(--body-bg);
-  color:         var(--body-text);
-  font:          inherit;
-  text-align:    left;
-  cursor:        pointer;
-}
-
-.global-convs__what {
-  flex:          0 1 auto;
-  min-width:     0;
-  overflow:      hidden;
-  text-overflow: ellipsis;
-  white-space:   nowrap;
-  color:         var(--muted);
-  font-size:     12px;
-}
-
-.global-convs__dot--live { background: #b5179e; }
-
-.global-convs__live-panel {
-  flex:       1 1 auto;
-  min-height: 0;
-}
 
 /* Everything the dialog's header does not take, so the transcript scrolls inside it. */
 .global-convs__terminal {

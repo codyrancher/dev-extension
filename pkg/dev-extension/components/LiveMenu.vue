@@ -1,47 +1,35 @@
 <script>
-// The Dev menu's Live section (docs/live-dev/plan.md, "Phase 3b"): start live dev on an experiment workspace, follow
-// its build, switch this tab to live and back, open a live tab, stop it. The owner's alone (decision 5: admins only).
+// The Dev menu's Live section (docs/live-dev/plan.md, "Phase 3b" and "Always on"): the live build's state, switching this
+// tab to live and back, opening a live tab, and a newer build ready in a live tab; and the release dev-api's runner is on
+// (Phases 5b and 5c: its build, its install by an admin page, the checks after it, a rollback) with the release pin and
+// the owner's Clear, which the drawer's Ship view drew until the Live tab went. The owner's alone (decision 5: admins
+// only). The build itself is always on (the owner's word, 2026-11-16): dev-api keeps it running on lte-live, so nothing
+// here starts, stops or makes an experiment, and nothing here leases it.
 //
 // A convenience, drawn by whichever product runs in this tab, which in a live tab is the branch's own code and may be
-// broken. So everything here that moves a tab is channel.ts's, the same functions as the pill's, and the stable gate's
-// pill stays the guaranteed way back. The slot is started by live-feed.ts's startLiveSlot, the one Start the Tools
-// strip uses too, and what the section says is live-menu.mjs's, from dev-api's /live as its hub pushes it.
+// broken. So everything here that moves a tab is channel.ts's, the same function as the live badge's, and the stable
+// gate's badge stays the guaranteed way back. What the section says is live-menu.mjs's, from dev-api's /live as its hub
+// pushes it.
 //
 // Mounted only while the menu is open (the popover renders its content then), so the /live watch it holds lasts as
 // long as somebody is looking; an admin's stable tab follows /live anyway (live-feed.ts), so it costs no extra read.
 import { isAdminUser } from '@shell/store/type-map';
 import { watch as watchApi } from '../events';
-import {
-  listAllWorkspaces, registrarState, releasePin, OUR_VERSION,
-} from '../api';
-import { startLiveSlot, stopLiveSlot, newLiveExperiment } from '../live-feed';
+import { releasePin, OUR_VERSION } from '../api';
 import {
   switchToLive, backToStable, openLiveTab, reloadPage,
 } from '../channel';
 import { liveMenuView, liveTabOf } from '../live-menu.mjs';
+import { liveReleaseView } from '../live-release.mjs';
+import { readReleaseRecord, clearReleasePin } from '../release-install';
 import { LIVE_FEED_EVERY_MS } from '../live-feed.mjs';
 import { DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE } from '../config/constants';
 
 export default {
   name: 'LiveMenu',
 
-  props: {
-    /**
-     * Drawn in the drawer's Live tab (LivePanel.vue) rather than in the dropdown: the same section, laid out across
-     * the tab's width with its moves in a row.
-     */
-    inline: {
-      type:    Boolean,
-      default: false,
-    },
-  },
-
-  /**
-   * `close`: something here took the person elsewhere (the experiment's page), so the menu goes. `view` and `record`:
-   * what the section says and the /live record it says it from, for the drawer's Live tab, which draws its status dot
-   * and reads the build's log and changes from them rather than following /live a second time.
-   */
-  emits: ['close', 'view', 'record'],
+  /** `close`: something here took the person elsewhere (the live workspace's page), so the menu goes. */
+  emits: ['close'],
 
   data() {
     return {
@@ -49,16 +37,15 @@ export default {
       record:   undefined,
       /** This tab's channel. It changes only with a reload, so it is read once. */
       tab:      liveTabOf(window),
-      busy:     '',
-      /** The workspace Start was pressed for, until /live says who holds the slot. */
-      starting: '',
-      error:    '',
-      /** New experiment's name, while the field is open. */
-      naming:   false,
-      name:     '',
       stopLive: null,
       /** The release pin as this page load read it (api.ts releasePin): asked once, for admins, and never again. */
-      pin:      null,
+      pin:        null,
+      /** The release pin as this section last read it (Phase 5c, release-install.ts), and the owner's Clear. */
+      pinRead:    null,
+      pinReadFor: '',
+      unpinning:  false,
+      pinNote:    '',
+      pinError:   '',
     };
   },
 
@@ -81,11 +68,40 @@ export default {
 
     view() {
       return liveMenuView({
-        admin: this.admin, tab: this.tab, record: this.record, rows: registrarState.list?.workspaces || [], starting: this.starting, pin: this.pin, release: OUR_VERSION,
+        admin: this.admin, tab: this.tab, record: this.record, pin: this.pin, release: OUR_VERSION,
       });
     },
 
-    /** The experiment's own page. */
+    /** The release dev-api's runner is on, from /live's `release`: pushed, so nothing here reads it. */
+    release() {
+      return liveReleaseView(this.record?.release);
+    },
+
+    /** The runner's checks after the install that have not passed: the ones worth the menu's room. */
+    failingChecks() {
+      return this.release.checks.filter((check) => !check.ok);
+    },
+
+    /** The pin as this section read it, else as the runner last read it; '' with none. */
+    pinNow() {
+      return this.pinRead ? this.pinRead.pin : String(this.record?.release?.pin?.pin || '');
+    },
+
+    /** The pin's line when the load's own read (view.pin) has none to say: a pin set since this page loaded. */
+    pinLine() {
+      if (this.view.pin || !this.pinNow) {
+        return '';
+      }
+
+      return this.pinRead ? `Pinned to ${ this.pinRead.pin }${ this.pinRead.reason ? `: ${ this.pinRead.reason }` : '' }${ this.pinRead.at ? ` (${ this.pinRead.at })` : '' }` : this.release.pin;
+    },
+
+    /** When the pin is read again: the section opened, and each time the release moves. */
+    pinStamp() {
+      return this.record === undefined ? '' : `${ this.release.state } ${ this.record?.release?.version || '' } ${ this.record?.release?.pin?.pin || '' }`;
+    },
+
+    /** The live workspace's own page. */
     workspaceTo() {
       return {
         name:   WORKSPACE_ROUTE,
@@ -97,13 +113,6 @@ export default {
   },
 
   watch: {
-    view: {
-      immediate: true,
-      handler(view) {
-        this.$emit('view', view);
-      },
-    },
-
     admin: {
       immediate: true,
       handler(admin) {
@@ -112,18 +121,18 @@ export default {
         }
         this.stopLive = watchApi('/live', (record) => {
           this.record = record || null;
-          if (record?.bound) {
-            this.starting = '';
-          }
-          this.$emit('record', this.record);
         }, { every: LIVE_FEED_EVERY_MS });
-        // The experiments come from the registrar, which the sidebar keeps; asked once here in case nothing has yet.
-        listAllWorkspaces().catch(() => undefined);
         // The release pin (Phase 5a): the install read it on load, so this is that read's answer, not another request.
         releasePin().then((pin) => {
           this.pin = pin;
         });
       },
+    },
+
+    pinStamp(stamp) {
+      if (stamp && this.admin) {
+        this.readPin();
+      }
     },
   },
 
@@ -134,56 +143,6 @@ export default {
   methods: {
     has(action) {
       return this.view.actions.includes(action);
-    },
-
-    async run(what, step) {
-      this.busy = what;
-      this.error = '';
-      try {
-        await step();
-      } catch (e) {
-        this.error = e?.message || String(e);
-        this.starting = '';
-      } finally {
-        this.busy = '';
-      }
-    },
-
-    /** Start the slot on an experiment: the Tools strip's own Start (live-feed.ts). */
-    start(workspace) {
-      this.starting = workspace;
-
-      return this.run('start', () => startLiveSlot(workspace));
-    },
-
-    openNaming() {
-      this.naming = true;
-      this.$nextTick(() => this.$refs.name?.focus());
-    },
-
-    /** New experiment: the workspace made as the Create Workspace dialog makes one, then the same Start. */
-    createAndStart() {
-      const typed = this.name.trim();
-
-      if (!typed) {
-        return;
-      }
-
-      return this.run('new', async() => {
-        const made = await newLiveExperiment(this.$store, typed);
-
-        // /live may already have said who holds the slot while the start was answering: then there is nothing to wait for,
-        // and a name left here would read as "starting" again once the slot is stopped.
-        this.starting = this.record?.bound ? '' : made;
-        this.naming = false;
-        this.name = '';
-      });
-    },
-
-    stop() {
-      this.starting = '';
-
-      return this.run('stop', () => stopLiveSlot(this.view.workspace));
     },
 
     // The tab's own moves are channel.ts's, called as they are: each reloads the page, or opens another tab.
@@ -202,6 +161,41 @@ export default {
     reload() {
       reloadPage();
     },
+
+    /** The release pin, read as the person (release-install.ts), once per move of the release. */
+    async readPin(force = false) {
+      const want = this.pinStamp;
+
+      if (!force && want === this.pinReadFor) {
+        return;
+      }
+      this.pinReadFor = want;
+      try {
+        const read = await readReleaseRecord();
+
+        this.pinRead = { pin: read.pin, reason: read.reason, at: read.at };
+      } catch (e) {
+        this.pinRead = null;
+      }
+    },
+
+    /** The owner's Clear: the pin off, as the person, so installs follow the version order from the next page load. */
+    async unpin() {
+      if (this.unpinning) {
+        return;
+      }
+      this.unpinning = true;
+      this.pinError = '';
+      this.pinNote = '';
+      try {
+        this.pinNote = await clearReleasePin();
+        await this.readPin(true);
+      } catch (e) {
+        this.pinError = e?.message || String(e);
+      } finally {
+        this.unpinning = false;
+      }
+    },
   },
 };
 </script>
@@ -210,14 +204,10 @@ export default {
   <div
     v-if="view.show"
     class="live-menu"
-    :class="{ 'live-menu--inline': inline }"
     data-testid="dev-menu-live"
     :data-kind="view.kind"
   >
-    <span
-      v-if="!inline"
-      class="live-menu__head"
-    >Live dev</span>
+    <span class="live-menu__head">Live dev</span>
     <div
       class="live-menu__state"
       data-testid="dev-menu-live-state"
@@ -240,63 +230,77 @@ export default {
       data-testid="dev-menu-live-pin"
       :data-stops="String(view.pinStops)"
     >{{ view.pin }}</span>
+    <span
+      v-if="pinLine"
+      class="live-menu__pin live-menu__pin--stops"
+      data-testid="dev-menu-live-pin-now"
+    >{{ pinLine }}</span>
 
-    <template v-if="view.kind === 'idle'">
-      <button
-        v-for="workspace in view.experiments"
-        :key="`start:${ workspace }`"
-        type="button"
-        class="live-menu__item"
-        data-testid="dev-menu-live-start"
-        :data-workspace="workspace"
-        :disabled="!!busy"
-        :title="`Build ${ workspace }'s pkg/dev-extension on every save, for tabs you switch to live`"
-        @click="start(workspace)"
-      >
-        <i class="icon icon-play" /> <span class="live-menu__label">{{ workspace }}</span>
-      </button>
-      <button
-        v-if="!naming"
-        type="button"
-        class="live-menu__item"
-        data-testid="dev-menu-live-new"
-        :disabled="!!busy"
-        @click="openNaming"
-      >
-        <i class="icon icon-plus" /> New experiment
-      </button>
-      <form
-        v-else
-        class="live-menu__form"
-        @submit.prevent="createAndStart"
-      >
-        <input
-          ref="name"
-          v-model="name"
-          class="live-menu__input"
-          data-testid="dev-menu-live-new-name"
-          placeholder="experiment name"
-          aria-label="The new experiment's name"
-          autocomplete="off"
-          spellcheck="false"
-        >
-        <button
-          type="submit"
-          class="live-menu__go"
-          data-testid="dev-menu-live-create"
-          :disabled="!!busy || !name.trim()"
-        >
-          {{ busy === 'new' ? 'Making…' : 'Start' }}
-        </button>
-      </form>
-    </template>
+    <!-- The release the runner is on (Phases 5b and 5c), when there is one: one line, and what is wrong with it. -->
+    <div
+      v-if="release.state !== 'idle'"
+      class="live-menu__release"
+      data-testid="dev-menu-live-release"
+      :data-state="release.state"
+    >
+      <div class="live-menu__state">
+        <i
+          class="live-menu__dot"
+          :class="`live-menu__dot--${ release.tone }`"
+        />
+        <span
+          class="live-menu__title"
+          data-testid="dev-menu-live-release-title"
+          :title="release.title"
+        >{{ release.title }}</span>
+      </div>
+      <span
+        v-if="release.detail"
+        class="live-menu__detail"
+        data-testid="dev-menu-live-release-detail"
+      >{{ release.detail }}</span>
+      <span
+        v-if="release.install"
+        class="live-menu__detail"
+        data-testid="dev-menu-live-release-install"
+      >{{ release.install }}</span>
+      <span
+        v-for="check in failingChecks"
+        :key="check.name"
+        class="live-menu__detail"
+        data-testid="dev-menu-live-release-check"
+        :data-check="check.name"
+      >{{ check.label }}: not yet{{ check.said ? ` · ${ check.said }` : '' }}</span>
+    </div>
+    <button
+      v-if="pinNow"
+      type="button"
+      class="live-menu__item"
+      data-testid="dev-menu-live-unpin"
+      :disabled="unpinning"
+      title="Take the release pin off: installs follow the version order from the next page load"
+      @click="unpin"
+    >
+      <i class="icon icon-close" /> {{ unpinning ? 'Clearing the pin…' : 'Clear the pin' }}
+    </button>
+    <span
+      v-if="pinError"
+      class="live-menu__pin live-menu__pin--stops"
+      role="alert"
+      data-testid="dev-menu-live-pin-error"
+    >{{ pinError }}</span>
+    <span
+      v-else-if="pinNote"
+      class="live-menu__pin"
+      data-testid="dev-menu-live-pin-note"
+    >{{ pinNote }}</span>
 
     <button
       v-if="has('switch')"
       type="button"
       class="live-menu__item"
       data-testid="dev-menu-live-switch"
-      title="This tab runs the live build after one reload. Back to stable, here or on the pill, undoes it."
+      title="This tab runs the live build after one reload. Back to stable, here or on the Live badge, undoes it."
       @click="switchHere"
     >
       <i class="icon icon-refresh" /> Switch this tab to live
@@ -338,25 +342,6 @@ export default {
     >
       <i class="icon icon-folder" /> <span class="live-menu__label">Open {{ view.workspace }}</span>
     </router-link>
-    <button
-      v-if="has('stop')"
-      type="button"
-      class="live-menu__item live-menu__item--danger"
-      data-testid="dev-menu-live-stop"
-      :disabled="!!busy"
-      title="Stop the live build. The live UIPlugin goes with it, and every tab is back to the released bundle alone."
-      @click="stop"
-    >
-      <i class="icon icon-close" /> {{ busy === 'stop' ? 'Stopping…' : 'Stop live dev' }}
-    </button>
-    <p
-      v-if="error"
-      class="live-menu__error"
-      role="alert"
-      data-testid="dev-menu-live-error"
-    >
-      {{ error }}
-    </p>
   </div>
 </template>
 
@@ -411,6 +396,7 @@ export default {
 
     // The pill's own magenta: the same thing said in the same colour wherever it is said.
     &--live { background: #b5179e; }
+    &--ok { background: var(--success); }
     &--busy { background: var(--warning); }
     &--failed { background: var(--error); }
   }
@@ -460,8 +446,6 @@ export default {
 
     &:hover:not(:disabled) { background: var(--accent-btn); color: var(--link); }
     &:disabled { opacity: 0.55; cursor: default; }
-
-    &--danger { color: var(--error); }
   }
 
   &__label {
@@ -470,113 +454,14 @@ export default {
     text-overflow: ellipsis;
     white-space:   nowrap;
   }
-
-  &__form {
-    display: flex;
-    gap:     var(--dev-space-2);
-    padding: var(--dev-space-2) var(--dev-space-4);
-  }
-
-  &__input {
-    flex:          1 1 auto;
-    min-width:     0;
-    height:        28px;
-    min-height:    0;
-    padding:       0 var(--dev-space-3);
-    line-height:   1.4;
-    border:        1px solid var(--border);
-    border-radius: var(--dev-r-ctl);
-    background:    var(--input-bg, var(--body-bg));
-    color:         var(--body-text);
-    font-size:     13px;
-  }
-
-  &__go {
-    flex:          0 0 auto;
-    height:        28px;
-    min-height:    0;
-    padding:       0 var(--dev-space-4);
-    line-height:   1.4;
-    border:        0;
-    border-radius: var(--dev-r-ctl);
-    background:    var(--primary);
-    color:         var(--primary-text, #fff);
-    font-size:     13px;
-    cursor:        pointer;
-
-    &:disabled { opacity: 0.55; cursor: default; }
-  }
-
-  &__error {
-    margin:        0;
-    padding:       var(--dev-space-2) var(--dev-space-4);
-    font-size:     12px;
-    line-height:   1.4;
-    color:         var(--error);
-    overflow-wrap: anywhere;
-  }
 }
 
-// In the drawer's Live tab: the tab's width, no rules above and below (the tab is its own box), and the moves in a
-// row of buttons under the title, so the section takes three lines of a drawer docked at the bottom and not ten.
-.live-menu--inline {
-  width:         auto;
-  margin:        0;
-  padding:       0;
-  border-top:    0;
-  border-bottom: 0;
-  display:       flex;
-  flex-wrap:     wrap;
-  align-items:   center;
-  gap:           var(--dev-space-2) var(--dev-space-3);
-
-  .live-menu__state {
-    padding:   0;
-    font-size: 14px;
-    flex:      0 1 auto;
-  }
-
-  .live-menu__detail {
-    padding: 0;
-    flex:    1 1 200px;
-  }
-
-  .live-menu__pin {
-    padding: 0;
-    flex:    1 1 100%;
-  }
-
-  .live-menu__item {
-    width:         auto;
-    flex:          0 0 auto;
-    padding:       var(--dev-space-1) var(--dev-space-3);
-    border:        1px solid var(--border);
-    border-radius: var(--dev-r-ctl);
-    font-size:     12px;
-  }
-
-  .live-menu__form {
-    padding: 0;
-    flex:    1 1 260px;
-  }
-
-  .live-menu__error {
-    flex:    1 1 100%;
-    padding: 0;
-  }
-}
-
-// A phone: rows and the field big enough for a thumb, and the section no wider than the window allows.
+// A phone: rows big enough for a thumb, and the section no wider than the window allows.
 @media (max-width: 760px) {
   .live-menu {
     width: min(280px, calc(100vw - 32px));
 
     &__item { min-height: 44px; }
-    &__input,
-    &__go { height: 40px; }
   }
-
-  // The drawer's tab is the window's width already; the dropdown's bound is not this variant's.
-  .live-menu--inline { width: auto; }
 }
 </style>
