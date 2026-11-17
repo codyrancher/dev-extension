@@ -65,8 +65,9 @@ import {
 import { podStateText, PodStateUnavailable } from './pod-state';
 import {
   startConversationPane, typeIntoConversation, pressConversationKeys, readConversationPlace, conversationReady, setConversationThinking, writeConversationImage,
-  conversationChatUrl,
+  conversationChatUrl, onConversations,
 } from './conversations';
+import { conversationCostIn, chatCost } from './conversation-cost.mjs';
 import { paneSendScript, paneReadyScript } from './pane-send.mjs';
 import {
   parseMcpList, isSafeOptionValue, noOptions, parseOptions, type ChatOptions, type McpServer,
@@ -2291,6 +2292,26 @@ export function useConversation(source: () => ConversationSource) {
     return upload;
   }
 
+  /* ── What it has cost ─────────────────────────────────────────────────────────────────────── */
+
+  /*
+   * What this session has cost so far, for the line under the conversation, or null.
+   *
+   * The transcript's `cost-state` is the CLI's figure as of its last flush (an exit, a resume), so a
+   * conversation that has run since it started had none and showed no cost, and the rest showed an
+   * old one. agents-api keeps each pane's running total from claude's status line, which dev-api's
+   * document carries; the chat shows the larger of the two, since both are this session's and a
+   * session's cost only grows.
+   */
+  const heardList = ref<any>(null);
+  const unhear = onConversations((answer) => {
+    heardList.value = answer;
+  });
+  const sessionCost = computed<number | null>(() => chatCost(
+    heardList.value ? conversationCostIn(heardList.value, paneId.value) : null,
+    state.value?.cost?.totalCostUSD,
+  ));
+
   /* ── The push ───────────────────────────────────────────────────────────────────────────── */
 
   /*
@@ -2730,6 +2751,7 @@ export function useConversation(source: () => ConversationSource) {
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', onVisibility);
     }
+    unhear();
     unfollow();
   });
 
@@ -2746,6 +2768,7 @@ export function useConversation(source: () => ConversationSource) {
     messages,
     entries,
     hook,
+    sessionCost,
     file,
     state,
     pane,

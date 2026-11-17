@@ -204,6 +204,18 @@ const changed = [
       register(event, 'node /seed/chat-hook.mjs');
     }
 
+    // What the session has cost so far, which claude hands only to a status line (chat-hook.mjs,
+    // `status`). A status line somebody set themselves is theirs and stays: a conversation then
+    // shows the cost its transcript last recorded instead. Ours goes the way a hook does when this
+    // pod lacks the script, or every reply would print MODULE_NOT_FOUND under the prompt.
+    const STATUS_LINE = 'node /seed/chat-hook.mjs status';
+
+    if (settings.statusLine?.command === STATUS_LINE && missingScript(STATUS_LINE)) {
+      delete settings.statusLine;
+    } else if (!settings.statusLine && !missingScript(STATUS_LINE)) {
+      settings.statusLine = { type: 'command', command: STATUS_LINE };
+    }
+
     // Provenance: what produced each line of a change, recorded while it is being made. See
     // barn-provenance.mjs for what these three record and, just as importantly, for the four
     // things they deliberately do not claim.

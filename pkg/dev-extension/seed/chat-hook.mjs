@@ -14,6 +14,8 @@
 //   Notification      claude is waiting: an idle prompt, a permission prompt, a question
 //   SessionEnd        claude exited, and why
 //
+// and as the status line (`status`), which is not a hook: it writes only what the session has cost.
+//
 // Each firing rewrites one small file, `<sessions>/<pane>.state.json`, with the latest event,
 // and appends a line to `<pane>.events.jsonl` so a sequence can be read back when something
 // looks wrong. The pane is MC_SESSION, which shell.sh puts in claude's environment; the hook
@@ -38,6 +40,38 @@ try {
 }
 
 if (!SESSION) {
+  process.exit(0);
+}
+
+/*
+ * The status line (claude-defaults.mjs), which claude runs after each reply with what the session
+ * has cost so far.
+ *
+ * The transcript carries the cost too, as a `cost-state` line, but the CLI writes one only when it
+ * flushes the session - on an exit or a resume, not as it goes. So a conversation that had run
+ * since it started showed no cost at all, and the rest showed what they cost when they last
+ * restarted. The status line is where claude hands over its running total as it changes.
+ *
+ * A file of its own, `<pane>.cost.json`, rather than a field in the state file: claude runs this at
+ * the end of a turn just as it runs the Stop hook, and two writers each reading the state file and
+ * renaming over it could put back the event before the Stop, which is the firing dev-api counts a
+ * turn by. Nothing reads this file as an event, so losing a race here costs one reply's figure.
+ *
+ * It prints nothing, because whatever it printed would be drawn under the prompt in the terminal.
+ */
+if (process.argv[2] === 'status') {
+  const usd = Number(payload?.cost?.total_cost_usd);
+
+  if (Number.isFinite(usd) && usd >= 0) {
+    try {
+      const file = path.join(DIR, `${ SESSION }.cost.json`);
+      const tmp = `${ file }.${ process.pid }`;
+
+      fs.mkdirSync(DIR, { recursive: true });
+      fs.writeFileSync(tmp, `${ JSON.stringify({ usd, sessionId: String(payload.session_id || ''), at: new Date().toISOString() }) }\n`);
+      fs.renameSync(tmp, file);
+    } catch { /* the transcript's own cost-state is the fallback */ }
+  }
   process.exit(0);
 }
 

@@ -455,9 +455,10 @@ case "$VERB" in
 
           # What the last holder of the id left that something would take without asking when it
           # was written: a message waiting for a pane, context waiting for a first prompt (the
-          # hook hands it over whatever its age), and the marker saying who started it. The new
-          # conversation's own are written after this, by whoever asked for it.
-          rm -f "$QUEUE_DIR/$id" "$SESSIONS/$id.context.md" "$SESSIONS/$id.by" 2>/dev/null || true
+          # hook hands it over whatever its age), the marker saying who started it, and what its
+          # session had cost (chat-hook.mjs's status line). The new conversation's own are written
+          # after this, by whoever asked for it.
+          rm -f "$QUEUE_DIR/$id" "$SESSIONS/$id.context.md" "$SESSIONS/$id.by" "$SESSIONS/$id.cost.json" 2>/dev/null || true
 
           printf '%s\n' "$id"
           exit 0

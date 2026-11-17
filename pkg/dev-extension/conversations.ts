@@ -129,6 +129,12 @@ export interface ConversationNow {
   message: string;
   said: string;
   question: { tool: string; header: string; options: string[] } | null;
+  /**
+   * US dollars its session has cost so far, or null when nothing has said: the status line's running
+   * total, or what its transcript last recorded (agent-conversations.mjs, conversationCost). Absent
+   * from a dev-api older than the field, which reads as null.
+   */
+  cost?: number | null;
 }
 
 export interface ConversationSnapshot {

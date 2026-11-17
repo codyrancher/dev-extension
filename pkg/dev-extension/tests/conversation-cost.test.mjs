@@ -1,0 +1,219 @@
+// What each conversation has cost, from claude's status line to the chat and the workspace's
+// "For review" line: the status line writes it beside the hook's state file (seed/chat-hook.mjs),
+// agents-api reads it, or the transcript's last `cost-state`, into each conversation's record
+// (agent-conversations.mjs, seed/agent/state-api.mjs), dev-api carries it on the document's row
+// (dev-api/agents-listing.mjs), and the page reads it out of the document (conversation-cost.mjs).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  costIn, liveCostOf, conversationCost, foldConversation,
+} from '../agent-conversations.mjs';
+import { agentsListingRow } from '../dev-api/agents-listing.mjs';
+import { conversationCostIn, conversationsCostIn, chatCost } from '../conversation-cost.mjs';
+
+const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
+const TRANSCRIPT = '/workspace/.home/.claude/projects/-workspaces-ws-dashboard/u1.jsonl';
+
+const costLine = (usd, sessionId = 'u1') => JSON.stringify({
+  type: 'cost-state', sessionId, totalCostUSD: usd, modelUsage: {},
+});
+
+test('a transcript\'s cost is its last cost-state line; a cut line, a quoted one and none are not a cost', () => {
+  const text = [
+    costLine(1.5),
+    JSON.stringify({ type: 'user', message: { content: 'it said "type":"cost-state" here' } }),
+    costLine(4.25),
+    '{"type":"cost-state","totalCostUSD":9',
+  ].join('\n');
+
+  assert.equal(costIn(text), 4.25);
+  assert.equal(costIn(JSON.stringify({ type: 'ai-title', aiTitle: 'x' })), null);
+  assert.equal(costIn(costLine(-1)), null, 'nothing below nothing');
+  assert.equal(costIn(''), null);
+});
+
+test('the status line\'s figure counts only for the session the conversation is on now', () => {
+  const live = JSON.stringify({ usd: 7.5, sessionId: 'u1', at: '2026-11-17T20:00:00.000Z' });
+
+  assert.equal(liveCostOf(live, TRANSCRIPT), 7.5);
+  // An id handed out again, or a pane that moved to another transcript: another session's figure.
+  assert.equal(liveCostOf(live, TRANSCRIPT.replace('u1', 'u2')), null);
+  assert.equal(liveCostOf(live, ''), null);
+  assert.equal(liveCostOf('{"usd":', TRANSCRIPT), null, 'caught mid-write');
+  assert.equal(liveCostOf('', TRANSCRIPT), null);
+  assert.equal(liveCostOf(JSON.stringify({ usd: -2, sessionId: 'u1' }), TRANSCRIPT), null);
+});
+
+test('a conversation\'s cost is the larger of the two figures, and null when neither is known', () => {
+  assert.equal(conversationCost(7.5, 4.25), 7.5, 'the transcript is behind a session still running');
+  assert.equal(conversationCost(null, 4.25), 4.25, 'no reply since the status line was set up');
+  assert.equal(conversationCost(3, null), 3);
+  assert.equal(conversationCost(0, null), 0, 'a session that has cost nothing has a cost');
+  assert.equal(conversationCost(null, null), null);
+});
+
+test('the record carries the cost, and its rev moves when the cost does and not otherwise', () => {
+  const held = new Map();
+  const dir = (cost) => ({
+    id: 'p-ws-1', born: '2026-11-17T00:00:00.000Z', stamped: true, title: 'Fix', cli: 'claude', cost,
+  });
+  const fact = {
+    alive: true, resting: false, wroteAgo: 400, event: 'Stop', notification: '', at: '2026-11-17T19:00:00.000Z', transcript: TRANSCRIPT, stamp: Date.parse('2026-11-17T19:00:00.000Z'),
+  };
+  const first = foldConversation(held, dir(1.25), fact, { at: Date.now(), now: 1_000 });
+
+  assert.equal(first.record.cost, 1.25);
+  const same = foldConversation(held, dir(1.25), fact, { at: Date.now(), now: 2_000 });
+
+  assert.equal(same.moved, false);
+  assert.equal(same.record.rev, first.record.rev);
+  const more = foldConversation(held, dir(2.5), fact, { at: Date.now(), now: 3_000 });
+
+  assert.equal(more.moved, true, 'the stream carries a record whose rev moved, so a new cost has to move it');
+  assert.ok(more.record.rev > first.record.rev);
+  assert.equal(foldConversation(held, dir(undefined), fact, { at: Date.now(), now: 4_000 }).record.cost, null);
+});
+
+test('dev-api carries the cost on the document\'s row, and anything that is not a cost as null', () => {
+  const record = (cost) => ({
+    id: 'p-ws-1', state: 'idle', born: '', alive: true, wroteAgo: 3, cost,
+  });
+
+  assert.equal(agentsListingRow(record(12.5)).cost, 12.5);
+  assert.equal(agentsListingRow(record(0)).cost, 0);
+  for (const cost of [null, undefined, 'x', -1, '']) {
+    assert.equal(agentsListingRow(record(cost)).cost, null, String(cost));
+  }
+});
+
+test('the page: one conversation\'s cost, a workspace\'s total over the ones it has, and what a chat shows', () => {
+  const answer = {
+    conversations: [
+      { id: 'p-ws-1', workspace: 'ws', cost: 10.5 },
+      { id: 'p-ws-2', workspace: 'ws', cost: 2.25 },
+      { id: 'p-ws-3', workspace: 'ws', cost: null },
+      { id: 'p-ws-4', workspace: 'ws' },
+      { id: 'p-other-1', workspace: 'other', cost: 99 },
+    ],
+  };
+
+  assert.equal(conversationCostIn(answer, 'p-ws-1'), 10.5);
+  assert.equal(conversationCostIn(answer, 'p-ws-3'), null);
+  assert.equal(conversationCostIn(answer, 'p-ws-4'), null, 'a dev-api older than the field');
+  assert.equal(conversationCostIn(answer, 'p-nope-1'), null);
+  assert.equal(conversationCostIn(null, 'p-ws-1'), null);
+  // Over the ids it is given - the rail's tabs - and only the ones with a figure counted as known.
+  assert.deepEqual(conversationsCostIn(answer, ['p-ws-1', 'p-ws-2', 'p-ws-3', 'p-ws-4']), { usd: 12.75, known: 2 });
+  assert.deepEqual(conversationsCostIn(answer, []), { usd: 0, known: 0 });
+
+  assert.equal(chatCost(10.5, 4), 10.5);
+  assert.equal(chatCost(null, 4), 4, 'the transcript\'s figure until the document has one');
+  assert.equal(chatCost(null, undefined), null);
+  assert.equal(chatCost(0, 0), null, 'nothing to say');
+});
+
+function listen(handler) {
+  return new Promise((resolve) => {
+    const s = http.createServer(handler);
+
+    s.listen(0, '127.0.0.1', () => resolve(s));
+  });
+}
+
+async function runHook(args, payload) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cost-hook-'));
+  const rang = [];
+  const fake = await listen((req, res) => {
+    rang.push(`${ req.method } ${ req.url }`);
+    res.end('{}');
+  });
+  let out = '';
+
+  try {
+    await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [path.join(PKG, 'seed/chat-hook.mjs'), ...args], {
+        env: {
+          ...process.env, HOME: path.join(home, '.home'), MC_SESSION: 'p-ws-1', CLAUDE_HARNESS_API: `http://127.0.0.1:${ fake.address().port }`,
+        },
+        stdio: ['pipe', 'pipe', 'ignore'],
+      });
+
+      child.stdout.on('data', (chunk) => {
+        out += chunk;
+      });
+      child.on('error', reject);
+      child.on('exit', resolve);
+      child.stdin.end(JSON.stringify(payload));
+    });
+    const sessions = path.join(home, 'sessions');
+
+    return {
+      out, rang, files: fs.existsSync(sessions) ? fs.readdirSync(sessions).sort() : [], cost: fs.existsSync(path.join(sessions, 'p-ws-1.cost.json')) ? JSON.parse(fs.readFileSync(path.join(sessions, 'p-ws-1.cost.json'), 'utf8')) : null,
+    };
+  } finally {
+    fake.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+
+test('the status line writes the session\'s cost beside the state file, prints nothing, and is no hook firing', async() => {
+  const status = await runHook(['status'], { session_id: 'u1', cost: { total_cost_usd: 3.75, total_duration_ms: 9 } });
+
+  assert.equal(status.out, '', 'whatever it printed would be drawn under the prompt');
+  assert.deepEqual(status.files, ['p-ws-1.cost.json'], 'no state file and no event log: nothing happened as far as the chat is concerned');
+  assert.equal(status.cost.usd, 3.75);
+  assert.equal(status.cost.sessionId, 'u1');
+  assert.deepEqual(status.rang, [], 'no doorbell: the listing finds it on its own read');
+
+  const nothing = await runHook(['status'], { session_id: 'u1' });
+
+  assert.deepEqual(nothing.files, [], 'no cost in the payload, no file');
+
+  // And a hook firing leaves the cost alone, as it always left everything but its own two files.
+  const stop = await runHook([], { hook_event_name: 'Stop', session_id: 'u1' });
+
+  assert.deepEqual(stop.files, ['p-ws-1.events.jsonl', 'p-ws-1.state.json']);
+});
+
+test('the seed: the status line is registered unless somebody set their own, and a reused id starts with no cost', () => {
+  const defaults = read('seed/claude-defaults.mjs');
+
+  assert.match(defaults, /const STATUS_LINE = 'node \/seed\/chat-hook\.mjs status';/);
+  assert.match(defaults, /\} else if \(!settings\.statusLine && !missingScript\(STATUS_LINE\)\) \{\n\s+settings\.statusLine = \{ type: 'command', command: STATUS_LINE \};/);
+  assert.match(defaults, /if \(settings\.statusLine\?\.command === STATUS_LINE && missingScript\(STATUS_LINE\)\) \{\n\s+delete settings\.statusLine;/);
+  assert.match(read('seed/agent/sessions.sh'), /rm -f "\$QUEUE_DIR\/\$id" "\$SESSIONS\/\$id\.context\.md" "\$SESSIONS\/\$id\.by" "\$SESSIONS\/\$id\.cost\.json"/);
+});
+
+test('agents-api: each identity read takes the status line\'s file and the transcript\'s last cost-state', () => {
+  const api = read('seed/agent/state-api.mjs');
+
+  assert.match(api, /transcript \? readSmall\(`\$\{ SESSIONS_DIR \}\/\$\{ id \}\.cost\.json`\) : ''/);
+  assert.match(api, /cost: {4}lib\.conversationCost\(lib\.liveCostOf\(live, transcript\), recorded\),/);
+  // The search back goes on until it has both, the cost being the CLI's flush and not always near the title.
+  assert.match(api, /end > 0 && \(!title \|\| cost === null\) && stat\.size - end < TITLE_SCAN_MAX/);
+  assert.match(api, /Object\.assign\(held, \{ size: stat\.size, title: title \|\| held\.title, cost: cost \?\? held\.cost \}\);/);
+});
+
+test('the page: the chat line and the rail\'s "For review" read the document\'s cost', () => {
+  const pane = read('components/ChatPane.vue');
+
+  // After every branch of the status line, not only "Ready": a chat closed while idle has a cost too.
+  assert.match(pane, /<template v-else>\{\{ pane\.status \|\| 'Ready' \}\}<\/template>\n/);
+  assert.match(pane, /<template v-if="sessionCost && !error && !pasting"><template v-if="!working"> · <\/template>\$\{\{ sessionCost\.toFixed\(2\) \}\} this session<\/template>\n\s+<\/div>/);
+  assert.doesNotMatch(pane, /state\.cost\.totalCostUSD\.toFixed/);
+  assert.match(read('chat-conversation.ts'), /const sessionCost = computed<number \| null>\(\(\) => chatCost\(\n\s+heardList\.value \? conversationCostIn\(heardList\.value, paneId\.value\) : null,\n\s+state\.value\?\.cost\?\.totalCostUSD,/);
+
+  const rail = read('components/WorkspaceRail.vue');
+
+  assert.match(rail, /this\.chatCost = conversationsCostIn\(heard, Object\.keys\(states\)\);/);
+  assert.match(rail, /data-testid="dev-for-review-cost"/);
+  assert.match(rail, /return this\.chatCost\?\.known \? `Chats \$\$\{ this\.chatCost\.usd\.toFixed\(2\) \}` : '';/);
+});

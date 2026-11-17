@@ -77,8 +77,11 @@ const answer = (conversations, extra = {}) => ({
 
 // ── The record mapping ──────────────────────────────────────────────────────────────────────
 
-/** The row the exec listing made (rowOf over a `states-all` line): the document's shape. */
-const ROW_KEYS = ['id', 'kind', 'workspace', 'born', 'event', 'notification', 'message', 'reason', 'at', 'transcript', 'alive', 'resting', 'wroteAgo'];
+/**
+ * The row the exec listing made (rowOf over a `states-all` line): the document's shape. And `cost` since the
+ * conversations' cost was added, which the exec listing never had.
+ */
+const ROW_KEYS = ['id', 'kind', 'workspace', 'born', 'event', 'notification', 'message', 'reason', 'at', 'transcript', 'alive', 'resting', 'wroteAgo', 'cost'];
 
 test('an agents-api record becomes the row the exec listing made, and nothing more', () => {
   const row = agentsListingRow(record('p-lte-pr-9_review-2', 'working', {

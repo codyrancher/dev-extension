@@ -52,8 +52,10 @@ import { isProjectConversationId } from '../conversation-id.mjs';
 import { isDiscussion } from '../conversation-pick.mjs';
 import { closingRefs } from '../linked-refs.mjs';
 import {
-  listConversations, startPaneDetached, workspaceAgentStates, renameConversation, endConversation, forkConversation, createConversation
+  listConversations, startPaneDetached, workspaceAgentStates, renameConversation, endConversation, forkConversation, createConversation,
+  heardConversations
 } from '../conversations';
+import { conversationsCostIn } from '../conversation-cost.mjs';
 import { putArtifact, saveArtifact, devServerState, stopDevServer } from '../workspace-tools';
 import {
   prepareWorkspaceNow, workspaceSetups, setupActive, watchSetup, retrySetup
@@ -330,6 +332,11 @@ export default {
       live:     {},
       /** Which live conversation the panel is showing, when more than one is running. */
       liveShown: '',
+      /**
+       * What this workspace's conversations have cost together, from dev-api's document: the sum
+       * in US dollars, and how many of them it had a figure for. Null until the document answers.
+       */
+      chatCost:  null,
       /** Which conversation is being brought back up right now, by id, so its button can wait. */
       resuming:  '',
       /** A conversation is being started from the strip's + button. */
@@ -621,6 +628,20 @@ export default {
 
     lookingBack() {
       return !!this.viewing && this.viewing !== this.current;
+    },
+
+    /**
+     * The last chip of "For review": what every conversation in this workspace has cost so far.
+     * '' while none of them has a figure, so a workspace nobody has spoken to says nothing.
+     */
+    chatCostLabel() {
+      return this.chatCost?.known ? `Chats $${ this.chatCost.usd.toFixed(2) }` : '';
+    },
+
+    chatCostTitle() {
+      const known = this.chatCost?.known || 0;
+
+      return `What ${ known === 1 ? 'the 1 conversation' : `the ${ known } conversations` } in this workspace with a recorded cost have cost so far`;
     },
 
     /** The stage being looked at is one that has not come yet: said as ahead, not back. */
@@ -3216,6 +3237,12 @@ export default {
       if (!states) {
         return;
       }
+      // Over the same conversations as the tabs, so the total is of the ones this page shows.
+      const heard = await heardConversations().catch(() => null);
+
+      if (heard) {
+        this.chatCost = conversationsCostIn(heard, Object.keys(states));
+      }
 
       const next = {};
 
@@ -3426,13 +3453,6 @@ export default {
     /** The branch up for review: push, the recordings, the draft PR - the my-pr-create skill. */
     async openPr() {
       await this.say('', this.promptOf('openPr'), true, '', 'Putting it up for review: the agent pushes the branch, uploads the recordings and opens the draft PR');
-    },
-
-    async reverify() {
-      const pr = this.status?.pr;
-
-      void pr;
-      await this.say('', this.promptOf('reverify'), true, '', 'Re-verifying; the recording lands under Code and Draft PR');
     },
 
     /*
@@ -4103,7 +4123,7 @@ export default {
         class="workspace-rail__came-back"
       >
         <div
-          v-if="!evidence.length && !linkedItems.length"
+          v-if="!evidence.length && !linkedItems.length && !chatCostLabel"
           class="workspace-rail__came-back-empty"
         >
           {{ reading ? 'Reading…' : steps.length ? 'Nothing to show for this stage yet.' : 'Nothing to show yet.' }}
@@ -4155,6 +4175,13 @@ export default {
             <span class="workspace-rail__came-back-name">{{ link.label }}</span>
             <i class="icon icon-external-link" />
           </a>
+          <!-- What the workspace's conversations have cost, last: a figure to read, not a button. -->
+          <span
+            v-if="chatCostLabel"
+            class="workspace-rail__came-back-cost"
+            data-testid="dev-for-review-cost"
+            :title="chatCostTitle"
+          >{{ chatCostLabel }}</span>
         </div>
         <button
           v-if="lookingBack"
@@ -6481,6 +6508,19 @@ export default {
   &__came-back-empty {
     color:     var(--muted);
     font-size: 12px;
+  }
+
+  // Sized like the chips beside it so the row keeps one baseline, but it is text: no border on
+  // hover, no pointer, and the muted color that says there is nothing to open.
+  &__came-back-cost {
+    display:              inline-flex;
+    align-items:          center;
+    padding:              4px 10px;
+    line-height:          1.3;
+    color:                var(--muted);
+    font-size:            12px;
+    font-weight:          600;
+    font-variant-numeric: tabular-nums;
   }
 
   // Pushed to the far end, where "Back to now" and the reading spinner were when the heading

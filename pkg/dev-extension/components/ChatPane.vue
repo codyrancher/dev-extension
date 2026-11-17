@@ -1214,7 +1214,13 @@ export default {
             open the terminal
           </button>
         </template>
-        <template v-else>{{ pane.status || 'Ready' }}<template v-if="state.cost && state.cost.totalCostUSD"> · ${{ state.cost.totalCostUSD.toFixed(2) }} this session</template></template>
+        <template v-else>{{ pane.status || 'Ready' }}</template>
+        <!--
+          What the session has cost, after whatever the line says, in every state but an error or
+          a paste being sent: it was only on "Ready", so a conversation closed while idle, waiting
+          on a question or working said nothing about it. Working says nothing else, so no dot.
+        -->
+        <template v-if="sessionCost && !error && !pasting"><template v-if="!working"> · </template>${{ sessionCost.toFixed(2) }} this session</template>
       </div>
       <!--
         Getting around: the caret, your messages one by one, and the bottom.
@@ -1365,7 +1371,7 @@ export default {
         @click="runCommand('/usage')"
       >
         <span class="mc-chat__menu-name">Account &amp; usage</span>
-        <span class="mc-chat__menu-note">/usage<template v-if="state.cost && state.cost.totalCostUSD"> · ${{ state.cost.totalCostUSD.toFixed(2) }} this session</template></span>
+        <span class="mc-chat__menu-note">/usage<template v-if="sessionCost"> · ${{ sessionCost.toFixed(2) }} this session</template></span>
       </button>
       <button
         type="button"

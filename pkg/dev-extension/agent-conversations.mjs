@@ -141,6 +141,66 @@ export function aiTitleIn(text) {
   return found;
 }
 
+/**
+ * What the session had cost by the last `cost-state` line in a stretch of its transcript, in US
+ * dollars, or null when the stretch has none.
+ *
+ * The CLI writes that line when it flushes the session (an exit, a resume), so it is the cost as of
+ * then. Parsed as JSON for the reason aiTitleIn is: a line cut off at an edge is skipped.
+ */
+export function costIn(text) {
+  let found = null;
+
+  for (const line of String(text || '').split('\n')) {
+    if (!line.includes('"type":"cost-state"')) {
+      continue;
+    }
+    try {
+      const entry = JSON.parse(line);
+      const usd = Number(entry?.totalCostUSD);
+
+      if (entry?.type === 'cost-state' && Number.isFinite(usd) && usd >= 0) {
+        found = usd;
+      }
+    } catch { /* cut off at the edge of what was read */ }
+  }
+
+  return found;
+}
+
+/**
+ * What the status line last said the session had cost (`<id>.cost.json`, seed/chat-hook.mjs), or null.
+ *
+ * Only for the transcript the conversation is on now: an id handed out again, or a pane that moved
+ * to another transcript, leaves a figure that belongs to a different session.
+ */
+export function liveCostOf(text, transcript) {
+  let held = null;
+
+  try {
+    held = JSON.parse(String(text || '') || 'null');
+  } catch {
+    return null;
+  }
+  const usd = Number(held?.usd);
+  const session = /([^/]+)\.jsonl$/.exec(String(transcript || ''))?.[1] || '';
+
+  return Number.isFinite(usd) && usd >= 0 && session && held.sessionId === session ? usd : null;
+}
+
+/**
+ * A conversation's cost: the status line's running total, or what its transcript last recorded.
+ *
+ * The larger, since a session's cost only grows and the two are the same session's: the transcript's
+ * is behind for a conversation still running, and the status line's is missing for one that has not
+ * replied since the status line was set up.
+ */
+export function conversationCost(live, recorded) {
+  const known = [live, recorded].filter((usd) => Number.isFinite(usd) && usd >= 0);
+
+  return known.length ? Math.max(...known) : null;
+}
+
 /** Which directory names under /workspace/sessions are conversations, by the shape of the id. */
 export function conversationIds(names) {
   return names.filter((name) => isConversationId(name)).sort();
@@ -182,14 +242,14 @@ export function nextRev(previous, now) {
 /**
  * Fold one conversation's facts into what is held, and answer it with its state and rev.
  *
- * `held` maps id to `{ born, state, title, rev }` and is updated in place: it is what lets a state
- * of `''` (the rules' "nothing believable", a pane absent while the pod settles) keep the last
+ * `held` maps id to `{ born, state, title, cost, rev }` and is updated in place: it is what lets a
+ * state of `''` (the rules' "nothing believable", a pane absent while the pod settles) keep the last
  * believable one rather than flicker, and what moves `rev` exactly when a conversation's state,
- * title or birth changes. A different `born` under the same id is a new conversation that reused
+ * title, cost or birth changes. A different `born` under the same id is a new conversation that reused
  * the id, and inherits nothing - nor do facts from before its generation (factsOfGeneration).
  *
  * @param {Map<string, object>} held
- * @param {{ id: string, born: string, stamped?: boolean, title: string, cli: string }} dir
+ * @param {{ id: string, born: string, stamped?: boolean, title: string, cli: string, cost?: number|null }} dir
  * @param {object|null} found The facts the listing has for it, if any.
  * @param {{ podStartedMs?: number, at: number, now: number }} when `at` is when the facts were
  *   read, which is the moment their ages are counted from.
@@ -205,11 +265,12 @@ export function foldConversation(held, dir, found, { podStartedMs = 0, at, now }
   };
   const bucket = activityBucket(signals, podStartedMs, at);
   const state = bucket || (same ? before.state : '');
-  const moved = !same || before.state !== state || before.title !== dir.title;
+  const cost = Number.isFinite(dir.cost) ? dir.cost : null;
+  const moved = !same || before.state !== state || before.title !== dir.title || (before.cost ?? null) !== cost;
   const rev = moved ? nextRev(before?.rev, now) : before.rev;
 
   held.set(dir.id, {
-    born: dir.born, state, title: dir.title, rev,
+    born: dir.born, state, title: dir.title, cost, rev,
   });
 
   const workspace = conversationProject(dir.id);
@@ -222,6 +283,8 @@ export function foldConversation(held, dir, found, { podStartedMs = 0, at, now }
       workspace,
       title:        dir.title,
       cli:          dir.cli,
+      // US dollars this conversation's session has cost (conversationCost), or null when unknown.
+      cost,
       born:         dir.born,
       // Whether `born` is the generation `new` stamped, which a reader may compare to tell a reused
       // id from the conversation before it, or the directory's birth, which it may not.

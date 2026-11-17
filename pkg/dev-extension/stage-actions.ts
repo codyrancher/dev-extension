@@ -110,8 +110,11 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0):
         headline: 'Waiting for a reviewer', detail: 'Nothing here is yours until someone comments. The agent can still be asked for something meanwhile.', primary: { label: 'Ask the agent', run: 'focusAsk' }, tools: [],
       };
     case 'feedback':
+      // Only the primary. Answering the feedback already re-verifies before it pushes, so a separate
+      // "Re-verify" was the second half of the primary offered on its own; and "Ask the agent"
+      // only moved the cursor into the conversation box that is already on the page below.
       return {
-        headline: 'Reviewers left comments after your last push', detail: 'The agent reads each comment, answers or changes the code, re-verifies and pushes. You read its report before anything else happens.', primary: { label: 'Answer the feedback', run: 'answerFeedback' }, tools: [{ label: 'Re-verify the fix', run: 'reverify' }, { label: 'Ask the agent', run: 'focusAsk' }],
+        headline: 'Reviewers left comments after your last push', detail: 'The agent reads each comment, answers or changes the code, re-verifies and pushes. You read its report before anything else happens.', primary: { label: 'Answer the feedback', run: 'answerFeedback' }, tools: [],
       };
     case 'merged':
       // Merged is not the end of the conversation. The agent that did the work is the one

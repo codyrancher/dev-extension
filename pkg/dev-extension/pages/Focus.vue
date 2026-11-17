@@ -1719,7 +1719,6 @@ async function runStage(task: FocusTask, action: CardAction) {
   case 'answerFeedback':
     await tell(`Feedback on #${ pr }`, stagePrompt({ run: 'answerFeedback' }, status, issue, name, repo, edited), true);
     break;
-  case 'reverify':
   case 'reviewAgain':
     await tell('', stagePrompt({ run: action.run }, status, issue, name, repo, edited), true);
     break;

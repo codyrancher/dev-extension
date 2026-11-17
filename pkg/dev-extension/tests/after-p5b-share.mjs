@@ -17,9 +17,11 @@
  * The bytes changed inside code that was already there: fixWork's feedback branch and stageInputs (-68, the rule it
  * replaced was longer), and the tool routes' refusal, the sweep's exemption, the clock and the /live text, less the
  * start refusal they replaced: 767 against 0.3.814 (`cbe338eb`) when built. Then the VPN's status and login telling an
- * unread secret store from a missing key, and the pod's own note while it answers: 983 in all. Held a little above.
+ * unread secret store from a missing key, and the pod's own note while it answers: 983 in all. Then each conversation's
+ * cost on its row (agents-listing.mjs, 305) and in the two routes' descriptions (server.mjs, 270): 1,558 in all. Held a
+ * little above.
  */
-export const AFTER_P5B_SCATTERED = 1_050;
+export const AFTER_P5B_SCATTERED = 1_650;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since

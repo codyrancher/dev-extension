@@ -47,6 +47,7 @@ export function agentsListingRow(record) {
   }
   const workspace = conversationProject(id);
   const wroteAgo = Number(record.wroteAgo);
+  const cost = typeof record.cost === 'number' ? record.cost : NaN;
 
   return {
     id,
@@ -64,6 +65,9 @@ export function agentsListingRow(record) {
     alive:        !!record.alive,
     resting:      !!record.resting,
     wroteAgo:     Number.isFinite(wroteAgo) ? wroteAgo : -1,
+    // US dollars its session has cost so far, or null when agents-api cannot say (an agents-api
+    // older than the field, an agy pane, a conversation never opened).
+    cost:         Number.isFinite(cost) && cost >= 0 ? cost : null,
   };
 }
 

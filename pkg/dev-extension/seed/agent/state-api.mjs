@@ -733,7 +733,8 @@ const PROC = process.env.STATE_API_PROC || '/proc';
 /**
  * How much of a transcript is searched for its title the first time it is seen: back from the end
  * this far, then the head, where a conversation that was named once is named. After that, only what
- * it grew by.
+ * it grew by. The same stretches give its last `cost-state` line, which the search back goes on for
+ * until it has both: the CLI writes that line only when it flushes the session.
  */
 const TITLE_SCAN_MAX = 4 * 1024 * 1024;
 const TITLE_HEAD = 1024 * 1024;
@@ -883,25 +884,35 @@ async function scanTitle(lib, file, held) {
       return;
     }
     if (held.ino !== stat.ino || stat.size < held.size) {
-      Object.assign(held, { ino: stat.ino, size: 0, title: '' });
+      Object.assign(held, {
+        ino: stat.ino, size: 0, title: '', cost: null,
+      });
     }
     if (stat.size === held.size) {
       return;
     }
 
     let title = '';
+    let cost = null;
 
     if (held.size) {
-      title = lib.aiTitleIn(await readRange(handle, Math.max(0, held.size - TITLE_OVERLAP, stat.size - TITLE_SCAN_MAX), stat.size));
+      const grew = await readRange(handle, Math.max(0, held.size - TITLE_OVERLAP, stat.size - TITLE_SCAN_MAX), stat.size);
+
+      title = lib.aiTitleIn(grew);
+      cost = lib.costIn(grew);
     } else {
-      for (let end = stat.size; end > 0 && !title && stat.size - end < TITLE_SCAN_MAX; end -= TITLE_CHUNK) {
-        title = lib.aiTitleIn(await readRange(handle, Math.max(0, end - TITLE_CHUNK), Math.min(stat.size, end + TITLE_OVERLAP)));
+      // Back from the end, so the first of each found is the last one written.
+      for (let end = stat.size; end > 0 && (!title || cost === null) && stat.size - end < TITLE_SCAN_MAX; end -= TITLE_CHUNK) {
+        const chunk = await readRange(handle, Math.max(0, end - TITLE_CHUNK), Math.min(stat.size, end + TITLE_OVERLAP));
+
+        title = title || lib.aiTitleIn(chunk);
+        cost = cost ?? lib.costIn(chunk);
       }
       if (!title && stat.size > TITLE_SCAN_MAX) {
         title = lib.aiTitleIn(await readRange(handle, 0, TITLE_HEAD));
       }
     }
-    Object.assign(held, { size: stat.size, title: title || held.title });
+    Object.assign(held, { size: stat.size, title: title || held.title, cost: cost ?? held.cost });
   } catch { /* gone, or not readable: the title it had stands */ } finally {
     await handle?.close().catch(() => {});
     titleSlotDone();
@@ -918,7 +929,7 @@ async function aiTitleOf(lib, file, deadline) {
 
   if (!held) {
     held = {
-      ino: 0, size: 0, title: '', scanning: null,
+      ino: 0, size: 0, title: '', cost: null, scanning: null,
     };
     titleScans.set(file, held);
   }
@@ -937,6 +948,7 @@ async function aiTitleOf(lib, file, deadline) {
  *
  * `born` is the generation `sessions.sh new` stamped into `.born` (`stamped`), and the directory's
  * birth for a conversation made before there was a stamp: those keep the `born` they always had.
+ * `cost` is what its session has cost in US dollars, or null (agent-conversations.mjs, conversationCost).
  */
 async function readIdentity(lib, id, transcript, deadline) {
   const stat = await fs.promises.lstat(`${ SESSIONS_DIR }/${ id }`).catch(() => null);
@@ -944,16 +956,25 @@ async function readIdentity(lib, id, transcript, deadline) {
   if (!stat?.isDirectory()) {
     return null;
   }
-  const [manual, pane, ai, born] = await Promise.all([
+  const [manual, pane, ai, born, live] = await Promise.all([
     readSmall(`${ SESSIONS_DIR }/${ id }/.title`),
     readSmall(`${ PANES_DIR }/${ id }`),
     transcript ? aiTitleOf(lib, transcript, deadline) : '',
     readSmall(`${ SESSIONS_DIR }/${ id }/.born`),
+    // What the status line last said the session had cost (seed/chat-hook.mjs, `status`).
+    transcript ? readSmall(`${ SESSIONS_DIR }/${ id }.cost.json`) : '',
   ]);
   const generation = lib.bornStamp(born);
+  // The transcript's own last record of it, which the title search keeps as it reads.
+  const recorded = transcript ? titleScans.get(transcript)?.cost ?? null : null;
 
   return {
-    id, born: generation || bornOf(id, stat), stamped: !!generation, title: lib.titleOf(id, manual, ai), cli: lib.cliOf(pane),
+    id,
+    born:    generation || bornOf(id, stat),
+    stamped: !!generation,
+    title:   lib.titleOf(id, manual, ai),
+    cli:     lib.cliOf(pane),
+    cost:    lib.conversationCost(lib.liveCostOf(live, transcript), recorded),
   };
 }
 
