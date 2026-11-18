@@ -106,3 +106,46 @@ test('lines: the editor\'s keys, through lists, checklists and quotes', () => {
     ['p:6', 'end', 'paragraph', 7],
   ]);
 });
+
+// ── Tables (strata/editor/table.ts writes them; GFM's are how they are read and written) ──────────
+
+const TABLE = '<p>Before</p><table><tbody><tr><th><p>Name</p></th><th><p>Cost</p></th></tr>'
+  + '<tr><td><p>a | b</p></td><td><p><strong>$1</strong></p><p>two</p></td></tr></tbody></table><p>After</p>';
+
+test('tables out: GFM\'s, the first row its header, a cell\'s lines joined with <br>, a pipe escaped', () => {
+  assert.equal(strataHtmlToMarkdown(TABLE), 'Before\n\n| Name | Cost |\n| --- | --- |\n| a \\| b | **$1**<br>two |\n\nAfter\n');
+  // A ragged one is squared off to its widest row; an empty one is nothing.
+  assert.equal(strataHtmlToMarkdown('<table><tbody><tr><td><p>x</p></td></tr><tr><td><p>1</p></td><td><p>2</p></td></tr></tbody></table>'), '| x |  |\n| --- | --- |\n| 1 | 2 |\n');
+  assert.equal(strataHtmlToMarkdown('<table><tbody></tbody></table>'), '');
+});
+
+test('tables in: a header row over a delimiter row, every row after it, and only that', () => {
+  assert.equal(strataMarkdownToHtml('| A | B |\n|:--|--:|\n| 1 | x \\| y |\n| 2 |\nafter'), [
+    '<table><tbody><tr><th><p>A</p></th><th><p>B</p></th></tr>',
+    '<tr><td><p>1</p></td><td><p>x | y</p></td></tr>',
+    '<tr><td><p>2</p></td><td><p></p></td></tr></tbody></table>',
+    '<p>after</p>',
+  ].join(''));
+  // A pipe with no delimiter row under it is a paragraph; a rule is a rule; a delimiter that does
+  // not match its header's width is no table.
+  assert.equal(strataMarkdownToHtml('a | b\nplain'), '<p>a | b</p><p>plain</p>');
+  assert.equal(strataMarkdownToHtml('---'), '<hr>');
+  assert.equal(strataMarkdownToHtml('| a | b |\n| --- |'), '<p>| a | b |</p><p>| --- |</p>');
+  // What a cell holds goes through the inline rules: no markup and no script as a link.
+  assert.equal(strataMarkdownToHtml('| h |\n| --- |\n| <b>x</b> [y](javascript:z) |'), '<table><tbody><tr><th><p>h</p></th></tr><tr><td><p>&lt;b&gt;x&lt;/b&gt; [y](javascript:z)</p></td></tr></tbody></table>');
+});
+
+test('tables round trip, and their lines keyed as the editor keys them, with the blocks after them unmoved', () => {
+  const md = strataHtmlToMarkdown(TABLE);
+
+  assert.equal(strataHtmlToMarkdown(strataMarkdownToHtml(md)), md);
+  assert.deepEqual(strataNoteLines(TABLE).map((l) => [l.line_key, l.text, l.kind, l.line_number]), [
+    ['p:0', 'Before', 'paragraph', 1],
+    ['p:1.0.0.0', 'Name', 'cell', 2],
+    ['p:1.0.1.0', 'Cost', 'cell', 2],
+    ['p:1.1.0.0', 'a | b', 'cell', 2],
+    ['p:1.1.1.0', '$1', 'cell', 2],
+    ['p:1.1.1.1', 'two', 'cell', 2],
+    ['p:2', 'After', 'paragraph', 3],
+  ]);
+});

@@ -33,7 +33,7 @@ const listTo = { name: STRATA_ROUTE, params: { product: DEV_PRODUCT, cluster: BL
   gap:            var(--dev-space-4);
   height:         100%;
   min-height:     0;
-  max-width:      1000px;
+  // The page's whole width (the owner's word, 2026-11-18): a note with a table in it wants the room.
   padding:        var(--dev-inset);
 
   &__back {

@@ -34,6 +34,7 @@ import LineLabelPopover from './LineLabelPopover.vue';
 import ImagePickerMenu from './ImagePickerMenu.vue';
 import { sinkListItemSingle, SingleIndent } from '../../strata/editor/singleIndent';
 import { CodeBlockNewline, TaskCheckboxNoScroll } from '../../strata/editor/extensions';
+import { TableExtensions } from '../../strata/editor/table';
 import { createLineLabelDecorations, refreshDecorations } from '../../strata/editor/lineLabelDecorations';
 import { getLineKeyAtCursor, getLineTextAtCursor, getLineNumberAtCursor } from '../../strata/editor/lineKeys';
 import { htmlToMarkdown, getImageIds } from '../../strata/editor/markdown';
@@ -207,6 +208,7 @@ const editor = useEditor({
       openOnClick: true, autolink: true, linkOnPaste: true, HTMLAttributes: { target: '_blank', rel: 'noopener noreferrer nofollow' }
     }),
     Underline,
+    ...TableExtensions,
     Placeholder.configure({ placeholder: 'Start writing...' }),
     CodeBlockNewline,
     SingleIndent,

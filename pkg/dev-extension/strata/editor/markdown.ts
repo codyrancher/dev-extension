@@ -44,8 +44,23 @@ export function htmlToMarkdown(html: string): string {
         return `${indent}${check} ${inner}\n`;
       }
       case 'img': return `![${el.getAttribute('alt') || ''}](${el.getAttribute('src') || ''})\n`;
+      case 'table': return `${tableMarkdown(el)}\n\n`;
       default: return children();
     }
+  }
+
+  // GitHub's table: the first row is its header, a cell's lines are joined with <br>, a | is escaped.
+  function tableMarkdown(table: HTMLElement): string {
+    const rows = Array.from(table.querySelectorAll('tr')).filter((tr) => tr.closest('table') === table);
+    const cells = rows.map((tr) => Array.from(tr.children)
+      .filter((c) => c.tagName === 'TD' || c.tagName === 'TH')
+      .map((c) => Array.from(c.childNodes).map((n) => convert(n)).join('').trim().replace(/\n+/g, '<br>').replace(/\|/g, '\\|')));
+
+    if (!cells.length) return '';
+    const width = Math.max(1, ...cells.map((r) => r.length));
+    const line = (r: string[]) => `| ${Array.from({ length: width }, (_, i) => r[i] || '').join(' | ')} |`;
+
+    return [line(cells[0]), `|${' --- |'.repeat(width)}`, ...cells.slice(1).map(line)].join('\n');
   }
 
   return convert(div).replace(/\n{3,}/g, '\n\n').trim();

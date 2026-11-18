@@ -92,9 +92,9 @@ curl -s -X POST "$API/strata/notes/<id>/line-labels" -H 'Content-Type: applicati
 
 Notes are rich text, not Markdown, so what you send is converted. Every non-blank line becomes a
 paragraph of its own, as Enter makes one in the editor: write a line per thought, not wrapped
-prose. Checklists (`- [ ]`), nested lists, quotes, fenced code, `---`, bold, italic, code and links
-come through; headings become bold lines and strikethrough is dropped, because the editor has
-neither. A `line_key` is a position, not an id, so replacing a note's text moves the lines its
+prose. Checklists (`- [ ]`), nested lists, quotes, fenced code, `---`, bold, italic, code, links and
+GFM tables (`| a | b |` over `| --- | --- |`, `<br>` for a second line in a cell) come through;
+headings become bold lines and strikethrough is dropped, because the editor has neither. A `line_key` is a position, not an id, so replacing a note's text moves the lines its
 labels point at: label lines once the text has settled, and add to a note with labelled lines
 rather than rewriting it.
 

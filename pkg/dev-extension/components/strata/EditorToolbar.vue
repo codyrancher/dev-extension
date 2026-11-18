@@ -81,9 +81,50 @@ const tools: ToolbarAction[] = [
     isActive: () => props.editor?.isActive('codeBlock') ?? false,
   },
   {
+    svg: S('<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/><line x1="15" y1="3" x2="15" y2="21"/>'),
+    title: 'Table',
+    // Three by three with a header row; a table inside a table is not something a note needs.
+    action: () => {
+      if (!inTable()) {
+        props.editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+      }
+    },
+    isActive: () => inTable(),
+  },
+  {
     svg: S('<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>'),
     title: 'Insert Image',
     action: () => emit('insert-image'),
+  },
+];
+
+function inTable(): boolean {
+  return props.editor?.isActive('table') ?? false;
+}
+
+/**
+ * What a table can have done to it, shown only while the caret is in one: words rather than icons,
+ * since a row above and a column left drawn at 14 pixels are guesses, and the row has room while
+ * the rest of the toolbar is not what is being used.
+ */
+const tableTools: { id: string; label: string; title: string; action: () => void }[] = [
+  {
+    id: 'add-row', label: '+ Row', title: 'Add a row below', action: () => props.editor?.chain().focus().addRowAfter().run(),
+  },
+  {
+    id: 'add-column', label: '+ Column', title: 'Add a column to the right', action: () => props.editor?.chain().focus().addColumnAfter().run(),
+  },
+  {
+    id: 'delete-row', label: '− Row', title: 'Delete this row', action: () => props.editor?.chain().focus().deleteRow().run(),
+  },
+  {
+    id: 'delete-column', label: '− Column', title: 'Delete this column', action: () => props.editor?.chain().focus().deleteColumn().run(),
+  },
+  {
+    id: 'header', label: 'Header', title: 'Make the first row a header row, or a plain one', action: () => props.editor?.chain().focus().toggleHeaderRow().run(),
+  },
+  {
+    id: 'delete', label: 'Delete table', title: 'Delete the whole table', action: () => props.editor?.chain().focus().deleteTable().run(),
   },
 ];
 </script>
@@ -117,6 +158,22 @@ const tools: ToolbarAction[] = [
         @click="tool.action"
         v-html="tool.svg"
       />
+    </template>
+    <template v-if="inTable()">
+      <div class="strata-toolbar__sep" />
+      <button
+        v-for="tool in tableTools"
+        :key="tool.id"
+        type="button"
+        class="strata-toolbar__btn strata-toolbar__btn--text"
+        :title="tool.title"
+        :data-testid="`strata-table-${ tool.id }`"
+        @pointerdown.prevent
+        @mousedown.prevent
+        @click="tool.action"
+      >
+        {{ tool.label }}
+      </button>
     </template>
   </div>
 </template>
@@ -158,6 +215,14 @@ const tools: ToolbarAction[] = [
       border-color: var(--dev-accent);
       background:   color-mix(in srgb, var(--dev-accent) 14%, transparent);
       color:        var(--dev-accent);
+    }
+
+    // The table's own controls: the same button, as wide as its word.
+    &--text {
+      width:       auto;
+      padding:     0 var(--dev-space-3);
+      font-size:   12px;
+      white-space: nowrap;
     }
   }
 

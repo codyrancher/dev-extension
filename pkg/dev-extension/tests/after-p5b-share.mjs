@@ -7,7 +7,9 @@
 //     (server.mjs, `liveAlwaysHeld` to the end of `liveAlwaysSoon`) and its rules (live-slot.mjs, `LIVE_SLOT_WORKSPACE`
 //     to `LIVE_SLOT_ALWAYS_ON`, and `liveSlotAlwaysStep`);
 //   - the VPN's secret store read (2026-11-17): a store that could not be read is no longer four missing keys, so the
-//     login prompt keeps its code field. `vpnMissing`.
+//     login prompt keeps its code field. `vpnMissing`;
+//   - tables in Strata notes (2026-11-18), as GFM both ways (strata-markdown.mjs): `strataRows` to the end of
+//     `strataTable`, and `STRATA_TABLE_RULE` to the end of `strataTableHtml`.
 //
 // The earlier steps' and phases' tests pin the size dev-api shipped at (tests/b4b-share.mjs says why); this measures
 // its own out as they did, so those pins keep saying what they were written to say. What these changed inside code that
@@ -18,10 +20,12 @@
  * replaced was longer), and the tool routes' refusal, the sweep's exemption, the clock and the /live text, less the
  * start refusal they replaced: 767 against 0.3.814 (`cbe338eb`) when built. Then the VPN's status and login telling an
  * unread secret store from a missing key, and the pod's own note while it answers: 983 in all. Then each conversation's
- * cost on its row (agents-listing.mjs, 305) and in the two routes' descriptions (server.mjs, 270): 1,558 in all. Held a
+ * cost on its row (agents-listing.mjs, 305) and in the two routes' descriptions (server.mjs, 270): 1,558 in all. Then a
+ * Strata note's tables where the converter already was (strata-markdown.mjs: the block, the line walk into rows and
+ * cells, the Markdown reader's branch), whose new functions are a whole piece below: 773, so 2,331 in all. Held a
  * little above.
  */
-export const AFTER_P5B_SCATTERED = 1_650;
+export const AFTER_P5B_SCATTERED = 2_400;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
@@ -56,7 +60,9 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'const liveAlwaysHeld = ', 'function liveAlwaysSoon(')
     + (constantsEnd + 1 - constants)
     + afterP5bPiece(src, 'function liveSlotAlwaysStep(', 'function liveSlotAlwaysStep(')
-    + afterP5bPiece(src, 'function vpnMissing(', 'function vpnMissing(');
+    + afterP5bPiece(src, 'function vpnMissing(', 'function vpnMissing(')
+    + afterP5bPiece(src, 'function strataRows(', 'function strataTable(')
+    + afterP5bPiece(src, 'const STRATA_TABLE_RULE = ', 'function strataTableHtml(');
 }
 
 // external-services-api grew too: the store reads each open pull request's review threads with its comments. Its whole

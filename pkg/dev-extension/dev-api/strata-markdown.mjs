@@ -150,6 +150,31 @@ function strataList(n, ctx) {
   return items.join('\n');
 }
 
+/** A table's rows, through the <tbody> Tiptap writes them in (or a <thead> another writer used). */
+function strataRows(table) {
+  return table.children.flatMap((c) => (c.tag === 'tr' ? [c] : ['thead', 'tbody', 'tfoot'].includes(c.tag) ? c.children.filter((r) => r.tag === 'tr') : []));
+}
+
+function strataCells(row) {
+  return row.children.filter((c) => c.tag === 'td' || c.tag === 'th');
+}
+
+/**
+ * A table as GFM's: the first row its header, as GFM has to have one, a cell's blocks on one line
+ * joined with `<br>` (which a cell can hold and a newline cannot), and a `|` in the text escaped.
+ */
+function strataTable(n, ctx) {
+  const rows = strataRows(n).map((row) => strataCells(row).map((cell) => strataBlocks(cell.children, ctx).join('<br>').replace(/\n/g, '<br>').replace(/\|/g, '\\|')));
+
+  if (!rows.length) {
+    return '';
+  }
+  const width = Math.max(1, ...rows.map((r) => r.length));
+  const line = (r) => `| ${ Array.from({ length: width }, (_, i) => r[i] || '').join(' | ') } |`;
+
+  return [line(rows[0]), `|${ ' --- |'.repeat(width) }`, ...rows.slice(1).map(line)].join('\n');
+}
+
 function strataBlocks(nodes, ctx) {
   const out = [];
 
@@ -190,6 +215,14 @@ function strataBlocks(nodes, ctx) {
     case 'ul': case 'ol':
       out.push(strataList(n, ctx));
       break;
+    case 'table': {
+      const table = strataTable(n, ctx);
+
+      if (table) {
+        out.push(table);
+      }
+      break;
+    }
     case 'div': case 'section': case 'article':
       out.push(...strataBlocks(n.children, ctx));
       break;
@@ -221,17 +254,25 @@ export function strataHtmlToMarkdown(html, image = (src) => src) {
 // A line label names its line by the child-index path ProseMirror gives the text block the caret
 // was in (strata/editor/lineKeys.ts): `p:2` is the document's third block, `p:1.0.0` the
 // paragraph of the first item of the list that is the second block. The HTML holds the same tree
-// with one difference - a checklist item's content sits in a <div> beside the <label> holding its
-// box, and ProseMirror sees only what is in the <div>.
+// with two differences - a checklist item's content sits in a <div> beside the <label> holding its
+// box, and ProseMirror sees only what is in the <div>; and a table's rows are inside a <tbody>
+// ProseMirror does not have, so `p:3.1.2.0` is the first paragraph of the third cell of the
+// second row of the table that is the fourth block.
 
 const STRATA_TEXTBLOCKS = new Set(['p', 'pre', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
-const STRATA_BLOCKS = new Set([...STRATA_TEXTBLOCKS, 'blockquote', 'ul', 'ol', 'li', 'hr']);
+const STRATA_BLOCKS = new Set([...STRATA_TEXTBLOCKS, 'blockquote', 'ul', 'ol', 'li', 'hr', 'table']);
 
 function strataPmChildren(node) {
   if (node.tag === 'li' && node.attrs?.['data-type'] === 'taskItem') {
     const div = node.children.find((c) => c.tag === 'div');
 
     return div ? div.children.filter((c) => STRATA_BLOCKS.has(c.tag)) : [];
+  }
+  if (node.tag === 'table') {
+    return strataRows(node);
+  }
+  if (node.tag === 'tr') {
+    return strataCells(node);
   }
 
   return node.children.filter((c) => STRATA_BLOCKS.has(c.tag));
@@ -257,7 +298,7 @@ export function strataNoteLines(html) {
           depth:       at.length - 1,
         });
       } else if (child.tag !== 'hr') {
-        const kind = child.tag === 'blockquote' ? 'quote' : child.tag === 'li' ? (child.attrs['data-type'] === 'taskItem' ? `task-${ child.attrs['data-checked'] === 'true' ? 'done' : 'open' }` : 'item') : inside;
+        const kind = child.tag === 'blockquote' ? 'quote' : child.tag === 'li' ? (child.attrs['data-type'] === 'taskItem' ? `task-${ child.attrs['data-checked'] === 'true' ? 'done' : 'open' }` : 'item') : child.tag === 'td' || child.tag === 'th' ? 'cell' : inside;
 
         walk(child, at, kind);
       }
@@ -271,7 +312,7 @@ export function strataNoteLines(html) {
 // ── Markdown, written into a note ─────────────────────────────────────────────────────────────
 //
 // What the editor can hold: paragraphs, bold, italic, underline, inline code, links, pictures,
-// bullet and numbered lists, checklists, quotes, code blocks and rules. Not headings and not
+// bullet and numbered lists, checklists, quotes, code blocks, rules and GFM tables. Not headings and not
 // strikethrough, which the editor has switched off: a heading becomes a bold paragraph and
 // ~~struck~~ text stays as its words. Every non-blank line is a paragraph of its own, as pressing
 // Enter makes one in the editor - notes are written a line at a time, and Markdown's joining of
@@ -386,6 +427,26 @@ function strataListHtml(items) {
 }
 
 /** Markdown as the HTML a Strata note holds. See the note above for what it can and cannot hold. */
+/** A GFM table's delimiter row, `| --- | :-: |`: what makes the line above it a table's header. */
+const STRATA_TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+
+/** A table row's cells, between its pipes, with a `\|` kept as a pipe. */
+function strataTableCells(line) {
+  return line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, '|'));
+}
+
+/** Rows of cells as the table the editor writes: the first row header cells, each cell a paragraph. */
+function strataTableHtml(rows) {
+  const width = rows[0].length;
+  const body = rows.map((cells, r) => {
+    const tag = r === 0 ? 'th' : 'td';
+
+    return `<tr>${ Array.from({ length: width }, (_, c) => `<${ tag }>${ strataParagraph(cells[c] || '') }</${ tag }>`).join('') }</tr>`;
+  });
+
+  return `<table><tbody>${ body.join('') }</tbody></table>`;
+}
+
 export function strataMarkdownToHtml(markdown) {
   const lines = String(markdown || '').replace(/\r\n?/g, '\n').split('\n');
   let html = '';
@@ -407,6 +468,17 @@ export function strataMarkdownToHtml(markdown) {
       }
       i++;
       html += `<pre><code${ fence[2] ? ` class="language-${ fence[2] }"` : '' }>${ strataEscape(body.join('\n')) }</code></pre>`;
+    } else if (line.includes('|') && (lines[i + 1] || '').includes('|') && STRATA_TABLE_RULE.test(lines[i + 1]) &&
+        strataTableCells(line).length === strataTableCells(lines[i + 1]).length) {
+      // A header row, its delimiter row, and every row under them until a blank line or one with no pipe.
+      const rows = [strataTableCells(line)];
+
+      i += 2;
+      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+        rows.push(strataTableCells(lines[i]));
+        i++;
+      }
+      html += strataTableHtml(rows);
     } else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
       html += '<hr>';
       i++;
