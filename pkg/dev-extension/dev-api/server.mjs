@@ -5351,10 +5351,25 @@ async function uploadToGithub(file, hostUrl) {
     const deadline = Date.now() + 60_000;
 
     for (;;) {
-      const ready = await evaluate(session, () => !!document.querySelector('input.js-data-upload-policy-url-csrf'));
+      const page = await evaluate(session, () => ({
+        ready:     !!document.querySelector('input.js-data-upload-policy-url-csrf'),
+        loaded:    location.hostname === 'github.com' && document.readyState === 'complete',
+        signedOut: !document.querySelector('meta[name="user-login"]')?.content,
+      }));
 
-      if (ready) {
+      if (page.ready) {
         break;
+      }
+      /*
+       * Signed out says so as soon as the page is in, rather than after the minute's wait.
+       *
+       * GitHub names the person it is serving in `meta[name="user-login"]`, empty for nobody. A pull
+       * request is public, so signed out it renders the visitor's page - marketing header, no comment
+       * box, no sign-in form - and the check below for a form missed it: on 2026-11-18 a review would
+       * not submit because the shared browser had lost its session, and this said it was signed in.
+       */
+      if (page.loaded && page.signedOut) {
+        throw new Error(`The shared GitHub browser is signed out of GitHub, so ${ name } could not be uploaded and nothing was submitted. Open it from the Tools page (Open the GitHub browser), sign in, and submit again.`);
       }
       if (Date.now() > deadline) {
         /*
@@ -5379,7 +5394,7 @@ async function uploadToGithub(file, hostUrl) {
         })).catch(() => null);
         const where = seen ? `it ended on ${ seen.url } ("${ seen.title }")` : 'and the page could not be read';
         const why = !seen ? ''
-          : seen.login ? ' That is a sign-in page: the shared browser is signed out of GitHub, so open it from Settings and sign in.'
+          : seen.login ? ' That is a sign-in page: the shared browser is signed out of GitHub, so open it from the Tools page (Open the GitHub browser) and sign in.'
             : seen.notFound ? ' That is a 404: the pull request is not where this looked for it, which usually means the workspace is pointed at the wrong repository.'
               : ' The browser is signed in and the page loaded, so this is a page GitHub no longer gives the classic uploader - the upload needs another way in.';
 

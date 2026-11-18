@@ -31,9 +31,11 @@
  * cells, the Markdown reader's branch), whose new functions are a whole piece below: 773, so 2,331 in all. Then the
  * cost event and the table row where server.mjs already was - their imports, the route's line and its OpenAPI entry,
  * the event's name in the events answer, the timer - with the two helpers strata-markdown.mjs now exports: 1,402, so
- * 3,733 in all. Held a little above.
+ * 3,733 in all. Then the GitHub upload telling a signed-out browser from its page at once (uploadToGithub, 505) and
+ * the release runner keeping a release in hand's state with a ship waiting behind it (RELEASE_RUNNER_IN_HAND, 153):
+ * 658, so 4,391 in all. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 3_800;
+export const AFTER_P5B_SCATTERED = 4_450;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since

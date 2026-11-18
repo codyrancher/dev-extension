@@ -552,11 +552,20 @@ export function releaseRunnerLog(parts) {
 }
 
 /**
+ * The states in which the release the runner took up last is still on its way to the pages: being listed, waiting for
+ * an admin page to install it, installing, being checked, or being rolled back. A sha shipped meanwhile waits behind
+ * it, and saying `waiting` over it left the pages - which install on `ready` (release-install.mjs) - nothing to do,
+ * so each waited on the other: 0.3.822, shipped while 0.3.821 was `ready`, held 0.3.821 out of every install until it
+ * was dropped (2026-11-18). The one behind is still said, in `pending`.
+ */
+const RELEASE_RUNNER_IN_HAND = ['published', 'ready', 'installing', 'verifying', 'rolling-back'];
+
+/**
  * The release field of GET /live, from what the runner keeps (`state`), the lock and the index as last read. `state`
  * is one of RELEASE_RUNNER_STATES: what the runner is doing now. While a shipped sha waits its turn it is `queued`
- * (its version not read yet) or `waiting` (read; why in `pending.why`), and `pending` names it; the rest is the
- * newest release the runner took up, running or finished, and what became of it. Bounded: pushed to every page that
- * follows /live.
+ * (its version not read yet) or `waiting` (read; why in `pending.why`), unless the release before it is still in hand
+ * (RELEASE_RUNNER_IN_HAND), and `pending` names it; the rest is the newest release the runner took up, running or
+ * finished, and what became of it. Bounded: pushed to every page that follows /live.
  */
 export function releaseRunnerView({
   state = null, lock = null, index = null,
@@ -568,7 +577,7 @@ export function releaseRunnerView({
 
   if (lock) {
     word = 'building';
-  } else if (next) {
+  } else if (next && !RELEASE_RUNNER_IN_HAND.includes(release?.state)) {
     word = next.version ? 'waiting' : 'queued';
   }
 
