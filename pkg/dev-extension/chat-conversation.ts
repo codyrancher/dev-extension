@@ -2259,7 +2259,7 @@ export function useConversation(source: () => ConversationSource) {
     // The path moving after it was put in: the character's entry, or the text when there was none.
     const rename = (to: string) => {
       if (mark) {
-        draftImages.value = { ...draftImages.value, [mark]: { url: '', ...draftImages.value[mark], path: to } };
+        draftImages.value = { ...draftImages.value, [mark]: { url: draftImages.value[mark]?.url || '', path: to } };
       } else {
         draft.value = draft.value.split(path).join(to);
       }
