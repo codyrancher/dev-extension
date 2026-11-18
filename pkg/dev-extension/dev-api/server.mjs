@@ -9561,18 +9561,18 @@ const routes = [
 
     return { installed: false };
   }],
-  ['GET', /^\/tools\/([a-z0-9-]+)\/([a-z-]+)$/, async(m) => toolState(m[1], m[2])],
+  ['GET', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)$/, async(m) => toolState(m[1], m[2])],
   // The live build is always on (liveAlwaysTick keeps it): no route starts or stops it.
-  ['POST', /^\/tools\/([a-z0-9-]+)\/([a-z-]+)$/, async(m, url, body, req) => {
+  ['POST', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)$/, async(m, url, body, req) => {
     if (m[2] === LIVE_SLOT_KIND) {
       throw failure(409, LIVE_SLOT_ALWAYS_ON);
     }
 
     return startTool(m[1], m[2], body, req);
   }],
-  ['POST', /^\/tools\/([a-z0-9-]+)\/([a-z-]+)\/renew$/, async(m, url, body) => renewTool(m[1], m[2], body?.minutes)],
-  ['GET', /^\/tools\/([a-z0-9-]+)\/([a-z-]+)\/logs$/, async(m, url) => toolLogs(m[1], m[2], url.searchParams.get('tail'))],
-  ['DELETE', /^\/tools\/([a-z0-9-]+)\/([a-z-]+)$/, async(m) => {
+  ['POST', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)\/renew$/, async(m, url, body) => renewTool(m[1], m[2], body?.minutes)],
+  ['GET', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)\/logs$/, async(m, url) => toolLogs(m[1], m[2], url.searchParams.get('tail'))],
+  ['DELETE', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)$/, async(m) => {
     if (m[2] === LIVE_SLOT_KIND) {
       throw failure(409, LIVE_SLOT_ALWAYS_ON);
     }

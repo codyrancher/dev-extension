@@ -344,7 +344,7 @@ test('the keeper\'s start of the slot goes to the ceiling and renders; every oth
 
   assert.equal((await devServer.startTool('lte-dx-p1', 'dev-server', {}, { socket: {} })).kind, 'dev-server');
   // The route still hands the request in, and refuses the slot before startTool is reached.
-  assert.match(server, /\['POST', \/\^\\\/tools\\\/\(\[a-z0-9-\]\+\)\\\/\(\[a-z-\]\+\)\$\/, async\(m, url, body, req\) => \{\n\s+if \(m\[2\] === LIVE_SLOT_KIND\) \{\n\s+throw failure\(409, LIVE_SLOT_ALWAYS_ON\);\n\s+\}\n\n\s+return startTool\(m\[1\], m\[2\], body, req\);/);
+  assert.match(server, /\['POST', \/\^\\\/tools\\\/\(\[a-z0-9-\]\+\)\\\/\(\[a-z0-9-\]\+\)\$\/, async\(m, url, body, req\) => \{\n\s+if \(m\[2\] === LIVE_SLOT_KIND\) \{\n\s+throw failure\(409, LIVE_SLOT_ALWAYS_ON\);\n\s+\}\n\n\s+return startTool\(m\[1\], m\[2\], body, req\);/);
 });
 
 // ── /live, and its feed ────────────────────────────────────────────────────────────────────────

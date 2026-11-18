@@ -62,8 +62,8 @@ test('the keeper: lte-live made when it is not there, the slot moved there, star
 test('dev-api: the routes refuse the slot, the sweep never ends its lease, the holder keeps it on a clock', () => {
   const server = read('dev-api/server.mjs');
 
-  assert.match(server, /\['POST', \/\^\\\/tools\\\/\(\[a-z0-9-\]\+\)\\\/\(\[a-z-\]\+\)\$\/, async\(m, url, body, req\) => \{\n\s+if \(m\[2\] === LIVE_SLOT_KIND\) \{\n\s+throw failure\(409, LIVE_SLOT_ALWAYS_ON\);/);
-  assert.match(server, /\['DELETE', \/\^\\\/tools\\\/\(\[a-z0-9-\]\+\)\\\/\(\[a-z-\]\+\)\$\/, async\(m\) => \{\n\s+if \(m\[2\] === LIVE_SLOT_KIND\) \{\n\s+throw failure\(409, LIVE_SLOT_ALWAYS_ON\);/);
+  assert.match(server, /\['POST', \/\^\\\/tools\\\/\(\[a-z0-9-\]\+\)\\\/\(\[a-z0-9-\]\+\)\$\/, async\(m, url, body, req\) => \{\n\s+if \(m\[2\] === LIVE_SLOT_KIND\) \{\n\s+throw failure\(409, LIVE_SLOT_ALWAYS_ON\);/);
+  assert.match(server, /\['DELETE', \/\^\\\/tools\\\/\(\[a-z0-9-\]\+\)\\\/\(\[a-z0-9-\]\+\)\$\/, async\(m\) => \{\n\s+if \(m\[2\] === LIVE_SLOT_KIND\) \{\n\s+throw failure\(409, LIVE_SLOT_ALWAYS_ON\);/);
   assert.match(server, /const expired = kind !== LIVE_SLOT_KIND && Number\.isFinite\(expires\) && expires < now;/);
   assert.match(server, /setInterval\(\(\) => liveAlwaysTick\(\)\.catch\(\(\) => \{\}\), LIVE_SLOT_ALWAYS_EVERY_MS\);/);
   const tick = server.slice(server.indexOf('async function liveAlwaysTick('), server.indexOf('function liveAlwaysSoon('));
