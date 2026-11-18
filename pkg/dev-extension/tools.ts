@@ -89,6 +89,12 @@ export const TOOLS: Record<ToolKind, { label: string; icon: string; what: string
     multitenant: true,
     sharing:     'Yours while the lease lasts, and only yours: Firefox accepts one WebDriver BiDi session at a time, so there is no taking a context of your own the way the shared Chromium allows. End your session when you are done - a client that disconnects without ending it holds the browser until the pod restarts.',
   },
+  e2e: {
+    label:       'E2E runner',
+    icon:        'icon-checkmark',
+    what:        'Cypress\'s browsers and a display, on this checkout: e2e tests run here through e2e-shell. Serves nothing.',
+    multitenant: true,
+  },
   'rancher-master': {
     label:       'Rancher (master)',
     icon:        'icon-github',
@@ -109,7 +115,7 @@ export const TOOLS: Record<ToolKind, { label: string; icon: string; what: string
 export const SHARED_TOOLS: ToolKind[] = (Object.keys(TOOLS) as ToolKind[]).filter((kind) => !TOOLS[kind].multitenant);
 
 /** The order they are offered in: the one almost every piece of work wants, first. */
-export const TOOL_ORDER: ToolKind[] = ['dev-server', 'browser', 'firefox', 'storybook', 'rancher', 'rancher-master'];
+export const TOOL_ORDER: ToolKind[] = ['dev-server', 'browser', 'firefox', 'storybook', 'rancher', 'e2e', 'rancher-master'];
 
 /**
  * The tools a PERSON is offered, which is not all of them.

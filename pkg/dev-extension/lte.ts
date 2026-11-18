@@ -408,6 +408,12 @@ function toolDeployment(kind: string, spec: Json, annotations?: Record<string, s
   });
 }
 
+/**
+ * The e2e runner's image: Cypress's own, with Node 24 like the workspaces (node:24) and Chrome, Firefox and
+ * Edge. Pinned, so a run is the same run next week; moved on deliberately.
+ */
+const E2E_IMAGE = 'cypress/browsers:node-24.22.1-chrome-156.0.8078.47-1-ff-158.0.1-edge-155.0.4283.62-1';
+
 /** The node's workspaces root, which is how a tool sees the tree the agent is editing. */
 const WORK_VOLUME = { name: 'work', hostPath: { path: '/var/lib/rancher/dev-workspaces', type: 'DirectoryOrCreate' } };
 
@@ -734,6 +740,99 @@ function firefoxToolApp(): Json {
   };
 }
 
+/** How to use the e2e runner, for the tool's openapi annotation: it serves nothing, so the spec is the commands. */
+function e2eSpec(): string {
+  return [
+    'openapi: 3.1.0',
+    'info:',
+    '  title: E2E runner (Cypress)',
+    '  version: "1"',
+    '  description: |',
+    '    Cypress\'s browsers (Chrome, Firefox, Edge) and every library they need, with Xvfb kept running',
+    '    on :99, on this workspace\'s tree. It serves nothing: you run commands in it, as you run them',
+    '    in the workspace pod with dev-shell, through e2e-shell:',
+    '',
+    '        e2e-shell \'yarn cy:run --spec cypress/e2e/tests/pages/explorer2/**\'',
+    '',
+    '    The command runs from your current directory in the tree, as the tree\'s owner, with the',
+    '    workspace\'s .env, DISPLAY=:99 and the shared Cypress binary cache. Screenshots, videos and',
+    '    reports land in the tree, so the workspace pod sees them at once.',
+    '',
+    '    Point TEST_BASE_URL at what the tests should drive: the workspace\'s dev server',
+    '    (`tools url dev-server`) or its Rancher (`tools url rancher`), both reachable from here.',
+    '',
+    '    Background work outlives the command only if it is detached: `setsid nohup ... &`. Exited',
+    '    processes are reaped; a leftover Cypress is killed by releasing the tool.',
+    'servers: []',
+    'paths: {}',
+  ].join('\n');
+}
+
+/**
+ * Somewhere to run the end-to-end tests: Cypress's browsers and libraries, and a display.
+ *
+ * The workspace pod has neither and is meant to run nothing, and an agent that unpacked Xvfb into
+ * its scratchpad found the rest of the reason this is a pod of its own: a process started in the
+ * background of a `kubectl exec` is killed when the exec ends, and the workspace's first process is
+ * `sleep`, which never reaps, so every Cypress that exited stayed a zombie.
+ *
+ * So Xvfb is this container's own process, which the kubelet restarts if it dies, and the pod shares
+ * one process namespace, which makes the pause container PID 1 - and pause reaps. The Cypress binary
+ * is the one the workspace's .env points at (the shared cache), installed here first if it is not
+ * there yet; the pod is ready once it verifies and the display is up. Everything runs as the tree's
+ * owner, so what a run writes into the checkout is the agent's to edit.
+ */
+function e2eToolApp(): Json {
+  return {
+    apiVersion: 'appsplus.io/v1alpha1',
+    kind:       'App',
+    metadata:   toolMeta(TOOL_APPS.e2e, true, e2eSpec()),
+    spec:       {
+      description: 'Cypress\'s browsers and a display on a leased workspace\'s checkout, to run its end-to-end tests in. Serves nothing; commands are run in it with e2e-shell.',
+      values:      { workspace: '', image: E2E_IMAGE },
+      valueLabels: { workspace: 'Workspace whose checkout it runs', image: 'Cypress browsers image' },
+      templates:   [
+        // No port annotations: there is nothing to serve, so nothing for a list to link to.
+        template('namespace.json', {
+          apiVersion: 'v1',
+          kind:       'Namespace',
+          metadata:   { name: '${namespace}', labels: toolLabels('e2e') },
+        }),
+        toolDeployment('e2e', {
+          shareProcessNamespace: true,
+          containers:            [{
+            name:      'e2e',
+            image:     '${image}',
+            resources: { requests: { cpu: '500m', memory: '1Gi' }, limits: { cpu: '4', memory: '8Gi' } },
+            env:       [{ name: 'DISPLAY', value: ':99' }],
+            command:   ['/bin/sh', '-c', `exec setpriv --reuid=1000 --regid=1000 --clear-groups /bin/bash -c '${ [
+              'export HOME=/workspaces/${workspace}/.home WSD=/workspaces/${workspace}',
+              'set -a; [ -f "$WSD/.env" ] && . "$WSD/.env"; set +a',
+              'export CYPRESS_CACHE_FOLDER="${CYPRESS_CACHE_FOLDER:-/workspaces/.shared/cypress}"',
+              'cd "$WSD/dashboard" || { echo "[e2e] no checkout at $WSD/dashboard"; sleep 30; exit 1; }',
+              '[ -x node_modules/.bin/cypress ] || { echo "[e2e] waiting for the workspace to install its dependencies"; sleep 20; exit 1; }',
+              'node_modules/.bin/cypress verify >/dev/null 2>&1 || node_modules/.bin/cypress install || { echo "[e2e] the Cypress binary would not install"; sleep 30; exit 1; }',
+              'touch /tmp/e2e-cypress-ok',
+              'rm -f /tmp/.X99-lock',
+              'echo "[e2e] ready: Cypress $(node -p \"require(\\\"cypress/package.json\\\").version\") and Xvfb on :99; run commands with e2e-shell"',
+              'exec Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp',
+            ].join('; ') }'`],
+            volumeMounts:   [{ name: 'dshm', mountPath: '/dev/shm' }, { name: 'work', mountPath: '/workspaces' }],
+            readinessProbe: {
+              exec: { command: ['/bin/sh', '-c', 'test -f /tmp/e2e-cypress-ok && test -S /tmp/.X11-unix/X99'] }, initialDelaySeconds: 5, periodSeconds: 5, failureThreshold: 360,
+            },
+          }],
+          volumes: [
+            // Chrome under Cypress wants more shared memory than the default 64MB, as the shared Chromium does.
+            { name: 'dshm', emptyDir: { medium: 'Memory', sizeLimit: '2Gi' } },
+            WORK_VOLUME,
+          ],
+        }),
+      ],
+    },
+  };
+}
+
 function storybookToolApp(): Json {
   return {
     apiVersion: 'appsplus.io/v1alpha1',
@@ -1010,7 +1109,7 @@ function extensionLiveToolApp(): Json {
 
 /** Every App this arrangement adds: the workspace, and the tools it can attach. */
 export function lteApps(): Json[] {
-  return [lteWorkspaceApp(), devServerToolApp(), storybookToolApp(), rancherToolApp(), firefoxToolApp(), extensionLiveToolApp()];
+  return [lteWorkspaceApp(), devServerToolApp(), storybookToolApp(), rancherToolApp(), firefoxToolApp(), e2eToolApp(), extensionLiveToolApp()];
 }
 
 /** The same FNV the rest of this product fingerprints definitions with (apps.ts). */

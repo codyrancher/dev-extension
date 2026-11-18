@@ -24,12 +24,15 @@ import { EVENT_NAMES as PINNED_EVENT_NAMES } from '../dev-api/automation-events.
 import { WORKSPACE_COST_EVENT } from '../dev-api/workspace-cost-events.mjs';
 
 // The names each source emits: automation-events.mjs's, whose bytes step B4c pins, and the ones kept
-// beside it since (workspace-cost-events.mjs), as dev-api's events answer gives them.
+// beside it since (workspace-cost-events.mjs). Only until dev-api's events answer has said its own list,
+// which also has every name it has recorded (automation-event-names.mjs).
 const EVENT_NAMES = { ...PINNED_EVENT_NAMES, workspace: [...PINNED_EVENT_NAMES.workspace, WORKSPACE_COST_EVENT] };
 import {
   conditionLines, nameMatches, SCRIPT_TIMEOUT_S, SCRIPT_TIMEOUT_MAX_S
 } from '../dev-api/automation-rules.mjs';
-import { recentEvents, tryDefinition, readTeam } from '../automations';
+import {
+  recentEvents, tryDefinition, readTeam, readEventNames
+} from '../automations';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, AGENTS_ROUTE, DEV_API_IN_CLUSTER
 } from '../config/constants';
@@ -104,6 +107,8 @@ const TEMPLATES = {
   },
 };
 
+const SOURCE_LABELS = { github: 'GitHub', workspace: 'Workspaces', kubernetes: 'Kubernetes' };
+
 const EVENTS = [
   { value: 'any', label: 'any change' }, { value: 'created', label: 'created' }, { value: 'updated', label: 'updated' }, { value: 'deleted', label: 'deleted' },
 ];
@@ -122,6 +127,10 @@ export default {
       /** What the Authors and Repositories dropdowns offer: the team, and the workspaces' repositories. */
       teamLogins:     [],
       workspaceRepos: [],
+      /** What is being typed into the Events dropdown: a typed name is kept only when it is a wildcard. */
+      nameSearch:     '',
+      /** dev-api's event names by source, once it has said them (readEventNames). */
+      liveNames:      {},
       def: {
         name:        '',
         description: '',
@@ -219,6 +228,9 @@ export default {
       if (this.on.event && this.eventProblem) {
         out.push(this.eventProblem);
       }
+      if (this.on.event && this.sourceMismatch) {
+        out.push(this.sourceMismatch);
+      }
       if (this.on.cron && !cronValid(this.cron)) {
         out.push('The schedule is five cron fields: minute hour day month weekday.');
       }
@@ -241,9 +253,41 @@ export default {
       return this.evt.names.split(/[,\s]+/).map((n) => n.trim()).filter(Boolean);
     },
 
-    /** The names this source has, offered by the Events dropdown. */
+    /**
+     * Every name either source has, offered by the Events dropdown whatever From says: picking one
+     * from the other source widens From (pickedNames), rather than the name being nowhere to find.
+     */
     knownNames() {
-      return this.evt.source ? (EVENT_NAMES[this.evt.source] || []) : [...EVENT_NAMES.github, ...EVENT_NAMES.workspace];
+      return Object.values(this.namesBySource).flat();
+    },
+
+    /** The built-in names, with every name dev-api says each source has added under it. */
+    namesBySource() {
+      const out = {};
+
+      for (const [source, names] of [...Object.entries(EVENT_NAMES), ...Object.entries(this.liveNames || {})]) {
+        out[source] = [...new Set([...(out[source] || []), ...(names || [])])];
+      }
+
+      return out;
+    },
+
+    /** From's choices: GitHub, Workspaces and Either, and Kubernetes once a resource trigger has recorded an event. */
+    sourceOptions() {
+      return [
+        { value: 'github', label: SOURCE_LABELS.github },
+        { value: 'workspace', label: SOURCE_LABELS.workspace },
+        ...(this.namesBySource.kubernetes?.length || this.evt.source === 'kubernetes' ? [{ value: 'kubernetes', label: SOURCE_LABELS.kubernetes }] : []),
+        { value: '', label: 'Either' },
+      ];
+    },
+
+    /** A name picked that the source in From never sends, so the trigger could never fire on it. */
+    sourceMismatch() {
+      const from = this.evt.source;
+      const other = from && this.eventNames.find((n) => this.sourceOf(n) && this.sourceOf(n) !== from);
+
+      return other ? `${ other } is a ${ SOURCE_LABELS[this.sourceOf(other)] || this.sourceOf(other) } event, and From is ${ SOURCE_LABELS[from] || from } only.` : '';
     },
 
     /*
@@ -255,7 +299,16 @@ export default {
         return this.eventNames;
       },
       set(names) {
-        this.evt.names = this.listOf((names || []).join(',')).join(', ');
+        const list = this.listOf((names || []).join(','));
+        const from = this.evt.source;
+        const needed = new Set(list.map((n) => this.sourceOf(n)).filter(Boolean));
+
+        // A name from the other source widens From: to that source when it is the only one picked,
+        // else to Either.
+        if (from && [...needed].some((src) => src !== from)) {
+          this.evt.source = needed.size > 1 ? '' : [...needed][0];
+        }
+        this.evt.names = list.join(', ');
       },
     },
 
@@ -352,6 +405,9 @@ export default {
 
     listSkills().then(({ skills }) => {
       this.skillNames = skills.map((s) => s.name).sort();
+    }).catch(() => {});
+    readEventNames().then((names) => {
+      this.liveNames = names;
     }).catch(() => {});
     readTeam().then((team) => {
       this.teamLogins = team;
@@ -480,6 +536,11 @@ export default {
         this.tried = { error: e.message || String(e) };
         done(false);
       }
+    },
+
+    /** Which source sends a known name: `github`, `workspace`, `kubernetes`, or '' for a wildcard or one none has. */
+    sourceOf(name) {
+      return Object.keys(this.namesBySource).find((src) => this.namesBySource[src].includes(name)) || '';
     },
 
     /** A comma- or space-separated field as a list. */
@@ -736,23 +797,34 @@ export default {
             <div class="agent-edit__row">
               <LabeledSelect
                 v-model:value="evt.source"
-                :options="[{ value: 'github', label: 'GitHub' }, { value: 'workspace', label: 'Workspaces' }, { value: '', label: 'Either' }]"
+                :options="sourceOptions"
                 label="From"
                 class="agent-edit__source"
               />
-              <!-- Taggable, so a wildcard - pr.*, *.closed - is typed and kept like a name. -->
+              <!--
+                Taggable only while what is typed has a *, so a wildcard - pr.*, *.closed - is kept like a
+                name, and Enter on "work" takes workspace.cost-update rather than a tag called "work".
+              -->
               <LabeledSelect
                 v-model:value="pickedNames"
                 :options="knownNames"
                 :multiple="true"
-                :taggable="true"
+                :taggable="nameSearch.includes('*')"
                 :searchable="true"
                 :selectable="(name) => !covered(name)"
                 label="Events - * for any part; none for all"
-                placeholder="Pick or type, e.g. pr.*"
+                placeholder="Pick, or type a wildcard such as pr.*"
                 data-testid="automation-event-names"
+                @search="(q) => nameSearch = q || ''"
               />
             </div>
+            <p
+              v-if="sourceMismatch"
+              class="agent-edit__bad"
+              data-testid="automation-source-mismatch"
+            >
+              {{ sourceMismatch }}
+            </p>
             <div class="agent-edit__row">
               <LabeledSelect
                 v-model:value="pickedRepos"
@@ -984,7 +1056,6 @@ p.labels.includes('QA/manual-test')</pre>
 
 <style lang="scss" scoped>
 .agent-edit {
-  max-width: 900px;
   // The frame grows with the form and Rancher's main scrolls it, so a frame that clipped its own
   // overflow would be the sticky action bar's scroller and the bar would never stick.
   overflow-y: visible;

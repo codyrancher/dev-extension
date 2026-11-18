@@ -102,6 +102,14 @@ export function setMutes(workspaces: string[]): Promise<string[]> {
   return devApi('/automations/mutes', { method: 'PUT', body: JSON.stringify({ workspaces }) }).then((a: Json) => a.mutes || []);
 }
 
+/**
+ * Every event name each source can send, as dev-api's events answer has them: its registry, and any name it
+ * has recorded that the registry lacks (dev-api/automation-event-names.mjs). For the Events dropdown.
+ */
+export function readEventNames(): Promise<Record<string, string[]>> {
+  return devApi(`${ EVENTS_PATH }?limit=1`).then((a: Json) => a.names || {});
+}
+
 /** The person's team: the GitHub logins the review and feedback scripts start the agent for ($TEAM). */
 export function readTeam(): Promise<string[]> {
   return devApi('/automations/team').then((a: Json) => a.team || []);

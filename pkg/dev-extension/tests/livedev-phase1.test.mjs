@@ -224,7 +224,7 @@ test('the build script: niced, idle for I/O, behind the load gate, waiting for t
 });
 
 test('lteApps adds the App last, and the page\'s tool tables name it without offering it on every workspace', () => {
-  assert.deepEqual(APPS.lteApps().map((a) => a.metadata.name), ['lte-workspace', 'lte-dev-server', 'lte-storybook', 'lte-rancher', 'lte-firefox', 'lte-extension-live']);
+  assert.deepEqual(APPS.lteApps().map((a) => a.metadata.name), ['lte-workspace', 'lte-dev-server', 'lte-storybook', 'lte-rancher', 'lte-firefox', 'lte-e2e', 'lte-extension-live']);
   assert.ok(APPS.toolDefinitions().some((d) => d.kind === 'extension-live' && d.app === 'lte-extension-live'));
   // Not a kind the Tools page and the workspace's tools list draw (TOOL_KINDS, TOOL_ORDER, TOOLS_SHOWN).
   assert.doesNotMatch(read('config/constants.ts').match(/export const TOOL_KINDS = \[[^\]]*\]/)[0], /extension-live/);
@@ -270,7 +270,8 @@ test('TOOL_LIMITS: one live slot of its own beside the three dev servers; the se
   const NOW = Date.parse('2026-11-15T12:00:00Z');
   const holder = [{ workspace: 'lte-dx-first', expires: new Date(NOW + 42 * 60000).toISOString() }];
 
-  assert.deepEqual(TOOL_LIMITS, { 'dev-server': 3, 'extension-live': 1 });
+  // And two e2e runners since (2026-11-18), each Cypress and a browser.
+  assert.deepEqual(TOOL_LIMITS, { 'dev-server': 3, 'extension-live': 1, e2e: 2 });
   assert.equal(toolLimit('extension-live'), 1);
   assert.equal(toolLimit('dev-server'), 3);
   assert.equal(toolSlotRefusal('extension-live', 'lte-dx-second', [], NOW), '');
@@ -443,7 +444,7 @@ test('server.mjs: /live is a watched topic, its hold a write made by the holder;
   assert.match(slice('function toolsMoved('), /\n {2}liveSlotMoved\(\);\n/);
   assert.match(server, /setTimeout\(\(\) => followLiveSlot\(\)\.catch\(/);
   // The kind in the three tables, and the build's container named when its pod's log is read.
-  assert.match(server, /firefox: 'lte-firefox', \[LIVE_SLOT_KIND\]: 'lte-extension-live',/);
+  assert.match(server, /firefox: 'lte-firefox', e2e: 'lte-e2e', \[LIVE_SLOT_KIND\]: 'lte-extension-live',/);
   assert.match(server, /firefox: 3000, \[LIVE_SLOT_KIND\]: 80,/);
   assert.match(server, /firefox: 'http', \[LIVE_SLOT_KIND\]: 'http',/);
   assert.match(slice('async function toolLogs('), /kind === LIVE_SLOT_KIND \? '&container=build' : ''/);

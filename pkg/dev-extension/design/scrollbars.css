@@ -1,0 +1,19 @@
+/*
+ * Scrollbars in this product: none to see until something scrolls, and no arrow buttons.
+ *
+ * The shell gives BODY `scrollbar-color`, which every element inherits, and a standard scrollbar in
+ * Chrome is drawn by that rather than by the shell's ::-webkit-scrollbar rules - a full-width bar with
+ * arrow buttons on Linux and Windows. `thin` is the standard bar without the buttons, and a clear thumb
+ * keeps its room (so nothing moves when it shows) without drawing it. scrollbars.ts puts
+ * `dev-scrolling` on the element being scrolled for a moment, and that one element's thumb is drawn.
+ *
+ * Under `.dev-root` and this product's own teleported surfaces only, so the rest of Rancher is untouched.
+ */
+.dev-root, .dev-root *, .dev-modal, .dev-modal *, .dev-popover, .dev-popover * {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.dev-root .dev-scrolling, .dev-root.dev-scrolling, .dev-modal .dev-scrolling, .dev-popover .dev-scrolling {
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}

@@ -15,12 +15,13 @@
  *
  * `extension-live` is the live build of the Dev extension (docs/live-dev/plan.md, Phase 1): one for the whole
  * cluster, and a slot of its own outside the agents' three dev servers, so an experiment never waits on them
- * and they never wait on it (the owner's decisions 2 and 8).
+ * and they never wait on it (the owner's decisions 2 and 8). `e2e` is two: each runner is Cypress and a
+ * browser, a few gigabytes while a spec runs.
  */
-export const TOOL_LIMITS = { 'dev-server': 3, 'extension-live': 1 };
+export const TOOL_LIMITS = { 'dev-server': 3, 'extension-live': 1, e2e: 2 };
 
 /** What a refusal calls each kind with a ceiling, in the plural it takes. */
-const TOOL_LIMIT_LABELS = { 'dev-server': 'dev servers', 'extension-live': 'live builds' };
+const TOOL_LIMIT_LABELS = { 'dev-server': 'dev servers', 'extension-live': 'live builds', e2e: 'e2e runners' };
 
 /** The ceiling for a kind, or 0 for none. */
 export function toolLimit(kind) {

@@ -110,6 +110,7 @@ import { strataTableRow } from './strata-table-row.mjs';
 import {
   WORKSPACE_COST_EVENT, workspaceCosts, workspaceCostOf, workspaceCostEvents,
 } from './workspace-cost-events.mjs';
+import { automationEventNames } from './automation-event-names.mjs';
 import { STAGING_CHARTS, IMAGE_REGISTRIES, RANCHER_REPO, stagingVersions, releasedVersions, imageExists, registryTags } from './rancher-images.mjs';
 import { callCounter, k8sCall, shapeOf, execCallKey } from '../call-counter.mjs';
 import { callerIdentityGate } from './caller-identity.mjs';
@@ -3788,7 +3789,7 @@ const OPENAPI = {
       get: {
         operationId: 'automationEvents',
         summary:     'The events log, newest first: workspace stage changes and the assigned GitHub issues and PRs.',
-        description: 'Each event has source, name, at, subject, title, url, actor, workspace and `matches` - what every automation that listens to it did with it: `run` (with `runId`), `blocked` (with the constraint that was false), `error`, `disabled`, `muted` or `throttled`. `?limit=` (default 300), `?full=1` adds each payload. Also the mutes and how each source is doing.',
+        description: 'Each event has source, name, at, subject, title, url, actor, workspace and `matches` - what every automation that listens to it did with it: `run` (with `runId`), `blocked` (with the constraint that was false), `error`, `disabled`, `muted` or `throttled`. `?limit=` (default 300), `?full=1` adds each payload. Also the mutes, how each source is doing, and `names`: by source, every event name it can send, with any name recorded that the list lacks.',
         responses:   { 200: { description: '{ events, total, mutes, names, sources }' } },
       },
     },
@@ -5812,7 +5813,7 @@ const MAX_LEASE_MINUTES = 8 * 60;
  * live build of this extension (live dev, Phase 1): one for the cluster, started by the owner only (startTool).
  */
 const TOOL_APPS = {
-  'dev-server': 'lte-dev-server', storybook: 'lte-storybook', rancher: 'lte-rancher', firefox: 'lte-firefox', [LIVE_SLOT_KIND]: 'lte-extension-live',
+  'dev-server': 'lte-dev-server', storybook: 'lte-storybook', rancher: 'lte-rancher', firefox: 'lte-firefox', e2e: 'lte-e2e', [LIVE_SLOT_KIND]: 'lte-extension-live',
 };
 const TOOL_KINDS = [...Object.keys(TOOL_APPS), 'browser', 'rancher-master'];
 /** Where each tool answers, which is also what its Service publishes. */
@@ -5830,6 +5831,11 @@ const TOOL_SCHEMES = {
  * is not here because the shared Chromium is not a pod with a Service of its own.
  */
 const TOOL_DRIVE_PORTS = { firefox: 9223 };
+/**
+ * The tools that serve nothing and are run in instead, by the container a command is run in: the e2e runner,
+ * whose state says how to exec into it (e2e-shell does) rather than an address no Service answers.
+ */
+const TOOL_EXEC_CONTAINERS = { e2e: 'e2e' };
 /**
  * The browser tool is the shared Chromium, and it is not leased.
  *
@@ -6070,6 +6076,23 @@ async function podTool(workspace, kind, fresh = false) {
   const port = TOOL_PORTS[kind];
   const scheme = TOOL_SCHEMES[kind];
   const ready = (deployment?.status?.readyReplicas || 0) > 0;
+
+  if (TOOL_EXEC_CONTAINERS[kind]) {
+    return {
+      kind,
+      workspace,
+      running:  true,
+      ready,
+      expires:  ns.metadata?.annotations?.[LEASE_ANNOTATION] || '',
+      minutes:  Number(ns.metadata?.annotations?.[LEASE_MINUTES_ANNOTATION] || 0),
+      since:    ns.metadata?.creationTimestamp || '',
+      removing: !!ns.metadata?.deletionTimestamp,
+      namespace,
+      url:      '',
+      exec:     { namespace, deployment: namespace, container: TOOL_EXEC_CONTAINERS[kind] },
+      detail:   podTrouble(pod, deployment, ready),
+    };
+  }
 
   return {
     kind,
@@ -13206,7 +13229,7 @@ function automationEventsAnswer(url) {
     events,
     total:   auto.events.length,
     mutes:   auto.state.mutes,
-    names:   { ...EVENT_NAMES, workspace: [...EVENT_NAMES.workspace, WORKSPACE_COST_EVENT] },
+    names:   automationEventNames({ ...EVENT_NAMES, workspace: [...EVENT_NAMES.workspace, WORKSPACE_COST_EVENT] }, auto.events),
     sources: {
       github:     { every: GITHUB_POLL_MS, ...(auto.state.status.github || {}) },
       workspace:  auto.state.status.workspace || {},

@@ -310,9 +310,10 @@ body.theme-light .cv {
   border-radius: var(--r-sm);
 }
 
-/* Nothing in here scrolls the page, and nothing in it hands the window a scrollbar. */
+/* Nothing in here scrolls the page, and nothing in it hands the window a scrollbar. Its color is
+   design/scrollbars.css's: clear until something scrolls. */
 .dev-focus,
-.dev-focus * { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+.dev-focus * { scrollbar-width: thin; }
 .dev-focus *::-webkit-scrollbar { width: 8px; height: 8px; }
 .dev-focus *::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: var(--r-pill); }
 .dev-focus *::-webkit-scrollbar-track { background: transparent; }

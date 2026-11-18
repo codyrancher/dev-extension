@@ -1576,10 +1576,9 @@ export default {
 
 <style lang="scss" scoped>
   // The narrow scrollbar the Focus view uses (design/focus.css): a column 250px wide has no room
-  // for a full-width bar beside every row.
+  // for a full-width bar beside every row. Its color is design/scrollbars.css's: shown only while it scrolls.
   @mixin thin-scroll {
     scrollbar-width: thin;
-    scrollbar-color: var(--border) transparent;
   }
 
 /*

@@ -29,6 +29,7 @@ import { registerAgentOverlay } from './overlay';
 import { installBrowserApi } from './public-api';
 import { countPageCalls } from './page-calls';
 import { keepThemeLocal } from './theme-local';
+import { installScrollbars } from './scrollbars';
 import { whenLoggedIn } from './dashboard-app';
 import { startLiveFeed } from './live-feed';
 
@@ -69,6 +70,9 @@ export default function(plugin: IPlugin): void {
   // theme-pref.mjs: without this, an agent checking a bug in light mode turns the person's own
   // dashboard light, hours later, with nothing to point at.
   keepThemeLocal();
+
+  // Scrollbars that show only while something scrolls, without arrow buttons (design/scrollbars.css).
+  installScrollbars();
 
   // Auto-import model, detail, edit, list and l10n from the folders. Both products' types are
   // picked up by the one call: they are folders of one package now (see apps-plus.ts).

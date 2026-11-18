@@ -225,8 +225,12 @@ export function isLte(name: string): boolean {
  * Firefox's rather than ours: its WebDriver BiDi accepts exactly one session at a time, so the
  * trick that makes one Chromium serve everybody has no equivalent. One per workspace, leased
  * like the others.
+ *
+ * `e2e` is a pod that serves nothing: Cypress's browsers and libraries with Xvfb kept running, on
+ * the workspace's tree, for an agent to run the end-to-end tests in through `e2e-shell`. The
+ * workspace pod has neither the libraries nor a display, and is meant to run nothing.
  */
-export const TOOL_KINDS = ['dev-server', 'storybook', 'rancher', 'browser', 'firefox', 'rancher-master'] as const;
+export const TOOL_KINDS = ['dev-server', 'storybook', 'rancher', 'browser', 'firefox', 'e2e', 'rancher-master'] as const;
 export type ToolKind = typeof TOOL_KINDS[number];
 
 /**
@@ -239,6 +243,7 @@ export const TOOL_APPS: Record<string, string> = {
   storybook:        'lte-storybook',
   rancher:          'lte-rancher',
   firefox:          'lte-firefox',
+  e2e:              'lte-e2e',
   'extension-live': 'lte-extension-live',
 };
 

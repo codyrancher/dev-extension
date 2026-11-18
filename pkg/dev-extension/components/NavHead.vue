@@ -116,9 +116,13 @@ export default {
   .dev-nav-head {
     display:     flex;
     align-items: center;
-    // The same row box as everything else in the column. See NavRow and design/tokens.css.
+    // The same row box as everything else in the column, and kept: in the sidebar's column a heading
+    // could shrink to its 20px + button, which then touched the rule above it. See NavRow and
+    // design/tokens.css.
+    flex:        0 0 auto;
     height:      var(--dev-row);
-    padding:     0 var(--dev-space-3) 0 var(--dev-inset);
+    // The right side clear of the column's edge and of the list's scrollbar under it.
+    padding:     0 var(--dev-space-4) 0 var(--dev-inset);
 
     // The glyph's slot is the inset wide, so every name in the column starts at the same x.
     &__glyph {

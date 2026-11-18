@@ -15,7 +15,9 @@
 //     (workspace-roles.mjs, `ROLES` to the end of `roleOf`, which dev-api had not carried), and the Lease holder's
 //     tick (server.mjs, `WORKSPACE_COST_TICK_MS` to the end of `workspaceCostTick`); and the Strata row an
 //     automation writes from it (strata-table-row.mjs, `strataTableRowKey` to the end of `strataTableRow`, and
-//     server.mjs's `strataPutTableRow`).
+//     server.mjs's `strataPutTableRow`);
+//   - every event name dev-api has recorded offered beside its registry's, so the automation editor's Events
+//     dropdown lists whatever is captured (2026-11-18): `automationEventNames` (automation-event-names.mjs).
 //
 // The earlier steps' and phases' tests pin the size dev-api shipped at (tests/b4b-share.mjs says why); this measures
 // its own out as they did, so those pins keep saying what they were written to say. What these changed inside code that
@@ -33,9 +35,12 @@
  * the event's name in the events answer, the timer - with the two helpers strata-markdown.mjs now exports: 1,402, so
  * 3,733 in all. Then the GitHub upload telling a signed-out browser from its page at once (uploadToGithub, 505) and
  * the release runner keeping a release in hand's state with a ship waiting behind it (RELEASE_RUNNER_IN_HAND, 153):
- * 658, so 4,391 in all. Held a little above.
+ * 658, so 4,391 in all. Then the events answer's `names` through automationEventNames, its import and the route's
+ * description saying so: 131, so 4,522 in all. Then the e2e runner (2026-11-18): its App and kind in the tool tables,
+ * and toolState's answer for a tool that serves nothing - how to exec into it rather than an address: 717, so 5,239 in
+ * all. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 4_450;
+export const AFTER_P5B_SCATTERED = 5_300;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
@@ -77,7 +82,8 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'const ROLES = ', 'function roleOf(')
     + afterP5bPiece(src, 'const WORKSPACE_COST_TICK_MS = ', 'async function workspaceCostTick(')
     + afterP5bPiece(src, 'const strataTableRowKey = ', 'function strataTableRow(')
-    + afterP5bPiece(src, 'function strataPutTableRow(', 'function strataPutTableRow(');
+    + afterP5bPiece(src, 'function strataPutTableRow(', 'function strataPutTableRow(')
+    + afterP5bPiece(src, 'function automationEventNames(', 'function automationEventNames(');
 }
 
 // external-services-api grew too: the store reads each open pull request's review threads with its comments. Its whole
