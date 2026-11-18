@@ -1,11 +1,13 @@
 <script>
 /**
- * A script, edited as code: the dashboard's own CodeMirror (Rancher's theme, keymap and font), in
- * shell mode with line numbers.
+ * Code, edited as code: the dashboard's own CodeMirror (Rancher's theme, keymap and font) with line
+ * numbers - a script in shell mode, or a few lines of JavaScript (an automation's constraints, a
+ * resource filter) in `mode="javascript"`, `compact`.
  *
  * The shell mode is not one the shared CodeMirror loads, so it is defined on the editor's own
  * CodeMirror when the editor is ready (codemirror-shell-mode.mjs says why it cannot simply be
- * imported), and the editor is told its mode again so the first paint already uses it.
+ * imported), and the editor is told its mode again so the first paint already uses it. JavaScript
+ * is one the shared CodeMirror already has.
  */
 import CodeMirror from '@shell/components/CodeMirror';
 import { defineShellMode } from '../codemirror-shell-mode.mjs';
@@ -20,6 +22,24 @@ export default {
       type:    String,
       default: '',
     },
+
+    /** `shell`, or `javascript`. */
+    mode: {
+      type:    String,
+      default: 'shell',
+    },
+
+    /** A few lines rather than a script's dozen: it starts at four and grows to about a dozen. */
+    compact: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** What it holds does not parse: the border says so, beside the message that says why. */
+    invalid: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   emits: ['update:value'],
@@ -27,7 +47,7 @@ export default {
   computed: {
     options() {
       return {
-        mode:           'shell',
+        mode:           this.mode,
         lineNumbers:    true,
         lint:           false,
         foldGutter:     false,
@@ -35,7 +55,7 @@ export default {
         tabSize:        2,
         indentUnit:     2,
         indentWithTabs: false,
-        // A script keeps its lines; a long one scrolls rather than folding under itself.
+        // Code keeps its lines; a long one scrolls rather than folding under itself.
         lineWrapping:   false,
       };
     },
@@ -45,8 +65,10 @@ export default {
     ready(cm) {
       const CM = (cm && cm.constructor && cm.constructor.defineMode) ? cm.constructor : window.CodeMirror;
 
-      defineShellMode(CM);
-      cm?.setOption?.('mode', 'shell');
+      if (this.mode === 'shell') {
+        defineShellMode(CM);
+      }
+      cm?.setOption?.('mode', this.mode);
     },
   },
 };
@@ -55,6 +77,7 @@ export default {
 <template>
   <div
     class="script-editor"
+    :class="{ 'script-editor--compact': compact, 'script-editor--invalid': invalid }"
     data-testid="script-editor"
   >
     <CodeMirror
@@ -83,5 +106,12 @@ export default {
     min-height: 240px;
     max-height: 560px;
   }
+
+  &--compact :deep(.CodeMirror-scroll) {
+    min-height: 84px;
+    max-height: 280px;
+  }
+
+  &--invalid { border-color: var(--error); }
 }
 </style>

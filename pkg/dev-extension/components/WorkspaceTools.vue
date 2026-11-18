@@ -609,7 +609,6 @@ export default {
       try {
         await stopTool(this.workspace, 'dev-server');
         this.replace({ kind: 'dev-server', workspace: this.workspace, running: false });
-        this.$emit('notice', 'The dev server is released while this waits on a reviewer; attach it again when you need it.');
       } catch (e) {
         console.debug(`[tools] releasing the dev server: ${ e?.message || e }`); // eslint-disable-line no-console
       }
