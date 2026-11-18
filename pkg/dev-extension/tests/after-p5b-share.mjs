@@ -9,7 +9,11 @@
 //   - the VPN's secret store read (2026-11-17): a store that could not be read is no longer four missing keys, so the
 //     login prompt keeps its code field. `vpnMissing`;
 //   - tables in Strata notes (2026-11-18), as GFM both ways (strata-markdown.mjs): `strataRows` to the end of
-//     `strataTable`, and `STRATA_TABLE_RULE` to the end of `strataTableHtml`.
+//     `strataTable`, and `STRATA_TABLE_RULE` to the end of `strataTableHtml`;
+//   - every workspace's chat cost kept in the notes labelled "workspace costs" (2026-11-18): the module
+//     (strata-costs.mjs, `STRATA_COSTS_LABEL` to the end of `strataCostsTable`), the role it names
+//     (workspace-roles.mjs, `ROLES` to the end of `roleOf`, which dev-api had not carried), and the Lease holder's
+//     tick (server.mjs, `STRATA_COSTS_EVERY_MS` to the end of `strataCostsTick`).
 //
 // The earlier steps' and phases' tests pin the size dev-api shipped at (tests/b4b-share.mjs says why); this measures
 // its own out as they did, so those pins keep saying what they were written to say. What these changed inside code that
@@ -22,10 +26,11 @@
  * unread secret store from a missing key, and the pod's own note while it answers: 983 in all. Then each conversation's
  * cost on its row (agents-listing.mjs, 305) and in the two routes' descriptions (server.mjs, 270): 1,558 in all. Then a
  * Strata note's tables where the converter already was (strata-markdown.mjs: the block, the line walk into rows and
- * cells, the Markdown reader's branch), whose new functions are a whole piece below: 773, so 2,331 in all. Held a
- * little above.
+ * cells, the Markdown reader's branch), whose new functions are a whole piece below: 773, so 2,331 in all. Then the
+ * workspace costs' import and their two timers (server.mjs) with the two helpers strata-markdown.mjs now exports: 293,
+ * so 2,624 in all. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 2_400;
+export const AFTER_P5B_SCATTERED = 2_700;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
@@ -62,7 +67,10 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'function liveSlotAlwaysStep(', 'function liveSlotAlwaysStep(')
     + afterP5bPiece(src, 'function vpnMissing(', 'function vpnMissing(')
     + afterP5bPiece(src, 'function strataRows(', 'function strataTable(')
-    + afterP5bPiece(src, 'const STRATA_TABLE_RULE = ', 'function strataTableHtml(');
+    + afterP5bPiece(src, 'const STRATA_TABLE_RULE = ', 'function strataTableHtml(')
+    + afterP5bPiece(src, 'const STRATA_COSTS_LABEL = ', 'function strataCostsTable(')
+    + afterP5bPiece(src, 'const ROLES = ', 'function roleOf(')
+    + afterP5bPiece(src, 'const STRATA_COSTS_EVERY_MS = ', 'async function strataCostsTick(');
 }
 
 // external-services-api grew too: the store reads each open pull request's review threads with its comments. Its whole

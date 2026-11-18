@@ -151,11 +151,11 @@ function strataList(n, ctx) {
 }
 
 /** A table's rows, through the <tbody> Tiptap writes them in (or a <thead> another writer used). */
-function strataRows(table) {
+export function strataRows(table) {
   return table.children.flatMap((c) => (c.tag === 'tr' ? [c] : ['thead', 'tbody', 'tfoot'].includes(c.tag) ? c.children.filter((r) => r.tag === 'tr') : []));
 }
 
-function strataCells(row) {
+export function strataCells(row) {
   return row.children.filter((c) => c.tag === 'td' || c.tag === 'th');
 }
 

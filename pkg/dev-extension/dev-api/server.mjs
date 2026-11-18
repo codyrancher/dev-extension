@@ -106,6 +106,9 @@ import {
   strataBackupFiles, strataBackupRun, STRATA_BACKUP_EVERY_MS, STRATA_BACKUP_RETRY_MS,
 } from './strata-backup.mjs';
 import { strataHtmlToMarkdown, strataMarkdownToHtml, strataNoteLines } from './strata-markdown.mjs';
+import {
+  strataCostsNotes, strataCostsByWorkspace, strataCostsRow, strataCostsTable,
+} from './strata-costs.mjs';
 import { STAGING_CHARTS, IMAGE_REGISTRIES, RANCHER_REPO, stagingVersions, releasedVersions, imageExists, registryTags } from './rancher-images.mjs';
 import { callCounter, k8sCall, shapeOf, execCallKey } from '../call-counter.mjs';
 import { callerIdentityGate } from './caller-identity.mjs';
@@ -8633,6 +8636,39 @@ function strataWithMarkdown(url, notes) {
 
 function strataFromMarkdown(body) {
   return typeof body?.markdown === 'string' && body.content === undefined ? { ...body, content: strataMarkdownToHtml(body.markdown) } : body;
+}
+
+/** How often the Lease holder brings the "workspace costs" notes up to date; a cost moves with every reply. */
+const STRATA_COSTS_EVERY_MS = 60_000;
+
+/**
+ * Every workspace's chat cost into the person's notes labelled "workspace costs" (strata-costs.mjs):
+ * a row for each workspace there is, with its role, its issue and pull request, and what the rail
+ * says its conversations have cost. The holder's alone, from the conversation document it keeps and
+ * the statuses it derives; the person's store, never `test`. A note is written only when its table
+ * changed, so a minute with no reply writes nothing.
+ */
+async function strataCostsTick() {
+  if (!auto.holder || !memo.doc?.items) {
+    return;
+  }
+  const costs = strataCostsByWorkspace(Object.values(memo.doc.items));
+  const { list } = await workspacesForStatus();
+  const rows = list.slice().sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    .map((ws) => strataCostsRow(ws, wsStatus.statuses[ws.name], costs.get(ws.name) || 0));
+
+  if (!rows.length) {
+    return;
+  }
+  const db = await strataDb('');
+
+  for (const note of strataCostsNotes(strataNotes(db), strataLabels(db))) {
+    const html = strataCostsTable(note.content, rows);
+
+    if (html !== null && html !== note.content) {
+      strataUpdateNote(db, note.id, { content: html });
+    }
+  }
 }
 
 /** A note's lines as a label sees them: each with its `line_key`, its text, and the labels on it now. */
@@ -18417,6 +18453,10 @@ server.listen(PORT, () => {
   setInterval(kickSeedRollout, SEED_ROLLOUT_EVERY_MS);
   setTimeout(() => strataBackupTick().catch(() => {}), 5 * 60_000);
   setInterval(() => strataBackupTick().catch((e) => console.error('[dev-api] strata backup tick failed:', e.message || e)), STRATA_BACKUP_TICK_MS);
+  // Every workspace's chat cost into the notes labelled "workspace costs", by the Lease holder: first once
+  // the lease and a listing of the conversations are in, then once a minute.
+  setTimeout(() => strataCostsTick().catch((e) => console.error('[dev-api] workspace costs into Strata failed:', e.message || e)), 45_000);
+  setInterval(() => strataCostsTick().catch((e) => console.error('[dev-api] workspace costs into Strata failed:', e.message || e)), STRATA_COSTS_EVERY_MS);
   // A stop (every release rolls this pod): the holder's work ends and the Lease is let go at once, so the
   // new pod takes it at its next look rather than 45 s later. Then this process keeps answering for
   // WRITE_FORWARD_DRAIN_MS while its endpoint leaves the Service, as ui-aggregator-api does: a write that
