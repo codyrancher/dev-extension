@@ -20,7 +20,12 @@ import {
 } from '../agent-defs';
 import { devFetch, clusterBase } from '../api';
 import { listSkills, readSkill } from '../skills';
-import { EVENT_NAMES } from '../dev-api/automation-events.mjs';
+import { EVENT_NAMES as PINNED_EVENT_NAMES } from '../dev-api/automation-events.mjs';
+import { WORKSPACE_COST_EVENT } from '../dev-api/workspace-cost-events.mjs';
+
+// The names each source emits: automation-events.mjs's, whose bytes step B4c pins, and the ones kept
+// beside it since (workspace-cost-events.mjs), as dev-api's events answer gives them.
+const EVENT_NAMES = { ...PINNED_EVENT_NAMES, workspace: [...PINNED_EVENT_NAMES.workspace, WORKSPACE_COST_EVENT] };
 import {
   conditionLines, nameMatches, SCRIPT_TIMEOUT_S, SCRIPT_TIMEOUT_MAX_S
 } from '../dev-api/automation-rules.mjs';

@@ -1109,6 +1109,8 @@ const WRITES = [
   ['POST /my-work/pr/o/r/1/review/submit', true],
   ['PUT /my-work/dependabot/reviews/1', true], ['DELETE /my-work/dependabot/reviews/1', true],
   ['POST /strata/notes', true], ['PUT /strata/notes/n-1', true], ['DELETE /strata/notes/n-1', true], ['POST /strata/notes/n-1/restore', true],
+  // An automation's row of a table in a note (strata-table-row.mjs), the holder's like every other Strata write.
+  ['PUT /strata/notes/n-1/table-row', true],
   ['POST /strata/notes/n-1/labels', true], ['DELETE /strata/notes/n-1/labels/l-1', true], ['POST /strata/notes/n-1/line-labels', true], ['POST /strata/notes/n-1/images', true],
   ['POST /strata/labels', true], ['PUT /strata/labels/l-1', true], ['DELETE /strata/labels/l-1', true],
   ['DELETE /strata/line-labels/l-1', true], ['DELETE /strata/images/i-1', true], ['POST /strata/backup', true],

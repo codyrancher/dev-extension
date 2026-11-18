@@ -10,10 +10,12 @@
 //     login prompt keeps its code field. `vpnMissing`;
 //   - tables in Strata notes (2026-11-18), as GFM both ways (strata-markdown.mjs): `strataRows` to the end of
 //     `strataTable`, and `STRATA_TABLE_RULE` to the end of `strataTableHtml`;
-//   - every workspace's chat cost kept in the notes labelled "workspace costs" (2026-11-18): the module
-//     (strata-costs.mjs, `STRATA_COSTS_LABEL` to the end of `strataCostsTable`), the role it names
+//   - `workspace.cost-update`, a workspace's chat cost as an automation event (2026-11-18): the module
+//     (workspace-cost-events.mjs, `WORKSPACE_COST_EVENT` to the end of `workspaceCostEvents`), the role it names
 //     (workspace-roles.mjs, `ROLES` to the end of `roleOf`, which dev-api had not carried), and the Lease holder's
-//     tick (server.mjs, `STRATA_COSTS_EVERY_MS` to the end of `strataCostsTick`).
+//     tick (server.mjs, `WORKSPACE_COST_TICK_MS` to the end of `workspaceCostTick`); and the Strata row an
+//     automation writes from it (strata-table-row.mjs, `strataTableRowKey` to the end of `strataTableRow`, and
+//     server.mjs's `strataPutTableRow`).
 //
 // The earlier steps' and phases' tests pin the size dev-api shipped at (tests/b4b-share.mjs says why); this measures
 // its own out as they did, so those pins keep saying what they were written to say. What these changed inside code that
@@ -27,10 +29,11 @@
  * cost on its row (agents-listing.mjs, 305) and in the two routes' descriptions (server.mjs, 270): 1,558 in all. Then a
  * Strata note's tables where the converter already was (strata-markdown.mjs: the block, the line walk into rows and
  * cells, the Markdown reader's branch), whose new functions are a whole piece below: 773, so 2,331 in all. Then the
- * workspace costs' import and their two timers (server.mjs) with the two helpers strata-markdown.mjs now exports: 293,
- * so 2,624 in all. Held a little above.
+ * cost event and the table row where server.mjs already was - their imports, the route's line and its OpenAPI entry,
+ * the event's name in the events answer, the timer - with the two helpers strata-markdown.mjs now exports: 1,402, so
+ * 3,733 in all. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 2_700;
+export const AFTER_P5B_SCATTERED = 3_800;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
@@ -68,9 +71,11 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'function vpnMissing(', 'function vpnMissing(')
     + afterP5bPiece(src, 'function strataRows(', 'function strataTable(')
     + afterP5bPiece(src, 'const STRATA_TABLE_RULE = ', 'function strataTableHtml(')
-    + afterP5bPiece(src, 'const STRATA_COSTS_LABEL = ', 'function strataCostsTable(')
+    + afterP5bPiece(src, 'const WORKSPACE_COST_EVENT = ', 'function workspaceCostEvents(')
     + afterP5bPiece(src, 'const ROLES = ', 'function roleOf(')
-    + afterP5bPiece(src, 'const STRATA_COSTS_EVERY_MS = ', 'async function strataCostsTick(');
+    + afterP5bPiece(src, 'const WORKSPACE_COST_TICK_MS = ', 'async function workspaceCostTick(')
+    + afterP5bPiece(src, 'const strataTableRowKey = ', 'function strataTableRow(')
+    + afterP5bPiece(src, 'function strataPutTableRow(', 'function strataPutTableRow(');
 }
 
 // external-services-api grew too: the store reads each open pull request's review threads with its comments. Its whole

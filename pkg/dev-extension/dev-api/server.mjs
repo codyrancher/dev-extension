@@ -106,9 +106,10 @@ import {
   strataBackupFiles, strataBackupRun, STRATA_BACKUP_EVERY_MS, STRATA_BACKUP_RETRY_MS,
 } from './strata-backup.mjs';
 import { strataHtmlToMarkdown, strataMarkdownToHtml, strataNoteLines } from './strata-markdown.mjs';
+import { strataTableRow } from './strata-table-row.mjs';
 import {
-  strataCostsNotes, strataCostsByWorkspace, strataCostsRow, strataCostsTable,
-} from './strata-costs.mjs';
+  WORKSPACE_COST_EVENT, workspaceCosts, workspaceCostOf, workspaceCostEvents,
+} from './workspace-cost-events.mjs';
 import { STAGING_CHARTS, IMAGE_REGISTRIES, RANCHER_REPO, stagingVersions, releasedVersions, imageExists, registryTags } from './rancher-images.mjs';
 import { callCounter, k8sCall, shapeOf, execCallKey } from '../call-counter.mjs';
 import { callerIdentityGate } from './caller-identity.mjs';
@@ -3963,6 +3964,19 @@ const OPENAPI = {
         responses:   { 200: { description: 'note' } },
       },
       delete: { operationId: 'strataDeleteNote', summary: 'Delete a note; it keeps its labels and lines for a restore.', responses: { 200: { description: '{ id, deleted }' } } },
+    },
+    '/strata/notes/{noteId}/table-row': {
+      put: {
+        operationId: 'strataPutTableRow',
+        summary:     'Write one row of a table in the note: { key, cells }, each cell inline Markdown by its heading.',
+        description: [
+          'For automations that keep a table in the person\'s notes. The table is the first whose header names',
+          'every column of `cells` but `key` (any case); one with no `key` column gets it first. The row is the',
+          'one whose `key` cell reads as `cells[key]` does, else the first empty row, else a new one at the end.',
+          'Only the named cells are written; the rest of the note stays as it was.',
+        ].join('\n'),
+        responses: { 200: { description: '{ row: updated | filled | added, changed, note }' }, 400: { description: 'No `cells`, or no `key` among them.' }, 404: { description: 'No such note.' }, 409: { description: 'No table with those headings.' } },
+      },
     },
     '/strata/notes/{noteId}/lines': {
       get: {
@@ -8638,37 +8652,31 @@ function strataFromMarkdown(body) {
   return typeof body?.markdown === 'string' && body.content === undefined ? { ...body, content: strataMarkdownToHtml(body.markdown) } : body;
 }
 
-/** How often the Lease holder brings the "workspace costs" notes up to date; a cost moves with every reply. */
-const STRATA_COSTS_EVERY_MS = 60_000;
-
 /**
- * Every workspace's chat cost into the person's notes labelled "workspace costs" (strata-costs.mjs):
- * a row for each workspace there is, with its role, its issue and pull request, and what the rail
- * says its conversations have cost. The holder's alone, from the conversation document it keeps and
- * the statuses it derives; the person's store, never `test`. A note is written only when its table
- * changed, so a minute with no reply writes nothing.
+ * PUT /strata/notes/{id}/table-row (strata-table-row.mjs): one row of a table in the note, found by its
+ * key column, for an automation that keeps a table in the person's notes - the page never writes
+ * through it. The note is written only when the row changed.
  */
-async function strataCostsTick() {
-  if (!auto.holder || !memo.doc?.items) {
-    return;
-  }
-  const costs = strataCostsByWorkspace(Object.values(memo.doc.items));
-  const { list } = await workspacesForStatus();
-  const rows = list.slice().sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-    .map((ws) => strataCostsRow(ws, wsStatus.statuses[ws.name], costs.get(ws.name) || 0));
+function strataPutTableRow(db, id, body) {
+  const cells = body?.cells;
 
-  if (!rows.length) {
-    return;
+  if (!cells || typeof cells !== 'object' || Array.isArray(cells) || !Object.values(cells).every((v) => typeof v === 'string')) {
+    throw failure(400, '`cells` is each column\'s value, by its heading, as a string of inline Markdown.');
   }
-  const db = await strataDb('');
+  const key = String(body?.key || '');
 
-  for (const note of strataCostsNotes(strataNotes(db), strataLabels(db))) {
-    const html = strataCostsTable(note.content, rows);
-
-    if (html !== null && html !== note.content) {
-      strataUpdateNote(db, note.id, { content: html });
-    }
+  if (!key || !(key in cells)) {
+    throw failure(400, '`key` names the column, one of `cells`, whose value finds the row.');
   }
+  const note = strataNote(db, id);
+  const out = strataTableRow(note.content, { key, cells });
+
+  if (!out) {
+    throw failure(409, `The note has no table whose header names ${ Object.keys(cells).filter((c) => c !== key).join(', ') || key }.`);
+  }
+  const changed = out.html !== note.content;
+
+  return { row: out.row, changed, note: changed ? strataUpdateNote(db, id, { content: out.html }) : note };
 }
 
 /** A note's lines as a label sees them: each with its `line_key`, its text, and the labels on it now. */
@@ -10347,6 +10355,7 @@ const routes = [
   ['POST', /^\/strata\/notes$/, withStrata((db, m, url, body) => strataCreateNote(db, strataFromMarkdown(body)))],
   ['GET', /^\/strata\/notes\/([\w-]+)$/, withStrata((db, m, url) => strataWithMarkdown(url, strataNote(db, m[1])))],
   ['PUT', /^\/strata\/notes\/([\w-]+)$/, withStrata((db, m, url, body) => strataUpdateNote(db, m[1], strataFromMarkdown(body)))],
+  ['PUT', /^\/strata\/notes\/([\w-]+)\/table-row$/, withStrata((db, m, url, body) => strataPutTableRow(db, m[1], body))],
   ['GET', /^\/strata\/notes\/([\w-]+)\/lines$/, withStrata((db, m) => strataLinesOf(db, m[1]))],
   ['DELETE', /^\/strata\/notes\/([\w-]+)$/, withStrata((db, m) => strataDeleteNote(db, m[1]))],
   ['POST', /^\/strata\/notes\/([\w-]+)\/restore$/, withStrata((db, m) => strataRestoreNote(db, m[1]))],
@@ -13063,6 +13072,39 @@ async function readStagesMap() {
   }
 }
 
+/** How often the Lease holder looks for a workspace whose cost moved. */
+const WORKSPACE_COST_TICK_MS = 20_000;
+
+/**
+ * `workspace.cost-update` (workspace-cost-events.mjs): what each workspace's conversations have cost,
+ * recorded as an event when it moved, by the Lease holder. Read from the conversation document it keeps
+ * once this process has folded a listing into it, and with the statuses derived, so no event says a
+ * cost or a link older than what is known. What was last said is the automations' state, so a restart
+ * says nothing again; a pass says at most what one batch may start runs for.
+ */
+async function workspaceCostTick() {
+  if (!auto.holder || !auto.state || !listingDocHeld || !memo.doc?.items || !wsStatus.loadedAt) {
+    return;
+  }
+  const { list, failed } = await workspacesForStatus();
+
+  if (failed || !list.length) {
+    return;
+  }
+  const costs = workspaceCosts(Object.values(memo.doc.items));
+  const rows = list.map((ws) => workspaceCostOf(ws, wsStatus.statuses[ws.name], costs.get(ws.name) || 0));
+  const before = JSON.stringify(auto.state.costs || {});
+  const { events, held } = workspaceCostEvents(auto.state.costs || {}, rows, new Date().toISOString(), { limit: AUTOMATION_BURST });
+
+  auto.state.costs = held;
+  if (events.length) {
+    await recordAutoEvents(events);
+  }
+  if (JSON.stringify(held) !== before) {
+    autoSaveState();
+  }
+}
+
 /** Schedules, in the zone each was written in (the editor saves it with the definition). */
 async function cronAutoTick(defs) {
   const now = new Date();
@@ -13149,7 +13191,7 @@ function automationEventsAnswer(url) {
     events,
     total:   auto.events.length,
     mutes:   auto.state.mutes,
-    names:   EVENT_NAMES,
+    names:   { ...EVENT_NAMES, workspace: [...EVENT_NAMES.workspace, WORKSPACE_COST_EVENT] },
     sources: {
       github:     { every: GITHUB_POLL_MS, ...(auto.state.status.github || {}) },
       workspace:  auto.state.status.workspace || {},
@@ -18453,10 +18495,8 @@ server.listen(PORT, () => {
   setInterval(kickSeedRollout, SEED_ROLLOUT_EVERY_MS);
   setTimeout(() => strataBackupTick().catch(() => {}), 5 * 60_000);
   setInterval(() => strataBackupTick().catch((e) => console.error('[dev-api] strata backup tick failed:', e.message || e)), STRATA_BACKUP_TICK_MS);
-  // Every workspace's chat cost into the notes labelled "workspace costs", by the Lease holder: first once
-  // the lease and a listing of the conversations are in, then once a minute.
-  setTimeout(() => strataCostsTick().catch((e) => console.error('[dev-api] workspace costs into Strata failed:', e.message || e)), 45_000);
-  setInterval(() => strataCostsTick().catch((e) => console.error('[dev-api] workspace costs into Strata failed:', e.message || e)), STRATA_COSTS_EVERY_MS);
+  // What each workspace's chat has cost, as `workspace.cost-update` when it moves (workspaceCostTick).
+  setInterval(() => workspaceCostTick().catch((e) => console.error('[dev-api] workspace cost events failed:', e.message || e)), WORKSPACE_COST_TICK_MS);
   // A stop (every release rolls this pod): the holder's work ends and the Lease is let go at once, so the
   // new pod takes it at its next look rather than 45 s later. Then this process keeps answering for
   // WRITE_FORWARD_DRAIN_MS while its endpoint leaves the Service, as ui-aggregator-api does: a write that
