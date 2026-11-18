@@ -45,6 +45,8 @@ export default {
   data() {
     return {
       current: this.path, kind: '', size: 0, entries: [], text: '', dataUrl: '',
+      /** The file as read, base64: what Download saves, byte for byte, whatever the view made of it. */
+      base64: '',
       loading: true, error: '',
       /** Rendered (markdown as a page, code and diffs highlighted) or raw: the shared look's choice. */
       mode: readLook().files,
@@ -132,6 +134,7 @@ export default {
       this.entries = [];
       this.text = '';
       this.dataUrl = '';
+      this.base64 = '';
 
       try {
         const stat = await statPodPath(this.target, this.current);
@@ -146,6 +149,7 @@ export default {
         } else {
           const base64 = await readPodFileBase64(this.target, this.current);
 
+          this.base64 = base64;
           if (this.isImage || this.isVideo || this.isAudio || this.isPdf) {
             this.dataUrl = `data:${ MIME[this.extension] || 'application/octet-stream' };base64,${ base64 }`;
           } else {
@@ -163,6 +167,28 @@ export default {
 
     open(entry) {
       this.current = `${ this.current.replace(/\/+$/, '') }/${ entry.name }`;
+    },
+
+    /**
+     * Save the file being shown, under its own name: the bytes the pod gave, not the rendered page
+     * or the highlighted text. A pod's file is otherwise only reachable from a terminal in that pod.
+     */
+    download() {
+      if (!this.base64) {
+        return;
+      }
+      const bytes = Uint8Array.from(atob(this.base64), (c) => c.charCodeAt(0));
+      const type = MIME[this.extension] || (this.text ? 'text/plain' : 'application/octet-stream');
+      const url = URL.createObjectURL(new Blob([bytes], { type }));
+      const a = document.createElement('a');
+
+      a.href = url;
+      a.download = this.baseName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      // After the click has handed the file to the browser; revoking at once can cancel it.
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
     },
 
     /** The choice is the shared look's, so every pane's viewer opens the same way next time. */
@@ -225,6 +251,17 @@ export default {
           {{ m }}
         </button>
       </span>
+      <button
+        v-if="kind === 'file' && base64 && !loading"
+        type="button"
+        class="btn btn-sm role-tertiary pfv__download"
+        data-testid="pod-file-download"
+        :title="`Download ${ baseName }`"
+        :aria-label="`Download ${ baseName }`"
+        @click="download"
+      >
+        <i class="icon icon-download" /> Download
+      </button>
     </template>
 
     <div class="pfv__body">
@@ -397,6 +434,15 @@ export default {
   display: inline-flex;
   gap:     4px;
   flex:    0 0 auto;
+}
+
+/* Beside the modes, the last thing before the close: an action on the file, not a way of showing it. */
+.pfv__download {
+  display:     inline-flex;
+  flex:        0 0 auto;
+  align-items: center;
+  gap:         4px;
+  white-space: nowrap;
 }
 
 .pfv__md {
