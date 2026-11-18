@@ -306,10 +306,11 @@ export function fixWork(d, agent, coded = false) {
   if (m.merged) {
     return { label: '', tone: 'green', stage: 'merged' };
   }
+  // Approved is a stage of its own, before Merged: it has things to do (merge, restart CI), and a
+  // workspace that read "Merged" while its pull request was still open said the work was finished
+  // and fired every automation waiting for a merge.
   if (m.approved) {
-    return {
-      label: 'ready to merge', tone: 'green', stage: 'merged', stageLabel: 'Approved',
-    };
+    return { label: 'ready to merge', tone: 'green', stage: 'approved' };
   }
   // Before the feedback: a closed pull request waits on nobody, whatever was said on it.
   if (m.state === 'CLOSED') {
@@ -489,7 +490,7 @@ export function stageInputs(d) {
 // new round is real progress, not a regression - so ranking only ever gates soft moves.
 
 // Exported for the route that holds a stage by hand, which takes only a stage of the workspace's kind.
-export const FIX_ORDER = ['assess', 'code', 'draft', 'review', 'feedback', 'merged'];
+export const FIX_ORDER = ['assess', 'code', 'draft', 'review', 'feedback', 'approved', 'merged'];
 export const REVIEW_ORDER = ['agent', 'findings', 'submitted', 'response', 'approved'];
 
 function stageRank(kind, stage) {

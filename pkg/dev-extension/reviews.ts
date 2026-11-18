@@ -526,6 +526,28 @@ export async function approveAndMerge(num: number, repo = DEFAULT_REPO): Promise
   return { steps };
 }
 
+/**
+ * Restart a pull request's red CI from its workspace: the failed jobs of every workflow run behind a
+ * failing check, read from dev-api's held checks, whose links name their run. Answers how many runs
+ * were restarted; 0 when nothing is red.
+ */
+export async function rerunPrCi(num: number, repo: string): Promise<number> {
+  const answer = await api(prPath(repo, num, '/ci'));
+  const ids = [...new Set<string>((answer?.checks || []).map((c: Json) => /\/actions\/runs\/(\d+)/.exec(String(c?.url || ''))?.[1] || '').filter(Boolean))];
+
+  await Promise.all(ids.map((id) => rerunFailed(repo, { id: Number(id), url: `https://github.com/${ repo }/actions/runs/${ id }` }, num)));
+
+  return ids.length;
+}
+
+/** What each approval of a pull request said, newest first: who, their words ('' for none), and the review's link. */
+export async function approvalsOf(num: number, repo: string): Promise<{ author: string; body: string; url: string }[]> {
+  const reviews = await gh('GET', `/repos/${ repo }/pulls/${ num }/reviews?per_page=100`);
+
+  return (Array.isArray(reviews) ? reviews : []).filter((r: Json) => r?.state === 'APPROVED')
+    .map((r: Json) => ({ author: String(r.user?.login || ''), body: String(r.body || '').trim(), url: String(r.html_url || '') })).reverse();
+}
+
 /** Re-run every failed workflow run behind a PR's red checks. */
 export async function rerunFailedJobs(pr: { repo: string; runs: Json[]; number?: number }): Promise<number> {
   await Promise.all((pr.runs || []).map((run) => rerunFailed(pr.repo, run, pr.number || 0)));

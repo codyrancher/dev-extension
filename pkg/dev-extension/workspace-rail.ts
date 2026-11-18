@@ -44,7 +44,7 @@ export interface RailStep {
 // them from: a workspace that reads "In review" here reads "In review" in the list.
 const step = (key: Stage): RailStep => ({ key, label: STAGE_LABELS[key] });
 
-export const FIX_STEPS: RailStep[] = ['assess', 'code', 'draft', 'review', 'feedback', 'merged'].map((k) => step(k as Stage));
+export const FIX_STEPS: RailStep[] = ['assess', 'code', 'draft', 'review', 'feedback', 'approved', 'merged'].map((k) => step(k as Stage));
 
 export const REVIEW_STEPS: RailStep[] = ['agent', 'findings', 'submitted', 'response', 'approved'].map((k) => step(k as Stage));
 
@@ -1237,6 +1237,7 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
       reportSection();
       artifactsSection('verify', 'reproduce');
       break;
+    case 'approved':
     case 'merged':
       prSection();
       branchSection();

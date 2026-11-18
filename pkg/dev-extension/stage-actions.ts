@@ -116,14 +116,20 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0):
       return {
         headline: 'Reviewers left comments after your last push', detail: 'The agent reads each comment, answers or changes the code, re-verifies and pushes. You read its report before anything else happens.', primary: { label: 'Answer the feedback', run: 'answerFeedback' }, tools: [],
       };
+    case 'approved':
+      // Approved and not merged: the merge is the person's, and it waits on CI. Merge refuses while
+      // CI is red or still running, so a red run is restarted here rather than on GitHub.
+      return {
+        headline: 'Approved, and ready to merge', detail: 'The review is done. Merging squashes the branch once CI is green; Restart CI runs the failed jobs again. The CI state is under For review.', primary: { label: 'Merge', run: 'merge' }, tools: [{ label: 'Restart CI', run: 'rerunCi', title: 'Run the failed jobs of every workflow run behind a failing check again' }],
+      };
     case 'merged':
       // Merged is not the end of the conversation. The agent that did the work is the one
       // that knows how it was done, and the questions that follow a merge - why this way,
       // what about the other call site, can you write the follow-up issue - are worth more
       // here than anywhere else. So the way in stays on the page; only deleting the
-      // workspace takes it away.
+      // workspace takes it away. A closed pull request lands here too, and says so.
       return {
-        headline: s.label === 'Approved' ? 'Approved' : 'Merged', detail: 'Nothing is waiting on you. The agent is still here for follow-up questions; deleting the workspace is what ends it (the PR and the transcript stay).', primary: s.label === 'Approved' ? { label: 'Merge', run: 'merge' } : null, tools: [{ label: 'Delete the workspace', run: 'remove' }],
+        headline: s.stageLabel === 'Closed' ? 'Closed' : 'Merged', detail: 'Nothing is waiting on you. The agent is still here for follow-up questions; deleting the workspace is what ends it (the PR and the transcript stay).', primary: null, tools: [{ label: 'Delete the workspace', run: 'remove' }],
       };
     }
   }

@@ -8,7 +8,7 @@
 // card on a row gets the same card.
 //
 // It is a DevPopover beside the row: out of the scrolling column, placed where it fits, and shut
-// by Escape or a press elsewhere as well as by the pointer leaving. It stays while the pointer is
+// by Escape, a press elsewhere or a scroll anywhere but in it, as well as by the pointer leaving. It stays while the pointer is
 // on the card itself, which is what makes what is in it usable rather than just readable - the
 // links, and the row's actions, which is where they belong: a control that is only there while
 // the pointer is on the row is a control you have to chase.
@@ -29,8 +29,30 @@ export default {
     },
   },
 
-  /** `keep` and `hide` are the pointer arriving and leaving; `drop` is Escape or a press elsewhere. */
+  /** `keep` and `hide` are the pointer arriving and leaving; `drop` is Escape, a press elsewhere or a scroll. */
   emits: ['keep', 'hide', 'drop'],
+
+  /*
+   * A scroll outside the card shuts it. DevPopover follows its anchor through a scroll, so a card left
+   * up rode along with the list under it, beside rows it was no longer about. Captured, because the
+   * list is an inner scroller whose scroll does not bubble; a scroll inside the card's own panel (one
+   * capped to fit) is reading the card, and keeps it.
+   */
+  mounted() {
+    this.dropOnScroll = (event) => {
+      const panel = this.$refs.card?.closest('.dev-popover');
+
+      if (panel && event.target instanceof Node && panel.contains(event.target)) {
+        return;
+      }
+      this.$emit('drop');
+    };
+    window.addEventListener('scroll', this.dropOnScroll, { capture: true, passive: true });
+  },
+
+  beforeUnmount() {
+    window.removeEventListener('scroll', this.dropOnScroll, { capture: true });
+  },
 };
 </script>
 
@@ -46,7 +68,10 @@ export default {
     @mouseenter="$emit('keep')"
     @mouseleave="$emit('hide')"
   >
-    <div class="dev-card">
+    <div
+      ref="card"
+      class="dev-card"
+    >
       <div
         v-if="card.title"
         class="dev-card__title"

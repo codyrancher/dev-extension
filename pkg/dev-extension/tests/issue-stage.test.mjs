@@ -27,7 +27,7 @@ test('the stored stage answers when the workspace is gone', () => {
   const got = issueStage(ISSUE, { stages: { 'issue-19524': { stage: 'merged', round: 3 } } });
 
   assert.equal(got.stage, 'merged');
-  assert.equal(got.index, 5);
+  assert.equal(got.index, 6);
   assert.equal(got.round, 3);
   assert.equal(got.source, 'stored');
 });
@@ -79,9 +79,10 @@ test('a status with no stage falls through rather than blanking the answer', () 
 });
 
 test('the pipeline is the one the stepper draws', () => {
-  assert.deepEqual(FIX_STAGES, ['assess', 'code', 'draft', 'review', 'feedback', 'merged']);
+  // Approved before Merged since 2026-11-18: a pull request approved and not yet merged is not done.
+  assert.deepEqual(FIX_STAGES, ['assess', 'code', 'draft', 'review', 'feedback', 'approved', 'merged']);
   assert.equal(stageIndex('assess'), 0);
-  assert.equal(stageIndex('merged'), 5);
+  assert.equal(stageIndex('merged'), 6);
 });
 
 test('nothing at all is not a crash', () => {
@@ -98,7 +99,7 @@ test('the board answers when the workspace is gone and nothing was stored', () =
   });
 
   assert.equal(got.stage, 'merged');
-  assert.equal(got.index, 5);
+  assert.equal(got.index, 6);
   assert.equal(got.source, 'board');
 });
 

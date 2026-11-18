@@ -249,10 +249,11 @@ test('the route takes only a stage of the workspace\'s kind, and no bug, no othe
   };
   const choose = routeOver(writerOf(store), {}, (name) => kinds[name]);
 
-  assert.deepEqual(FIX_ORDER, ['assess', 'code', 'draft', 'review', 'feedback', 'merged']);
+  assert.deepEqual(FIX_ORDER, ['assess', 'code', 'draft', 'review', 'feedback', 'approved', 'merged']);
   assert.deepEqual(REVIEW_ORDER, ['agent', 'findings', 'submitted', 'response', 'approved']);
   await assert.rejects(choose('lte-pr-1', { stage: 'draft' }, {}), (e) => e.status === 400 && /not a stage of a review/.test(e.message));
-  await assert.rejects(choose('lte-issue-1', { stage: 'approved' }, {}), (e) => e.status === 400);
+  // A review's stage that a fix has no step for (`approved` is both kinds' since the fix's Approved stage).
+  await assert.rejects(choose('lte-issue-1', { stage: 'findings' }, {}), (e) => e.status === 400);
   await assert.rejects(choose('lte-issue-1', {}, {}), (e) => e.status === 400, 'no stage key');
   await assert.rejects(choose('lte-issue-1', ['code'], {}), (e) => e.status === 400);
   await assert.rejects(choose('lte-sure-1', { stage: 'bug-done' }, {}), (e) => e.status === 409 && /Jira ticket/.test(e.message));

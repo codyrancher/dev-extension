@@ -1,0 +1,65 @@
+// A developer workspace's Approved stage (stage-derive.mjs, stage-actions.ts, workspace-rail.ts): approved and merged
+// were one stage, `merged` labelled "Approved", so the stepper read Merged while the pull request was still open, the
+// actions were Merged's, and every automation waiting on `stage.changed` to `merged` ran on the approval.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { fixWork, FIX_ORDER } from '../stage-derive.mjs';
+import { myWorkReadPath } from '../dev-api/my-work-queue.mjs';
+
+const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
+const pr = (meta) => ({ meta: { number: 7, state: 'OPEN', ...meta }, reviews: [], threads: [], discussion: [], reviewComments: [] });
+
+test('approved is its own stage, between Feedback and Merged; merged and closed stay on Merged', () => {
+  assert.deepEqual(fixWork(pr({ approved: true }), 'none'), { label: 'ready to merge', tone: 'green', stage: 'approved' });
+  assert.equal(fixWork(pr({ approved: true, merged: true }), 'none').stage, 'merged');
+  assert.deepEqual(fixWork(pr({ state: 'CLOSED' }), 'none'), {
+    label: '', tone: 'muted', stage: 'merged', stageLabel: 'Closed',
+  });
+  assert.deepEqual(FIX_ORDER.slice(-3), ['feedback', 'approved', 'merged']);
+  assert.match(read('workspace-rail.ts'), /export const FIX_STEPS: RailStep\[\] = \['assess', 'code', 'draft', 'review', 'feedback', 'approved', 'merged'\]/);
+  assert.match(read('workspace-status.ts'), /export type FixStage = 'assess' \| 'code' \| 'draft' \| 'review' \| 'feedback' \| 'approved' \| 'merged';/);
+});
+
+test('Approved offers Merge and Restart CI; Merged offers neither, and a closed one says Closed', () => {
+  const actions = read('stage-actions.ts');
+  const approved = actions.slice(actions.indexOf("    case 'approved':\n      // Approved and not merged"), actions.indexOf("    case 'merged':"));
+  const merged = actions.slice(actions.indexOf("    case 'merged':"), actions.indexOf('  if (s.kind === \'review\') {'));
+
+  assert.match(approved, /primary: \{ label: 'Merge', run: 'merge' \}, tools: \[\{ label: 'Restart CI', run: 'rerunCi'/);
+  assert.match(merged, /headline: s\.stageLabel === 'Closed' \? 'Closed' : 'Merged'/);
+  assert.match(merged, /primary: null, tools: \[\{ label: 'Delete the workspace', run: 'remove' \}\]/);
+  assert.doesNotMatch(merged, /Approved|run: 'merge'/);
+  assert.match(read('components/WorkspaceRail.vue'), /async rerunCi\(\) \{\n\s+const pr = this\.status\?\.pr;/);
+});
+
+test('Restart CI reruns the runs behind the failing checks; an approval\'s words are a read dev-api allows', () => {
+  const reviews = read('reviews.ts');
+
+  assert.match(reviews, /export async function rerunPrCi\(num: number, repo: string\): Promise<number> \{\n\s+const answer = await api\(prPath\(repo, num, '\/ci'\)\);/);
+  assert.match(reviews, /\/\\\/actions\\\/runs\\\/\(\\d\+\)\/\.exec/);
+  assert.equal(myWorkReadPath('/repos/rancher/dashboard/pulls/19883/reviews?per_page=100'), '/repos/rancher/dashboard/pulls/19883/reviews?per_page=100');
+  assert.equal(myWorkReadPath('/repos/rancher/dashboard/pulls/19883/reviews/1/comments'), '', 'only the list');
+});
+
+test('For review shows the CI and the approval, and an approved fix lets its dev server go like a merged one', () => {
+  const rail = read('components/WorkspaceRail.vue');
+
+  assert.match(rail, /data-testid="dev-for-review-ci"/);
+  assert.match(rail, /data-testid="dev-for-review-approval"/);
+  assert.match(rail, /label: `CI \$\{ ci\.failing \} failing`, tone: 'error'/);
+  assert.match(rail, /return this\.status\?\.kind === 'fix' && \['review', 'approved', 'merged'\]\.includes\(this\.status\?\.stage\);/);
+  assert.match(rail, /const idle = \['review', 'approved', 'merged'\];/);
+});
+
+test('a hover card shuts on a scroll outside it, rather than riding along with the list', () => {
+  const card = read('components/HoverCard.vue');
+
+  assert.match(card, /window\.addEventListener\('scroll', this\.dropOnScroll, \{ capture: true, passive: true \}\);/);
+  assert.match(card, /if \(panel && event\.target instanceof Node && panel\.contains\(event\.target\)\) \{\n\s+return;\n\s+\}\n\s+this\.\$emit\('drop'\);/);
+  assert.match(card, /window\.removeEventListener\('scroll', this\.dropOnScroll, \{ capture: true \}\);/);
+});

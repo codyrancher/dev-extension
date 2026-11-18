@@ -60,7 +60,7 @@ const BOARD_STAGES = {
 };
 
 /** The fix pipeline, in order. The same keys dev-api stores and StageSteps draws. */
-export const FIX_STAGES = ['assess', 'code', 'draft', 'review', 'feedback', 'merged'];
+export const FIX_STAGES = ['assess', 'code', 'draft', 'review', 'feedback', 'approved', 'merged'];
 
 /** Where a stage sits in the pipeline, or -1 for one this does not know. */
 export function stageIndex(stage, steps = FIX_STAGES) {

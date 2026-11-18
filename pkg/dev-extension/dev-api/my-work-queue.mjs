@@ -619,8 +619,9 @@ export function myWorkReads({
 /**
  * The GitHub GETs a page may have dev-api make live for it (GET /github/read?path=), and nothing else:
  * a pull request (its description as it is now, before a box in it is ticked; its head before a
- * merge), its files (a review's anchors), and a commit's check runs and combined status (a merge's
- * last look). Answers the path to read, or '' when it is not one of them.
+ * merge), its files (a review's anchors), its reviews (what an approval said, on the Approved stage), and
+ * a commit's check runs and combined status (a merge's last look). Answers the path to read, or '' when it
+ * is not one of them.
  */
 export function myWorkReadPath(asked) {
   const p = String(asked || '');
@@ -628,6 +629,7 @@ export function myWorkReadPath(asked) {
   const allowed = [
     new RegExp(`^\\/repos\\/${ repo }\\/pulls\\/\\d+$`),
     new RegExp(`^\\/repos\\/${ repo }\\/pulls\\/\\d+\\/files(\\?per_page=\\d{1,3})?$`),
+    new RegExp(`^\\/repos\\/${ repo }\\/pulls\\/\\d+\\/reviews(\\?per_page=\\d{1,3})?$`),
     new RegExp(`^\\/repos\\/${ repo }\\/commits\\/[0-9a-f]{7,40}\\/check-runs(\\?per_page=\\d{1,3})?$`),
     new RegExp(`^\\/repos\\/${ repo }\\/commits\\/[0-9a-f]{7,40}\\/status$`),
   ];

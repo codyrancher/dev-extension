@@ -66,7 +66,7 @@ import { watchPopouts } from '../md-popout.mjs';
 import { identityOf } from '../workspace-identity.mjs';
 import { openDiscussions, rememberDiscussion as rememberOpenDiscussion, forgetDiscussion } from '../recent';
 import {
-  startIssueFix, startPrReview, startJiraTriage, approvePr, mergePr, attachToPr, submitReview, updateComment, deleteComment, holdPr, amendPrComment, amendPrReviewers, amendPrBody,
+  startIssueFix, startPrReview, startJiraTriage, approvePr, mergePr, rerunPrCi, approvalsOf, attachToPr, submitReview, updateComment, deleteComment, holdPr, amendPrComment, amendPrReviewers, amendPrBody,
   replyToComment, sendReplyDraft, discardReplyDraft, updateReplyDraft, commentOnPr, quoted, githubBrowserSession, editReviewComment, deleteReviewComment, amendPrReviewComment, DEFAULT_REPO
 } from '../reviews';
 import {
@@ -173,6 +173,8 @@ export default {
 
   data() {
     return {
+      /** What this pull request's approvals said, once read (approvalsOf): `{ key, notes }`, or null. */
+      approvalNotes: null,
       /**
        * Which conversation the phone is showing full screen, or '' for none.
        *
@@ -461,7 +463,7 @@ export default {
      * for somebody who is not coming back is the most expensive idle thing on this node.
      */
     idleStage() {
-      return this.status?.kind === 'fix' && ['review', 'merged'].includes(this.status?.stage);
+      return this.status?.kind === 'fix' && ['review', 'approved', 'merged'].includes(this.status?.stage);
     },
 
     /**
@@ -642,6 +644,71 @@ export default {
       const known = this.chatCost?.known || 0;
 
       return `What ${ known === 1 ? 'the 1 conversation' : `the ${ known } conversations` } in this workspace with a recorded cost have cost so far`;
+    },
+
+    /** The workspace's pull request as the store holds it (meta: its state, CI, approvals), or null. */
+    prMeta() {
+      const pr = this.status?.pr;
+
+      return pr ? githubStore.items[`${ this.repo }#${ pr }`]?.detail?.meta || null : null;
+    },
+
+    /**
+     * "For review"'s CI chip: what the pull request's checks are doing, from the store's count of them,
+     * linked to the first failing check or else the checks tab. Null with no pull request or no checks.
+     */
+    ciChip() {
+      const m = this.prMeta;
+      const ci = m?.ci;
+
+      if (!ci?.total || m.merged) {
+        return null;
+      }
+      const checks = m.url ? `${ m.url }/checks` : '';
+
+      if (ci.failing) {
+        return {
+          label: `CI ${ ci.failing } failing`, tone: 'error', url: ci.failingUrl || checks, title: `${ ci.failing } of ${ ci.total } checks failed${ ci.pending ? `, ${ ci.pending } still running` : '' }`,
+        };
+      }
+      if (ci.pending) {
+        return {
+          label: `CI ${ ci.pending } running`, tone: 'working', url: checks, title: `${ ci.pending } of ${ ci.total } checks still running`,
+        };
+      }
+
+      return {
+        label: 'CI passing', tone: 'done', url: checks, title: `All ${ ci.total } checks passed`,
+      };
+    },
+
+    /**
+     * "For review"'s approval chip, once the pull request is approved: who approved it, with what they
+     * said as its title when they said something (read once, approvalsOf).
+     */
+    approvalChip() {
+      const m = this.prMeta;
+
+      if (!m?.approved || m.merged) {
+        return null;
+      }
+      const notes = this.approvalNotes?.key === `${ this.repo }#${ this.status?.pr }` ? this.approvalNotes.notes : [];
+      const by = (m.approvedBy || []).length ? m.approvedBy : notes.map((n) => n.author);
+      const said = notes.filter((n) => n.body);
+
+      return {
+        label: by.length ? `Approved by ${ by.join(', ') }` : 'Approved',
+        url:   notes[0]?.url || m.url || '',
+        title: said.length ? said.map((n) => `${ n.author }: ${ n.body }`).join('\n\n') : 'Approved with no message',
+      };
+    },
+
+    /** Whether an approval said something the store does not hold the words of, so they are read. */
+    approvalSaid() {
+      const pr = this.status?.pr;
+      const reviews = pr ? githubStore.items[`${ this.repo }#${ pr }`]?.detail?.reviews || [] : [];
+
+      return !!this.prMeta?.approved && reviews.some((r) => r.state === 'APPROVED' && r.said);
     },
 
     /** The stage being looked at is one that has not come yet: said as ahead, not back. */
@@ -963,6 +1030,25 @@ export default {
   },
 
   watch: {
+    /** An approval with words: read them once, for the approval chip's title. */
+    approvalSaid: {
+      immediate: true,
+      handler(said) {
+        const pr = this.status?.pr;
+        const key = `${ this.repo }#${ pr }`;
+
+        if (!said || !pr || this.approvalNotes?.key === key) {
+          return;
+        }
+        this.approvalNotes = { key, notes: [] };
+        approvalsOf(pr, this.repo).then((notes) => {
+          if (this.approvalNotes?.key === key) {
+            this.approvalNotes = { key, notes };
+          }
+        }).catch(() => {});
+      },
+    },
+
     /** A stage that moved on is what the page is for; follow it unless a past one is open. */
     'status.stage'(now, before) {
       if (before && now !== before && !this.lookingBack) {
@@ -1429,7 +1515,7 @@ export default {
      * the reviewer may well want the app in front of them.
      */
     async stopForStage() {
-      const idle = ['review', 'merged'];
+      const idle = ['review', 'approved', 'merged'];
       let kept = false;
 
       try {
@@ -3785,6 +3871,18 @@ export default {
       }
     },
 
+    /** Restart CI, for an approved fix whose checks went red: the failed jobs of each run behind a failing check. */
+    async rerunCi() {
+      const pr = this.status?.pr;
+
+      if (!pr) {
+        return;
+      }
+      const runs = await rerunPrCi(pr, this.repo);
+
+      this.notice = runs ? `Restarted the failed jobs of ${ runs } workflow run${ runs === 1 ? '' : 's' } on PR #${ pr }. CI under For review follows them.` : `Nothing has failed on PR #${ pr }: there is no CI to restart.`;
+    },
+
     /** Merging, for a fix whose PR is the person's own. A reviewer never sees this. */
     async merge() {
       const pr = this.status?.pr;
@@ -4123,7 +4221,7 @@ export default {
         class="workspace-rail__came-back"
       >
         <div
-          v-if="!evidence.length && !linkedItems.length && !chatCostLabel"
+          v-if="!evidence.length && !linkedItems.length && !chatCostLabel && !ciChip && !approvalChip"
           class="workspace-rail__came-back-empty"
         >
           {{ reading ? 'Reading…' : steps.length ? 'Nothing to show for this stage yet.' : 'Nothing to show yet.' }}
@@ -4173,6 +4271,35 @@ export default {
             :title="`Open ${ link.label } on GitHub`"
           >
             <span class="workspace-rail__came-back-name">{{ link.label }}</span>
+            <i class="icon icon-external-link" />
+          </a>
+          <!--
+            The pull request's CI and its approval: states to read at a glance, each a link to where
+            GitHub says more (the failing check, the checks tab, the approving review). See ciChip.
+          -->
+          <a
+            v-if="ciChip"
+            :href="ciChip.url || null"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="workspace-rail__came-back-item"
+            :class="`workspace-rail__state--${ ciChip.tone }`"
+            data-testid="dev-for-review-ci"
+            :title="ciChip.title"
+          >
+            <span class="workspace-rail__came-back-name">{{ ciChip.label }}</span>
+            <i class="icon icon-external-link" />
+          </a>
+          <a
+            v-if="approvalChip"
+            :href="approvalChip.url || null"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="workspace-rail__came-back-item workspace-rail__state--done"
+            data-testid="dev-for-review-approval"
+            :title="approvalChip.title"
+          >
+            <span class="workspace-rail__came-back-name">{{ approvalChip.label }}</span>
             <i class="icon icon-external-link" />
           </a>
           <!-- What the workspace's conversations have cost, last: a figure to read, not a button. -->
@@ -6537,6 +6664,10 @@ export default {
    * product uses for the same two meanings.
    */
   &__count--good { color: var(--success); }
+  // The For review row's CI and approval chips, in the canonical status colors (design/tokens.css).
+  &__state--error .workspace-rail__came-back-name { color: var(--status-error); }
+  &__state--working .workspace-rail__came-back-name { color: var(--status-working); }
+  &__state--done .workspace-rail__came-back-name { color: var(--status-done); }
   &__count--warn { color: var(--warning); }
   &__count--new { color: var(--link); font-weight: 600; }
 

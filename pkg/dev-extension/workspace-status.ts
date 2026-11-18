@@ -34,7 +34,7 @@ export type AgentState = 'working' | 'input' | 'idle' | 'finished' | 'none';
  */
 export type Tone = 'green' | 'asking' | 'attention' | 'waiting' | 'working' | 'muted';
 /** Where the work is, on the rail: a fix's stages, or a review's. */
-export type FixStage = 'assess' | 'code' | 'draft' | 'review' | 'feedback' | 'merged';
+export type FixStage = 'assess' | 'code' | 'draft' | 'review' | 'feedback' | 'approved' | 'merged';
 export type ReviewStage = 'agent' | 'findings' | 'submitted' | 'response' | 'approved';
 /**
  * Where the process has a bug: the positions `jiraStageOf` answers, which are its stages.
