@@ -12,8 +12,11 @@
  * chat-conversation.ts), so what you type in the bar and what you type in the drawer go the
  * same way, are reconciled against the transcript the same way, and show up as the same turn.
  */
-import { computed, nextTick, ref, watch } from 'vue';
+import {
+  computed, nextTick, onMounted, ref, watch,
+} from 'vue';
 import type { ChatCommand } from '../../chat-conversation';
+import { markImages, useImageFont } from '../../draft-images.mjs';
 import AppIcon from '../focus/AppIcon.vue';
 
 const props = defineProps<{
@@ -29,6 +32,8 @@ const props = defineProps<{
   matches?: ChatCommand[];
   /** How far through a command name the cursor is, so the menu closes when it is done. */
   typing?: boolean;
+  /** The pictures in the draft, by the character each one is (the conversation's `draftImages`). */
+  images?: Record<string, { path: string; url: string }>;
 }>();
 
 const emit = defineEmits<{
@@ -42,9 +47,41 @@ const emit = defineEmits<{
 }>();
 
 const box = ref<HTMLTextAreaElement | null>(null);
+const layer = ref<HTMLElement | null>(null);
 const index = ref(0);
 const dismissed = ref(false);
 const focused = ref(false);
+
+/**
+ * The draft as the layer over the box draws it: the same text, invisible, with each picture's
+ * thumbnail over the character that stands for it (draft-images.mjs). Nothing at all, and no
+ * layer, while the draft has no picture in it.
+ */
+const pictured = computed(() => {
+  const text = props.modelValue || '';
+
+  if (!props.images || !/[-]/.test(text)) {
+    return '';
+  }
+
+  return `${ markImages(text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'), props.images) }\n`;
+});
+
+/** The layer scrolled with the box, so a thumbnail stays on its character. */
+function syncLayer(): void {
+  if (layer.value && box.value) {
+    layer.value.scrollTop = box.value.scrollTop;
+  }
+}
+
+// A picture is one character a thumbnail wide, in the box and the layer alike.
+onMounted(() => useImageFont(box.value));
+watch(layer, (el) => {
+  if (el) {
+    useImageFont(el);
+    syncLayer();
+  }
+});
 
 /** The menu is open while a name is still being typed and there is something to offer. */
 const menu = computed(() => !!props.typing && !dismissed.value && !!props.matches?.length);
@@ -72,7 +109,10 @@ watch(() => props.modelValue, (now, before) => {
   if (!now.startsWith('/') || now.slice(0, 1) !== before.slice(0, 1)) {
     dismissed.value = false;
   }
-  nextTick(autoGrow);
+  nextTick(() => {
+    autoGrow();
+    syncLayer();
+  });
 });
 
 watch(() => props.single, () => nextTick(autoGrow));
@@ -176,23 +216,37 @@ defineExpose({ focus, autoGrow });
     </ul>
 
     <div class="box__row">
-      <textarea
-        ref="box"
-        class="box__field"
-        data-testid="chat-bar-input"
-        rows="1"
-        :value="modelValue"
-        :placeholder="placeholder || (busy ? 'Queue the next message…' : 'Message Claude — / for commands')"
-        title="Enter to send, Shift+Enter for a new line, / for commands"
-        @input="onInput"
-        @keydown="onKeydown"
-        @keyup="onCaret"
-        @click="onCaret"
-        @select="onCaret"
-        @paste="emit('paste', $event)"
-        @focus="focused = true; emit('expand')"
-        @blur="focused = false"
-      />
+      <div class="box__text">
+        <textarea
+          ref="box"
+          class="box__field"
+          data-testid="chat-bar-input"
+          rows="1"
+          :value="modelValue"
+          :placeholder="placeholder || (busy ? 'Queue the next message…' : 'Message Claude — / for commands')"
+          title="Enter to send, Shift+Enter for a new line, / for commands"
+          @input="onInput"
+          @keydown="onKeydown"
+          @keyup="onCaret"
+          @click="onCaret"
+          @select="onCaret"
+          @paste="emit('paste', $event)"
+          @scroll="syncLayer"
+          @focus="focused = true; emit('expand')"
+          @blur="focused = false"
+        />
+        <!--
+          The pictures in the message, drawn over the characters that stand for them: the box's own
+          text and wrapping, invisible but for the thumbnails, and nothing a click can land on.
+        -->
+        <div
+          v-if="pictured"
+          ref="layer"
+          class="box__field box__pictures"
+          aria-hidden="true"
+          v-html="pictured"
+        />
+      </div>
 
       <!--
         No chevron. Putting the cursor in the box is the whole of the intention it asked you to
@@ -284,6 +338,44 @@ defineExpose({ focus, autoGrow });
 
 .box__field:focus { outline: none; }
 .box__field::placeholder { color: var(--text-faint); }
+
+/* The box's place in the row, with the picture layer laid exactly over the box. */
+.box__text {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/*
+ * Every pixel of type the same as the box's, which `.box__field` gives it, or the thumbnails drift
+ * off their characters; only the thumbnails paint.
+ */
+.box__pictures {
+  position: absolute;
+  inset: 0;
+  max-height: none;
+  overflow: hidden;
+  color: transparent;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+}
+
+/* A picture: its character is blank and a thumbnail wide in the box, and this is the thumbnail. */
+.box__pictures :deep(.mc-chat__draft-img) { position: relative; }
+
+.box__pictures :deep(.mc-chat__draft-img img) {
+  position: absolute;
+  left: 0.05em;
+  top: 50%;
+  width: 1.5em;
+  height: 1.3em;
+  transform: translateY(-50%);
+  object-fit: cover;
+  border-radius: var(--r-sm);
+  box-shadow: 0 0 0 1px var(--border);
+}
 
 .box__send {
   display: grid;

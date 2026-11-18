@@ -68,6 +68,7 @@ import {
   conversationChatUrl, onConversations,
 } from './conversations';
 import { conversationCostIn, chatCost } from './conversation-cost.mjs';
+import { freeImageChar, expandImages, markImages } from './draft-images.mjs';
 import { paneSendScript, paneReadyScript } from './pane-send.mjs';
 import {
   parseMcpList, isSafeOptionValue, noOptions, parseOptions, type ChatOptions, type McpServer,
@@ -621,6 +622,12 @@ export function useConversation(source: () => ConversationSource) {
   /* ── What is on its way ───────────────────────────────────────────────────────────────────── */
 
   const draft = ref('');
+  /**
+   * The pictures in the draft, by the one character each is in it (draft-images.mjs): the path it
+   * is sent as, and a preview of the pasted file for the box to draw. Kept until the draft is sent,
+   * rather than dropped when a character goes, so an undo that brings one back brings its picture.
+   */
+  const draftImages = ref<Record<string, { path: string; url: string }>>({});
   /** Where the cursor is in the box, so the command menu can follow it. */
   const caret = ref(0);
   const sending = ref(false);
@@ -808,20 +815,21 @@ export function useConversation(source: () => ConversationSource) {
   });
 
   /**
-   * The draft with its command names marked, for a layer over the box.
+   * The draft with its command names marked and its pictures drawn, for a layer over the box.
    *
    * Only names this pod actually has are marked: a path with a slash in it, or a name claude has
-   * never heard of, is left as plain text rather than promised something it cannot do.
+   * never heard of, is left as plain text rather than promised something it cannot do. The
+   * pictures go in after the names, so nothing a name is matched against is markup.
    */
   const draftMarked = computed(() => {
     const known = new Map(commands.value.map((c) => [c.name.toLowerCase(), c]));
     const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-    return `${ escape(draft.value).replace(/(^|[\s([{"'`])(\/[a-zA-Z0-9_:-]+)/g, (all, lead, name) => {
+    return `${ markImages(escape(draft.value).replace(/(^|[\s([{"'`])(\/[a-zA-Z0-9_:-]+)/g, (all, lead, name) => {
       const found = known.get(name.toLowerCase());
 
       return found ? `${ lead }<mark class="mc-chat__cmd" data-name="${ name }">${ name }</mark>` : all;
-    }) }\n`;
+    }), draftImages.value) }\n`;
   });
 
   const canSend = computed(() => !!draft.value.trim() && !sending.value);
@@ -1433,17 +1441,20 @@ export function useConversation(source: () => ConversationSource) {
     if (!canSend.value) {
       return;
     }
-    const text = draft.value.trim();
 
     sending.value = true;
     try {
-      // The paths are in the message; the bytes may still be going. Waited for here rather than
+      // The pictures are in the message; the bytes may still be going. Waited for here rather than
       // at the paste, which is the whole point: an upload that finished while the sentence was
       // being typed costs nothing at all.
       if (uploads.value.length) {
         pasting.value = `Finishing ${ uploads.value.length === 1 ? 'an attachment' : `${ uploads.value.length } attachments` }`;
         await Promise.all(uploads.value);
       }
+      // Read after the uploads, which can move a picture's path, and with each picture written out as
+      // the path it stands for.
+      const text = expandImages(draft.value, draftImages.value).trim();
+
       if (!attached.value) {
         await wake();
       }
@@ -1452,6 +1463,7 @@ export function useConversation(source: () => ConversationSource) {
         // It is the plan's answer, written into the transcript as that: there is no prompt for a
         // held copy to wait on, and one would only turn into "not recorded".
         draft.value = '';
+        releaseImages();
         error.value = '';
 
         return;
@@ -1486,6 +1498,7 @@ export function useConversation(source: () => ConversationSource) {
         sentAt:   Date.now(),
       }];
       draft.value = '';
+      releaseImages();
       error.value = '';
     } catch (e: any) {
       error.value = e.message || String(e);
@@ -1493,6 +1506,16 @@ export function useConversation(source: () => ConversationSource) {
       sending.value = false;
       poll();
     }
+  }
+
+  /** The pictures of a draft that has been sent: their previews were only ever for the box. */
+  function releaseImages(): void {
+    for (const held of Object.values(draftImages.value)) {
+      if (held.url && typeof URL !== 'undefined' && URL.revokeObjectURL) {
+        URL.revokeObjectURL(held.url);
+      }
+    }
+    draftImages.value = {};
   }
 
   /**
@@ -2202,12 +2225,12 @@ export function useConversation(source: () => ConversationSource) {
   /* ── Attachments ──────────────────────────────────────────────────────────────────────────── */
 
   /**
-   * Attach an image: the path goes in the box now, the bytes go to the pod behind it.
+   * Attach an image: the picture goes in the box now, the bytes go to the pod behind it.
    *
    * The path is decided here rather than after the upload, which is what makes this possible -
    * it is a timestamp and an extension, both known the moment the file arrives. So pasting a
-   * screenshot puts `/workspace/.images/2026-…png ` in the box immediately and you carry on
-   * typing the sentence around it. A pane in the agent pod takes the bytes in one request through
+   * screenshot puts its thumbnail in the box immediately, standing for `/workspace/.images/2026-…png`,
+   * and you carry on typing the sentence around it. A pane in the agent pod takes the bytes in one request through
    * dev-api, up to IMAGE_MAX, which is why a big one is made a JPEG first (fitImage); a pane in
    * another pod still takes them by exec, in chunks.
    *
@@ -2227,9 +2250,26 @@ export function useConversation(source: () => ConversationSource) {
     // failure below can make this wrong, and it repairs itself.
     const converting = blob.size >= 150_000 && typeof createImageBitmap === 'function';
     let path = imagePathFor(from.value.imageDir || '/workspace/.images', from.value.session, `${ stamp }.${ converting ? 'jpg' : original }`);
+    /*
+     * In the box before a byte has moved, as one character that the box draws as the picture and
+     * send() writes out as its path (draft-images.mjs), so it reads as what it is and one Backspace
+     * takes it away. With every character taken, the path itself, as it used to be.
+     */
+    const mark = freeImageChar(draft.value, draftImages.value);
+    // The path moving after it was put in: the character's entry, or the text when there was none.
+    const rename = (to: string) => {
+      if (mark) {
+        draftImages.value = { ...draftImages.value, [mark]: { url: '', ...draftImages.value[mark], path: to } };
+      } else {
+        draft.value = draft.value.split(path).join(to);
+      }
+      path = to;
+    };
 
-    // In the box before a byte has moved.
-    draft.value = `${ draft.value }${ draft.value && !draft.value.endsWith(' ') ? ' ' : '' }${ path } `;
+    if (mark) {
+      draftImages.value = { ...draftImages.value, [mark]: { path, url: typeof URL !== 'undefined' && URL.createObjectURL ? URL.createObjectURL(blob) : '' } };
+    }
+    draft.value = `${ draft.value }${ draft.value && !draft.value.endsWith(' ') ? ' ' : '' }${ mark || path } `;
 
     const upload: Promise<void> = (async() => {
       try {
@@ -2240,10 +2280,7 @@ export function useConversation(source: () => ConversationSource) {
         // name is what moves: the file is written under its true extension and the text is
         // corrected in place.
         if (extension !== path.split('.').pop()) {
-          const corrected = path.replace(/\.[^.]+$/, `.${ extension }`);
-
-          draft.value = draft.value.split(path).join(corrected);
-          path = corrected;
+          rename(path.replace(/\.[^.]+$/, `.${ extension }`));
         }
         if (inAgentPod.value) {
           pasting.value = 'Attaching the image';
@@ -2252,8 +2289,7 @@ export function useConversation(source: () => ConversationSource) {
           // Where agents-api put it is the conversation's own image directory, which is where the
           // path in the box already says unless this pane was told of another: the box follows.
           if (written !== path) {
-            draft.value = draft.value.split(path).join(written);
-            path = written;
+            rename(written);
           }
 
           return;
@@ -2792,6 +2828,7 @@ export function useConversation(source: () => ConversationSource) {
     // What is on its way
     draft,
     draftMarked,
+    draftImages,
     caret,
     sending,
     canSend,

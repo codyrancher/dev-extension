@@ -818,6 +818,22 @@ const LIVE_STATES: PillState[] = ['live', 'waiting', 'signin', 'stuck'];
 /** What the live badge's tooltip says, as the gate draws it. */
 const LIVE_TITLE = 'This tab runs the live build. Click to go back to stable.';
 
+/** The badge's height: its line, with no padding above or below it. */
+const PILL_HEIGHT = 18;
+/** The height of the header the badge sits in when there is none to measure: the Dev pages' own and the shell's. */
+const PILL_HEADER = 55;
+
+/**
+ * How far down the badge sits: on the middle line of the page's header, which put it level with the title rather
+ * than above it (the owner's word, 2026-11-17), and below any banner Rancher draws over the header. Before the
+ * header is drawn, where a header at the top would put it.
+ */
+function pillTop(): number {
+  const box = document.querySelector?.('header')?.getBoundingClientRect?.();
+
+  return Math.floor(box?.height ? box.top + (box.height - PILL_HEIGHT) / 2 : (PILL_HEADER - PILL_HEIGHT) / 2);
+}
+
 /**
  * The live badge: "Live" in the top-right corner of a tab that runs the live build, and nothing at all in a
  * stable tab (the owner's word, 2026-11-16: it was a status pill in the bottom-left that every tab drew, with
@@ -845,12 +861,15 @@ function drawPill(pill: PillState, why = ''): void {
     el.setAttribute('type', 'button');
     el.textContent = 'Live';
     el.style.cssText = [
-      'all:unset', 'position:fixed', 'top:6px', 'right:8px', 'z-index:2147483000', 'cursor:pointer', 'padding:0 8px',
-      'border-radius:9px', 'background:#b5179e', 'color:#fff', 'font:600 11px/18px system-ui,sans-serif', 'letter-spacing:.02em',
+      'all:unset', 'position:fixed', `top:${ pillTop() }px`, 'right:8px', 'z-index:2147483000', 'cursor:pointer', 'padding:0 8px',
+      'border-radius:9px', 'background:#b5179e', 'color:#fff', `font:600 11px/${ PILL_HEIGHT }px system-ui,sans-serif`, 'letter-spacing:.02em',
       'box-shadow:0 1px 3px rgba(0,0,0,.35)',
     ].join(';');
     el.addEventListener('click', () => backToStable());
     host.appendChild(el);
+  } else {
+    // Drawn first while the page is still starting, before its header is there to be measured.
+    el.style.top = `${ pillTop() }px`;
   }
   el.dataset.state = pill;
   el.title = pill === 'stuck' ? `The live build did not start (${ why }). Click to go back to stable.` : LIVE_TITLE;

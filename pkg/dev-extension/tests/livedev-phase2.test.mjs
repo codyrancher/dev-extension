@@ -836,7 +836,8 @@ test('the live badge: "Live" in the top-right corner, a click sets the channel b
     assert.equal(el.tagName, 'BUTTON');
     assert.equal(el.attrs.type, 'button');
     assert.equal(el.children.length, 0, '"Live" and nothing else: no build number, no news, no buttons');
-    assert.match(el.style.cssText, /position:fixed;top:6px;right:8px/);
+    // No header in this page, so where a 55px one would put it: level with its middle line.
+    assert.match(el.style.cssText, /position:fixed;top:18px;right:8px/);
     assert.doesNotMatch(el.style.cssText, /left:|bottom:/);
     el.fire('click');
     assert.equal(page.store.get('dev.channel'), 'stable');

@@ -1645,7 +1645,7 @@ export interface SkillButton {
   fresh?: boolean;
 }
 
-export function skillsFor(kind: WorkspaceStatus['kind'], stage: Stage, reviewed = false): SkillButton[] {
+export function skillsFor(kind: WorkspaceStatus['kind'], stage: Stage): SkillButton[] {
   // `my-pr-checklist` is not here on the review side: the PR template's checklist is the
   // author's work, and a reviewer ticking it is doing somebody else's job. It belongs to the
   // fix stages below, where this person is the author.
@@ -1664,27 +1664,19 @@ export function skillsFor(kind: WorkspaceStatus['kind'], stage: Stage, reviewed 
        */
       return [];
     case 'findings':
-      // A second pass has one question - what did they change - and `reviewAgain` on the stage
-      // itself is the button that asks it. Verifying, sharpening and final-passing are for
-      // comments that have not been filed yet; by round two they have been, and offering them
-      // again is offering to rewrite what the developer is already reading.
-      if (reviewed) {
-        return [];
-      }
-
       /*
-       * Two of these went: Sharpen the wording and Final pass.
+       * Nothing, on either round. This row is for deciding what happens to the findings, and the
+       * stage's own buttons are those decisions.
        *
-       * Both rewrite comments that are already written - one into impact-and-evidence, the
-       * other down to three sentences - and between them they made a row of five where the
-       * stage has two things worth starting: prove a finding, and show the change. A pass that
-       * wants different words is a pass where you edit the finding, which the card under it
-       * does. The skills are still there to be run from a conversation; they are not a button
-       * on the one row a person reads before deciding.
+       * Sharpen the wording and Final pass went first: both rewrite comments that are already
+       * written, and a pass that wants different words edits the finding in the card under it.
+       * Verify the findings went after them, at the user's word: the full review already runs it
+       * on every comment it files before this stage, so the button offered the same proof again.
+       * On a second round all three would rewrite what the developer is already reading, and
+       * `reviewAgain` on the stage is the one question worth asking. The skills are still there
+       * to be run from a conversation.
        */
-      return [
-        { label: 'Verify the findings', skill: 'my-pr-comment-verify', note: 'Prove each comment with a recording or a screenshot attached to it' },
-      ];
+      return [];
     case 'submitted':
       // Nothing. The review is filed and it is the developer's turn, so there is no pass over
       // the diff worth starting here - a second set of pending comments on a PR you have

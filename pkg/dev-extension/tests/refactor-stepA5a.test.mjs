@@ -28,6 +28,7 @@ import { agentsApiSupervisor, AGENTS_API_VERSION } from '../dev-api/agents-api.m
 import { conversationText } from '../dev-api/workspace-setup.mjs';
 import { conversationProject } from '../conversation-id.mjs';
 import { paneSendScript, paneReadyScript, PANE_SEND_RESULTS } from '../pane-send.mjs';
+import { expandImages } from '../draft-images.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -1135,6 +1136,7 @@ async function chatRig(inAgentPod) {
   globalThis.stepA5aChat = rig;
   const mod = await tsModule([
     `import { paneSendScript, paneReadyScript } from '${ pathToFileURL(path.join(PKG, 'pane-send.mjs')).href }';`,
+    `import { freeImageChar } from '${ pathToFileURL(path.join(PKG, 'draft-images.mjs')).href }';`,
     'type ChatCommand = any;',
     'const rig = (globalThis as any).stepA5aChat;',
     'const ref = (value: any) => ({ value });',
@@ -1145,7 +1147,7 @@ async function chatRig(inAgentPod) {
     "const cli = ref('claude');",
     'const prefix = ref([]);',
     "const from = ref({ session: 'p-ws-2', imageDir: '/workspace/.images', label: 'the agent', container: 'agent', namespace: 'dev-agents' });",
-    "const pasting = ref(''); const error = ref(''); const draft = ref(''); const uploads = ref([]); const mcp = ref({}); const thinking = ref(false); const optionBusy = ref('');",
+    "const pasting = ref(''); const error = ref(''); const draft = ref(''); const draftImages = ref({} as any); const uploads = ref([]); const mcp = ref({}); const thinking = ref(false); const optionBusy = ref('');",
     'const setTimeout = (fn: any, ms: number) => 0;',
     "const locatePod = async() => 'agent-0';",
     'const podExecOnce = async(...args: any[]) => { rig.execs.push(args); return rig.execOut || ""; };',
@@ -1164,7 +1166,7 @@ async function chatRig(inAgentPod) {
     fnOf(chatSource, 'function b64('),
     ...['  function firstLine(', '  async function run(', '  async function keys(', '  async function say(', '  async function wake(', '  async function readMcp(',
       '  async function toggleThinking(', '  async function readAbout(', '  async function readFiles(', '  function attachImage('].map((h) => innerFn(chatSource, h)),
-    'export { run, keys, say, wake, readMcp, toggleThinking, readAbout, readFiles, attachImage, draft, error, mcp, thinking };',
+    'export { run, keys, say, wake, readMcp, toggleThinking, readAbout, readFiles, attachImage, draft, draftImages, error, mcp, thinking };',
   ]);
 
   return { rig, mod };
@@ -1196,7 +1198,9 @@ test('the chat in an agent-pod pane: every one of its pane functions is a dev-ap
   ]);
   assert.deepEqual(rig.calls[6][3], { path: '/workspace/.home/.claude/commands/review.md' });
   assert.match(rig.calls.at(-1)[2], /^\d{4}-\d\d-\d\dT[\d-]+Z\.png$/);
-  assert.equal(mod.draft.value, `Look at /workspace/.images/p-ws-2/${ rig.calls.at(-1)[2] } `, 'the path in the box before the bytes went, and the one they went to');
+  // The picture is one character in the box (draft-images.mjs), sent as the path the bytes went to.
+  assert.equal(mod.draft.value, 'Look at  ', 'the picture in the box before the bytes went');
+  assert.equal(expandImages(mod.draft.value, mod.draftImages.value), `Look at /workspace/.images/p-ws-2/${ rig.calls.at(-1)[2] } `, 'and the path they went to');
   assert.equal(mod.error.value, '');
   assert.deepEqual(mod.mcp.value, {
     read: true, loading: false, servers: ['read text'], error: '',
@@ -1211,7 +1215,7 @@ test('the chat in an agent-pod pane: every one of its pane functions is a dev-ap
   rig.imagePath = '/workspace/.images/p-ws-2/moved.png';
   mod.draft.value = '';
   await mod.attachImage(new Blob([new Uint8Array(2)], { type: 'image/png' }));
-  assert.equal(mod.draft.value, '/workspace/.images/p-ws-2/moved.png ');
+  assert.equal(expandImages(mod.draft.value, mod.draftImages.value), '/workspace/.images/p-ws-2/moved.png ');
 });
 
 test('the chat in a pane elsewhere still execs there, in that pod, as it always did', async() => {

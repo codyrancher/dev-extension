@@ -93,7 +93,7 @@ const chat = useConversation(() => ({
 // Destructured so the template reads them as plain names: a ref inside an object is not
 // unwrapped in a template, only a top-level one is.
 const {
-  turns, working, pane, draft, canSend, sending, slashMatches, slashSpot, caret,
+  turns, working, pane, draft, draftImages, canSend, sending, slashMatches, slashSpot, caret,
   grew, restarted, attached, file, error, pasting, pending, modelInfo,
 } = chat;
 
@@ -445,6 +445,7 @@ defineExpose({ ask, focus: focusBox });
         <ChatComposer
           ref="composer"
           :model-value="draft"
+          :images="draftImages"
           :single="!open"
           :placeholder="open ? undefined : hint"
           :busy="working"

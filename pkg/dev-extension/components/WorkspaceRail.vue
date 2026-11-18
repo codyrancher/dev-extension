@@ -2073,7 +2073,7 @@ export default {
 
     /** The skills worth running where the work is; each one is a prompt into its conversation. */
     skillButtons() {
-      return this.status ? skillsFor(this.status.kind, this.shown, !!this.status.reviewed) : [];
+      return this.status ? skillsFor(this.status.kind, this.shown) : [];
     },
 
     /**

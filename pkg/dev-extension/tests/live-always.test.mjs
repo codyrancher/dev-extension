@@ -133,7 +133,9 @@ test('the badge: "Live" in the top-right corner of a live tab, nothing in a stab
   assert.match(channel, /const LIVE_STATES: PillState\[\] = \['live', 'waiting', 'signin', 'stuck'\];/);
   assert.match(draw, /if \(!LIVE_STATES\.includes\(pill\)\) \{\n\s+el\?\.remove\(\);\n\s+return;/, 'a stable state draws nothing, and takes a badge away');
   assert.match(draw, /el\.textContent = 'Live';/);
-  assert.match(draw, /'top:6px', 'right:8px'/);
+  // On the header's middle line (2026-11-17), measured when there is a header and a 55px one's when not.
+  assert.match(draw, /`top:\$\{ pillTop\(\) \}px`, 'right:8px'/);
+  assert.match(channel, /return Math\.floor\(box\?\.height \? box\.top \+ \(box\.height - PILL_HEIGHT\) \/ 2 : \(PILL_HEADER - PILL_HEIGHT\) \/ 2\);/);
   assert.ok(!/left:8px|bottom:8px/.test(draw), 'not the bottom-left any more');
   assert.match(draw, /el\.addEventListener\('click', \(\) => backToStable\(\)\);/);
   // Nothing else is said on it: the news, the offer to go live, Retry and Reload are gone.

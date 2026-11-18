@@ -272,7 +272,7 @@ export function stageRow(s: WorkspaceStatus | any, stage: string, issue = 0): St
   });
   const mine = buttons.filter((b) => !agentRun(b)).map((b) => item(b, false));
   const theirs = buttons.filter((b) => agentRun(b)).map((b) => item(b, true));
-  const skills: StageRowItem[] = skillsFor(s?.kind, stage as never, !!s?.reviewed).map((button) => ({
+  const skills: StageRowItem[] = skillsFor(s?.kind, stage as never).map((button) => ({
     key: `skill:${ button.skill }`, label: button.label, run: '', skill: button, isPrimary: false, ai: true, title: button.note,
   }));
   const all = [...mine, ...theirs, ...skills];

@@ -29,11 +29,19 @@ import { useConversation, customizeFor } from '../chat-conversation';
 import { thumbHtml } from '../chat';
 import { readLook, writeLook } from '../look';
 import { toolGroup } from '../chat-state.mjs';
+import { useImageFont } from '../draft-images.mjs';
 import PodFileViewer from './PodFileViewer.vue';
 import DevDialog from './DevDialog.vue';
 import DevModal from './DevModal.vue';
 import MediaViewer from './focus/MediaViewer.vue';
 import ask from './ask';
+
+/**
+ * How many earlier pages (a quarter of a megabyte each) one press of the "mine" buttons reads looking
+ * for a message of yours: six megabytes past the last one held, where a review's last prompt was under
+ * two megabytes back (2026-11-18).
+ */
+const MINE_SEEK_PAGES = 24;
 
 export default {
   name: 'ChatPane',
@@ -144,6 +152,8 @@ export default {
       hydrating:      false,
       atBottom:       true,
       mineIndex:      -1,
+      /** A "mine" button is reading earlier pages for a message of yours. */
+      seekingMine:    false,
       /** Whether the list of subagents is open. */
       showAgents:     false,
       slashIndex:     0,
@@ -272,6 +282,10 @@ export default {
   },
 
   mounted() {
+    // A picture in the draft is one character the width of its thumbnail, in the box and in the
+    // layer that draws the thumbnail over it alike (draft-images.mjs).
+    useImageFont(this.$refs.box);
+    useImageFont(this.$refs.ghost);
     // Anything typed into this pane and not yet recorded, from a previous visit - which the
     // box has to be sized for before it is seen.
     this.$nextTick(this.autoGrow);
@@ -322,14 +336,50 @@ export default {
       this.atBottom = !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 40;
     },
 
-    /** Your own messages, one at a time, in either direction: to find the one you are after. */
-    stepMine(direction) {
-      const mine = [...(this.$refs.log?.querySelectorAll('.mc-chat__msg--user') || [])];
-
-      if (!mine.length) {
+    /**
+     * Your own messages, one at a time, in either direction: to find the one you are after.
+     *
+     * With none of yours held, or going up from the earliest that is, it reads earlier pages until
+     * one more of yours is there or the transcript begins. The log holds only the last stretch of a
+     * long conversation, which can be all the agent's own work, and the button did nothing there
+     * (the owner's word, 2026-11-18). A bounded search: past MINE_SEEK_PAGES it says so, and pressing
+     * again reads on.
+     */
+    async stepMine(direction) {
+      if (this.seekingMine) {
         return;
       }
-      const next = this.mineIndex < 0 ? (direction > 0 ? 0 : mine.length - 1) : Math.min(mine.length - 1, Math.max(0, this.mineIndex + direction));
+      const held = () => [...(this.$refs.log?.querySelectorAll('.mc-chat__msg--user') || [])];
+      let mine = held();
+      let next;
+
+      if (!mine.length || (direction < 0 && this.mineIndex === 0)) {
+        const before = mine.length;
+
+        this.seekingMine = true;
+        try {
+          for (let page = 0; page < MINE_SEEK_PAGES && !this.atStart && held().length === before; page++) {
+            await this.readEarlier();
+            await this.$nextTick();
+          }
+        } finally {
+          this.seekingMine = false;
+        }
+        mine = held();
+        if (mine.length === before && !this.atStart) {
+          this.flash('No earlier message of yours in what was read. Press again to read further back.');
+        }
+        if (!mine.length) {
+          return;
+        }
+        // What arrived is above what was held: the latest of yours when there was none, else the
+        // one just above the earliest, or that earliest again at the beginning of the transcript.
+        const came = mine.length - before;
+
+        next = !before ? mine.length - 1 : Math.max(0, came - 1);
+      } else {
+        next = this.mineIndex < 0 ? (direction > 0 ? 0 : mine.length - 1) : Math.min(mine.length - 1, Math.max(0, this.mineIndex + direction));
+      }
 
       this.mineIndex = next;
       mine.forEach((el) => el.classList.remove('mc-chat__msg--found'));
@@ -1258,7 +1308,8 @@ export default {
         <button
           type="button"
           class="mc-chat__navbtn"
-          title="Your previous message"
+          :title="seekingMine ? 'Reading earlier for a message of yours…' : 'Your previous message'"
+          :disabled="seekingMine"
           @click="stepMine(-1)"
         >
           &#8593; mine
@@ -1267,6 +1318,7 @@ export default {
           type="button"
           class="mc-chat__navbtn"
           title="Your next message"
+          :disabled="seekingMine"
           @click="stepMine(1)"
         >
           &#8595; mine
@@ -2514,6 +2566,26 @@ export default {
     pointer-events: auto;
 
     &:hover { background: color-mix(in srgb, var(--success) 38%, transparent); }
+  }
+
+  /*
+   * A picture in the message (draft-images.mjs). Its character is blank and a thumbnail wide in
+   * the box; here the thumbnail is laid over it, a little taller than the letters beside it.
+   */
+  :deep(.mc-chat__draft-img) {
+    position: relative;
+
+    img {
+      position:      absolute;
+      left:          0.05em;
+      top:           50%;
+      width:         1.5em;
+      height:        1.3em;
+      transform:     translateY(-50%);
+      object-fit:    cover;
+      border-radius: var(--dev-r-xs);
+      box-shadow:    0 0 0 1px var(--border);
+    }
   }
 
   /* What a clicked name is: its kind, what it does, and where it lives. */
