@@ -3846,6 +3846,15 @@ const OPENAPI = {
     '/vpn/logout': {
       post: { operationId: 'vpnLogout', summary: 'End the VPN session now.', responses: { 200: { description: '{ phase }' } } },
     },
+    '/github/signin': {
+      get: { operationId: 'githubSigninStatus', summary: 'Whether the shared browser is signed in to GitHub, and who is waiting for it to be: { signedIn, reachable, detail, asks: [{ who, reason, at }] }. Signed in, the asks are cleared.', responses: { 200: { description: 'The sign-in and its asks.' } } },
+    },
+    '/github/signin/request': {
+      post: { operationId: 'githubSigninRequest', summary: 'Ask the person to sign the shared browser in to GitHub, as an agent whose evidence cannot be uploaded: every Dev page shows them a prompt. Body { reason?, from? }; ?wait= up to 600 seconds for it.', responses: { 200: { description: '{ signedIn, waiting?, note }' } } },
+    },
+    '/github/signin/dismiss': {
+      post: { operationId: 'githubSigninDismiss', summary: 'Not now: the sign-in prompt goes until something asks again.', responses: { 200: { description: '{ dismissed }' } } },
+    },
     '/vpn/dismiss': {
       post: { operationId: 'vpnDismiss', summary: 'Not now: the login prompt stays down until something asks again.', responses: { 200: { description: '{ dismissed }' } } },
     },
@@ -5070,6 +5079,79 @@ async function githubBrowserSession() {
   }
 }
 
+/*
+ * The shared browser's GitHub sign-in, asked for. When an agent finds the browser signed out - an evidence
+ * upload that met GitHub's visitor page, or `tools github` - it is written down here, as the VPN's login
+ * is (vpnRequest), and every Dev page shows the person a prompt to sign in until the browser is signed in
+ * again: an upload that fails into a transcript nobody is reading waits for nobody. Asks are kept in a
+ * ConfigMap so a restart or a second dev-api has them, and forgotten after a while or once it is signed in.
+ */
+const GITHUB_SIGNIN_DOC = 'dev-github-signin';
+const GITHUB_SIGNIN_KEY = 'signin.json';
+const GITHUB_SIGNIN_ASK_MS = 12 * 60 * 60_000;
+const githubSigninHeld = heldFor(5 * 60_000, () => readDoc(GITHUB_SIGNIN_DOC, GITHUB_SIGNIN_KEY));
+
+async function githubSigninAsks() {
+  const doc = (await githubSigninHeld.get().catch(() => null)) || {};
+
+  return (Array.isArray(doc.asks) ? doc.asks : []).filter((a) => Date.now() - (Date.parse(a.at) || 0) < GITHUB_SIGNIN_ASK_MS);
+}
+
+/** Write the asks, keep them, and tell the pages watching /github/signin. */
+async function githubSigninWrite(asks) {
+  await writeDoc(GITHUB_SIGNIN_DOC, GITHUB_SIGNIN_KEY, { asks });
+  githubSigninHeld.put({ asks });
+  hubPublish((p) => p === '/github/signin');
+}
+
+/** Ask the person to sign the shared browser in to GitHub: one ask per asker, the newest kept. */
+async function githubSigninAsk(who, reason = '') {
+  const asks = await githubSigninAsks();
+
+  await githubSigninWrite([...asks.filter((a) => a.who !== who), { who, reason: String(reason || '').slice(0, 200), at: new Date().toISOString() }]);
+}
+
+/** GET /github/signin: whether the shared browser is signed in, and who is waiting for it to be. Signed in, the asks go. */
+async function githubSigninStatus() {
+  const [session, asks] = await Promise.all([githubBrowserSession(), githubSigninAsks()]);
+
+  if (session.signedIn && asks.length) {
+    await githubSigninWrite([]).catch(() => {});
+
+    return { ...session, asks: [] };
+  }
+
+  return { ...session, asks };
+}
+
+/** POST /github/signin/request: an agent that needs the browser signed in, waiting up to ?wait= seconds for it. */
+async function githubSigninRequest(req, body = {}, waitSeconds = 0) {
+  const caller = await callerOf(req);
+  const who = caller.workspace || String(body.from || '').slice(0, 80) || 'something on the cluster';
+
+  if ((await githubBrowserSession()).signedIn) {
+    return { signedIn: true, note: 'The shared browser is signed in to GitHub: uploads go up as the person.' };
+  }
+  await githubSigninAsk(who, body.reason);
+  const until = Date.now() + Math.min(Math.max(Number(waitSeconds) || 0, 0), 600) * 1000;
+
+  while (Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
+    if ((await githubBrowserSession()).signedIn) {
+      await githubSigninWrite([]).catch(() => {});
+
+      return { signedIn: true, note: 'The person signed in: the shared browser is signed in to GitHub again.' };
+    }
+  }
+
+  return { signedIn: false, waiting: true, note: 'The shared browser is signed out of GitHub. The person has been asked to sign in on the dashboard; ask again (or pass ?wait=) once they have.' };
+}
+
+/** Who an upload is for, from where its file is: a workspace's tree, else an upload. */
+function githubSigninWho(file) {
+  return (/\/workspaces\/([a-z0-9][a-z0-9-]*)\//.exec(String(file || '')) || [])[1] || 'an evidence upload';
+}
+
 /** One CDP session on one target: send a command, wait for its id to come back. */
 function cdpSession(wsUrl) {
   const socket = new WebSocket(wsUrl);
@@ -5370,6 +5452,7 @@ async function uploadToGithub(file, hostUrl) {
        * not submit because the shared browser had lost its session, and this said it was signed in.
        */
       if (page.loaded && page.signedOut) {
+        await githubSigninAsk(githubSigninWho(file), `uploading ${ name }`).catch(() => {});
         throw new Error(`The shared GitHub browser is signed out of GitHub, so ${ name } could not be uploaded and nothing was submitted. Open it from the Tools page (Open the GitHub browser), sign in, and submit again.`);
       }
       if (Date.now() > deadline) {
@@ -5394,6 +5477,10 @@ async function uploadToGithub(file, hostUrl) {
           notFound: /404|not found/i.test(document.title),
         })).catch(() => null);
         const where = seen ? `it ended on ${ seen.url } ("${ seen.title }")` : 'and the page could not be read';
+
+        if (seen?.login) {
+          await githubSigninAsk(githubSigninWho(file), `uploading ${ name }`).catch(() => {});
+        }
         const why = !seen ? ''
           : seen.login ? ' That is a sign-in page: the shared browser is signed out of GitHub, so open it from the Tools page (Open the GitHub browser) and sign in.'
             : seen.notFound ? ' That is a 404: the pull request is not where this looked for it, which usually means the workspace is pointed at the wrong repository.'
@@ -9625,6 +9712,13 @@ const routes = [
   }],
   // Whether evidence can be uploaded at all, before a review is submitted rather than after.
   ['GET', /^\/github\/session$/, () => githubBrowserSession()],
+  ['GET', /^\/github\/signin$/, async() => githubSigninStatus()],
+  ['POST', /^\/github\/signin\/request$/, async(m, url, body, req) => githubSigninRequest(req, body || {}, url.searchParams.get('wait'))],
+  ['POST', /^\/github\/signin\/dismiss$/, async() => {
+    await githubSigninWrite([]);
+
+    return { dismissed: true };
+  }],
   /*
    * The GitHub reads a page made itself, with the person's token, until step B4b: whose token it is,
    * the pickers (a repository's collaborators, a search of GitHub's users, a repository's releases),
@@ -11511,6 +11605,8 @@ const WATCHABLE = [
   // The VPN: whether it is up, and whether something is waiting for the person to log in.
   // Published by its routes (vpnChanged); read often only while the pod is moving through a login.
   [/^\/vpn$/, (status) => vpnWatchEvery(status, vpnLoggingIn > 0)],
+  // Read often while somebody is waiting for a sign-in, so the prompt goes as soon as the browser is signed in.
+  [/^\/github\/signin$/, (status) => (status?.asks?.length ? 10_000 : 60_000)],
   [/^\/workspaces\/status$/, 3_000],
   [/^\/automations\/runs\/r[0-9a-z]{10,24}$/, 2_000],
   // The GitHub store. Pushed the moment an item moves (hubPublish); the minute is only the floor

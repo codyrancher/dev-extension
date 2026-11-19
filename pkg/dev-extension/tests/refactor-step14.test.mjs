@@ -1024,7 +1024,8 @@ test('the aggregator forwards a review\'s keyed writes and its submit, and still
 
   assert.match(source, /':p': {2}'\(\?:\[\\\\w\.-\]\+\/\[\\\\w\.-\]\+\/\)\?\\\\d\+',/);
   assert.match(source, /'POST \/my-work\/pr\/:p\/\(comments\|review-run\|upload\|review\/submit\)', 'PUT\|DELETE \/my-work\/pr\/:p\/\(comments\|reply-drafts\)\/:n',/);
-  assert.equal(UI_AGG_DEV_API_WRITES.length, 35, 'no entry added: two widened');
+  // One since (2026-11-19): the GitHub sign-in prompt's "not now", beside the VPN's.
+  assert.equal(UI_AGG_DEV_API_WRITES.length, 36, 'no entry added: two widened');
 });
 
 test('the sizes: dev-api as sent under its budget and grown by step 14\'s pieces; the aggregator by its one part and one alternative', () => {

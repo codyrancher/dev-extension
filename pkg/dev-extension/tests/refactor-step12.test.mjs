@@ -1089,6 +1089,7 @@ const WRITES = [
   ['POST /my-work/pr/1/upload', true], ['POST /agents/a-1/trigger', true],
   ['POST /automations/events/poll', true], ['PUT /automations/mutes', true],
   ['POST /vpn/request', true], ['POST /vpn/login', true], ['POST /vpn/logout', true], ['POST /vpn/dismiss', true],
+  ['POST /github/signin/request', true], ['POST /github/signin/dismiss', true],
   ['PUT /automations/team', true], ['POST /workspaces/w-1/status/refresh', true],
   ['POST /automations/runs/rabcdefghij12/stop', true], ['POST /automations/a-1/run', true], ['DELETE /automations/a-1/runs', true],
   ['PUT /automations/a-1', true], ['DELETE /automations/a-1', true],

@@ -17,7 +17,9 @@
 //     automation writes from it (strata-table-row.mjs, `strataTableRowKey` to the end of `strataTableRow`, and
 //     server.mjs's `strataPutTableRow`);
 //   - every event name dev-api has recorded offered beside its registry's, so the automation editor's Events
-//     dropdown lists whatever is captured (2026-11-18): `automationEventNames` (automation-event-names.mjs).
+//     dropdown lists whatever is captured (2026-11-18): `automationEventNames` (automation-event-names.mjs);
+//   - the shared browser's GitHub sign-in asked for, as the VPN's login is (2026-11-19): server.mjs's
+//     `GITHUB_SIGNIN_DOC` to the end of `githubSigninWho`.
 //
 // The earlier steps' and phases' tests pin the size dev-api shipped at (tests/b4b-share.mjs says why); this measures
 // its own out as they did, so those pins keep saying what they were written to say. What these changed inside code that
@@ -40,16 +42,18 @@
  * and toolState's answer for a tool that serves nothing - how to exec into it rather than an address: 717, so 5,239 in
  * all. Then the tool routes taking a kind with a digit (15), and a pull request's reviews among the reads a page may
  * have made live, for an approval's words (68): 5,322 in all. Then the open discussions as a preference
- * (prefs-patch.mjs's `discussions` field, 22): 5,344 in all. Held a little above.
+ * (prefs-patch.mjs's `discussions` field, 22): 5,344 in all. Then the GitHub sign-in's three routes, their
+ * OpenAPI entries, its watch's floor and the upload's two asks (1,758): 7,102 in all. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 5_380;
+export const AFTER_P5B_SCATTERED = 7_160;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
- * Rancher forwards only the principals of the provider the session was made with (kube-writes.mjs). 44 bytes. The
+ * Rancher forwards only the principals of the provider the session was made with (kube-writes.mjs). 44 bytes. Then
+ * the page's "not now" on the GitHub sign-in prompt in its allowlist (`POST /github/signin/dismiss`), 31: 75. The
  * pins that hold it as step 14 left it subtract this.
  */
-export const AFTER_P5B_AGGREGATOR = 44;
+export const AFTER_P5B_AGGREGATOR = 75;
 
 /** The bytes of `src` from `from` to the end of the function that starts at `last`, which must come after it. */
 function afterP5bPiece(src, from, last) {
@@ -85,7 +89,8 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'const WORKSPACE_COST_TICK_MS = ', 'async function workspaceCostTick(')
     + afterP5bPiece(src, 'const strataTableRowKey = ', 'function strataTableRow(')
     + afterP5bPiece(src, 'function strataPutTableRow(', 'function strataPutTableRow(')
-    + afterP5bPiece(src, 'function automationEventNames(', 'function automationEventNames(');
+    + afterP5bPiece(src, 'function automationEventNames(', 'function automationEventNames(')
+    + afterP5bPiece(src, 'const GITHUB_SIGNIN_DOC = ', 'function githubSigninWho(');
 }
 
 // external-services-api grew too: the store reads each open pull request's review threads with its comments. Its whole

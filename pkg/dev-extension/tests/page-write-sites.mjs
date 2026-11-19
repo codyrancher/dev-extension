@@ -230,6 +230,7 @@ export const SITES = {
   'tools.ts:stopTool':                                ['dev-api'],
   'ui-aggregator.ts:scaleWorkspace':                  ['aggregator'],
   'vpn.ts:vpnDismiss':                                ['dev-api'],
+  'github-signin.ts:githubSigninDismiss':             ['dev-api'],
   'vpn.ts:vpnLogin':                                  ['dev-api'],
   'vpn.ts:vpnLogout':                                 ['dev-api'],
   'workspace-service.ts:deleteWorkspaceVia':          ['dev-api'],

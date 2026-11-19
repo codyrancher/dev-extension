@@ -404,6 +404,8 @@ const PAGE_DEV_API_WRITES = [
   ['POST', '/automations/review-mine/run'], ['DELETE', '/automations/review-mine/runs'], ['PUT', '/automations/review-mine'], ['DELETE', '/automations/review-mine'],
   ['POST', '/tools/lte-c4/dev-server'], ['POST', '/tools/lte-c4/dev-server/renew'], ['DELETE', '/tools/lte-c4/dev-server'],
   ['POST', '/vpn/login'], ['POST', '/vpn/logout'], ['POST', '/vpn/dismiss'], ['PUT', '/rancher-master'], ['DELETE', '/rancher-master'],
+  // Since 2026-11-19 "not now" on the GitHub sign-in prompt, as on the VPN's.
+  ['POST', '/github/signin/dismiss'],
   ['PUT', '/focus'], ['PUT', '/skills/my-pr-review'], ['POST', '/skills/my-pr-review/reset'], ['PUT', '/prompts/review'], ['DELETE', '/prompts/review'],
   // Since step 13 a person's preferences by key, in place of C4a's whole-field PUT.
   ['PATCH', '/prefs/github-user---55104481'],
@@ -498,7 +500,7 @@ test('the allowlist: every write the page makes to dev-api is in it, every entry
     ['POST', '/workspaces/lte-c4/address-feedback'], ['PATCH', '/workspaces/lte-c4/role'], ['POST', '/workspaces/stages'], ['GET', '/workspaces/stages'],
     // Since step 9 the page holds one workspace's stage; the store's merge is an older page's, by the service proxy.
     ['PUT', '/workspaces/stages'], ['POST', '/workspaces/lte-c4/stage'], ['PUT', '/workspaces/lte-c4/stages'],
-    ['POST', '/jira/rest/api/2/issue/SURE-1/transitions'], ['POST', '/agents/review-mine/trigger'], ['POST', '/vpn/request'], ['PUT', '/focus/cards/x'],
+    ['POST', '/jira/rest/api/2/issue/SURE-1/transitions'], ['POST', '/agents/review-mine/trigger'], ['POST', '/vpn/request'], ['POST', '/github/signin/request'], ['PUT', '/focus/cards/x'],
     // Since step 13 an older tab's whole-field PUT of the preferences goes by the service proxy.
     ['PUT', '/prefs/github-user---55104481'], ['PATCH', '/prefs/'], ['PATCH', '/prefs/Me'],
     ['PUT', '/prefs/'], ['PUT', '/prefs/Me'], ['POST', '/strata/notes/n_1/labels/l_1/x'], ['DELETE', '/my-work/jira/changes'], ['POST', '/my-work/pr/1/review'],
@@ -1097,7 +1099,7 @@ test('every write site in the page is the install step\'s, the aggregator\'s, or
   // Every route a dev-api site writes is one the aggregator forwards (the samples above stand for them);
   // C4b added an automation's save and removal, step 11 a token's claim and a workspace page's presence,
   // step 14 a review's submit.
-  assert.equal(PAGE_DEV_API_WRITES.length, 77);
+  assert.equal(PAGE_DEV_API_WRITES.length, 78, "and the GitHub sign-in prompt's not now since 2026-11-19");
 });
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────

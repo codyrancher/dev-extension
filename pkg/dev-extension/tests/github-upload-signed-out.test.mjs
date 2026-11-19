@@ -17,7 +17,7 @@ test('signed out is told from the page GitHub serves, as soon as it is in, with 
   assert.match(upload, /signedOut: !document\.querySelector\('meta\[name="user-login"\]'\)\?\.content,/);
   // Only on github.com and once it has loaded: the tab's about:blank has no such tag either.
   assert.match(upload, /loaded: {4}location\.hostname === 'github\.com' && document\.readyState === 'complete',/);
-  assert.match(upload, /if \(page\.loaded && page\.signedOut\) \{\n\s+throw new Error\(`The shared GitHub browser is signed out of GitHub, so \$\{ name \} could not be uploaded and nothing was submitted\. Open it from the Tools page \(Open the GitHub browser\), sign in, and submit again\.`\);/);
+  assert.match(upload, /if \(page\.loaded && page\.signedOut\) \{\n\s+await githubSigninAsk\(githubSigninWho\(file\), `uploading \$\{ name \}`\)\.catch\(\(\) => \{\}\);\n\s+throw new Error\(`The shared GitHub browser is signed out of GitHub, so \$\{ name \} could not be uploaded and nothing was submitted\. Open it from the Tools page \(Open the GitHub browser\), sign in, and submit again\.`\);/);
   // The uploader is still what it waits for when signed in, and the button is on Tools, not Settings.
   assert.match(upload, /ready: {5}!!document\.querySelector\('input\.js-data-upload-policy-url-csrf'\),/);
   assert.doesNotMatch(upload, /open it from Settings/);

@@ -23,6 +23,8 @@ import GlobalConversations from '../components/GlobalConversations.vue';
 import ClaudeLogo from '../components/ClaudeLogo.vue';
 import FocusMark from '../components/FocusMark.vue';
 import VpnLogin from '../components/VpnLogin.vue';
+import GithubSignin from '../components/GithubSignin.vue';
+import { GITHUB_SIGNIN_PATH } from '../github-signin';
 import CreateWorkspaceModal from '../components/CreateWorkspaceModal.vue';
 import DevPopover from '../components/DevPopover.vue';
 import LiveMenu from '../components/LiveMenu.vue';
@@ -38,7 +40,7 @@ export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, GlobalConversations, ClaudeLogo, FocusMark, VpnLogin, CreateWorkspaceModal, DevPopover, LiveMenu
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, GlobalConversations, ClaudeLogo, FocusMark, VpnLogin, GithubSignin, CreateWorkspaceModal, DevPopover, LiveMenu
   },
 
   data() {
@@ -54,6 +56,10 @@ export default {
       conversations: false,
       /** dev-api's /vpn, watched on every page: whether something is waiting for a VPN login. */
       vpn:           null,
+      /** dev-api's /github/signin, watched on every page: whether something is waiting for the shared browser's GitHub sign-in. */
+      githubSignin:  null,
+      /** The newest sign-in ask this page's prompt was closed on, so it comes back only for a newer one. */
+      githubClosedOn: '',
       /** The newest ask the prompt was closed on: it stays down until a newer one comes. */
       vpnClosedOn:   '',
       stopVpn:       null,
@@ -68,6 +74,18 @@ export default {
       const asks = this.vpn && this.vpn.phase !== 'connected' ? this.vpn.asks || [] : [];
 
       return asks.length ? asks[asks.length - 1].at : '';
+    },
+
+    /** The newest thing waiting for the shared browser to be signed in to GitHub, while it is not. */
+    githubLatestAsk() {
+      const asks = this.githubSignin && !this.githubSignin.signedIn ? this.githubSignin.asks || [] : [];
+
+      return asks.length ? asks[asks.length - 1].at : '';
+    },
+
+    /** The sign-in prompt, as the VPN's: something found the browser signed out, and it was not closed on that ask. */
+    githubPrompt() {
+      return !!this.githubLatestAsk && this.githubLatestAsk > this.githubClosedOn;
     },
 
     /** The login prompt: something asked for the VPN while it was down, and it was not closed on that ask. */
@@ -132,6 +150,9 @@ export default {
     this.stopVpn = watchApi(VPN_PATH, (value) => {
       this.vpn = value || null;
     }, { every: 5000 });
+    this.stopGithubSignin = watchApi(GITHUB_SIGNIN_PATH, (value) => {
+      this.githubSignin = value || null;
+    }, { every: 30000 });
     document.addEventListener('keydown', this.onKey);
     // One probe, so a page whose websockets cannot connect says so once instead of leaving
     // every terminal dead and the console full of the same line. See sockets.ts.
@@ -143,6 +164,7 @@ export default {
 
   beforeUnmount() {
     this.stopVpn?.();
+    this.stopGithubSignin?.();
     document.removeEventListener('keydown', this.onKey);
   },
 
@@ -339,6 +361,11 @@ export default {
         v-if="vpnPrompt"
         :status="vpn"
         @close="vpnClosedOn = vpnLatestAsk"
+      />
+      <GithubSignin
+        v-if="githubPrompt && !vpnPrompt"
+        :status="githubSignin"
+        @close="githubClosedOn = githubLatestAsk"
       />
     </div>
   </div>
