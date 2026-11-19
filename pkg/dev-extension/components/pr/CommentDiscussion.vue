@@ -22,6 +22,20 @@ import {
   startDiscussion, startConclusionDiscussion, discussPrompt, linesPrompt, DEFAULT_REPO
 } from '../../reviews';
 import { paneCommand, listConversations } from '../../conversations';
+import { isNarrow, onNarrowChange } from '../../design/narrow';
+
+/*
+ * When the person last pressed anything. A discussion that mounts right after a press was asked for -
+ * Discuss - and on a phone it opens full screen at once; one that mounts on its own (open again after a
+ * reload, or opened on another device and pushed here) waits as a row until it is opened.
+ */
+let lastPress = 0;
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('click', () => {
+    lastPress = Date.now();
+  }, true);
+}
 
 export default {
   name: 'CommentDiscussion',
@@ -94,6 +108,12 @@ export default {
       error:    '',
       current:  this.session || '',
       state:    '',
+      /** Phone-width, where the discussion is a sheet over the page rather than a box under the comment. */
+      narrow:   isNarrow(),
+      /** On a phone, whether the sheet is up; with it down the discussion is a row that opens it. */
+      sheet:    false,
+      /** Whether the sheet put an entry in history, so the phone's back gesture takes it down. */
+      sheetInHistory: false,
     };
   },
 
@@ -140,9 +160,66 @@ export default {
     if (!this.current) {
       this.start();
     }
+    this.stopNarrow = onNarrowChange((narrow) => {
+      this.narrow = narrow;
+      if (!narrow) {
+        this.closeSheet();
+      }
+    });
+    window.addEventListener('popstate', this.onSheetPop);
+    if (this.narrow && Date.now() - lastPress < 1500) {
+      this.openSheet();
+    }
+  },
+
+  beforeUnmount() {
+    this.stopNarrow?.();
+    window.removeEventListener('popstate', this.onSheetPop);
+    // Closed (×) while it was up: the entry it pushed goes with it, or back would land on nothing.
+    if (this.sheetInHistory) {
+      this.sheetInHistory = false;
+      history.back();
+    }
   },
 
   methods: {
+    /**
+     * The chat with the whole screen, on a phone, like a conversation opened from the workspace's list:
+     * a box 320px tall under a comment is a keyhole there. The same element, made a fixed layer - not a
+     * dialog it is moved into - so the conversation is never remounted and keeps its scroll and its draft.
+     * It puts an entry in history so the phone's back gesture takes the sheet down; the discussion stays
+     * open as a row, and × still closes it.
+     */
+    openSheet() {
+      if (!this.narrow || this.sheet) {
+        return;
+      }
+      this.sheet = true;
+      try {
+        history.pushState({ ...(history.state || {}), devDiscussionSheet: true }, '');
+        this.sheetInHistory = true;
+      } catch { /* a browser that will not take the entry still gets a sheet with a back button */ }
+    },
+
+    closeSheet() {
+      if (!this.sheet) {
+        return;
+      }
+      this.sheet = false;
+      if (this.sheetInHistory) {
+        this.sheetInHistory = false;
+        history.back();
+      }
+    },
+
+    /** The phone's back gesture, while the sheet is up: down it comes, and the page stays where it was. */
+    onSheetPop() {
+      if (this.sheet && this.sheetInHistory) {
+        this.sheetInHistory = false;
+        this.sheet = false;
+      }
+    },
+
     async start() {
       if (this.starting) {
         return;
@@ -194,16 +271,42 @@ export default {
 </script>
 
 <template>
-  <div class="cd">
+  <div
+    class="cd"
+    :class="{ 'cd--sheet': narrow && sheet, 'cd--row': narrow && !sheet }"
+    :role="narrow && sheet ? 'dialog' : null"
+    :aria-modal="narrow && sheet ? 'true' : null"
+    :aria-label="narrow && sheet ? `Discussion: ${ where }` : null"
+  >
     <div class="cd__header">
+      <button
+        v-if="narrow && sheet"
+        type="button"
+        class="cd__back"
+        aria-label="Back to the page (the discussion stays open)"
+        data-testid="discussion-sheet-back"
+        @click="closeSheet"
+      >
+        <i class="icon icon-chevron-left" />
+      </button>
       <span class="cd__title">Discussion</span>
       <span class="cd__loc">{{ where }}</span>
+      <!-- The conversation's id, on a desk: on a phone it was the line that crowded the location out. -->
       <span
-        v-if="current"
+        v-if="current && !narrow"
         class="cd__session"
       >{{ current }}</span>
       <!-- What a caller adds beside the close: a Jira conclusion's Re-read, for one. -->
       <slot name="actions" />
+      <PrButton
+        v-if="narrow && !sheet"
+        variant="primary"
+        size="sm"
+        data-testid="discussion-sheet-open"
+        @click="openSheet"
+      >
+        Open
+      </PrButton>
       <PrButton
         variant="ghost"
         size="mini"
@@ -220,6 +323,11 @@ export default {
       :label="error"
       class="cd__error"
     />
+    <!-- Hidden rather than removed while a phone's sheet is down, so the conversation is not remounted. -->
+    <div
+      v-show="!narrow || sheet"
+      class="cd__body"
+    >
     <div
       v-if="!current"
       class="cd__compose"
@@ -244,6 +352,7 @@ export default {
       class="cd__term"
       @state="state = $event"
     />
+    </div>
   </div>
 </template>
 
@@ -309,5 +418,43 @@ export default {
     &__hint { color: var(--pr-muted); }
 
     &__term { flex: 1; min-height: 0; }
+
+    &__body {
+      flex:           1;
+      min-height:     0;
+      display:        flex;
+      flex-direction: column;
+    }
+
+    // A phone's discussion with its sheet down: the header alone, the location and Open and close.
+    &--row { height: auto; }
+
+    // And with it up: the whole screen, over the page and the dialog it is in.
+    &--sheet {
+      position:       fixed;
+      inset:          0;
+      z-index:        60;
+      height:         auto;
+      max-width:      none;
+      margin:         0;
+      border:         0;
+      border-radius:  0;
+      padding-bottom: env(safe-area-inset-bottom);
+
+      .cd__header { min-height: 52px; padding-left: 0; font-size: 14px; }
+      .cd__title { font-size: 11px; }
+    }
+
+    &__back {
+      display:         inline-flex;
+      align-items:     center;
+      justify-content: center;
+      min-width:       44px;
+      min-height:      44px;
+      border:          0;
+      background:      none;
+      color:           var(--pr-text);
+      cursor:          pointer;
+    }
   }
 </style>

@@ -64,7 +64,9 @@ import { everyWhileShown } from '../read-pacing.mjs';
 import WorkspaceTools from './WorkspaceTools.vue';
 import { watchPopouts } from '../md-popout.mjs';
 import { identityOf } from '../workspace-identity.mjs';
-import { openDiscussions, rememberDiscussion as rememberOpenDiscussion, forgetDiscussion } from '../recent';
+import {
+  openDiscussions, discussionsOf, onDiscussions, rememberDiscussion as rememberOpenDiscussion, forgetDiscussion
+} from '../open-discussions';
 import {
   startIssueFix, startPrReview, startJiraTriage, approvePr, mergePr, rerunPrCi, approvalsOf, attachToPr, submitReview, updateComment, deleteComment, holdPr, amendPrComment, amendPrReviewers, amendPrBody,
   replyToComment, sendReplyDraft, discardReplyDraft, updateReplyDraft, commentOnPr, quoted, githubBrowserSession, editReviewComment, deleteReviewComment, amendPrReviewComment, DEFAULT_REPO
@@ -175,6 +177,10 @@ export default {
     return {
       /** What this pull request's approvals said, once read (approvalsOf): `{ key, notes }`, or null. */
       approvalNotes: null,
+      /** The discussions last heard to be open on this pull request, by comment (applyDiscussions). */
+      discussionsHeard: {},
+      /** The discussions this tab is saving as open, by comment (saveDiscussion). */
+      discussSaving: {},
       /**
        * Which conversation the phone is showing full screen, or '' for none.
        *
@@ -1145,6 +1151,12 @@ export default {
   mounted() {
     // The phone's back gesture is the sheet's other way out; see openPhoneChat.
     window.addEventListener('popstate', this.onSheetPop);
+    // A discussion opened or shut on another device: the person's preferences are pushed to every tab.
+    this.stopDiscussions = onDiscussions((all) => {
+      if (this.status?.pr) {
+        this.applyDiscussions(discussionsOf(all, this.repo, this.status.pr));
+      }
+    });
     // Which CLI this person holds conversations with, for the split button's plain press. The
     // same preference the drawer reads, so the + means the same thing in both places.
     readPrefs().then((prefs) => {
@@ -1196,6 +1208,7 @@ export default {
   },
 
   beforeUnmount() {
+    this.stopDiscussions?.();
     const main = document.querySelector('.dev-root .dashboard-content > main');
 
     if (main) {
@@ -1905,6 +1918,28 @@ export default {
         return;
       }
       this.opened = section.id;
+      // Its pager's numbers, centered on the page it opens at, once the dialog has drawn them.
+      this.$nextTick(() => setTimeout(() => this.centerPages(), 60));
+    },
+
+    /**
+     * Scroll each pager's strip of numbers so the page being read sits in its middle. The browser holds
+     * the strip at either end, so the first and last pages sit at the edge rather than the middle. By the
+     * strip's own scroll, not scrollIntoView, which would move every scroller around it too. Looked
+     * for in the document because the findings are in a dialog, which is not inside this component.
+     */
+    centerPages() {
+      for (const strip of document.querySelectorAll('.workspace-rail__page-nums')) {
+        const on = strip.querySelector('.workspace-rail__page-num--on');
+
+        if (!on || strip.scrollWidth <= strip.clientWidth) {
+          continue;
+        }
+        const s = strip.getBoundingClientRect();
+        const b = on.getBoundingClientRect();
+
+        strip.scrollLeft += (b.left + b.width / 2) - (s.left + s.width / 2);
+      }
     },
 
     openTab(name) {
@@ -2364,9 +2399,9 @@ export default {
 
       this.discussing = { ...this.discussing, [key]: open };
       if (open) {
-        rememberOpenDiscussion(this.status?.pr || 0, key, this.discussSession[key] || '');
+        this.saveDiscussion(key, this.discussSession[key] || '');
       } else {
-        forgetDiscussion(this.status?.pr || 0, key);
+        forgetDiscussion(this.repo, this.status?.pr || 0, key);
       }
     },
 
@@ -2375,7 +2410,7 @@ export default {
 
       this.discussSession = { ...this.discussSession, [key]: session };
       if (this.discussing[key]) {
-        rememberOpenDiscussion(this.status?.pr || 0, key, session);
+        this.saveDiscussion(key, session);
       }
     },
 
@@ -2472,9 +2507,9 @@ export default {
 
       this.discussing = { ...this.discussing, [key]: open };
       if (open) {
-        rememberOpenDiscussion(this.status?.pr || 0, key, this.discussSession[key] || '');
+        this.saveDiscussion(key, this.discussSession[key] || '');
       } else {
-        forgetDiscussion(this.status?.pr || 0, key);
+        forgetDiscussion(this.repo, this.status?.pr || 0, key);
       }
     },
 
@@ -2483,7 +2518,7 @@ export default {
 
       this.discussSession = { ...this.discussSession, [key]: session };
       if (this.discussing[key]) {
-        rememberOpenDiscussion(this.status?.pr || 0, key, session);
+        this.saveDiscussion(key, session);
       }
     },
 
@@ -2501,9 +2536,9 @@ export default {
 
       this.discussing = { ...this.discussing, [c.id]: open };
       if (open) {
-        rememberOpenDiscussion(this.status?.pr || 0, c.id, this.discussSession[c.id] || '');
+        this.saveDiscussion(c.id, this.discussSession[c.id] || '');
       } else {
-        forgetDiscussion(this.status?.pr || 0, c.id);
+        forgetDiscussion(this.repo, this.status?.pr || 0, c.id);
       }
     },
 
@@ -2511,7 +2546,7 @@ export default {
     rememberDiscussion(c, session) {
       this.discussSession = { ...this.discussSession, [c.id]: session };
       if (this.discussing[c.id]) {
-        rememberOpenDiscussion(this.status?.pr || 0, c.id, session);
+        this.saveDiscussion(c.id, session);
       }
     },
 
@@ -2548,23 +2583,58 @@ export default {
         return;
       }
       this.discussing = { ...this.discussing, ...Object.fromEntries(gone.map((id) => [id, false])) };
-      gone.forEach((id) => forgetDiscussion(pr, id));
+      gone.forEach((id) => forgetDiscussion(this.repo, pr, id));
     },
 
-    /** The discussions this person had open on this pull request, reopened as they were. */
-    restoreDiscussions() {
+    /**
+     * Keep a discussion this tab opened (or the conversation it turned out to be) in the person's
+     * preferences. While the save is out it is never shut for being missing from a push; if it fails it
+     * stays open here and is forgotten as heard, so the save's own undo cannot close it either.
+     */
+    saveDiscussion(key, session) {
+      this.discussSaving = { ...this.discussSaving, [key]: true };
+      rememberOpenDiscussion(this.repo, this.status?.pr || 0, key, session).then((kept) => {
+        const { [key]: done, ...saving } = this.discussSaving;
+
+        this.discussSaving = saving;
+        if (!kept) {
+          const { [key]: lost, ...heard } = this.discussionsHeard;
+
+          this.discussionsHeard = heard;
+        }
+      });
+    },
+
+    /** The discussions this person has open on this pull request, on any device, reopened as they are. */
+    async restoreDiscussions() {
       const pr = this.status?.pr || 0;
 
       if (!pr) {
         return;
       }
-      const open = openDiscussions(pr);
-      const ids = Object.keys(open);
+      this.applyDiscussions(await openDiscussions(this.repo, pr).catch(() => ({})));
+    },
 
-      if (!ids.length) {
+    /**
+     * What the person has open on this pull request, opened here as it is there and shut here once it
+     * is shut there: another device's Discuss or close arrives as a push of their preferences. Only a
+     * discussion this column had heard was open is shut by its absence, so one opened here a moment
+     * ago and not yet in a push is left alone.
+     */
+    applyDiscussions(open) {
+      const ids = Object.keys(open || {});
+      // Not one this tab is still saving: its save may be on its way, or failing, and either way it is open here.
+      const shut = Object.keys(this.discussionsHeard).filter((id) => !open[id] && !this.discussSaving[id]);
+
+      this.discussionsHeard = { ...open };
+      if (!ids.length && !shut.length) {
         return;
       }
-      this.discussing = { ...this.discussing, ...Object.fromEntries(ids.map((id) => [id, true])) };
+      this.discussing = {
+        ...this.discussing,
+        ...Object.fromEntries(shut.map((id) => [id, false])),
+        ...Object.fromEntries(ids.map((id) => [id, true])),
+      };
       this.discussSession = {
         ...this.discussSession,
         ...Object.fromEntries(ids.filter((id) => open[id].session).map((id) => [id, open[id].session])),
@@ -2875,7 +2945,7 @@ export default {
       }
       if (this.discussing[t.id]) {
         this.discussing = { ...this.discussing, [t.id]: false };
-        forgetDiscussion(this.status?.pr || 0, t.id);
+        forgetDiscussion(this.repo, this.status?.pr || 0, t.id);
       }
     },
 
@@ -2898,6 +2968,7 @@ export default {
      */
     goTo(section, index, event) {
       this.pages = { ...this.pages, [section.id || section.title]: index };
+      this.$nextTick(() => this.centerPages());
       const list = event?.currentTarget?.closest?.('.workspace-rail__comments');
 
       if (!list) {
@@ -2978,7 +3049,7 @@ export default {
           this.goTo(place.section, place.index);
           if (!this.discussing[ask.comment]) {
             this.discussing = { ...this.discussing, [ask.comment]: true };
-            rememberOpenDiscussion(this.status?.pr || 0, ask.comment, this.discussSession[ask.comment] || '');
+            this.saveDiscussion(ask.comment, this.discussSession[ask.comment] || '');
           }
           await this.$nextTick();
           this.showAsk(`finding-${ ask.comment }`);
@@ -4757,10 +4828,11 @@ export default {
                 <template v-if="item.paged && item.items.length > 1">
                 <button
                   type="button"
-                  class="workspace-rail__page-step"
+                  class="workspace-rail__page-step workspace-rail__page-step--prev"
+                  aria-label="Previous"
                   :disabled="pageOf(shownSection, item) === 0"
                   @click="turn(shownSection, item, -1, $event)"
-                >‹ Previous</button>
+                >‹<span class="workspace-rail__page-word"> Previous</span></button>
                 <span class="workspace-rail__page-nums">
                   <button
                     v-for="(c, n) in item.items"
@@ -4777,10 +4849,11 @@ export default {
                 </span>
                 <button
                   type="button"
-                  class="workspace-rail__page-step"
+                  class="workspace-rail__page-step workspace-rail__page-step--next"
+                  aria-label="Next"
                   :disabled="pageOf(shownSection, item) >= item.items.length - 1"
                   @click="turn(shownSection, item, 1, $event)"
-                >Next ›</button>
+                ><span class="workspace-rail__page-word">Next </span>›</button>
                 <span class="workspace-rail__page-of">{{ pageOf(shownSection, item) + 1 }} of {{ item.items.length }}</span>
                 </template>
                 <!--
@@ -7301,5 +7374,56 @@ export default {
 .workspace-rail__sheet-terminal {
   flex:       1 1 auto;
   min-height: 0;
+}
+
+/*
+ * The findings' pager on a phone: the numbers and the two steps, filling the row. The numbers scroll
+ * sideways when there are more than fit, with the page being read kept in the middle (centerPages), so
+ * "1 of 4" says nothing they do not, and the steps are arrows big enough for a thumb. No "n of n" of any
+ * kind (the owner's word, 2026-11-19): the count of findings marked good goes too, and Post, once they all
+ * are, takes a line of its own under the numbers - a line that is not there until it is.
+ */
+@media (max-width: 760px) {
+  .workspace-rail__page-word,
+  .workspace-rail__page-of,
+  .workspace-rail__post-count { display: none; }
+
+  .workspace-rail__post:not(:has(.workspace-rail__post-verdict)) { display: none; }
+
+  .workspace-rail__pager {
+    flex-wrap: wrap;
+    gap:       var(--dev-space-3) var(--dev-space-2);
+  }
+
+  .workspace-rail__page-step {
+    min-width:   40px;
+    min-height:  36px;
+    padding:     0 12px;
+    font-size:   18px;
+    line-height: 1;
+  }
+
+  .workspace-rail__page-step--prev { order: 1; }
+
+  .workspace-rail__page-nums {
+    order:           2;
+    flex:            1 1 0;
+    gap:             var(--dev-space-2);
+    scroll-behavior: smooth;
+  }
+
+  .workspace-rail__page-num {
+    flex:       0 0 auto;
+    min-width:  36px;
+    min-height: 36px;
+  }
+
+  .workspace-rail__page-step--next { order: 3; }
+
+  .workspace-rail__post {
+    order:           4;
+    flex:            1 0 100%;
+    justify-content: flex-end;
+  }
 }
 </style>

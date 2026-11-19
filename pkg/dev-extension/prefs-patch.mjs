@@ -36,6 +36,8 @@ export const PREFS_PATCH_FIELDS = {
   'focus.snoozed':  'map',
   'focus.done':     'map',
   'focus.awaiting': 'map',
+  // The discussions open under findings and threads, by `<repo>#<pr>:<comment>` (open-discussions.ts).
+  discussions:      'map',
 };
 
 /** The operations, in the order a reader meets them. */

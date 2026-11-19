@@ -74,6 +74,12 @@ export interface DevPrefs {
    */
   seen?: Record<string, number>;
   seenSince?: number;
+  /**
+   * The discussions open under findings and threads, by `<repo>#<pr>:<comment>`, with the conversation
+   * each is. The person's, not the browser's, so one opened on the phone is open on the desk too
+   * (open-discussions.ts).
+   */
+  discussions?: Record<string, { session: string; at: string }>;
 }
 
 const EMPTY_FOCUS: FocusPrefs = { pinned: [], snoozed: {}, done: {} };
@@ -253,6 +259,11 @@ function prefsOf(stored: Json): DevPrefs {
     },
     ...(stored.seen && typeof stored.seen === 'object' ? { seen: Object.fromEntries(Object.entries(stored.seen).filter(([, v]) => typeof v === 'number')) as Record<string, number> } : {}),
     ...(typeof stored.seenSince === 'number' ? { seenSince: stored.seenSince } : {}),
+    ...(stored.discussions && typeof stored.discussions === 'object' ? {
+      discussions: Object.fromEntries(Object.entries(stored.discussions as Record<string, Json>)
+        .filter(([, d]) => d && typeof d === 'object')
+        .map(([key, d]) => [key, { session: typeof d.session === 'string' ? d.session : '', at: typeof d.at === 'string' ? d.at : '' }])),
+    } : {}),
   };
 }
 

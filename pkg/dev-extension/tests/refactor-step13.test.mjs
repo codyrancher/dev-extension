@@ -233,7 +233,8 @@ test('the operations: set, delete, add and remove, on a field, a list, a map and
 });
 
 test('what is refused, before anything is read: an op not one of four, a path not in the table, add or remove off a list or of a non-string, a set of the wrong kind, too many, `__proto__`', () => {
-  assert.deepEqual(Object.keys(PREFS_PATCH_FIELDS), ['defaultRancher', 'cli', 'seenSince', 'trackedIssues', 'seen', 'focus.pinned', 'focus.snoozed', 'focus.done', 'focus.awaiting']);
+  // And the open discussions since 2026-11-19, the person's rather than a browser's (open-discussions.ts).
+  assert.deepEqual(Object.keys(PREFS_PATCH_FIELDS), ['defaultRancher', 'cli', 'seenSince', 'trackedIssues', 'seen', 'focus.pinned', 'focus.snoozed', 'focus.done', 'focus.awaiting', 'discussions']);
   // A map's key is whatever follows its name: Focus's keys have colons, slashes and dots.
   assert.deepEqual(prefsPatchPath('focus.awaiting.github:rancher/ui.plugins#12'), { field: 'focus.awaiting', key: 'github:rancher/ui.plugins#12' });
   assert.deepEqual(prefsPatchPath('seen.lte-pr-1'), { field: 'seen', key: 'lte-pr-1' });
@@ -804,6 +805,12 @@ test('every page site that writes the preferences makes one patchPrefs per save,
     'pages/MyWork.vue': [/await patchPrefs\(\[\{ op: 'add', path: 'trackedIssues', value: key \}\]\);/, /await patchPrefs\(\[\{ op: 'remove', path: 'trackedIssues', value: issue\.key \}\]\)\.catch\(/],
     'workspace-status.ts': [/patchPrefs\(\[\{ op: 'set', path: 'seenSince', value: seenSince \}\]\)/, /return patchPrefs\(names\.map\(\(n\) => \(\{ op: 'set' as const, path: `seen\.\$\{ n \}`, value: seen\[n\] \}\)\)\)\.catch\(/],
     'focus.ts': [/await patchPrefs\(\[\.\.\.ops, \.\.\.sweepOps\(state\)\]\);/],
+    // The open discussions, by key (2026-11-19): a browser's old list moved in, one remembered, one forgotten.
+    'open-discussions.ts': [
+      /await patchPrefs\(mine\.map\(\(key\) => \(\{\n\s+op: 'set' as const, path: `discussions\.\$\{ keyOf\(repo, pr, key\.slice\(prefix\.length\)\) \}`/,
+      /return patchPrefs\(\[\{ op: 'set', path: `discussions\.\$\{ keyOf\(repo, pr, comment\) \}`, value: \{ session, at: new Date\(\)\.toISOString\(\) \} \}\]\)\.then\(\(\) => true, \(\) => false\);/,
+      /patchPrefs\(\[\{ op: 'delete', path: `discussions\.\$\{ keyOf\(repo, pr, comment\) \}` \}\]\)\.catch\(/,
+    ],
   };
   const files = [];
   const walk = (dir) => {

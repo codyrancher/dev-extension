@@ -39,7 +39,8 @@
  * description saying so: 131, so 4,522 in all. Then the e2e runner (2026-11-18): its App and kind in the tool tables,
  * and toolState's answer for a tool that serves nothing - how to exec into it rather than an address: 717, so 5,239 in
  * all. Then the tool routes taking a kind with a digit (15), and a pull request's reviews among the reads a page may
- * have made live, for an approval's words (68): 5,322 in all. Held a little above.
+ * have made live, for an approval's words (68): 5,322 in all. Then the open discussions as a preference
+ * (prefs-patch.mjs's `discussions` field, 22): 5,344 in all. Held a little above.
  */
 export const AFTER_P5B_SCATTERED = 5_380;
 

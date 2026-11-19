@@ -36,6 +36,9 @@ import {
 import type { LocalComment, ReviewRun } from '../reviews';
 import { paneCommand } from '../conversations';
 import { workspaceRepo } from '../workspace-status';
+import {
+  openDiscussions as sharedDiscussions, discussionsOf, onDiscussions, rememberDiscussion as shareDiscussion, forgetDiscussion as unshareDiscussion
+} from '../open-discussions';
 import { listConversations } from '../conversations';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -193,6 +196,7 @@ async function begin() {
   begun = true;
   restoreUiState();
   await load();
+  mergeShared(await sharedDiscussions(repo.value, number.value).catch(() => ({})));
   pruneDiscussions();
   /*
    * Nothing is subscribed if this instance is already gone.
@@ -260,6 +264,7 @@ watch(() => props.pr, async(pr) => {
 
 onBeforeUnmount(() => {
   unmounted = true;
+  stopShared();
   stopPr?.();
   narrowMq?.removeEventListener('change', onNarrow);
   nearObserver?.disconnect();
@@ -1335,22 +1340,77 @@ const composerDiscussion = ref<{ path: string; line: number; startLine: number |
 function discuss(c: LocalComment) {
   if (openDiscussions.has(c.id)) {
     openDiscussions.delete(c.id);
+    unshareDiscussion(repo.value, number.value, c.id);
   } else {
     openDiscussions.add(c.id);
+    saveShared(c.id, discussionSessions.get(c.id) || '');
   }
   persistUiState();
 }
 
 function closeDiscussion(id: number) {
   openDiscussions.delete(id);
+  unshareDiscussion(repo.value, number.value, id);
   persistUiState();
 }
 
 function rememberDiscussion(id: number, session: string) {
   discussionSessions.set(id, session);
   discussionMade.set(id, localComments.value.find((c) => c.id === id)?.created_at || '');
+  if (openDiscussions.has(id)) {
+    saveShared(id, session);
+  }
   persistUiState();
 }
+
+/*
+ * The person's open discussions, on any device (open-discussions.ts): merged in once the comments are
+ * read, and followed after - a Discuss or a close on the phone opens or shuts the same one here. Only
+ * one this panel heard was open is shut by its absence. Each is remembered against the comment it is
+ * under now, which is what pruneDiscussions checks a reused id against.
+ */
+let sharedHeard: Record<string, unknown> = {};
+// The ones this panel is saving: never shut for being missing from a push while the save is out, and if it
+// fails, open here and forgotten as heard, so the save's own undo cannot close it either.
+const sharedSaving = new Set<string>();
+
+function saveShared(id: number, session: string) {
+  sharedSaving.add(String(id));
+  shareDiscussion(repo.value, number.value, id, session).then((kept) => {
+    sharedSaving.delete(String(id));
+    if (!kept) {
+      delete sharedHeard[String(id)];
+    }
+  });
+}
+
+function mergeShared(open: Record<string, { session: string }>) {
+  const shut = Object.keys(sharedHeard).filter((id) => !open[id] && !sharedSaving.has(id));
+
+  sharedHeard = { ...open };
+  for (const id of shut) {
+    openDiscussions.delete(Number(id));
+  }
+  for (const [id, d] of Object.entries(open)) {
+    const num = Number(id);
+    const made = localComments.value.find((c) => c.id === num)?.created_at;
+
+    if (!Number.isFinite(num) || made === undefined) {
+      continue;
+    }
+    openDiscussions.add(num);
+    if (d.session) {
+      discussionSessions.set(num, d.session);
+      discussionMade.set(num, made);
+    }
+  }
+}
+
+const stopShared = onDiscussions((all) => {
+  if (begun && number.value) {
+    mergeShared(discussionsOf(all, repo.value, number.value));
+  }
+});
 
 // ── Persisted panel state ──
 const STATE_KEY = () => `dev-extension.pr-review.${ number.value }`;
