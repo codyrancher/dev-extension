@@ -33,6 +33,7 @@ import { ago } from '../workspace-rail';
 import { listRanchers } from '../ranchers';
 import { globalBrowserUrl } from '../api';
 import VpnLogin from '../components/VpnLogin.vue';
+import { BROWSER_CONTEXTS_PATH, browserContextClose, browserTabClose } from '../browser-contexts';
 import { watch as watchApi } from '../events';
 import {
   VPN_PATH, vpnLogout, vpnPhaseWord
@@ -42,6 +43,16 @@ import {
 } from '../rancher-master';
 
 /** A tool's leases, one row per workspace holding one. The last column is the per-workspace tools' only. */
+/** The shared browser's contexts: a workspace's own, the tabs in it, and when it was last driven. */
+const CONTEXT_HEADERS = [
+  { name: 'workspace', label: 'Workspace', value: 'workspace' },
+  { name: 'tabs', label: 'Tabs', value: 'count' },
+  { name: 'used', label: 'Last used', value: 'used' },
+  {
+    name: 'actions', label: '', align: 'right', width: 90
+  },
+];
+
 const LEASE_HEADERS = [
   { name: 'workspace', label: 'Workspace', value: 'workspace' },
   { name: 'where', label: 'Where', value: 'namespace' },
@@ -77,6 +88,10 @@ export default {
       vpn:          null,
       vpnLoginOpen: false,
       stopVpn:      null,
+      /** The shared browser's contexts, watched: dev-api's /browser/contexts. */
+      browserContexts:     null,
+      stopBrowserContexts: null,
+      contextHeaders:      CONTEXT_HEADERS,
       running:  [],
       loading:  true,
       error:    '',
@@ -193,17 +208,73 @@ export default {
     this.stopVpn = watchApi(VPN_PATH, (value) => {
       this.vpn = value || null;
     }, { every: 5000 });
+    this.stopBrowserContexts = watchApi(BROWSER_CONTEXTS_PATH, (value) => {
+      this.browserContexts = value || null;
+    }, { every: 15000 });
   },
 
   beforeUnmount() {
     clearTimeout(this.masterTimer);
     this.stopVpn?.();
+    this.stopBrowserContexts?.();
   },
 
   methods: {
     ago,
     toolHref,
     vpnPhaseWord,
+
+    /**
+     * The browser's rows: each workspace's context, then any context nobody filed (a script's own, a sign-in
+     * being made), then the default context's tabs - the GitHub session's home, and whatever was opened
+     * outside a workspace. The last tab there cannot be closed: it is the browser's window.
+     */
+    contextRows() {
+      const b = this.browserContexts;
+
+      if (!b) {
+        return [];
+      }
+
+      return [
+        ...(b.contexts || []).map((c) => ({ ...c, key: `ws/${ c.workspace }`, count: c.tabs.length })),
+        ...(b.others || []).filter((o) => o.tabs.length).map((o) => ({
+          key: `ctx/${ o.id }`, label: 'A script\'s own context', tabs: o.tabs, count: o.tabs.length,
+        })),
+        ...((b.shared || []).length ? [{
+          key: 'shared', label: 'Not in a workspace', tabs: b.shared, count: b.shared.length, keepOne: true,
+        }] : []),
+      ];
+    },
+
+    /** When a context closes by itself, as a time of day. */
+    closesAt(row) {
+      return row.closes ? `Closes by itself at ${ new Date(row.closes).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) } if nothing uses it` : '';
+    },
+
+    async closeContext(row) {
+      this.busy = `context/${ row.workspace }`;
+      this.error = '';
+      try {
+        await browserContextClose(row.workspace);
+      } catch (e) {
+        this.error = e?.message || String(e);
+      } finally {
+        this.busy = '';
+      }
+    },
+
+    async closeTab(tab) {
+      this.busy = `tab/${ tab.id }`;
+      this.error = '';
+      try {
+        await browserTabClose(tab.id);
+      } catch (e) {
+        this.error = e?.message || String(e);
+      } finally {
+        this.busy = '';
+      }
+    },
 
     /** One line on where the VPN stands: since when it is up, or who is waiting, or what it last said. */
     vpnFacts() {
@@ -549,7 +620,7 @@ export default {
           class="dev-tools__browser"
         >
           <p class="dev-tools__what">
-            Signed in to GitHub as you: evidence attached to a review - a screenshot, a recording - is uploaded through its session, so a review that will not submit because GitHub's uploader never appeared is usually this being signed out. Open it and sign in; nothing else needs doing.
+            Signed in to GitHub as you: evidence attached to a review - a screenshot, a recording - is uploaded through its session. When an agent finds it signed out, every Dev page asks you for your GitHub sign-in and makes it for you; open it here only for a sign-in that needs a security key.
           </p>
           <RcButton
             variant="secondary"
@@ -559,6 +630,88 @@ export default {
           >
             Open the GitHub browser
           </RcButton>
+          <!--
+            A context per workspace (2026-11-19): every workspace drives its own, so its tabs are its own and
+            closing the context closes them all. Idle ones close by themselves; these are the hands-on way.
+          -->
+          <p class="dev-tools__what">
+            A workspace's context holds its own tabs and Rancher logins. One nothing has used for {{ Math.round((browserContexts && browserContexts.idleMs || 7200000) / 3600000) }} hours closes by itself, tabs and all.
+          </p>
+          <Banner
+            v-if="browserContexts && !browserContexts.reachable"
+            color="warning"
+          >
+            {{ browserContexts.detail }}
+          </Banner>
+          <DevTable
+            class="dev-tools__contexts"
+            :headers="contextHeaders"
+            :rows="contextRows()"
+            :empty="browserContexts ? 'No workspace is using the browser.' : 'Reading the browser…'"
+            data-testid="tools-browser-contexts"
+          >
+            <template #cell:workspace="{ row }">
+              <span
+                v-if="row.workspace"
+                class="dev-tools__ws"
+              >{{ row.workspace }}</span>
+              <span
+                v-else
+                class="text-muted"
+              >{{ row.label }}</span>
+            </template>
+            <template #cell:tabs="{ row }">
+              <span
+                v-if="!row.tabs.length"
+                class="text-muted"
+              >none open</span>
+              <ul
+                v-else
+                class="dev-tools__tabs"
+              >
+                <li
+                  v-for="tab in row.tabs"
+                  :key="tab.id"
+                >
+                  <span
+                    class="dev-tools__tab"
+                    :title="tab.url"
+                  >{{ tab.title || tab.url || 'a blank tab' }}</span>
+                  <button
+                    v-if="!row.keepOne || row.tabs.length > 1"
+                    type="button"
+                    class="dev-tools__tab-close"
+                    :aria-label="`Close ${ tab.title || 'the tab' }`"
+                    :disabled="busy === `tab/${ tab.id }`"
+                    @click="closeTab(tab)"
+                  >
+                    <i class="icon icon-close" />
+                  </button>
+                </li>
+              </ul>
+            </template>
+            <template #cell:used="{ row }">
+              <span
+                v-if="row.used"
+                :title="closesAt(row)"
+              >{{ ago(row.used) }}</span>
+              <span
+                v-else
+                class="text-muted"
+              >&mdash;</span>
+            </template>
+            <template #cell:actions="{ row }">
+              <RcButton
+                v-if="row.workspace"
+                variant="link"
+                size="small"
+                :disabled="busy === `context/${ row.workspace }`"
+                @click="closeContext(row)"
+              >
+                Close
+              </RcButton>
+            </template>
+          </DevTable>
         </div>
 
         <!-- The OpenAPI, as written on the App. See toolMeta in lte.ts. -->
@@ -979,6 +1132,50 @@ export default {
   flex-direction: column;
   align-items:    flex-start;
   gap:            var(--dev-space-3);
+}
+
+.dev-tools__contexts { align-self: stretch; }
+
+.dev-tools__tabs {
+  display:        flex;
+  flex-direction: column;
+  gap:            2px;
+  margin:         0;
+  padding:        0;
+  list-style:     none;
+
+  li {
+    display:     flex;
+    align-items: center;
+    gap:         6px;
+    min-width:   0;
+  }
+}
+
+.dev-tools__tab {
+  overflow:      hidden;
+  text-overflow: ellipsis;
+  white-space:   nowrap;
+  max-width:     420px;
+}
+
+.dev-tools__tab-close {
+  display:         inline-flex;
+  align-items:     center;
+  justify-content: center;
+  flex:            0 0 auto;
+  width:           20px;
+  height:          20px;
+  padding:         0;
+  border:          0;
+  border-radius:   var(--r-sm);
+  background:      transparent;
+  color:           var(--muted);
+  cursor:          pointer;
+
+  &:hover, &:focus-visible { color: var(--body-text); background: var(--default); }
+  &:disabled { opacity: 0.5; cursor: default; }
+  .icon { font-size: 12px; }
 }
 
 .dev-tools__state {

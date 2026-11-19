@@ -1,0 +1,150 @@
+// A browser context per workspace in the shared Chromium (2026-11-19): every leased workspace drove the
+// default context, so agents were in each other's tabs, shared every login, and left tabs nobody owned and
+// nothing closed. dev-api now hands each workspace its own context with the person's GitHub session copied
+// in, closes an idle one with its tabs, and shows them on the Tools page (browser-contexts.mjs, server.mjs).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  githubCookieParams, githubSessionValue, browserContextsView, browserContextsSweepPlan, BROWSER_CONTEXT_IDLE_MS, BROWSER_STRAY_TAB_MS,
+  BROWSER_CONTEXT_NAME, BROWSER_TARGET_ID,
+} from '../dev-api/browser-contexts.mjs';
+import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
+
+const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
+
+const JAR = [
+  {
+    name: 'user_session', value: 'S1', domain: 'github.com', path: '/', secure: true, httpOnly: true, sameSite: 'Lax', expires: 1900000000, session: false,
+  },
+  {
+    name: 'logged_in', value: 'yes', domain: '.github.com', path: '/', secure: true, httpOnly: true, sameSite: 'Lax', expires: 1900000000, session: false,
+  },
+  {
+    name: '_device_id', value: 'D1', domain: 'github.com', path: '/', secure: true, httpOnly: true, sameSite: 'Lax', expires: 1900000000, session: false,
+  },
+  {
+    name: '_gh_sess', value: 'G1', domain: 'github.com', path: '/', secure: true, httpOnly: true, session: true, expires: -1,
+  },
+  {
+    name: 'R_SESS', value: 'rancher', domain: 'rancher.example.com', path: '/', secure: true, httpOnly: true, session: true, expires: -1,
+  },
+];
+
+test('GitHub\'s cookies, and only those: all of them for a context, only the device\'s for a sign-in from scratch', () => {
+  const all = githubCookieParams(JAR);
+
+  assert.deepEqual(all.map((c) => c.name), ['user_session', 'logged_in', '_device_id', '_gh_sess'], 'no other site\'s cookie travels');
+  assert.equal(all.find((c) => c.name === '_gh_sess').expires, undefined, 'a session cookie stays one');
+  assert.equal(all.find((c) => c.name === 'user_session').expires, 1900000000);
+  assert.deepEqual(githubCookieParams(JAR, { session: false }).map((c) => c.name), ['_device_id']);
+  assert.equal(githubSessionValue(JAR), 'S1');
+  assert.equal(githubSessionValue([]), '');
+});
+
+test('the Tools page\'s view: each workspace\'s tabs, the unfiled contexts, and the default context\'s tabs', () => {
+  const now = Date.parse('2026-11-19T12:00:00Z');
+  const view = browserContextsView({
+    records: {
+      'lte-pr-1':    { id: 'A', created: '2026-11-19T10:00:00Z', used: '2026-11-19T11:30:00Z' },
+      'lte-issue-2': { id: 'GONE', created: '2026-11-19T09:00:00Z', used: '2026-11-19T09:00:00Z' },
+    },
+    contextIds: ['A', 'B'],
+    targets:    [
+      {
+        targetId: 'T1', type: 'page', browserContextId: 'A', title: 'Rancher', url: 'https://r/',
+      },
+      {
+        targetId: 'T2', type: 'page', browserContextId: 'B', title: 'x', url: 'about:blank',
+      },
+      {
+        targetId: 'T3', type: 'page', browserContextId: 'DEFAULT', title: 'GitHub', url: 'https://github.com/',
+      },
+      {
+        targetId: 'W1', type: 'service_worker', browserContextId: 'DEFAULT', title: '', url: '',
+      },
+    ],
+    now,
+  });
+
+  assert.deepEqual(view.contexts.map((c) => [c.workspace, c.live, c.tabs.map((t) => t.id)]), [['lte-pr-1', true, ['T1']], ['lte-issue-2', false, []]]);
+  assert.equal(view.contexts[0].closes, new Date(Date.parse('2026-11-19T11:30:00Z') + BROWSER_CONTEXT_IDLE_MS).toISOString());
+  assert.deepEqual(view.others, [{ id: 'B', tabs: [{ id: 'T2', title: 'x', url: 'about:blank' }] }]);
+  assert.deepEqual(view.shared.map((t) => t.id), ['T3'], 'pages only');
+});
+
+test('a sweep: an idle context closed with its tabs, a lost one forgotten, old strays closed but never the last tab or a sign-in', () => {
+  const now = Date.parse('2026-11-19T12:00:00Z');
+  const records = {
+    idle:  { id: 'A', used: new Date(now - BROWSER_CONTEXT_IDLE_MS - 1).toISOString() },
+    busy:  { id: 'B', used: new Date(now - 60_000).toISOString() },
+    gone:  { id: 'C', used: new Date(now).toISOString() },
+  };
+  const page = (targetId, url) => ({
+    targetId, type: 'page', browserContextId: 'DEFAULT', url,
+  });
+  const old = now - BROWSER_STRAY_TAB_MS - 1;
+  const plan = browserContextsSweepPlan({
+    records,
+    contextIds: ['A', 'B'],
+    targets:    [page('OLD1', 'https://rancher/'), page('LOGIN', 'https://github.com/login'), page('OLD2', 'https://github.com/pulls'), page('NEW', 'https://x/')],
+    firstSeen:  {
+      OLD1: old, LOGIN: old, OLD2: old,
+    },
+    now,
+  });
+
+  assert.deepEqual(plan.dispose, ['idle']);
+  assert.deepEqual(plan.forget, ['gone']);
+  assert.deepEqual(plan.closeTabs, ['OLD1', 'OLD2'], 'a sign-in in progress is left alone');
+  assert.equal(plan.firstSeen.NEW, now, 'first seen now, carried to the next sweep');
+
+  const alone = browserContextsSweepPlan({ targets: [page('ONLY', 'https://x/')], firstSeen: { ONLY: old }, now });
+
+  assert.deepEqual(alone.closeTabs, [], 'the browser\'s last tab is its window');
+});
+
+test('names and ids are checked before they reach the browser', () => {
+  assert.ok(BROWSER_CONTEXT_NAME.test('lte-pr-19892'));
+  assert.ok(!BROWSER_CONTEXT_NAME.test('../x'));
+  assert.ok(BROWSER_TARGET_ID.test('0A1B2C3D4E5F60718293A4B5C6D7E8F9'));
+  assert.ok(!BROWSER_TARGET_ID.test('abc;rm'));
+});
+
+test('dev-api: a workspace asks for its own context only, one ask at a time, its GitHub session kept current; idle ones swept', () => {
+  const server = read('dev-api/server.mjs');
+
+  assert.match(server, /\['POST', \/\^\\\/browser\\\/contexts\\\/\(\[a-z0-9-\]\+\)\$\/, async\(m, url, body, req\) => browserContextFor\(req, m\[1\]\)\],/);
+  assert.match(server, /if \(caller\.workspace && caller\.workspace !== workspace\) \{\n\s+throw Object\.assign\(new Error\(`A workspace uses its own browser context/);
+  assert.match(server, /const ask = before\.catch\(\(\) => \{\}\)\.then\(\(\) => browserContextEnsure\(workspace\)\);/);
+  assert.match(server, /if \(githubSessionValue\(cookies\) === want\) \{\n\s+return false;/, 'the session is copied only when it is not already the same one');
+  assert.match(server, /setInterval\(\(\) => browserContextsSweep\(\)\.catch/);
+  assert.match(server, /async function browserContextsSweep\(\) \{\n\s+if \(!auto\.holder\) \{/);
+  assert.ok(uiAggDevApiAllowed('DELETE', '/browser/contexts/lte-pr-1'));
+  assert.ok(uiAggDevApiAllowed('DELETE', '/browser/tabs/0A1B2C3D4E5F60718293A4B5C6D7E8F9'));
+  assert.ok(!uiAggDevApiAllowed('POST', '/browser/contexts/lte-pr-1'), 'making a context is a workspace\'s, not the page\'s');
+});
+
+test('the Tools page lists each workspace\'s context and tabs, and closes one or a tab; the default context keeps its last tab', () => {
+  const tools = read('pages/Tools.vue');
+
+  assert.match(tools, /this\.stopBrowserContexts = watchApi\(BROWSER_CONTEXTS_PATH, \(value\) => \{/);
+  assert.match(tools, /data-testid="tools-browser-contexts"/);
+  assert.match(tools, /await browserContextClose\(row\.workspace\);/);
+  assert.match(tools, /await browserTabClose\(tab\.id\);/);
+  assert.match(tools, /v-if="!row\.keepOne \|\| row\.tabs\.length > 1"/);
+  assert.doesNotMatch(read('tools.ts'), /in each other\\'s tabs/);
+});
+
+test('an agent\'s ask is checked with GitHub itself, since a workspace\'s page loads no longer refresh the default context\'s cookies', () => {
+  const server = read('dev-api/server.mjs');
+  const request = server.slice(server.indexOf('async function githubSigninRequest('), server.indexOf('\n}\n', server.indexOf('async function githubSigninRequest(')));
+
+  assert.match(request, /const user = await githubSessionVerify\(\)\.catch\(\(\) => null\);/);
+  assert.match(request, /if \(user \|\| \(user === null && \(await githubBrowserSession\(\)\)\.signedIn\)\) \{\n\s+await browserContextsGithubSync\(\)\.catch/, 'signed in after all: the contexts get the session that stands');
+  assert.match(server, /const loggedIn = mine\.find\(\(c\) => c\.name === 'logged_in'\);\n\s+const signedIn = loggedIn \? loggedIn\.value === 'yes' : named\.has\('user_session'\);/, 'GitHub\'s logged_in first');
+});

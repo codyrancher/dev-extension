@@ -27,3 +27,31 @@ export interface GithubSigninStatus {
 export function githubSigninDismiss(): Promise<Json> {
   return devApi('/github/signin/dismiss', { method: 'POST', body: '{}' });
 }
+
+/**
+ * Where a sign-in made from the prompt stands (dev-api's github-login.mjs): signed in, a code wanted (`app`
+ * for an authenticator, `sms` for a text, `device` for the code GitHub emails a browser it does not know),
+ * a GitHub Mobile approval to make (with the number to match), or why not, in GitHub's words where it gave any.
+ */
+export interface GithubLoginStep {
+  state: 'done' | 'otp' | 'mobile' | 'error' | 'cancelled';
+  kind?: 'app' | 'sms' | 'device' | 'mobile' | '';
+  number?: string;
+  id?: string;
+  user?: string;
+  error?: string;
+}
+
+/** The username and password, typed into GitHub's form by dev-api and not kept. */
+export function githubSigninLogin(login: string, password: string): Promise<GithubLoginStep> {
+  return devApi('/github/signin/login', { method: 'POST', body: JSON.stringify({ login, password }) });
+}
+
+/** The one-time code for the sign-in `id` started; no code asks how a GitHub Mobile approval stands. */
+export function githubSigninOtp(id: string, code = ''): Promise<GithubLoginStep> {
+  return devApi('/github/signin/otp', { method: 'POST', body: JSON.stringify({ id, code }) });
+}
+
+export function githubSigninCancel(): Promise<Json> {
+  return devApi('/github/signin/cancel', { method: 'POST', body: '{}' });
+}

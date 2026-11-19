@@ -157,6 +157,11 @@ import { jiraQueueRead } from '../jira-queue.mjs';
 import {
   SHADOW_RULES, SHADOW_TOLERANCE_MS, shadowInScope, shadowInvolved, shadowItemEvents, shadowCompare,
 } from './automation-shadow.mjs';
+import {
+  BROWSER_CONTEXT_IDLE_MS, BROWSER_CONTEXT_TOUCH_MS, BROWSER_CONTEXT_NAME, BROWSER_TARGET_ID, githubCookieParams, githubSessionValue,
+  browserContextsView, browserContextsSweepPlan,
+} from './browser-contexts.mjs';
+import { githubLoginDriver } from './github-login.mjs';
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = 'https://kubernetes.default.svc';
@@ -3855,6 +3860,25 @@ const OPENAPI = {
     '/github/signin/dismiss': {
       post: { operationId: 'githubSigninDismiss', summary: 'Not now: the sign-in prompt goes until something asks again.', responses: { 200: { description: '{ dismissed }' } } },
     },
+    '/github/signin/login': {
+      post: { operationId: 'githubSigninLogin', summary: 'Sign the shared browser in to GitHub: body { login, password }, typed into GitHub\'s own form in a context of its own and never kept. Answers { state: done, user } | { state: otp, kind: app|sms|device, id } | { state: mobile, number, id } | { state: error, error }.', responses: { 200: { description: 'Where the sign-in stands.' } } },
+    },
+    '/github/signin/otp': {
+      post: { operationId: 'githubSigninOtp', summary: 'The one-time code for the sign-in started with /github/signin/login: body { id, code }. No code asks how a GitHub Mobile approval stands. A sign-in GitHub accepted is copied into the shared browser and every workspace\'s context, and the asks are cleared.', responses: { 200: { description: 'Where the sign-in stands, as /github/signin/login answers.' } } },
+    },
+    '/github/signin/cancel': {
+      post: { operationId: 'githubSigninCancel', summary: 'Throw away the sign-in being made.', responses: { 200: { description: '{ state: cancelled }' } } },
+    },
+    '/browser/contexts': {
+      get: { operationId: 'browserContexts', summary: 'The shared browser\'s contexts: each workspace\'s { workspace, id, created, used, live, closes, tabs: [{ id, title, url }] }, the contexts nobody filed (others), and the default context\'s tabs (shared). An idle workspace\'s context is closed with its tabs.', responses: { 200: { description: '{ reachable, idleMs, contexts, others, shared }' } } },
+    },
+    '/browser/contexts/{workspace}': {
+      post: { operationId: 'browserContextFor', summary: 'The workspace\'s own context in the shared browser, made if it has none, with the person\'s GitHub session copied in: what a browser script drives instead of the default context. A workspace may ask only for its own.', responses: { 200: { description: '{ workspace, id, created, used, made, github }' } } },
+      delete: { operationId: 'browserContextClose', summary: 'Close the workspace\'s context and every tab in it.', responses: { 200: { description: '{ closed }' } } },
+    },
+    '/browser/tabs/{targetId}': {
+      delete: { operationId: 'browserTabClose', summary: 'Close one tab of the shared browser.', responses: { 200: { description: '{ closed }' } } },
+    },
     '/vpn/dismiss': {
       post: { operationId: 'vpnDismiss', summary: 'Not now: the login prompt stays down until something asks again.', responses: { 200: { description: '{ dismissed }' } } },
     },
@@ -5065,7 +5089,10 @@ async function githubBrowserSession() {
     const { cookies } = await session.send('Storage.getCookies', {});
     const mine = (cookies || []).filter((c) => String(c.domain || '').endsWith('github.com'));
     const named = new Set(mine.map((c) => c.name));
-    const signedIn = mine.some((c) => c.name === 'logged_in' && c.value === 'yes') || named.has('user_session');
+    // GitHub's own word first: it sets `logged_in=no` on a visit its session no longer stands behind, while a
+    // `user_session` cookie can outlive the session it names.
+    const loggedIn = mine.find((c) => c.name === 'logged_in');
+    const signedIn = loggedIn ? loggedIn.value === 'yes' : named.has('user_session');
 
     return {
       signedIn,
@@ -5124,12 +5151,55 @@ async function githubSigninStatus() {
   return { ...session, asks };
 }
 
+/**
+ * Whether the shared browser is really signed in to GitHub: github.com loaded in its default context, and the
+ * login GitHub says it is serving ('' for nobody; null when the page could not be read). The cookies alone
+ * cannot tell a session GitHub has ended from a live one, and since every workspace browses in a context of
+ * its own, their page loads no longer bring the default context's cookies up to date; this one does.
+ */
+async function githubSessionVerify() {
+  const base = await cdpBase();
+  const opened = await fetch(`${ base }/json/new?${ encodeURIComponent('https://github.com/') }`, { method: 'PUT', signal: AbortSignal.timeout(5000) })
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null);
+
+  if (!opened?.webSocketDebuggerUrl) {
+    return null;
+  }
+  const session = cdpSession(opened.webSocketDebuggerUrl);
+
+  try {
+    const until = Date.now() + 20_000;
+
+    while (Date.now() < until) {
+      const seen = await evaluate(session, () => ({
+        ready: document.readyState, host: location.hostname, user: document.querySelector('meta[name="user-login"]')?.content || '',
+      })).catch(() => null);
+
+      if (seen?.ready === 'complete' && seen.host === 'github.com') {
+        return seen.user;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+
+    return null;
+  } finally {
+    session.close();
+    await fetch(`${ base }/json/close/${ opened.id }`).catch(() => {});
+  }
+}
+
 /** POST /github/signin/request: an agent that needs the browser signed in, waiting up to ?wait= seconds for it. */
 async function githubSigninRequest(req, body = {}, waitSeconds = 0) {
   const caller = await callerOf(req);
   const who = caller.workspace || String(body.from || '').slice(0, 80) || 'something on the cluster';
+  // An agent found GitHub signed out in its own context: whether the browser's session really is, asked of
+  // GitHub, and if it is not, the workspaces' contexts given the session that stands.
+  const user = await githubSessionVerify().catch(() => null);
 
-  if ((await githubBrowserSession()).signedIn) {
+  if (user || (user === null && (await githubBrowserSession()).signedIn)) {
+    await browserContextsGithubSync().catch(() => {});
+
     return { signedIn: true, note: 'The shared browser is signed in to GitHub: uploads go up as the person.' };
   }
   await githubSigninAsk(who, body.reason);
@@ -5150,6 +5220,257 @@ async function githubSigninRequest(req, body = {}, waitSeconds = 0) {
 /** Who an upload is for, from where its file is: a workspace's tree, else an upload. */
 function githubSigninWho(file) {
   return (/\/workspaces\/([a-z0-9][a-z0-9-]*)\//.exec(String(file || '')) || [])[1] || 'an evidence upload';
+}
+
+/*
+ * Signing the shared browser in from the prompt: the username and password, then the code, typed into
+ * GitHub's own form by github-login.mjs in a context of its own. A sign-in GitHub accepted is copied into
+ * the default context there, and here into every workspace's context, and the asks are cleared, which
+ * closes the prompt on every page. One at a time, held by the process that serves writes (every POST
+ * is passed to the lease holder), so the code reaches the attempt the password started.
+ */
+const githubLogin = githubLoginDriver({
+  base:       cdpBase,
+  connect:    cdpSession,
+  onSignedIn: async() => {
+    await browserContextsGithubSync().catch((e) => console.error('[dev-api] copying the GitHub sign-in into the workspaces\' browser contexts failed:', e.message || e));
+    await githubSigninWrite([]).catch(() => {});
+  },
+});
+
+// ---------------------------------------------------------------------------
+// A browser context per workspace (browser-contexts.mjs says why). Filed in a ConfigMap by workspace, so a
+// restart of dev-api finds them again; a context the browser no longer has (it restarted) is made again on
+// the next ask. Each ask copies the person's GitHub session in when the context's is not the same one.
+
+const BROWSER_CONTEXTS_DOC = 'dev-browser-contexts';
+const BROWSER_CONTEXTS_KEY = 'contexts.json';
+const browserContextsHeld = heldFor(5 * 60_000, () => readDoc(BROWSER_CONTEXTS_DOC, BROWSER_CONTEXTS_KEY));
+/** One ask per workspace at a time: two agents of one review asking at once must not make two contexts. */
+const browserContextAsks = new Map();
+/** When each of the default context's tabs was first seen, for the sweep (browserContextsSweepPlan). */
+let browserTabsFirstSeen = {};
+
+async function browserContextRecords() {
+  const doc = (await browserContextsHeld.get().catch(() => null)) || {};
+
+  return doc.contexts && typeof doc.contexts === 'object' ? doc.contexts : {};
+}
+
+async function browserContextsWrite(contexts) {
+  await writeDoc(BROWSER_CONTEXTS_DOC, BROWSER_CONTEXTS_KEY, { contexts });
+  browserContextsHeld.put({ contexts });
+  hubPublish((p) => p === '/browser/contexts');
+}
+
+/** A CDP session on the shared browser itself (not a tab), or a 503 saying it is not answering. */
+async function browserSession() {
+  const base = await cdpBase();
+  const info = await fetch(`${ base }/json/version`, { signal: AbortSignal.timeout(5000) })
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null);
+
+  if (!info?.webSocketDebuggerUrl) {
+    throw Object.assign(new Error('The shared browser is not answering.'), { status: 503 });
+  }
+
+  return cdpSession(info.webSocketDebuggerUrl);
+}
+
+/** The person's GitHub session into a context, unless it already holds that one. */
+async function browserContextGithub(session, browserContextId, defaultCookies) {
+  const github = githubCookieParams(defaultCookies, { session: true });
+  const want = githubSessionValue(defaultCookies);
+
+  if (!github.length || !want) {
+    return false;
+  }
+  const { cookies } = await session.send('Storage.getCookies', { browserContextId });
+
+  if (githubSessionValue(cookies) === want) {
+    return false;
+  }
+  await session.send('Storage.setCookies', { cookies: github, browserContextId });
+
+  return true;
+}
+
+/**
+ * POST /browser/contexts/{workspace}: the workspace's context, made if it has none (or the browser lost
+ * it), its GitHub session brought up to date, and its last use written down. What every browser script in
+ * a workspace asks first (cdp.mjs's workspaceContext), so a context is in use for as long as scripts are.
+ */
+async function browserContextFor(req, workspace) {
+  if (!BROWSER_CONTEXT_NAME.test(workspace)) {
+    throw Object.assign(new Error(`${ workspace } is not a workspace's name.`), { status: 400 });
+  }
+  const caller = await callerOf(req);
+
+  if (caller.workspace && caller.workspace !== workspace) {
+    throw Object.assign(new Error(`A workspace uses its own browser context: ${ caller.workspace } asked for ${ workspace }'s.`), { status: 403 });
+  }
+  const before = browserContextAsks.get(workspace) || Promise.resolve();
+  const ask = before.catch(() => {}).then(() => browserContextEnsure(workspace));
+
+  browserContextAsks.set(workspace, ask);
+  try {
+    return await ask;
+  } finally {
+    if (browserContextAsks.get(workspace) === ask) {
+      browserContextAsks.delete(workspace);
+    }
+  }
+}
+
+async function browserContextEnsure(workspace) {
+  const session = await browserSession();
+
+  try {
+    const records = await browserContextRecords();
+    const { browserContextIds = [] } = await session.send('Target.getBrowserContexts');
+    const now = new Date().toISOString();
+    let record = records[workspace];
+    const made = !record || !browserContextIds.includes(record.id);
+
+    if (made) {
+      const { browserContextId } = await session.send('Target.createBrowserContext', {});
+
+      record = { id: browserContextId, created: now, used: now };
+    }
+    const { cookies } = await session.send('Storage.getCookies', {});
+    const github = await browserContextGithub(session, record.id, cookies);
+
+    if (made || Date.now() - (Date.parse(record.used) || 0) >= BROWSER_CONTEXT_TOUCH_MS) {
+      record = { ...record, used: now };
+      await browserContextsWrite({ ...(await browserContextRecords()), [workspace]: record });
+    }
+
+    return {
+      workspace, id: record.id, created: record.created, used: record.used, made, github,
+    };
+  } finally {
+    session.close();
+  }
+}
+
+/** GET /browser/contexts: each workspace's context and its tabs, the contexts nobody filed, and the default context's tabs. */
+async function browserContextsList() {
+  const records = await browserContextRecords();
+  let session = null;
+
+  try {
+    session = await browserSession();
+    const [{ browserContextIds = [] }, { targetInfos = [] }] = await Promise.all([
+      session.send('Target.getBrowserContexts'),
+      session.send('Target.getTargets'),
+    ]);
+
+    return {
+      reachable: true, idleMs: BROWSER_CONTEXT_IDLE_MS, ...browserContextsView({ records, contextIds: browserContextIds, targets: targetInfos }),
+    };
+  } catch (e) {
+    return {
+      reachable: false, detail: e.message || String(e), idleMs: BROWSER_CONTEXT_IDLE_MS, ...browserContextsView({ records }),
+    };
+  } finally {
+    session?.close();
+  }
+}
+
+/** DELETE /browser/contexts/{workspace}: its context disposed, every tab in it closed, and forgotten. */
+async function browserContextClose(workspace) {
+  const records = await browserContextRecords();
+  const record = records[workspace];
+
+  if (!record) {
+    return { closed: false, note: `${ workspace } has no browser context.` };
+  }
+  const session = await browserSession();
+
+  try {
+    await session.send('Target.disposeBrowserContext', { browserContextId: record.id }).catch(() => {});
+  } finally {
+    session.close();
+  }
+  const { [workspace]: gone, ...rest } = await browserContextRecords();
+
+  await browserContextsWrite(rest);
+
+  return { closed: true };
+}
+
+/** DELETE /browser/tabs/{targetId}: one tab, whoever's it is. */
+async function browserTabClose(targetId) {
+  if (!BROWSER_TARGET_ID.test(targetId)) {
+    throw Object.assign(new Error(`${ targetId } is not a tab's id.`), { status: 400 });
+  }
+  const session = await browserSession();
+
+  try {
+    await session.send('Target.closeTarget', { targetId });
+  } finally {
+    session.close();
+  }
+  hubPublish((p) => p === '/browser/contexts');
+
+  return { closed: true };
+}
+
+/** After a sign-in: the new session into every workspace's context. */
+async function browserContextsGithubSync() {
+  const records = await browserContextRecords();
+  const session = await browserSession();
+
+  try {
+    const { browserContextIds = [] } = await session.send('Target.getBrowserContexts');
+    const { cookies } = await session.send('Storage.getCookies', {});
+
+    for (const record of Object.values(records)) {
+      if (browserContextIds.includes(record.id)) {
+        await browserContextGithub(session, record.id, cookies).catch(() => {});
+      }
+    }
+  } finally {
+    session.close();
+  }
+}
+
+/** The lease holder's sweep: idle workspaces' contexts disposed, lost ones forgotten, old strays in the default context closed. */
+async function browserContextsSweep() {
+  if (!auto.holder) {
+    return;
+  }
+  const records = await browserContextRecords();
+  const session = await browserSession();
+
+  try {
+    const [{ browserContextIds = [] }, { targetInfos = [] }] = await Promise.all([
+      session.send('Target.getBrowserContexts'),
+      session.send('Target.getTargets'),
+    ]);
+    const plan = browserContextsSweepPlan({
+      records, contextIds: browserContextIds, targets: targetInfos, firstSeen: browserTabsFirstSeen,
+    });
+
+    browserTabsFirstSeen = plan.firstSeen;
+    for (const workspace of plan.dispose) {
+      await session.send('Target.disposeBrowserContext', { browserContextId: records[workspace].id }).catch(() => {});
+    }
+    for (const targetId of plan.closeTabs) {
+      await session.send('Target.closeTarget', { targetId }).catch(() => {});
+    }
+    if (plan.dispose.length || plan.forget.length) {
+      const gone = new Set([...plan.dispose, ...plan.forget]);
+
+      await browserContextsWrite(Object.fromEntries(Object.entries(await browserContextRecords()).filter(([workspace]) => !gone.has(workspace))));
+    }
+    if (plan.dispose.length || plan.closeTabs.length) {
+      console.log(`[dev-api] browser sweep: closed ${ plan.dispose.length } idle workspace context(s) (${ plan.dispose.join(', ') || 'none' }) and ${ plan.closeTabs.length } stray tab(s)`);
+      hubPublish((p) => p === '/browser/contexts');
+    }
+  } finally {
+    session.close();
+  }
 }
 
 /** One CDP session on one target: send a command, wait for its id to come back. */
@@ -9719,6 +10040,13 @@ const routes = [
 
     return { dismissed: true };
   }],
+  ['POST', /^\/github\/signin\/login$/, async(m, url, body) => githubLogin.start(body || {})],
+  ['POST', /^\/github\/signin\/otp$/, async(m, url, body) => githubLogin.otp(body || {})],
+  ['POST', /^\/github\/signin\/cancel$/, async() => githubLogin.cancel()],
+  ['GET', /^\/browser\/contexts$/, async() => browserContextsList()],
+  ['POST', /^\/browser\/contexts\/([a-z0-9-]+)$/, async(m, url, body, req) => browserContextFor(req, m[1])],
+  ['DELETE', /^\/browser\/contexts\/([a-z0-9-]+)$/, async(m) => browserContextClose(m[1])],
+  ['DELETE', /^\/browser\/tabs\/([A-Za-z0-9]+)$/, async(m) => browserTabClose(m[1])],
   /*
    * The GitHub reads a page made itself, with the person's token, until step B4b: whose token it is,
    * the pickers (a repository's collaborators, a search of GitHub's users, a repository's releases),
@@ -11607,6 +11935,7 @@ const WATCHABLE = [
   [/^\/vpn$/, (status) => vpnWatchEvery(status, vpnLoggingIn > 0)],
   // Read often while somebody is waiting for a sign-in, so the prompt goes as soon as the browser is signed in.
   [/^\/github\/signin$/, (status) => (status?.asks?.length ? 10_000 : 60_000)],
+  [/^\/browser\/contexts$/, 15_000],
   [/^\/workspaces\/status$/, 3_000],
   [/^\/automations\/runs\/r[0-9a-z]{10,24}$/, 2_000],
   // The GitHub store. Pushed the moment an item moves (hubPublish); the minute is only the floor
@@ -18568,6 +18897,9 @@ server.listen(PORT, () => {
 
   setTimeout(tools, 20_000);
   setInterval(tools, 60_000);
+
+  // The shared browser's contexts: an idle workspace's closed with its tabs, and old strays in the default one.
+  setInterval(() => browserContextsSweep().catch((e) => console.error('[dev-api] browser sweep failed:', e.message || e)), 5 * 60_000);
 
   // The live build, always on: kept running on lte-live by the Lease holder (liveAlwaysTick).
   setTimeout(() => liveAlwaysTick().catch(() => {}), 25_000);

@@ -105,9 +105,9 @@ export const TOOLS: Record<ToolKind, { label: string; icon: string; what: string
   browser: {
     label:       'Browser',
     icon:        'icon-globe',
-    what:        'The Chromium every workspace drives, signed in to GitHub and Rancher. Always there.',
+    what:        'The Chromium every workspace drives, each workspace in a context of its own with your GitHub session copied in. Always there.',
     multitenant: false,
-    sharing:     'One Chromium for every workspace. Two agents driving it at once are in each other\'s tabs, so take a context of your own (see the shared-CDP context in the agent rules) rather than the default one, and do not close tabs you did not open.',
+    sharing:     'One Chromium for every workspace, and a context each (dev-api\'s /browser/contexts): a workspace\'s tabs, cookies and Rancher logins are its own, the browser scripts open theirs there (cdp.mjs\'s workspaceContext), and a context nothing has used for two hours closes with its tabs.',
   },
 };
 

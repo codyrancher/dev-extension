@@ -406,6 +406,8 @@ const PAGE_DEV_API_WRITES = [
   ['POST', '/vpn/login'], ['POST', '/vpn/logout'], ['POST', '/vpn/dismiss'], ['PUT', '/rancher-master'], ['DELETE', '/rancher-master'],
   // Since 2026-11-19 "not now" on the GitHub sign-in prompt, as on the VPN's.
   ['POST', '/github/signin/dismiss'],
+  ['POST', '/github/signin/login'], ['POST', '/github/signin/otp'], ['POST', '/github/signin/cancel'],
+  ['DELETE', '/browser/contexts/lte-pr-1'], ['DELETE', '/browser/tabs/0A1B2C3D4E5F60718293A4B5C6D7E8F9'],
   ['PUT', '/focus'], ['PUT', '/skills/my-pr-review'], ['POST', '/skills/my-pr-review/reset'], ['PUT', '/prompts/review'], ['DELETE', '/prompts/review'],
   // Since step 13 a person's preferences by key, in place of C4a's whole-field PUT.
   ['PATCH', '/prefs/github-user---55104481'],
@@ -1099,7 +1101,7 @@ test('every write site in the page is the install step\'s, the aggregator\'s, or
   // Every route a dev-api site writes is one the aggregator forwards (the samples above stand for them);
   // C4b added an automation's save and removal, step 11 a token's claim and a workspace page's presence,
   // step 14 a review's submit.
-  assert.equal(PAGE_DEV_API_WRITES.length, 78, "and the GitHub sign-in prompt's not now since 2026-11-19");
+  assert.equal(PAGE_DEV_API_WRITES.length, 83, "and the GitHub sign-in prompt's not now since 2026-11-19, its sign-in, code and cancel, and closing a browser context or a tab");
 });
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────
