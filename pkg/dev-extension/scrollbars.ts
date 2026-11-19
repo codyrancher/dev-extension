@@ -17,7 +17,10 @@ export function installScrollbars(): void {
   document.addEventListener('scroll', (event) => {
     const el = event.target === document ? document.scrollingElement : event.target as Element;
 
-    if (!el?.classList) {
+    // Not inside an editor. A class on a node an editor owns is a change to its DOM, and ProseMirror
+    // draws that node again: a Strata table scrolled sideways was replaced the moment it started, so a
+    // swipe stopped after its first move and the table snapped back. Those show their thumb on hover.
+    if (!el?.classList || el.closest('[contenteditable="true"]')) {
       return;
     }
     el.classList.add('dev-scrolling');

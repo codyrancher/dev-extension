@@ -17,3 +17,11 @@
 .dev-root .dev-scrolling, .dev-root.dev-scrolling, .dev-modal .dev-scrolling, .dev-popover .dev-scrolling {
   scrollbar-color: var(--scrollbar-thumb) transparent;
 }
+
+/*
+ * Inside an editor nothing is marked (scrollbars.ts says why), so what scrolls there - a Strata table, a
+ * code block - shows its thumb while the pointer is over it instead, which changes nothing in its DOM.
+ */
+.dev-root [contenteditable="true"] *:hover, .dev-modal [contenteditable="true"] *:hover {
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
