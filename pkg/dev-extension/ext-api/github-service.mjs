@@ -17,13 +17,14 @@
 // Jira and Confluence, which step B2 moved here, are their own factories beside this one
 // (jira-service.mjs, confluence-service.mjs) and borrow its `failure`.
 import {
-  REPO_RE, itemKey, parseItemKey, itemFileName, newItem, takeDetail, isWanted, pullPaths, checkPaths, PART_FROM, assemblePull, latestRuns, ciFromRest,
+  REPO_RE, itemKey, parseItemKey, itemFileName, newItem, takeDetail, isWanted, pullPaths, checkPaths, PART_FROM, assemblePull,
   reviewCommentFrom, writeAllowed, writeEffect, withWrites, applyToIssue, opsFor, CONFIRM_MS,
   ISSUE_QUERY, issueDetailFrom, itemSummary, itemGen, clockQuery, clockOf, clockParts, clockFieldsRefused, feedMoves,
   CLOCK_POLL_MS, FEED_POLL_MS, REVALIDATE_MS, VIEWED_KEEP_MS, READ_CONCURRENCY, RETRY_MS, CLOCK_BATCH, CLOCK_ACCEPT,
   PULL_PARTS, PUSH_PARTS, partsUnion, isFullRead, partShape, partCurrent, metaCounts, metaParts, writeParts, itemOpen,
   CI_BAD_CONCLUSIONS, ciJobId, ciFromParts, GH_THREADS_QUERY, threadsFrom,
 } from './github-store.mjs';
+import { latestRuns, ciFromRest } from '../ci-runs.mjs';
 import { secretFromList } from '../secret-stores.mjs';
 
 /**

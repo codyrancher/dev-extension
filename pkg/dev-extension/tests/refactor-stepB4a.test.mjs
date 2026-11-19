@@ -26,8 +26,9 @@ import { EXT_SERVICES_VERSION, EXT_SERVICES_SINCE } from '../dev-api/external-se
 import {
   EVENT_PARTS, PULL_ACTION_PARTS, PULL_PARTS, PUSH_PARTS, PART_FROM, PART_SHAPE, CLOCK_ACCEPT, CLOCK_MERGE_FIELDS, REVALIDATE_MS,
   eventParts, feedMoves, clockOf, clockParts, clockMoved, clockQuery, clockFieldsRefused, metaParts, metaCounts, writeParts, writeEffect,
-  partsUnion, isFullRead, partCurrent, itemOpen, ciFromParts, latestRuns, newItem,
+  partsUnion, isFullRead, partCurrent, itemOpen, ciFromParts, newItem,
 } from '../ext-api/github-store.mjs';
+import { latestRuns } from '../ci-runs.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');

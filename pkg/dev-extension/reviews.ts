@@ -28,6 +28,7 @@ import type { ConversationOrigin } from './agent';
 import { sessionPane } from './agent';
 import { requestWorkspace, prepareWorkspaceNow } from './workspace-service';
 import type { WorkspaceAnswer, WorkspaceRequest } from './workspace-service';
+import { ciFromRest } from './ci-runs.mjs';
 import {
   rerunFailed, setIssueStatus, githubReadNow, githubLogin
 } from './github';
@@ -468,7 +469,10 @@ export function quoted(body: string): string {
     .join('\n') }\n\n`;
 }
 
-/** Squash-merge, after checking CI is not red or still running. */
+/**
+ * Squash-merge, after checking CI is not red or still running: the newest run of each check, as the
+ * CI beside the button and GitHub's own page read it (ci-runs.mjs), not every run the commit has had.
+ */
 export async function mergePr(num: number, repo = DEFAULT_REPO): Promise<{ sha: string }> {
   const meta = await gh('GET', `/repos/${ repo }/pulls/${ num }`);
   const sha = meta.head?.sha;
@@ -478,14 +482,12 @@ export async function mergePr(num: number, repo = DEFAULT_REPO): Promise<{ sha: 
       gh('GET', `/repos/${ repo }/commits/${ sha }/check-runs?per_page=100`).catch(() => null),
       gh('GET', `/repos/${ repo }/commits/${ sha }/status`).catch(() => null),
     ]);
-    const runs: Json[] = checks?.check_runs || [];
-    const red = runs.some((r) => ['failure', 'timed_out'].includes(r.conclusion)) || (status?.statuses || []).some((s: Json) => ['failure', 'error'].includes(s.state));
-    const running = runs.some((r) => r.status !== 'completed') || (status?.statuses || []).some((s: Json) => s.state === 'pending');
+    const ci = ciFromRest(checks, status);
 
-    if (red) {
+    if (ci?.failing) {
       throw new Error('CI is red on this PR. Fix or re-run it first.');
     }
-    if (running) {
+    if (ci?.pending) {
       throw new Error('CI is still running on this PR. Wait for it.');
     }
   }

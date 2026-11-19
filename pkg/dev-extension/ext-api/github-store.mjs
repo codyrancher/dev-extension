@@ -39,6 +39,7 @@
  * B1 of the data-model refactor, which owns GitHub and its token; github-service.mjs beside it does
  * the reading, the storing and the clocks, and dev-api follows what it publishes.
  */
+import { latestRuns, ciFromRest } from '../ci-runs.mjs';
 
 export const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
 
@@ -517,67 +518,6 @@ export function itemOpen(item) {
   }
 
   return !m.merged && m.state !== 'CLOSED';
-}
-
-/** The newest run of each check, by name: a re-run replaces the run it re-ran. */
-export function latestRuns(checkRuns) {
-  const latest = new Map();
-
-  for (const r of checkRuns?.check_runs || []) {
-    const prev = latest.get(r.name);
-    const at = r.completed_at || r.started_at || '';
-
-    if (!prev || at >= (prev.completed_at || prev.started_at || '')) {
-      latest.set(r.name, r);
-    }
-  }
-
-  return [...latest.values()];
-}
-
-/** The checks on a commit as counts: what is still running, what came back red, and the first red one. */
-export function ciFromRest(checkRuns, statuses) {
-  const runs = latestRuns(checkRuns);
-  const ctxs = new Map();
-
-  for (const c of statuses?.statuses || []) {
-    const prev = ctxs.get(c.context);
-
-    if (!prev || (c.created_at || '') >= (prev.created_at || '')) {
-      ctxs.set(c.context, c);
-    }
-  }
-
-  if (!runs.length && !ctxs.size) {
-    return null;
-  }
-
-  let pending = 0;
-  let failing = 0;
-  let total = 0;
-  let failingUrl = null;
-
-  for (const r of runs) {
-    total++;
-    if (r.status !== 'completed') {
-      pending++;
-    } else if (['failure', 'timed_out', 'startup_failure'].includes(r.conclusion)) {
-      failing++;
-      failingUrl = failingUrl || r.details_url || r.html_url || null;
-    }
-  }
-
-  for (const c of ctxs.values()) {
-    total++;
-    if (c.state === 'pending') {
-      pending++;
-    } else if (['failure', 'error'].includes(c.state)) {
-      failing++;
-      failingUrl = failingUrl || c.target_url || null;
-    }
-  }
-
-  return { pending, failing, total, failingUrl };
 }
 
 /** The conclusions a failing check is listed for: a cancelled or blocked run is not a pass either. */

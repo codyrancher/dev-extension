@@ -3,9 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  itemKey, parseItemKey, itemFileName, newItem, takeDetail, isWanted, PART_FROM, assemblePull, ciFromRest,
+  itemKey, parseItemKey, itemFileName, newItem, takeDetail, isWanted, PART_FROM, assemblePull,
   issueDetailFrom, itemSummary, clockQuery, clockOf, clockMoved, feedMoves, newerId, textHash, threadsFrom,
 } from '../ext-api/github-store.mjs';
+import { ciFromRest } from '../ci-runs.mjs';
 
 test('keys round-trip and make safe file names', () => {
   assert.equal(itemKey('rancher/dashboard', '19811'), 'rancher/dashboard#19811');
