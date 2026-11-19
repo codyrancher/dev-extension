@@ -103,10 +103,10 @@ export function reviewWork(d, agent) {
     .map((at) => String(at || '').slice(0, 16))
     .filter(Boolean)).size;
 
+  // Merged is a step of its own after Approved, as a fix's is: it was Approved labelled "Merged", so
+  // the stepper never moved past Approved and an automation waiting on a merge never heard of one.
   if (m.merged) {
-    return {
-      label: '', tone: 'green', stage: 'approved', stageLabel: 'Merged',
-    };
+    return { label: '', tone: 'green', stage: 'merged' };
   }
   if (m.approved || iApproved) {
     return { label: '', tone: 'green', stage: 'approved' };
@@ -491,7 +491,7 @@ export function stageInputs(d) {
 
 // Exported for the route that holds a stage by hand, which takes only a stage of the workspace's kind.
 export const FIX_ORDER = ['assess', 'code', 'draft', 'review', 'feedback', 'approved', 'merged'];
-export const REVIEW_ORDER = ['agent', 'findings', 'submitted', 'response', 'approved'];
+export const REVIEW_ORDER = ['agent', 'findings', 'submitted', 'response', 'approved', 'merged'];
 
 function stageRank(kind, stage) {
   const i = (kind === 'review' ? REVIEW_ORDER : FIX_ORDER).indexOf(stage);

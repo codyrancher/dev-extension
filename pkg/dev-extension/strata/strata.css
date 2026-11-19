@@ -104,19 +104,30 @@ body.theme-dark .strata-rich {
  * A table: ruled cells as wide as what is in them, the note's width at most, and a header row on the
  * quote's ground. Rancher's globals give `table` a width and `th` its own alignment and colour, so
  * each is said here.
+ *
+ * A block, so a table wider than the note scrolls sideways inside itself rather than running past the
+ * note's edge: as wide as its columns and the note's width at most. Its rows still lay out as a table
+ * (the anonymous table box inside, which inherits the collapsed borders), and the stored HTML stays a
+ * plain <table> for the converters that read it.
  */
 .strata-rich table {
-  width:           auto;
-  max-width:       100%;
-  margin:          6px 0;
-  border-collapse: collapse;
-  table-layout:    auto;
+  display:             block;
+  width:               max-content;
+  max-width:           100%;
+  overflow-x:          auto;
+  overscroll-behavior-x: contain;
+  margin:              6px 0;
+  border-collapse:     collapse;
+  table-layout:        auto;
 }
 
 .strata-rich th,
 .strata-rich td {
   position:       relative;
   min-width:      4em;
+  /* Words stay whole in a cell: the note's `anywhere` would let a column shrink to a letter, so a wide
+     table squeezed its words apart instead of scrolling. A cell wraps between words, like a page. */
+  overflow-wrap:  normal;
   padding:        4px 10px;
   border:         1px solid var(--border);
   color:          inherit;

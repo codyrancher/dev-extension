@@ -957,7 +957,7 @@ test('the probe: window.__devCalls.prFrames() says, per pull request held, its f
   assert.match(read('components/WorkspaceRail.vue'), /class="workspace-rail__came-back-item"\n\s+:data-section="section\.id"\n\s+@click="openCameBack\(section\)"/);
   // A review's findings are the `findings` stage's section, counted in its title (what the check reads).
   assert.match(read('workspace-rail.ts'), /sections\.push\(\{ id: 'findings', title: `Findings \(\$\{ pending\.length \} to go through\)`/);
-  assert.match(read('workspace-rail.ts'), /export const REVIEW_STEPS: RailStep\[\] = \['agent', 'findings', 'submitted', 'response', 'approved'\]/);
+  assert.match(read('workspace-rail.ts'), /export const REVIEW_STEPS: RailStep\[\] = \['agent', 'findings', 'submitted', 'response', 'approved', 'merged'\]/);
 });
 
 /*

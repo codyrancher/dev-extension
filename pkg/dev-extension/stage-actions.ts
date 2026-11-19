@@ -235,10 +235,15 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0):
         headline: 'The developer responded', detail: 'New commits and replies since your review are on the left. The agent can review what changed against your comments; what it finds comes back here as a second pass.', primary: { label: 'Review the new commits', run: 'reviewAgain' }, tools: [{ label: 'Approve', run: 'openApprove' }],
       };
     case 'approved':
+      // Your part is over: merging is the author's, so what is left here is to watch it land (its CI
+      // and the approval are under For review) or to let the workspace go.
       return {
-        // Your part is over either way: merging is the author's, so what is left here is
-        // to let the workspace go. The conversations and the PR outlive it.
-        headline: s.label === 'Merged' ? 'Merged' : 'Approved', detail: s.label === 'Merged' ? 'Nothing is waiting on you. The agent is still here if you want to ask it something about what it found.' : 'Your review is done and the author merges. The agent is still here for anything you want to ask about it.', primary: null, tools: [{ label: 'Delete the workspace', run: 'remove' }],
+        headline: 'Approved', detail: 'Your review is done and the author merges; the CI it is waiting on is under For review. The agent is still here for anything you want to ask about it.', primary: null, tools: [{ label: 'Delete the workspace', run: 'remove' }],
+      };
+    case 'merged':
+      // The conversations and the PR outlive the workspace.
+      return {
+        headline: 'Merged', detail: 'Nothing is waiting on you. The agent is still here if you want to ask it something about what it found.', primary: null, tools: [{ label: 'Delete the workspace', run: 'remove' }],
       };
     }
   }

@@ -59,7 +59,8 @@ test('a review: the agent at work, findings to go through, waiting, answered, ap
   assert.equal(reviewWork(pr({ ...reviewed, discussion: [{ author: 'dev', createdAt: T1 }] }), 'idle').stage, 'response');
   assert.equal(reviewWork(pr({ ...reviewed, meta: { reviewers: [ME] } }), 'idle').label, 'asked you to look again');
   assert.equal(reviewWork(pr({ reviews: [{ author: ME, state: 'APPROVED', submittedAt: T0 }] }), 'idle').stage, 'approved');
-  assert.equal(reviewWork(pr({ meta: { merged: true } }), 'idle').stageLabel, 'Merged');
+  // Merged is a step of its own since 2026-11-19, not Approved labelled "Merged".
+  assert.deepEqual(reviewWork(pr({ meta: { merged: true } }), 'idle'), { label: '', tone: 'green', stage: 'merged' });
 });
 
 test('a fix: assess and code before a PR, then draft, review, feedback, merged', () => {

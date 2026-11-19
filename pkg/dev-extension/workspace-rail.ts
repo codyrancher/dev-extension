@@ -46,7 +46,7 @@ const step = (key: Stage): RailStep => ({ key, label: STAGE_LABELS[key] });
 
 export const FIX_STEPS: RailStep[] = ['assess', 'code', 'draft', 'review', 'feedback', 'approved', 'merged'].map((k) => step(k as Stage));
 
-export const REVIEW_STEPS: RailStep[] = ['agent', 'findings', 'submitted', 'response', 'approved'].map((k) => step(k as Stage));
+export const REVIEW_STEPS: RailStep[] = ['agent', 'findings', 'submitted', 'response', 'approved', 'merged'].map((k) => step(k as Stage));
 
 /*
  * A bug's: the positions of the triage document, which is the line the work moves along.
@@ -1384,6 +1384,7 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
       prSection();
       break;
     case 'approved':
+    case 'merged':
       artifactsSection('review');
       prSection();
       break;

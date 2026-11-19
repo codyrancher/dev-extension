@@ -63,3 +63,19 @@ test('a hover card shuts on a scroll outside it, rather than riding along with t
   assert.match(card, /if \(panel && event\.target instanceof Node && panel\.contains\(event\.target\)\) \{\n\s+return;\n\s+\}\n\s+this\.\$emit\('drop'\);/);
   assert.match(card, /window\.removeEventListener\('scroll', this\.dropOnScroll, \{ capture: true \}\);/);
 });
+
+test('a review has the same two steps: Approved while the author merges, then Merged', async () => {
+  const { reviewWork, REVIEW_ORDER } = await import('../stage-derive.mjs');
+  const review = (meta, reviews = []) => ({ meta: { number: 8, state: 'OPEN', author: 'dev', ...meta }, reviews, localComments: [], threads: [], discussion: [], reviewComments: [], viewer: 'me' });
+
+  assert.equal(reviewWork(review({}, [{ author: 'me', state: 'APPROVED', submittedAt: '2026-11-18T10:00:00Z' }]), 'idle').stage, 'approved');
+  assert.equal(reviewWork(review({ merged: true, approved: true }), 'idle').stage, 'merged');
+  assert.deepEqual(REVIEW_ORDER.slice(-2), ['approved', 'merged']);
+
+  const actions = read('stage-actions.ts');
+  const review2 = actions.slice(actions.indexOf("  if (s.kind === 'review') {"));
+
+  assert.match(review2, /case 'approved':[\s\S]*?headline: 'Approved', detail: 'Your review is done and the author merges/);
+  assert.match(review2, /case 'merged':[\s\S]*?headline: 'Merged', detail: 'Nothing is waiting on you\./);
+  assert.doesNotMatch(review2, /s\.label === 'Merged'/);
+});

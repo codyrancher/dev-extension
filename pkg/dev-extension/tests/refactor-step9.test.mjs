@@ -250,7 +250,7 @@ test('the route takes only a stage of the workspace\'s kind, and no bug, no othe
   const choose = routeOver(writerOf(store), {}, (name) => kinds[name]);
 
   assert.deepEqual(FIX_ORDER, ['assess', 'code', 'draft', 'review', 'feedback', 'approved', 'merged']);
-  assert.deepEqual(REVIEW_ORDER, ['agent', 'findings', 'submitted', 'response', 'approved']);
+  assert.deepEqual(REVIEW_ORDER, ['agent', 'findings', 'submitted', 'response', 'approved', 'merged']);
   await assert.rejects(choose('lte-pr-1', { stage: 'draft' }, {}), (e) => e.status === 400 && /not a stage of a review/.test(e.message));
   // A review's stage that a fix has no step for (`approved` is both kinds' since the fix's Approved stage).
   await assert.rejects(choose('lte-issue-1', { stage: 'findings' }, {}), (e) => e.status === 400);
