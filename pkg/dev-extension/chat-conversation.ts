@@ -69,6 +69,7 @@ import {
 } from './conversations';
 import { conversationCostIn, chatCost } from './conversation-cost.mjs';
 import { freeImageChar, expandImages, markImages } from './draft-images.mjs';
+import { readDraft, writeDraft, draftSaver } from './page-memory.mjs';
 import { paneSendScript, paneReadyScript } from './pane-send.mjs';
 import {
   parseMcpList, isSafeOptionValue, noOptions, parseOptions, type ChatOptions, type McpServer,
@@ -621,7 +622,12 @@ export function useConversation(source: () => ConversationSource) {
 
   /* ── What is on its way ───────────────────────────────────────────────────────────────────── */
 
-  const draft = ref('');
+  /**
+   * What is being typed, kept by conversation in this browser (page-memory.mjs) so a refresh, a phone
+   * reloading the tab, or the view being drawn again for new data does not take it: read back here, and
+   * written as it is typed (see the draft's watch under Lifecycle).
+   */
+  const draft = ref(readDraft(paneId.value));
   /**
    * The pictures in the draft, by the one character each is in it (draft-images.mjs): the path it
    * is sent as, and a preview of the pasted file for the box to draw. Kept until the draft is sent,
@@ -2710,6 +2716,35 @@ export function useConversation(source: () => ConversationSource) {
   watch(pending, (list) => writePending(paneId.value, list), { deep: true });
 
   /**
+   * The draft, kept as it is typed: a moment after the typing stops, and at once when the box is emptied
+   * (a sent message must not come back on the next load). Pictures are kept as the paths they are sent as.
+   * Written out too when the page is put away (a refresh, a phone backgrounding the tab) or this view goes.
+   */
+  const keepDraft = (pane: string) => writeDraft(pane, expandImages(draft.value, draftImages.value));
+  const draftSaving = draftSaver(() => keepDraft(paneId.value));
+
+  watch(draft, (text) => {
+    if (text.trim()) {
+      draftSaving.schedule();
+    } else {
+      draftSaving.cancel();
+      writeDraft(paneId.value, '');
+    }
+  });
+  const flushDraft = () => draftSaving.flush();
+  // A phone puts a tab away without a pagehide, and may reload it when it comes back.
+  const flushDraftHidden = () => {
+    if (document.visibilityState === 'hidden') {
+      flushDraft();
+    }
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', flushDraft);
+    document.addEventListener('visibilitychange', flushDraftHidden);
+  }
+
+  /**
    * The conversation changed under us: a different pane id is a different transcript, a different
    * queue and a different set of pending messages, and carrying any of them across would show one
    * conversation's words inside another. The Focus bar does exactly this when a card with a
@@ -2718,6 +2753,15 @@ export function useConversation(source: () => ConversationSource) {
   watch(paneId, (now, before) => {
     if (now === before) {
       return;
+    }
+    // Each conversation its own draft: the one being left keeps what was typed in it, and this one gets
+    // back its own. From no conversation at all to one (the Focus bar typed into before its conversation
+    // is made), what was typed was for this one, and stays in the box.
+    draftSaving.cancel();
+    if (before) {
+      keepDraft(before);
+      draft.value = readDraft(now);
+      draftImages.value = {};
     }
     messages.value = [];
     lines.value = [];
@@ -2783,6 +2827,11 @@ export function useConversation(source: () => ConversationSource) {
   onBeforeUnmount(() => {
     if (timer) {
       clearInterval(timer);
+    }
+    flushDraft();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pagehide', flushDraft);
+      document.removeEventListener('visibilitychange', flushDraftHidden);
     }
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', onVisibility);

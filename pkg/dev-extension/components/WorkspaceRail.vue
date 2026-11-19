@@ -19,6 +19,7 @@ import WorkspaceBrowser from './WorkspaceBrowser.vue';
 import WorkspaceShare from './WorkspaceShare.vue';
 import { createApp } from 'vue';
 import DevModal from './DevModal.vue';
+import ApprovalDetails from './ApprovalDetails.vue';
 import VideoPlayer from './VideoPlayer.vue';
 import DevDialog from './DevDialog.vue';
 import SplitButton from './SplitButton.vue';
@@ -67,6 +68,7 @@ import { identityOf } from '../workspace-identity.mjs';
 import {
   openDiscussions, discussionsOf, onDiscussions, rememberDiscussion as rememberOpenDiscussion, forgetDiscussion
 } from '../open-discussions';
+import { readKept, writeKept } from '../page-memory.mjs';
 import {
   startIssueFix, startPrReview, startJiraTriage, approvePr, mergePr, rerunPrCi, approvalsOf, attachToPr, submitReview, updateComment, deleteComment, holdPr, amendPrComment, amendPrReviewers, amendPrBody,
   replyToComment, sendReplyDraft, discardReplyDraft, updateReplyDraft, commentOnPr, quoted, githubBrowserSession, editReviewComment, deleteReviewComment, amendPrReviewComment, DEFAULT_REPO
@@ -144,7 +146,7 @@ export default {
   name: 'WorkspaceRail',
 
   components: {
-    Banner, RcButton, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, PrButton, CommentDiscussion, CommentAttachments, Reviewers, ArtifactViewer, WorkspaceArtifacts, WorkspaceTools, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, Section,
+    ApprovalDetails, Banner, RcButton, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, PrButton, CommentDiscussion, CommentAttachments, Reviewers, ArtifactViewer, WorkspaceArtifacts, WorkspaceTools, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, Section,
   },
 
   // Every question this rail asks goes through DevDialog (components/ask.ts). The browser's
@@ -177,6 +179,8 @@ export default {
     return {
       /** What this pull request's approvals said, once read (approvalsOf): `{ key, notes }`, or null. */
       approvalNotes: null,
+      /** The approvals' modal, opened from "Approved by ...": its loading and error while open, null while shut. */
+      approvalOpen:  null,
       /** The discussions last heard to be open on this pull request, by comment (applyDiscussions). */
       discussionsHeard: {},
       /** The discussions this tab is saving as open, by comment (saveDiscussion). */
@@ -188,6 +192,8 @@ export default {
        * replaces the list does not leave the sheet holding a conversation that is gone.
        */
       phoneChat: '',
+      /** Whether the sheet open before a reload has been looked for (page-memory.mjs); once per workspace. */
+      phoneRestored: false,
       /** Whether this page pushed a history entry for the sheet, so back closes it. */
       sheetInHistory: false,
       /** The conversation being renamed in the phone card, and the text so far. */
@@ -1036,6 +1042,13 @@ export default {
   },
 
   watch: {
+    /** The conversation picked, kept for this workspace in this browser, so a reload comes back to it. */
+    currentConversation(id) {
+      if (id && this.workspace?.name) {
+        writeKept(`conversation.${ this.workspace.name }`, id);
+      }
+    },
+
     /** An approval with words: read them once, for the approval chip's title. */
     approvalSaid: {
       immediate: true,
@@ -1049,7 +1062,7 @@ export default {
         this.approvalNotes = { key, notes: [] };
         approvalsOf(pr, this.repo).then((notes) => {
           if (this.approvalNotes?.key === key) {
-            this.approvalNotes = { key, notes };
+            this.approvalNotes = { key, notes, read: true };
           }
         }).catch(() => {});
       },
@@ -1130,6 +1143,7 @@ export default {
     'workspace.name'() {
       // The sheet belongs to the workspace that opened it.
       this.phoneChat = '';
+      this.phoneRestored = false;
       this.viewing = '';
       this.conversations = [];
       this.live = {};
@@ -1288,6 +1302,7 @@ export default {
 
     openPhoneChat(conversation) {
       this.phoneChat = conversation.id;
+      writeKept(`phone-chat.${ this.workspace.name }`, conversation.id, 'session');
       try {
         // Spread, because vue-router keeps its position in this object and reads it back.
         history.pushState({ ...history.state, devSheet: conversation.id }, '');
@@ -1308,11 +1323,13 @@ export default {
         return;
       }
       this.phoneChat = '';
+      writeKept(`phone-chat.${ this.workspace.name }`, '', 'session');
     },
 
     onSheetPop() {
       this.sheetInHistory = false;
       this.phoneChat = '';
+      writeKept(`phone-chat.${ this.workspace.name }`, '', 'session');
     },
 
     /** The rail's own row shape, as the shared code view takes it. See components/code/rows.ts. */
@@ -3458,9 +3475,21 @@ export default {
        * thing any button asked for. See `mine`.
        */
       if (!this.conversations.some((c) => c.id === this.currentConversation)) {
+        // The one picked before the page was loaded again, while it is still there (page-memory.mjs).
+        const kept = readKept(`conversation.${ this.workspace.name }`);
         const own = this.mine(this.conversations);
 
-        this.currentConversation = own[own.length - 1]?.id || '';
+        this.currentConversation = this.conversations.some((c) => c.id === kept) ? kept : own[own.length - 1]?.id || '';
+      }
+      // On a phone, the conversation that was open over the page before a reload, opened again.
+      if (!this.phoneRestored) {
+        this.phoneRestored = true;
+        const sheet = readKept(`phone-chat.${ this.workspace.name }`, 'session');
+        const open = sheet && this.narrow && !this.phoneChat && this.railConversations.find((c) => c.id === sheet);
+
+        if (open) {
+          this.openPhoneChat(open);
+        }
       }
     },
 
@@ -3943,6 +3972,31 @@ export default {
     },
 
     /** Restart CI, for an approved fix whose checks went red: the failed jobs of each run behind a failing check. */
+    /** The approvals' modal: open at once, and its approvals read fresh from GitHub behind it. */
+    async openApproval() {
+      const pr = this.status?.pr;
+      const key = `${ this.repo }#${ pr }`;
+
+      this.approvalOpen = { loading: true, error: '' };
+      if (!pr) {
+        this.approvalOpen = { loading: false, error: 'This workspace has no pull request to read approvals from.' };
+
+        return;
+      }
+      try {
+        const notes = await approvalsOf(pr, this.repo);
+
+        this.approvalNotes = { key, notes, read: true };
+        if (this.approvalOpen) {
+          this.approvalOpen = { loading: false, error: '' };
+        }
+      } catch (e) {
+        if (this.approvalOpen) {
+          this.approvalOpen = { loading: false, error: `The approvals could not be read from GitHub: ${ e?.message || e }` };
+        }
+      }
+    },
+
     async rerunCi() {
       const pr = this.status?.pr;
 
@@ -4361,18 +4415,26 @@ export default {
             <span class="workspace-rail__came-back-name">{{ ciChip.label }}</span>
             <i class="icon icon-external-link" />
           </a>
-          <a
+          <!-- Opens the approvals: what each approver said (or that they said nothing), and each one on GitHub. -->
+          <button
             v-if="approvalChip"
-            :href="approvalChip.url || null"
-            target="_blank"
-            rel="noopener noreferrer"
+            type="button"
             class="workspace-rail__came-back-item workspace-rail__state--done"
             data-testid="dev-for-review-approval"
             :title="approvalChip.title"
+            @click="openApproval"
           >
             <span class="workspace-rail__came-back-name">{{ approvalChip.label }}</span>
-            <i class="icon icon-external-link" />
-          </a>
+            <i class="icon icon-chevron-right" />
+          </button>
+          <ApprovalDetails
+            v-if="approvalOpen"
+            :approvals="approvalNotes && approvalNotes.key === `${ repo }#${ status && status.pr }` ? approvalNotes.notes : []"
+            :loading="approvalOpen.loading"
+            :error="approvalOpen.error"
+            :pr-url="(prMeta && prMeta.url) || ''"
+            @close="approvalOpen = null"
+          />
           <!-- What the workspace's conversations have cost, last: a figure to read, not a button. -->
           <span
             v-if="chatCostLabel"

@@ -543,11 +543,13 @@ export async function rerunPrCi(num: number, repo: string): Promise<number> {
 }
 
 /** What each approval of a pull request said, newest first: who, their words ('' for none), and the review's link. */
-export async function approvalsOf(num: number, repo: string): Promise<{ author: string; body: string; url: string }[]> {
+export async function approvalsOf(num: number, repo: string): Promise<{ author: string; body: string; url: string; at: string }[]> {
   const reviews = await gh('GET', `/repos/${ repo }/pulls/${ num }/reviews?per_page=100`);
 
   return (Array.isArray(reviews) ? reviews : []).filter((r: Json) => r?.state === 'APPROVED')
-    .map((r: Json) => ({ author: String(r.user?.login || ''), body: String(r.body || '').trim(), url: String(r.html_url || '') })).reverse();
+    .map((r: Json) => ({
+      author: String(r.user?.login || ''), body: String(r.body || '').trim(), url: String(r.html_url || ''), at: String(r.submitted_at || ''),
+    })).reverse();
 }
 
 /** Re-run every failed workflow run behind a PR's red checks. */

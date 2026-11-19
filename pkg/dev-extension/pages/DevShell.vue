@@ -20,6 +20,7 @@ import ModalManager from '@shell/components/ModalManager';
 import GrowlManager from '@shell/components/GrowlManager';
 import DevSidebar from '../components/DevSidebar.vue';
 import GlobalConversations from '../components/GlobalConversations.vue';
+import { readKept, writeKept } from '../page-memory.mjs';
 import ClaudeLogo from '../components/ClaudeLogo.vue';
 import FocusMark from '../components/FocusMark.vue';
 import VpnLogin from '../components/VpnLogin.vue';
@@ -53,7 +54,8 @@ export default {
        * is a popstate, which vue-router reports as one, and that would close the list from under
        * the conversation that was open over it.
        */
-      conversations: false,
+      // Open again after a reload of this tab, if it was open (page-memory.mjs).
+      conversations: readKept('conversations-open', 'session') === '1',
       /** dev-api's /vpn, watched on every page: whether something is waiting for a VPN login. */
       vpn:           null,
       /** dev-api's /github/signin, watched on every page: whether something is waiting for the shared browser's GitHub sign-in. */
@@ -138,6 +140,11 @@ export default {
   },
 
   watch: {
+    /** The conversation list, kept open across a reload of this tab (page-memory.mjs). */
+    conversations(open) {
+      writeKept('conversations-open', open ? '1' : '', 'session');
+    },
+
     // A drawer that stayed open over the page it just opened would have to be closed by hand
     // every time, which is the whole of what makes a phone nav annoying.
     $route() {

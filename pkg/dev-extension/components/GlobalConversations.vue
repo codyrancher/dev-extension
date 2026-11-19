@@ -27,6 +27,7 @@ import {
 import { conversationLabel } from '../conversation-id.mjs';
 import { ensureAgentCredential } from '../credential';
 import { arrange, readDrawerState } from '../drawer';
+import { readKept, writeKept } from '../page-memory.mjs';
 
 /** How often the dots re-read what each conversation is doing; the drawer's own beat. */
 const STATES_POLL_MS = 12_000;
@@ -122,6 +123,7 @@ export default {
       }
       if (this.chat) {
         this.chat = '';
+        writeKept('conversations-chat', '', 'session');
 
         return;
       }
@@ -154,6 +156,12 @@ export default {
           this.error = `The agent has no Rancher identity: ${ e?.message || e }`;
         });
         this.sessions = arrange(await panelSessions(), readDrawerState().order || []);
+        // The conversation open over the list before this tab was reloaded, opened again while it lasts.
+        const kept = readKept('conversations-chat', 'session');
+
+        if (kept && !this.chat && this.sessions.some((s) => s.id === kept)) {
+          this.open({ id: kept });
+        }
       } catch (e) {
         this.error = e?.message || String(e);
       } finally {
@@ -187,6 +195,7 @@ export default {
     open(session) {
       this.renaming = '';
       this.chat = session.id;
+      writeKept('conversations-chat', session.id, 'session');
       this.push();
     },
 
