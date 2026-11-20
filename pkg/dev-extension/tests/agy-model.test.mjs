@@ -101,3 +101,23 @@ test('agy\'s state file is JSON whatever wrote it: the pid is the shell\'s, not 
   assert.match(session, /"\$\(pwd\)" "\$\$" > "\$STATE\.tmp"/);
   assert.match(sessions, /> "\$SESSIONS\/\.\$ID\.launch\.\$\$"\n\s+mv -f "\$SESSIONS\/\.\$ID\.launch\.\$\$" "\$SESSIONS\/\$ID\.launch"/);
 });
+
+test('a pane\'s Antigravity conversation is the one its agy holds open, followed for the pane\'s life (2026-11-20)', async() => {
+  const { execFileSync } = await import('node:child_process');
+  const session = fs.readFileSync(path.join(PKG, 'seed/agy-session.sh'), 'utf8');
+  const sed = /\n {4}sed -n '([^']+)' \| head -1/.exec(session)?.[1];
+
+  assert.ok(sed, 'open_conversation reads the fd listing with one sed');
+  const listing = [
+    'lr-x------ 1 node node 64 Nov 20 19:40 3 -> /workspace/.home/.gemini/antigravity-cli/log/cli-20261120_173249.log',
+    'lrwx------ 1 node node 64 Nov 20 19:40 9 -> /workspace/.home/.gemini/antigravity-cli/conversations/921b15e3-ba12-4bfb-a5bd-11b67d97a760.db',
+    'lrwx------ 1 node node 64 Nov 20 19:40 10 -> /workspace/.home/.gemini/antigravity-cli/conversations/921b15e3-ba12-4bfb-a5bd-11b67d97a760.db-wal',
+  ].join('\n');
+  const read = (text) => execFileSync('bash', ['-c', `printf '%s\\n' "$1" | sed -n '${ sed }' | head -1`, 'x', text]).toString().trim();
+
+  assert.equal(read(listing), '921b15e3-ba12-4bfb-a5bd-11b67d97a760', 'its conversation database, not the -wal beside it');
+  assert.equal(read('l 1 -> /workspace/.home/.gemini/antigravity-cli/presence/55dfa032-ec61-449d-af08-9e19b48d3293.lock'), '55dfa032-ec61-449d-af08-9e19b48d3293');
+  assert.equal(read('l 1 -> /workspace/.home/.gemini/antigravity-cli/crashes/crash_1.log'), '', 'nothing held: nothing recorded');
+  assert.match(session, /while kill -0 "\$MAIN" 2>\/dev\/null; do\n\s+pid=\$\(pgrep -P "\$MAIN" -x agy/);
+  assert.doesNotMatch(session, /own_conversation|BRAIN_BEFORE|seq 1 150/, 'no guess from what appeared in the brain, and no five-minute limit');
+});

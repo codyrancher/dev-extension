@@ -46,8 +46,11 @@ test('agy steps become the shape the chat view already reads', () => {
 
   // The banner is the CLI talking to itself, not part of the conversation - and the step
   // carrying a tool's answer is the tool talking, so it is folded into the call rather than
-  // being a fourth message of the agent's. See parseAgyTranscript.
-  assert.deepEqual(messages.map((m) => m.role), ['user', 'assistant', 'assistant']);
+  // being a message of the agent's. The agent's two steps, seconds apart, are one turn, as
+  // claude's consecutive lines are (2026-11-20). See parseAgyTranscript.
+  assert.deepEqual(messages.map((m) => m.role), ['user', 'assistant']);
+  assert.equal(messages[1].text, 'Looking at the drawer component.');
+  assert.equal(messages[1].tools.length, 1);
   assert.equal(messages[0].text, 'reproduce the drawer bug');
   assert.equal(messages[0].at, '2026-10-19T17:00:05Z');
   // Every message carries the fields the view indexes, even when empty.
@@ -80,7 +83,7 @@ test('a step still happening says so', () => {
   // The RUNNING step is the tool's answer, folded into the call on the message before it - so
   // the turn that owns the call is what reports as running, which is the turn a reader sees.
   assert.equal(messages.at(-1).running, true);
-  assert.equal(messages[1].running, false);
+  assert.equal(messages[0].running, false);
 });
 
 test('nothing in the file is lost to a bad line, and empty steps are not messages', () => {
@@ -238,4 +241,61 @@ test('a subagent tail reads agy\'s own line, not claude\'s', () => {
   // A line cut in half by the 6000-byte tail, which is the usual case for the newest one.
   assert.equal(agyTailText('{"step_index":6,"sou', summarise), '');
   assert.equal(agyTailText('', summarise), '');
+});
+
+test('agy mid-turn reads working: a call, a tool\'s output and a question all have a step to come (2026-11-20)', () => {
+  const at = (n) => `2026-11-20T20:09:${ String(n).padStart(2, '0') }Z`;
+  const asked = { step_index: 1, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: at(0), content: '<USER_REQUEST>\nfix it\n</USER_REQUEST>' };
+  const call = { step_index: 2, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: at(2), thinking: 'Look at the run first.', tool_calls: [{ name: 'run_command', args: { CommandLine: 'gh run view 1' } }] };
+  const output = { step_index: 3, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: at(4), content: 'Command exited with code 0.\n\nCommand output:\nok' };
+  const call2 = { ...call, step_index: 4, created_at: at(6), thinking: 'Then the diff.', tool_calls: [{ name: 'run_command', args: { CommandLine: 'git diff' } }] };
+  const output2 = { ...output, step_index: 5, created_at: at(8) };
+  const reply = { step_index: 6, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: at(10), content: 'Fixed the workflow.' };
+
+  assert.equal(agyPhase([asked, call]), 'working', 'calling a tool');
+  assert.equal(agyPhase([asked, call, output]), 'working', 'a tool\'s output, which the model answers next');
+  assert.equal(agyPhase([asked, call, output, reply]), 'idle', 'a reply that calls nothing ends the turn');
+  assert.equal(agyPhase([asked, call, output], '>\n──\n? for shortcuts            auto · Gemini 4 Neon · medium'), 'idle', 'agy at its prompt: a cancelled turn');
+  assert.equal(agyPhase([asked, call, output], '>\n──\nesc to cancel            auto · Gemini 4 Neon · medium'), 'working');
+
+  // And one card for the turn, as claude's consecutive lines are: both calls, their outputs, both thoughts.
+  const messages = parseAgyTranscript([asked, call, output, call2, output2, reply].map((s) => JSON.stringify(s)));
+
+  assert.deepEqual(messages.map((m) => m.role), ['user', 'assistant']);
+  assert.deepEqual(messages[1].tools.map((t) => t.input.CommandLine), ['gh run view 1', 'git diff']);
+  assert.ok(messages[1].tools.every((t) => /Command exited with code 0/.test(t.result)), 'each output folded into its own call');
+  assert.equal(messages[1].text, 'Fixed the workflow.');
+  assert.equal(messages[1].thinking, 'Look at the run first.\n\nThen the diff.');
+
+  const later = { ...reply, step_index: 7, created_at: '2026-11-20T20:12:00Z', content: 'Much later.' };
+
+  assert.equal(parseAgyTranscript([asked, reply, later].map((s) => JSON.stringify(s))).length, 3, 'past 90 seconds apart, a card of its own, as claude\'s');
+});
+
+test('a step calling several tools is answered by as many steps, each folded into its own call (2026-11-20)', () => {
+  const env = (body) => `Created At: 2026-11-20T20:19:44Z\nCompleted At: 2026-11-20T20:19:45Z\nCreated At: 2026-11-20T20:19:44Z\nCompleted At: 2026-11-20T20:19:45Z\n${ body }`;
+  const steps = [
+    { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-11-20T20:19:40Z', content: 'make agy aware of my skills' },
+    {
+      step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-11-20T20:19:44Z', content: '', tool_calls: [
+        { name: 'read_file', args: { AbsolutePath: '/a/SKILL.md' } }, { name: 'read_file', args: { AbsolutePath: '/b/SKILL.md' } }, { name: 'run_command', args: { CommandLine: 'ls' } },
+      ],
+    },
+    { step_index: 2, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-11-20T20:19:45Z', content: env('Showing lines 1-65 of 65\n1: ---\n2: name: a') },
+    { step_index: 3, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-11-20T20:19:45Z', content: env('Showing lines 1-9 of 9\n1: ---\n2: name: b') },
+    { step_index: 4, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-11-20T20:19:46Z', content: env('Command exited with code 2.\n\nCommand output:\nnope') },
+    // An envelope with no call left for it is still a tool's output, never the agent talking.
+    { step_index: 5, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-11-20T20:19:47Z', content: env('stray') },
+    { step_index: 6, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-11-20T20:19:50Z', content: 'Both skills read.' },
+  ];
+  const messages = parseAgyTranscript(steps.map((s) => JSON.stringify(s)));
+
+  assert.deepEqual(messages.map((m) => m.role), ['user', 'assistant']);
+  const [a, b, ls] = messages[1].tools;
+
+  assert.equal(a.result, 'Showing lines 1-65 of 65\n1: ---\n2: name: a', 'its own output, the envelope\'s times taken off');
+  assert.equal(b.result, 'Showing lines 1-9 of 9\n1: ---\n2: name: b');
+  assert.equal(ls.resultIsError, true);
+  assert.equal(messages[1].text, 'Both skills read.');
+  assert.ok(!messages.some((m) => /Created At:/.test(m.text)), 'no envelope is ever something said');
 });

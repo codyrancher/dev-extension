@@ -168,10 +168,14 @@ function roleOfStep(entry) {
  * it numbers, and merging them would mean guessing where its turns begin - which is exactly the
  * kind of guess that reads fine until the day it does not.
  */
+/** A tool's output as agy wraps it: its times first, often twice over. */
+const AGY_TOOL_ENVELOPE = /^Created At: \d{4}-\d\d-\d\dT/;
+const AGY_ENVELOPE_LINES = /^((Created|Completed) At: \S+\n)+/;
+
 export function parseAgyTranscript(lines) {
   const messages = [];
-  /** The call still waiting for its answer, so a result step can be folded into it. */
-  let pending = null;
+  /** The calls still waiting for their answers, in order, so each result step folds into its own. */
+  let pending = [];
 
   for (const line of lines || []) {
     let entry;
@@ -207,18 +211,31 @@ export function parseAgyTranscript(lines) {
      * being a call waiting rather than on the type name alone: `GENERIC` is vague enough that
      * something else may wear it one day, and anything with no call to answer is still shown.
      */
-    if (role === 'assistant' && pending && !(entry.tool_calls || []).length && typeof entry.content === 'string' && entry.content) {
-      pending.result = entry.content;
-      // agy puts the exit status in the envelope; anything but 0 is the tool having failed,
-      // which is the one thing a collapsed row should be able to say without being opened.
-      pending.resultIsError = /Command exited with code (?!0\b)\d+/.test(entry.content);
+    /*
+     * A step that calls several tools at once is answered by as many steps, one per call in the
+     * order they were made (2026-11-20). Only the first was folded, into the last call, and the rest
+     * read as the agent talking: a whole SKILL.md, numbered, opening a conversation. So every call
+     * waits in order, and a step wearing a tool's envelope ("Created At: ...") is a tool's output
+     * wherever it falls - into the next call waiting, else the first still without one, else nowhere.
+     */
+    const output = role === 'assistant' && !(entry.tool_calls || []).length && typeof entry.content === 'string' && entry.content
+      && (pending.length || AGY_TOOL_ENVELOPE.test(entry.content));
+
+    if (output) {
+      const call = pending.shift() || messages.at(-1)?.tools?.find((t) => t.result === undefined);
+
+      if (call) {
+        call.result = entry.content.replace(AGY_ENVELOPE_LINES, '');
+        // agy puts the exit status in the envelope; anything but 0 is the tool having failed,
+        // which is the one thing a collapsed row should be able to say without being opened.
+        call.resultIsError = /Command exited with code (?!0\b)\d+/.test(entry.content);
+      }
       // A tool that is still running means the turn is still going, and the step carrying the
       // answer is the only one that knows: the message holding the call was written before the
       // command started and has said DONE ever since.
       if (entry.status === 'RUNNING' && messages.length) {
         messages[messages.length - 1].running = true;
       }
-      pending = null;
       continue;
     }
     const raw = typeof entry.content === 'string' ? entry.content : '';
@@ -234,20 +251,33 @@ export function parseAgyTranscript(lines) {
     if (!text && !tools.length) {
       continue;
     }
-    // The last call of this step is what the next step answers.
-    pending = tools.length ? tools[tools.length - 1] : null;
-    messages.push({
+    // This step's calls, answered by the steps after it in the order they were made.
+    pending = [...tools];
+    const thinking = role === 'assistant' && typeof entry.thinking === 'string' ? entry.thinking.trim() : '';
+    const message = {
       key:      `agy-${ entry.step_index }`,
       role,
       text,
       tools,
-      thinking: '',
+      thinking,
       images:   [],
       at:       entry.created_at || '',
       // Nothing in claude's transcript means this, and the view can use it to say so: the step
       // is happening as you read it.
       running:  entry.status === 'RUNNING',
-    });
+    };
+    const last = messages[messages.length - 1];
+
+    // Consecutive steps of the agent's are one turn, as claude's lines are (chat.ts, sameTurn: no user
+    // turn between and within 90 seconds): a turn of twelve commands was twelve cards (2026-11-20).
+    if (role === 'assistant' && last?.role === 'assistant' && Math.abs(Date.parse(message.at) - Date.parse(last.at)) < 90_000) {
+      last.text = [last.text, text].filter(Boolean).join('\n\n');
+      last.tools.push(...tools);
+      last.thinking = [last.thinking, thinking].filter(Boolean).join('\n\n');
+      last.running = last.running || message.running;
+      continue;
+    }
+    messages.push(message);
   }
 
   return messages;
@@ -362,35 +392,60 @@ export const AGY_CUSTOMIZE = [
 ];
 
 /**
- * Whether agy is mid-turn, from the transcript alone.
+ * Whether agy is mid-turn, from its transcript and, when there is one, its pane's last line.
  *
  * claude says what it is doing through a hook that writes a state file on every event; agy has
  * no hook, so a chat watching an agy pane had nothing to go on and sat on "idle" through every
  * turn - no busy indicator, and a queued message with nothing to retire it.
  *
- * Its transcript is enough. agy writes a step when it starts one and marks it `RUNNING` until
- * it is `DONE`, so a trailing RUNNING step is a turn in progress; and a user step with no model
- * step after it is a turn that has been asked for and not yet begun, which is the same thing as
- * far as somebody waiting is concerned. Anything else is idle.
+ * Its transcript is enough for a turn in progress: a RUNNING step, a question with no answer
+ * yet, a step calling a tool, or a tool's output are all a turn with another step to come, and
+ * only a reply that calls nothing ends one (see below). Its footer settles the one case the
+ * steps cannot: `? for shortcuts` is agy at its prompt, however the last turn ended.
  *
  * Returns '' when there is nothing to say, so a caller can leave whatever it already decided.
  */
-export function agyPhase(entries) {
+export function agyPhase(entries, screen = '') {
   const steps = (entries || []).filter((entry) => entry && (entry.source || entry.type));
 
   if (!steps.length) {
     return '';
+  }
+  // agy at its prompt says so in its footer, and that overrules the steps: a turn cancelled with
+  // Esc ends on whatever step it was at, with nothing written to say it stopped.
+  const footer = String(screen || '').split('\n').map((line) => line.trim()).filter(Boolean).pop() || '';
+
+  if (/^\? for shortcuts\b/.test(footer)) {
+    return 'idle';
   }
   const last = steps[steps.length - 1];
 
   if (String(last.status || '').toUpperCase() === 'RUNNING') {
     return 'working';
   }
-  // A question asked and not yet answered: the model's reply is a step of its own, so until one
-  // arrives after the person's, the turn is still agy's.
-  if (last.source === 'USER_EXPLICIT' || last.type === 'USER_INPUT') {
-    return 'working';
+
+  /*
+   * What the last step was, read as parseAgyTranscript reads them (2026-11-20). Every step of a
+   * turn is DONE once written, so "the last step is done" read as idle all through a turn that was
+   * running one command after another. Only a reply that calls nothing ends a turn: a question not
+   * yet answered, a step calling a tool, and a tool's output (the step after a call, carrying no
+   * call of its own) all have another step coming.
+   */
+  let kind = '';
+  let calling = false;
+
+  for (const step of steps) {
+    if (step.source === 'USER_EXPLICIT' || step.type === 'USER_INPUT') {
+      kind = 'asked';
+      calling = false;
+    } else if ((step.tool_calls || []).length) {
+      kind = 'call';
+      calling = true;
+    } else {
+      kind = calling ? 'result' : 'reply';
+      calling = false;
+    }
   }
 
-  return 'idle';
+  return kind === 'reply' ? 'idle' : 'working';
 }

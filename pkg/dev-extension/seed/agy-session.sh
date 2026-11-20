@@ -10,10 +10,8 @@
 #   claude --continue             agy --continue
 #   ~/.claude/projects/<dir>/     ~/.gemini/antigravity-cli/brain/<uuid>/
 #
-# - and one real difference: agy already knows which conversation belongs to a directory. It
-# keeps `cache/last_conversations.json`, a map of workspace path to conversation id, so the id
-# this pane owns is read from there rather than inferred from which transcript file appeared
-# while the pane was running.
+# - and one real difference: which conversation is this pane's is read off the agy it runs, by the
+# files it holds open (follow_conversation), rather than inferred from which transcript appeared.
 #
 # bash rather than sh, like its sibling: `read` with no variable is a bashism.
 export HOME=${HOME:-/app/.home}
@@ -134,82 +132,38 @@ if [ -n "$IDFILE" ] && [ -f "$IDFILE" ]; then
   CONVERSATION=$(cat "$IDFILE" 2>/dev/null)
 fi
 
-# Every conversation in agy's brain, one id per line, sorted - the set this pane diffs against
-# to find the one agy makes for it. The brain is a directory per conversation, so this is a
-# listing and nothing more.
-brain_ids() {
-  ls -1 "$HOME/.gemini/antigravity-cli/brain" 2>/dev/null | sort
+# The conversation the running agy has open, by the files it holds: its `conversations/<id>.db`, or
+# the `presence/<id>.lock` it takes. agy will not open one conversation in two processes ("already
+# open in another CLI instance"), so a file one agy holds is that agy's and nobody else's.
+open_conversation() {
+  ls -l "/proc/$1/fd" 2>/dev/null |
+    sed -n 's#.*/antigravity-cli/\(conversations\|presence\)/\([0-9a-f-]\{36\}\)\.\(db\|lock\)$#\2#p' | head -1
 }
 
-# agy's own record of which conversation belongs to this directory: `{"<path>": "<uuid>"}`.
-LAST="$HOME/.gemini/antigravity-cli/cache/last_conversations.json"
-
-# The id for this working directory out of that map, or empty. node rather than jq, because
-# node is the one thing every one of these pods is guaranteed to have.
-read_conversation() {
-  [ -f "$LAST" ] || return 0
-  node -e '
-    const fs = require("fs");
-    try {
-      const map = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-      const id = map[process.argv[2]] || "";
-      if (/^[0-9a-f-]{8,}$/i.test(id)) { process.stdout.write(id); }
-    } catch {}
-  ' "$LAST" "$(pwd)" 2>/dev/null
-}
-
-# Whether another pane already owns a conversation.
+# This pane's conversation, recorded in its IDFILE whenever the agy it runs has one open, for as long
+# as the pane lives (2026-11-20). The chat finds a transcript by this id, so without it a conversation
+# that was answering in the terminal read "Waiting for the conversation to begin" in the view.
 #
-# agy's map is keyed by WORKING DIRECTORY, and every conversation in this pod shares one -
-# /workspace/conversations, so that any pane's resume picker can see all of them. So the map's
-# entry for this directory is whichever conversation was touched last by ANY pane, not this
-# pane's. Adopting it is how a brand-new conversation came up as somebody else's: agy was handed
-# `--conversation <that id>` and said so - "it was already open in another CLI instance on this
-# machine ... use /fork" - with the previous conversation's turns above the prompt.
-#
-# Each pane records its own id beside the sessions (`<session>.id`, written by shell.sh's
-# MC_CONVERSATION), so those files are the register of what is spoken for. An id in the map that
-# is in one of them belongs to another pane, and this one starts fresh instead.
-claimed_elsewhere() {
-  [ -n "$1" ] || return 1
-  [ -n "$IDFILE" ] || return 1
-
-  for f in "$(dirname "$IDFILE")"/*.id; do
-    [ -f "$f" ] || continue
-    [ "$f" = "$IDFILE" ] && continue
-    [ "$(cat "$f" 2>/dev/null)" = "$1" ] && return 0
+# It was a guess before: whichever conversation appeared anywhere in agy's brain in the five minutes
+# after the pane started. That adopted a conversation another agy made in another directory meanwhile
+# (one a test made, 2026-11-20), and missed a pane's own when its first message came later than five
+# minutes, which is when agy makes one. Following what agy holds open is right whenever it is read,
+# and follows a /clear to the conversation that replaces the old one.
+follow_conversation() {
+  [ -n "$IDFILE" ] || return 0
+  while kill -0 "$MAIN" 2>/dev/null; do
+    pid=$(pgrep -P "$MAIN" -x agy 2>/dev/null | head -1)
+    open=''
+    [ -n "$pid" ] && open=$(open_conversation "$pid")
+    if [ -n "$open" ] && [ "$open" != "$(cat "$IDFILE" 2>/dev/null)" ]; then
+      printf '%s' "$open" > "$IDFILE" 2>/dev/null || true
+    fi
+    sleep 3
   done
-
-  return 1
 }
 
-# The conversation THIS pane made: the one that appeared in the brain since it started.
-#
-# Not the map's entry for this directory, which was the first attempt and was wrong twice over.
-# The map says which conversation agy touched last in a directory every pane shares, so a new
-# pane read somebody else's and resumed it - and once that somebody's tab was closed, taking its
-# id file with it, the entry was unclaimed as well as stale, so the ownership check below let it
-# through and a brand-new conversation opened on a dead one's turns.
-#
-# A set difference cannot be wrong that way: whatever is in the brain now and was not there when
-# this pane started is this pane's, by construction. Exactly one, or nothing - two conversations
-# appearing at once means another pane is starting beside this one, and guessing between them is
-# how this went wrong in the first place. claude-session.sh finds its transcript the same way.
-own_conversation() {
-  [ -f "$BRAIN_BEFORE" ] || return 0
-
-  fresh=$(comm -13 "$BRAIN_BEFORE" <(brain_ids) 2>/dev/null)
-
-  [ "$(printf '%s' "$fresh" | grep -c .)" = "1" ] || return 0
-  claimed_elsewhere "$fresh" && return 0
-
-  printf '%s' "$fresh"
-}
-
-# Where the pre-run listing of the brain is kept. One file per pane, in the pane's own home, so
-# two panes starting together do not read each other's snapshot.
-BRAIN_BEFORE="$HOME/.agy-brain-$$.before"
-trap 'rm -f "$BRAIN_BEFORE"' EXIT
+MAIN=$$
+follow_conversation &
 
 # A state file of this pane's own, written as each agy starts, as claude's SessionStart hook writes one.
 #
@@ -249,13 +203,6 @@ STARTS=0
 while true; do
   mark_started
 
-  # Nothing is adopted from the map before agy runs.
-  #
-  # The map is keyed by working directory and every conversation here shares one, so its entry
-  # before this pane has run is somebody else's conversation, or a dead one whose pane was ended.
-  # This pane's own id comes from its IDFILE, written by the watcher below the moment agy makes a
-  # conversation - which is the only moment the map says anything about THIS pane.
-
   # The opening prompt goes to the first start only, and interactively: -i runs it and stays in
   # the session, which is the whole point of a pane. Cleared after the start that carried it, so
   # a restart carries on rather than asking the same thing again.
@@ -264,29 +211,9 @@ while true; do
     OPEN=(--prompt-interactive "$PROMPT")
   fi
 
-  # The brain as it is before agy runs, which is what makes the id it creates identifiable.
-  brain_ids > "$BRAIN_BEFORE"
-
-  # Record which conversation this is as soon as agy has made one, rather than when agy exits -
-  # which, for a pane somebody is sitting in, is never. The chat finds a transcript by this id,
-  # so without it a conversation that was answering perfectly well in the terminal read as
-  # "Waiting for the conversation to begin" in the view, with the message sent to it marked as
-  # having no record. claude-session.sh carries the same watcher for the same reason.
-  #
-  # `own_conversation` rather than the raw map: until agy writes this pane's conversation the map
-  # still names the one next door, and recording that would be the adoption bug again, dressed as
-  # a watcher. It returns nothing until the id is one no other pane has claimed.
-  if [ -n "$IDFILE" ] && [ ! -s "$IDFILE" ]; then
-    (
-      for _ in $(seq 1 150); do
-        sleep 2
-        mine=$(own_conversation)
-        if [ -n "$mine" ]; then
-          printf '%s' "$mine" > "$IDFILE" 2>/dev/null || true
-          break
-        fi
-      done
-    ) &
+  # What the follower last saw this pane's agy hold open, which a restart resumes.
+  if [ -n "$IDFILE" ] && [ -s "$IDFILE" ]; then
+    CONVERSATION=$(cat "$IDFILE" 2>/dev/null)
   fi
 
   if [ -n "$CONVERSATION" ]; then
@@ -300,18 +227,6 @@ while true; do
   fi
 
   PROMPT=""
-
-  # Which conversation that was, now that agy has written it down. Recorded after the run as
-  # well as before it, because the first run of a pane is the one that creates the id.
-  # Which conversation that was, now that agy has written it down - and only if no other pane
-  # has it, because a pane that was handed no id and created none (agy refused, the login
-  # expired) must not then claim the conversation next door.
-  if [ -z "$CONVERSATION" ]; then
-    CONVERSATION=$(own_conversation)
-    if [ -n "$CONVERSATION" ] && [ -n "$IDFILE" ]; then
-      printf '%s' "$CONVERSATION" > "$IDFILE" 2>/dev/null || true
-    fi
-  fi
 
   # A CLI that keeps exiting immediately is broken rather than exited, and restarting it is a
   # spin. The same rule its sibling uses: count the starts that died young, and stop asking.

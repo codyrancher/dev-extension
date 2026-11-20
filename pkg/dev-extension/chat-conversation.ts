@@ -1372,7 +1372,7 @@ export function useConversation(source: () => ConversationSource) {
     });
 
     if (cli.value === 'agy') {
-      const phase = agyPhase(entries.value);
+      const phase = agyPhase(entries.value, paneText.value);
 
       if (phase && (state.value.phase === 'idle' || state.value.phase === 'working')) {
         state.value = { ...state.value, phase };
