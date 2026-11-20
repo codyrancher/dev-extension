@@ -751,8 +751,8 @@ case "$VERB" in
     for v in "$L_MODEL" "$L_EFFORT" "$L_MODE"; do
       case "$v" in *[!A-Za-z0-9._:\[\]-]*) echo "not a launch value: $v" >&2; exit 2 ;; esac
     done
-    printf '%s\n' "$L_CLI" "$L_MODEL" "$L_EFFORT" "$L_MODE" > "$SESSIONS/.$ID.launch.$"
-    mv -f "$SESSIONS/.$ID.launch.$" "$SESSIONS/$ID.launch"
+    printf '%s\n' "$L_CLI" "$L_MODEL" "$L_EFFORT" "$L_MODE" > "$SESSIONS/.$ID.launch.$$"
+    mv -f "$SESSIONS/.$ID.launch.$$" "$SESSIONS/$ID.launch"
     echo ok
     ;;
 

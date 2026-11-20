@@ -85,3 +85,19 @@ test('the chat offers it: the pill and the menu are both CLIs\', agy\'s set thro
   assert.match(chat, /await keys\(\.\.\.keysFor\)/);
   assert.match(api, /models: async\(\) => \(\{ ms: 40_000, argv: \['\/bin\/sh', '-c', 'PATH="\$HOME\/\.local\/bin:\$PATH" agy models 2>&1'\] \}\)/);
 });
+
+test('a workspace\'s Antigravity tab chats as Antigravity: the pane\'s own command names its CLI (2026-11-20)', () => {
+  const chat = fs.readFileSync(path.join(PKG, 'chat-conversation.ts'), 'utf8');
+  const term = fs.readFileSync(path.join(PKG, 'components/PodTerminal.vue'), 'utf8');
+
+  assert.match(chat, /const named = shellAt\.value >= 0 \? argv\.value\[shellAt\.value \+ 4\] : '';\n\n\s+return named === 'agy' \|\| \(named !== 'claude' && from\.value\.mode === 'agy'\) \? 'agy' : 'claude';/);
+  assert.match(term, /return this\.mode \|\| named \|\| this\.prefCli \|\| 'claude';/);
+});
+
+test('agy\'s state file is JSON whatever wrote it: the pid is the shell\'s, not a lone $ (2026-11-20)', () => {
+  const session = fs.readFileSync(path.join(PKG, 'seed/agy-session.sh'), 'utf8');
+  const sessions = fs.readFileSync(path.join(PKG, 'seed/agent/sessions.sh'), 'utf8');
+
+  assert.match(session, /"\$\(pwd\)" "\$\$" > "\$STATE\.tmp"/);
+  assert.match(sessions, /> "\$SESSIONS\/\.\$ID\.launch\.\$\$"\n\s+mv -f "\$SESSIONS\/\.\$ID\.launch\.\$\$" "\$SESSIONS\/\$ID\.launch"/);
+});

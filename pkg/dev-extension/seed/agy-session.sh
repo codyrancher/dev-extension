@@ -222,7 +222,7 @@ STATE=""
 mark_started() {
   [ -n "$STATE" ] || return 0
   printf '{"event":"SessionStart","at":"%s","sessionId":"%s","transcript":"","cwd":"%s","pid":%s,"cli":"agy"}' \
-    "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$CONVERSATION" "$(pwd)" "$" > "$STATE.tmp" 2>/dev/null &&
+    "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$CONVERSATION" "$(pwd)" "$$" > "$STATE.tmp" 2>/dev/null &&
     mv -f "$STATE.tmp" "$STATE" 2>/dev/null || true
 }
 

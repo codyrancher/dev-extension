@@ -181,8 +181,10 @@ export default {
      * `/login`, and invited you to "Message Claude" - three statements about a program that was
      * not there, under a pane that had just said `agy is not installed`.
      */
+    // `cli` is the conversation's own (chat-conversation.ts): the pane's command names it where the host's
+    // mode does not, and a workspace's tab passes `claude` for every pane (2026-11-20).
     agentName() {
-      return this.mode === 'agy' ? 'Antigravity' : 'Claude';
+      return this.cli === 'agy' ? 'Antigravity' : 'Claude';
     },
 
     /**
@@ -194,7 +196,7 @@ export default {
      * works for either.
      */
     isClaude() {
-      return this.mode !== 'agy';
+      return this.cli !== 'agy';
     },
 
     /** The menu is open while a name is still being typed and there is something to offer. */
@@ -204,7 +206,7 @@ export default {
 
     /** The Customize section of the command menu: this CLI's own pickers, by slash command. */
     customize() {
-      return customizeFor(this.mode);
+      return customizeFor(this.cli);
     },
 
     fileMatches() {

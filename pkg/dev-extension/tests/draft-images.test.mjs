@@ -96,7 +96,9 @@ test('the conversation: a pasted picture goes in as its character, and send writ
   assert.match(chat, /if \(written !== path\) \{\n\s+rename\(written\);/);
   // Read after the uploads, so a path an upload moved is the one sent.
   assert.match(chat, /await Promise\.all\(uploads\.value\);\n\s+\}\n(\s+\/\/[^\n]*\n)+\s+const text = expandImages\(draft\.value, draftImages\.value\)\.trim\(\);/);
-  assert.match(chat, /draft\.value = '';\n\s+releaseImages\(\);/);
+  // Out of the box when Enter is pressed, the pictures kept until the send is known to have gone (2026-11-20).
+  assert.match(chat, /draft\.value = '';\n\s+draftImages\.value = \{\};/);
+  assert.match(chat, /releaseImages\(held\.images\);\n\s+error\.value = '';\n\s+\} catch \(e: any\) \{\n\s+unsent\(\);/);
   assert.match(chat, /return `\$\{ markImages\(escape\(draft\.value\)/);
 });
 

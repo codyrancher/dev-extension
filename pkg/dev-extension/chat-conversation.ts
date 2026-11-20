@@ -534,8 +534,17 @@ export function useConversation(source: () => ConversationSource) {
    * the hook state file, the subagent transcripts - simply come back empty for agy rather than
    * needing a branch of their own.
    */
-  const cli = computed<'claude' | 'agy'>(() => (from.value.mode === 'agy' ? 'agy' : 'claude'));
   const shellAt = computed(() => argv.value.indexOf('/seed/shell.sh'));
+  /*
+   * The pane's CLI: what its own command names (shell.sh's fourth argument), else what the host said. A
+   * workspace's tab attaches with a command naming it and passes no mode, so its Antigravity conversations
+   * chatted as claude - "Claude is not running", /login, an opus pill - over agy's pane (2026-11-20).
+   */
+  const cli = computed<'claude' | 'agy'>(() => {
+    const named = shellAt.value >= 0 ? argv.value[shellAt.value + 4] : '';
+
+    return named === 'agy' || (named !== 'claude' && from.value.mode === 'agy') ? 'agy' : 'claude';
+  });
   const paneId = computed(() => (shellAt.value >= 0 ? argv.value[shellAt.value + 1] : from.value.session));
   const workdir = computed(() => (shellAt.value >= 0 && argv.value[shellAt.value + 2]) || '/workspace/conversations');
   const paneHome = computed(() => (shellAt.value >= 0 && argv.value[shellAt.value + 3]) || from.value.home || '/workspace/.home');
@@ -1467,6 +1476,9 @@ export function useConversation(source: () => ConversationSource) {
     }
 
     sending.value = true;
+    // What puts the message back if it does not go: set once it has left the box.
+    let unsent = () => {};
+
     try {
       // The pictures are in the message; the bytes may still be going. Waited for here rather than
       // at the paste, which is the whole point: an upload that finished while the sentence was
@@ -1478,16 +1490,56 @@ export function useConversation(source: () => ConversationSource) {
       // Read after the uploads, which can move a picture's path, and with each picture written out as
       // the path it stands for.
       const text = expandImages(draft.value, draftImages.value).trim();
+      // Not for a slash command. Those are the CLI's own: some write a local-command line to the
+      // transcript (/model), some print to the terminal only (/cost) and some open a picker
+      // (/mcp) - none of them is ever recorded as a prompt, so one tracked here would read "not
+      // delivered" twenty seconds after doing exactly what it should.
+      const isCommand = /^\//.test(text);
+
+      /*
+       * Out of the box and into the log the moment Enter is pressed (2026-11-20), as the CLIs' own boxes do.
+       * It waited for the send's check, which is a second or more - and longer for a pane being woken - so
+       * the text sat there looking unsent. In the log before it reaches the pane, so there is still never a
+       * moment the box is empty and the log does not have it; and put back if the send fails, unless
+       * something new has been typed since, which is the person's and is not written over.
+       */
+      const held = { draft: draft.value, images: draftImages.value };
+      const entry = isCommand ? null : {
+        key:      `pending-${ Date.now().toString(36) }-${ pending.value.length }`,
+        role:     'user',
+        text,
+        tools:    [],
+        thinking: '',
+        images:   [],
+        at:       new Date().toISOString(),
+        queued:   true,
+        sentAt:   Date.now(),
+      };
+
+      draft.value = '';
+      draftImages.value = {};
+      if (entry) {
+        pending.value = [...pending.value, entry];
+      }
+      unsent = () => {
+        pending.value = entry ? pending.value.filter((x) => x.key !== entry.key) : pending.value;
+        if (!draft.value.trim()) {
+          draft.value = held.draft;
+          draftImages.value = held.images;
+        } else {
+          releaseImages(held.images);
+        }
+      };
 
       if (!attached.value) {
         await wake();
       }
       // A question or a plan on screen takes this message as its answer instead: see replyToDialog.
-      if (!/^\//.test(text) && await replyToDialog(text) === 'feedback') {
+      if (!isCommand && await replyToDialog(text) === 'feedback') {
         // It is the plan's answer, written into the transcript as that: there is no prompt for a
         // held copy to wait on, and one would only turn into "not recorded".
-        draft.value = '';
-        releaseImages();
+        pending.value = pending.value.filter((x) => x.key !== entry?.key);
+        releaseImages(held.images);
         error.value = '';
 
         return;
@@ -1501,30 +1553,10 @@ export function useConversation(source: () => ConversationSource) {
       // Typing `/mcp` by hand puts the pane into the same state the Customize menu does, so it is
       // recorded the same way rather than only when the menu was used.
       manager.value = managerIn(text) || manager.value;
-      // Recorded before the poll rather than after it: the point of this is that there is never a
-      // moment where the box is empty and the log does not have it.
-      //
-      // Not for a slash command. Those are the CLI's own: some write a local-command line to the
-      // transcript (/model), some print to the terminal only (/cost) and some open a picker
-      // (/mcp) - none of them is ever recorded as a prompt, so one tracked here would read "not
-      // delivered" twenty seconds after doing exactly what it should.
-      const isCommand = /^\//.test(text);
-
-      pending.value = isCommand ? pending.value : [...pending.value, {
-        key:      `pending-${ Date.now().toString(36) }-${ pending.value.length }`,
-        role:     'user',
-        text,
-        tools:    [],
-        thinking: '',
-        images:   [],
-        at:       new Date().toISOString(),
-        queued:   true,
-        sentAt:   Date.now(),
-      }];
-      draft.value = '';
-      releaseImages();
+      releaseImages(held.images);
       error.value = '';
     } catch (e: any) {
+      unsent();
       error.value = e.message || String(e);
     } finally {
       sending.value = false;
@@ -1533,13 +1565,15 @@ export function useConversation(source: () => ConversationSource) {
   }
 
   /** The pictures of a draft that has been sent: their previews were only ever for the box. */
-  function releaseImages(): void {
-    for (const held of Object.values(draftImages.value)) {
+  function releaseImages(images = draftImages.value): void {
+    for (const held of Object.values(images)) {
       if (held.url && typeof URL !== 'undefined' && URL.revokeObjectURL) {
         URL.revokeObjectURL(held.url);
       }
     }
-    draftImages.value = {};
+    if (images === draftImages.value) {
+      draftImages.value = {};
+    }
   }
 
   /**
@@ -2946,6 +2980,7 @@ export function useConversation(source: () => ConversationSource) {
 
   return {
     // Where
+    cli,
     argv,
     shellAt,
     paneId,

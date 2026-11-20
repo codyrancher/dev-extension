@@ -336,8 +336,13 @@ export default {
      * The prop when a caller meant a particular thing, the person's preference otherwise, and
      * claude when neither says - which is every pane that existed before there was a choice.
      */
+    /** The CLI: the host's mode, else what the pane's own command names (shell.sh's fourth argument), else the preference. */
     runs() {
-      return this.mode || this.prefCli || 'claude';
+      const argv = this.command || [];
+      const at = argv.indexOf('/seed/shell.sh');
+      const named = at >= 0 && ['claude', 'agy'].includes(argv[at + 4]) ? argv[at + 4] : '';
+
+      return this.mode || named || this.prefCli || 'claude';
     },
 
     statusText() {
