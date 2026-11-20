@@ -100,9 +100,14 @@ export function browserContextsView({
 /**
  * What a sweep does: the workspaces whose context has not been asked for in `idleMs` (disposed, every
  * tab with it), the records of contexts the browser no longer has (a restart: forgotten, made again on
- * the next ask), and the default context's tabs that have been open `strayMs` (closed, the newest one
- * always kept, and never a sign-in in progress). `firstSeen` is when each default tab was first seen,
+ * the next ask), and the default context's tabs that have been open `strayMs` (closed, never a sign-in
+ * in progress, and the OLDEST one always kept). `firstSeen` is when each default tab was first seen,
  * kept by the caller between sweeps; the answer carries it forward.
+ *
+ * The oldest, not the newest (2026-11-20): Chromium quits when its last window closes, and keeping the
+ * newest kept a screenshot's tab that closed itself a moment later, after the sweep had closed the
+ * browser's own github.com tab. No window was left; the shared browser was gone until restarted by hand.
+ * The oldest is the browser's home tab. `browserHomeNeeded` is the other half: no default tab at all.
  */
 export function browserContextsSweepPlan({
   records = {}, contextIds = [], targets = [], firstSeen = {}, now = Date.now(), idleMs = BROWSER_CONTEXT_IDLE_MS, strayMs = BROWSER_STRAY_TAB_MS,
@@ -125,12 +130,27 @@ export function browserContextsSweepPlan({
   for (const t of shared) {
     seen[t.targetId] = firstSeen[t.targetId] || now;
   }
-  const newest = [...shared].sort((a, b) => seen[b.targetId] - seen[a.targetId])[0]?.targetId;
+  const oldest = [...shared].sort((a, b) => seen[a.targetId] - seen[b.targetId])[0]?.targetId;
   const closeTabs = shared
-    .filter((t) => t.targetId !== newest && now - seen[t.targetId] >= strayMs && !BROWSER_SIGNIN_URL.test(String(t.url || '')))
+    .filter((t) => t.targetId !== oldest && now - seen[t.targetId] >= strayMs && !BROWSER_SIGNIN_URL.test(String(t.url || '')))
     .map((t) => t.targetId);
 
   return {
     dispose, forget, closeTabs, firstSeen: seen,
   };
+}
+
+/** The page the browser opens with, and is given back when nothing else holds a window open. */
+export const BROWSER_HOME_URL = 'https://github.com/';
+
+/**
+ * Whether the default context has no tab, or would have none once `closing` are closed: then a home tab
+ * is opened before anything is closed or disposed, so the browser always keeps a window. Chromium quits
+ * when its last window closes, and every workspace's context is a window of its own that a sweep closes.
+ */
+export function browserHomeNeeded({ contextIds = [], targets = [], closing = [] } = {}) {
+  const own = new Set(contextIds || []);
+  const gone = new Set(closing || []);
+
+  return !(targets || []).some((t) => t?.type === 'page' && !own.has(t.browserContextId) && !gone.has(t.targetId));
 }

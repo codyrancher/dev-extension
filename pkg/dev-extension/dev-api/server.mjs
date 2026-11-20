@@ -159,7 +159,7 @@ import {
 } from './automation-shadow.mjs';
 import {
   BROWSER_CONTEXT_IDLE_MS, BROWSER_CONTEXT_TOUCH_MS, BROWSER_CONTEXT_NAME, BROWSER_TARGET_ID, githubCookieParams, githubSessionValue,
-  browserContextsView, browserContextsSweepPlan,
+  browserContextsView, browserContextsSweepPlan, browserHomeNeeded, BROWSER_HOME_URL,
 } from './browser-contexts.mjs';
 import { githubLoginDriver } from './github-login.mjs';
 
@@ -1675,6 +1675,141 @@ async function replyDrafts(repo, num) {
 
 async function saveReplyDrafts(repo, num, drafts) {
   await writeReview(repo, num, 'replies.json', drafts);
+}
+
+/*
+ * The drafted replies, sent together (2026-11-19). Each was sent on its own with Send it, so answering a
+ * round of feedback was a notification per thread; now each is marked good in the panel (a draft's
+ * `status`, 'approved' once it is) and, once every one is, they go out as ONE review: a pending review,
+ * each reply added to its thread in it, then submitted - what GitHub's own "Start a review" does with
+ * replies. The REST review cannot hold a reply to a thread; GraphQL's can. A review is never left
+ * pending: GitHub allows one per person per pull request, and a stranded one blocks every later submit,
+ * so a failure part-way deletes it and nothing has gone out. Asked to, it also asks the reviewers who
+ * commented or asked for changes to review again.
+ */
+const REPLY_THREADS_QUERY = `
+  query($owner: String!, $name: String!, $num: Int!) {
+    viewer { login }
+    repository(owner: $owner, name: $name) {
+      pullRequest(number: $num) {
+        id
+        reviewThreads(first: 100) { nodes { id comments(first: 100) { nodes { databaseId } } } }
+      }
+    }
+  }`;
+
+/** POST /my-work/pr/{n}/reply-drafts/send: `{ rerequest?: true | 'only', body? }`. */
+async function replyDraftsSend(repo, num, asked = {}) {
+  const only = asked.rerequest === 'only';
+
+  return reviewDocs.turn(repo, num, async() => {
+    const drafts = await replyDrafts(repo, num);
+    const unjudged = drafts.filter((d) => d.status !== 'approved');
+
+    if (!only && !drafts.length) {
+      throw failure(409, 'There are no drafted replies to send.');
+    }
+    if (!only && unjudged.length) {
+      throw failure(409, `Mark every reply good first: ${ unjudged.length } of ${ drafts.length } ${ unjudged.length === 1 ? 'is' : 'are' } not yet.`);
+    }
+    const [owner, name] = repo.split('/');
+    const data = await graphql(REPLY_THREADS_QUERY, { owner, name, num });
+    const viewer = data.viewer?.login || '';
+    let url = '';
+
+    if (!only) {
+      url = await replyDraftsReview(data, drafts, String(asked.body || '').trim());
+      await saveReplyDrafts(repo, num, (await replyDrafts(repo, num)).filter((d) => !drafts.some((sent) => sent.id === d.id)));
+      reviewPublish(repo, num);
+    }
+    let rerequested = [];
+    let rerequestError = '';
+
+    if (asked.rerequest) {
+      try {
+        rerequested = await replyDraftsRerequest(repo, num, viewer);
+      } catch (e) {
+        if (only) {
+          throw e;
+        }
+        rerequestError = e.message || String(e);
+      }
+    }
+    await githubCall('/github/refresh', { method: 'POST', body: { items: [{ repo, number: num }] } }).catch(() => {});
+
+    return {
+      sent: only ? 0 : drafts.length, url, rerequested, ...(rerequestError ? { rerequestError } : {}),
+    };
+  });
+}
+
+/** The replies as one review of the person's: started, each added to its thread, submitted; deleted if any of it fails. */
+async function replyDraftsReview(data, drafts, body) {
+  const pr = data.repository?.pullRequest;
+  const threadOf = new Map();
+
+  for (const t of pr?.reviewThreads?.nodes || []) {
+    for (const c of t.comments?.nodes || []) {
+      threadOf.set(Number(c.databaseId), t.id);
+    }
+  }
+  const lost = drafts.filter((d) => !threadOf.has(Number(d.in_reply_to)));
+
+  if (!pr?.id) {
+    throw failure(404, 'GitHub has no such pull request.');
+  }
+  if (lost.length) {
+    throw failure(409, `${ lost.length === 1 ? 'A drafted reply answers a thread' : `${ lost.length } drafted replies answer threads` } no longer on the pull request: discard ${ lost.length === 1 ? 'it' : 'them' } first.`);
+  }
+  let review = '';
+
+  try {
+    review = (await graphql('mutation($pr: ID!) { addPullRequestReview(input: { pullRequestId: $pr }) { pullRequestReview { id } } }', { pr: pr.id }))
+      ?.addPullRequestReview?.pullRequestReview?.id || '';
+  } catch (e) {
+    throw failure(409, `GitHub would not start the review: ${ e.message }. A review of yours already pending on this pull request (one begun on GitHub) blocks a new one: submit or discard it there first.`);
+  }
+  try {
+    for (const d of drafts) {
+      await graphql('mutation($review: ID!, $thread: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewId: $review, pullRequestReviewThreadId: $thread, body: $body }) { comment { id } } }', {
+        review, thread: threadOf.get(Number(d.in_reply_to)), body: d.body,
+      });
+    }
+    const done = await graphql('mutation($review: ID!, $body: String) { submitPullRequestReview(input: { pullRequestReviewId: $review, event: COMMENT, body: $body }) { pullRequestReview { url } } }', {
+      review, body: body || null,
+    });
+
+    return done?.submitPullRequestReview?.pullRequestReview?.url || '';
+  } catch (e) {
+    await graphql('mutation($review: ID!) { deletePullRequestReview(input: { pullRequestReviewId: $review }) { clientMutationId } }', { review }).catch(() => {});
+    throw failure(502, `The replies were not sent, and nothing was posted: ${ e.message || e }`);
+  }
+}
+
+/** Ask for a review again from those whose last review commented or asked for changes; not the author, not the asker, not a bot. */
+async function replyDraftsRerequest(repo, num, viewer) {
+  const [pull, reviews] = await Promise.all([
+    ghRest('GET', `/repos/${ repo }/pulls/${ num }`),
+    ghRest('GET', `/repos/${ repo }/pulls/${ num }/reviews?per_page=100`),
+  ]);
+  const author = pull?.user?.login || '';
+  const latest = new Map();
+
+  for (const r of Array.isArray(reviews) ? reviews : []) {
+    if (r?.user?.login) {
+      latest.set(r.user.login, r.state);
+    }
+  }
+  const who = [...latest].filter(([login, state]) => login !== author && login !== viewer && !/\[bot\]$/.test(login) && ['CHANGES_REQUESTED', 'COMMENTED'].includes(state)).map(([login]) => login);
+
+  if (!who.length) {
+    throw failure(409, 'Nobody has commented on or asked for changes to this pull request, so there is no review to ask for again.');
+  }
+  await ghWrite({
+    method: 'POST', path: `/repos/${ repo }/pulls/${ num }/requested_reviewers`, body: { reviewers: who }, item: { repo, number: Number(num) },
+  });
+
+  return who;
 }
 
 /**
@@ -4269,6 +4404,16 @@ const OPENAPI = {
         responses:   { 200: { description: '`[{ id, in_reply_to, body, author, created_at }]`.' } },
       },
     },
+    '/my-work/pr/{num}/reply-drafts/send': {
+      parameters: [{
+        name: 'num', in: 'path', required: true, schema: { type: 'integer' },
+      }],
+      post: {
+        operationId: 'sendReplyDrafts',
+        summary:     'Every drafted reply, each marked good, posted as one review of the caller\'s (`{ body? }` its note); `rerequest: true` also asks the reviewers who commented or asked for changes to review again, `rerequest: "only"` does just that. A review is never left pending: a failure deletes it.',
+        responses:   { 200: { description: '`{ sent, url, rerequested, rerequestError? }`' }, 409: { description: 'A reply not marked good, a thread gone, or a review of the caller\'s already pending.' } },
+      },
+    },
     '/my-work/pr/{num}/reply-drafts/{commentId}': {
       parameters: [
         { name: 'num', in: 'path', required: true, schema: { type: 'integer' } },
@@ -4276,7 +4421,7 @@ const OPENAPI = {
       ],
       put: {
         operationId: 'amendReplyDraft',
-        summary:     'Change a drafted reply\'s wording: `{ body }`.',
+        summary:     'Change a drafted reply\'s wording, `{ body }` (an agent\'s change makes it unjudged again), or mark it good or not, `{ status: approved | pending }`.',
         responses:   { 200: { description: 'The draft.' }, 404: { description: 'No such draft.' } },
       },
       delete: {
@@ -5353,6 +5498,21 @@ async function browserContextEnsure(workspace) {
   }
 }
 
+/**
+ * A home tab in the default context, opened first when closing `closing` (or disposing a context) would
+ * leave the browser no window: Chromium quits then, and nothing here could start it again (2026-11-20).
+ */
+async function browserKeepWindow(session, closing = []) {
+  const [{ browserContextIds = [] }, { targetInfos = [] }] = await Promise.all([
+    session.send('Target.getBrowserContexts'),
+    session.send('Target.getTargets'),
+  ]);
+
+  if (browserHomeNeeded({ contextIds: browserContextIds, targets: targetInfos, closing })) {
+    await session.send('Target.createTarget', { url: BROWSER_HOME_URL });
+  }
+}
+
 /** GET /browser/contexts: each workspace's context and its tabs, the contexts nobody filed, and the default context's tabs. */
 async function browserContextsList() {
   const records = await browserContextRecords();
@@ -5388,6 +5548,7 @@ async function browserContextClose(workspace) {
   const session = await browserSession();
 
   try {
+    await browserKeepWindow(session);
     await session.send('Target.disposeBrowserContext', { browserContextId: record.id }).catch(() => {});
   } finally {
     session.close();
@@ -5407,6 +5568,7 @@ async function browserTabClose(targetId) {
   const session = await browserSession();
 
   try {
+    await browserKeepWindow(session, [targetId]);
     await session.send('Target.closeTarget', { targetId });
   } finally {
     session.close();
@@ -5435,13 +5597,49 @@ async function browserContextsGithubSync() {
   }
 }
 
+/*
+ * The shared browser's Chromium started again when it is not answering and its pod is up (2026-11-20).
+ * The image starts Chromium once, from the desktop's autostart, and nothing starts it again: a crash, or its
+ * last window closed, and every workspace was without a browser until somebody noticed (it was down from
+ * 15:28 until restarted by hand). The sweep that finds it not answering runs that autostart again, as the
+ * desktop's user in the desktop's session; the profile, and the GitHub sign-in with it, is on disk. A
+ * Chromium that is there and not answering is left alone: starting a second one on its profile breaks it.
+ */
+const BROWSER_RELAUNCH = [
+  'if ps -eo args | grep -q "[c]hromium.*--remote-debugging-port"; then echo running; exit 0; fi',
+  'cd /config && s6-setuidgid abc env -i HOME=/config USER=abc LANG=en_US.UTF-8 XDG_RUNTIME_DIR=/config/.XDG WAYLAND_DISPLAY=wayland-0 DISPLAY=:1 PATH="$PATH" CHROME_CLI="$CHROME_CLI" setsid sh -c "nohup bash /config/.config/labwc/autostart > /tmp/chromium-relaunch.log 2>&1 &"',
+  'echo started',
+].join('\n');
+
+async function browserRelaunch() {
+  const pods = await k8s(`/api/v1/namespaces/${ NAMESPACE }/pods?labelSelector=app%3Dgithub-browser`).catch(() => null);
+  const pod = (pods?.items || []).find((p) => p.status?.phase === 'Running' && !p.metadata?.deletionTimestamp);
+
+  if (!pod) {
+    return 'its pod is not running';
+  }
+
+  return (await podExec(NAMESPACE, pod.metadata.name, 'github-browser', ['/bin/sh', '-c', BROWSER_RELAUNCH], 30_000)).trim() || 'no answer';
+}
+
 /** The lease holder's sweep: idle workspaces' contexts disposed, lost ones forgotten, old strays in the default context closed. */
 async function browserContextsSweep() {
   if (!auto.holder) {
     return;
   }
   const records = await browserContextRecords();
-  const session = await browserSession();
+  let session;
+
+  try {
+    session = await browserSession();
+  } catch (e) {
+    if (e.status === 503) {
+      console.log(`[dev-api] the shared browser is not answering; starting its Chromium again: ${ await browserRelaunch().catch((x) => `could not: ${ x.message || x }`) }`);
+
+      return;
+    }
+    throw e;
+  }
 
   try {
     const [{ browserContextIds = [] }, { targetInfos = [] }] = await Promise.all([
@@ -5453,6 +5651,9 @@ async function browserContextsSweep() {
     });
 
     browserTabsFirstSeen = plan.firstSeen;
+    // Every sweep, not only one that closes something: a home window closed by hand leaves the browser
+    // one window-close (an agent's own) from quitting.
+    await browserKeepWindow(session, plan.closeTabs);
     for (const workspace of plan.dispose) {
       await session.send('Target.disposeBrowserContext', { browserContextId: records[workspace].id }).catch(() => {});
     }
@@ -10207,9 +10408,11 @@ const routes = [
     });
   }],
   ['GET', /^\/my-work\/pr\/(\d+)\/reply-drafts$/, async(m, url) => replyDrafts(await prRepoOf(url, m[1]), Number(m[1]))],
-  ['PUT', /^\/my-work\/pr\/(\d+)\/reply-drafts\/(\d+)$/, async(m, url, body) => {
+  ['PUT', /^\/my-work\/pr\/(\d+)\/reply-drafts\/(\d+)$/, async(m, url, body, req) => {
     const num = Number(m[1]);
     const repo = await prRepoOf(url, num);
+    // An agent's rewording (a workspace's call) is words the person has not seen: unjudged again.
+    const agent = !!(await callerOf(req)).workspace;
 
     return reviewDocs.turn(repo, num, async() => {
       const drafts = await replyDrafts(repo, num);
@@ -10219,12 +10422,26 @@ const routes = [
         throw failure(404, 'no such draft');
       }
       if (typeof body?.body === 'string' && body.body.trim()) {
-        draft.body = body.body.trim().slice(0, 60000);
+        const text = body.body.trim().slice(0, 60000);
+
+        if (agent && text !== draft.body) {
+          draft.status = 'pending';
+        }
+        draft.body = text;
+      }
+      // Marked good, or not, from the panel: what has to be true of every one before they are sent.
+      if (body?.status === 'approved' || body?.status === 'pending') {
+        draft.status = body.status;
       }
       await saveReplyDrafts(repo, num, drafts);
 
       return draft;
     });
+  }],
+  ['POST', /^\/my-work\/pr\/(\d+)\/reply-drafts\/send$/, async(m, url, body) => {
+    const num = Number(m[1]);
+
+    return replyDraftsSend(await prRepoOf(url, num), num, body || {});
   }],
   ['DELETE', /^\/my-work\/pr\/(\d+)\/reply-drafts\/(\d+)$/, async(m, url) => {
     const num = Number(m[1]);

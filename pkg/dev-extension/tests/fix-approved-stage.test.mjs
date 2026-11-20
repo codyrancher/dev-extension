@@ -30,7 +30,8 @@ test('Approved offers Merge and Restart CI; Merged offers neither, and a closed 
   const approved = actions.slice(actions.indexOf("    case 'approved':\n      // Approved and not merged"), actions.indexOf("    case 'merged':"));
   const merged = actions.slice(actions.indexOf("    case 'merged':"), actions.indexOf('  if (s.kind === \'review\') {'));
 
-  assert.match(approved, /primary: \{ label: 'Merge', run: 'merge' \}, tools: \[\{ label: 'Restart CI', run: 'rerunCi'/);
+  assert.match(approved, /primary: \{ label: 'Merge', run: 'merge' \}, tools: \[RESTART_CI\]/);
+  assert.match(actions, /const RESTART_CI: StageButton = \{ label: 'Restart CI', run: 'rerunCi', title: 'Run the failed jobs of every workflow run behind a failing check again' \};/);
   assert.match(merged, /headline: s\.stageLabel === 'Closed' \? 'Closed' : 'Merged'/);
   assert.match(merged, /primary: null, tools: \[\{ label: 'Delete the workspace', run: 'remove' \}\]/);
   assert.doesNotMatch(merged, /Approved|run: 'merge'/);
@@ -78,4 +79,13 @@ test('a review has the same two steps: Approved while the author merges, then Me
   assert.match(review2, /case 'approved':[\s\S]*?headline: 'Approved', detail: 'Your review is done and the author merges/);
   assert.match(review2, /case 'merged':[\s\S]*?headline: 'Merged', detail: 'Nothing is waiting on you\./);
   assert.doesNotMatch(review2, /s\.label === 'Merged'/);
+});
+
+test('Restart CI from In review on: In review and Feedback have it as well as Approved (2026-11-19)', () => {
+  const actions = read('stage-actions.ts');
+  const fix = actions.slice(actions.indexOf("    case 'review':\n      return {\n        headline: 'Waiting for a reviewer'"), actions.indexOf("    case 'merged':"));
+
+  assert.equal((fix.match(/tools: \[RESTART_CI\]/g) || []).length, 3, 'In review, Feedback and Approved');
+  assert.match(fix, /primary: \{ label: 'Ask the agent', run: 'focusAsk' \}, tools: \[RESTART_CI\]/);
+  assert.match(fix, /primary: \{ label: 'Answer the feedback', run: 'answerFeedback' \}, tools: \[RESTART_CI\]/);
 });

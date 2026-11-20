@@ -57,7 +57,7 @@ import {
   heardConversations
 } from '../conversations';
 import { conversationsCostIn } from '../conversation-cost.mjs';
-import { putArtifact, saveArtifact, devServerState, stopDevServer } from '../workspace-tools';
+import { saveArtifact, devServerState, stopDevServer } from '../workspace-tools';
 import {
   prepareWorkspaceNow, workspaceSetups, setupActive, watchSetup, retrySetup
 } from '../workspace-service';
@@ -70,8 +70,8 @@ import {
 } from '../open-discussions';
 import { readKept, writeKept } from '../page-memory.mjs';
 import {
-  startIssueFix, startPrReview, startJiraTriage, approvePr, mergePr, rerunPrCi, approvalsOf, attachToPr, submitReview, updateComment, deleteComment, holdPr, amendPrComment, amendPrReviewers, amendPrBody,
-  replyToComment, sendReplyDraft, discardReplyDraft, updateReplyDraft, commentOnPr, quoted, githubBrowserSession, editReviewComment, deleteReviewComment, amendPrReviewComment, DEFAULT_REPO
+  startIssueFix, startPrReview, startJiraTriage, approvePr, mergePr, rerunPrCi, approvalsOf, submitReview, updateComment, deleteComment, holdPr, amendPrComment, amendPrReviewers, amendPrBody,
+  replyToComment, discardReplyDraft, updateReplyDraft, markReplyDraft, sendReplyDrafts, commentOnPr, quoted, githubBrowserSession, editReviewComment, deleteReviewComment, amendPrReviewComment, DEFAULT_REPO
 } from '../reviews';
 import {
   readSkill, saveSkill, readPrompts, savePromptTemplate, resetPromptTemplate
@@ -86,9 +86,7 @@ import { watch } from '../events';
 import { watchGithubItem, githubStore } from '../github-store';
 import JiraTriage from './JiraTriage.vue';
 import AsyncButton from '@shell/components/AsyncButton';
-import {
-  deleteWorkspace, devFetch, workspaceMediaListUrl
-} from '../api';
+import { deleteWorkspace } from '../api';
 import { DEV_PRODUCT, BLANK_CLUSTER, WORKSPACES_ROUTE } from '../config/constants';
 // `this.narrow`: on a phone the conversations are a card of buttons and the chat is a sheet,
 // which is not something a media query can express.
@@ -136,6 +134,16 @@ const GITHUB_VERDICTS = ['requestChanges', 'shipWithComments', 'openApprove', 'p
  * stage's own words for each, and the review event it sends. Not "Ship it" - an approval with
  * nothing said would leave the findings just marked good behind.
  */
+/**
+ * The ways the drafted replies go out, once every one is marked good: the replies as one review, the
+ * replies and a review asked for again, or only the asking. The press sends; the rest is behind the caret.
+ */
+const REPLY_SENDS = [
+  { id: 'send', label: 'Send the replies', icon: 'icon-github' },
+  { id: 'sendRerequest', label: 'Send and re-request review', icon: 'icon-github' },
+  { id: 'rerequest', label: 'Only re-request review', icon: 'icon-github' },
+];
+
 const FINDING_VERDICTS = [
   { id: 'requestChanges', label: 'Ask for changes', event: 'REQUEST_CHANGES' },
   { id: 'shipWithComments', label: 'Ship it with comments', event: 'APPROVE' },
@@ -234,7 +242,6 @@ export default {
       replyTo:   '',
       /** The agent's draft the reply box was opened from, so posting it also clears the draft. */
       /** The draft being sent or discarded. */
-      sendingDraft:   false,
       /** Why the last Send it, Save or Discard on a draft failed, by thread: shown under it. */
       draftErrors:    {},
       /** The pending reply being edited, by its GitHub comment id; 0 for none. */
@@ -302,15 +309,15 @@ export default {
       popped:      false,
       /** The conversation being forked, by id, while its copy is being made. */
       forking:     '',
-      /** The workspace's own recordings and screenshots, for attaching to one. */
-      media:       [],
-      /** Attaching or approving, for the spinner. */
+      /** Approving, for the spinner. */
       approveBusy: '',
       /** The edited prompt templates, shared through the API, by the action's key. */
       prompts:     {},
       promptDraft: '',
       promptSaving: '',
       /** Whether the findings' Post is sending them. */
+      /** How the drafted replies are being sent, while they are (REPLY_SENDS); '' otherwise. */
+      postingReplies: '',
       /** The verdict the findings are being posted as, while they are; '' otherwise. */
       postingFindings: '',
       /** Which thread each paged section is showing, by that section's title. */
@@ -400,6 +407,11 @@ export default {
         text:  `Setting up: ${ setup.note }${ setup.error ? ` (the last try failed: ${ setup.error }; trying again)` : '' }.${ which ? ` ${ which } starts by itself when it is ready.` : '' }`,
         retry: false,
       };
+    },
+
+    /** The drafted replies' ways out, as the split button takes them. */
+    replySends() {
+      return REPLY_SENDS;
     },
 
     /** The findings pager's verdicts, as the split button takes them. */
@@ -2810,7 +2822,12 @@ export default {
       if (c.local) {
         return c.answered ? '' : c.status === 'approved' ? 'sent' : 'pending';
       }
-      if (c.pending || c.drafts?.length) {
+      // A thread with a drafted reply wears the reply's state, as a finding does: amber until it is
+      // marked good, green once it is (every one, where there are two).
+      if (c.drafts?.length) {
+        return c.drafts.every((d) => d.status === 'approved') ? 'sent' : 'pending';
+      }
+      if (c.pending) {
         return 'pending';
       }
 
@@ -2822,6 +2839,10 @@ export default {
 
       if (c.local) {
         return tone === 'sent' ? ' · approved' : tone === 'pending' ? ' · not sent yet' : '';
+      }
+
+      if (c.drafts?.length) {
+        return tone === 'sent' ? ' · reply marked good' : ' · reply to mark good';
       }
 
       return tone === 'pending' ? ' · has an unsent reply' : tone === 'sent' ? ' · your reply is sent' : ' · waiting';
@@ -2869,32 +2890,76 @@ export default {
       }
     },
 
-    /** Post an agent's draft into its thread, then off the drafts - see sendReplyDraft. */
-    async sendDraft(t) {
+    /**
+     * Mark an agent's draft good, or take the mark off - shown at once, put back if the write fails.
+     *
+     * A draft is no longer sent on its own (2026-11-19): each is marked good, and once every one is
+     * they go out together as one review (sendReplies), as the findings do.
+     */
+    async markDraft(t) {
+      const rd = t.rd;
+      const before = rd.status === 'approved' ? 'approved' : 'pending';
+      const next = before === 'approved' ? 'pending' : 'approved';
+
       if (this.msgBusy) {
         return;
       }
       this.msgBusy = t.id;
-      this.sendingDraft = true;
       this.draftError(t, '');
+      rd.status = next;
       try {
-        await sendReplyDraft(this.status.pr, t.rd, t.rd.body, this.repo);
+        await markReplyDraft(this.status.pr, rd.id, next, this.repo);
       } catch (e) {
-        this.draftError(t, `The reply was not posted: ${ e?.message || e }`);
-        this.msgBusy = 0;
-        this.sendingDraft = false;
-
-        return;
-      }
-      this.closeDraft(t);
-      // The button stays on Posting until the thread is redrawn with the reply in it, so the
-      // draft never sits there looking unsent after GitHub has it. The reply's push and the
-      // draft's both draw the column too (prPushed); this read is the one the button waits on.
-      try {
-        await this.refreshEvidence(true);
+        rd.status = before;
+        this.draftError(t, `The draft was not marked: ${ e?.message || e }`);
       } finally {
         this.msgBusy = 0;
-        this.sendingDraft = false;
+      }
+    },
+
+    /**
+     * The drafted replies in a section, and how many are marked good: every one must be before they
+     * can go out together. Null where there is none.
+     */
+    repliesToSend(section, item) {
+      if (!this.status?.pr || item?.kind !== 'comments') {
+        return null;
+      }
+      const drafts = (item.items || []).filter((c) => !c.local).flatMap((c) => c.drafts || []);
+
+      if (!drafts.length) {
+        return null;
+      }
+      const good = drafts.filter((d) => d.status === 'approved').length;
+
+      return { all: drafts.length, good, ready: good === drafts.length };
+    },
+
+    /**
+     * Every drafted reply as one review of yours, and or a review asked for again - `how` is a
+     * REPLY_SENDS id, what the split button picked. Nothing is sent one comment at a time.
+     */
+    async sendReplies(how = 'send') {
+      const pr = this.status?.pr;
+
+      if (this.postingReplies || !pr) {
+        return;
+      }
+      this.postingReplies = how;
+      this.error = '';
+      try {
+        const done = await sendReplyDrafts(pr, this.repo, how === 'send' ? {} : { rerequest: how === 'rerequest' ? 'only' : true });
+        const said = [
+          done.sent ? `${ done.sent } repl${ done.sent === 1 ? 'y' : 'ies' } sent as one review` : '',
+          done.rerequested?.length ? `review asked of ${ done.rerequested.join(', ') } again` : '',
+        ].filter(Boolean).join('; ');
+
+        this.notice = `${ said ? `${ said[0].toUpperCase() }${ said.slice(1) }` : 'Nothing was sent' } on PR #${ pr }.${ done.rerequestError ? ` The review was not asked for again: ${ done.rerequestError }` : '' }`;
+        await this.refreshEvidence(true);
+      } catch (e) {
+        this.noteError(e);
+      } finally {
+        this.postingReplies = '';
       }
     },
 
@@ -3884,73 +3949,7 @@ export default {
       if (!this.status?.pr) {
         throw new Error('This workspace is not named for a PR.');
       }
-      this.approving = { message: '', attached: [], error: '' };
-      // What is worth attaching: the recordings and screenshots, newest first - not the
-      // thousands of single frames a recording leaves behind while it is being made.
-      // Same rule as loadConversations: a failed read leaves the recordings that are already
-      // listed alone rather than replacing them with nothing.
-      const files = await devFetch(workspaceMediaListUrl(this.workspace.name))
-        .then((d) => (d?.files || [])
-          .filter((f) => !/(^|\/)(tmp-frames|frames|\.cache)[^/]*\//.test(f.path) && !/\/f\d+\.(png|jpe?g)$/.test(f.path))
-          .sort((a, b) => Number(/video/.test(b.type || '')) - Number(/video/.test(a.type || '')) || (b.mtimeMs || 0) - (a.mtimeMs || 0))
-          .slice(0, 20))
-        .catch(() => null);
-
-      if (files) {
-        this.media = files;
-      }
-    },
-
-    /** One of the workspace's own recordings onto the PR, and into the message. */
-    async attach(file) {
-      if (this.approveBusy) {
-        return;
-      }
-      this.approveBusy = file.path;
-      try {
-        // The media list is relative to the workspace's artifacts; the upload wants the path
-        // from the workspace's root, which is where `putArtifact` already puts its own.
-        const path = file.path.startsWith('artifacts/') ? file.path : `artifacts/${ file.path }`;
-        const { embed, name } = await attachToPr(this.status.pr, path, this.repo);
-        const message = this.approving.message;
-
-        this.approving = {
-          ...this.approving,
-          message:  `${ message }${ !message || message.endsWith('\n') ? '' : '\n\n' }${ embed }\n`,
-          attached: [...this.approving.attached, name],
-          error:    '',
-        };
-      } catch (e) {
-        this.approving = { ...this.approving, error: e?.message || String(e) };
-      } finally {
-        this.approveBusy = '';
-      }
-    },
-
-    /** Something from the person's own machine: into the workspace, then onto the PR. */
-    async attachFile(event) {
-      const file = event.target?.files?.[0];
-
-      if (!file) {
-        return;
-      }
-      event.target.value = '';
-      this.approveBusy = file.name;
-      try {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        let binary = '';
-
-        for (let i = 0; i < bytes.length; i += 8192) {
-          binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-        }
-        const rel = await putArtifact(this.workspace.name, file.name, btoa(binary));
-
-        this.approveBusy = '';
-        await this.attach({ path: rel, name: file.name });
-      } catch (e) {
-        this.approving = { ...this.approving, error: e?.message || String(e) };
-        this.approveBusy = '';
-      }
+      this.approving = { message: '', error: '' };
     },
 
     async approve() {
@@ -4884,7 +4883,7 @@ export default {
                 class="workspace-rail__comments-head"
               />
               <div
-                v-if="(item.paged && item.items.length > 1) || findingsToPost(shownSection, item)"
+                v-if="(item.paged && item.items.length > 1) || findingsToPost(shownSection, item) || repliesToSend(shownSection, item)"
                 class="workspace-rail__pager"
               >
                 <template v-if="item.paged && item.items.length > 1">
@@ -4950,6 +4949,35 @@ export default {
                       class="icon icon-spinner icon-spin"
                     />
                     {{ postingFindings ? 'Posting…' : findingVerdictLabel }}
+                  </SplitButton>
+                </span>
+                <!--
+                  The drafted replies, sent together: once every one is marked good, one review
+                  with all of them in their threads, and or a review asked for again. Until then it
+                  says how far through they are, as the findings' does.
+                -->
+                <span
+                  v-if="repliesToSend(shownSection, item)"
+                  class="workspace-rail__post"
+                  data-testid="dev-replies-post"
+                >
+                  <span class="workspace-rail__post-count">{{ repliesToSend(shownSection, item).good }} of {{ repliesToSend(shownSection, item).all }} replies marked good</span>
+                  <SplitButton
+                    v-if="repliesToSend(shownSection, item).ready"
+                    :options="replySends"
+                    value="send"
+                    label="Send the replies"
+                    :disabled="!!postingReplies"
+                    variant="primary"
+                    class="workspace-rail__post-verdict"
+                    data-testid="dev-replies-send"
+                    @pick="sendReplies"
+                  >
+                    <i
+                      v-if="postingReplies"
+                      class="icon icon-spinner icon-spin"
+                    />
+                    {{ postingReplies ? 'Sending…' : 'Send the replies' }}
                   </SplitButton>
                 </span>
               </div>
@@ -5060,7 +5088,7 @@ export default {
                       // A reply of yours that is drafted and not submitted. It sits in the
                       // thread where you wrote it, dimmed and dashed, so it is plainly not the
                       // same thing as a message the other person can see.
-                      { 'workspace-rail__msg--draft': t.pending || t.rd },
+                      { 'workspace-rail__msg--draft': t.pending || t.rd, 'workspace-rail__msg--good': t.rd && t.rd.status === 'approved' },
                       // Not on a local finding: the edge above already says where it stands,
                       // and two borders arguing about one comment is how neither gets read.
                       { 'workspace-rail__msg--flag': !c.local && !t.pending && !t.rd && (t.isNew || (!c.answered && k === c.thread.length - 1)) },
@@ -5085,9 +5113,10 @@ export default {
                       >pending</span>
                       <span
                         v-if="t.rd"
-                        class="workspace-rail__tag workspace-rail__tag--draft"
-                        title="Drafted for you to send. Nothing is on GitHub until you press Send it."
-                      >draft · not posted</span>
+                        class="workspace-rail__tag"
+                        :class="t.rd.status === 'approved' ? 'workspace-rail__tag--good' : 'workspace-rail__tag--draft'"
+                        title="Drafted for you to send. Nothing is on GitHub until every reply is marked good and they are sent together."
+                      >{{ t.rd.status === 'approved' ? 'draft · marked good' : 'draft · not posted' }}</span>
                       <!--
                         Quote this message into the reply box, GitHub's own Quote reply. On
                         the message rather than on the thread, because which message is being
@@ -5147,9 +5176,10 @@ export default {
                       agent before it goes out with the review.
                     -->
                     <!--
-                      An agent's draft: Send it is the one that matters, so it leads. Edit saves
-                      back into the draft rather than posting; Discuss talks the wording over
-                      with the agent, which may rewrite the draft but never send it.
+                      An agent's draft: marked good, as a finding is, and sent with every other
+                      once all are (the pager's Send the replies) - never on its own. Edit saves
+                      back into the draft; Discuss talks the wording over with the agent, which may
+                      rewrite the draft (making it unjudged again) but never send it.
                     -->
                     <div
                       v-if="t.rd && editingMsg !== t.id"
@@ -5157,13 +5187,12 @@ export default {
                     >
                       <PrButton
                         size="sm"
-                        variant="primary"
-                        data-testid="dev-draft-send"
+                        :variant="t.rd.status === 'approved' ? 'success' : 'primary'"
+                        data-testid="dev-draft-good"
                         :disabled="msgBusy === t.id"
-                        :waiting="msgBusy === t.id && sendingDraft"
-                        @click="sendDraft(t)"
+                        @click="markDraft(t)"
                       >
-                        {{ msgBusy === t.id && sendingDraft ? 'Posting…' : 'Send it' }}
+                        {{ t.rd.status === 'approved' ? 'Marked good' : 'Mark good' }}
                       </PrButton>
                       <PrButton
                         size="sm"
@@ -5513,7 +5542,10 @@ export default {
         </div>
       </DevModal>
 
-      <!-- The approval: what it says, and the evidence that goes with it. -->
+      <!--
+        The approval and what it says. It had an Attach section (the workspace's recordings, or a file
+        from this machine, uploaded and embedded in the message); taken out 2026-11-20, unused.
+      -->
       <DevModal
         v-if="approving"
         size="medium"
@@ -5544,69 +5576,10 @@ export default {
             <textarea
               v-model="approving.message"
               class="workspace-rail__prompt-edit"
-              placeholder="What convinced you. Markdown, and anything you attach below lands here."
+              placeholder="What convinced you. Markdown."
             />
-            <p class="workspace-rail__detail">Goes on the PR as the approval's body. Leave it empty to approve without a word.</p>
           </Section>
 
-          <Section
-            level="4"
-            title="Attach"
-            gap="3"
-          >
-            <template #badges>
-              <span
-                v-if="approving.attached.length"
-                class="workspace-rail__tag"
-              >{{ approving.attached.length }} attached</span>
-            </template>
-            <p class="workspace-rail__detail">The workspace's own recordings and screenshots - what the agent made while reviewing - or a file from this machine. Each one is uploaded to GitHub and embedded in the message.</p>
-            <div class="workspace-rail__group-buttons">
-              <RcButton
-                variant="secondary"
-                :disabled="!!approveBusy"
-                @click="$refs.approveFile.click()"
-              >
-                From this machine…
-              </RcButton>
-              <input
-                ref="approveFile"
-                type="file"
-                accept="image/*,video/*"
-                class="workspace-rail__file"
-                @change="attachFile"
-              >
-            </div>
-            <ul
-              v-if="media.length"
-              class="workspace-rail__list workspace-rail__list--plain"
-            >
-              <li
-                v-for="f in media"
-                :key="f.path"
-                class="workspace-rail__media-row"
-              >
-                <button
-                  type="button"
-                  class="workspace-rail__page-step"
-                  :disabled="!!approveBusy"
-                  @click="attach(f)"
-                >
-                  <i
-                    v-if="approveBusy === f.path"
-                    class="icon icon-spinner icon-spin"
-                  />
-                  Attach
-                </button>
-                <code>{{ f.path }}</code>
-                <span class="workspace-rail__when">{{ ago(new Date(f.mtimeMs).toISOString()) }}</span>
-              </li>
-            </ul>
-            <p
-              v-else
-              class="workspace-rail__empty"
-            >This workspace has no recordings yet.</p>
-          </Section>
 
         </div>
         <!--
@@ -6639,6 +6612,12 @@ export default {
     opacity:       0.88;
   }
 
+  // A drafted reply marked good: green on the left, as a finding marked good is.
+  &__msg--draft.workspace-rail__msg--good {
+    border-left-color: var(--pr-success);
+    opacity:           1;
+  }
+
   // What the person still has to deal with: new since the last round, or unanswered.
   &__msg--flag {
     border-color: var(--pr-warning);
@@ -7012,6 +6991,7 @@ export default {
     // Drafted, not submitted: the one state where the thing beside the tag is visible to
     // nobody but the person reading it.
     &--draft { background: var(--pr-warning-fill); color: var(--pr-warning); }
+    &--good { background: var(--pr-success-fill); color: var(--pr-success); }
   }
 
   /*

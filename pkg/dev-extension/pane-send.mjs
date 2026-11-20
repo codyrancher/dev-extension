@@ -64,6 +64,17 @@ export function paneSendScript({
 
   return [
     `done_() { rm -f ${ file } ${ frag }; echo "$1"; exit 0; }`,
+    /*
+     * The composer, and only the composer, is where the probe is looked for (2026-11-19).
+     *
+     * Antigravity writes the message into its transcript as it takes it, so the probe was still on
+     * screen after a send that worked; and it has no hook log to say SENT first. Every agy send came
+     * back STUCK, and the page kept the message in the box after it was in the conversation. Both
+     * CLIs draw the composer as the `>` or `❯` line under a rule, down to the next rule: that is
+     * what `composer` prints. A screen with no such box (an older claude's rounded one) is looked
+     * at whole, as before.
+     */
+    'composer() { printf \'%s\\n\' "$1" | awk \'/^ *───/ { if (c) exit; r = 1; next } { if (r && !c && $0 ~ /^ *(>|❯)/) c = 1; if (c) print; r = 0 }\'; }',
     ...agentCheck,
     // How long the hook's log is before anything is pasted, so a line appended to it below is
     // this prompt being accepted and not one from a minute ago.
@@ -88,7 +99,8 @@ export function paneSendScript({
     ...took,
     `  screen=$(${ tmux } capture-pane -p -t ${ pane } 2>/dev/null) || done_ NOPANE`,
     `  [ "$(printf '%s\\n' "$screen" | tail -6)" = "$start" ] || moved=yes`,
-    `  if printf '%s\\n' "$screen" | grep -qF -f ${ frag }; then`,
+    '  box=$(composer "$screen"); [ -n "$box" ] || box=$screen',
+    `  if printf '%s\\n' "$box" | grep -qF -f ${ frag }; then`,
     '    seen=yes',
     // It was on screen and is not now, and the composer is the only place it was: entered.
     '  elif [ "$seen" = yes ]; then',

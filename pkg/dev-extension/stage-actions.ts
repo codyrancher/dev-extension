@@ -52,6 +52,9 @@ export interface StageAction {
  * @param issue the issue a fix workspace is named for, 0 for none
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+/** Restart CI: the failed jobs of every workflow run behind a failing check, run again. A fix's In review, Feedback and Approved. */
+const RESTART_CI: StageButton = { label: 'Restart CI', run: 'rerunCi', title: 'Run the failed jobs of every workflow run behind a failing check again' };
+
 export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0): StageAction | null {
   if (s.kind === 'fix') {
     switch (stage) {
@@ -105,22 +108,24 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0):
         // into a box the reader can already see is a button that reads as another decision.
         headline: 'The draft PR is ready for you to read', detail: 'Read the description and the change on the left. Marking it ready is yours; so is the reviewer, on GitHub.', primary: { label: 'Mark ready for review', run: 'markReady' }, tools: [],
       };
+    // From In review on, a red CI is restarted here rather than on GitHub (2026-11-19): it was Approved's
+    // alone, and a flake on a PR waiting for review or answering feedback had to be rerun by hand.
     case 'review':
       return {
-        headline: 'Waiting for a reviewer', detail: 'Nothing here is yours until someone comments. The agent can still be asked for something meanwhile.', primary: { label: 'Ask the agent', run: 'focusAsk' }, tools: [],
+        headline: 'Waiting for a reviewer', detail: 'Nothing here is yours until someone comments. The agent can still be asked for something meanwhile; Restart CI runs the failed jobs again.', primary: { label: 'Ask the agent', run: 'focusAsk' }, tools: [RESTART_CI],
       };
     case 'feedback':
       // Only the primary. Answering the feedback already re-verifies before it pushes, so a separate
       // "Re-verify" was the second half of the primary offered on its own; and "Ask the agent"
       // only moved the cursor into the conversation box that is already on the page below.
       return {
-        headline: 'Reviewers left comments after your last push', detail: 'The agent reads each comment, answers or changes the code, re-verifies and pushes. You read its report before anything else happens.', primary: { label: 'Answer the feedback', run: 'answerFeedback' }, tools: [],
+        headline: 'Reviewers left comments after your last push', detail: 'The agent reads each comment, answers or changes the code, re-verifies and pushes. You read its report before anything else happens.', primary: { label: 'Answer the feedback', run: 'answerFeedback' }, tools: [RESTART_CI],
       };
     case 'approved':
       // Approved and not merged: the merge is the person's, and it waits on CI. Merge refuses while
       // CI is red or still running, so a red run is restarted here rather than on GitHub.
       return {
-        headline: 'Approved, and ready to merge', detail: 'The review is done. Merging squashes the branch once CI is green; Restart CI runs the failed jobs again. The CI state is under For review.', primary: { label: 'Merge', run: 'merge' }, tools: [{ label: 'Restart CI', run: 'rerunCi', title: 'Run the failed jobs of every workflow run behind a failing check again' }],
+        headline: 'Approved, and ready to merge', detail: 'The review is done. Merging squashes the branch once CI is green; Restart CI runs the failed jobs again. The CI state is under For review.', primary: { label: 'Merge', run: 'merge' }, tools: [RESTART_CI],
       };
     case 'merged':
       // Merged is not the end of the conversation. The agent that did the work is the one

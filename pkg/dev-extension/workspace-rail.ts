@@ -202,7 +202,7 @@ export interface Comment {
    */
   fresh?: boolean;
   /** Replies an agent drafted into this thread, for you to send. See dev-api's `reply-draft`. */
-  drafts?: { id: number; inReplyTo: number; body: string; html: string; who: string; at: string }[];
+  drafts?: { id: number; inReplyTo: number; body: string; html: string; who: string; at: string; status: 'pending' | 'approved' }[];
   /** The PR's head, for reading more of the file around the hunk. */
   headSha: string;
   /** GitHub's position in the diff, for its order. */
@@ -639,7 +639,7 @@ function threads(d: Json, since = 0, kinds: Record<string, string> = {}): Commen
     const drafts = (d.replyDrafts || [])
       .filter((r: Json) => ids.has(Number(r.in_reply_to)))
       .map((r: Json) => ({
-        id: Number(r.id), inReplyTo: Number(r.in_reply_to), body: String(r.body || ''), html: renderBody(String(r.body || ''), kinds, undefined, repo), who: r.author || 'agent', at: r.created_at || '',
+        id: Number(r.id), inReplyTo: Number(r.in_reply_to), body: String(r.body || ''), html: renderBody(String(r.body || ''), kinds, undefined, repo), who: r.author || 'agent', at: r.created_at || '', status: r.status === 'approved' ? 'approved' as const : 'pending' as const,
       }));
 
     return {

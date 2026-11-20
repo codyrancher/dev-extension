@@ -1104,6 +1104,7 @@ const WRITES = [
   ['POST /github/write', true], ['POST /github/refresh', true], ['POST /my-work/queue/refresh', true],
   ['POST /my-work/pr/1/comments', true], ['PUT /my-work/pr/1/comments/2', true], ['DELETE /my-work/pr/1/comments/2', true],
   ['POST /my-work/pr/1/reply-draft', true], ['PUT /my-work/pr/1/reply-drafts/2', true], ['DELETE /my-work/pr/1/reply-drafts/2', true],
+  ['POST /my-work/pr/1/reply-drafts/send', true],
   ['POST /my-work/jira/SURE-1/recommendation', true], ['POST /my-work/jira/SURE-1/recommendation/github', true], ['PUT /my-work/jira/SURE-1/recommendation', true],
   ['POST /my-work/jira/SURE-1/recommendation/dismiss', true], ['POST /my-work/jira/SURE-1/apply', true], ['POST /my-work/jira/SURE-1/attach', true],
   ['POST /my-work/jira/SURE-1/run/triage', true], ['DELETE /my-work/jira/changes', true],

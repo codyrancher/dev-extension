@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   githubCookieParams, githubSessionValue, browserContextsView, browserContextsSweepPlan, BROWSER_CONTEXT_IDLE_MS, BROWSER_STRAY_TAB_MS,
-  BROWSER_CONTEXT_NAME, BROWSER_TARGET_ID,
+  BROWSER_CONTEXT_NAME, BROWSER_TARGET_ID, browserHomeNeeded, BROWSER_HOME_URL,
 } from '../dev-api/browser-contexts.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
 
@@ -77,7 +77,7 @@ test('the Tools page\'s view: each workspace\'s tabs, the unfiled contexts, and 
   assert.deepEqual(view.shared.map((t) => t.id), ['T3'], 'pages only');
 });
 
-test('a sweep: an idle context closed with its tabs, a lost one forgotten, old strays closed but never the last tab or a sign-in', () => {
+test('a sweep: an idle context closed with its tabs, a lost one forgotten, old strays closed but never the oldest tab or a sign-in', () => {
   const now = Date.parse('2026-11-19T12:00:00Z');
   const records = {
     idle:  { id: 'A', used: new Date(now - BROWSER_CONTEXT_IDLE_MS - 1).toISOString() },
@@ -91,21 +91,46 @@ test('a sweep: an idle context closed with its tabs, a lost one forgotten, old s
   const plan = browserContextsSweepPlan({
     records,
     contextIds: ['A', 'B'],
-    targets:    [page('OLD1', 'https://rancher/'), page('LOGIN', 'https://github.com/login'), page('OLD2', 'https://github.com/pulls'), page('NEW', 'https://x/')],
+    targets:    [page('HOME', 'https://github.com/'), page('LOGIN', 'https://github.com/login'), page('OLD2', 'https://github.com/pulls'), page('NEW', 'https://x/')],
     firstSeen:  {
-      OLD1: old, LOGIN: old, OLD2: old,
+      HOME: old - 60_000, LOGIN: old, OLD2: old,
     },
     now,
   });
 
   assert.deepEqual(plan.dispose, ['idle']);
   assert.deepEqual(plan.forget, ['gone']);
-  assert.deepEqual(plan.closeTabs, ['OLD1', 'OLD2'], 'a sign-in in progress is left alone');
+  // The oldest is the browser's home tab, kept (2026-11-20): keeping the newest kept a screenshot's tab that
+  // closed itself after the sweep closed the home tab, and Chromium quit with its last window.
+  assert.deepEqual(plan.closeTabs, ['OLD2'], 'the home tab kept, and a sign-in in progress left alone');
   assert.equal(plan.firstSeen.NEW, now, 'first seen now, carried to the next sweep');
 
   const alone = browserContextsSweepPlan({ targets: [page('ONLY', 'https://x/')], firstSeen: { ONLY: old }, now });
 
   assert.deepEqual(alone.closeTabs, [], 'the browser\'s last tab is its window');
+});
+
+test('the browser always keeps a window: a home tab first when nothing else would be left in the default context', () => {
+  const page = (targetId, ctx = 'DEFAULT') => ({ targetId, type: 'page', browserContextId: ctx });
+
+  assert.equal(browserHomeNeeded({ contextIds: ['A'], targets: [page('T1', 'A')] }), true, 'only a workspace\'s window, which the sweep may close');
+  assert.equal(browserHomeNeeded({ contextIds: ['A'], targets: [page('H'), page('T1', 'A')] }), false);
+  assert.equal(browserHomeNeeded({ contextIds: [], targets: [page('H')], closing: ['H'] }), true, 'closing the last one');
+  assert.equal(BROWSER_HOME_URL, 'https://github.com/');
+
+  const server = read('dev-api/server.mjs');
+
+  assert.match(server, /await browserKeepWindow\(session\);\n\s+await session\.send\('Target\.disposeBrowserContext'/, 'before a context is closed from Tools');
+  assert.match(server, /await browserKeepWindow\(session, \[targetId\]\);\n\s+await session\.send\('Target\.closeTarget'/, 'before a tab is');
+  assert.match(server, /browserTabsFirstSeen = plan\.firstSeen;\n[^\n]*\n[^\n]*\n\s+await browserKeepWindow\(session, plan\.closeTabs\);/, 'every sweep');
+});
+
+test('a Chromium that is gone is started again by the sweep, as the desktop starts it; one that is there is left alone', () => {
+  const server = read('dev-api/server.mjs');
+
+  assert.match(server, /if ps -eo args \| grep -q "\[c\]hromium\.\*--remote-debugging-port"; then echo running; exit 0; fi/);
+  assert.match(server, /s6-setuidgid abc env -i HOME=\/config[^']*setsid sh -c "nohup bash \/config\/\.config\/labwc\/autostart/);
+  assert.match(server, /if \(e\.status === 503\) \{\n\s+console\.log\(`\[dev-api\] the shared browser is not answering; starting its Chromium again: \$\{ await browserRelaunch\(\)/);
 });
 
 test('names and ids are checked before they reach the browser', () => {

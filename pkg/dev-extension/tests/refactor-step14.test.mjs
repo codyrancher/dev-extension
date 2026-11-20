@@ -1023,7 +1023,7 @@ test('the aggregator forwards a review\'s keyed writes and its submit, and still
   const source = read('ui-aggregator-api/dev-api-writes.mjs');
 
   assert.match(source, /':p': {2}'\(\?:\[\\\\w\.-\]\+\/\[\\\\w\.-\]\+\/\)\?\\\\d\+',/);
-  assert.match(source, /'POST \/my-work\/pr\/:p\/\(comments\|review-run\|upload\|review\/submit\)', 'PUT\|DELETE \/my-work\/pr\/:p\/\(comments\|reply-drafts\)\/:n',/);
+  assert.match(source, /'POST \/my-work\/pr\/:p\/\(comments\|review-run\|upload\|review\/submit\|reply-drafts\/send\)', 'PUT\|DELETE \/my-work\/pr\/:p\/\(comments\|reply-drafts\)\/:n',/);
   // One since (2026-11-19): the GitHub sign-in prompt's "not now", beside the VPN's (widened the same day to its
   // sign-in, code and cancel). And one more: closing a workspace's browser context, or one tab, from Tools.
   assert.equal(UI_AGG_DEV_API_WRITES.length, 37, 'no entry added: two widened');

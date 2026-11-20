@@ -21,6 +21,8 @@
 //   - the shared browser's GitHub sign-in asked for, as the VPN's login is (2026-11-19): server.mjs's
 //     `GITHUB_SIGNIN_DOC` to the end of `browserContextsSweep`, which since the same day also holds the sign-in made
 //     from the prompt (`githubLogin`) and a browser context per workspace (`BROWSER_CONTEXTS_DOC` on);
+//   - the drafted replies sent together as one review (2026-11-19): server.mjs's `REPLY_THREADS_QUERY` to the end of
+//     `replyDraftsRerequest`;
 //   - the sign-in's driver (github-login.mjs: `GITHUB_LOGIN_TTL_MS` to the end of `githubLoginDriver`) and the
 //     contexts' pure half (browser-contexts.mjs: `BROWSER_CONTEXT_IDLE_MS` to the end of `browserContextsSweepPlan`).
 //
@@ -49,19 +51,20 @@
  * OpenAPI entries, its watch's floor and the upload's two asks (1,758): 7,102 in all. Then the sign-in from the prompt and
  * the browser contexts: their seven routes, OpenAPI entries, the contexts' watch floor, the sweep's timer and the
  * cookie check taking GitHub's `logged_in` first (3,598):
- * 10,700 in all. Held a little above.
+ * 10,700 in all. Then the drafted replies marked good and sent together: the send's route and OpenAPI entry, and the
+ * draft's PUT taking a status and making an agent's rewording unjudged (1,409): 12,109 in all. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 10_760;
+export const AFTER_P5B_SCATTERED = 12_160;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
  * Rancher forwards only the principals of the provider the session was made with (kube-writes.mjs). 44 bytes. Then
  * the page's "not now" on the GitHub sign-in prompt in its allowlist (`POST /github/signin/dismiss`), 31: 75. Then that
  * entry widened to the sign-in made from the prompt (`(dismiss|login|otp|cancel)`) and closing a workspace's browser
- * context or a tab from Tools (`DELETE /browser/(contexts|tabs)/:id`), 58: 133. The pins that hold it as step 14 left
- * it subtract this.
+ * context or a tab from Tools (`DELETE /browser/(contexts|tabs)/:id`), 58: 133. Then the drafted replies sent together
+ * (`reply-drafts/send` among a pull request's POSTs), 18: 151. The pins that hold it as step 14 left it subtract this.
  */
-export const AFTER_P5B_AGGREGATOR = 133;
+export const AFTER_P5B_AGGREGATOR = 151;
 
 /** The bytes of `src` from `from` to the end of the function that starts at `last`, which must come after it. */
 function afterP5bPiece(src, from, last) {
@@ -99,6 +102,7 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'function strataPutTableRow(', 'function strataPutTableRow(')
     + afterP5bPiece(src, 'function automationEventNames(', 'function automationEventNames(')
     + afterP5bPiece(src, 'const GITHUB_SIGNIN_DOC = ', 'async function browserContextsSweep(')
+    + afterP5bPiece(src, 'const REPLY_THREADS_QUERY = ', 'async function replyDraftsRerequest(')
     + afterP5bPiece(src, 'const BROWSER_CONTEXT_IDLE_MS = ', 'function browserContextsSweepPlan(')
     + afterP5bPiece(src, 'const GITHUB_LOGIN_TTL_MS = ', 'function githubLoginDriver(');
 }

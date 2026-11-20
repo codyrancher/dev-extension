@@ -414,18 +414,22 @@ export interface ReplyDraft {
   id: number;
   inReplyTo: number;
   body: string;
+  /** Marked good in the panel ('approved'), which every draft must be before they are sent together. */
+  status?: 'pending' | 'approved';
+}
+
+/** Mark a drafted reply good, or take the mark off. Nothing is posted. */
+export async function markReplyDraft(num: number, id: number, status: 'pending' | 'approved', repo = DEFAULT_REPO): Promise<void> {
+  await api(prPath(repo, num, `/reply-drafts/${ id }`), { method: 'PUT', body: JSON.stringify({ status }) });
 }
 
 /**
- * Send an agent's drafted reply: into its thread on GitHub now, then off the drafts. In that
- * order, so a send that fails leaves the draft where it was rather than losing it.
+ * Every drafted reply, each marked good, posted together as one review of yours (dev-api's
+ * replyDraftsSend); `rerequest` also asks the reviewers who commented or asked for changes to review
+ * again, and `'only'` does just that.
  */
-export async function sendReplyDraft(num: number, draft: ReplyDraft, body = draft.body, repo = DEFAULT_REPO): Promise<{ id: number; url: string }> {
-  const sent = await replyToComment(num, draft.inReplyTo, body, repo);
-
-  await discardReplyDraft(num, draft.id, repo);
-
-  return sent;
+export async function sendReplyDrafts(num: number, repo: string, opts: { rerequest?: boolean | 'only'; body?: string } = {}): Promise<{ sent: number; url: string; rerequested: string[]; rerequestError?: string }> {
+  return api(prPath(repo, num, '/reply-drafts/send'), { method: 'POST', body: JSON.stringify(opts) });
 }
 
 /** Change a drafted reply's wording. It stays a draft: this posts nothing. */
@@ -1148,25 +1152,4 @@ export async function dependabotData(repo = DEFAULT_REPO): Promise<Json> {
 }
 
 export { listConversations };
-
-/**
- * One file from a workspace onto GitHub's `user-attachments`, as the markdown that embeds it:
- * an image inline, a recording as the bare URL GitHub turns into a player.
- *
- * The upload goes through the shared signed-in browser (the in-cluster API does it) because
- * `user-attachments` is a browser flow, not an API one.
- */
-export async function attachToPr(num: number, path: string, repo = DEFAULT_REPO): Promise<{ href: string; embed: string; name: string; kind: string }> {
-  const result = await api(prPath(repo, num, '/upload'), { method: 'POST', body: JSON.stringify({ path, repo }) }) as Json;
-  const href = result?.href || '';
-
-  if (!href) {
-    throw new Error(`${ path } could not be uploaded to GitHub.`);
-  }
-  const name = result.name || path.split('/').pop() || 'attachment';
-
-  return {
-    href, name, kind: result.kind || '', embed: result.kind === 'video' ? href : `![${ name }](${ href })`,
-  };
-}
 
