@@ -105,6 +105,21 @@ function autoGrow(): void {
   el.style.height = `${ el.scrollHeight }px`;
 }
 
+function scrollSelected(): void {
+  const list = menuList.value;
+  const item = list?.querySelector?.('.box__item--on');
+
+  if (!list || !item) {
+    return;
+  }
+  if (index.value === 0) {
+    list.scrollTop = 0;
+
+    return;
+  }
+  item.scrollIntoView?.({ block: 'nearest' });
+}
+
 watch(() => props.modelValue, (now, before) => {
   index.value = 0;
   if (!now.startsWith('/') || now.slice(0, 1) !== before.slice(0, 1)) {
@@ -113,6 +128,7 @@ watch(() => props.modelValue, (now, before) => {
   nextTick(() => {
     autoGrow();
     syncLayer();
+    scrollSelected();
   });
 });
 
@@ -135,9 +151,7 @@ function move(by: number): void {
   const n = props.matches?.length || 0;
 
   index.value = n ? (index.value + by + n) % n : 0;
-  nextTick(() => {
-    menuList.value?.querySelector?.('.box__item--on')?.scrollIntoView?.({ block: 'nearest' });
-  });
+  nextTick(scrollSelected);
 }
 
 function pick(command: ChatCommand | undefined): void {

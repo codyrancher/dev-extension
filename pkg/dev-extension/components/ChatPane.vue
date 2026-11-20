@@ -239,7 +239,10 @@ export default {
       if (!now.startsWith('/') || now.slice(0, 1) !== before.slice(0, 1)) {
         this.slashDismissed = false;
       }
-      this.$nextTick(this.autoGrow);
+      this.$nextTick(() => {
+        this.autoGrow();
+        this.scrollSlashSelected();
+      });
     },
 
     /**
@@ -516,13 +519,26 @@ export default {
       }
     },
 
+    scrollSlashSelected() {
+      const list = this.$refs.slashList;
+      const item = list?.querySelector?.('.mc-chat__slash-item--on');
+
+      if (!list || !item) {
+        return;
+      }
+      if (this.slashIndex === 0) {
+        list.scrollTop = 0;
+
+        return;
+      }
+      item.scrollIntoView?.({ block: 'nearest' });
+    },
+
     moveSlash(direction) {
       const n = this.slashMatches.length;
 
       this.slashIndex = n ? (this.slashIndex + direction + n) % n : 0;
-      this.$nextTick(() => {
-        this.$refs.slashList?.querySelector?.('.mc-chat__slash-item--on')?.scrollIntoView?.({ block: 'nearest' });
-      });
+      this.$nextTick(() => this.scrollSlashSelected());
     },
 
     /** Put a command in the box in place of the name being typed, ready for its argument. */
@@ -2776,7 +2792,7 @@ export default {
     margin:        0;
     padding:       3px;
     list-style:    none;
-    max-height:    40vh;
+    max-height:    min(40vh, 220px);
     overflow:      auto;
     border:        1px solid var(--border);
     border-bottom: 0;
