@@ -62,7 +62,7 @@ test('a request is checked and put in one shape', () => {
   assert.equal(r.title, 'Fix the thing');
   assert.equal(r.create, true);
   assert.deepEqual(r.message, {
-    prompt: 'Review it', title: 'Review #123', conversation: '', from: '', context: '', cli: '', find: 'title', open: 'send', template: '', pr: null, issue: null, newTitle: '', once: '',
+    prompt: 'Review it', launch: {}, title: 'Review #123', conversation: '', from: '', context: '', cli: '', find: 'title', open: 'send', template: '', pr: null, issue: null, newTitle: '', once: '',
   });
   assert.equal(setupRequest({ name: 'x', create: false }).create, false);
   assert.equal(setupRequest({ name: 'x' }).message, null, 'no message: a workspace with nothing started in it');
@@ -269,6 +269,9 @@ function conversationIn(existing = []) {
 
       return { ok: true, text: list.map((c) => `${ c.id }\t${ c.title }\t\n`).join('') };
     },
+    launchOfAsk:     async(cli, asked = {}) => ({
+      cli, model: '', effort: '', mode: '', ...asked,
+    }),
     newConversation: async({ workspace, location, title }) => {
       const id = `p-${ workspace }${ location ? `_${ location }` : '' }-${ list.length + 1 }`;
 
@@ -772,8 +775,8 @@ test('every button that starts work starts it through dev-api, with its first me
 test('a stopped conversation sent something is resumed with it, not without it', () => {
   const session = read('seed/claude-session.sh');
 
-  assert.match(session, /claude --dangerously-skip-permissions --resume "\$CONVERSATION" "\$\{OPEN\[@\]\}"/);
-  assert.match(session, /claude --dangerously-skip-permissions --continue "\$\{OPEN\[@\]\}"/);
+  assert.match(session, /claude "\$\{LAUNCH\[@\]\}" --resume "\$CONVERSATION" "\$\{OPEN\[@\]\}"/);
+  assert.match(session, /claude "\$\{LAUNCH\[@\]\}" --continue "\$\{OPEN\[@\]\}"/);
 });
 
 test('the routes are there, and the setups are pushed and swept', () => {

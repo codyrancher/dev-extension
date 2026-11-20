@@ -211,9 +211,44 @@ own_conversation() {
 BRAIN_BEFORE="$HOME/.agy-brain-$$.before"
 trap 'rm -f "$BRAIN_BEFORE"' EXIT
 
+# A state file of this pane's own, written as each agy starts, as claude's SessionStart hook writes one.
+#
+# agy fires no hooks, so a pane holding it never had one, and the conversation listing is keyed on state
+# files: a new agy conversation had no row and read "not running" while it ran, and one in a reused id had
+# the previous claude's file, which the listing rightly discards as another generation's (2026-11-20).
+STATE=""
+[ -n "$IDFILE" ] && STATE="${IDFILE%.id}.state.json"
+
+mark_started() {
+  [ -n "$STATE" ] || return 0
+  printf '{"event":"SessionStart","at":"%s","sessionId":"%s","transcript":"","cwd":"%s","pid":%s,"cli":"agy"}' \
+    "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$CONVERSATION" "$(pwd)" "$" > "$STATE.tmp" 2>/dev/null &&
+    mv -f "$STATE.tmp" "$STATE" 2>/dev/null || true
+}
+
+# What this conversation was made to start with (launch-options.mjs), as shell.sh hands it over.
+#
+# As agy 1.5.13 takes them, measured on 2026-11-20: `--model=<id>` and `--effort=<level>` only with an
+# equals sign, and the two together cancel each other - the pane came up on settings.json's model at its
+# effort. An id carries its effort (`gemini-4-carbon-high`), so with both the effort goes into the id; an id
+# agy does not have is ignored as quietly, which is why the pickers offer only a model's own efforts.
+LAUNCH=(--dangerously-skip-permissions)
+AGY_MODEL=${MC_MODEL:-}
+if [ -n "$AGY_MODEL" ] && [ -n "${MC_EFFORT:-}" ]; then
+  case "$AGY_MODEL" in *-low|*-medium|*-high|*-xhigh|*-max) AGY_MODEL="${AGY_MODEL%-*}-$MC_EFFORT" ;; esac
+fi
+if [ -n "$AGY_MODEL" ]; then
+  LAUNCH+=("--model=$AGY_MODEL")
+elif [ -n "${MC_EFFORT:-}" ]; then
+  LAUNCH+=("--effort=$MC_EFFORT")
+fi
+[ -n "${MC_MODE:-}" ] && LAUNCH+=(--mode "$MC_MODE")
+
 STARTS=0
 
 while true; do
+  mark_started
+
   # Nothing is adopted from the map before agy runs.
   #
   # The map is keyed by working directory and every conversation here shares one, so its entry
@@ -258,10 +293,10 @@ while true; do
     # By id, falling back to a fresh session: a conversation the brain no longer holds - a home
     # that was cleared, an id written by a pane that died before its first turn - must not leave
     # the pane dead on an error.
-    agy --dangerously-skip-permissions --conversation "$CONVERSATION" "${OPEN[@]}" 2>/dev/null ||
-      agy --dangerously-skip-permissions "${OPEN[@]}"
+    agy "${LAUNCH[@]}" --conversation "$CONVERSATION" "${OPEN[@]}" 2>/dev/null ||
+      agy "${LAUNCH[@]}" "${OPEN[@]}"
   else
-    agy --dangerously-skip-permissions "${OPEN[@]}"
+    agy "${LAUNCH[@]}" "${OPEN[@]}"
   fi
 
   PROMPT=""

@@ -165,6 +165,9 @@ import { githubLoginDriver } from './github-login.mjs';
 import { reviewScopeOf } from './review-scope.mjs';
 import { commentStyleOf, commentStyleProblems } from '../comment-style.mjs';
 import {
+  launchDefaultsOf, launchFor, launchProblem, launchModels, LAUNCH_CLIS, LAUNCH_EFFORTS, LAUNCH_MODES,
+} from '../launch-options.mjs';
+import {
   LAB_PAGE_ID, LAB_PAGE_TTL_MS, labInstancesFrom, labTarget,
 } from './lab-status.mjs';
 import {
@@ -1591,6 +1594,76 @@ const commentStyleHeld = heldFor(5 * 60_000, () => readDoc(COMMENT_STYLE_DOC, CO
 
 async function commentStyle() {
   return commentStyleOf(await commentStyleHeld.get().catch(() => null));
+}
+
+// What a new conversation's CLI starts with when its creator does not say (launch-options.mjs): the CLI, and
+// each CLI's model, effort and mode, kept in a ConfigMap and edited in Settings.
+const AGENT_DEFAULTS_DOC = 'dev-agent-defaults';
+const AGENT_DEFAULTS_KEY = 'defaults.json';
+const agentDefaultsHeld = heldFor(5 * 60_000, () => readDoc(AGENT_DEFAULTS_DOC, AGENT_DEFAULTS_KEY));
+
+async function agentDefaults() {
+  return launchDefaultsOf(await agentDefaultsHeld.get().catch(() => null));
+}
+
+/** PUT /agent-defaults: `{ cli?, claude?: {model, effort, mode}, agy?: {...} }`, merged; a value its CLI does not take is a 400. */
+async function agentDefaultsSave(body = {}) {
+  const b = body && typeof body === 'object' ? body : {};
+  const now = await agentDefaults();
+
+  for (const cli of LAUNCH_CLIS) {
+    const problem = b[cli] && launchProblem(cli, b[cli]);
+
+    if (problem) {
+      throw failure(400, `${ cli }: ${ problem }`);
+    }
+  }
+  if (b.cli !== undefined && b.cli !== '' && !LAUNCH_CLIS.includes(b.cli)) {
+    throw failure(400, `"cli" is one of ${ LAUNCH_CLIS.join(', ') }.`);
+  }
+  const kept = launchDefaultsOf({
+    cli: b.cli === undefined ? now.cli : b.cli, claude: { ...now.claude, ...(b.claude || {}) }, agy: { ...now.agy, ...(b.agy || {}) },
+  });
+
+  await writeDoc(AGENT_DEFAULTS_DOC, AGENT_DEFAULTS_KEY, kept);
+  agentDefaultsHeld.put(kept);
+  hubPublish((path) => path === '/agent-defaults');
+
+  return kept;
+}
+
+/**
+ * What each CLI offers to start with, read from the CLI in the agent pod: claude's model aliases from its
+ * help, agy's models as `agy models` lists them, one per family with the efforts it has (its id is the
+ * family's medium, or its only one: agy-session.sh puts the chosen effort into it). An unread CLI has none.
+ */
+async function agentChoices() {
+  const read = async(cli) => {
+    const got = await agentsApi(`/cli/models?cli=${ cli }`).catch(() => null);
+
+    return got?.ok ? String(got.text || '') : '';
+  };
+  const [claudeHelp, agyList] = await Promise.all([read('claude'), read('agy')]);
+
+  return {
+    claude: { models: launchModels('claude', claudeHelp), efforts: LAUNCH_EFFORTS, modes: LAUNCH_MODES.claude },
+    agy:    { models: launchModels('agy', agyList), efforts: LAUNCH_EFFORTS, modes: LAUNCH_MODES.agy },
+  };
+}
+
+/**
+ * What a new conversation starts with: what it was asked for, else the defaults for its CLI. A value its
+ * CLI does not take is the creator's mistake, and a 400 before anything is made.
+ */
+async function launchOfAsk(cli, asked = {}) {
+  const launch = launchFor(await agentDefaults(), { ...asked, ...(cli ? { cli } : {}) });
+  const problem = launchProblem(launch.cli, asked);
+
+  if (problem) {
+    throw failure(400, problem);
+  }
+
+  return launch;
 }
 
 /** PUT /comment-style: the profile, every key optional; what is kept is answered. */
@@ -3431,7 +3504,9 @@ const OPENAPI = {
           'the title. Every field is optional: `workspace`, `title`, `from` (where it was started: a label,',
           'or `{ path, line, label }`, which the id carries), `context` (given to the agent with the first',
           'thing said, and not drawn by the chat), `prompt` (queued for its pane to open with), `cli`',
-          '(`claude` or `agy`, for its pane), `by` (`panel` or `api`: whether the drawer lists it), `start`',
+          '(`claude` or `agy`, for its pane), `model`, `effort` and `mode` (what that CLI starts with, every',
+          'time its pane starts; each not named is GET /agent-defaults\' for the CLI, and \'\' the CLI\'s own),',
+          '`by` (`panel` or `api`: whether the drawer lists it), `start`',
           '(start its pane detached now) and `prepare` (with `start`: start a stopped workspace and prepare',
           'it if its pod is up, never waiting for the pod; `prepared` says whether it was).',
           '',
@@ -3440,7 +3515,7 @@ const OPENAPI = {
           'nothing by title: it always makes a new conversation.',
         ].join('\n'),
         responses:   {
-          200: { description: '`{ id, title, workspace, cli, started, prepared?, queued? }`; `queued` is all that is waiting for its pane.' },
+          200: { description: '`{ id, title, workspace, cli, model, effort, mode, started, prepared?, queued? }`; `queued` is all that is waiting for its pane.' },
           400: { description: 'A field that is not what it should be.' },
           409: { description: 'The workspace is being deleted.' },
           502: { description: 'It was made, but its pane did not start.' },
@@ -3637,7 +3712,7 @@ const OPENAPI = {
       }],
       get: {
         operationId: 'readConversationPlace',
-        summary:     'One of the chat\'s reads in its pane\'s place, as the pane\'s user: `?what=` screen, mcp, files, command or ready.',
+        summary:     'One of the chat\'s reads in its pane\'s place, as the pane\'s user: `?what=` screen, mcp, files, command, ready or models (`agy models`).',
         description: [
           '`screen`: its pane as it is, the last 60 lines, box drawing and all. `mcp`: `claude mcp list` in its',
           'directory (seconds: it checks each server). `files`: its checkout\'s files, 4000 at most. `command`:',
@@ -3645,7 +3720,7 @@ const OPENAPI = {
           'whether a pane just started can take a message, waiting up to `&wait=` seconds (30 at most), with `ready`.',
         ].join('\n'),
         parameters: [
-          { name: 'what', in: 'query', required: true, schema: { type: 'string', enum: ['screen', 'mcp', 'files', 'command', 'ready'] } },
+          { name: 'what', in: 'query', required: true, schema: { type: 'string', enum: ['screen', 'mcp', 'files', 'command', 'ready', 'models'] } },
           { name: 'path', in: 'query', required: false, schema: { type: 'string' } },
           { name: 'wait', in: 'query', required: false, schema: { type: 'integer' } },
         ],
@@ -4622,6 +4697,13 @@ const OPENAPI = {
     },
     '/lab': {
       get: { operationId: 'labStatus', summary: 'The lab before you try it: the VPN\'s state, the shared instances the Confluence page lists (product, location, version, url, node - never their credentials; `?page=` another page), and whether each answers a TCP connect now. When the VPN is down, `tools vpn` asks the person to log in.', responses: { 200: { description: '{ vpn: { phase, connected, note }, instances: [{ product, location, version, url, node, reachable }], page, pageError, checkedAt }' } } },
+    },
+    '/agent-defaults': {
+      get: { operationId: 'agentDefaults', summary: 'What a new conversation\'s CLI starts with when its creator does not say: `{ cli, claude: { model, effort, mode }, agy: { ... } }`, \'\' for the CLI\'s own default. POST /conversations and a workspace message take `model`, `effort` and `mode` to start one otherwise.', responses: { 200: { description: 'The defaults.' } } },
+      put: { operationId: 'agentDefaultsSave', summary: 'Change the defaults: `{ cli?, claude?, agy? }`, each CLI\'s fields merged. A value the CLI does not take is a 400.', responses: { 200: { description: 'The defaults kept.' }, 400: { description: 'A value its CLI does not take.' } } },
+    },
+    '/agent-defaults/choices': {
+      get: { operationId: 'agentChoices', summary: 'What each CLI offers to start with, read from it in the agent pod: `{ claude: { models: [{ value, label, efforts }], efforts, modes }, agy: { ... } }`. agy\'s models are one per family, each with the efforts it has.', responses: { 200: { description: 'The choices.' } } },
     },
     '/comment-style': {
       get: { operationId: 'commentStyle', summary: 'How a comment or reply should read on GitHub, as the person set it: `{ maxSentences, maxChars, noShas, noClassNames, noAgreeing, noCommands, noEmDash, videoOwnLine }` (a limit of 0 is none).', responses: { 200: { description: 'The profile.' } } },
@@ -11333,6 +11415,9 @@ const routes = [
   ['GET', /^\/comment-style$/, async() => commentStyle()],
   ['GET', /^\/lab$/, async(m, url) => labStatus(url.searchParams)],
   ['PUT', /^\/comment-style$/, async(m, url, body) => commentStyleSave(body || {})],
+  ['GET', /^\/agent-defaults$/, async() => agentDefaults()],
+  ['PUT', /^\/agent-defaults$/, async(m, url, body) => agentDefaultsSave(body || {})],
+  ['GET', /^\/agent-defaults\/choices$/, async() => agentChoices()],
   ['POST', /^\/comment-style\/check$/, async(m, url, body) => ({ problems: commentStyleProblems(String(body?.body || ''), await commentStyle(), { review: !!body?.review }) })],
   ['POST', /^\/ci\/flakes$/, async(m, url, body) => ciFlakeAdd(body || {})],
   ['DELETE', /^\/ci\/flakes\/([a-z0-9-]+)$/, async(m) => ({ flakes: await ciFlakesWrite((await ciFlakes()).filter((f) => f.id !== m[1])) })],
@@ -16004,8 +16089,14 @@ function agentsApiWrite(path, payload, opts) {
   return agentsApiClient.write(path, payload, opts);
 }
 
-/** A new conversation, its id allocated in the agent pod and its title written: `{ id, title }`. */
-async function newConversation({ workspace = '', location = '', title = '' } = {}) {
+/**
+ * A new conversation, its id allocated in the agent pod and its title written: `{ id, title }`. With
+ * `launch` (launchOfAsk) what its CLI starts with goes beside it, for every start of its pane; one that
+ * could not be written leaves the CLI's own defaults, which is said and is not a reason to fail.
+ */
+async function newConversation({
+  workspace = '', location = '', title = '', launch = null,
+} = {}) {
   const made = await agentsApiWrite('/conversations/new', { workspace, location, title });
 
   if (!CONVERSATION_ID.test(String(made?.id || ''))) {
@@ -16013,6 +16104,11 @@ async function newConversation({ workspace = '', location = '', title = '' } = {
   }
   if (made.error) {
     console.error(`[dev-api] conversation ${ made.id }: ${ made.error }`);
+  }
+  // Only one that says something: claude on its own settings is what a pane with no launch starts as.
+  if (launch && (launch.cli === 'agy' || launch.model || launch.effort || launch.mode)) {
+    await agentsApiWrite('/conversations/launch', { id: made.id, ...launch })
+      .catch((e) => console.error(`[dev-api] conversation ${ made.id }: what it starts with was not written: ${ e.message || e }`));
   }
 
   return { id: made.id, title: made.title || '' };
@@ -16276,7 +16372,10 @@ async function wsConversation(workspace, message) {
   }
 
   // Made and named in one request: agents-api allocates the id and writes the title.
-  const { id, title } = await newConversation({ workspace, location: locationSlug(message.from), title: message.newTitle || message.title || '' });
+  const launch = await launchOfAsk(message.cli, message.launch);
+  const { id, title } = await newConversation({
+    workspace, location: locationSlug(message.from), title: message.newTitle || message.title || '', launch,
+  });
 
   if (message.context) {
     await stageContext(id, message.context);
@@ -16399,7 +16498,10 @@ async function conversationCreate(body) {
   if (ask.workspace && wsDeletingNames().has(ask.workspace)) {
     throw failure(409, `${ ask.workspace } is being deleted, so nothing is started in it.`);
   }
-  const { id, title } = await newConversation({ workspace: ask.workspace, location: locationSlug(ask.from), title: ask.title });
+  const launch = await launchOfAsk(ask.cli, ask.launch);
+  const { id, title } = await newConversation({
+    workspace: ask.workspace, location: locationSlug(ask.from), title: ask.title, launch,
+  });
   let queued = '';
 
   try {
@@ -16418,7 +16520,7 @@ async function conversationCreate(body) {
   const prepared = ask.start && ask.prepare && ask.workspace ? await conversationPrepare(ask.workspace) : undefined;
 
   if (ask.start) {
-    await conversationPaneStart(id, ask.cli).catch((e) => {
+    await conversationPaneStart(id, launch.cli).catch((e) => {
       conversationsRing(id);
       throw failure(502, `${ id } was made, but its pane did not start: ${ e.message || e }`);
     });
@@ -16427,7 +16529,14 @@ async function conversationCreate(body) {
   await conversationsListFresh(id);
 
   return {
-    id, title, workspace: ask.workspace, cli: ask.cli, started: ask.start, ...(prepared === undefined ? {} : { prepared }), ...(queued ? { queued } : {}),
+    id,
+    title,
+    workspace: ask.workspace,
+    cli:       launch.cli,
+    ...Object.fromEntries(['model', 'effort', 'mode'].filter((k) => launch[k]).map((k) => [k, launch[k]])),
+    started:   ask.start,
+    ...(prepared === undefined ? {} : { prepared }),
+    ...(queued ? { queued } : {}),
   };
 }
 
@@ -16582,7 +16691,7 @@ async function conversationKeys(id, body) {
 }
 
 /** What `GET /conversations/{id}/read` passes on to agents-api (its PANE_READS), and the bound it waits for one. */
-const CONVERSATION_READS = ['screen', 'mcp', 'files', 'command', 'ready'];
+const CONVERSATION_READS = ['screen', 'mcp', 'files', 'command', 'ready', 'models'];
 const CONVERSATION_READ_MS = 65_000;
 
 /**

@@ -115,6 +115,8 @@ function setupNumber(value) {
  *   from          where it was started (conversation-id.mjs's origin), which goes into a new id.
  *   context       context the agent is given and the chat does not show (the hook's).
  *   cli           '' for claude, 'agy' for Antigravity.
+ *   model, effort, mode   what a new conversation's CLI starts with (launch-options.mjs); each one
+ *                 not named is Settings' default for that CLI, and '' is the CLI's own.
  *   find          'title' (default): the conversation of this title, else a new one. 'any': that,
  *                 else the newest the workspace has, else a new one. 'none': always a new one.
  *   open          when the found conversation's pane is running: 'send' (default) types the message
@@ -228,6 +230,7 @@ export function messageRequest(m) {
 
   return {
     prompt,
+    launch:  launchAsked(m),
     title:   setupText(m.title, 120).replace(/\s+/g, ' ').trim(),
     conversation,
     from:    m.from && (typeof m.from === 'string' || typeof m.from === 'object') ? m.from : '',
@@ -270,6 +273,25 @@ export function conversationText(body, name, max = PROMPT_MAX) {
 }
 
 /**
+ * The launch options a request names - model, effort, mode - and only those it names, as strings. Whether
+ * each is one its CLI takes is decided with the CLI, which may be Settings' default (launch-options.mjs).
+ */
+function launchAsked(b) {
+  const out = {};
+
+  for (const key of ['model', 'effort', 'mode']) {
+    if (b[key] != null) {
+      if (typeof b[key] !== 'string' || b[key].length > 80) {
+        throw setupBad(`"${ key }" is a string of up to 80 characters.`);
+      }
+      out[key] = b[key];
+    }
+  }
+
+  return out;
+}
+
+/**
  * A request to `POST /conversations`, checked and put in one shape, or a 400 saying what is wrong.
  *
  * The page's own way to make a conversation (refactor step A4b), beside `POST /workspaces`, which
@@ -304,6 +326,7 @@ export function conversationRequest(body) {
     context: conversationText(b, 'context'),
     prompt:  conversationText(b, 'prompt'),
     cli,
+    launch:  launchAsked(b),
     by,
     start:   b.start === true,
     prepare: b.prepare === true,

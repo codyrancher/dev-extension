@@ -865,7 +865,7 @@ test('the sizes: dev-api as sent under its budget and grown by step 21\'s pieces
 
   assert.equal(agg - AFTER_P5B_AGGREGATOR, 91_420, 'ui-aggregator-api as the PUT carries it, as step 14 left it: 580 bytes left of 92,000 (what came after Phase 5b measured out)');
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
-  assert.ok(devApiAsSent() < 390_000, 'about 318,000 as step 17 left it, about 332,600 since live dev\'s Phase 5a, about 348,400 since its Phase 5b, about 358,600 since its Phase 5c, and about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19)');
+  assert.ok(devApiAsSent() < 400_000, 'about 318,000 as step 17 left it, about 332,600 since live dev\'s Phase 5a, about 348,400 since its Phase 5b, about 358,600 since its Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), and about 392,400 since the CLI launch options (2026-11-20)');
   const devSource = devApiSource();
   const share = step21Share(devSource);
 

@@ -88,4 +88,6 @@ test('Restart CI from In review on: In review and Feedback have it as well as Ap
   assert.equal((fix.match(/tools: \[RESTART_CI\]/g) || []).length, 3, 'In review, Feedback and Approved');
   assert.match(fix, /primary: \{ label: 'Ask the agent', run: 'focusAsk' \}, tools: \[RESTART_CI\]/);
   assert.match(fix, /primary: \{ label: 'Answer the feedback', run: 'answerFeedback' \}, tools: \[RESTART_CI\]/);
+  // And a draft's (2026-11-20): its CI runs as well, and red is what keeps it from being marked ready.
+  assert.match(actions, /primary: \{ label: 'Mark ready for review', run: 'markReady' \}, tools: \[RESTART_CI\]/);
 });

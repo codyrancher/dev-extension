@@ -315,6 +315,10 @@ export interface ConversationAsk {
   prompt?: string;
   /** 'claude' or 'agy', for its pane; '' leaves it to the pane. */
   cli?: string;
+  /** What its CLI starts with (launch-options.mjs); each not given is Settings' default for the CLI. */
+  model?: string;
+  effort?: string;
+  mode?: string;
   /** Who started a drawer conversation: the panel's are the ones it lists. */
   by?: 'panel' | 'api';
   /** Start its pane now, detached. */
@@ -608,7 +612,7 @@ export async function pressConversationKeys(id: string, keys: string[]): Promise
 }
 
 /** The reads dev-api makes in a pane's place: see GET /conversations/{id}/read in its OpenAPI document. */
-export type ConversationPlaceRead = 'screen' | 'mcp' | 'files' | 'command' | 'ready';
+export type ConversationPlaceRead = 'screen' | 'mcp' | 'files' | 'command' | 'ready' | 'models';
 
 /** One of them: its text, and for `ready` whether the pane can take a message. */
 export async function readConversationPlace(id: string, what: ConversationPlaceRead, extra: Record<string, string> = {}): Promise<{ text: string; ready: boolean }> {

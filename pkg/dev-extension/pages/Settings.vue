@@ -35,6 +35,8 @@ import { readPrefs, patchPrefs } from '../prefs';
 import { CLI_CHOICES } from '../agent-clis.mjs';
 import { readTeam, setTeam } from '../automations';
 import { readCommentStyle, saveCommentStyle } from '../comment-style';
+import { readAgentDefaults, saveAgentDefaults, readAgentChoices } from '../launch-defaults';
+import LaunchFields from '../components/LaunchFields.vue';
 import { COMMENT_STYLE_RULES, commentStyleOf } from '../comment-style.mjs';
 import ArrayList from '@shell/components/form/ArrayList';
 import GithubLoginInput from '../components/GithubLoginInput.vue';
@@ -48,7 +50,7 @@ export default {
   name: 'DevSettings',
 
   components: {
-    Loading, AsyncButton, Banner, LabeledInput, DevModal, FileExplorer, ArrayList, GithubLoginInput, Page, Section
+    Loading, AsyncButton, Banner, LabeledInput, DevModal, FileExplorer, ArrayList, GithubLoginInput, Page, Section, LaunchFields
   },
 
   async fetch() {
@@ -66,6 +68,10 @@ export default {
       installTrouble: installProblems(),
       /** Which CLI new conversations are held with. '' reads as claude. */
       cli:          '',
+      /** What each CLI starts with when a conversation's creator does not say (launch-options.mjs), and what each offers. */
+      launch:       { claude: { model: '', effort: '', mode: '' }, agy: { model: '', effort: '', mode: '' } },
+      launchChoices: null,
+      launchSaving:  '',
       /** The cards that fold, shut until opened: what is in them is changed rarely. */
       showCreds:    false,
       showCli:      false,
@@ -239,11 +245,43 @@ export default {
     },
 
     /** Hold new conversations with this CLI from now on. */
+    /**
+     * The default CLI: dev-api's, which a skill or a script starting a conversation without one gets, and
+     * the person's preference, which the + buttons read. Both, so the two cannot disagree.
+     */
     async setCli(id) {
       this.cli = id;
+      saveAgentDefaults({ cli: id }).catch((e) => {
+        this.error = e.message || String(e);
+      });
       await patchPrefs([{ op: 'set', path: 'cli', value: id }]).catch((e) => {
         this.error = e.message || String(e);
       });
+    },
+
+    /** One CLI's model, effort and mode, saved as they are picked. */
+    async setLaunch(cli, value) {
+      const before = this.launch[cli];
+
+      this.launch = { ...this.launch, [cli]: value };
+      this.launchSaving = cli;
+      try {
+        const kept = await saveAgentDefaults({ [cli]: value });
+
+        this.launch = { claude: kept.claude, agy: kept.agy };
+      } catch (e) {
+        this.launch = { ...this.launch, [cli]: before };
+        this.error = e.message || String(e);
+      } finally {
+        this.launchSaving = '';
+      }
+    },
+
+    /** What '' is in Settings: the CLI's own setting, its settings file. */
+    launchUnset(cli) {
+      const own = `${ cli === 'agy' ? 'Antigravity' : 'Claude Code' }'s own`;
+
+      return { model: own, effort: own, mode: cli === 'agy' ? 'auto (its own)' : 'Skip permissions (its own)' };
     },
 
     /** How many of a section's keys have a value, which is the card's summary line. */
@@ -318,6 +356,13 @@ export default {
         readTeam().catch(() => null),
         readCommentStyle(),
       ]);
+
+      readAgentDefaults().then((d) => {
+        this.launch = { claude: d.claude, agy: d.agy };
+      });
+      readAgentChoices().then((c) => {
+        this.launchChoices = c;
+      });
 
       this.styleSaved = style;
       this.style = { ...style };
@@ -747,6 +792,31 @@ export default {
             <span class="dev-settings__app-name">{{ choice.label }}</span>
           </label>
         </div>
+        <!--
+          What each CLI starts with when whoever makes a conversation does not say: the + buttons'
+          plain press, and a skill or script calling POST /conversations without `model`, `effort`
+          or `mode`. Each is the CLI's own flag every time the pane starts (launch-options.mjs).
+        -->
+        <div
+          v-for="choice in CLI_CHOICES"
+          :key="`launch-${ choice.id }`"
+          class="dev-settings__launch"
+        >
+          <p class="dev-settings__launch-head">
+            {{ choice.label }} starts with
+            <span
+              v-if="launchSaving === choice.id"
+              class="dev-settings__launch-note"
+            >Saving…</span>
+          </p>
+          <LaunchFields
+            :cli="choice.id"
+            :value="launch[choice.id]"
+            :choices="launchChoices ? launchChoices[choice.id] : null"
+            :unset="launchUnset(choice.id)"
+            @update:value="setLaunch(choice.id, $event)"
+          />
+        </div>
       </Section>
 
       <!--
@@ -1036,6 +1106,21 @@ export default {
     &__app {
       display: contents;
       cursor:  pointer;
+    }
+
+    &__launch {
+      margin-top: var(--dev-space-4, 16px);
+    }
+
+    &__launch-head {
+      margin:      0 0 var(--dev-space-2, 8px);
+      font-weight: 600;
+    }
+
+    &__launch-note {
+      margin-left: 8px;
+      font-weight: normal;
+      color:       var(--muted);
     }
 
     /*

@@ -19,7 +19,8 @@ import { RcButton } from '@components/RcButton';
 import DevModal from './DevModal.vue';
 import SplitButton from './SplitButton.vue';
 import PodTerminal from './PodTerminal';
-import { CLI_CHOICES } from '../agent-clis.mjs';
+import { CLI_CHOICES, NEW_CONVERSATION_CHOICES } from '../agent-clis.mjs';
+import NewConversationModal from './NewConversationModal.vue';
 import { readPrefs } from '../prefs';
 import {
   agentSessions, panelSessions, startAgentSession, renameAgentSession, endAgentSession, forkAgentSession,
@@ -39,7 +40,7 @@ export default {
   name: 'GlobalConversations',
 
   components: {
-    DevModal, PodTerminal, RcButton, SplitButton
+    DevModal, PodTerminal, RcButton, SplitButton, NewConversationModal
   },
 
   emits: ['close'],
@@ -51,6 +52,8 @@ export default {
       error:      '',
       /** Which CLI the plain press of "New conversation" uses; '' reads as claude. */
       defaultCli: '',
+      /** The new-conversation dialog, open (NewConversationModal). */
+      choosing:   false,
       starting:   false,
       /** The conversation being forked, by id, while its copy is being made. */
       forking:    '',
@@ -66,7 +69,8 @@ export default {
   },
 
   computed: {
-    CLI_CHOICES: () => CLI_CHOICES,
+    CLI_CHOICES:              () => CLI_CHOICES,
+    NEW_CONVERSATION_CHOICES: () => NEW_CONVERSATION_CHOICES,
 
     /** What a row offers: the same set the drawer's tab and the workspace card carry. */
     ACTIONS: () => [
@@ -225,17 +229,24 @@ export default {
     },
 
     /** A new conversation, opened at once: on a phone the list is only the way to one. */
-    async startNew(cli = '') {
+    async startNew(cli = '', launch = {}) {
+      if (cli === 'choose') {
+        this.choosing = true;
+
+        return;
+      }
       if (this.starting) {
         return;
       }
       this.starting = true;
       this.error = '';
       try {
-        const id = await startAgentSession();
+        const id = await startAgentSession('panel', '', { ...launch, cli: typeof cli === 'string' ? cli : '' });
         const session = {
           id, title: conversationLabel(id), state: 'none', cli: cli === 'claude' ? '' : cli
         };
+
+        this.choosing = false;
 
         this.sessions = [...this.sessions, session];
         this.open(session);
@@ -371,7 +382,7 @@ export default {
         class="global-convs__new"
         label="New conversation"
         :value="defaultCli"
-        :options="CLI_CHOICES"
+        :options="NEW_CONVERSATION_CHOICES"
         :disabled="starting"
         @pick="startNew"
       >
@@ -380,6 +391,13 @@ export default {
       </SplitButton>
     </div>
   </DevModal>
+  <NewConversationModal
+    v-if="choosing"
+    :initial-cli="defaultCli"
+    :busy="starting"
+    @start="(asked) => startNew(asked.cli, asked)"
+    @close="choosing = false"
+  />
   <!--
     The conversation, over the list rather than instead of it, so closing it lands back on the
     list. DevModal stacks it one above the list (see its `layer`), and an image or a file opened

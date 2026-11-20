@@ -67,9 +67,12 @@
  * `fields` and `since`, an agent's own browser context, and the comment-style profile: their imports, routes and OpenAPI
  * entries (3,088): 19,333. Then GET /lab: its import, route and OpenAPI entry (672): 20,005. Then rancher-master's
  * pick address in its answer (64): 20,069. Then In review taking its tone from CI, in fixWork, and a failed CI ranked
- * with an agent's question in attentionRank (312): 20,381 in all. Held a little above.
+ * with an agent's question in attentionRank (312): 20,381. Then what a conversation's CLI starts with, outside its two
+ * whole pieces: POST /conversations and a workspace message taking model, effort and mode, newConversation keeping
+ * them beside it, its OpenAPI lines and the routes, agents-api's `models` read, and a reused id's live pane kept in
+ * factsOfGeneration (3,392): 23,773 in all. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 20_440;
+export const AFTER_P5B_SCATTERED = 23_840;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
@@ -79,9 +82,10 @@ export const AFTER_P5B_SCATTERED = 20_440;
  * context or a tab from Tools (`DELETE /browser/(contexts|tabs)/:id`), 58: 133. Then the drafted replies sent together
  * (`reply-drafts/send` among a pull request's POSTs), 18: 151. Then CI's rerun by dev-api (`ci/rerun` beside it), an
  * agent's own browser context closed from Tools (`(/:id)?`) and the comment-style profile saved from Settings
- * (`PUT /comment-style`), 38: 189. The pins that hold it as step 14 left it subtract this.
+ * (`PUT /comment-style`), 38: 189. Then Settings' CLI defaults saved beside it (`PUT /(comment-style|agent-defaults)`),
+ * 17: 206. The pins that hold it as step 14 left it subtract this.
  */
-export const AFTER_P5B_AGGREGATOR = 189;
+export const AFTER_P5B_AGGREGATOR = 206;
 
 /** The bytes of `src` from `from` to the end of the function that starts at `last`, which must come after it. */
 function afterP5bPiece(src, from, last) {
@@ -129,7 +133,9 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'const LAB_PAGE_ID = ', 'function labTarget(')
     + afterP5bPiece(src, 'const labPages = ', 'async function labStatus(')
     + afterP5bPiece(src, 'const BROWSER_CONTEXT_IDLE_MS = ', 'function browserContextsSweepPlan(')
-    + afterP5bPiece(src, 'const GITHUB_LOGIN_TTL_MS = ', 'function githubLoginDriver(');
+    + afterP5bPiece(src, 'const GITHUB_LOGIN_TTL_MS = ', 'function githubLoginDriver(')
+    + afterP5bPiece(src, 'const LAUNCH_CLIS = ', 'function launchModels(')
+    + afterP5bPiece(src, 'const AGENT_DEFAULTS_DOC = ', 'async function launchOfAsk(');
 }
 
 // external-services-api grew too: the store reads each open pull request's review threads with its comments. Its whole

@@ -1,0 +1,87 @@
+// Antigravity's model, effort and mode in the chat (2026-11-20): read from the footer agy draws and from
+// `agy models`, set with its own /model, /effort and Shift+Tab. The texts are agy 1.5.13's own.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  AGY_MODES, agyFooter, agyModels, agyModelId, agyModeKeys, agyModelInfo,
+} from '../agy-model.mjs';
+
+const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const MODELS = [
+  'gemini-4-neon-high\tGemini 4 Neon (High)',
+  'gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)',
+  'gemini-4-neon-medium\tGemini 4 Neon (Medium)',
+  'gemini-4-neon-low\tGemini 4 Neon (Low)',
+  'gemini-4-carbon-medium\tGemini 4 Carbon (Medium)',
+  'gemini-4-carbon-high\tGemini 4 Carbon (High)',
+  'gemini-pro-orchestrator-neon\tOrchestrator (Neon)',
+  'claude-opus-5-5-high\tClaude Opus 5.5 (High)',
+  'gpt-oss-120b-medium\tGPT-OSS 120B (Medium)',
+].join('\n');
+
+test('the footer: mode, model and effort, and no mode named in default', () => {
+  const screen = (last) => `> hello\n──────────\n>\n──────────\n${ last }\n`;
+
+  assert.deepEqual(agyFooter(screen('? for shortcuts                                    auto · Gemini 4 Neon · medium')), { mode: 'auto', model: 'Gemini 4 Neon', effort: 'medium' });
+  assert.deepEqual(agyFooter(screen('? for shortcuts                            accept-edits · Gemini 4 Carbon · high')), { mode: 'accept-edits', model: 'Gemini 4 Carbon', effort: 'high' });
+  assert.deepEqual(agyFooter(screen('? for shortcuts                                           Gemini 4 Neon · medium')), { mode: 'default', model: 'Gemini 4 Neon', effort: 'medium' });
+  assert.deepEqual(agyFooter(screen('                                           plan · Claude Opus 5.5 · xhigh')), { mode: 'plan', model: 'Claude Opus 5.5', effort: 'xhigh' });
+  assert.equal(agyFooter('a turn said "auto · Gemini 4 Neon · medium" in passing\n\n\n\nesc to interrupt\nmore\nlines\nhere'), null, 'only the bottom of the screen');
+  assert.equal(agyFooter(''), null);
+});
+
+test('agy models as families, a parenthesis an effort only when it names one', () => {
+  const families = agyModels(`Fetching available models...\n${ MODELS }\n`);
+
+  assert.deepEqual(families.map((f) => f.name), ['Gemini 4 Neon', 'Gemini 4 Carbon', 'Orchestrator (Neon)', 'Claude Opus 5.5', 'GPT-OSS 120B']);
+  assert.deepEqual(families[0].efforts, ['low', 'medium', 'high', 'xhigh']);
+  assert.deepEqual(families[2].efforts, [], 'Neon is not an effort');
+  assert.equal(agyModelId(families[1], 'high'), 'gemini-4-carbon-high');
+  assert.equal(agyModelId(families[1], 'xhigh'), 'gemini-4-carbon-medium', 'an effort it lacks falls to medium');
+  assert.equal(agyModelId(families[2], 'high'), 'gemini-pro-orchestrator-neon', 'one id, whatever the effort');
+  assert.equal(agyModelId(undefined, 'high'), '');
+});
+
+test('Shift+Tab round the modes, in the order agy steps through them', () => {
+  assert.deepEqual(AGY_MODES, ['auto', 'plan', 'default', 'accept-edits']);
+  assert.deepEqual(agyModeKeys('auto', 'plan'), ['BTab']);
+  assert.deepEqual(agyModeKeys('accept-edits', 'auto'), ['BTab']);
+  assert.deepEqual(agyModeKeys('plan', 'auto'), ['BTab', 'BTab', 'BTab']);
+  assert.deepEqual(agyModeKeys('auto', 'auto'), []);
+  assert.deepEqual(agyModeKeys('', 'plan'), [], 'no footer, nothing to step from');
+});
+
+test('what the pill draws: the footer, and a choice sent marked until the footer shows it', () => {
+  const families = agyModels(MODELS);
+  const footer = { mode: 'auto', model: 'Gemini 4 Neon', effort: 'medium' };
+  const on = agyModelInfo({ footer, families });
+
+  assert.equal(on.label, 'Gemini 4 Neon · medium');
+  assert.equal(on.family, 'Gemini 4 Neon');
+  assert.deepEqual(on.efforts, ['low', 'medium', 'high', 'xhigh']);
+  assert.equal(on.mode, 'auto');
+  assert.match(on.status, /^On Gemini 4 Neon, auto mode/);
+
+  const switching = agyModelInfo({ footer, picked: { model: 'Gemini 4 Carbon' }, families });
+
+  assert.equal(switching.label, '~Gemini 4 Carbon · medium');
+  assert.deepEqual(switching.efforts, ['medium', 'high'], 'the efforts of the model being switched to');
+  assert.equal(agyModelInfo({}).known, false);
+});
+
+test('the chat offers it: the pill and the menu are both CLIs\', agy\'s set through its own commands', () => {
+  const pane = fs.readFileSync(path.join(PKG, 'components/ChatPane.vue'), 'utf8');
+  const chat = fs.readFileSync(path.join(PKG, 'chat-conversation.ts'), 'utf8');
+  const api = fs.readFileSync(path.join(PKG, 'seed/agent/state-api.mjs'), 'utf8');
+
+  assert.match(pane, /v-if="options\.read \|\| modelInfo\.known"\n\s+type="button"\n\s+class="mc-chat__pill mc-chat__pill--model"/);
+  assert.match(pane, /v-for="value in modelChoices"/);
+  assert.match(pane, /v-for="value in agyModes"/);
+  assert.match(chat, /kind === 'model' \? `\/model \$\{ agyModelId\(family/);
+  assert.match(chat, /await keys\(\.\.\.keysFor\)/);
+  assert.match(api, /models: async\(\) => \(\{ ms: 40_000, argv: \['\/bin\/sh', '-c', 'PATH="\$HOME\/\.local\/bin:\$PATH" agy models 2>&1'\] \}\)/);
+});

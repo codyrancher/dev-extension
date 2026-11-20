@@ -458,7 +458,7 @@ case "$VERB" in
           # hook hands it over whatever its age), the marker saying who started it, and what its
           # session had cost (chat-hook.mjs's status line). The new conversation's own are written
           # after this, by whoever asked for it.
-          rm -f "$QUEUE_DIR/$id" "$SESSIONS/$id.context.md" "$SESSIONS/$id.by" "$SESSIONS/$id.cost.json" 2>/dev/null || true
+          rm -f "$QUEUE_DIR/$id" "$SESSIONS/$id.context.md" "$SESSIONS/$id.by" "$SESSIONS/$id.cost.json" "$SESSIONS/$id.launch" 2>/dev/null || true
 
           printf '%s\n' "$id"
           exit 0
@@ -487,7 +487,7 @@ case "$VERB" in
 
     # And anything still waiting to be said to it, which any open page would otherwise start.
     rm -f "$(dirname "$SESSIONS")/.queue/$ID"
-    rm -f "$SESSIONS/$ID.resting"
+    rm -f "$SESSIONS/$ID.resting" "$SESSIONS/$ID.launch"
 
     # Its screenshots. They are its own by where they are (`.images/<id>/`), so this is all of
     # them; anything this misses - a pod that died mid-end - `sweep-images` takes later.
@@ -736,6 +736,23 @@ case "$VERB" in
 
     cat > "$SESSIONS/.$ID.context.md.$$"
     mv -f "$SESSIONS/.$ID.context.md.$$" "$SESSIONS/$ID.context.md"
+    echo ok
+    ;;
+
+  launch)
+    # What its CLI starts with, beside it (launch-options.mjs): four lines on stdin - the CLI, its
+    # model, effort and mode, each '' for the CLI's own default. shell.sh reads it on every start, so
+    # every value goes into a pane's command line: checked here to the characters launchOptionsOf
+    # allows, whoever sent them.
+    [ -n "$ID" ] || { echo "launch needs a session id" >&2; exit 2; }
+    { IFS= read -r L_CLI; IFS= read -r L_MODEL; IFS= read -r L_EFFORT; IFS= read -r L_MODE; } || true
+
+    case "$L_CLI" in claude|agy|'') ;; *) echo "not a cli: $L_CLI" >&2; exit 2 ;; esac
+    for v in "$L_MODEL" "$L_EFFORT" "$L_MODE"; do
+      case "$v" in *[!A-Za-z0-9._:\[\]-]*) echo "not a launch value: $v" >&2; exit 2 ;; esac
+    done
+    printf '%s\n' "$L_CLI" "$L_MODEL" "$L_EFFORT" "$L_MODE" > "$SESSIONS/.$ID.launch.$"
+    mv -f "$SESSIONS/.$ID.launch.$" "$SESSIONS/$ID.launch"
     echo ok
     ;;
 

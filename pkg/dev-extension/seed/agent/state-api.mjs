@@ -1535,6 +1535,25 @@ const ROUTES = [
 
     return state.ok ? { ...state, text: `@@HELP\n${ help.text }${ state.text }` } : state;
   }],
+  /*
+   * What a CLI offers to start with, for Settings' defaults and the new-conversation dialog
+   * (launch-options.mjs): `?cli=claude` its `--help`, whose --model line names the aliases, and
+   * `?cli=agy` `agy models`, which asks Google. Either is kept as long as claude's help is: a CLI's
+   * list moves with its version, not with the minute.
+   */
+  ['/cli/models', async(url) => {
+    const cli = url.searchParams.get('cli') || '';
+
+    if (!['claude', 'agy'].includes(cli)) {
+      return refused('cli is claude or agy.');
+    }
+    const script = cli === 'agy' ? 'out=$(agy models 2>&1) && [ -n "$out" ] || exit 3; printf \'%s\\n\' "$out"' : 'out=$(claude --help 2>/dev/null); [ -n "$out" ] || exit 3; printf \'%s\\n\' "$out"';
+    const read = await settled(`models:${ cli }`, asPane(PANE_HOME, script), {
+      oldMs: Infinity, freshMs: HELP_FRESH_MS, waitMs: Math.round(WAIT_MS * 0.8),
+    });
+
+    return read.at ? { ...read, ok: true } : refused(`${ cli } has not answered yet.`);
+  }],
   ['/thinking', async(url) => {
     const reads = await agentReads();
     const home = homeOf(url);
@@ -1937,6 +1956,17 @@ const WRITES = [
     ({ id, text }) => runWrite(['unqueue', id], text),
     (asked, done) => ({ left: done.out.trim() === 'left' }),
   )],
+  /*
+   * What its CLI starts with: `{ id, cli, model, effort, mode }`, each '' for the CLI's own default,
+   * beside it for shell.sh to pass as flags on every start (launch-options.mjs). dev-api writes it the
+   * moment it makes one, so it is there whoever starts the pane, and whenever.
+   */
+  ['/conversations/launch', aboutOne({
+    cli:    { pattern: /^(claude|agy)?$/, max: 8, required: false },
+    model:  { pattern: /^([A-Za-z0-9][\w.:[\]-]{0,79})?$/, max: 80, required: false },
+    effort: { pattern: /^(low|medium|high|xhigh|max)?$/, max: 8, required: false },
+    mode:   { pattern: /^([A-Za-z-]{1,24})?$/, max: 24, required: false },
+  }, ({ id, cli, model, effort, mode }) => runWrite(['launch', id], `${ [cli, model, effort, mode].map((v) => v || '').join('\n') }\n`))],
   // Who started it, `panel` or `api`, beside it: see markSessionOrigin in agent.ts.
   ['/conversations/origin', aboutOne({ by: { pattern: /^(panel|api)$/, max: 8 } }, ({ id, by }) => runWrite(['mark', id, by]))],
   /*
@@ -2245,10 +2275,12 @@ function commandFile(asked) {
  *   files    the checkout's files: what git tracks and has not been told to ignore, 4000 at most
  *   command  the first 40 lines of a command's or skill's file, `?path=` as the commands read named it
  *   ready    whether a pane just started can take a message: its footer drawn, `?wait=` seconds at most
+ *   models   `agy models`: Antigravity's models, one `<id>\t<name>` a line, for the chat's picker (agy-model.mjs)
  */
 const PANE_READS = {
   screen: async(id) => ({ ms: 10_000, argv: ['/bin/sh', '-c', 'tmux capture-pane -p -t "mc-$1" 2>/dev/null | tail -n 60', 'screen', id] }),
   mcp:    async(id) => ({ ms: 50_000, argv: ['/bin/sh', '-c', 'cd "$1" 2>/dev/null || cd /; claude mcp list 2>&1', 'mcp', await paneWorkdir(id)] }),
+  models: async() => ({ ms: 40_000, argv: ['/bin/sh', '-c', 'PATH="$HOME/.local/bin:$PATH" agy models 2>&1'] }),
   files:  async(id) => ({
     ms:   30_000,
     argv: ['/bin/sh', '-c', 'cd "$1" && (git ls-files --cached --others --exclude-standard 2>/dev/null || find . -type f -not -path \'*/node_modules/*\' -not -path \'*/.git/*\' | sed \'s|^./||\') | head -n 4000', 'files', await paneWorkdir(id)],

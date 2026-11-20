@@ -30,6 +30,7 @@ import { thumbHtml } from '../chat';
 import { readLook, writeLook } from '../look';
 import { toolGroup } from '../chat-state.mjs';
 import { useImageFont } from '../draft-images.mjs';
+import { AGY_MODES } from '../agy-model.mjs';
 import PodFileViewer from './PodFileViewer.vue';
 import DevDialog from './DevDialog.vue';
 import DevModal from './DevModal.vue';
@@ -103,6 +104,7 @@ export default {
 
     return {
       ...conversation,
+      agyModes:        AGY_MODES,
       // `rendered` is what this template has always called the turns.
       rendered:        conversation.turns,
       pickCommandText: conversation.pickCommand,
@@ -1389,14 +1391,10 @@ export default {
         <span class="mc-chat__menu-name">Rewind…</span>
         <span class="mc-chat__menu-note">in the terminal</span>
       </button>
-      <p
-        v-if="isClaude"
-        class="mc-chat__menu-head"
-      >
+      <p class="mc-chat__menu-head">
         Model
       </p>
       <button
-        v-if="isClaude"
         type="button"
         class="mc-chat__menu-item"
         @click="menu = 'model'"
@@ -1405,6 +1403,7 @@ export default {
         <span class="mc-chat__menu-note">{{ modelInfo.label }}</span>
       </button>
       <button
+        v-if="isClaude"
         type="button"
         class="mc-chat__menu-item"
         data-testid="chat-thinking"
@@ -1536,10 +1535,10 @@ export default {
         v-if="!options.read"
         class="mc-chat__menu-status"
       >
-        {{ options.failed ? 'Could not read the choices from claude. Open this again to retry.' : 'Reading the choices from claude…' }}
+        {{ options.failed ? `Could not read the choices from ${ agentName }. Open this again to retry.` : `Reading the choices from ${ agentName }…` }}
       </p>
       <button
-        v-for="value in options.models"
+        v-for="value in modelChoices"
         :key="value"
         type="button"
         class="mc-chat__menu-item"
@@ -1550,7 +1549,7 @@ export default {
         <span class="mc-chat__menu-name">{{ value }}</span>
       </button>
 
-      <template v-if="options.efforts.length">
+      <template v-if="effortChoices.length">
         <p class="mc-chat__menu-head">
           Effort<span
             v-if="modelInfo.effort && modelInfo.effortSource !== 'running'"
@@ -1559,12 +1558,31 @@ export default {
         </p>
         <div class="mc-chat__efforts">
           <button
-            v-for="value in options.efforts"
+            v-for="value in effortChoices"
             :key="value"
             type="button"
             class="mc-chat__effort"
             :class="{ 'mc-chat__effort--on': value === modelInfo.effort }"
             @click="setOption('effort', value)"
+          >
+            {{ value }}
+          </button>
+        </div>
+      </template>
+
+      <!-- agy's own: what Shift+Tab steps through in its pane, which its footer names. -->
+      <template v-if="!isClaude && modelInfo.mode">
+        <p class="mc-chat__menu-head">
+          Mode
+        </p>
+        <div class="mc-chat__efforts">
+          <button
+            v-for="value in agyModes"
+            :key="value"
+            type="button"
+            class="mc-chat__effort"
+            :class="{ 'mc-chat__effort--on': value === modelInfo.mode }"
+            @click="setOption('mode', value)"
           >
             {{ value }}
           </button>
@@ -1759,12 +1777,11 @@ export default {
         <!--
           The model, and the effort level, which the picker carries as a row of its own.
 
-          Claude's only: the options come from its own settings file and the picker sets them
-          with its own slash commands, so on an Antigravity pane this was a control that read
-          `opus[1m]` for a program that was not running.
+          Either CLI's: claude's from its transcript and settings, agy's from the footer it draws
+          (agy-model.mjs), each set with that CLI's own slash commands.
         -->
         <button
-          v-if="isClaude && (options.read || modelInfo.known)"
+          v-if="options.read || modelInfo.known"
           type="button"
           class="mc-chat__pill mc-chat__pill--model"
           :class="{ 'mc-chat__pill--on': menu === 'model' }"

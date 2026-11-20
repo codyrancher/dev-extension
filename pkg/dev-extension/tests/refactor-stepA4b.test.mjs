@@ -501,6 +501,10 @@ async function devApiRig(t, { agentsUrl = `http://127.0.0.1:${ port }`, deleting
     wsDeletingNames: () => new Set(deleting),
     agentsHeld:      held,
     failure:         (status, message) => Object.assign(new Error(message), { status }),
+    // Settings' defaults are none here: the CLI as asked, and what was asked for (launch-options.mjs).
+    launchOfAsk:     async(cli, asked = {}) => ({
+      cli, model: '', effort: '', mode: '', ...asked,
+    }),
     locationSlug,
     conversationProject,
     conversationRequest,
@@ -836,7 +840,7 @@ test('the routes are dev-api\'s own: dispatched with their bodies, documented, a
     assert.match(server, new RegExp(`${ verb }: \\{\\n\\s+operationId: '${ op }'`), op);
   }
   // Each write is a helper dev-api's own workspace service uses, and so goes where it goes.
-  assert.match(slice('conversationCreate'), /await newConversation\(\{ workspace: ask\.workspace, location: locationSlug\(ask\.from\), title: ask\.title \}\);/);
+  assert.match(slice('conversationCreate'), /const launch = await launchOfAsk\(ask\.cli, ask\.launch\);\n\s+const \{ id, title \} = await newConversation\(\{\n\s+workspace: ask\.workspace, location: locationSlug\(ask\.from\), title: ask\.title, launch,\n\s+\}\);/);
   assert.match(slice('conversationCreate'), /await stageContext\(id, ask\.context\);[\s\S]*await queueFirstMessage\(id, ask\.prompt\)/);
   assert.match(slice('conversationEnd'), /await endHeldConversation\(id\)/);
   assert.match(slice('conversationQueue'), /await queueFirstMessage\(id, text\)/);
@@ -863,13 +867,14 @@ test('the routes are dev-api\'s own: dispatched with their bodies, documented, a
 
 test('a request\'s fields, checked: what POST /conversations takes', () => {
   assert.deepEqual(conversationRequest({}), {
-    workspace: '', title: '', from: '', context: '', prompt: '', cli: '', by: '', start: false, prepare: false,
+    workspace: '', title: '', from: '', context: '', prompt: '', cli: '', launch: {}, by: '', start: false, prepare: false,
   });
   assert.deepEqual(conversationRequest({
-    workspace: 'ws', title: ' A\n title ', from: { path: 'x.vue', line: 3 }, context: 'c\r\nd', prompt: 'p', cli: 'claude', by: 'panel', start: true, prepare: true,
+    workspace: 'ws', title: ' A\n title ', from: { path: 'x.vue', line: 3 }, context: 'c\r\nd', prompt: 'p', cli: 'claude', model: 'opus', effort: 'high', by: 'panel', start: true, prepare: true,
   }), {
-    workspace: 'ws', title: 'A title', from: { path: 'x.vue', line: 3 }, context: 'c\nd', prompt: 'p', cli: 'claude', by: 'panel', start: true, prepare: true,
+    workspace: 'ws', title: 'A title', from: { path: 'x.vue', line: 3 }, context: 'c\nd', prompt: 'p', cli: 'claude', launch: { model: 'opus', effort: 'high' }, by: 'panel', start: true, prepare: true,
   });
+  assert.throws(() => conversationRequest({ model: 7 }), (e) => e.status === 400, 'a launch option is a string');
   assert.equal(conversationRequest({ start: 'yes' }).start, false, 'only true starts a pane');
   assert.equal(conversationRequest(null).workspace, '');
   assert.throws(() => conversationRequest({ workspace: 'x'.repeat(41) }), (e) => e.status === 400);

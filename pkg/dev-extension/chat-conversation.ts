@@ -50,6 +50,9 @@ import {
   AGY_COMMANDS, AGY_CUSTOMIZE, agyPhase, agyTailText,
 } from './agent-clis.mjs';
 import {
+  agyFooter, agyModels, agyModelId, agyModeKeys, agyModelInfo,
+} from './agy-model.mjs';
+import {
   frameNonce, isFramed, readFrames, readSpan, spliceEarlier,
 } from './chat-frames.mjs';
 import { chatReadScript } from './chat-read.mjs';
@@ -678,10 +681,21 @@ export function useConversation(source: () => ConversationSource) {
   const options = ref<ChatOptions>(noOptions());
   /** What the menu just sent, held apart from `options` and `state` until the transcript answers. */
   const picked = ref<any>({ model: null, effort: null });
-  /** The model and effort to draw, the one answer for every surface. agy records neither. */
-  const modelInfo = computed(() => describeModel(cli.value === 'agy' ? {} : {
-    state: state.value, options: options.value, picked: picked.value,
-  }));
+  /*
+   * agy's side of the same picker (agy-model.mjs): its models, as `agy models` lists them; its footer, as the
+   * last screen read after a change saw it until the chat's own screen moves; what was sent and not yet drawn.
+   */
+  const agyFamilies = ref<any[]>([]);
+  const agyRead = ref<any>(null);
+  const agyPicked = ref<Record<string, string>>({});
+  const agyNow = computed(() => agyRead.value || agyFooter(paneText.value));
+  /** The model and effort to draw, the one answer for every surface: claude's transcript and settings, agy's footer. */
+  const modelInfo = computed<any>(() => (cli.value === 'agy'
+    ? agyModelInfo({ footer: agyNow.value, picked: agyPicked.value, families: agyFamilies.value })
+    : describeModel({ state: state.value, options: options.value, picked: picked.value })));
+  /** What the model menu lists: claude's from its help, agy's families; and the efforts the model on screen takes. */
+  const modelChoices = computed<string[]>(() => (cli.value === 'agy' ? agyFamilies.value.map((f) => f.name) : options.value.models));
+  const effortChoices = computed<string[]>(() => (cli.value === 'agy' ? modelInfo.value.efforts || [] : options.value.efforts));
   const mcp = ref<{ read: boolean; loading: boolean; servers: McpServer[]; error: string }>({
     read: false, loading: false, servers: [], error: '',
   });
@@ -1319,6 +1333,10 @@ export function useConversation(source: () => ConversationSource) {
 
     attached.value = frame.attached;
     alive.value = frame.alive;
+    // The screen moved on its own: what it shows now is newer than the read after a change.
+    if (cli.value === 'agy' && agyRead.value && JSON.stringify(agyFooter(frame.pane)) !== JSON.stringify(agyFooter(paneText.value))) {
+      agyRead.value = null;
+    }
     paneText.value = frame.pane;
     derive();
     seekModel();
@@ -1937,6 +1955,24 @@ export function useConversation(source: () => ConversationSource) {
   async function readOptions(): Promise<void> {
     const conversation = paneId.value;
 
+    // agy's list is the CLI's, the same for every pane, so it is read once: `agy models` asks Google for it.
+    // Only where agents-api can read it: an agy pane is the agent pod's, and nothing here execs for one.
+    if (cli.value === 'agy') {
+      if (agyFamilies.value.length || !inAgentPod.value) {
+        return;
+      }
+      options.value = { ...noOptions(), failed: false };
+      const out = (await readConversationPlace(conversation, 'models').catch(() => ({ text: '', ready: false }))).text;
+
+      if (paneId.value !== conversation) {
+        return;
+      }
+      agyFamilies.value = agyModels(out);
+      options.value = { ...noOptions(), read: agyFamilies.value.length > 0, failed: !agyFamilies.value.length };
+
+      return;
+    }
+
     // A read that failed before is a read in progress again: the menu says which.
     options.value = { ...options.value, failed: false };
     const out = await runRead(
@@ -1979,7 +2015,73 @@ export function useConversation(source: () => ConversationSource) {
    * persists one. A settings file written underneath a live session would be read by the next one
    * and not by this one, which is the opposite of what the menu appears to promise.
    */
-  async function applyOption(kind: 'model' | 'effort', value: string): Promise<void> {
+  /** The footer as the pane draws it now, for the moment after a change: the chat's own screen moves only with a turn. */
+  async function readAgyFooter(conversation: string): Promise<void> {
+    if (!inAgentPod.value) {
+      return;
+    }
+    const footer: any = agyFooter((await readConversationPlace(conversation, 'screen')).text);
+
+    if (paneId.value === conversation && footer) {
+      agyRead.value = footer;
+      agyPicked.value = Object.fromEntries(Object.entries(agyPicked.value).filter(([k, v]) => footer[k] !== v));
+    }
+  }
+
+  /**
+   * agy's model, effort or mode, typed as agy's own commands: `/model <id>` (the family at the effort on
+   * screen, or medium), `/effort <level>`, and Shift+Tab round its modes to the one asked for.
+   */
+  async function applyAgyOption(kind: 'model' | 'effort' | 'mode', value: string): Promise<void> {
+    const conversation = paneId.value;
+    const now: any = agyNow.value;
+    const family = agyFamilies.value.find((f) => f.name === value);
+    const command = kind === 'model' ? `/model ${ agyModelId(family, agyPicked.value.effort || now?.effort || '') }` : `/effort ${ value }`;
+    const keysFor = kind === 'mode' ? agyModeKeys(now?.mode || '', value) : [];
+
+    if ((kind === 'model' && !family) || (kind !== 'mode' && !isSafeOptionValue(command.split(' ')[1] || '')) || (kind === 'mode' && !now)) {
+      error.value = kind === 'mode' ? 'The mode is not on screen yet to step from.' : `${ value } is not one of Antigravity's choices`;
+
+      return;
+    }
+    optionBusy.value = kind;
+    agyPicked.value = { ...agyPicked.value, [kind]: value };
+
+    try {
+      if (!attached.value) {
+        await start();
+        if (paneId.value !== conversation) {
+          return;
+        }
+      }
+      if (kind === 'mode') {
+        if (keysFor.length) {
+          await keys(...keysFor);
+        }
+      } else {
+        await say(command);
+      }
+      error.value = '';
+      // Twice: a model change redraws the footer at once, an effort can wait for the next frame.
+      setTimeout(() => readAgyFooter(conversation).catch(() => {}), 1200);
+      setTimeout(() => readAgyFooter(conversation).catch(() => {}), 4000);
+    } catch (e: any) {
+      if (paneId.value === conversation) {
+        agyPicked.value = Object.fromEntries(Object.entries(agyPicked.value).filter(([k]) => k !== kind));
+        error.value = e.message || String(e);
+      }
+    } finally {
+      optionBusy.value = '';
+    }
+  }
+
+  async function applyOption(kind: 'model' | 'effort' | 'mode', value: string): Promise<void> {
+    if (cli.value === 'agy') {
+      return applyAgyOption(kind, value);
+    }
+    if (kind === 'mode') {
+      return;
+    }
     if (!isSafeOptionValue(value)) {
       error.value = `${ value } is not a value this can send`;
 
@@ -2782,6 +2884,8 @@ export function useConversation(source: () => ConversationSource) {
     // Or the last conversation's model is what this one says until the first poll lands.
     state.value = { ...state.value, ...noModelEvidence() };
     picked.value = { model: null, effort: null };
+    agyRead.value = null;
+    agyPicked.value = {};
     media.value = null;
     error.value = '';
     restarted.value++;
@@ -2892,6 +2996,8 @@ export function useConversation(source: () => ConversationSource) {
     // What it can be set to
     options,
     modelInfo,
+    modelChoices,
+    effortChoices,
     mcp,
     thinking,
     optionBusy,

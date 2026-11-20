@@ -573,7 +573,7 @@ test('GET /conversations/read: ready once the footer is drawn, and not after the
 
   assert.deepEqual([late.answer.ok, late.answer.ready, late.answer.text], [true, false, 'NOTREADY\n']);
   assert.ok(Date.now() - began >= 900 && Date.now() - began < 5_000, `waited the second asked for, not a minute (${ Date.now() - began } ms)`);
-  assert.equal((await call('/conversations/read?id=p-ws-1&what=everything')).answer.error, 'what is one of screen, mcp, files, command, ready.');
+  assert.equal((await call('/conversations/read?id=p-ws-1&what=everything')).answer.error, 'what is one of screen, mcp, models, files, command, ready.');
   assert.equal((await call('/conversations/read?id=..&what=screen')).answer.error, 'That is not a conversation id.');
   assert.equal((await call('/conversations/read?id=p-ws-1&what=toString')).answer.ok, false, 'not a property of the object it looks in');
   // Its own bound, past the request timeout every other read has.
@@ -777,7 +777,7 @@ test('POST /conversations/{id}/keys, /thinking and GET /read: through agents-api
   assert.deepEqual(await rig.ask('GET', '/conversations/p-ws-22/read?what=command&path=%2Fetc%2Fpasswd'), {
     status: 502, answer: { error: 'p-ws-22\'s command could not be read: That is not a command or skill file..' },
   });
-  assert.deepEqual(await rig.ask('GET', '/conversations/p-ws-22/read?what=all'), { status: 400, answer: { error: '"what" is one of screen, mcp, files, command, ready.' } });
+  assert.deepEqual(await rig.ask('GET', '/conversations/p-ws-22/read?what=all'), { status: 400, answer: { error: '"what" is one of screen, mcp, files, command, ready, models.' } });
   assert.ok(rig.asked.includes('GET /conversations/read?id=p-ws-22&what=command&path=%2Fworkspace%2F.home%2F.claude%2Fcommands%2Freview.md'), 'only what the read takes is passed on');
   assert.deepEqual(rig.execs, [['state-api.sh', 'start']]);
 });

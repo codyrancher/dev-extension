@@ -23,7 +23,8 @@ import ApprovalDetails from './ApprovalDetails.vue';
 import VideoPlayer from './VideoPlayer.vue';
 import DevDialog from './DevDialog.vue';
 import SplitButton from './SplitButton.vue';
-import { CLI_CHOICES } from '../agent-clis.mjs';
+import { CLI_CHOICES, NEW_CONVERSATION_CHOICES } from '../agent-clis.mjs';
+import NewConversationModal from './NewConversationModal.vue';
 import { readPrefs } from '../prefs';
 import ask from './ask';
 import PromptEditor from './PromptEditor.vue';
@@ -156,7 +157,7 @@ export default {
   name: 'WorkspaceRail',
 
   components: {
-    ApprovalDetails, Banner, RcButton, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, PrButton, CommentDiscussion, CommentAttachments, Reviewers, ArtifactViewer, WorkspaceArtifacts, WorkspaceTools, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, Section,
+    ApprovalDetails, NewConversationModal, Banner, RcButton, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, PrButton, CommentDiscussion, CommentAttachments, Reviewers, ArtifactViewer, WorkspaceArtifacts, WorkspaceTools, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, Section,
   },
 
   // Every question this rail asks goes through DevDialog (components/ask.ts). The browser's
@@ -370,6 +371,8 @@ export default {
       starting:  false,
       /** Which CLI the plain press of the + uses; the drawer's choice, read from the prefs. */
       defaultCli: '',
+      /** The new-conversation dialog, open (NewConversationModal). */
+      choosing:   false,
       /**
        * What the last "answer this" link pointed at, so the thing it opened says so for a
        * moment. A key rather than a boolean: the strip and each finding's discussion are
@@ -472,7 +475,8 @@ export default {
     },
 
     /** The CLIs a conversation can be held with. A constant is not on the component. */
-    CLI_CHOICES: () => CLI_CHOICES,
+    CLI_CHOICES:              () => CLI_CHOICES,
+    NEW_CONVERSATION_CHOICES: () => NEW_CONVERSATION_CHOICES,
 
     /**
      * What a conversation row offers on a phone: the same set the desktop tab carries.
@@ -3486,7 +3490,12 @@ export default {
      * and the pane started for somebody to type in. `cli` is which program holds it, from the split
      * button; empty is the default.
      */
-    async newConversation(cli = '') {
+    async newConversation(cli = '', launch = {}) {
+      if (cli === 'choose') {
+        this.choosing = true;
+
+        return;
+      }
       if (this.starting) {
         return;
       }
@@ -3495,8 +3504,10 @@ export default {
       try {
         const holder = typeof cli === 'string' ? cli : '';
         const started = await createConversation({
-          workspace: this.workspace.name, cli: holder, start: true, prepare: true,
+          ...launch, workspace: this.workspace.name, cli: holder, start: true, prepare: true,
         });
+
+        this.choosing = false;
 
         await this.loadConversations();
         this.liveShown = started.id;
@@ -4645,7 +4656,7 @@ export default {
               label="New conversation"
               testid="dev-conversation-new-phone"
               :value="defaultCli"
-              :options="CLI_CHOICES"
+              :options="NEW_CONVERSATION_CHOICES"
               :disabled="starting"
               @pick="newConversation"
             >
@@ -4691,7 +4702,7 @@ export default {
                 label="New conversation"
                 testid="dev-conversation-new"
                 :value="defaultCli"
-                :options="CLI_CHOICES"
+                :options="NEW_CONVERSATION_CHOICES"
                 :disabled="starting"
                 @pick="newConversation"
               >
@@ -5914,6 +5925,14 @@ export default {
         </RcButton>
       </div>
     </div>
+    <!-- At the root, not in a section: a choice of model and effort for a new conversation, from either + split. -->
+    <NewConversationModal
+      v-if="choosing"
+      :initial-cli="defaultCli"
+      :busy="starting"
+      @start="(asked) => newConversation(asked.cli, asked)"
+      @close="choosing = false"
+    />
 </template>
 
 <!-- The PR panel's stylesheet, so this page and that one are one vocabulary. -->

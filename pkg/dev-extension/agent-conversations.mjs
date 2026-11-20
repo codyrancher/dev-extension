@@ -94,8 +94,14 @@ export function bornStamp(text) {
 }
 
 /**
- * A conversation's facts if they are this conversation's, or null when they are the previous
- * holder's of a reused id: written before the generation `new` stamped.
+ * A conversation's facts if they are this conversation's; for a reused id, only what the listing
+ * read of the pane itself, when the state file is the previous holder's: written before the
+ * generation `new` stamped.
+ *
+ * Whether the pane runs comes from tmux at the time of the listing, not from the file, so it is
+ * this generation's whoever wrote the file. Dropping it with the rest is how an Antigravity
+ * conversation in a reused id read "not running" beside its own running pane (2026-11-20): agy
+ * writes no hook, so the only file there was the claude's before it.
  *
  * Only for a stamped conversation. One made before the stamp existed has nothing to compare with -
  * its `born` is its directory's, which a file system without birth times can only guess - and it
@@ -105,8 +111,13 @@ export function factsOfGeneration(dir, fact) {
   if (!fact || !dir?.stamped) {
     return fact || null;
   }
+  if (fact.stamp >= Date.parse(dir.born)) {
+    return fact;
+  }
 
-  return fact.stamp >= Date.parse(dir.born) ? fact : null;
+  return fact.alive || fact.resting ? {
+    alive: fact.alive, resting: fact.resting, wroteAgo: -1, event: '', notification: '', message: '', reason: '', at: '', transcript: '', stamp: NaN,
+  } : null;
 }
 
 /** A title as a tab can show it: no control characters, and no longer than title_of allows. */

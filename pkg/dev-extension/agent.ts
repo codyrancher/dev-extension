@@ -709,8 +709,9 @@ export async function panelSessions(): Promise<AgentSession[]> {
  * beside it in the pod: in the pod rather than in localStorage, because the question is about the
  * conversation and not about this browser.
  */
-export async function startAgentSession(by: SessionOrigin = 'panel', from: ConversationOrigin = ''): Promise<string> {
-  const { id } = await createConversation({ from, by });
+export async function startAgentSession(by: SessionOrigin = 'panel', from: ConversationOrigin = '', launch: { cli?: string; model?: string; effort?: string; mode?: string } = {}): Promise<string> {
+  // The CLI goes in when it is made, with what it starts with, so Settings' defaults are that CLI's.
+  const { id } = await createConversation({ from, by, ...launch });
 
   if (!isDrawerConversationId(id)) {
     throw new Error(`dev-api answered "${ id }", which is not one of the drawer's conversations.`);

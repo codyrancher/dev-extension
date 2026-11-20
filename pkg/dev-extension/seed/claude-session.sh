@@ -127,6 +127,16 @@ remember_conversation() {
 
 FAILS=0
 
+
+# What this conversation was made to start with (launch-options.mjs), as shell.sh hands it over: the
+# model, the effort, and a permission mode in place of skipping every permission. Skipping stays
+# allowed under a mode, so shift+tab can still reach it; with no mode it is what every pane always ran.
+LAUNCH=(--dangerously-skip-permissions)
+if [ -n "${MC_MODE:-}" ] && [ "$MC_MODE" != bypassPermissions ]; then
+  LAUNCH=(--allow-dangerously-skip-permissions --permission-mode "$MC_MODE")
+fi
+[ -n "${MC_MODEL:-}" ] && LAUNCH+=(--model "$MC_MODEL")
+[ -n "${MC_EFFORT:-}" ] && LAUNCH+=(--effort "$MC_EFFORT")
 while true; do
   start=$(date +%s)
 
@@ -184,19 +194,19 @@ while true; do
     # This pane's own, by name.
     tried=$(date +%s)
     rc=0
-    claude --dangerously-skip-permissions --resume "$CONVERSATION" "${OPEN[@]}" 2>/dev/null || rc=$?
+    claude "${LAUNCH[@]}" --resume "$CONVERSATION" "${OPEN[@]}" 2>/dev/null || rc=$?
     if [ "$rc" != 0 ] && [ $(( $(date +%s) - tried )) -lt 10 ]; then
-      claude --dangerously-skip-permissions "${OPEN[@]}"
+      claude "${LAUNCH[@]}" "${OPEN[@]}"
     fi
   elif [ -n "$ID_FILE" ]; then
     # First start in a shared directory: open a new conversation rather than adopt one.
-    claude --dangerously-skip-permissions "${OPEN[@]}"
+    claude "${LAUNCH[@]}" "${OPEN[@]}"
   else
     tried=$(date +%s)
     rc=0
-    claude --dangerously-skip-permissions --continue "${OPEN[@]}" 2>/dev/null || rc=$?
+    claude "${LAUNCH[@]}" --continue "${OPEN[@]}" 2>/dev/null || rc=$?
     if [ "$rc" != 0 ] && [ $(( $(date +%s) - tried )) -lt 10 ]; then
-      claude --dangerously-skip-permissions "${OPEN[@]}"
+      claude "${LAUNCH[@]}" "${OPEN[@]}"
     fi
   fi
 

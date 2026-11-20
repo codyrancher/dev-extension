@@ -106,10 +106,11 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0):
         // No "Ask for a change" beside it: the conversation is on this page, under this
         // bar, with its own box to type in. A button whose whole job is to move the cursor
         // into a box the reader can already see is a button that reads as another decision.
-        headline: 'The draft PR is ready for you to read', detail: 'Read the description and the change on the left. Marking it ready is yours; so is the reviewer, on GitHub.', primary: { label: 'Mark ready for review', run: 'markReady' }, tools: [],
+        headline: 'The draft PR is ready for you to read', detail: 'Read the description and the change on the left. Marking it ready is yours; so is the reviewer, on GitHub. Restart CI runs the failed jobs again.', primary: { label: 'Mark ready for review', run: 'markReady' }, tools: [RESTART_CI],
       };
     // From In review on, a red CI is restarted here rather than on GitHub (2026-11-19): it was Approved's
-    // alone, and a flake on a PR waiting for review or answering feedback had to be rerun by hand.
+    // alone, and a flake on a PR waiting for review or answering feedback had to be rerun by hand. A draft's
+    // CI runs too, and a red one is what stops it being marked ready, so Draft PR has it as well (2026-11-20).
     case 'review':
       return {
         headline: 'Waiting for a reviewer', detail: 'Nothing here is yours until someone comments. The agent can still be asked for something meanwhile; Restart CI runs the failed jobs again.', primary: { label: 'Ask the agent', run: 'focusAsk' }, tools: [RESTART_CI],

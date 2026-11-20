@@ -173,7 +173,7 @@ test('the conversations strip\'s + has dev-api prepare the workspace before its 
   const text = source('components/WorkspaceRail.vue');
   const start = text.slice(text.indexOf('async newConversation('), text.indexOf('async closeLive('));
 
-  assert.match(start, /await createConversation\(\{\s+workspace: this\.workspace\.name, cli: holder, start: true, prepare: true,\s+\}\);/);
+  assert.match(start, /await createConversation\(\{\s+\.\.\.launch, workspace: this\.workspace\.name, cli: holder, start: true, prepare: true,\s+\}\);/);
   assert.doesNotMatch(start, /requestWorkspace\(|prepareWorkspaceNow\(|startPaneDetached\(/);
 });
 

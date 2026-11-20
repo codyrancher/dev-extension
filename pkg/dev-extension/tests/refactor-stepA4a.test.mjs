@@ -745,9 +745,15 @@ test('facts from before a stamped generation are the previous conversation\'s; a
 
   assert.equal(fact.stamp, Date.parse('2026-11-14T10:00:00.000Z'));
   assert.equal(factsOfGeneration(dirOf('p-ws-1'), fact), fact, 'no stamp: nothing to compare with');
-  assert.equal(factsOfGeneration(dirOf('p-ws-1', { stamped: true }), fact), null, 'written before the stamp');
+  // Written before the stamp: the hook's half is the previous conversation's, the pane's is now (2026-11-20).
+  const paneOnly = {
+    alive: true, resting: false, wroteAgo: -1, event: '', notification: '', message: '', reason: '', at: '', transcript: '', stamp: NaN,
+  };
+
+  assert.deepEqual(factsOfGeneration(dirOf('p-ws-1', { stamped: true }), fact), paneOnly, 'written before the stamp: only the pane');
+  assert.equal(factsOfGeneration(dirOf('p-ws-1', { stamped: true }), { ...fact, alive: false }), null, 'and nothing at all when no pane runs');
   assert.equal(factsOfGeneration(dirOf('p-ws-1', { stamped: true, born: '2026-11-14T09:00:00.000Z' }), fact), fact);
-  assert.equal(factsOfGeneration(dirOf('p-ws-1', { stamped: true }), { ...fact, stamp: NaN }), null, 'a file that cannot say when is not this one\'s');
+  assert.deepEqual(factsOfGeneration(dirOf('p-ws-1', { stamped: true }), { ...fact, stamp: NaN }), paneOnly, 'a file that cannot say when is not this one\'s');
   assert.equal(factsOfGeneration(dirOf('p-ws-1', { stamped: true }), null), null);
 
   // A prompt longer than the listing's 800 bytes leaves JSON that does not parse; its time is still there.
@@ -897,6 +903,9 @@ function lifecycleRig() {
   });
   const stubs = {
     agentsApiClient:  client,
+    launchOfAsk:      async(cli, asked = {}) => ({
+      cli, model: '', effort: '', mode: '', ...asked,
+    }),
     podExec:          async(ns, pod, container, argv) => {
       execs.push(argv.join(' '));
       throw new Error('exec');

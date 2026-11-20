@@ -268,6 +268,26 @@ if [ -z "$CLI" ] && [ -n "$SESSION" ] && [ -f "$PANE_RECORD" ]; then
   CLI=$(sed -n 6p "$PANE_RECORD" 2>/dev/null || true)
 fi
 
+# What the conversation was made to start with (launch-options.mjs): its CLI, model, effort and mode,
+# four lines that dev-api had sessions.sh write beside it when it was made. The CLI only when nothing
+# above said - a pane never started has no record yet - and the rest only for the CLI it was made for.
+# Beside the id file, wherever that is (below).
+case "$WORKDIR" in
+  */conversations) LAUNCH_FILE="$(dirname "$WORKDIR")/sessions/$SESSION.launch" ;;
+  *) LAUNCH_FILE="$(dirname "$HOME_DIR")/sessions/$SESSION.launch" ;;
+esac
+L_CLI=''; L_MODEL=''; L_EFFORT=''; L_MODE=''
+
+if [ -n "$SESSION" ] && [ -f "$LAUNCH_FILE" ]; then
+  L_CLI=$(sed -n 1p "$LAUNCH_FILE" 2>/dev/null || true)
+  [ -z "$CLI" ] && CLI=$L_CLI
+  if [ -z "$L_CLI" ] || [ "$L_CLI" = "${CLI:-claude}" ]; then
+    L_MODEL=$(sed -n 2p "$LAUNCH_FILE" 2>/dev/null || true)
+    L_EFFORT=$(sed -n 3p "$LAUNCH_FILE" 2>/dev/null || true)
+    L_MODE=$(sed -n 4p "$LAUNCH_FILE" 2>/dev/null || true)
+  fi
+fi
+
 CLI=${CLI:-claude}
 
 # The pane's environment, spelled out on the pane itself rather than inherited. A tmux server
@@ -291,6 +311,14 @@ PANE_ENV="env HOME=$HOME_DIR PATH=$PANE_PATH TERM=xterm-256color MC_RESTART_FLAG
 if [ -n "$SHELL_PREFIX" ]; then
   PANE_ENV="$PANE_ENV CLAUDE_CODE_SHELL_PREFIX=$SHELL_PREFIX"
 fi
+
+# The launch, for the session script to pass as flags. Single-quoted into the pane's command line,
+# which is safe only because sessions.sh let nothing through but letters, digits and . _ : [ ] -;
+# anything else that got here some other way is dropped rather than quoted.
+for pair in "MC_MODEL=$L_MODEL" "MC_EFFORT=$L_EFFORT" "MC_MODE=$L_MODE"; do
+  case "${pair#*=}" in ''|*[!A-Za-z0-9._:\[\]-]*) continue ;; esac
+  PANE_ENV="$PANE_ENV ${pair%%=*}='${pair#*=}'"
+done
 
 if [ "$MODE" = shell ]; then
   PANE="$PANE_ENV /bin/bash -l"
