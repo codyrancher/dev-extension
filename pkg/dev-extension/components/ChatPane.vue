@@ -520,6 +520,9 @@ export default {
       const n = this.slashMatches.length;
 
       this.slashIndex = n ? (this.slashIndex + direction + n) % n : 0;
+      this.$nextTick(() => {
+        this.$refs.slashList?.querySelector?.('.mc-chat__slash-item--on')?.scrollIntoView?.({ block: 'nearest' });
+      });
     },
 
     /** Put a command in the box in place of the name being typed, ready for its argument. */
@@ -1600,50 +1603,55 @@ export default {
       output styles, hooks, memory, permissions and plugins" - so MCP is reached from here
       rather than from a button of its own on the bar.
     -->
-    <ul
+    <div
       v-if="slashOpen"
-      class="mc-chat__slash"
+      class="mc-chat__slash-anchor"
     >
-      <li v-if="customize.length && slashSpot && !slashSpot.name.slice(1)">
-        <p class="mc-chat__menu-head">
-          Customize
-        </p>
-      </li>
-      <li
-        v-for="c in customize"
-        v-show="slashSpot && !slashSpot.name.slice(1)"
-        :key="`customize-${ c.command }`"
+      <ul
+        ref="slashList"
+        class="mc-chat__slash"
       >
-        <button
-          type="button"
-          class="mc-chat__slash-item"
-          @click="openManager(c.command)"
+        <li v-if="customize.length && slashSpot && !slashSpot.name.slice(1)">
+          <p class="mc-chat__menu-head">
+            Customize
+          </p>
+        </li>
+        <li
+          v-for="c in customize"
+          v-show="slashSpot && !slashSpot.name.slice(1)"
+          :key="`customize-${ c.command }`"
         >
-          <span class="mc-chat__slash-name">/{{ c.command }}</span>
-          <span class="mc-chat__slash-help">{{ c.help }}</span>
-          <span
-            v-if="c.command === 'mcp'"
-            class="mc-chat__slash-source"
-          >{{ mcp.read ? `${ mcp.servers.filter((x) => x.ok).length }/${ mcp.servers.length }` : '' }}</span>
-        </button>
-      </li>
-      <li
-        v-for="(c, i) in slashMatches"
-        :key="c.name"
-      >
-        <button
-          type="button"
-          class="mc-chat__slash-item"
-          :class="{ 'mc-chat__slash-item--on': i === slashIndex }"
-          @mouseenter="slashIndex = i"
-          @click="pickCommand(c)"
+          <button
+            type="button"
+            class="mc-chat__slash-item"
+            @click="openManager(c.command)"
+          >
+            <span class="mc-chat__slash-name">/{{ c.command }}</span>
+            <span class="mc-chat__slash-help">{{ c.help }}</span>
+            <span
+              v-if="c.command === 'mcp'"
+              class="mc-chat__slash-source"
+            >{{ mcp.read ? `${ mcp.servers.filter((x) => x.ok).length }/${ mcp.servers.length }` : '' }}</span>
+          </button>
+        </li>
+        <li
+          v-for="(c, i) in slashMatches"
+          :key="c.name"
         >
-          <span class="mc-chat__slash-name">{{ c.name }}</span>
-          <span class="mc-chat__slash-help">{{ c.help }}</span>
-          <span class="mc-chat__slash-source">{{ c.source }}</span>
-        </button>
-      </li>
-    </ul>
+          <button
+            type="button"
+            class="mc-chat__slash-item"
+            :class="{ 'mc-chat__slash-item--on': i === slashIndex }"
+            @mouseenter="slashIndex = i"
+            @click="pickCommand(c)"
+          >
+            <span class="mc-chat__slash-name">{{ c.name }}</span>
+            <span class="mc-chat__slash-help">{{ c.help }}</span>
+            <span class="mc-chat__slash-source">{{ c.source }}</span>
+          </button>
+        </li>
+      </ul>
+    </div>
 
     <!--
       A pane the chat cannot draw, said out loud with the two ways out of it.
@@ -2751,13 +2759,21 @@ export default {
   }
 
   // ── The command menu ──
-  // A list rather than a floating popup: the panel is narrow and often docked, and an
-  // absolutely-positioned menu in here escapes the drawer on a phone. Same metrics as the
-  // picker below, because they are the same kind of list opened from the same box.
+  // Anchored on a zero-height row right above the prompt box so opening the typeahead never
+  // pushes the input box down or shifts the layout under the person's cursor.
+  &__slash-anchor {
+    position: relative;
+    flex:     0 0 0;
+    height:   0;
+    z-index:  10;
+  }
+
   &__slash {
-    flex:          0 0 auto;
-    // Sits on the box: same gutter, no daylight, square where the two meet.
-    margin:        0 var(--mc-chat-gutter) -1px;
+    position:      absolute;
+    left:          var(--mc-chat-gutter);
+    right:         var(--mc-chat-gutter);
+    bottom:        -1px;
+    margin:        0;
     padding:       3px;
     list-style:    none;
     max-height:    40vh;
@@ -2766,6 +2782,7 @@ export default {
     border-bottom: 0;
     border-radius: var(--r-sm) var(--r-sm) 0 0;
     background:    var(--body-bg);
+    box-shadow:    0 -4px 16px rgba(0, 0, 0, 0.25);
 
     li { list-style: none; }
   }
@@ -2851,6 +2868,7 @@ export default {
 
 
   // Whichever menu is open, the box below it loses its top corners so the two read as one.
+  &__slash-anchor + &__box,
   &__slash + &__box,
   &__slash-hint + &__box {
     margin-top:              0;

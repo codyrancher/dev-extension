@@ -48,6 +48,7 @@ const emit = defineEmits<{
 
 const box = ref<HTMLTextAreaElement | null>(null);
 const layer = ref<HTMLElement | null>(null);
+const menuList = ref<HTMLElement | null>(null);
 const index = ref(0);
 const dismissed = ref(false);
 const focused = ref(false);
@@ -134,6 +135,9 @@ function move(by: number): void {
   const n = props.matches?.length || 0;
 
   index.value = n ? (index.value + by + n) % n : 0;
+  nextTick(() => {
+    menuList.value?.querySelector?.('.box__item--on')?.scrollIntoView?.({ block: 'nearest' });
+  });
 }
 
 function pick(command: ChatCommand | undefined): void {
@@ -199,7 +203,7 @@ defineExpose({ focus, autoGrow });
       The commands, while one is being typed. Above the box rather than below it, because the
       box is at the bottom of the page in both shapes and a menu under it would be off-screen.
     -->
-    <ul v-if="menu" class="box__menu">
+    <ul v-if="menu" ref="menuList" class="box__menu">
       <li v-for="(command, i) in matches" :key="command.name">
         <button
           type="button"

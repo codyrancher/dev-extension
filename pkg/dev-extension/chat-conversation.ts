@@ -840,7 +840,7 @@ export function useConversation(source: () => ConversationSource) {
     }
     const typed = slashSpot.value.name.toLowerCase();
 
-    return commands.value.filter((c) => c.name.toLowerCase().startsWith(typed)).slice(0, 8);
+    return commands.value.filter((c) => c.name.toLowerCase().startsWith(typed));
   });
 
   /**
@@ -2224,21 +2224,6 @@ export function useConversation(source: () => ConversationSource) {
    * not while a message is being typed.
    */
   async function readCommands(): Promise<void> {
-    /*
-     * claude's layout, so claude's panes only.
-     *
-     * `.claude/commands` and `.claude/skills` are claude's directories and claude's spelling of
-     * what is in them. agy has commands of its own that are files too - it has a `/skills` - but
-     * where it keeps them has not been established, and offering an Antigravity pane a list of
-     * claude's project commands would be offering it things it will refuse by name. So an agy
-     * pane gets its built-ins and nothing invented; finding agy's own is the next thing here.
-     */
-    if (cli.value === 'agy') {
-      custom.value = [];
-
-      return;
-    }
-
     const out = await runRead(
       `/commands?${ new URLSearchParams({ home: paneHome.value }) }`,
       commandsScript(),
@@ -2256,6 +2241,10 @@ export function useConversation(source: () => ConversationSource) {
     for (const line of String(out).split('\n')) {
       const cmd = /^CMD (.*\/commands\/(.*)\.md)\s*$/.exec(line);
       const skill = /^SKILL .*\/skills\/([^/]+)\/SKILL\.md\s*$/.exec(line);
+
+      if (cli.value === 'agy' && (cmd || (skill && skill[1] === 'my-text-unslop'))) {
+        continue;
+      }
       const name = cmd ? `/${ cmd[2].replace(/\//g, ':') }` : (skill ? `/${ skill[1] }` : '');
 
       if (!name || seen.has(name)) {
