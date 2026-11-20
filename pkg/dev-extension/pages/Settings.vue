@@ -34,6 +34,8 @@ import { GLOBAL_SECRETS, SECRET_GROUPS } from '../secrets';
 import { readPrefs, patchPrefs } from '../prefs';
 import { CLI_CHOICES } from '../agent-clis.mjs';
 import { readTeam, setTeam } from '../automations';
+import { readCommentStyle, saveCommentStyle } from '../comment-style';
+import { COMMENT_STYLE_RULES, commentStyleOf } from '../comment-style.mjs';
 import ArrayList from '@shell/components/form/ArrayList';
 import GithubLoginInput from '../components/GithubLoginInput.vue';
 import { DEV_PRODUCT, BLANK_CLUSTER, SKILLS_ROUTE } from '../config/constants';
@@ -78,6 +80,11 @@ export default {
        */
       // The route's hash on a link from inside the dashboard; the window's on a page loaded at #team.
       showTeam:     this.$route?.hash === '#team' || (typeof window !== 'undefined' && window.location.hash === '#team'),
+      /** The comment-style profile as kept, and as being edited (comment-style.mjs). */
+      styleSaved:   null,
+      style:        null,
+      styleRules:   COMMENT_STYLE_RULES,
+      showStyle:    false,
       /** The filesystem explorer, which is a dialog rather than a section: it wants the room. */
       showFiles:    false,
       keys:     [],
@@ -159,6 +166,18 @@ export default {
     },
 
     /** Who the team is, as the shut Team card says it. */
+    /** The comment-style card's line: the two limits, and how many rules are on. */
+    styleMeta() {
+      const st = this.styleSaved;
+
+      if (!st) {
+        return '';
+      }
+      const on = COMMENT_STYLE_RULES.filter((r) => st[r.key]).length;
+
+      return `${ st.maxSentences ? `${ st.maxSentences } sentences` : 'any length' }, ${ on } of ${ COMMENT_STYLE_RULES.length } rules on`;
+    },
+
     teamMeta() {
       if (this.teamUnread) {
         return 'The in-cluster API could not be asked for the team.';
@@ -252,6 +271,23 @@ export default {
       return this.teamList().join(' ').toLowerCase() !== this.teamSaved.join(' ').toLowerCase();
     },
 
+    styleChanged() {
+      return !!this.style && JSON.stringify(commentStyleOf(this.style)) !== JSON.stringify(this.styleSaved);
+    },
+
+    async saveStyle(done) {
+      this.error = '';
+
+      try {
+        this.styleSaved = await saveCommentStyle(commentStyleOf(this.style));
+        this.style = { ...this.styleSaved };
+        done(true);
+      } catch (e) {
+        this.error = e.message || String(e);
+        done(false);
+      }
+    },
+
     async saveTeam(done) {
       this.error = '';
 
@@ -275,12 +311,16 @@ export default {
     },
 
     async refresh() {
-      const [keys, prefs, credentials, team] = await Promise.all([
+      const [keys, prefs, credentials, team, style] = await Promise.all([
         setSecretKeys().catch(() => []),
         readPrefs().catch(() => ({})),
         listCloudCredentials().catch(() => []),
         readTeam().catch(() => null),
+        readCommentStyle(),
       ]);
+
+      this.styleSaved = style;
+      this.style = { ...style };
 
       this.teamUnread = !team;
       this.teamSaved = team || [];
@@ -750,6 +790,56 @@ export default {
         </div>
       </Section>
 
+      <!--
+        How a comment or reply reads on GitHub (2026-11-20): one stored profile the skills read and check against,
+        and the review panel notes under each unsent finding and reply. comment-style.mjs has the rules.
+      -->
+      <Section
+        v-if="style"
+        v-model:open="showStyle"
+        boxed
+        collapsible
+        title="Comment style"
+        icon="icon-comment"
+        :meta="styleMeta"
+        data-testid="settings-comment-style"
+      >
+        <div class="dev-settings__style">
+          <div class="dev-settings__style-limits">
+            <LabeledInput
+              v-model:value="style.maxSentences"
+              type="number"
+              label="Sentences at most (0 for any)"
+              data-testid="settings-style-sentences"
+            />
+            <LabeledInput
+              v-model:value="style.maxChars"
+              type="number"
+              label="Visible characters, about (0 for any)"
+            />
+          </div>
+          <label
+            v-for="rule in styleRules"
+            :key="rule.key"
+            class="dev-settings__app"
+          >
+            <input
+              v-model="style[rule.key]"
+              type="checkbox"
+            >
+            <span>{{ rule.label }}</span>
+          </label>
+        </div>
+        <div class="dev-settings__actions">
+          <AsyncButton
+            mode="apply"
+            action-label="Save comment style"
+            :disabled="!styleChanged()"
+            @click="saveStyle"
+          />
+        </div>
+      </Section>
+
       <!-- Skills lives here rather than as a rail shortcut of its own: it is something you set up,
            like the secrets, not somewhere you go often. -->
       <Section
@@ -967,6 +1057,26 @@ export default {
     }
 
     &__app-name { font-weight: 600; }
+
+    // The comment-style card: the two limits side by side, then a checkbox a rule.
+    &__style {
+      display:        flex;
+      flex-direction: column;
+      gap:            var(--dev-space-3);
+
+      label {
+        display:     flex;
+        align-items: baseline;
+        gap:         var(--dev-space-2);
+        margin:      0;
+      }
+    }
+
+    &__style-limits {
+      display:               grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap:                   var(--dev-space-3);
+    }
 
     // Wrapped, not cut off: these lists are a few rows, and a sentence with its end missing reads
     // as a mistake.

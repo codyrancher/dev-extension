@@ -71,10 +71,12 @@ export function paneSendScript({
      * screen after a send that worked; and it has no hook log to say SENT first. Every agy send came
      * back STUCK, and the page kept the message in the box after it was in the conversation. Both
      * CLIs draw the composer as the `>` or `❯` line under a rule, down to the next rule: that is
-     * what `composer` prints. A screen with no such box (an older claude's rounded one) is looked
-     * at whole, as before.
+     * what `composer` prints - the LAST such region on the screen (2026-11-20), because Antigravity
+     * draws the same rule above each message it echoes into its transcript, and the first region was
+     * the echo of the message just sent, which never leaves. A screen with no such box (an older
+     * claude's rounded one) is looked at whole, as before.
      */
-    'composer() { printf \'%s\\n\' "$1" | awk \'/^ *───/ { if (c) exit; r = 1; next } { if (r && !c && $0 ~ /^ *(>|❯)/) c = 1; if (c) print; r = 0 }\'; }',
+    'composer() { printf \'%s\\n\' "$1" | awk \'/^ *───/ { if (c) { last = buf; c = 0 } r = 1; next } { if (r && $0 ~ /^ *(>|❯)/) { c = 1; buf = "" } if (c) buf = buf $0 "\\n"; r = 0 } END { if (c) last = buf; printf "%s", last }\'; }',
     ...agentCheck,
     // How long the hook's log is before anything is pasted, so a line appended to it below is
     // this prompt being accepted and not one from a minute ago.

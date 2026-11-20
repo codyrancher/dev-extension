@@ -1178,7 +1178,8 @@ test('an old page against this dev-api: every route and topic it uses is where i
     "['POST', /^\\/github\\/write$/, async(m, url, body) => ghWrite(body)],",
     "['POST', /^\\/github\\/refresh$/,",
     // Since step 14 the composite's repository is prRepoOf's (an older page sends ?repo=, which it reads first).
-    "['GET', /^\\/my-work\\/pr\\/(\\d+)$/, async(m, url) => prDetail(await prRepoOf(url, m[1]), Number(m[1]))],",
+    // Since 2026-11-20 it is prContext: with no `fields` or `since` it answers what prDetail did, and its `rev`.
+    "['GET', /^\\/my-work\\/pr\\/(\\d+)$/, async(m, url) => prContext(await prRepoOf(url, m[1]), Number(m[1]), url.searchParams)],",
     "['GET', /^\\/rancher\\/versions$/, (m, url) => rancherVersions(url)],",
     "['GET', /^\\/my-work\\/jira\\/changes$/,",
   ]) {

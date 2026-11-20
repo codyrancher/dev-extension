@@ -15,7 +15,11 @@ export interface BrowserTab {
 }
 
 export interface BrowserContext {
+  /** How it is filed: the workspace, or `<workspace>/<agent>` for one of its agents' own. */
+  key: string;
   workspace: string;
+  /** The agent whose own it is (browser-lease.sh's label), or '' for the workspace's. */
+  agent: string;
   id: string;
   created: string;
   used: string;
@@ -37,9 +41,9 @@ export interface BrowserContexts {
   shared: BrowserTab[];
 }
 
-/** Close a workspace's context, and every tab in it. Its next browser script makes a new one. */
-export function browserContextClose(workspace: string): Promise<Json> {
-  return devApi(`/browser/contexts/${ encodeURIComponent(workspace) }`, { method: 'DELETE' });
+/** Close a workspace's context (or one of its agents'), and every tab in it. Its next browser script makes a new one. */
+export function browserContextClose(key: string): Promise<Json> {
+  return devApi(`/browser/contexts/${ key.split('/').map(encodeURIComponent).join('/') }`, { method: 'DELETE' });
 }
 
 export function browserTabClose(id: string): Promise<Json> {

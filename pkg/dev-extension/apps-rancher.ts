@@ -1281,12 +1281,21 @@ metadata:
 data:
   default.conf: |
     map $http_upgrade $connection_upgrade { default upgrade; "" close; }
+    # A kept build picked by a browser (2026-11-20): the commit in its rm_build cookie, if it is one kept here;
+    # anything else is the build served to everybody. /.pick?sha=<commit> sets the cookie, /.pick alone clears
+    # it - so an agent's own browser context can look at master as it was beside the PR's build, and nobody
+    # else's view moves.
+    map $cookie_rm_build $rm_sha { "~^(?<s>[0-9a-f]{7,12})$" $s; default "none"; }
+    map $arg_sha $rm_pick { "~^(?<s>[0-9a-f]{7,12})$" $s; default ""; }
     server {
       listen \${port};
       client_max_body_size 0;
+      # /.pick's redirect as a path: behind the ingress an absolute one named this port, over plain http.
+      absolute_redirect off;
       location = /.rancher-master.json { default_type application/json; add_header Cache-Control no-store; add_header Access-Control-Allow-Origin *; alias /builds/.state/status.json; }
-      location = /dashboard/index.html { root /builds/.serve; add_header Cache-Control no-store; }
-      location /dashboard/ { root /builds/.serve; try_files $uri /dashboard/index.html; }
+      location = /.pick { add_header Cache-Control no-store; if ($rm_pick = "") { add_header Set-Cookie "rm_build=; Path=/; Max-Age=0"; return 302 /dashboard/; } add_header Set-Cookie "rm_build=$rm_pick; Path=/; SameSite=Lax"; return 302 /dashboard/; }
+      location = /dashboard/index.html { set $pick /builds/.serve; if (-d /builds/.by/$rm_sha) { set $pick /builds/.by/$rm_sha; } root $pick; add_header Cache-Control no-store; }
+      location /dashboard/ { set $pick /builds/.serve; if (-d /builds/.by/$rm_sha) { set $pick /builds/.by/$rm_sha; } root $pick; try_files $uri /dashboard/index.html; }
       location / { proxy_pass \${rancherUpstream}; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $connection_upgrade; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_read_timeout 1h; proxy_buffering off; }
     }
 `,
@@ -1374,6 +1383,10 @@ spec:
                   ln -sfn $B/$want $B/.serve/dashboard && echo "$want" > $B/.state/current && log "serving $want"
                   cur=$want
                 fi
+                # Every kept build where nginx finds one picked by its commit (/.pick): .by/<sha>/dashboard.
+                mkdir -p $B/.by
+                for d in $(ls $B); do [ -e $B/.by/$d/dashboard ] || { mkdir -p $B/.by/$d && ln -sfn $B/$d $B/.by/$d/dashboard; }; done
+                for d in $(ls $B/.by); do [ -d $B/$d ] || rm -rf $B/.by/$d; done
                 n=0
                 for d in $(ls -t $B); do
                   n=$((n + 1))

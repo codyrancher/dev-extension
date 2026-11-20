@@ -38,6 +38,7 @@ import ToolMark from './ToolMark.vue';
 import StrataMark from './StrataMark.vue';
 import DevDialog from './DevDialog.vue';
 import DevModal from './DevModal.vue';
+import { readKept, writeKept } from '../page-memory.mjs';
 import { DEFAULT_RANCHER_VERSION } from '../apps-rancher';
 import NavRow from './NavRow.vue';
 import NavHead from './NavHead.vue';
@@ -176,6 +177,12 @@ export default {
 
   data() {
     return {
+      /**
+       * The cleanup of merged workspaces, open: which are picked, and how far the deleting has got. Null
+       * while shut. `hidden` is the set of names the offer was put away for, kept in this browser.
+       */
+      cleanup:      null,
+      cleanupHidden: readKept('merged-offer-hidden').split(',').filter(Boolean),
       /** Whether the record of what has been seen has been read; until then nothing is new. */
       seenLoaded:   false,
       workspaces:   cache.workspaces,
@@ -404,6 +411,32 @@ export default {
       // play rather than a result. With the box empty the headings stand whatever is in them,
       // because then they are the shape of the list rather than an answer to a question.
       return this.search.trim() ? groups.filter((group) => group.rows.length) : groups;
+    },
+
+    /**
+     * Workspaces whose pull request has merged or closed, offered for deleting (2026-11-20): it was done by
+     * hand, three times in a day, by asking an agent to find them. Not one already being deleted.
+     */
+    mergedWorkspaces() {
+      return this.workspaces
+        .filter((workspace) => workspace.state !== 'removing' && this.statuses[workspace.name]?.stage === 'merged')
+        .map((workspace) => {
+          const status = this.statuses[workspace.name];
+
+          return {
+            name:   workspace.name,
+            title:  workspaceTitle(workspace),
+            kind:   status.kind === 'review' ? 'Review' : 'Developer',
+            closed: status.stageLabel === 'Closed',
+          };
+        });
+    },
+
+    /** The offer, while any merged one is new since it was last put away. */
+    mergedOffer() {
+      const hidden = new Set(this.cleanupHidden);
+
+      return this.mergedWorkspaces.some((w) => !hidden.has(w.name)) ? this.mergedWorkspaces : [];
     },
 
     /** Whether anything matched what is typed; the box says so rather than the list going blank. */
@@ -1033,6 +1066,48 @@ export default {
      * the one place a person can be asked to look that does not depend on this component
      * rendering the message where they happen to be.
      */
+    /** The cleanup, every merged workspace picked to start with. */
+    openCleanup() {
+      this.cleanup = { picked: this.mergedWorkspaces.map((w) => w.name), busy: false, done: [], failed: {} };
+    },
+
+    toggleCleanup(name) {
+      const picked = this.cleanup.picked;
+
+      this.cleanup = { ...this.cleanup, picked: picked.includes(name) ? picked.filter((n) => n !== name) : [...picked, name] };
+    },
+
+    /** Put the offer away until another workspace merges. */
+    hideMergedOffer() {
+      this.cleanupHidden = this.mergedWorkspaces.map((w) => w.name);
+      writeKept('merged-offer-hidden', this.cleanupHidden.join(','));
+    },
+
+    /** Delete the picked ones, one after another, saying which went and which did not. */
+    async runCleanup() {
+      const names = [...this.cleanup.picked];
+
+      this.cleanup = { ...this.cleanup, busy: true, failed: {} };
+      for (const name of names) {
+        try {
+          await deleteWorkspace(this.$store, name);
+          this.cleanup = { ...this.cleanup, done: [...this.cleanup.done, name] };
+        } catch (e) {
+          // eslint-disable-next-line no-console
+          console.error(`[dev] deleting ${ name } failed`, e);
+          this.cleanup = { ...this.cleanup, failed: { ...this.cleanup.failed, [name]: e?.message || String(e) } };
+        }
+      }
+      await this.refresh().catch(() => {});
+      const failed = Object.keys(this.cleanup.failed).length;
+
+      if (!failed) {
+        this.cleanup = null;
+      } else {
+        this.cleanup = { ...this.cleanup, busy: false, picked: names.filter((n) => this.cleanup.failed[n]) };
+      }
+    },
+
     async remove(name) {
       this.error = '';
 
@@ -1126,6 +1201,34 @@ export default {
         create-label="New workspace"
         @create="openCreateWorkspace()"
       />
+      <!--
+        Merged workspaces, offered for deleting: one line while any is new since it was put away.
+        The PR and the transcripts stay; the workspace is what goes.
+      -->
+      <div
+        v-if="mergedOffer.length"
+        class="dev-sidebar__merged"
+        data-testid="dev-merged-offer"
+      >
+        <span>{{ mergedOffer.length }} merged</span>
+        <button
+          type="button"
+          class="dev-sidebar__merged-go"
+          data-testid="dev-merged-cleanup"
+          @click="openCleanup"
+        >
+          Clean up…
+        </button>
+        <button
+          type="button"
+          class="dev-sidebar__merged-hide"
+          aria-label="Hide until another merges"
+          title="Hide until another merges"
+          @click="hideMergedOffer"
+        >
+          <i class="icon icon-close" />
+        </button>
+      </div>
       <div
         ref="scroll"
         class="dev-sidebar__scroll"
@@ -1344,6 +1447,65 @@ export default {
       afterwards is a re-provision, so a confirm dialog with nothing but Create was asking the
       easy half and defaulting the rest.
     -->
+    <DevModal
+      v-if="cleanup"
+      size="medium"
+      title="Delete merged workspaces"
+      data-testid="dev-merged-modal"
+      @close="cleanup.busy || (cleanup = null)"
+    >
+      <div class="dev-sidebar__cleanup">
+        <p class="text-muted">
+          Their pull requests are merged or closed. Deleting a workspace takes its pods, tools and tree; the PR and the
+          conversations' transcripts stay.
+        </p>
+        <label
+          v-for="w in mergedWorkspaces"
+          :key="w.name"
+          class="dev-sidebar__cleanup-row"
+        >
+          <input
+            type="checkbox"
+            :checked="cleanup.picked.includes(w.name)"
+            :disabled="cleanup.busy"
+            @change="toggleCleanup(w.name)"
+          >
+          <span class="dev-sidebar__cleanup-title">{{ w.title }}</span>
+          <span class="text-muted dev-sidebar__cleanup-meta">{{ w.kind }} · {{ w.closed ? 'Closed' : 'Merged' }}</span>
+          <i
+            v-if="cleanup.done.includes(w.name)"
+            class="icon icon-checkmark dev-sidebar__cleanup-done"
+          />
+          <span
+            v-else-if="cleanup.failed[w.name]"
+            class="dev-sidebar__cleanup-failed"
+          >{{ cleanup.failed[w.name] }}</span>
+        </label>
+      </div>
+      <template #footer>
+        <button
+          type="button"
+          class="btn role-primary bg-error"
+          data-testid="dev-merged-delete"
+          :disabled="cleanup.busy || !cleanup.picked.length"
+          @click="runCleanup"
+        >
+          <i
+            v-if="cleanup.busy"
+            class="icon icon-spinner icon-spin"
+          />
+          {{ cleanup.busy ? `Deleting ${ cleanup.done.length + 1 } of ${ cleanup.picked.length }…` : `Delete ${ cleanup.picked.length }` }}
+        </button>
+        <button
+          type="button"
+          class="btn role-secondary"
+          :disabled="cleanup.busy"
+          @click="cleanup = null"
+        >
+          Cancel
+        </button>
+      </template>
+    </DevModal>
     <DevModal
       v-if="askingRancher"
       title="Create a Rancher"
@@ -1788,6 +1950,45 @@ export default {
       &:hover { color: var(--body-text); background: var(--default-hover-bg, transparent); }
     }
 
+    // The merged workspaces' offer: one muted line under the heading, its action a link-styled button.
+    &__merged {
+      display:     flex;
+      align-items: center;
+      gap:         var(--dev-space-2);
+      padding:     var(--dev-space-1) var(--dev-space-3) var(--dev-space-1) var(--dev-inset);
+      color:       var(--muted);
+      font-size:   12px;
+    }
+
+    &__merged-go {
+      padding:    0;
+      border:     0;
+      background: none;
+      color:      var(--link);
+      font-size:  12px;
+      cursor:     pointer;
+
+      &:hover, &:focus-visible { text-decoration: underline; }
+    }
+
+    &__merged-hide {
+      display:         inline-flex;
+      align-items:     center;
+      justify-content: center;
+      width:           18px;
+      height:          18px;
+      margin-left:     auto;
+      padding:         0;
+      border:          0;
+      border-radius:   var(--r-sm);
+      background:      none;
+      color:           var(--muted);
+      cursor:          pointer;
+
+      .icon { font-size: 10px; }
+      &:hover, &:focus-visible { color: var(--body-text); background: var(--default); }
+    }
+
     // Said on the same line the names are on, so it reads as the list's answer rather than as
     // a note about the box.
     &__find-none {
@@ -2187,6 +2388,41 @@ export default {
   gap:            18px;
   min-width:      min(420px, 80vw);
 }
+
+/* The merged workspaces' cleanup, teleported like the form above: one row per workspace, a box to pick it. */
+.dev-sidebar__cleanup {
+  display:        flex;
+  flex-direction: column;
+  gap:            var(--dev-space-2);
+
+  p { margin: 0 0 var(--dev-space-2); }
+}
+
+.dev-sidebar__cleanup-row {
+  display:     flex;
+  align-items: baseline;
+  gap:         var(--dev-space-2);
+  margin:      0;
+  cursor:      pointer;
+
+  input { flex: 0 0 auto; }
+}
+
+.dev-sidebar__cleanup-title {
+  flex:          1 1 auto;
+  overflow:      hidden;
+  text-overflow: ellipsis;
+  white-space:   nowrap;
+  min-width:     0;
+}
+
+.dev-sidebar__cleanup-meta {
+  flex:        0 0 auto;
+  white-space: nowrap;
+}
+
+.dev-sidebar__cleanup-done { color: var(--success); }
+.dev-sidebar__cleanup-failed { color: var(--error); font-size: 12px; }
 
 .dev-sidebar__field {
   display:        flex;

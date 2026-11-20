@@ -21,6 +21,15 @@
 //   - the shared browser's GitHub sign-in asked for, as the VPN's login is (2026-11-19): server.mjs's
 //     `GITHUB_SIGNIN_DOC` to the end of `browserContextsSweep`, which since the same day also holds the sign-in made
 //     from the prompt (`githubLogin`) and a browser context per workspace (`BROWSER_CONTEXTS_DOC` on);
+//   - the lab before an agent tries it (2026-11-20): lab-status.mjs, `LAB_PAGE_ID` to the end of `labTarget`, and
+//     server.mjs's `labPages` to the end of `labStatus`;
+//   - the comment-style profile (2026-11-20): comment-style.mjs, `COMMENT_STYLE_DEFAULT` to the end of
+//     `commentStyleProblems`, and server.mjs's `COMMENT_STYLE_DOC` to the end of `commentStyleSave`;
+//   - the PR context's fields and since (2026-11-20): `PR_CONTEXT_FIELDS` to the end of `prContext`;
+//   - a PR's CI as a verdict and the known flakes' registry (2026-11-20): ci-flakes.mjs, `CI_FLAKES_SEED` to the end of
+//     `ciVerdictOf`, and server.mjs's `CI_FLAKES_DOC` to the end of `ciRerun`;
+//   - whether another review has anything to read (2026-11-20): review-scope.mjs, `reviewScopeAt` to the end of
+//     `reviewScopeOf`;
 //   - the drafted replies sent together as one review (2026-11-19): server.mjs's `REPLY_THREADS_QUERY` to the end of
 //     `replyDraftsRerequest`;
 //   - the sign-in's driver (github-login.mjs: `GITHUB_LOGIN_TTL_MS` to the end of `githubLoginDriver`) and the
@@ -52,9 +61,15 @@
  * the browser contexts: their seven routes, OpenAPI entries, the contexts' watch floor, the sweep's timer and the
  * cookie check taking GitHub's `logged_in` first (3,598):
  * 10,700 in all. Then the drafted replies marked good and sent together: the send's route and OpenAPI entry, and the
- * draft's PUT taking a status and making an agent's rewording unjudged (1,409): 12,109 in all. Held a little above.
+ * draft's PUT taking a status and making an agent's rewording unjudged (1,409): 12,109 in all. Then the review buttons'
+ * question, review-scope: its import, route and OpenAPI entry (927): 13,036 in all. Then the CI verdict, its rerun and
+ * the flakes' registry: their import, six routes and five OpenAPI entries (3,209): 16,245. Then the PR context's
+ * `fields` and `since`, an agent's own browser context, and the comment-style profile: their imports, routes and OpenAPI
+ * entries (3,088): 19,333. Then GET /lab: its import, route and OpenAPI entry (672): 20,005. Then rancher-master's
+ * pick address in its answer (64): 20,069. Then In review taking its tone from CI, in fixWork, and a failed CI ranked
+ * with an agent's question in attentionRank (312): 20,381 in all. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 12_160;
+export const AFTER_P5B_SCATTERED = 20_440;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
@@ -62,9 +77,11 @@ export const AFTER_P5B_SCATTERED = 12_160;
  * the page's "not now" on the GitHub sign-in prompt in its allowlist (`POST /github/signin/dismiss`), 31: 75. Then that
  * entry widened to the sign-in made from the prompt (`(dismiss|login|otp|cancel)`) and closing a workspace's browser
  * context or a tab from Tools (`DELETE /browser/(contexts|tabs)/:id`), 58: 133. Then the drafted replies sent together
- * (`reply-drafts/send` among a pull request's POSTs), 18: 151. The pins that hold it as step 14 left it subtract this.
+ * (`reply-drafts/send` among a pull request's POSTs), 18: 151. Then CI's rerun by dev-api (`ci/rerun` beside it), an
+ * agent's own browser context closed from Tools (`(/:id)?`) and the comment-style profile saved from Settings
+ * (`PUT /comment-style`), 38: 189. The pins that hold it as step 14 left it subtract this.
  */
-export const AFTER_P5B_AGGREGATOR = 151;
+export const AFTER_P5B_AGGREGATOR = 189;
 
 /** The bytes of `src` from `from` to the end of the function that starts at `last`, which must come after it. */
 function afterP5bPiece(src, from, last) {
@@ -103,6 +120,14 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'function automationEventNames(', 'function automationEventNames(')
     + afterP5bPiece(src, 'const GITHUB_SIGNIN_DOC = ', 'async function browserContextsSweep(')
     + afterP5bPiece(src, 'const REPLY_THREADS_QUERY = ', 'async function replyDraftsRerequest(')
+    + afterP5bPiece(src, 'const reviewScopeAt = ', 'function reviewScopeOf(')
+    + afterP5bPiece(src, 'const CI_FLAKES_SEED = ', 'function ciVerdictOf(')
+    + afterP5bPiece(src, 'const CI_FLAKES_DOC = ', 'async function ciRerun(')
+    + afterP5bPiece(src, 'const COMMENT_STYLE_DEFAULT = ', 'function commentStyleProblems(')
+    + afterP5bPiece(src, 'const COMMENT_STYLE_DOC = ', 'async function commentStyleSave(')
+    + afterP5bPiece(src, 'const PR_CONTEXT_FIELDS = ', 'async function prContext(')
+    + afterP5bPiece(src, 'const LAB_PAGE_ID = ', 'function labTarget(')
+    + afterP5bPiece(src, 'const labPages = ', 'async function labStatus(')
     + afterP5bPiece(src, 'const BROWSER_CONTEXT_IDLE_MS = ', 'function browserContextsSweepPlan(')
     + afterP5bPiece(src, 'const GITHUB_LOGIN_TTL_MS = ', 'function githubLoginDriver(');
 }

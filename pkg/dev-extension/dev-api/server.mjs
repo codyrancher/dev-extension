@@ -158,10 +158,18 @@ import {
   SHADOW_RULES, SHADOW_TOLERANCE_MS, shadowInScope, shadowInvolved, shadowItemEvents, shadowCompare,
 } from './automation-shadow.mjs';
 import {
-  BROWSER_CONTEXT_IDLE_MS, BROWSER_CONTEXT_TOUCH_MS, BROWSER_CONTEXT_NAME, BROWSER_TARGET_ID, githubCookieParams, githubSessionValue,
+  BROWSER_CONTEXT_IDLE_MS, BROWSER_CONTEXT_TOUCH_MS, BROWSER_CONTEXT_NAME, BROWSER_AGENT_NAME, BROWSER_TARGET_ID, githubCookieParams, githubSessionValue, browserCookieParams,
   browserContextsView, browserContextsSweepPlan, browserHomeNeeded, BROWSER_HOME_URL,
 } from './browser-contexts.mjs';
 import { githubLoginDriver } from './github-login.mjs';
+import { reviewScopeOf } from './review-scope.mjs';
+import { commentStyleOf, commentStyleProblems } from '../comment-style.mjs';
+import {
+  LAB_PAGE_ID, LAB_PAGE_TTL_MS, labInstancesFrom, labTarget,
+} from './lab-status.mjs';
+import {
+  CI_FLAKES_SEED, ciAssertionText, ciFlakeMatch, ciFlakeInvalid, ciRunOf, ciVerdictOf,
+} from './ci-flakes.mjs';
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = 'https://kubernetes.default.svc';
@@ -768,6 +776,52 @@ function jiraOr(fallback) {
  */
 async function confluenceCall(path) {
   return atlassianCall('confluence', path);
+}
+
+// The lab before an agent tries it (lab-status.mjs says why): the VPN, the shared instances the Confluence page
+// lists (read at most every ten minutes, credentials never kept), and whether each answers a TCP connect now.
+const labPages = new Map();
+
+/** Whether something answers at host:port within `ms`: true, false, or null for an address that names nothing. */
+function labKnock(target, ms = 2_500) {
+  if (!target) {
+    return Promise.resolve(null);
+  }
+
+  return new Promise((resolve) => {
+    const socket = net.connect(target);
+    const done = (up) => {
+      socket.destroy();
+      resolve(up);
+    };
+
+    socket.setTimeout(ms, () => done(false));
+    socket.once('connect', () => done(true));
+    socket.once('error', () => done(false));
+  });
+}
+
+/** GET /lab: `{ vpn, instances: [{ product, location, version, url, node, reachable }], page, pageError, checkedAt }`. */
+async function labStatus(params) {
+  const pageId = /^\d+$/.test(params?.get('page') || '') ? params.get('page') : LAB_PAGE_ID;
+  let page = labPages.get(pageId);
+
+  if (!page || Date.now() - page.at > LAB_PAGE_TTL_MS) {
+    page = { at: Date.now(), read: await confluenceCall(`/confluence/pages/${ pageId }`).catch((e) => ({ error: e.message || String(e) })) };
+    labPages.set(pageId, page);
+  }
+  const [vpn, instances] = await Promise.all([
+    vpnStatus().catch(() => null),
+    Promise.all(labInstancesFrom(page.read?.text).map(async(i) => ({ ...i, reachable: await labKnock(labTarget(i.url)) }))),
+  ]);
+
+  return {
+    vpn:       vpn ? { phase: vpn.phase, connected: vpn.phase === 'connected', note: vpn.note || '' } : null,
+    instances,
+    page:      page.read?.url || '',
+    pageError: page.read?.error || '',
+    checkedAt: new Date().toISOString(),
+  };
 }
 
 // The versions a Rancher can be made from, for a Prime build, and whether a tag is there at all.
@@ -1527,6 +1581,140 @@ async function ciFailureDetail(repo, num, checkId) {
 
 async function ciFailureLog(repo, num, checkId) {
   return githubCall(`/github/ci/${ repo }/${ num }/${ checkId }/log`, { timeoutMs: 125_000 });
+}
+
+// How a comment reads on GitHub, as one stored profile (comment-style.mjs says why): kept in a ConfigMap, edited
+// in Settings, read by the skills and checked against by them and by the review panel.
+const COMMENT_STYLE_DOC = 'dev-comment-style';
+const COMMENT_STYLE_KEY = 'style.json';
+const commentStyleHeld = heldFor(5 * 60_000, () => readDoc(COMMENT_STYLE_DOC, COMMENT_STYLE_KEY));
+
+async function commentStyle() {
+  return commentStyleOf(await commentStyleHeld.get().catch(() => null));
+}
+
+/** PUT /comment-style: the profile, every key optional; what is kept is answered. */
+async function commentStyleSave(body = {}) {
+  const style = commentStyleOf({ ...(await commentStyle()), ...(body && typeof body === 'object' ? body : {}) });
+
+  await writeDoc(COMMENT_STYLE_DOC, COMMENT_STYLE_KEY, style);
+  commentStyleHeld.put(style);
+  hubPublish((path) => path === '/comment-style');
+
+  return style;
+}
+
+// The flaky tests everybody knows about, and a PR's CI as a verdict with them (ci-flakes.mjs says why). The
+// registry is a ConfigMap, seeded with what the skills' known-flakes.json held.
+const CI_FLAKES_DOC = 'dev-ci-flakes';
+const CI_FLAKES_KEY = 'flakes.json';
+const ciFlakesHeld = heldFor(5 * 60_000, () => readDoc(CI_FLAKES_DOC, CI_FLAKES_KEY));
+/** A finished job's failing assertions: its log does not change, so it is read once. */
+const ciAssertions = new Map();
+
+async function ciFlakes() {
+  const doc = await ciFlakesHeld.get().catch(() => null);
+
+  return Array.isArray(doc?.flakes) ? doc.flakes : CI_FLAKES_SEED;
+}
+
+async function ciFlakesWrite(flakes) {
+  await writeDoc(CI_FLAKES_DOC, CI_FLAKES_KEY, { flakes });
+  ciFlakesHeld.put({ flakes });
+
+  return flakes;
+}
+
+/** POST /ci/flakes: `{ job, assertion, note }`, two regular expressions and why it is not the PR's. */
+async function ciFlakeAdd(body = {}) {
+  const invalid = ciFlakeInvalid(body);
+
+  if (invalid) {
+    throw failure(400, invalid);
+  }
+  const flakes = await ciFlakes();
+  const id = String(body.id || body.note || body.job).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'flake';
+  const entry = {
+    id:        flakes.some((f) => f.id === id) ? `${ id }-${ Date.now().toString(36) }` : id,
+    job:       String(body.job),
+    assertion: String(body.assertion),
+    note:      String(body.note || ''),
+    reruns:      0,
+    lastRerunAt: '',
+    lastPr:      '',
+  };
+
+  await ciFlakesWrite([...flakes, entry]);
+
+  return entry;
+}
+
+/** POST /ci/flakes/{id}/seen: `{ repo, pr }`, counted each time it is rerun, so the registry says how flaky. */
+async function ciFlakeSeen(id, body = {}) {
+  const flakes = await ciFlakes();
+  const flake = flakes.find((f) => f.id === id);
+
+  if (!flake) {
+    throw failure(404, `No known flake is called ${ id }.`);
+  }
+  const at = new Date().toISOString();
+  const pr = body.pr ? `${ body.repo || DEFAULT_REPO }#${ Number(body.pr) }` : '';
+
+  await ciFlakesWrite(flakes.map((f) => (f.id === id ? {
+    ...f, reruns: (Number(f.reruns) || 0) + 1, lastRerunAt: at, lastPr: pr || f.lastPr,
+  } : f)));
+
+  return { id, reruns: (Number(flake.reruns) || 0) + 1 };
+}
+
+/**
+ * GET /my-work/pr/{n}/ci/verdict: green, pending, failing or none, and each red check with its failing
+ * assertion (from its job's log) and the known flake it is, if it is one.
+ */
+async function ciVerdict(repo, num) {
+  const [item, red, flakes] = await Promise.all([
+    githubCall(`/github/items/${ repo }/${ num }?kind=pr`),
+    ciFailures(repo, num),
+    ciFlakes(),
+  ]);
+  const failing = await Promise.all((red?.checks || []).map(async(check) => {
+    let assertion = check.jobId ? ciAssertions.get(check.jobId) : undefined;
+
+    if (assertion === undefined && check.jobId) {
+      assertion = ciAssertionText((await ciFailureLog(repo, num, check.id).catch(() => null))?.text);
+      if (ciAssertions.size > 500) {
+        ciAssertions.delete(ciAssertions.keys().next().value);
+      }
+      ciAssertions.set(check.jobId, assertion);
+    }
+    const flake = ciFlakeMatch(flakes, check.name, assertion || '');
+
+    return {
+      id: check.id, name: check.name, url: check.url, jobId: check.jobId || null, run: ciRunOf(check.url), assertion: assertion || '', flake: flake ? { id: flake.id, note: flake.note } : null,
+    };
+  }));
+
+  return {
+    pr: num, sha: red?.sha || item?.detail?.meta?.headSha || '', ...ciVerdictOf(item?.detail?.meta?.ci, failing), failing,
+  };
+}
+
+/** POST /my-work/pr/{n}/ci/rerun: `{ flakesOnly? }` - the failed jobs of each run behind a red check, run again. */
+async function ciRerun(repo, num, body = {}) {
+  const verdict = await ciVerdict(repo, num);
+  const chosen = verdict.failing.filter((f) => f.run && (!body.flakesOnly || f.flake));
+  const runs = [...new Set(chosen.map((f) => f.run))];
+
+  for (const run of runs) {
+    await ghWrite({
+      method: 'POST', path: `/repos/${ repo }/actions/runs/${ run }/rerun-failed-jobs`, body: {}, item: { repo, number: Number(num) },
+    });
+  }
+  for (const id of new Set(chosen.map((f) => f.flake?.id).filter(Boolean))) {
+    await ciFlakeSeen(id, { repo, pr: num }).catch(() => {});
+  }
+
+  return { rerun: runs, checks: chosen.map((f) => f.name), flakes: chosen.filter((f) => f.flake).length };
 }
 
 // -- Pull requests, comments, runs -----------------------------------------------------------
@@ -4011,6 +4199,10 @@ const OPENAPI = {
       post: { operationId: 'browserContextFor', summary: 'The workspace\'s own context in the shared browser, made if it has none, with the person\'s GitHub session copied in: what a browser script drives instead of the default context. A workspace may ask only for its own.', responses: { 200: { description: '{ workspace, id, created, used, made, github }' } } },
       delete: { operationId: 'browserContextClose', summary: 'Close the workspace\'s context and every tab in it.', responses: { 200: { description: '{ closed }' } } },
     },
+    '/browser/contexts/{workspace}/{agent}': {
+      post: { operationId: 'browserAgentContextFor', summary: 'One agent\'s own context inside its workspace\'s, by the label it drives the page under (`BROWSER_AGENT`, browser-lease.sh\'s `<who>`): made, if it has none, with the workspace context\'s cookies, so it is signed in as that is. The passes of a review drive the page at once rather than taking turns.', responses: { 200: { description: '{ workspace, agent, id, created, used, made, github }' } } },
+      delete: { operationId: 'browserAgentContextClose', summary: 'Close an agent\'s context and every tab in it.', responses: { 200: { description: '{ closed }' } } },
+    },
     '/browser/tabs/{targetId}': {
       delete: { operationId: 'browserTabClose', summary: 'Close one tab of the shared browser.', responses: { 200: { description: '{ closed }' } } },
     },
@@ -4345,11 +4537,15 @@ const OPENAPI = {
         name: 'num', in: 'path', required: true, schema: { type: 'integer' },
       }, {
         name: 'repo', in: 'query', schema: { type: 'string' }, description: 'owner/name. Defaults to rancher/dashboard.',
+      }, {
+        name: 'fields', in: 'query', schema: { type: 'string' }, description: 'Comma-separated parts to answer with, of meta, commits, files, reviewComments, discussion, reviews, threads, localComments, replyDrafts, run, viewer. The files (with their patches) are most of a whole answer: leave them out unless you need the diff.',
+      }, {
+        name: 'since', in: 'query', schema: { type: 'string' }, description: 'The `rev` of a copy you hold: answered `{ unchanged: true, rev }` when nothing has moved since.',
       }],
       get: {
         operationId: 'prDetail',
-        summary:     'A pull request with everything on it: its state, its files, its checks and its reviews.',
-        description: 'Half a dozen GitHub calls behind this one, and seconds on a large PR. Ask once and keep the answer.',
+        summary:     'A pull request with everything on it: its state, its files, its checks and its reviews, and its `rev`.',
+        description: 'From the store, which reads GitHub when it holds nothing. About 120 KB whole on a large PR, most of it the patches: ask for the `fields` you need, and refresh a kept copy with `since`. `harness pr <n> [fields...]` in a workspace does both.',
         responses:   { 200: { description: 'The pull request.' } },
       },
     },
@@ -4402,6 +4598,56 @@ const OPENAPI = {
         operationId: 'listReplyDrafts',
         summary:     'The replies drafted into threads on this PR and not sent yet.',
         responses:   { 200: { description: '`[{ id, in_reply_to, body, author, created_at }]`.' } },
+      },
+    },
+    '/my-work/pr/{num}/ci/verdict': {
+      parameters: [{
+        name: 'num', in: 'path', required: true, schema: { type: 'integer' },
+      }],
+      get: {
+        operationId: 'ciVerdict',
+        summary:     'The PR\'s CI as a verdict: `state` green | pending | failing | none, `flakesOnly` when every red check is a known flake, and each red check with its failing assertion (from its job\'s log) and the known flake it matches.',
+        responses:   { 200: { description: '`{ pr, sha, state, flakesOnly, pending, total, failing: [{ id, name, url, jobId, run, assertion, flake: { id, note } | null }] }`' } },
+      },
+    },
+    '/my-work/pr/{num}/ci/rerun': {
+      parameters: [{
+        name: 'num', in: 'path', required: true, schema: { type: 'integer' },
+      }],
+      post: {
+        operationId: 'ciRerun',
+        summary:     'Run the failed jobs of each run behind a red check again; `{ flakesOnly: true }` only those that are known flakes, each counted as seen.',
+        responses:   { 200: { description: '`{ rerun: [runId], checks: [name], flakes }`' } },
+      },
+    },
+    '/lab': {
+      get: { operationId: 'labStatus', summary: 'The lab before you try it: the VPN\'s state, the shared instances the Confluence page lists (product, location, version, url, node - never their credentials; `?page=` another page), and whether each answers a TCP connect now. When the VPN is down, `tools vpn` asks the person to log in.', responses: { 200: { description: '{ vpn: { phase, connected, note }, instances: [{ product, location, version, url, node, reachable }], page, pageError, checkedAt }' } } },
+    },
+    '/comment-style': {
+      get: { operationId: 'commentStyle', summary: 'How a comment or reply should read on GitHub, as the person set it: `{ maxSentences, maxChars, noShas, noClassNames, noAgreeing, noCommands, noEmDash, videoOwnLine }` (a limit of 0 is none).', responses: { 200: { description: 'The profile.' } } },
+      put: { operationId: 'commentStyleSave', summary: 'Change the profile; every key is optional.', responses: { 200: { description: 'The profile kept.' } } },
+    },
+    '/comment-style/check': {
+      post: { operationId: 'commentStyleCheck', summary: 'Check a body against the profile before it is posted or drafted: `{ body, review? }` (`review` for a review finding, which may carry a suggestion block). Answers each problem with the text that tripped it.', responses: { 200: { description: '{ problems: [string] }' } } },
+    },
+    '/ci/flakes': {
+      get: { operationId: 'ciFlakes', summary: 'The known flaky tests: `{ flakes: [{ id, job, assertion, note, reruns, lastRerunAt, lastPr }] }`, `job` and `assertion` regular expressions matched against a red check\'s name and its job log\'s failing assertion.', responses: { 200: { description: 'The registry.' } } },
+      post: { operationId: 'ciFlakeAdd', summary: 'Add a known flake once triage has shown a failure is not the PR\'s: `{ job, assertion, note }`.', responses: { 200: { description: 'The entry.' }, 400: { description: 'A pattern that does not compile.' } } },
+    },
+    '/ci/flakes/{id}': {
+      delete: { operationId: 'ciFlakeRemove', summary: 'Take a flake off the registry (fixed, or never one).', responses: { 200: { description: '{ flakes }' } } },
+    },
+    '/ci/flakes/{id}/seen': {
+      post: { operationId: 'ciFlakeSeen', summary: 'Count a rerun of this flake: `{ repo, pr }`.', responses: { 200: { description: '{ id, reruns }' } } },
+    },
+    '/my-work/pr/{num}/review-scope': {
+      parameters: [{
+        name: 'num', in: 'path', required: true, schema: { type: 'integer' },
+      }],
+      get: {
+        operationId: 'reviewScope',
+        summary:     'Whether another review has anything new to read: commits (by committer date) or anybody else\'s comments or reviews since the later of the last completed review run\'s start and the caller\'s own last review. What the review buttons ask before starting an agent.',
+        responses:   { 200: { description: '`{ unchanged, since, by: run | review, commits, comments, reviews, head }`' } },
       },
     },
     '/my-work/pr/{num}/reply-drafts/send': {
@@ -5441,25 +5687,31 @@ async function browserContextGithub(session, browserContextId, defaultCookies) {
 }
 
 /**
- * POST /browser/contexts/{workspace}: the workspace's context, made if it has none (or the browser lost
- * it), its GitHub session brought up to date, and its last use written down. What every browser script in
- * a workspace asks first (cdp.mjs's workspaceContext), so a context is in use for as long as scripts are.
+ * POST /browser/contexts/{workspace}[/{agent}]: the workspace's context, or one of its agents' own, made if it
+ * has none (or the browser lost it), its GitHub session brought up to date, and its last use written down.
+ * What every browser script in a workspace asks first (cdp.mjs's workspaceContext), so a context is in use for
+ * as long as scripts are. An agent's is started with its workspace's cookies, so it is signed in as that is.
  */
-async function browserContextFor(req, workspace) {
+async function browserContextFor(req, workspace, agent = '') {
   if (!BROWSER_CONTEXT_NAME.test(workspace)) {
     throw Object.assign(new Error(`${ workspace } is not a workspace's name.`), { status: 400 });
+  }
+  if (agent && !BROWSER_AGENT_NAME.test(agent)) {
+    throw Object.assign(new Error(`${ agent } is not an agent's label: a-z, 0-9 and -, 40 at most.`), { status: 400 });
   }
   const caller = await callerOf(req);
 
   if (caller.workspace && caller.workspace !== workspace) {
     throw Object.assign(new Error(`A workspace uses its own browser context: ${ caller.workspace } asked for ${ workspace }'s.`), { status: 403 });
   }
+  const key = agent ? `${ workspace }/${ agent }` : workspace;
+  // One ask at a time for the workspace and all its agents: an agent's context is started from the workspace's.
   const before = browserContextAsks.get(workspace) || Promise.resolve();
-  const ask = before.catch(() => {}).then(() => browserContextEnsure(workspace));
+  const ask = before.catch(() => {}).then(() => browserContextEnsure(key, agent ? workspace : ''));
 
   browserContextAsks.set(workspace, ask);
   try {
-    return await ask;
+    return { ...(await ask), workspace, agent };
   } finally {
     if (browserContextAsks.get(workspace) === ask) {
       browserContextAsks.delete(workspace);
@@ -5467,7 +5719,7 @@ async function browserContextFor(req, workspace) {
   }
 }
 
-async function browserContextEnsure(workspace) {
+async function browserContextEnsure(workspace, startFrom = '') {
   const session = await browserSession();
 
   try {
@@ -5481,6 +5733,16 @@ async function browserContextEnsure(workspace) {
       const { browserContextId } = await session.send('Target.createBrowserContext', {});
 
       record = { id: browserContextId, created: now, used: now };
+      // An agent's context begins as its workspace's is: the Rancher it signed in to, and the rest.
+      const base = startFrom ? records[startFrom] : null;
+
+      if (base && browserContextIds.includes(base.id)) {
+        const { cookies: theirs } = await session.send('Storage.getCookies', { browserContextId: base.id });
+
+        if (theirs?.length) {
+          await session.send('Storage.setCookies', { cookies: browserCookieParams(theirs), browserContextId }).catch(() => {});
+        }
+      }
     }
     const { cookies } = await session.send('Storage.getCookies', {});
     const github = await browserContextGithub(session, record.id, cookies);
@@ -5537,7 +5799,7 @@ async function browserContextsList() {
   }
 }
 
-/** DELETE /browser/contexts/{workspace}: its context disposed, every tab in it closed, and forgotten. */
+/** DELETE /browser/contexts/{workspace}[/{agent}]: its context disposed, every tab in it closed, and forgotten. */
 async function browserContextClose(workspace) {
   const records = await browserContextRecords();
   const record = records[workspace];
@@ -6326,6 +6588,56 @@ async function prDetail(repo, num) {
   };
 }
 
+/*
+ * GET /my-work/pr/{n}: the pull request whole, as prDetail has it, with its `rev` - the store's item and the review
+ * document's together - and, since 2026-11-20, two ways to ask for less. It was fetched 477 times across 40
+ * conversations at about 120 KB a time, most of it the files' patches, by agents that wanted the threads or the
+ * head. `?fields=meta,threads` answers those parts alone; `?since=<rev>` answers `{ unchanged: true, rev }`
+ * when nothing in either has moved, so a copy kept on the agent's side is refreshed for nothing.
+ */
+const PR_CONTEXT_FIELDS = ['meta', 'commits', 'files', 'reviewComments', 'discussion', 'reviews', 'threads', 'localComments', 'replyDrafts', 'run', 'viewer'];
+
+async function prContext(repo, num, params) {
+  const fields = String(params?.get('fields') || '').split(',').map((f) => f.trim()).filter(Boolean);
+  const unknown = fields.filter((f) => !PR_CONTEXT_FIELDS.includes(f));
+
+  if (unknown.length) {
+    throw failure(400, `No such field: ${ unknown.join(', ') }. The fields are ${ PR_CONTEXT_FIELDS.join(', ') }.`);
+  }
+  const item = await githubCall(`/github/items/${ repo }/${ num }?kind=pr`);
+
+  if (item.kind !== 'pr' || !item.detail) {
+    throw failure(404, `${ repo }#${ num } is not a pull request.`);
+  }
+  const rev = `${ item.rev || 0 }.${ reviewDocs.doc(repo, num).rev }`;
+
+  if (params?.get('since') === rev) {
+    return { unchanged: true, rev };
+  }
+  const want = (field) => !fields.length || fields.includes(field);
+  const out = { rev };
+
+  for (const [field, value] of Object.entries(item.detail)) {
+    if (want(field)) {
+      out[field] = value;
+    }
+  }
+  if (want('localComments')) {
+    out.localComments = (await localComments(repo, num)).map(decorate);
+  }
+  if (want('replyDrafts')) {
+    out.replyDrafts = await replyDrafts(repo, num);
+  }
+  if (want('run')) {
+    out.run = await readReview(repo, num, 'run.json');
+  }
+  if (want('viewer')) {
+    out.viewer = await githubViewer();
+  }
+
+  return out;
+}
+
 /**
  * GET /my-work/pr/{owner}/{name}/{n}/review: the review document whole - its findings dressed for a
  * reader, the drafted replies, the run, the submission in flight and the last one made, and its `rev`.
@@ -6623,6 +6935,9 @@ async function rancherMasterNow() {
     installed: true,
     ...where,
     status,
+    // A kept build for one browser (2026-11-20): opening this with a commit from status.builds sets a cookie that
+    // serves that build to that browser context alone, beside a PR's; with no commit it goes back to the one served.
+    pick:      where.host ? `https://${ where.host }/.pick?sha=` : '',
     detail:    status ? '' : `Not answering at ${ where.host } yet: the pod is starting, or fetching its first build.`,
   };
 }
@@ -10206,7 +10521,7 @@ const routes = [
    * /my-work/pr/{owner}/{name}/{n} too (step 14: prKeyedUrl), which names the repository; the
    * number-only form is the alias the skills still call, resolved and logged by prRepoOf.
    */
-  ['GET', /^\/my-work\/pr\/(\d+)$/, async(m, url) => prDetail(await prRepoOf(url, m[1]), Number(m[1]))],
+  ['GET', /^\/my-work\/pr\/(\d+)$/, async(m, url) => prContext(await prRepoOf(url, m[1]), Number(m[1]), url.searchParams)],
   /*
    * The GitHub store, which is external-services-api's since step B1 (ext-api/github-service.mjs):
    * the issues and pull requests the workspaces are about, and any a page has asked for lately,
@@ -10245,8 +10560,8 @@ const routes = [
   ['POST', /^\/github\/signin\/otp$/, async(m, url, body) => githubLogin.otp(body || {})],
   ['POST', /^\/github\/signin\/cancel$/, async() => githubLogin.cancel()],
   ['GET', /^\/browser\/contexts$/, async() => browserContextsList()],
-  ['POST', /^\/browser\/contexts\/([a-z0-9-]+)$/, async(m, url, body, req) => browserContextFor(req, m[1])],
-  ['DELETE', /^\/browser\/contexts\/([a-z0-9-]+)$/, async(m) => browserContextClose(m[1])],
+  ['POST', /^\/browser\/contexts\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?$/, async(m, url, body, req) => browserContextFor(req, m[1], m[2] || '')],
+  ['DELETE', /^\/browser\/contexts\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?$/, async(m) => browserContextClose(m[2] ? `${ m[1] }/${ m[2] }` : m[1])],
   ['DELETE', /^\/browser\/tabs\/([A-Za-z0-9]+)$/, async(m) => browserTabClose(m[1])],
   /*
    * The GitHub reads a page made itself, with the person's token, until step B4b: whose token it is,
@@ -10408,6 +10723,13 @@ const routes = [
     });
   }],
   ['GET', /^\/my-work\/pr\/(\d+)\/reply-drafts$/, async(m, url) => replyDrafts(await prRepoOf(url, m[1]), Number(m[1]))],
+  // Whether another review has anything new to read (review-scope.mjs): what the review buttons ask first.
+  ['GET', /^\/my-work\/pr\/(\d+)\/review-scope$/, async(m, url) => {
+    const num = Number(m[1]);
+    const detail = await prDetail(await prRepoOf(url, num), num);
+
+    return reviewScopeOf(detail, detail.run, detail.viewer);
+  }],
   ['PUT', /^\/my-work\/pr\/(\d+)\/reply-drafts\/(\d+)$/, async(m, url, body, req) => {
     const num = Number(m[1]);
     const repo = await prRepoOf(url, num);
@@ -11005,6 +11327,16 @@ const routes = [
     }
   }],
   ['GET', /^\/my-work\/pr\/(\d+)\/ci$/, async(m, url) => ciFailures(await prRepoOf(url, m[1]), Number(m[1]))],
+  ['GET', /^\/my-work\/pr\/(\d+)\/ci\/verdict$/, async(m, url) => ciVerdict(await prRepoOf(url, m[1]), Number(m[1]))],
+  ['POST', /^\/my-work\/pr\/(\d+)\/ci\/rerun$/, async(m, url, body) => ciRerun(await prRepoOf(url, m[1]), Number(m[1]), body || {})],
+  ['GET', /^\/ci\/flakes$/, async() => ({ flakes: await ciFlakes() })],
+  ['GET', /^\/comment-style$/, async() => commentStyle()],
+  ['GET', /^\/lab$/, async(m, url) => labStatus(url.searchParams)],
+  ['PUT', /^\/comment-style$/, async(m, url, body) => commentStyleSave(body || {})],
+  ['POST', /^\/comment-style\/check$/, async(m, url, body) => ({ problems: commentStyleProblems(String(body?.body || ''), await commentStyle(), { review: !!body?.review }) })],
+  ['POST', /^\/ci\/flakes$/, async(m, url, body) => ciFlakeAdd(body || {})],
+  ['DELETE', /^\/ci\/flakes\/([a-z0-9-]+)$/, async(m) => ({ flakes: await ciFlakesWrite((await ciFlakes()).filter((f) => f.id !== m[1])) })],
+  ['POST', /^\/ci\/flakes\/([a-z0-9-]+)\/seen$/, async(m, url, body) => ciFlakeSeen(m[1], body || {})],
   ['GET', /^\/my-work\/pr\/(\d+)\/ci\/(\d+)$/, async(m, url) => ciFailureDetail(await prRepoOf(url, m[1]), Number(m[1]), Number(m[2]))],
   ['GET', /^\/my-work\/pr\/(\d+)\/ci\/(\d+)\/log$/, async(m, url) => ciFailureLog(await prRepoOf(url, m[1]), Number(m[1]), Number(m[2]))],
   ['GET', /^\/my-work\/dependabot$/, async(m, url) => fetchDependabot(await repoOf(url))],

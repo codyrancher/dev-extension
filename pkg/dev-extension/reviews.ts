@@ -418,6 +418,21 @@ export interface ReplyDraft {
   status?: 'pending' | 'approved';
 }
 
+/** What another review would have to read: commits and others' comments or reviews since the last one (dev-api's review-scope.mjs). */
+export interface ReviewScope {
+  unchanged: boolean;
+  since: string;
+  by: 'run' | 'review' | '';
+  commits: number;
+  comments: number;
+  reviews: number;
+  head: string;
+}
+
+export function reviewScope(num: number, repo: string): Promise<ReviewScope> {
+  return api(prPath(repo, num, '/review-scope'));
+}
+
 /** Mark a drafted reply good, or take the mark off. Nothing is posted. */
 export async function markReplyDraft(num: number, id: number, status: 'pending' | 'approved', repo = DEFAULT_REPO): Promise<void> {
   await api(prPath(repo, num, `/reply-drafts/${ id }`), { method: 'PUT', body: JSON.stringify({ status }) });
@@ -538,12 +553,24 @@ export async function approveAndMerge(num: number, repo = DEFAULT_REPO): Promise
  * were restarted; 0 when nothing is red.
  */
 export async function rerunPrCi(num: number, repo: string): Promise<number> {
-  const answer = await api(prPath(repo, num, '/ci'));
-  const ids = [...new Set<string>((answer?.checks || []).map((c: Json) => /\/actions\/runs\/(\d+)/.exec(String(c?.url || ''))?.[1] || '').filter(Boolean))];
+  // dev-api's rerun (2026-11-20), the one the agents' CI watch shares: each known flake it reruns is counted.
+  const done = await api(prPath(repo, num, '/ci/rerun'), { method: 'POST', body: '{}' });
 
-  await Promise.all(ids.map((id) => rerunFailed(repo, { id: Number(id), url: `https://github.com/${ repo }/actions/runs/${ id }` }, num)));
+  return (done?.rerun || []).length;
+}
 
-  return ids.length;
+/** A red check as dev-api reads it: its failing assertion, and the known flake it is (see dev-api's ci-flakes.mjs). */
+export interface CiFailure {
+  id: number;
+  name: string;
+  url: string;
+  assertion: string;
+  flake: { id: string; note: string } | null;
+}
+
+/** The PR's CI as a verdict, with each red check's assertion and known flake. */
+export function ciVerdict(num: number, repo: string): Promise<{ sha: string; state: string; flakesOnly: boolean; failing: CiFailure[] }> {
+  return api(prPath(repo, num, '/ci/verdict'));
 }
 
 /** What each approval of a pull request said, newest first: who, their words ('' for none), and the review's link. */

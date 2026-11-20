@@ -295,12 +295,16 @@ export function attentionTone(status: Pick<WorkspaceStatus, 'tone' | 'agent'>): 
  * "Developer responded" with no agent in it under a tooltip saying Running is two answers to
  * one question.
  */
-export function attentionReason(status: Pick<WorkspaceStatus, 'tone' | 'agent'>): string {
+export function attentionReason(status: Pick<WorkspaceStatus, 'tone' | 'agent'> & { stage?: string; label?: string }): string {
   if (status.agent === 'input') {
     return 'An agent asked something and stopped until it hears back';
   }
   if (status.agent === 'working') {
     return 'An agent is working';
+  }
+  // CI under a PR waiting for review (stage-derive.mjs's fixWork): the label says how many checks.
+  if (status.stage === 'review' && /^CI \d+ (failing|running)$/.test(status.label || '')) {
+    return status.tone === 'asking' ? `${ status.label }: restart it or fix it` : `${ status.label }`;
   }
   switch (attentionTone(status)) {
   case 'asking':

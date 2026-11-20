@@ -21,6 +21,14 @@ test('Antigravity: the composer, not the transcript that already shows the messa
   assert.match(composerOf(typed), /^> where are we at with this\?/);
 });
 
+test('Antigravity\'s echo has a rule above it too: the composer is the LAST box on the screen (2026-11-20)', () => {
+  // The real pane, after "say hello again" was sent: each echoed message sits under its own rule.
+  const screen = [RULE, '> say floof', '', '  Floof!', '', RULE, '> say hello again', '', '  Hello again!', '', RULE, '>', RULE, '  ● [16:16:02] working', RULE, '? for shortcuts'].join('\n');
+
+  assert.equal(composerOf(screen).trim(), '>', 'not the echo of the message just sent');
+  assert.match(composerOf([RULE, '> say floof', '', RULE, '> say hello again', RULE, '? for shortcuts'].join('\n')), /^> say hello again/, 'still typed: it is there');
+});
+
 test('Claude: its ❯ box, a wrapped message whole; a screen with no such box is looked at whole, as before', () => {
   const wrapped = ['> an old turn', '', RULE, '❯ a long message that', '  wraps onto a second line', RULE, '', '  ⏵⏵ bypass permissions on'].join('\n');
 

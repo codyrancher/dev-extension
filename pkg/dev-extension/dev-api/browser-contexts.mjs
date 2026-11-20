@@ -25,6 +25,13 @@ export const BROWSER_CONTEXT_TOUCH_MS = 60_000;
 /** A workspace's name, as the context is filed under it. */
 export const BROWSER_CONTEXT_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
+/**
+ * An agent's own context inside its workspace's, by the label it drives the page under (browser-lease.sh's
+ * `<who>`, as `BROWSER_AGENT`): filed as `<workspace>/<agent>` (2026-11-20). The passes of one review used to
+ * share the workspace's context, its front tab with it, and took turns behind a lock for it.
+ */
+export const BROWSER_AGENT_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+
 /** A CDP target id. */
 export const BROWSER_TARGET_ID = /^[A-F0-9]{16,64}$/;
 
@@ -33,6 +40,20 @@ export const GITHUB_SESSION_COOKIES = ['user_session', '__Host-user_session_same
 
 /** A page GitHub is signing somebody in on: never closed as a stray, a person may be in the middle of it. */
 const BROWSER_SIGNIN_URL = /^https:\/\/github\.com\/(login|session|sessions\/)/;
+
+/** Cookies as `Storage.setCookies` takes them, from what `Storage.getCookies` answered: every one, for an agent's context started from its workspace's. */
+export function browserCookieParams(cookies) {
+  return (cookies || []).map((c) => ({
+    name:     c.name,
+    value:    c.value,
+    domain:   c.domain,
+    path:     c.path || '/',
+    secure:   !!c.secure,
+    httpOnly: !!c.httpOnly,
+    ...(c.sameSite ? { sameSite: c.sameSite } : {}),
+    ...(c.session || !(c.expires > 0) ? {} : { expires: c.expires }),
+  }));
+}
 
 /**
  * github.com's cookies as `Storage.setCookies` takes them, from what `Storage.getCookies` answered.
@@ -81,16 +102,18 @@ export function browserContextsView({
   const own = new Set(contextIds || []);
   const filed = new Set(Object.values(records || {}).map((r) => r?.id));
   const contexts = Object.entries(records || {})
-    .map(([workspace, r]) => ({
-      workspace,
-      id:      r.id,
+    .map(([key, r]) => ({
+      key,
+      workspace: key.split('/')[0],
+      agent:     key.split('/')[1] || '',
+      id:        r.id,
       created: r.created || '',
       used:    r.used || '',
       live:    own.has(r.id),
       closes:  r.used ? new Date((Date.parse(r.used) || now) + idleMs).toISOString() : '',
       tabs:    pages.filter((p) => p.browserContextId === r.id).map(browserTab),
     }))
-    .sort((a, b) => (b.used || '').localeCompare(a.used || '') || a.workspace.localeCompare(b.workspace));
+    .sort((a, b) => (b.used || '').localeCompare(a.used || '') || a.key.localeCompare(b.key));
   const others = [...own].filter((id) => !filed.has(id)).map((id) => ({ id, tabs: pages.filter((p) => p.browserContextId === id).map(browserTab) }));
   const shared = pages.filter((p) => !own.has(p.browserContextId)).map(browserTab);
 

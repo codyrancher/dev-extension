@@ -237,7 +237,7 @@ export default {
       }
 
       return [
-        ...(b.contexts || []).map((c) => ({ ...c, key: `ws/${ c.workspace }`, count: c.tabs.length })),
+        ...(b.contexts || []).map((c) => ({ ...c, key: `ws/${ c.key || c.workspace }`, contextKey: c.key || c.workspace, count: c.tabs.length })),
         ...(b.others || []).filter((o) => o.tabs.length).map((o) => ({
           key: `ctx/${ o.id }`, label: 'A script\'s own context', tabs: o.tabs, count: o.tabs.length,
         })),
@@ -253,10 +253,10 @@ export default {
     },
 
     async closeContext(row) {
-      this.busy = `context/${ row.workspace }`;
+      this.busy = `context/${ row.contextKey }`;
       this.error = '';
       try {
-        await browserContextClose(row.workspace);
+        await browserContextClose(row.contextKey);
       } catch (e) {
         this.error = e?.message || String(e);
       } finally {
@@ -654,7 +654,10 @@ export default {
               <span
                 v-if="row.workspace"
                 class="dev-tools__ws"
-              >{{ row.workspace }}</span>
+              >{{ row.workspace }}<span
+                v-if="row.agent"
+                class="text-muted"
+              > · {{ row.agent }}</span></span>
               <span
                 v-else
                 class="text-muted"
@@ -705,7 +708,7 @@ export default {
                 v-if="row.workspace"
                 variant="link"
                 size="small"
-                :disabled="busy === `context/${ row.workspace }`"
+                :disabled="busy === `context/${ row.contextKey }`"
                 @click="closeContext(row)"
               >
                 Close

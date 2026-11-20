@@ -206,6 +206,8 @@ export const SITES = {
   'reviews.ts:updateReplyDraft':                      ['dev-api'],
   'reviews.ts:markReplyDraft':                        ['dev-api'],
   'reviews.ts:sendReplyDrafts':                       ['dev-api'],
+  'reviews.ts:rerunPrCi':                             ['dev-api'],
+  'comment-style.ts:saveCommentStyle':                ['dev-api'],
   'skills.ts:resetPromptTemplate':                    ['dev-api'],
   'skills.ts:resetSkill':                             ['dev-api'],
   'skills.ts:savePromptTemplate':                     ['dev-api'],

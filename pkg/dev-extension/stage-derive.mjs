@@ -329,6 +329,17 @@ export function fixWork(d, agent, coded = false) {
   if (m.draft) {
     return { label: 'read it and mark it ready', tone: 'attention', stage: 'draft' };
   }
+  // CI while the PR waits for its reviewer (2026-11-20): running reads as work under way, the agent's blue;
+  // red as something for the person to act on, an agent's question's orange - a failed check does not wait
+  // for the reviewer, and the row said "waiting for a reviewer" over it in the same colour as a quiet one.
+  const ci = m.ci || {};
+
+  if (ci.failing) {
+    return { label: `CI ${ ci.failing } failing`, tone: 'asking', stage: 'review' };
+  }
+  if (ci.pending) {
+    return { label: `CI ${ ci.pending } running`, tone: 'working', stage: 'review' };
+  }
 
   return { label: 'waiting for a reviewer', tone: 'waiting', stage: 'review' };
 }
@@ -393,7 +404,8 @@ export function attentionRank(status) {
   if (!status) {
     return ATTENTION_RANK.moving;
   }
-  if (status.agent === 'input') {
+  // An agent waiting on an answer, or CI that failed under a PR waiting for review: both are the person's next.
+  if (status.agent === 'input' || status.tone === 'asking') {
     return ATTENTION_RANK.asking;
   }
   if (status.tone === 'green' || ['approved', 'merged', 'bug-done', 'bug-prioritized'].includes(status.stage || '')) {

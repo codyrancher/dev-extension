@@ -396,7 +396,7 @@ const PAGE_DEV_API_WRITES = [
   ['POST', '/my-work/pr/rancher/dashboard/19838/comments'], ['PUT', '/my-work/pr/rancher/dashboard/19838/comments/4'],
   ['DELETE', '/my-work/pr/harvester/harvester-ui-extension/19838/comments/4'], ['POST', '/my-work/pr/rancher/dashboard/19838/review-run'],
   ['POST', '/my-work/pr/rancher/dashboard/19838/upload'], ['PUT', '/my-work/pr/rancher/dashboard/19838/reply-drafts/9'],
-  ['DELETE', '/my-work/pr/rancher/dashboard/19838/reply-drafts/9'], ['POST', '/my-work/pr/rancher/dashboard/19838/review/submit'], ['POST', '/my-work/pr/rancher/dashboard/19838/reply-drafts/send'], ['POST', '/my-work/queue/refresh'],
+  ['DELETE', '/my-work/pr/rancher/dashboard/19838/reply-drafts/9'], ['POST', '/my-work/pr/rancher/dashboard/19838/review/submit'], ['POST', '/my-work/pr/rancher/dashboard/19838/reply-drafts/send'], ['POST', '/my-work/pr/rancher/dashboard/19838/ci/rerun'], ['PUT', '/comment-style'], ['POST', '/my-work/queue/refresh'],
   ['PUT', '/my-work/dependabot/reviews/1201'], ['DELETE', '/my-work/dependabot/reviews/1201'], ['POST', '/my-work/jira/SURE-1234/apply'], ['POST', '/my-work/jira/SURE-1234/attach'],
   ['PUT', '/my-work/jira/SURE-1234/recommendation'], ['POST', '/my-work/jira/SURE-1234/recommendation/dismiss'], ['POST', '/my-work/jira/SURE-1234/run/triage'],
   ['POST', '/github/write'], ['POST', '/github/refresh'],
@@ -1101,7 +1101,7 @@ test('every write site in the page is the install step\'s, the aggregator\'s, or
   // Every route a dev-api site writes is one the aggregator forwards (the samples above stand for them);
   // C4b added an automation's save and removal, step 11 a token's claim and a workspace page's presence,
   // step 14 a review's submit.
-  assert.equal(PAGE_DEV_API_WRITES.length, 84, "and the GitHub sign-in prompt's not now since 2026-11-19, its sign-in, code and cancel, closing a browser context or a tab, and the drafted replies sent together");
+  assert.equal(PAGE_DEV_API_WRITES.length, 86, "and the GitHub sign-in prompt's not now since 2026-11-19, its sign-in, code and cancel, closing a browser context or a tab, the drafted replies sent together, and CI's rerun by dev-api");
 });
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────

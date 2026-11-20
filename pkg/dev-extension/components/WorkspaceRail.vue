@@ -69,8 +69,10 @@ import {
   openDiscussions, discussionsOf, onDiscussions, rememberDiscussion as rememberOpenDiscussion, forgetDiscussion
 } from '../open-discussions';
 import { readKept, writeKept } from '../page-memory.mjs';
+import { readCommentStyle } from '../comment-style';
+import { commentStyleProblems } from '../comment-style.mjs';
 import {
-  startIssueFix, startPrReview, startJiraTriage, approvePr, mergePr, rerunPrCi, approvalsOf, submitReview, updateComment, deleteComment, holdPr, amendPrComment, amendPrReviewers, amendPrBody,
+  startIssueFix, startPrReview, startJiraTriage, approvePr, mergePr, rerunPrCi, ciVerdict, approvalsOf, reviewScope, submitReview, updateComment, deleteComment, holdPr, amendPrComment, amendPrReviewers, amendPrBody,
   replyToComment, discardReplyDraft, updateReplyDraft, markReplyDraft, sendReplyDrafts, commentOnPr, quoted, githubBrowserSession, editReviewComment, deleteReviewComment, amendPrReviewComment, DEFAULT_REPO
 } from '../reviews';
 import {
@@ -187,6 +189,10 @@ export default {
     return {
       /** What this pull request's approvals said, once read (approvalsOf): `{ key, notes }`, or null. */
       approvalNotes: null,
+      /** The comment-style profile (comment-style.mjs), for the notes under unsent findings and replies. */
+      commentStyle:  null,
+      /** The red checks as dev-api reads them, for the CI chip: `{ key: repo#pr@sha, verdict }`, read once per head. */
+      ciRead:        null,
       /** The approvals' modal, opened from "Approved by ...": its loading and error while open, null while shut. */
       approvalOpen:  null,
       /** The discussions last heard to be open on this pull request, by comment (applyDiscussions). */
@@ -691,8 +697,15 @@ export default {
       const checks = m.url ? `${ m.url }/checks` : '';
 
       if (ci.failing) {
+        // What dev-api made of the red checks (ciVerdict): which are known flakes, and what each one said.
+        const read = this.ciRead?.key === this.ciKey ? this.ciRead.verdict : null;
+        const said = (read?.failing || []).map((f) => `${ f.name }: ${ f.flake ? `known flake (${ f.flake.note.split('.')[0] })` : f.assertion || 'no assertion in its log' }`);
+
         return {
-          label: `CI ${ ci.failing } failing`, tone: 'error', url: ci.failingUrl || checks, title: `${ ci.failing } of ${ ci.total } checks failed${ ci.pending ? `, ${ ci.pending } still running` : '' }`,
+          label: `CI ${ ci.failing } failing${ read?.flakesOnly ? ' · known flake' : '' }`,
+          tone:  'error',
+          url:   ci.failingUrl || checks,
+          title: [`${ ci.failing } of ${ ci.total } checks failed${ ci.pending ? `, ${ ci.pending } still running` : '' }`, ...said].join('\n'),
         };
       }
       if (ci.pending) {
@@ -725,6 +738,13 @@ export default {
         url:   notes[0]?.url || m.url || '',
         title: said.length ? said.map((n) => `${ n.author }: ${ n.body }`).join('\n\n') : 'Approved with no message',
       };
+    },
+
+    /** Which red CI the chip is about: the head it failed on, so a push reads it again. */
+    ciKey() {
+      const m = this.prMeta;
+
+      return m?.ci?.failing && this.status?.pr ? `${ this.repo }#${ this.status.pr }@${ m.headSha || '' }` : '';
     },
 
     /** Whether an approval said something the store does not hold the words of, so they are read. */
@@ -1062,6 +1082,22 @@ export default {
     },
 
     /** An approval with words: read them once, for the approval chip's title. */
+    /** Red CI on a head not read yet: what dev-api makes of it, once (it reads each job's log). */
+    ciKey: {
+      immediate: true,
+      handler(key) {
+        if (!key || this.ciRead?.key === key) {
+          return;
+        }
+        this.ciRead = { key, verdict: null };
+        ciVerdict(this.status.pr, this.repo).then((verdict) => {
+          if (this.ciRead?.key === key) {
+            this.ciRead = { key, verdict };
+          }
+        }).catch(() => {});
+      },
+    },
+
     approvalSaid: {
       immediate: true,
       handler(said) {
@@ -1175,6 +1211,9 @@ export default {
   },
 
   mounted() {
+    readCommentStyle().then((style) => {
+      this.commentStyle = style;
+    });
     // The phone's back gesture is the sheet's other way out; see openPhoneChat.
     window.addEventListener('popstate', this.onSheetPop);
     // A discussion opened or shut on another device: the person's preferences are pushed to every tab.
@@ -2385,6 +2424,24 @@ export default {
      * the message rather than the card: a draft reply lives inside somebody else's thread, so
      * there is no card of its own to hang them on.
      */
+
+    /**
+     * How an unsent finding or drafted reply breaks the comment-style profile, before it is marked good:
+     * the person's own rules (Settings), checked as the skills check them. Nothing for anything posted.
+     */
+    styleNotes(c, t) {
+      if (!this.commentStyle) {
+        return [];
+      }
+      if (t.rd) {
+        return commentStyleProblems(t.rd.body, this.commentStyle);
+      }
+      if (c.local && !c.answered && t.id === c.thread?.[0]?.id) {
+        return commentStyleProblems(t.body, this.commentStyle, { review: true });
+      }
+
+      return [];
+    },
 
     /** A discussion key that cannot collide with a finding's: GitHub's ids are not dev-api's. */
     msgKey(t) {
@@ -3662,10 +3719,36 @@ export default {
       await this.refreshStatus();
     },
 
+    /**
+     * Whether a review is worth starting: asked of dev-api before an agent is (review-scope.mjs). When
+     * nothing has landed and nobody else has said anything since the last review, the person is asked
+     * first - the same button was pressed two to four times on unchanged PRs, an agent paid for each.
+     * A read that fails starts the review as before.
+     */
+    async reviewWorthStarting(pr) {
+      const scope = pr ? await reviewScope(pr, this.repo).catch(() => null) : null;
+
+      if (!scope?.unchanged) {
+        return true;
+      }
+      const when = new Date(scope.since).toLocaleString([], {
+        month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+      });
+
+      return this.askQuestion({
+        title:        'Nothing has changed since the last review',
+        message:      `No commits, and no comments or reviews from anyone else, since ${ scope.by === 'run' ? 'the last review run started' : 'your last review' } (${ when }). Another run would read the same PR.`,
+        confirmLabel: 'Review anyway',
+      });
+    },
+
     /** A review of the PR, as its own conversation, watched from the pane. */
     async startReview() {
       if (!this.pr) {
         throw new Error('This workspace is not named for a PR.');
+      }
+      if (!await this.reviewWorthStarting(this.pr)) {
+        return;
       }
       const editedReview = this.prompts.startReview;
 
@@ -3785,6 +3868,9 @@ export default {
     },
 
     async reviewAgain() {
+      if (!await this.reviewWorthStarting(this.status?.pr || this.pr)) {
+        return;
+      }
       // The notice is `say`'s now, because it is the only one that knows where the prompt went.
       // This said "in the review conversation" whatever happened, which is how six discussions
       // came to be reviewing new commits with the page reporting otherwise. See sentNotice.
@@ -5169,6 +5255,14 @@ export default {
                       @keydown.enter="openShot"
                       v-html="t.html"
                     />
+                    <!-- What the comment-style profile says of it, while it is still yours to change. -->
+                    <p
+                      v-if="editingMsg !== t.id && styleNotes(c, t).length"
+                      class="workspace-rail__style"
+                      data-testid="dev-comment-style"
+                    >
+                      <i class="icon icon-info" /> {{ styleNotes(c, t).join(' · ') }}
+                    </p>
                     <!--
                       The same three a finding of yours gets, on the one other thing in this
                       column that is also yours and also unsent. A draft reply is something you
@@ -6605,6 +6699,15 @@ export default {
     object-fit: contain;
   }
   &__page-num--new { box-shadow: inset 0 2px 0 var(--link); font-weight: 700; color: var(--link); }
+
+  // The comment-style profile's notes under an unsent finding or reply: muted, the warning colour on the icon.
+  &__style {
+    margin:    var(--dev-space-2) 0 0;
+    color:     var(--muted);
+    font-size: 12px;
+
+    .icon { color: var(--pr-warning); }
+  }
 
   &__msg--draft {
     border-left:   3px dashed var(--pr-warning);

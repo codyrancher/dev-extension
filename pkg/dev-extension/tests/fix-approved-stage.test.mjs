@@ -41,8 +41,8 @@ test('Approved offers Merge and Restart CI; Merged offers neither, and a closed 
 test('Restart CI reruns the runs behind the failing checks; an approval\'s words are a read dev-api allows', () => {
   const reviews = read('reviews.ts');
 
-  assert.match(reviews, /export async function rerunPrCi\(num: number, repo: string\): Promise<number> \{\n\s+const answer = await api\(prPath\(repo, num, '\/ci'\)\);/);
-  assert.match(reviews, /\/\\\/actions\\\/runs\\\/\(\\d\+\)\/\.exec/);
+  // dev-api's rerun since 2026-11-20 (ci-flakes.mjs), the one the agents' CI watch shares.
+  assert.match(reviews, /export async function rerunPrCi\(num: number, repo: string\): Promise<number> \{[^}]*const done = await api\(prPath\(repo, num, '\/ci\/rerun'\), \{ method: 'POST', body: '\{\}' \}\);/);
   assert.equal(myWorkReadPath('/repos/rancher/dashboard/pulls/19883/reviews?per_page=100'), '/repos/rancher/dashboard/pulls/19883/reviews?per_page=100');
   assert.equal(myWorkReadPath('/repos/rancher/dashboard/pulls/19883/reviews/1/comments'), '', 'only the list');
 });
@@ -52,7 +52,7 @@ test('For review shows the CI and the approval, and an approved fix lets its dev
 
   assert.match(rail, /data-testid="dev-for-review-ci"/);
   assert.match(rail, /data-testid="dev-for-review-approval"/);
-  assert.match(rail, /label: `CI \$\{ ci\.failing \} failing`, tone: 'error'/);
+  assert.match(rail, /label: `CI \$\{ ci\.failing \} failing\$\{ read\?\.flakesOnly \? ' · known flake' : '' \}`,\n\s+tone:  'error',/);
   assert.match(rail, /return this\.status\?\.kind === 'fix' && \['review', 'approved', 'merged'\]\.includes\(this\.status\?\.stage\);/);
   assert.match(rail, /const idle = \['review', 'approved', 'merged'\];/);
 });
