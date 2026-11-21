@@ -214,7 +214,8 @@
    */
   .dev-root .box__field,
   .dev-root textarea,
-  .dev-root input[type='text'] { font-size: 16px; }
+  .dev-root input[type='text'],
+  .dev-root input[type='search'] { font-size: 16px; }
 
   /*
    * A thumb is not a mouse pointer.
@@ -1495,18 +1496,22 @@
    * and the square came out 28 wide by 44 tall, still straddling the heading row.
    */
   .dev-root a.dev-nav-head__add,
-  .dev-root button.dev-nav-head__add {
+  .dev-root button.dev-nav-head__add,
+  .dev-root button.dev-sidebar__find-clear,
+  .dev-root button.dev-sidebar__merged-hide {
     position:   relative;
-    width:      28px !important;
-    height:     28px !important;
+    width:      var(--dev-nav-action) !important;
+    height:     var(--dev-nav-action) !important;
     min-width:  0 !important;
     min-height: 0 !important;
   }
 
-  .dev-root .dev-nav-head__add::after {
+  .dev-root .dev-nav-head__add::after,
+  .dev-root .dev-sidebar__find-clear::after,
+  .dev-root .dev-sidebar__merged-hide::after {
     content:  '';
     position: absolute;
-    inset:    -8px;
+    inset:    -12px;
   }
 
   /*

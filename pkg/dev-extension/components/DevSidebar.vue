@@ -1756,7 +1756,7 @@ export default {
   display:        flex;
   flex-direction: column;
   gap:            6px;
-  padding:        10px 12px;
+  padding:        var(--dev-space-4) var(--dev-nav-pad-r) var(--dev-space-4) var(--dev-nav-pad-l);
   border-top:     1px solid var(--border);
 }
 
@@ -1880,8 +1880,10 @@ export default {
     &__find {
       display:       flex;
       align-items:   center;
-      height:        var(--dev-row);
-      padding:       0;
+      flex:          0 0 auto;
+      gap:           var(--dev-nav-gap);
+      min-height:    var(--dev-row);
+      padding:       0 var(--dev-nav-pad-r) 0 var(--dev-nav-pad-l);
       border-bottom: 1px solid var(--border);
 
       &:focus-within {
@@ -1894,8 +1896,6 @@ export default {
     &__find-input {
       flex:        1 1 auto;
       min-width:   0;
-      height:      100%;
-      padding:     0 0 0 var(--dev-inset);
       color:       var(--body-text);
       font-size:   13px;
       line-height: 16px;
@@ -1910,30 +1910,38 @@ export default {
     /*
      * Flat, and written from the nav down so it stays that way.
      *
-     * `border: none` on the class alone was losing to the dashboard's own `input` styling, which
-     * is why the box has been drawing a rounded border and a fill of its own inside a column
-     * that has neither. One more class is enough to win it without `!important`.
+     * Rancher's global `input:not([type='checkbox']):not([type='radio'])` rule sets min-height,
+     * padding, border, border-radius and background, which outranks a single class selector.
+     * Qualifying with the sidebar class wins without `!important` so the field keeps the exact
+     * row height and column inset of NavHead and NavRow below it.
      */
     & &__find-input {
-      border:     none;
-      background: transparent;
-      box-shadow: none;
+      height:        var(--dev-row);
+      min-height:    0;
+      margin:        0;
+      padding:       0;
+      border:        none;
+      border-radius: 0;
+      background:    transparent;
+      box-shadow:    none;
+      box-sizing:    border-box;
     }
 
     /*
-     * The trailing slot, the inset wide so it balances the padding on the other side, and the
-     * same box whichever of the two is in it - so the × appearing does not move anything.
+     * The trailing slot: 20px square at var(--dev-space-4) from the right edge so it lines up
+     * with NavHead's 20px + button directly below it, and stays the same box when the × replaces
+     * the magnifier.
      */
     &__find-icon,
     &__find-clear {
       display:         inline-flex;
       align-items:     center;
       justify-content: center;
-      flex:            0 0 var(--dev-inset);
-      width:           var(--dev-inset);
-      height:          var(--dev-inset);
-      margin-right:    var(--dev-space-3);
+      flex:            0 0 var(--dev-nav-action);
+      width:           var(--dev-nav-action);
+      height:          var(--dev-nav-action);
       min-height:      0;
+      margin:          0;
       padding:         0;
       border:          none;
       background:      none;
@@ -1946,16 +1954,16 @@ export default {
       border-radius: var(--dev-r-xs);
       cursor:        pointer;
 
-      .icon { font-size: 11px; }
+      .icon { margin: 0; font-size: 11px; }
       &:hover { color: var(--body-text); background: var(--default-hover-bg, transparent); }
     }
 
-    // The merged workspaces' offer: one muted line under the heading, its action a link-styled button.
+    // The merged workspaces' offer: aligned with the text rail and with its dismiss × in the trailing rail.
     &__merged {
       display:     flex;
       align-items: center;
       gap:         var(--dev-space-2);
-      padding:     var(--dev-space-1) var(--dev-space-3) var(--dev-space-1) var(--dev-inset);
+      padding:     var(--dev-space-1) var(--dev-nav-pad-r) var(--dev-space-1) calc(var(--dev-nav-pad-l) + var(--dev-row-glyph) + var(--dev-nav-gap));
       color:       var(--muted);
       font-size:   12px;
     }
@@ -1975,8 +1983,10 @@ export default {
       display:         inline-flex;
       align-items:     center;
       justify-content: center;
-      width:           18px;
-      height:          18px;
+      flex:            0 0 var(--dev-nav-action);
+      width:           var(--dev-nav-action);
+      height:          var(--dev-nav-action);
+      min-height:      0;
       margin-left:     auto;
       padding:         0;
       border:          0;
@@ -1985,15 +1995,13 @@ export default {
       color:           var(--muted);
       cursor:          pointer;
 
-      .icon { font-size: 10px; }
+      .icon { margin: 0; font-size: 10px; }
       &:hover, &:focus-visible { color: var(--body-text); background: var(--default); }
     }
 
-    // Said on the same line the names are on, so it reads as the list's answer rather than as
-    // a note about the box.
+    // Aligned with the shared text rail so empty/stale notices sit right under the section labels.
     &__find-none {
-      // The inset, which is where the field's own text now starts as well as where the names do.
-      padding:   var(--dev-space-2) var(--dev-space-3) var(--dev-space-2) var(--dev-inset);
+      padding:   var(--dev-space-2) var(--dev-nav-pad-r) var(--dev-space-2) calc(var(--dev-nav-pad-l) + var(--dev-row-glyph) + var(--dev-nav-gap));
       color:     var(--muted);
       font-size: 12px;
     }
@@ -2027,8 +2035,6 @@ export default {
       display:        flex;
       flex-direction: column;
       min-height:     0;
-      border-top:     1px solid var(--border);
-      padding-top:    var(--dev-space-2);
       background:     var(--nav-bg, var(--body-bg));
     }
 
@@ -2132,13 +2138,11 @@ export default {
     }
 
     &__dot {
-      display:       inline-block;
-      width:         7px;
-      height:        7px;
+      display:       block;
+      width:         8px;
+      height:        8px;
       border-radius: 50%;
-      margin-right:  6px;
       background:    var(--status-done);
-      vertical-align: 1px;
 
       &--warn { background: var(--status-input); }
       &--error { background: var(--status-error); }
@@ -2327,35 +2331,22 @@ export default {
         display:         flex;
         align-items:     center;
         justify-content: flex-start;
-        gap:             14px;
+        gap:             var(--dev-nav-gap);
         width:           auto;
         // Not a fixed height: a thumb needs 44, and a label that wraps needs more than that.
         min-height:      48px;
-        padding:         0 16px;
-        border-radius: 0;
+        padding:         0 var(--dev-nav-pad-r) 0 var(--dev-nav-pad-l);
+        border-radius:   0;
       }
 
-      /*
-       * A fixed square for the glyph, centred, whatever the glyph.
-       *
-       * These are icon-font characters and every one of them is a different width: the list
-       * glyph drew 10px wide, the folder 10x14, the gear wider than its own box. The slot was
-       * the rail - about 10px on a phone - so the wide ones spilled past it and sat against
-       * their labels while the narrow ones left a gap, and the five nav rows had five
-       * different left edges for their text.
-       *
-       * Sized to the glyph rather than to the rail, because the rail is a list row's dot slot
-       * and a dot is not an icon. What the two share is the row's left inset, which is what
-       * actually lines a nav row up with a workspace row.
-       */
       .icon, svg {
-        flex:            0 0 24px;
-        width:           24px;
-        height:          24px;
+        flex:            0 0 var(--dev-row-glyph);
+        width:           var(--dev-row-glyph);
+        height:          var(--dev-row-glyph);
         // The shell puts 6px after an icon in a BUTTON, and Conversations is the one row that is
         // a button: its label sat 6px right of the five above it.
         margin:          0;
-        font-size:       18px;
+        font-size:       16px;
         display:         inline-flex;
         align-items:     center;
         justify-content: center;

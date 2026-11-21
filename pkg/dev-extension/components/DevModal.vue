@@ -577,11 +577,17 @@ export default {
     }
 
     &__head {
-      padding:     calc(8px + env(safe-area-inset-top, 0px)) 8px 8px 16px;
+      padding:     calc(8px + env(safe-area-inset-top, 0px)) 16px 8px 8px;
       min-height:  52px;
     }
 
-    &__head &__close.btn-medium { width: 40px; height: 40px; }
+    // Top-left on phones so every full-screen modal has its close button in the same leading
+    // corner, clear of the top-right Live badge.
+    &__head &__close.btn-medium {
+      order:  -1;
+      width:  40px;
+      height: 40px;
+    }
 
     // A row of controls scrolls sideways rather than pushing the close button off the screen.
     &__extra { overflow-x: auto; scrollbar-width: none; }

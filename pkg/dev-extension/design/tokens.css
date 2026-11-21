@@ -59,9 +59,19 @@
    * the kind of difference nobody can name and everybody sees. NavRow.vue is the markup; these
    * are the numbers, and DevList's own rows read the same ones.
    */
-  --dev-row:       33px;
-  --dev-row-tall:  45px;
-  --dev-row-glyph: var(--dev-inset);
+  /*
+   * The sidebar's three-column grid: left outer inset, centered leading glyph/dot slot,
+   * gap, label column, and trailing action slot at the right inset. Every section heading,
+   * subhead, workspace row, Rancher row, search bar and footer reads these same tokens so
+   * icons, status dots, labels and trailing buttons stay on three vertical rails.
+   */
+  --dev-row:        33px;
+  --dev-row-tall:   45px;
+  --dev-row-glyph:  20px;
+  --dev-nav-pad-l:  var(--dev-inset);
+  --dev-nav-pad-r:  var(--dev-space-4);
+  --dev-nav-gap:    var(--dev-space-3);
+  --dev-nav-action: 20px;
 
   /* Dialog widths, and the one fixed column this product has. */
   /* ── Corners ─────────────────────────────────────────────────────────

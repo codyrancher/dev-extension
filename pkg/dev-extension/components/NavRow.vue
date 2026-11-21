@@ -70,7 +70,7 @@ export default {
     width:           100%;
     min-height:      var(--dev-row);
     margin:          0;
-    padding:         0 var(--dev-space-3) 0 var(--dev-inset);
+    padding:         0 var(--dev-nav-pad-r) 0 var(--dev-nav-pad-l);
     border:          none;
     background:      transparent;
     color:           var(--body-text);
@@ -92,13 +92,14 @@ export default {
 
     &--current { font-weight: 600; }
 
-    // The dot's slot, the same width as the inset so the names line up with everything else
-    // drawn to this column.
+    // Centered in the shared leading glyph rail so status dots share one vertical centerline.
     &__glyph {
-      flex:         0 0 var(--dev-row-glyph);
-      width:        var(--dev-row-glyph);
-      margin-right: var(--dev-space-3);
-      text-align:   left;
+      display:         inline-flex;
+      align-items:     center;
+      justify-content: center;
+      flex:            0 0 var(--dev-row-glyph);
+      width:           var(--dev-row-glyph);
+      margin-right:    var(--dev-nav-gap);
 
       .icon-dot { font-size: 8px; line-height: 1; }
     }

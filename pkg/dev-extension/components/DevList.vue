@@ -355,6 +355,11 @@ export default {
             class="dev-list__subhead-glyph icon"
             :class="block.icon"
           />
+          <span
+            v-else
+            class="dev-list__subhead-glyph"
+            aria-hidden="true"
+          />
           <span class="dev-list__subhead-label">{{ block.label }}</span>
         </li>
         <li
@@ -496,24 +501,12 @@ export default {
 </template>
 
 <style lang="scss" scoped>
-  $row-height: 33px;
-  /*
-   * The left inset, and the width of the icon slot.
-   *
-   * `--dev-inset` rather than a number of its own, because this is the same column the top bar,
-   * the page headings and the page content are all drawn to - and while it was 16px against
-   * their 20px, it was the one thing on screen that started somewhere else. A sidebar row is the
-   * left edge of the product; if anything defines that column it is this, and it should not be
-   * a second opinion about it.
-   *
-   * Still a SCSS variable, because the calc below reads better than nesting var() twice, and
-   * because every other length in this file is one. Sass interpolates inside comments too, so
-   * this one deliberately shows no example of the syntax it is describing.
-   */
-  $rail: var(--dev-inset);
-  // The scale, not a number of this file's own. See design/tokens.css.
-  $gap: var(--dev-space-3);
-  $control: 22px;   // the right-hand control, the same box in both kinds of row
+  $row-height: var(--dev-row);
+  $pad-l:      var(--dev-nav-pad-l);
+  $pad-r:      var(--dev-nav-pad-r);
+  $glyph:      var(--dev-row-glyph);
+  $gap:        var(--dev-nav-gap);
+  $control:    var(--dev-nav-action);
 
   .dev-list {
     // The rule between two stacked lists, and only between them. It used to be a border on every
@@ -531,7 +524,7 @@ export default {
     }
 
     // The heading is NavHead's now (same box, same insets, same three columns); what is left
-    // here is the row.
+    // here is the row, on the exact same three-column grid.
     &__row {
       display:       flex;
       align-items:   center;
@@ -539,36 +532,18 @@ export default {
       width:         100%;
       height:        $row-height;
       margin:        0;
-      padding:       0 $gap 0 $rail;
+      padding:       0 $pad-r 0 $pad-l;
     }
 
-    /*
-     * A row under a group heading: further in than the heading, and joined to it by a hairline
-     * down the gutter, so a list of eight workspaces reads as two groups rather than as eight
-     * workspaces with two labels somewhere in them.
-     */
-    &__row--grouped {
-      position:     relative;
-      padding-left: 26px;
-
-      &::before {
-        content:    '';
-        position:   absolute;
-        left:       16px;
-        top:        0;
-        bottom:     0;
-        width:      1px;
-        background: var(--border);
-      }
-    }
-
-    // The left rail: the section's icon and a row's state dot are the same box, so they share
-    // one vertical line, and the labels after them share another.
+    // Centered in the shared leading glyph rail so every status dot shares one vertical centerline
+    // across Workspaces, Ranchers and section headings.
     &__glyph {
-      flex:         0 0 $rail;
-      width:        $rail;
-      margin-right: $gap;
-      text-align:   left;
+      display:         inline-flex;
+      align-items:     center;
+      justify-content: center;
+      flex:            0 0 $glyph;
+      width:           $glyph;
+      margin-right:    $gap;
     }
 
     // One colour for every name, whatever state it is in: a stopped workspace is still one whose
@@ -750,17 +725,10 @@ export default {
     }
 
     &__row--tall {
-      height:     auto;
-      min-height: $row-height;
-      padding:    3px 0;
-    }
-
-    /*
-     * A tall row zeroes its own left padding - it is drawn without the rail - so a grouped row
-     * that is also tall has to be told its indent again, after that rule and over it.
-     */
-    &__row--tall#{&}__row--grouped {
-      padding-left: 26px;
+      height:         auto;
+      min-height:     var(--dev-row-tall);
+      padding-top:    var(--dev-space-2);
+      padding-bottom: var(--dev-space-2);
     }
 
     // The right-hand control of either row: one box, one column, one place.
@@ -861,54 +829,40 @@ export default {
     // trash icon being pressed and the delete happening, and a confirm you have to hover to
     // find is a confirm nobody completes.
     /*
-     * A heading inside the list. Quieter than the list's own heading - smaller, no rail of its
-     * own - because it divides a list rather than starting one, and a sidebar of headings that
-     * all shout is a sidebar nobody reads.
+     * A group heading inside the list, aligned on the exact same three-column grid as NavHead
+     * and the rows under it: subtle glyph in the leading rail, quiet uppercase label at the
+     * shared text edge.
      */
     &__subhead {
       display:        flex;
       align-items:    center;
-      gap:            6px;
-      /*
-       * Left of the rows it heads, not right of them. Lining the heading up with the rows'
-       * text put it further in than the workspaces underneath it, which reads as the rows
-       * being the outer thing - so the heading sits under the app's own icon instead, and the
-       * rows move out past it.
-       */
-      padding:        var(--dev-space-3) #{$gap} var(--dev-space-1) 26px;
+      gap:            $gap;
+      padding:        var(--dev-space-3) $pad-r var(--dev-space-1) $pad-l;
       color:          var(--muted);
       font-size:      10px;
       font-weight:    600;
       letter-spacing: 0.08em;
       text-transform: uppercase;
 
-      &:first-child { padding-top: 2px; }
+      &:first-child { padding-top: var(--dev-space-2); }
 
-      // A group that sits under another - Reviewer below Developer, Other below either - wants
-      // clear air above it so the two read as separate lists rather than one run-on. A subhead
-      // right after a row is exactly that case; the first group heads the list and keeps its
-      // tight top above.
-      .dev-list__row + & { padding-top: var(--dev-space-5, 18px); }
+      // Clear air above subsequent groups so they read as distinct sections without needing
+      // extra indentation or guide lines.
+      .dev-list__row + & { padding-top: var(--dev-space-4); }
     }
 
     &__subhead-glyph {
-      font-size: 11px;
-      opacity:   .8;
+      display:         inline-flex;
+      align-items:     center;
+      justify-content: center;
+      flex:            0 0 $glyph;
+      width:           $glyph;
+      font-size:       11px;
+      opacity:         .75;
     }
 
     &__empty {
-      /*
-       * Aligned with a row's label, not with its rail.
-       *
-       * The left inset is the same three the row spends before its text: the row's own left
-       * padding ($rail), the glyph slot ($rail wide), and the gap after it ($gap). Written as
-       * a sum of var()s rather than `calc(#{$rail} ...)` because $rail and $gap are custom
-       * properties now, not sass numbers - the old form also divided $gap by 2 for the bottom
-       * padding, which sass cannot do to a var() and which silently voided the whole
-       * declaration, leaving the text hard against the edge (measured: 0px against the label's
-       * 46px).
-       */
-      padding:   0 $gap var(--dev-space-2) calc(#{$rail} + #{$rail} + #{$gap});
+      padding:   0 $pad-r var(--dev-space-2) calc(#{$pad-l} + #{$glyph} + #{$gap});
       color:     var(--muted);
       font-size: 12px;
     }

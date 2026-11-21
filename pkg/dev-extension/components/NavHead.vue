@@ -98,7 +98,7 @@ export default {
       :value="createValue"
       :options="createOptions"
       @pick="$emit('create', $event)"
-    >+</SplitButton>
+    ><i class="icon icon-plus" /></SplitButton>
     <component
       :is="createTo ? 'router-link' : 'button'"
       v-else-if="createLabel"
@@ -108,7 +108,7 @@ export default {
       :title="createLabel"
       :aria-label="createLabel"
       @click="createTo ? null : $emit('create')"
-    >+</component>
+    ><i class="icon icon-plus" /></component>
   </div>
 </template>
 
@@ -122,15 +122,18 @@ export default {
     flex:        0 0 auto;
     height:      var(--dev-row);
     // The right side clear of the column's edge and of the list's scrollbar under it.
-    padding:     0 var(--dev-space-4) 0 var(--dev-inset);
+    padding:     0 var(--dev-nav-pad-r) 0 var(--dev-nav-pad-l);
 
-    // The glyph's slot is the inset wide, so every name in the column starts at the same x.
+    // Centered in the shared leading glyph rail so section icons share a centerline with status dots.
     &__glyph {
-      flex:         0 0 var(--dev-inset);
-      width:        var(--dev-inset);
-      margin-right: var(--dev-space-3);
-      color:        var(--dev-accent);
-      font-size:    14px;
+      display:         inline-flex;
+      align-items:     center;
+      justify-content: center;
+      flex:            0 0 var(--dev-row-glyph);
+      width:           var(--dev-row-glyph);
+      margin-right:    var(--dev-nav-gap);
+      color:           var(--dev-accent);
+      font-size:       14px;
     }
 
     &__logo {
@@ -165,35 +168,44 @@ export default {
       border-radius: 0 var(--dev-r-ctl) var(--dev-r-ctl) 0;
     }
 
-    :deep(.dev-nav-head__add) { margin-left: 0; }
+    :deep(.dev-nav-head__add) {
+      margin-left: 0;
+      border:      1px solid var(--border);
+    }
   }
 
-  // Always there, rather than appearing when the pointer is in the section: a control you
-    // have to hover to find is one you have to know about already. A square with a border,
-    // because it is a thing to press and the heading beside it is not.
+    // Borderless ghost icon button matching the other trailing actions in the nav (search/clear,
+    // dismiss, rename) so the entire right rail reads as one quiet column of controls.
     &__add {
-      flex:            0 0 auto;
-      margin-left:     var(--dev-space-3);
+      flex:            0 0 var(--dev-nav-action);
+      margin:          0 0 0 var(--dev-nav-gap);
       display:         inline-flex;
       align-items:     center;
       justify-content: center;
-      width:           20px;
-      height:          20px;
+      box-sizing:      border-box;
+      width:           var(--dev-nav-action);
+      height:          var(--dev-nav-action);
       min-height:      0;
       padding:         0;
-      border:          1px solid var(--border);
-      border-radius: var(--dev-r-ctl);
+      border:          none;
+      border-radius:   var(--dev-r-ctl);
       background:      transparent;
       color:           var(--muted);
-      font-size:       15px;
-      font-weight:     400;
       line-height:     1;
       text-decoration: none;
       cursor:          pointer;
+      transition:      background 0.12s ease, color 0.12s ease;
 
-      &:hover {
+      .icon {
+        margin:      0;
+        font-size:   13px;
+        line-height: 1;
+      }
+
+      &:hover,
+      &:focus-visible {
         color:           var(--dev-accent);
-        border-color:    var(--dev-accent);
+        background:      var(--nav-hover, var(--accent-btn));
         text-decoration: none;
       }
     }
