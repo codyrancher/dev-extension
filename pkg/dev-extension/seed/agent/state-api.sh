@@ -23,6 +23,7 @@
 set -e
 
 SEED=${SEED:-/seed}
+[ "$SEED" = /seed ] && [ -f /workspaces/lte-live/.live/backend/seed/state-api.mjs ] && grep -q '"state": *"ok"' /workspaces/lte-live/.live/backend/seed/status.json 2>/dev/null && ! grep -q '"channel": *"stable"' /workspaces/lte-live/.live/backend/mode.json 2>/dev/null && SEED=/workspaces/lte-live/.live/backend/seed || true
 RUN=${STATE_API_RUN:-/tmp/.state-api}
 LOG="$RUN/log"
 LOCK="$RUN/lock"
@@ -206,6 +207,10 @@ setsid /bin/sh -c '
     wait "$child"
     code=$?
     ran=$(( $(date +%s) - started ))
+    if [ "$SEED" != "/seed" ] && [ "$code" != "0" ] && [ "$ran" -lt 5 ] && [ -f /seed/state-api.mjs ]; then
+      echo "[supervisor] live seed exited $code after ${ran}s; escaping to /seed" >> "$LOG"
+      SEED=/seed
+    fi
 
     # Exit 0 is a deliberate stand-down: the server found the port already taken, which means
     # another one is serving and this supervisor has nothing left to supervise.

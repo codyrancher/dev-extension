@@ -79,9 +79,10 @@ const answer = (conversations, extra = {}) => ({
 
 /**
  * The row the exec listing made (rowOf over a `states-all` line): the document's shape. And `cost` since the
- * conversations' cost was added, which the exec listing never had.
+ * conversations' cost was added, which the exec listing never had; and `cli` since a chat opened with a command
+ * naming the wrong CLI drew an Antigravity pane as claude's (2026-11-20) - the pane's own record says which.
  */
-const ROW_KEYS = ['id', 'kind', 'workspace', 'born', 'event', 'notification', 'message', 'reason', 'at', 'transcript', 'alive', 'resting', 'wroteAgo', 'cost'];
+const ROW_KEYS = ['id', 'kind', 'workspace', 'born', 'event', 'notification', 'message', 'reason', 'at', 'transcript', 'alive', 'resting', 'wroteAgo', 'cost', 'cli'];
 
 test('an agents-api record becomes the row the exec listing made, and nothing more', () => {
   const row = agentsListingRow(record('p-lte-pr-9_review-2', 'working', {
@@ -89,7 +90,7 @@ test('an agents-api record becomes the row the exec listing made, and nothing mo
   }));
 
   // `born` since step A4, so a reused id can be told from the conversation that held it before.
-  assert.deepEqual(Object.keys(row), ROW_KEYS, 'title, cli, rev and state stay out of the document');
+  assert.deepEqual(Object.keys(row), ROW_KEYS, 'title, rev and state stay out of the document');
   assert.equal(row.kind, 'workspace');
   assert.equal(row.workspace, 'lte-pr-9');
   assert.equal(row.message.length, 500);

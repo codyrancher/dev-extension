@@ -14,7 +14,7 @@
  * of something else.
  */
 import {
-  CHANNEL, TRIED_KEY, storedChannel, reloadPage, switchToLive, noteOnBadge,
+  CHANNEL, TRIED_KEY, storedChannel, reloadPage, switchToLive, backToStable, noteOnBadge,
 } from './channel';
 import { liveTabOf } from './live-menu.mjs';
 import {
@@ -118,6 +118,11 @@ function say(note: string): void {
 
 /** Note the build as tried, then reload or go live. Nothing when the note cannot be kept: it is what stops a loop. */
 function go(step: Json): void {
+  if (step.act === 'escape') {
+    backToStable();
+
+    return;
+  }
   const build = String(step.build);
 
   try {
@@ -198,5 +203,12 @@ export function liveReloadSeen(record: Json): void {
   });
 
   pending = step.act === 'none' ? null : step;
+  if (!pending && tab.active === 'live' && record?.build?.state === 'failed' && Number(record?.build?.build) > Number(tab.build || 0)) {
+    const err = record?.build?.errors?.[0]?.message ? `: ${ String(record.build.errors[0].message).split('\n')[0].slice(0, 120) }` : '';
+
+    say(`#${ record.build.build } failed${ err }.`);
+
+    return;
+  }
   settle();
 }

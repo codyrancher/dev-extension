@@ -96,7 +96,7 @@ export interface WorkspaceAnswer {
   created: boolean;
   app: string;
   repo: string;
-  conversation: { id: string; title: string; reused: boolean; delivery: SetupConversation['delivery'] } | null;
+  conversation: { id: string; title: string; cli?: string; reused: boolean; delivery: SetupConversation['delivery'] } | null;
   setup: WorkspaceSetup;
 }
 

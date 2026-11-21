@@ -44,8 +44,16 @@ export function liveReloadStep({
   const bound = record?.bound;
   const build = record?.build || {};
   const serving = Number(build.serving) || 0;
+  const attempt = Number(build.build) || 0;
 
-  if (!bound || bound.removing || !serving || serving === (Number(tried) || 0)) {
+  if (!bound || bound.removing) {
+    return none;
+  }
+  // Escape to stable when a live tab has no good build served at all and the build attempt failed.
+  if (active === 'live' && !serving && build.state === 'failed') {
+    return { act: 'escape', build: attempt || 1, building: false };
+  }
+  if (!serving || serving === (Number(tried) || 0)) {
     return none;
   }
   const building = build.state === 'building';

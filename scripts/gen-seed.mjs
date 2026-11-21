@@ -17,6 +17,8 @@
 // gen-agent-seed.mjs and gen-dev-api.mjs, which do the same for their own artifacts.
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -106,7 +108,135 @@ function files() {
   return Object.fromEntries(Object.entries(found).sort(([a], [b]) => a.localeCompare(b)));
 }
 
-const body = Object.entries(files())
+const KEEP_LIVE_SEEDS = 5;
+
+function readJsonOr(file, fallback = null) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJsonAtomic(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${ file }.${ process.pid }.tmp`;
+
+  fs.writeFileSync(tmp, `${ JSON.stringify(value, null, 2) }\n`);
+  fs.renameSync(tmp, file);
+}
+
+function writeLiveSeed(dir, map, error = null) {
+  fs.mkdirSync(dir, { recursive: true });
+  const prevStatus = readJsonOr(path.join(dir, 'status.json'), {});
+  const prevCurrent = readJsonOr(path.join(dir, 'current.json'), {});
+  const prevBuild = Math.max(Number(prevStatus?.build) || 0, Number(prevCurrent?.build) || 0);
+  const serving = Number(prevCurrent?.build) || 0;
+  const n = prevBuild + 1;
+  const at = new Date().toISOString();
+
+  if (error || !map) {
+    const msg = String(error?.message || error || 'empty seed').slice(0, 2000);
+    const status = {
+      state: 'failed', label: 'seed', build: n, current: serving, serving, errors: [{ message: msg, file: 'pkg/dev-extension/seed' }], at,
+    };
+
+    writeJsonAtomic(path.join(dir, 'status.json'), status);
+
+    return status;
+  }
+  const sha256 = crypto.createHash('sha256').update(JSON.stringify(map)).digest('hex');
+
+  if (prevCurrent?.sha256 === sha256 && serving > 0 && fs.existsSync(path.join(dir, 'builds', String(serving), 'state-api.mjs'))) {
+    const same = {
+      state: 'ok', label: 'seed', build: serving, current: serving, serving, sha256, files: Object.keys(map).length, errors: [], at,
+    };
+
+    writeJsonAtomic(path.join(dir, 'status.json'), same);
+
+    return same;
+  }
+  const buildDir = path.join(dir, 'builds', String(n));
+
+  fs.rmSync(buildDir, { recursive: true, force: true });
+  fs.mkdirSync(buildDir, { recursive: true });
+  for (const [name, contents] of Object.entries(map)) {
+    const target = path.join(buildDir, name);
+
+    fs.writeFileSync(target, contents, { mode: name.endsWith('.sh') ? 0o755 : 0o644 });
+    if (name.endsWith('.mjs')) {
+      const check = spawnSync(process.execPath, ['--check', target], { encoding: 'utf8', timeout: 20_000 });
+
+      if (check.status !== 0) {
+        fs.rmSync(buildDir, { recursive: true, force: true });
+        const msg = String(check.stderr || check.error || 'node --check failed').trim().slice(0, 2000);
+        const status = {
+          state: 'failed', label: 'seed', build: n, current: serving, serving, errors: [{ message: msg, file: `pkg/dev-extension/seed/${ name }` }], at,
+        };
+
+        writeJsonAtomic(path.join(dir, 'status.json'), status);
+
+        return status;
+      }
+    }
+  }
+  const dataLink = path.join(dir, '..data');
+  const dataTmp = path.join(dir, `..data.${ process.pid }.tmp`);
+
+  try {
+    fs.rmSync(dataTmp, { force: true });
+    fs.symlinkSync(path.join('builds', String(n)), dataTmp);
+    fs.renameSync(dataTmp, dataLink);
+    for (const name of Object.keys(map)) {
+      const top = path.join(dir, name);
+
+      try {
+        if (fs.lstatSync(top).isSymbolicLink()) {
+          continue;
+        }
+        fs.rmSync(top, { force: true });
+      } catch {}
+      fs.symlinkSync(path.join('..data', name), top);
+    }
+  } catch {}
+  const meta = {
+    build: n, label: 'seed', sha256, files: Object.keys(map).length, at,
+  };
+
+  writeJsonAtomic(path.join(buildDir, '.build.json'), meta);
+  writeJsonAtomic(path.join(dir, 'current.json'), meta);
+  const status = {
+    state: 'ok', label: 'seed', build: n, current: n, serving: n, sha256, files: meta.files, errors: [], at,
+  };
+
+  writeJsonAtomic(path.join(dir, 'status.json'), status);
+  try {
+    const nums = fs.readdirSync(path.join(dir, 'builds')).filter((x) => /^\d+$/.test(x)).map(Number).sort((a, b) => b - a);
+
+    for (const old of nums.slice(KEEP_LIVE_SEEDS)) {
+      if (old !== n) {
+        fs.rmSync(path.join(dir, 'builds', String(old)), { recursive: true, force: true });
+      }
+    }
+  } catch {}
+
+  return status;
+}
+
+const liveIdx = process.argv.indexOf('--live-out');
+const liveDir = liveIdx >= 0 ? process.argv[liveIdx + 1] : '';
+let builtFiles;
+
+try {
+  builtFiles = files();
+} catch (e) {
+  if (liveDir) {
+    writeLiveSeed(liveDir, null, e);
+  }
+  throw e;
+}
+
+const body = Object.entries(builtFiles)
   .map(([name, contents]) => `  ${ JSON.stringify(name) }: ${ JSON.stringify(contents) },`)
   .join('\n');
 
@@ -124,5 +254,8 @@ if (process.argv.includes('--check')) {
   process.exit(fs.readFileSync(OUT, 'utf8') === generated ? 0 : 1);
 }
 fs.writeFileSync(OUT, generated);
+if (liveDir) {
+  writeLiveSeed(liveDir, builtFiles);
+}
 
-console.log(`seed: ${ Object.keys(files()).length } files -> ${ path.relative(path.join(here, '..'), OUT) }`); // eslint-disable-line no-console
+console.log(`seed: ${ Object.keys(builtFiles).length } files -> ${ path.relative(path.join(here, '..'), OUT) }`); // eslint-disable-line no-console

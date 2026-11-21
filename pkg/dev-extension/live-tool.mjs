@@ -352,6 +352,60 @@ function sweep(dir) {
   walk('');
 }
 
+/**
+ * Pack the backend services and agent seed into <dir>/backend/{dev-api,ext-api,seed}, keeping the
+ * checkout's *.generated.ts fresh and writing <dir>/backend/backends.json so /status and loader.mjs
+ * know whether each backend built or failed (and should escape to stable).
+ */
+function packBackends(root, dir) {
+  if (!root || !dir || !fs.existsSync(path.join(root, 'scripts', 'gen-dev-api.mjs'))) {
+    return null;
+  }
+  const backendDir = path.join(dir, 'backend');
+
+  fs.mkdirSync(backendDir, { recursive: true });
+  const specs = [
+    ['devApi', 'scripts/gen-dev-api.mjs', 'dev-api'],
+    ['extApi', 'scripts/gen-ext-api.mjs', 'ext-api'],
+    ['seed', 'scripts/gen-seed.mjs', 'seed'],
+  ];
+  const summary = {};
+
+  for (const pair of specs) {
+    const key = pair[0];
+    const script = path.join(root, pair[1]);
+    const outDir = path.join(backendDir, pair[2]);
+
+    if (!fs.existsSync(script)) {
+      continue;
+    }
+    spawnSync(process.execPath, [script, '--live-out', outDir], {
+      cwd: root, encoding: 'utf8', timeout: 30000,
+    });
+    summary[key] = readJson(path.join(outDir, 'status.json')) || { state: 'unknown' };
+  }
+  const mode = readJson(path.join(backendDir, 'mode.json')) || { channel: 'live' };
+  const record = Object.assign({ channel: mode.channel || 'live', at: new Date().toISOString() }, summary);
+
+  writeJson(path.join(backendDir, 'backends.json'), record);
+
+  return record;
+}
+
+function setBackendMode(dir, channel, why) {
+  const backendDir = path.join(dir, 'backend');
+
+  fs.mkdirSync(backendDir, { recursive: true });
+  const next = { channel: channel === 'stable' ? 'stable' : 'live', why: String(why || ''), at: new Date().toISOString() };
+
+  writeJson(path.join(backendDir, 'mode.json'), next);
+  const existing = readJson(path.join(backendDir, 'backends.json')) || {};
+
+  writeJson(path.join(backendDir, 'backends.json'), Object.assign({}, existing, { channel: next.channel, why: next.why, at: next.at }));
+
+  return next;
+}
+
 class LiveDonePlugin {
   constructor(options) {
     this.dir = (options && options.dir) || process.env.LIVE_DIR || '';
@@ -359,9 +413,41 @@ class LiveDonePlugin {
     this.build = 0;
     this.started = 0;
     this.assets = null;
+    this.backendTimer = null;
   }
 
   apply(compiler) {
+    if (this.root && this.dir && fs.existsSync(path.join(this.root, 'scripts', 'gen-dev-api.mjs'))) {
+      try {
+        packBackends(this.root, this.dir);
+      } catch (e) {}
+      const pkg = path.join(this.root, 'pkg', 'dev-extension');
+      const dirs = ['dev-api', 'ext-api', 'seed'].map((d) => path.join(pkg, d)).filter((d) => fs.existsSync(d));
+      const schedule = (filename) => {
+        if (filename && /\.generated\.ts$/.test(String(filename))) {
+          return;
+        }
+        clearTimeout(this.backendTimer);
+        this.backendTimer = setTimeout(() => {
+          try {
+            packBackends(this.root, this.dir);
+          } catch (e) {}
+        }, 400);
+        if (this.backendTimer && typeof this.backendTimer.unref === 'function') {
+          this.backendTimer.unref();
+        }
+      };
+
+      for (const watchDir of dirs) {
+        try {
+          const w = fs.watch(watchDir, { recursive: true }, (_ev, f) => schedule(f));
+
+          if (w && typeof w.unref === 'function') {
+            w.unref();
+          }
+        } catch (e) {}
+      }
+    }
     // vue-cli's library target sets output.chunkFilename after every user hook has run (resolveLibConfig.js),
     // so it is set here, where webpack has the final options and has not read them yet. Builds share one flat
     // directory of chunks, and today's chunks are named by id: two builds would write different code under
@@ -435,13 +521,20 @@ module.exports.LiveDonePlugin = LiveDonePlugin;
 module.exports.writeStatus = writeStatus;
 module.exports.nextBuild = nextBuild;
 module.exports.sweep = sweep;
+module.exports.packBackends = packBackends;
+module.exports.setBackendMode = setBackendMode;
 
 if (require.main === module) {
   const dir = process.env.LIVE_DIR || '';
+  const root = process.env.LIVE_ROOT || '';
   const args = process.argv.slice(2);
 
   if (args[0] === 'status') {
     writeStatus(dir, { state: args[1] || 'waiting', why: args.slice(2).join(' ') });
+  } else if (args[0] === 'backend-pack') {
+    packBackends(args[1] || root, dir);
+  } else if (args[0] === 'backend-mode') {
+    setBackendMode(dir, args[1] || 'live', args.slice(2).join(' '));
   } else if (args[0] === 'stopped') {
     // vue-cli ends its watch when the first build of a run fails, which this plugin has already reported. Any
     // other way out - killed for memory, or a config that threw before webpack ran this plugin at all - would
@@ -582,14 +675,26 @@ function hold() {
 }
 
 /** Where the build is, as the build last wrote it, with what this server serves. */
+function backendsNow() {
+  const b = readJson(path.join(DIR, 'backend', 'backends.json'));
+
+  if (!b || typeof b !== 'object') {
+    return null;
+  }
+  const runtime = readJson(path.join(DIR, 'backend', 'dev-api', 'runtime.json'));
+
+  return runtime ? Object.assign({}, b, { runtime }) : b;
+}
+
 function state() {
   const status = readJson(path.join(DIR, 'status.json')) || { state: 'starting', why: 'the build has not started yet' };
   const current = Number((readJson(path.join(DIR, 'current.json')) || {}).build) || 0;
   const held = hold();
+  const backends = backendsNow();
 
   return Object.assign({}, status, {
     current, serving: held ? held.build : current, hold: held, builds: builds(),
-  });
+  }, backends ? { backends } : {});
 }
 
 /** The served entry, made once per build: the config line, the wrapper, the build. */
@@ -602,9 +707,10 @@ function entryNow() {
     return null;
   }
   const meta = readJson(path.join(DIR, 'builds', String(n), 'build.json')) || {};
+  const backends = backendsNow() || {};
   // Per request rather than per build, so a later phase can change what the config says (the backends) with
   // no rebuild; first in the file, so the build number can be read off its first line.
-  const config = JSON.stringify({ build: n, sha: String(meta.sha || ''), backends: {} });
+  const config = JSON.stringify({ build: n, sha: String(meta.sha || ''), backends });
   const key = n + ' ' + config;
 
   if (made.key !== key) {
@@ -779,6 +885,21 @@ const server = http.createServer((req, res) => {
       req.resume();
 
       return serveHold(res, Number(m[1]));
+    }
+    if ((read || req.method === 'POST') && (m = /^\/escape\/(stable|live)$/.exec(p))) {
+      req.resume();
+      const bdir = path.join(DIR, 'backend');
+
+      fs.mkdirSync(bdir, { recursive: true });
+      const mode = { channel: m[1], why: m[1] === 'stable' ? 'escaped to stable' : 'resumed live', at: new Date().toISOString() };
+
+      writeJson(path.join(bdir, 'mode.json'), mode);
+      const prev = readJson(path.join(bdir, 'backends.json')) || {};
+
+      writeJson(path.join(bdir, 'backends.json'), Object.assign({}, prev, mode));
+      tick();
+
+      return json(res, 200, state());
     }
     if (read && (m = /^\/((?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.@+-]+)$/.exec(p))) {
       return serveFile(req, res, m[1]);

@@ -70,9 +70,12 @@
  * with an agent's question in attentionRank (312): 20,381. Then what a conversation's CLI starts with, outside its two
  * whole pieces: POST /conversations and a workspace message taking model, effort and mode, newConversation keeping
  * them beside it, its OpenAPI lines and the routes, agents-api's `models` read, and a reused id's live pane kept in
- * factsOfGeneration (3,392): 23,773 in all. Held a little above.
+ * factsOfGeneration (3,392): 23,773. Then each pane's CLI in the document's rows, and a new conversation's in the
+ * workspace answer, so a chat is drawn as the CLI its pane runs (454): 24,227 in all. Then the fast release build,
+ * live backend status in liveSlotBuild and test receipt on POST /live/shipped (2026-11-20, 1,920): 26,147 in all.
+ * Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 23_840;
+export const AFTER_P5B_SCATTERED = 26_300;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since

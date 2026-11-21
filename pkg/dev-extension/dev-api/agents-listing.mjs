@@ -68,6 +68,8 @@ export function agentsListingRow(record) {
     // US dollars its session has cost so far, or null when agents-api cannot say (an agents-api
     // older than the field, an agy pane, a conversation never opened).
     cost:         Number.isFinite(cost) && cost >= 0 ? cost : null,
+    // Which CLI its pane runs, off the pane's own record: what a chat is drawn as, whoever opened it.
+    cli:          record.cli === 'agy' || record.cli === 'claude' ? record.cli : '',
   };
 }
 

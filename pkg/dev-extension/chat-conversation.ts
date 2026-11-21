@@ -535,17 +535,26 @@ export function useConversation(source: () => ConversationSource) {
    * needing a branch of their own.
    */
   const shellAt = computed(() => argv.value.indexOf('/seed/shell.sh'));
+  const paneId = computed(() => (shellAt.value >= 0 ? argv.value[shellAt.value + 1] : from.value.session));
+  /** dev-api's conversations document, as last heard (onConversations, below): each pane's cost and CLI. */
+  const heardList = ref<any>(null);
   /*
-   * The pane's CLI: what its own command names (shell.sh's fourth argument), else what the host said. A
-   * workspace's tab attaches with a command naming it and passes no mode, so its Antigravity conversations
-   * chatted as claude - "Claude is not running", /login, an opus pill - over agy's pane (2026-11-20).
+   * The pane's CLI. First what the pane itself runs, from its own record as dev-api's document carries it
+   * (agents-api reads it off the pane); then what its command names (shell.sh's fourth argument); then what
+   * the host said. A command is built by whoever opened the chat, and a discussion's named claude for a
+   * conversation made on Settings' default CLI, Antigravity: "Claude is not running", /login, an opus pill
+   * over agy's pane, its transcript never found (2026-11-20). The pane is the one thing that cannot be wrong.
    */
   const cli = computed<'claude' | 'agy'>(() => {
+    const listed = (heardList.value?.conversations || []).find((c: any) => c?.id === paneId.value)?.cli;
+
+    if (listed === 'agy' || listed === 'claude') {
+      return listed;
+    }
     const named = shellAt.value >= 0 ? argv.value[shellAt.value + 4] : '';
 
     return named === 'agy' || (named !== 'claude' && from.value.mode === 'agy') ? 'agy' : 'claude';
   });
-  const paneId = computed(() => (shellAt.value >= 0 ? argv.value[shellAt.value + 1] : from.value.session));
   const workdir = computed(() => (shellAt.value >= 0 && argv.value[shellAt.value + 2]) || '/workspace/conversations');
   const paneHome = computed(() => (shellAt.value >= 0 && argv.value[shellAt.value + 3]) || from.value.home || '/workspace/.home');
 
@@ -2470,7 +2479,6 @@ export function useConversation(source: () => ConversationSource) {
    * document carries; the chat shows the larger of the two, since both are this session's and a
    * session's cost only grows.
    */
-  const heardList = ref<any>(null);
   const unhear = onConversations((answer) => {
     heardList.value = answer;
   });
@@ -2875,19 +2883,11 @@ export function useConversation(source: () => ConversationSource) {
    * conversation's words inside another. The Focus bar does exactly this when a card with a
    * workspace is asked about.
    */
-  watch(paneId, (now, before) => {
-    if (now === before) {
-      return;
-    }
-    // Each conversation its own draft: the one being left keeps what was typed in it, and this one gets
-    // back its own. From no conversation at all to one (the Focus bar typed into before its conversation
-    // is made), what was typed was for this one, and stays in the box.
-    draftSaving.cancel();
-    if (before) {
-      keepDraft(before);
-      draft.value = readDraft(now);
-      draftImages.value = {};
-    }
+  /**
+   * Everything read about the conversation dropped and read again from nothing: another conversation in this
+   * view, or this one's CLI found to be another (its transcript is somewhere else and reads differently).
+   */
+  function readAgain(now: string): void {
     messages.value = [];
     lines.value = [];
     remainder.value = '';
@@ -2922,6 +2922,28 @@ export function useConversation(source: () => ConversationSource) {
       readOptions();
       readThinking();
     }
+  }
+
+  // Another conversation, or this one's CLI learned after the chat began - the document can arrive after a
+  // chat its command misnamed. One watcher for both, so a conversation and its CLI changing together read once.
+  watch([paneId, cli], ([now, nowCli], [before, beforeCli]) => {
+    if (now === before) {
+      if (nowCli !== beforeCli) {
+        readAgain(now);
+      }
+
+      return;
+    }
+    // Each conversation its own draft: the one being left keeps what was typed in it, and this one gets
+    // back its own. From no conversation at all to one (the Focus bar typed into before its conversation
+    // is made), what was typed was for this one, and stays in the box.
+    draftSaving.cancel();
+    if (before) {
+      keepDraft(before);
+      draft.value = readDraft(now);
+      draftImages.value = {};
+    }
+    readAgain(now);
   });
 
   /**

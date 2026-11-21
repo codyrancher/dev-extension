@@ -5,6 +5,8 @@
 // --test` can get at, rather than code with no way to test it.
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { minify } from 'terser';
 import { gzipSync } from 'fflate';
 
@@ -85,6 +87,104 @@ export function gzipBase64(text) {
   return Buffer.from(gzipSync(Buffer.from(text, 'utf8'), { level: 9, mtime: 0 })).toString('base64');
 }
 
+const KEEP_LIVE_BUILDS = 5;
+
+function readJsonOr(file, fallback = null) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJsonAtomic(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${ file }.${ process.pid }.tmp`;
+
+  fs.writeFileSync(tmp, `${ JSON.stringify(value, null, 2) }\n`);
+  fs.renameSync(tmp, file);
+}
+
+/**
+ * Write an unpacked live backend build into `<dir>/builds/<n>/server.mjs`, check it with `node --check`,
+ * and move `<dir>/current.json` only when it parses. On any error, `current.json` stays on the last good
+ * build and `status.json` records `state: 'failed'` so `loader.mjs` can escape to stable.
+ */
+export function writeLiveServer({
+  dir, label, source, error = null, file = '',
+}) {
+  fs.mkdirSync(dir, { recursive: true });
+  const prevStatus = readJsonOr(path.join(dir, 'status.json'), {});
+  const prevCurrent = readJsonOr(path.join(dir, 'current.json'), {});
+  const prevBuild = Math.max(Number(prevStatus?.build) || 0, Number(prevCurrent?.build) || 0);
+  const serving = Number(prevCurrent?.build) || 0;
+  const n = prevBuild + 1;
+  const at = new Date().toISOString();
+
+  if (error || !source) {
+    const msg = String(error?.message || error || 'empty server source').slice(0, 2000);
+    const status = {
+      state: 'failed', label, build: n, current: serving, serving, errors: [{ message: msg, file }], at,
+    };
+
+    writeJsonAtomic(path.join(dir, 'status.json'), status);
+
+    return status;
+  }
+  const sha256 = crypto.createHash('sha256').update(source).digest('hex');
+
+  if (prevCurrent?.sha256 === sha256 && serving > 0 && fs.existsSync(path.join(dir, 'builds', String(serving), 'server.mjs'))) {
+    const same = {
+      state: 'ok', label, build: serving, current: serving, serving, sha256, bytes: Buffer.byteLength(source), errors: [], at,
+    };
+
+    writeJsonAtomic(path.join(dir, 'status.json'), same);
+
+    return same;
+  }
+  const buildDir = path.join(dir, 'builds', String(n));
+  const entry = path.join(buildDir, 'server.mjs');
+
+  fs.rmSync(buildDir, { recursive: true, force: true });
+  fs.mkdirSync(buildDir, { recursive: true });
+  fs.writeFileSync(entry, source, { mode: 0o600 });
+  const check = spawnSync(process.execPath, ['--check', entry], { encoding: 'utf8', timeout: 30_000 });
+
+  if (check.status !== 0) {
+    fs.rmSync(buildDir, { recursive: true, force: true });
+    const msg = String(check.stderr || check.error || 'node --check failed').trim().slice(0, 2000);
+    const status = {
+      state: 'failed', label, build: n, current: serving, serving, errors: [{ message: msg, file }], at,
+    };
+
+    writeJsonAtomic(path.join(dir, 'status.json'), status);
+
+    return status;
+  }
+  const meta = {
+    build: n, label, sha256, bytes: Buffer.byteLength(source), at,
+  };
+
+  writeJsonAtomic(path.join(buildDir, 'build.json'), meta);
+  writeJsonAtomic(path.join(dir, 'current.json'), meta);
+  const status = {
+    state: 'ok', label, build: n, current: n, serving: n, sha256, bytes: meta.bytes, errors: [], at,
+  };
+
+  writeJsonAtomic(path.join(dir, 'status.json'), status);
+  try {
+    const nums = fs.readdirSync(path.join(dir, 'builds')).filter((x) => /^\d+$/.test(x)).map(Number).sort((a, b) => b - a);
+
+    for (const old of nums.slice(KEEP_LIVE_BUILDS)) {
+      if (old !== n) {
+        fs.rmSync(path.join(dir, 'builds', String(old)), { recursive: true, force: true });
+      }
+    }
+  } catch {}
+
+  return status;
+}
+
 /**
  * Write `out` as a module exporting `name` = the shipped source, or with `--check` write nothing and
  * fail when the committed file is not what this would write.
@@ -92,11 +192,27 @@ export function gzipBase64(text) {
  * With `loader`, the server is shipped as dev-api is: `loader.name` = the loader's shipped text, which
  * is what the ConfigMap's `server.mjs` becomes, and `name` = the server through gzipBase64, which the
  * loader reads from beside it.
+ *
+ * With `--live-out <dir>`, also writes the unpacked server into `<dir>/builds/<n>/server.mjs` for live
+ * reload and records build failures in `<dir>/status.json` without moving `<dir>/current.json`.
  */
 export async function generateServer({
   src, out, name, label, from, loader,
 }) {
-  const source = await shippedSource(src);
+  const liveIdx = process.argv.indexOf('--live-out');
+  const liveDir = liveIdx >= 0 ? process.argv[liveIdx + 1] : '';
+  let source;
+
+  try {
+    source = await shippedSource(src);
+  } catch (e) {
+    if (liveDir) {
+      writeLiveServer({
+        dir: liveDir, label, source: '', error: e, file: from?.source || '',
+      });
+    }
+    throw e;
+  }
   const exported = loader ? { [loader.name]: await shippedSource(loader.src), [name]: gzipBase64(source) } : { [name]: source };
   const sources = loader ? `${ from.source } and ${ from.loader }` : from.source;
   const generated = `// Generated by ${ from.script } from ${ sources }. Do not edit.
@@ -108,6 +224,11 @@ ${ Object.entries(exported).map(([key, value]) => `export const ${ key } = ${ JS
     process.exit(fs.readFileSync(out, 'utf8') === generated ? 0 : 1);
   }
   fs.writeFileSync(out, generated);
+  if (liveDir) {
+    writeLiveServer({
+      dir: liveDir, label, source, file: from?.source || '',
+    });
+  }
   const shipped = loader ? `, shipped as a ${ exported[loader.name].length }-byte loader and a ${ exported[name].length }-byte payload` : '';
 
   console.log(`${ label }: ${ source.length } bytes (${ fs.statSync(src).size } on disk)${ shipped } -> ${ path.relative(process.cwd(), out) }`);

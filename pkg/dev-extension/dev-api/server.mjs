@@ -3086,7 +3086,7 @@ const OPENAPI = {
           },
         },
         responses: {
-          200: { description: '{name, created, app, repo, conversation: {id, title, reused, delivery}, setup}.' },
+          200: { description: '{name, created, app, repo, conversation: {id, title, cli?, reused, delivery}, setup}. `cli` is what a new conversation was made with.' },
           400: { description: 'Something in the request is not what it says.' },
           404: { description: '`create: false`, or a `conversation` the workspace does not have.' },
           409: { description: 'The workspace is being deleted, the conversation is waiting on an answer, or the name is another repository\'s workspace and none can be made in its place.' },
@@ -8311,6 +8311,14 @@ async function releaseRunnerShipped(body, req) {
   }
   const taken = releaseRunnerTake(releaseRunnerLoad(), { sha, workspace, at: new Date().toISOString() });
 
+  try {
+    if (!body?.fullTests && String(RELEASE_ROOT).startsWith('/dev-workspaces/') && fs.existsSync(RELEASE_RUNNER_YARN_CACHE)) {
+      const cacheDir = path.join(RELEASE_RUNNER_YARN_CACHE, '.release-cache');
+
+      fs.mkdirSync(cacheDir, { recursive: true });
+      fs.writeFileSync(path.join(cacheDir, `tested-${ sha }`), `${ new Date().toISOString() }\n`);
+    }
+  } catch {}
   releaseRunnerSave(taken.state);
   console.log(`[dev-api] release runner: ${ workspace } shipped ${ sha.slice(0, 12) }${ taken.added ? '' : ' (again)' }`);
   const until = Date.now() + 20_000;
@@ -16383,7 +16391,7 @@ async function wsConversation(workspace, message) {
   const queued = message.prompt ? await queueFirstMessage(id, message.prompt) : '';
 
   return {
-    id, title, reused: false, delivery: message.prompt ? 'queued' : 'none', ...(queued ? { queued } : {}),
+    id, title, ...(launch.cli ? { cli: launch.cli } : {}), reused: false, delivery: message.prompt ? 'queued' : 'none', ...(queued ? { queued } : {}),
   };
 }
 
@@ -18050,7 +18058,7 @@ async function workspaceRequest(body, req, { wait = 0 } = {}) {
       app:          instance?.spec?.app || asked.app || LTE_APP,
       repo,
       conversation: conversation ? {
-        id: conversation.id, title: conversation.title || '', reused: !!conversation.reused, delivery: conversation.delivery,
+        id: conversation.id, title: conversation.title || '', ...(conversation.cli ? { cli: conversation.cli } : {}), reused: !!conversation.reused, delivery: conversation.delivery,
       } : null,
       setup:        setupSummary(now),
       waiting:      now?.state === 'waiting' || undefined,

@@ -672,7 +672,8 @@ async function handleOf(answer: WorkspaceAnswer, cli = ''): Promise<ProjectConve
     throw new Error(`dev-api made ${ answer.name } but registered no conversation in it.`);
   }
 
-  return conversationHandle(answer.name, c.id, c.title, cli);
+  // The CLI dev-api made it with (Settings' default, when nobody said), over the one the caller assumed.
+  return conversationHandle(answer.name, c.id, c.title, c.cli || cli);
 }
 
 /**

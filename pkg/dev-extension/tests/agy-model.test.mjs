@@ -121,3 +121,15 @@ test('a pane\'s Antigravity conversation is the one its agy holds open, followed
   assert.match(session, /while kill -0 "\$MAIN" 2>\/dev\/null; do\n\s+pid=\$\(pgrep -P "\$MAIN" -x agy/);
   assert.doesNotMatch(session, /own_conversation|BRAIN_BEFORE|seq 1 150/, 'no guess from what appeared in the brain, and no five-minute limit');
 });
+
+test('a chat is drawn as the CLI its pane runs, whatever its command named (2026-11-20)', () => {
+  const chat = fs.readFileSync(path.join(PKG, 'chat-conversation.ts'), 'utf8');
+  const listing = fs.readFileSync(path.join(PKG, 'dev-api/agents-listing.mjs'), 'utf8');
+  const reviews = fs.readFileSync(path.join(PKG, 'reviews.ts'), 'utf8');
+
+  // A discussion opened its chat with a command naming claude for a conversation made on the default CLI, agy.
+  assert.match(listing, /cli:\s+record\.cli === 'agy' \|\| record\.cli === 'claude' \? record\.cli : '',/, 'the document carries the pane\'s own');
+  assert.match(chat, /const listed = \(heardList\.value\?\.conversations \|\| \[\]\)\.find\(\(c: any\) => c\?\.id === paneId\.value\)\?\.cli;\n\n\s+if \(listed === 'agy' \|\| listed === 'claude'\) \{\n\s+return listed;/, 'and the chat takes it first');
+  assert.match(chat, /watch\(\[paneId, cli\], \(\[now, nowCli\], \[before, beforeCli\]\) => \{\n\s+if \(now === before\) \{\n\s+if \(nowCli !== beforeCli\) \{\n\s+readAgain\(now\);/, 'learned late, it reads again');
+  assert.match(reviews, /return conversationHandle\(answer\.name, c\.id, c\.title, c\.cli \|\| cli\);/, 'a discussion\'s handle names what dev-api made');
+});

@@ -125,6 +125,7 @@ export function liveSlotBuild(status) {
     dirty:     typeof status.dirty === 'boolean' ? status.dirty : null,
     hold,
     builds:    (Array.isArray(status.builds) ? status.builds : []).map(liveSlotCount).filter(Boolean).slice(-20),
+    ...(status.backends && typeof status.backends === 'object' ? { backends: status.backends } : {}),
   };
 }
 

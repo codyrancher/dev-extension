@@ -886,7 +886,10 @@ export function noteOnBadge(note: string): void {
   if (!el || el.dataset.state !== 'live') {
     return;
   }
-  el.textContent = note ? 'Live ↻' : 'Live';
+  const failed = /\bfailed\b/i.test(note);
+
+  el.textContent = !note ? 'Live' : (failed ? 'Live ⚠' : 'Live ↻');
+  el.style.background = failed ? '#d90429' : '#b5179e';
   el.title = note ? `${ note } Click to go back to stable.` : LIVE_TITLE;
 }
 

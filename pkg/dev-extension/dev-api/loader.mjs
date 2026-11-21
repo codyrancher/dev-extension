@@ -17,6 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 // The mount as the command named it, not this file's resolved location. The kubelet keeps a
@@ -91,8 +92,52 @@ process.env.DEV_API_SOURCE_DIR = MOUNT;
 // above, and the server copies and names a release only while the mount's payload is still this one.
 process.env.DEV_API_SOURCE_SHA256 = sha;
 
-try {
-  await import(pathToFileURL(file).href);
-} catch (e) {
-  refuse(`the server in ${ PAYLOAD } did not load: ${ e?.stack || e }`);
+const lr = process.env.DEV_API_LIVE_DIR || (fs.existsSync('/dev-workspaces') ? '/dev-workspaces/lte-live/.live/backend' : '');
+
+if (!lr || process.env.DEV_API_WORKER) {
+  try {
+    await import(pathToFileURL(process.env.DEV_API_ENTRY || file).href);
+  } catch (e) {
+    refuse(`the server in ${ PAYLOAD } did not load: ${ e?.stack || e }`);
+  }
+} else {
+  const j = (p) => { try { return JSON.parse(fs.readFileSync(`${ lr }/${ p }`, 'utf8')); } catch { return null; } };
+  const bad = new Set();
+  let err = '', ch = null, key = '', stop = false;
+  const pick = () => {
+    const m = j('mode.json'), st = j('dev-api/status.json'), cur = j('dev-api/current.json'), b = Number(cur?.build) || 0, f = `${ lr }/dev-api/builds/${ b }/server.mjs`;
+
+    return (m?.channel !== 'stable' && st?.state !== 'failed' && b > 0 && !bad.has(b) && fs.existsSync(f)) ? { c: 'live', b, e: f, k: `${ b }:${ cur.sha256 }` } : { c: 'stable', b: 0, e: file, k: 's' };
+  };
+  const run = (t) => {
+    key = t.k;
+    const t0 = Date.now(), p = spawn(process.execPath, [process.argv[1]], { env: { ...process.env, DEV_API_WORKER: '1', DEV_API_ENTRY: t.e, DEV_API_LIVE_CHANNEL: t.c, DEV_API_LIVE_BUILD: `${ t.b }` }, stdio: ['ignore', 'inherit', 'pipe'] });
+
+    ch = p;
+    p.stderr.on('data', (d) => { process.stderr.write(d); err = `${ d }`.trim().slice(-200); });
+    try { fs.writeFileSync(`${ lr }/dev-api/runtime.json`, JSON.stringify({ active: t.c, build: t.b, failedBuilds: [...bad], error: err })); } catch {}
+    p.on('exit', (code) => {
+      if (ch === p) {
+        ch = null;
+        if (stop) { process.exit(code ?? 0); }
+        if (t.c === 'live' && (code || Date.now() - t0 < 5000)) { bad.add(t.b); }
+        run(pick());
+      }
+    });
+  };
+  const tick = () => {
+    const n = pick();
+
+    if (stop || (n.k === key && ch)) { return; }
+    if (!ch) { return run(n); }
+    const old = ch;
+
+    ch = null;
+    old.once('exit', () => !stop && run(pick()));
+    old.kill();
+  };
+
+  process.on('SIGTERM', () => { stop = true; ch ? ch.kill() : process.exit(0); });
+  tick();
+  setInterval(tick, Number(process.env.DEV_API_POLL_MS) || 1000).unref();
 }
