@@ -151,16 +151,16 @@ const KEY_BAR = [
   { label: 'Esc', seq: '\x1b' },
   { label: 'Tab', seq: '\t' },
   {
-    label: '\u2190', seq: '\x1b[D', title: 'Left'
+    label: '\u2190', seq: '\x1b[D', appSeq: '\x1bOD', title: 'Left'
   },
   {
-    label: '\u2192', seq: '\x1b[C', title: 'Right'
+    label: '\u2192', seq: '\x1b[C', appSeq: '\x1bOC', title: 'Right'
   },
   {
-    label: '\u2191', seq: '\x1b[A', title: 'Up / previous'
+    label: '\u2191', seq: '\x1b[A', appSeq: '\x1bOA', title: 'Up / previous'
   },
   {
-    label: '\u2193', seq: '\x1b[B', title: 'Down / next'
+    label: '\u2193', seq: '\x1b[B', appSeq: '\x1bOB', title: 'Down / next'
   },
   {
     label: '\u21b5', seq: '\r', title: 'Enter'
@@ -383,6 +383,7 @@ export default {
     this.onFontQuery = () => this.onFontSizeQuery();
     window.visualViewport?.addEventListener('resize', this.onViewport);
     window.visualViewport?.addEventListener('scroll', this.onViewport);
+    this.onViewportResize();
     mobileQuery?.addEventListener?.('change', this.onFontQuery);
     this.$refs.xterm?.addEventListener('touchstart', this.onTouchStartBound = (e) => this.onTouchStart(e), { passive: true });
     this.$refs.xterm?.addEventListener('touchmove', this.onTouchMoveBound = (e) => this.onTouchMove(e), { passive: false });
@@ -436,14 +437,26 @@ export default {
     /**
      * Type something at the prompt on the user's behalf, then put them back
      * where they were: focused, and at the bottom of the scrollback.
+     *
+     * Avoid re-focusing if xterm's textarea is already focused: calling focus()
+     * immediately after sending bare Esc (`\x1b`) can emit a focus-in sequence
+     * (`\x1b[I`) inside tmux's escape-time window and swallow the Esc key.
      */
     sendKeys(data) {
       this.send(STDIN + base64Encode(data));
       this.terminal?.scrollToBottom();
-      this.terminal?.focus();
+      const textarea = this.$refs.xterm?.querySelector?.('textarea.xterm-helper-textarea');
+
+      if (!textarea || document.activeElement !== textarea) {
+        this.terminal?.focus();
+      }
     },
 
-    tapKey(seq) {
+    tapKey(key) {
+      const seq = typeof key === 'string'
+        ? key
+        : (key.appSeq && this.terminal?.modes?.applicationCursorKeysMode ? key.appSeq : key.seq);
+
       this.sendKeys(seq);
       this.ctrlArmed = false;
     },
@@ -452,7 +465,11 @@ export default {
     // whatever is typed next.
     armCtrl() {
       this.ctrlArmed = !this.ctrlArmed;
-      this.terminal?.focus();
+      const textarea = this.$refs.xterm?.querySelector?.('textarea.xterm-helper-textarea');
+
+      if (!textarea || document.activeElement !== textarea) {
+        this.terminal?.focus();
+      }
     },
 
     /**
@@ -527,7 +544,22 @@ export default {
       });
 
       terminal.open(this.$refs.xterm);
-      terminal.onData((input) => this.send(STDIN + base64Encode(input)));
+      terminal.onData((input) => {
+        // Mobile soft keyboards (Android IME / iOS) often emit keydown with key='Unidentified',
+        // bypassing attachCustomKeyEventHandler; apply an armed Ctrl here as well so Ctrl+<key>
+        // chords work reliably on touch screens.
+        if (this.ctrlArmed && input.length === 1) {
+          const byte = ctrlByteFor(input);
+
+          if (byte) {
+            this.ctrlArmed = false;
+            this.send(STDIN + base64Encode(byte));
+
+            return;
+          }
+        }
+        this.send(STDIN + base64Encode(input));
+      });
 
       terminal.attachCustomKeyEventHandler((event) => {
         if (event.type !== 'keydown') {
@@ -1322,12 +1354,12 @@ export default {
       this.settleTimer = setTimeout(() => this.scheduleFit(true), 150);
     },
 
-    /** The phone keyboard must never bury the line being typed. */
+    /** The phone keyboard must never bury the conversation, terminal prompt, or key bar. */
     onViewportResize() {
       const vv = window.visualViewport;
-      const el = this.$refs.xterm;
+      const root = this.$el;
 
-      if (!vv || !el) {
+      if (!vv || !root?.style) {
         return;
       }
 
@@ -1335,12 +1367,13 @@ export default {
 
       // Ignore the small continuous changes a scroll produces; only a keyboard opening or
       // closing is worth a refit.
-      if (Math.abs(covered - this.kbInset) < 24) {
+      if (Math.abs(covered - this.kbInset) < 12) {
         return;
       }
 
       this.kbInset = covered;
-      el.style.setProperty('--kb-inset', `${ covered }px`);
+      root.style.setProperty('--kb-inset', `${ covered }px`);
+      this.$refs.xterm?.style?.setProperty('--kb-inset', `${ covered }px`);
       this.scheduleFit();
       requestAnimationFrame(() => this.terminal?.scrollToBottom());
     },
@@ -1447,11 +1480,14 @@ export default {
     <div
       v-if="showKeyBar && view === 'terminal'"
       class="mc-terminal__keys"
+      :class="{ 'mc-terminal__keys--kb': kbInset > 0 }"
     >
       <button
+        type="button"
         class="mc-terminal__key"
         :class="{ 'mc-terminal__key--armed': ctrlArmed }"
         title="Ctrl - applies to the next key you type"
+        @mousedown.prevent
         @click="armCtrl"
       >
         Ctrl
@@ -1459,9 +1495,11 @@ export default {
       <button
         v-for="key in KEY_BAR"
         :key="key.label"
+        type="button"
         class="mc-terminal__key"
         :title="key.title || key.label"
-        @click="tapKey(key.seq)"
+        @mousedown.prevent
+        @click="tapKey(key)"
       >
         {{ key.label }}
       </button>
@@ -1506,6 +1544,22 @@ export default {
 </template>
 
 <style lang="scss">
+.mc-terminal__keys {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border);
+  background: var(--nav-bg, var(--body-bg));
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mc-terminal__keys--kb {
+  padding-bottom: 6px;
+}
+
 .mc-terminal__keys::-webkit-scrollbar {
   display: none;
 }
@@ -1559,12 +1613,13 @@ export default {
   position: relative;
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
   height: 100%;
   min-width: 0;
-  padding: 4px 0 0 6px;
+  padding: 4px 0 var(--kb-inset, 0px) 6px;
   background: var(--terminal-bg, var(--body-bg));
 
-  &--chat { padding: 0; }
+  &--chat { padding: 0 0 var(--kb-inset, 0px) 0; }
 
   &__chat {
     flex:       1 1 auto;

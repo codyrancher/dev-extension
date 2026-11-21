@@ -17,7 +17,11 @@
  * `usageFrom` has no network and no disk, and tests/plan-usage.test.mjs holds its shapes.
  */
 import fs from 'node:fs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
+
+const execFileAsync = promisify(execFile);
 
 /** What the CLI's own `/usage` reads. The beta header is what lets an OAuth login ask. */
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
@@ -48,6 +52,83 @@ export function usageFrom(answer, plan = '') {
     opus:     windowOf(answer?.seven_day_opus),
     sonnet:   windowOf(answer?.seven_day_sonnet),
   };
+}
+
+/**
+ * Parse `agy -p "/usage"` TSV output into the same shape `usageFrom` produces (`percent` = % used,
+ * converted from agy's "Remaining %" so the sidebar bar reads the same direction as Claude's).
+ *
+ * Example lines:
+ *   Gemini Models\tWeekly Limit Remaining\t96%\t2026-11-28T16:46:19Z
+ *   Gemini Models\tFive Hour Limit Remaining\t86%\t2026-11-21T21:46:19Z
+ */
+export function agyUsageFrom(text) {
+  const out = {
+    week: null, session: null, claudeWeek: null, claudeSession: null,
+  };
+
+  for (const raw of String(text || '').split('\n')) {
+    const parts = raw.trim().split('\t');
+
+    if (parts.length < 3) {
+      continue;
+    }
+    const [group, kind, pctRaw, resetsAt = ''] = parts;
+    const match = /(\d+(?:\.\d+)?)\s*%/.exec(pctRaw || '');
+
+    if (!match) {
+      continue;
+    }
+    const remaining = Number(match[1]);
+
+    if (!Number.isFinite(remaining)) {
+      continue;
+    }
+    const win = {
+      percent:  Math.max(0, Math.min(100, Math.round(100 - remaining))),
+      resetsAt: String(resetsAt || '').trim(),
+    };
+    const isGemini = /gemini/i.test(group);
+    const isClaude = /claude|gpt/i.test(group);
+    const isWeek = /week/i.test(kind);
+    const isFiveHour = /five\s*hour|5\s*h/i.test(kind);
+
+    if (isGemini && isWeek) {
+      out.week = win;
+    } else if (isGemini && isFiveHour) {
+      out.session = win;
+    } else if (isClaude && isWeek) {
+      out.claudeWeek = win;
+    } else if (isClaude && isFiveHour) {
+      out.claudeSession = win;
+    }
+  }
+  if (!out.week && out.claudeWeek) {
+    out.week = out.claudeWeek;
+  }
+
+  return out;
+}
+
+async function agy(home) {
+  const localBin = `${ home }/.local/bin/agy`;
+  const bin = fs.existsSync(localBin) ? localBin : 'agy';
+
+  try {
+    const { stdout } = await execFileAsync(bin, ['-p', '/usage', '--print-timeout', '15s'], {
+      env:     { ...process.env, HOME: home },
+      timeout: 20_000,
+    });
+    const parsed = agyUsageFrom(stdout);
+
+    return parsed.week ? parsed : { error: 'no quota lines returned' };
+  } catch (e) {
+    if (e?.code === 'ENOENT') {
+      return { error: 'not installed' };
+    }
+
+    return { error: `agy usage failed: ${ String(e?.message || e).slice(0, 120) }` };
+  }
 }
 
 async function claude(home) {
@@ -85,6 +166,7 @@ async function claude(home) {
 // script ran, asked nothing and printed nothing - an empty bar with no error anywhere.
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
   const home = process.env.HOME || '/workspace/.home';
+  const [claudeRes, agyRes] = await Promise.all([claude(home), agy(home)]);
 
-  process.stdout.write(`${ JSON.stringify({ claude: await claude(home), at: new Date().toISOString() }) }\n`);
+  process.stdout.write(`${ JSON.stringify({ claude: claudeRes, agy: agyRes, at: new Date().toISOString() }) }\n`);
 }

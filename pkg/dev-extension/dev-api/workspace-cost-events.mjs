@@ -36,20 +36,47 @@ export function workspaceCosts(items) {
   return out;
 }
 
+/** Each workspace's chat cost broken down by CLI: `{ total, claude, agy }`. */
+export function workspaceCostsByCli(items) {
+  const out = new Map();
+
+  for (const c of items || []) {
+    if (c?.workspace && c.state !== 'gone' && typeof c.cost === 'number' && c.cost >= 0) {
+      const prev = out.get(c.workspace) || { total: 0, claude: 0, agy: 0 };
+
+      prev.total += c.cost;
+      if (c.cli === 'agy') {
+        prev.agy += c.cost;
+      } else {
+        prev.claude += c.cost;
+      }
+      out.set(c.workspace, prev);
+    }
+  }
+
+  return out;
+}
+
 /**
  * What the event says about one workspace: its name and page, its role's name, its issue (a GitHub
  * issue or a Jira ticket) and pull request as `{ label, url }` when it has them, and its cost, in
- * dollars (`usd`, to the cent) and as the rail writes it (`cost`).
+ * dollars (`usd`, to the cent) and as the rail writes it (`cost`), plus per-CLI figures (`claude`,
+ * `agy`).
  *
  * @param {{ name: string, role?: string, identity?: object }} workspace As workspacesForStatus lists it.
  * @param {{ links?: { label: string, url: string }[] } | undefined} status Its workspace status.
+ * @param {number | { total?: number, claude?: number, agy?: number } | undefined} usdOrSplit Total USD or per-CLI breakdown.
  */
-export function workspaceCostOf(workspace, status, usd) {
+export function workspaceCostOf(workspace, status, usdOrSplit) {
   const links = (Array.isArray(status?.links) ? status.links : []).filter((l) => /^https?:\/\//.test(String(l?.url || '')));
   const pr = links.find((l) => /^PR\b/.test(String(l.label || ''))) || null;
   const issue = links.find((l) => l !== pr) || null;
   const link = (l) => (l ? { label: String(l.label), url: String(l.url) } : null);
-  const cents = Math.round((Number(usd) || 0) * 100) / 100;
+  const split = usdOrSplit && typeof usdOrSplit === 'object';
+  const round = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  const cents = round(split ? usdOrSplit.total : usdOrSplit);
+  const claudeCents = round(split ? usdOrSplit.claude : usdOrSplit);
+  const agyCents = round(split ? usdOrSplit.agy : 0);
 
   return {
     workspace: String(workspace.name),
@@ -59,6 +86,10 @@ export function workspaceCostOf(workspace, status, usd) {
     pr:        link(pr),
     usd:       cents,
     cost:      `$${ cents.toFixed(2) }`,
+    claudeUsd: claudeCents,
+    claude:    `$${ claudeCents.toFixed(2) }`,
+    agyUsd:    agyCents,
+    agy:       `$${ agyCents.toFixed(2) }`,
   };
 }
 

@@ -22,6 +22,7 @@
 
 /** @typedef {{ phase: 'absent'|'gone'|'idle'|'working'|'question'|'waiting'|'login', since: string, status: string, verb: string, queue: string[], question: object|null, login: object|null, model: string, modelName: string, modelFrom: string, effort: string, effortSeen: boolean, pendingModel: string, pendingEffort: string, fallbackFrom: string, modelMark: string, effortMark: string, promptMark: string, answeredMark: string, mode: string, permissionMode: string, title: string, cost: object|null, outputTokens: number, lastEnd: string, interrupted: boolean }} ChatState */
 import { agyUserText } from './agent-clis.mjs';
+import { agyStepCostUsd } from './agent-conversations.mjs';
 
 const QUESTION_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode']);
 
@@ -782,6 +783,8 @@ export function deriveState(input) {
   let lastEndAt = '';
   let sessionStartIndex = 0;
 
+  let agyCost = 0;
+
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
 
@@ -798,6 +801,8 @@ export function deriveState(input) {
       state.cost = {
         totalCostUSD: entry.totalCostUSD || 0, modelUsage: entry.modelUsage || {}, totalDuration: entry.totalDuration || 0,
       };
+    } else if (entry.type === 'PLANNER_RESPONSE') {
+      agyCost += agyStepCostUsd(entry);
     }
     if (isTurnStart(entry)) {
       lastStart = i;
@@ -808,6 +813,11 @@ export function deriveState(input) {
       lastEndAt = entry.timestamp || lastEndAt;
       state.interrupted = isInterruptEntry(entry);
     }
+  }
+  if (!state.cost && agyCost > 0) {
+    state.cost = {
+      totalCostUSD: Math.round(agyCost * 10000) / 10000, modelUsage: {}, totalDuration: 0,
+    };
   }
 
   // The hook's SessionStart, if newer than the transcript's last queue activity, empties the

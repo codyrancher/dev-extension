@@ -206,12 +206,24 @@ try {
   }
   // For Antigravity (`agy`) hooks, estimate the session's USD cost from the transcript's token counts
   // on PostInvocation / Stop and write the same `<pane>.cost.json` file Claude's status line writes.
+  // Keep the figure monotonically non-decreasing for the same sessionId so a partial read or
+  // transcript compaction/trim can never reset the session's cost backwards.
   if (isAgyHook && (rawEvent === 'PostInvocation' || rawEvent === 'Stop') && event.sessionId && event.transcript) {
-    const usd = estimateAgyTranscriptCost(event.transcript);
+    const estimated = estimateAgyTranscriptCost(event.transcript);
 
-    if (Number.isFinite(usd) && usd >= 0) {
+    if (Number.isFinite(estimated) && estimated >= 0) {
       try {
         const costFile = path.join(DIR, `${ SESSION }.cost.json`);
+        let prevUsd = 0;
+
+        try {
+          const prev = JSON.parse(fs.readFileSync(costFile, 'utf8') || 'null');
+
+          if (prev?.sessionId === event.sessionId && Number.isFinite(Number(prev.usd))) {
+            prevUsd = Number(prev.usd);
+          }
+        } catch { /* no previous cost file */ }
+        const usd = Math.max(prevUsd, estimated);
         const costTmp = `${ costFile }.${ process.pid }`;
 
         fs.writeFileSync(costTmp, `${ JSON.stringify({ usd, sessionId: event.sessionId, estimated: true, at: new Date().toISOString() }) }\n`);

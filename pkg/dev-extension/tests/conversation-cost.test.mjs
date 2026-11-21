@@ -17,6 +17,7 @@ import {
 } from '../agent-conversations.mjs';
 import { agentsListingRow } from '../dev-api/agents-listing.mjs';
 import { conversationCostIn, conversationsCostIn, chatCost } from '../conversation-cost.mjs';
+import { deriveState, parseEntries } from '../chat-state.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -230,6 +231,9 @@ test('Antigravity (agy) transcript cost estimation, liveCostOf brain path matchi
 
   // gemini-4-neon: 1.25 + 1.00 = 2.25; claude-opus-5-5: 0.50 + 0.50 + 0.25 = 1.25 -> 3.50 total
   assert.equal(costIn(agyTranscript), 3.5);
+  const derived = deriveState({ entries: parseEntries(agyTranscript.split('\n')), alive: true });
+
+  assert.equal(derived.cost?.totalCostUSD, 3.5, 'chat-state derives estimated USD directly from agy transcript lines');
   assert.equal(
     liveCostOf(JSON.stringify({ usd: 3.5, sessionId: '5e4ae061-0f24-4e9a-bb0e-6a4f1eeb1521' }), '/workspace/.home/.gemini/antigravity-cli/brain/5e4ae061-0f24-4e9a-bb0e-6a4f1eeb1521/.system_generated/logs/transcript.jsonl'),
     3.5,

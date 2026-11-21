@@ -340,31 +340,51 @@ export default {
      * hover. Numbers dev-api could not refresh stay, and the hover says how old they are.
      */
     usageBars() {
-      const claude = this.usage?.claude;
-      const week = claude?.week;
-
-      if (!week) {
-        return [];
-      }
+      const out = [];
       const at = (iso, how) => {
         const when = iso ? new Date(iso) : null;
 
         return when && !Number.isNaN(when.getTime()) ? when.toLocaleString([], how) : '';
       };
-      const resets = at(week.resetsAt, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-      const beside = [
-        claude.session && `five-hour session ${ claude.session.percent }%`,
-        claude.opus && `Opus week ${ claude.opus.percent }%`,
-        claude.sonnet && `Sonnet week ${ claude.sonnet.percent }%`,
-      ].filter(Boolean);
-      const old = claude.staleSince ? ` · as of ${ at(claude.staleSince, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) }, since ${ claude.error || 'it could not be read' }` : '';
+      const claude = this.usage?.claude;
 
-      return [{
-        label:   'CLAUDE',
-        percent: week.percent,
-        value:   `${ week.percent }% wk`,
-        title:   `Claude${ claude.plan ? ` (${ claude.plan })` : '' }: ${ week.percent }% of this week's limit used${ resets ? `, resets ${ resets }` : '' }${ beside.length ? ` · ${ beside.join(' · ') }` : '' }${ old }`,
-      }];
+      if (claude?.week) {
+        const week = claude.week;
+        const resets = at(week.resetsAt, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+        const beside = [
+          claude.session && `five-hour session ${ claude.session.percent }%`,
+          claude.opus && `Opus week ${ claude.opus.percent }%`,
+          claude.sonnet && `Sonnet week ${ claude.sonnet.percent }%`,
+        ].filter(Boolean);
+        const old = claude.staleSince ? ` · as of ${ at(claude.staleSince, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) }, since ${ claude.error || 'it could not be read' }` : '';
+
+        out.push({
+          label:   'CLAUDE',
+          percent: week.percent,
+          value:   `${ week.percent }% wk`,
+          title:   `Claude${ claude.plan ? ` (${ claude.plan })` : '' }: ${ week.percent }% of this week's limit used${ resets ? `, resets ${ resets }` : '' }${ beside.length ? ` · ${ beside.join(' · ') }` : '' }${ old }`,
+        });
+      }
+      const agy = this.usage?.agy;
+
+      if (agy?.week) {
+        const week = agy.week;
+        const resets = at(week.resetsAt, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+        const beside = [
+          agy.session && `five-hour session ${ agy.session.percent }%`,
+          agy.claudeWeek && `Claude/GPT week ${ agy.claudeWeek.percent }%`,
+        ].filter(Boolean);
+        const old = agy.staleSince ? ` · as of ${ at(agy.staleSince, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) }, since ${ agy.error || 'it could not be read' }` : '';
+
+        out.push({
+          label:   'AGY',
+          percent: week.percent,
+          value:   `${ week.percent }% wk`,
+          title:   `Antigravity: ${ week.percent }% of this week's limit used (${ 100 - week.percent }% left)${ resets ? `, resets ${ resets }` : '' }${ beside.length ? ` · ${ beside.join(' · ') }` : '' }${ old }`,
+        });
+      }
+
+      return out;
     },
 
     bars() {

@@ -356,7 +356,7 @@ export default {
       <button
         v-else
         type="button"
-        class="btn role-secondary"
+        class="btn role-secondary github-signin__open"
         :disabled="busy"
         data-testid="github-signin-open"
         @click="openBrowser"
@@ -410,5 +410,9 @@ export default {
     font-weight: 600;
     line-height: 1.2;
   }
+}
+
+@media (max-width: 760px) {
+  .github-signin__open { display: none !important; }
 }
 </style>

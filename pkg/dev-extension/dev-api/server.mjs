@@ -108,7 +108,7 @@ import {
 import { strataHtmlToMarkdown, strataMarkdownToHtml, strataNoteLines } from './strata-markdown.mjs';
 import { strataTableRow } from './strata-table-row.mjs';
 import {
-  WORKSPACE_COST_EVENT, workspaceCosts, workspaceCostOf, workspaceCostEvents,
+  WORKSPACE_COST_EVENT, workspaceCosts, workspaceCostsByCli, workspaceCostOf, workspaceCostEvents,
 } from './workspace-cost-events.mjs';
 import { automationEventNames } from './automation-event-names.mjs';
 import { STAGING_CHARTS, IMAGE_REGISTRIES, RANCHER_REPO, stagingVersions, releasedVersions, imageExists, registryTags } from './rancher-images.mjs';
@@ -14196,7 +14196,7 @@ async function workspaceCostTick() {
   if (failed || !list.length) {
     return;
   }
-  const costs = workspaceCosts(Object.values(memo.doc.items));
+  const costs = workspaceCostsByCli(Object.values(memo.doc.items));
   const rows = list.map((ws) => workspaceCostOf(ws, wsStatus.statuses[ws.name], costs.get(ws.name) || 0));
   const before = JSON.stringify(auto.state.costs || {});
   const { events, held } = workspaceCostEvents(auto.state.costs || {}, rows, new Date().toISOString(), { limit: AUTOMATION_BURST });
@@ -19422,12 +19422,23 @@ async function readPlanUsage() {
     return;
   }
   const before = planUsage.value?.claude;
+  const beforeAgy = planUsage.value?.agy;
   // Numbers that are no longer current beat no numbers: the bar stays, and says how old it is.
   const claude = fresh.claude.week || !before?.week
     ? fresh.claude
     : { ...before, error: fresh.claude.error || 'could not be read', staleSince: planUsage.value.at };
+  const agy = !fresh.agy
+    ? (beforeAgy || null)
+    : (fresh.agy.week || !beforeAgy?.week
+      ? fresh.agy
+      : { ...beforeAgy, error: fresh.agy.error || 'could not be read', staleSince: planUsage.value.at });
 
-  planUsage.value = { claude, at: fresh.claude.week ? fresh.at : (planUsage.value?.at || ''), ok: !!claude.week };
+  planUsage.value = {
+    claude,
+    ...(agy ? { agy } : {}),
+    at: (fresh.claude.week || fresh.agy?.week) ? fresh.at : (planUsage.value?.at || ''),
+    ok: !!(claude.week || agy?.week),
+  };
 }
 
 /**

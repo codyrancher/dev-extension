@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  WORKSPACE_COST_EVENT, WORKSPACE_COST_EVERY_MS, workspaceCosts, workspaceCostOf, workspaceCostEvents,
+  WORKSPACE_COST_EVENT, WORKSPACE_COST_EVERY_MS, workspaceCosts, workspaceCostsByCli, workspaceCostOf, workspaceCostEvents,
 } from '../dev-api/workspace-cost-events.mjs';
 import { strataTableRow } from '../dev-api/strata-table-row.mjs';
 import { strataHtmlToMarkdown } from '../dev-api/strata-markdown.mjs';
@@ -33,6 +33,11 @@ test('a workspace\'s cost is its conversations\' that have not gone, with a figu
     { workspace: '', kind: 'drawer', state: 'idle', cost: 5 },
     { workspace: 'v', state: 'none', cost: 0 },
   ])], [['w', 11.25], ['v', 0]]);
+  assert.deepEqual([...workspaceCostsByCli([
+    { workspace: 'w', cli: 'claude', state: 'idle', cost: 10.25 },
+    { workspace: 'w', cli: 'agy', state: 'working', cost: 2.5 },
+    { workspace: 'w', cli: 'agy', state: 'gone', cost: 50 },
+  ])], [['w', { total: 12.75, claude: 10.25, agy: 2.5 }]]);
 });
 
 test('what the event says of a workspace: its page, its role\'s name, its issue and pull request, its cost', () => {
@@ -44,7 +49,16 @@ test('what the event says of a workspace: its page, its role\'s name, its issue 
     pr:        { label: 'PR #2', url: 'https://github.com/o/r/pull/2' },
     usd:       31.21,
     cost:      '$31.21',
+    claudeUsd: 31.21,
+    claude:    '$31.21',
+    agyUsd:    0,
+    agy:       '$0.00',
   });
+  const split = workspaceCostOf({ name: 'lte-pr-9' }, null, { total: 12.75, claude: 10.25, agy: 2.5 });
+
+  assert.equal(split.cost, '$12.75');
+  assert.equal(split.claude, '$10.25');
+  assert.equal(split.agy, '$2.50');
   assert.equal(review.role, 'Reviewer');
   assert.equal(review.issue, null);
   // The role label wins over the name; a Jira ticket is the issue; no status, no links.
