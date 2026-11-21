@@ -8,6 +8,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
+import {
+  createGithubSigninWaiter, isGithubSignedOutError, retryAfterGithubSignin
+} from '../github-signin-wait.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -43,4 +46,50 @@ test('every Dev page shows the prompt for a new ask, the VPN\'s first, and it op
 
   assert.match(prompt, /window\.open\(globalBrowserUrl\(\), '_blank', 'noopener'\);/);
   assert.match(prompt, /await githubSigninDismiss\(\)\.catch\(\(\) => \{\}\);/);
+  assert.match(prompt, /notifyGithubSigninDone\(\);/);
+  assert.match(prompt, /notifyGithubSigninCancelled\(\);/);
+});
+
+test('actions that hit a signed-out GitHub browser automatically retry once after sign-in, and reject if cancelled', async() => {
+  const signedOut = new Error('The shared GitHub browser is signed out of GitHub, so demo.mp4 could not be uploaded and nothing was submitted.');
+
+  assert.equal(isGithubSignedOutError(signedOut), true);
+  assert.equal(isGithubSignedOutError(new Error('Something else failed')), false);
+
+  // Sign-in completes -> retries once and returns the retried result.
+  const w1 = createGithubSigninWaiter();
+  let calls = 0;
+  const p1 = retryAfterGithubSignin(async() => {
+    calls++;
+    if (calls === 1) {
+      throw signedOut;
+    }
+
+    return { url: 'https://github.com/rancher/dashboard/pull/1#pullrequestreview-1', posted: 2 };
+  }, w1);
+
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(w1.pendingCount(), 1);
+  w1.done();
+  assert.deepEqual(await p1, { url: 'https://github.com/rancher/dashboard/pull/1#pullrequestreview-1', posted: 2 });
+  assert.equal(calls, 2);
+
+  // User clicks "Not now" -> does not retry, re-throws the original signed-out error.
+  const w2 = createGithubSigninWaiter();
+  let calls2 = 0;
+  const p2 = retryAfterGithubSignin(async() => {
+    calls2++;
+    throw signedOut;
+  }, w2);
+
+  await new Promise((r) => setTimeout(r, 0));
+  w2.cancel();
+  await assert.rejects(p2, /The shared GitHub browser is signed out of GitHub/);
+  assert.equal(calls2, 1);
+
+  // Unrelated errors propagate immediately without waiting for sign-in.
+  const w3 = createGithubSigninWaiter();
+
+  await assert.rejects(retryAfterGithubSignin(async() => { throw new Error('network down'); }, w3), /network down/);
+  assert.equal(w3.pendingCount(), 0);
 });

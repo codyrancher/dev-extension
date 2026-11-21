@@ -46,6 +46,7 @@ import {
 import { watch, socketUp } from './events';
 import { prFramesFor } from './pr-frames.mjs';
 import { setPrFramesProbe } from './page-calls';
+import { runWithGithubSigninRetry } from './github-signin';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -57,7 +58,13 @@ export { DEV_API_IN_CLUSTER };
 export const DEFAULT_REPO = 'rancher/dashboard';
 
 async function api(path: string, init?: RequestInit): Promise<Json> {
-  return devFetch(`${ DEV_API }${ path }`, init);
+  // Never wrap the sign-in endpoints themselves; every other dev-api action (e.g. submitReview /
+  // Ask for changes) waits for the GitHub sign-in modal to finish and retries once automatically.
+  if (path.startsWith('/github/signin')) {
+    return devFetch(`${ DEV_API }${ path }`, init);
+  }
+
+  return runWithGithubSigninRetry(() => devFetch(`${ DEV_API }${ path }`, init));
 }
 
 /** The in-cluster API, for the modules that keep their own routes on it (skills.ts). */

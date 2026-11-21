@@ -25,7 +25,7 @@ import ClaudeLogo from '../components/ClaudeLogo.vue';
 import FocusMark from '../components/FocusMark.vue';
 import VpnLogin from '../components/VpnLogin.vue';
 import GithubSignin from '../components/GithubSignin.vue';
-import { GITHUB_SIGNIN_PATH } from '../github-signin';
+import { GITHUB_SIGNIN_PATH, notifyGithubSigninDone } from '../github-signin';
 import CreateWorkspaceModal from '../components/CreateWorkspaceModal.vue';
 import DevPopover from '../components/DevPopover.vue';
 import LiveMenu from '../components/LiveMenu.vue';
@@ -159,6 +159,9 @@ export default {
     }, { every: 5000 });
     this.stopGithubSignin = watchApi(GITHUB_SIGNIN_PATH, (value) => {
       this.githubSignin = value || null;
+      if (value?.signedIn) {
+        notifyGithubSigninDone();
+      }
     }, { every: 30000 });
     document.addEventListener('keydown', this.onKey);
     // One probe, so a page whose websockets cannot connect says so once instead of leaving

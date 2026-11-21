@@ -18,7 +18,7 @@ import DevModal from './DevModal.vue';
 import { LabeledInput } from '@components/Form/LabeledInput';
 import { Banner } from '@components/Banner';
 import {
-  githubSigninDismiss, githubSigninLogin, githubSigninOtp, githubSigninCancel
+  githubSigninDismiss, githubSigninLogin, githubSigninOtp, githubSigninCancel, notifyGithubSigninDone, notifyGithubSigninCancelled
 } from '../github-signin';
 import { globalBrowserUrl } from '../api';
 import { stamp } from '../automations';
@@ -147,6 +147,7 @@ export default {
       if (step?.state === 'done') {
         this.attempt = null;
         this.$store.dispatch('growl/success', { title: 'Signed in to GitHub', message: `The shared browser is signed in as ${ step.user || 'you' }, for every workspace.` }, { root: true });
+        notifyGithubSigninDone();
         this.$emit('close');
 
         return;
@@ -187,6 +188,7 @@ export default {
       if (this.asks.length) {
         await githubSigninDismiss().catch(() => {});
       }
+      notifyGithubSigninCancelled();
       this.$emit('close');
     },
   },
