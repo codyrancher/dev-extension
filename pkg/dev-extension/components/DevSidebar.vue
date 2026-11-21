@@ -225,8 +225,14 @@ export default {
       /** `{ memTotal, memUsed, diskTotal, diskUsed, ok }`, or null until the first answer. */
       stats:         null,
       stopUsage:     null,
-      /** dev-api's `/system/usage`: the Claude plan's windows, or null until the first answer. */
-      usage:         null,
+      /** dev-api's `/system/usage`: Claude and agy plan windows, seeded from localStorage cache. */
+      usage:         (() => {
+        try {
+          return JSON.parse(localStorage.getItem('dev.planUsage') || 'null');
+        } catch {
+          return null;
+        }
+      })(),
       /**
        * The entries that are not workspaces, as an icon row at the foot.
        *
@@ -540,7 +546,12 @@ export default {
     // The plan's usage, the same way. dev-api asks Anthropic at most every five minutes whatever
     // this asks, so the minute here is only how soon a new number is seen.
     this.stopUsage = watch('/system/usage', (seen) => {
-      this.usage = seen || null;
+      if (seen?.claude?.week || seen?.agy?.week) {
+        this.usage = seen;
+        try {
+          localStorage.setItem('dev.planUsage', JSON.stringify(seen));
+        } catch {}
+      }
     }, { every: 60000 });
     /*
      * Workspace setups. dev-api makes workspaces and starts their conversations itself; the one

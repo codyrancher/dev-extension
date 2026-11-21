@@ -10009,6 +10009,19 @@ const routes = [
    * empty bar: an hour-old 40% is still more use than nothing.
    */
   ['GET', /^\/system\/usage$/, async() => {
+    if (!planUsage.loaded) {
+      planUsage.loaded = true;
+      const saved = await readDoc(PLAN_USAGE_DOC, PLAN_USAGE_KEY).catch(() => null);
+
+      if (saved && (saved.claude?.week || saved.agy?.week)) {
+        planUsage.value = saved;
+        const savedAt = Date.parse(saved.at || '') || 0;
+
+        if (savedAt > 0) {
+          planUsage.at = savedAt;
+        }
+      }
+    }
     if (Date.now() - planUsage.at > PLAN_USAGE_EVERY_MS && !planUsage.reading) {
       planUsage.reading = readPlanUsage().finally(() => {
         planUsage.at = Date.now();
@@ -10019,7 +10032,7 @@ const routes = [
       await planUsage.reading;
     }
 
-    return planUsage.value || { claude: null, at: '', ok: false };
+    return planUsage.value || { claude: null, agy: null, at: '', ok: false };
   }],
   /*
    * The conversations as agents-api computes them, passed through with its version: the list the
@@ -19393,9 +19406,11 @@ async function askAgentSessions(...args) {
   return pod ? podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, ['/bin/sh', '/seed/sessions.sh', ...args], 30_000) : '';
 }
 
-/** How often the plan's usage is asked for, and what was last heard. See `/system/usage`. */
+/** How often the plan's usage is asked for, and what was last heard (persisted across restarts). See `/system/usage`. */
+const PLAN_USAGE_DOC = 'dev-plan-usage';
+const PLAN_USAGE_KEY = 'usage.json';
 const PLAN_USAGE_EVERY_MS = 5 * 60_000;
-const planUsage = { at: 0, value: null, reading: null };
+const planUsage = { at: 0, value: null, reading: null, loaded: false };
 
 /**
  * The plan's usage, read in the agent pod by its seed script, kept when it cannot be read again.
@@ -19439,6 +19454,9 @@ async function readPlanUsage() {
     at: (fresh.claude.week || fresh.agy?.week) ? fresh.at : (planUsage.value?.at || ''),
     ok: !!(claude.week || agy?.week),
   };
+  if (planUsage.value.ok) {
+    writeDoc(PLAN_USAGE_DOC, PLAN_USAGE_KEY, planUsage.value).catch(() => {});
+  }
 }
 
 /**

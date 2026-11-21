@@ -168,6 +168,33 @@ function roleOfStep(entry) {
  * it numbers, and merging them would mean guessing where its turns begin - which is exactly the
  * kind of guess that reads fine until the day it does not.
  */
+const AGY_MODEL_RATES = [
+  [/claude.*opus/i, { input: 5, cacheRead: 0.5, output: 25 }],
+  [/claude.*sonnet/i, { input: 3, cacheRead: 0.3, output: 15 }],
+  [/claude.*haiku/i, { input: 0.8, cacheRead: 0.08, output: 4 }],
+  [/gemini.*flash/i, { input: 0.3, cacheRead: 0.03, output: 2.5 }],
+  [/gpt-oss/i, { input: 0.5, cacheRead: 0.05, output: 2 }],
+];
+const AGY_DEFAULT_RATE = { input: 1.25, cacheRead: 0.125, output: 10 };
+
+/** Estimated USD for a single Antigravity `PLANNER_RESPONSE` transcript step. */
+export function agyStepCostUsd(entry) {
+  if (entry?.type !== 'PLANNER_RESPONSE') {
+    return 0;
+  }
+  const input = Math.max(0, Number(entry.input_tokens) || 0);
+  const cacheRead = Math.max(0, Number(entry.cache_read_tokens) || 0);
+  const output = Math.max(0, Number(entry.output_tokens) || 0);
+
+  if (!input && !cacheRead && !output) {
+    return 0;
+  }
+  const model = String(entry.model || '');
+  const rate = AGY_MODEL_RATES.find(([re]) => re.test(model))?.[1] || AGY_DEFAULT_RATE;
+
+  return (input * rate.input + cacheRead * rate.cacheRead + output * rate.output) / 1_000_000;
+}
+
 /** A tool's output as agy wraps it: its times first, often twice over. */
 const AGY_TOOL_ENVELOPE = /^Created At: \d{4}-\d\d-\d\dT/;
 const AGY_ENVELOPE_LINES = /^((Created|Completed) At: \S+\n)+/;
