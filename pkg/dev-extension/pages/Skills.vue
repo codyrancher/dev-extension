@@ -633,4 +633,25 @@ export default {
     resize:        none;
   }
 }
+
+@media (max-width: 760px) {
+  .dev-skills {
+    height: auto;
+
+    &__columns {
+      grid-template-columns: minmax(0, 1fr);
+      gap:                   var(--dev-space-4);
+    }
+
+    &__side-head { padding: 0; }
+
+    &__list {
+      max-height:     260px;
+      padding-bottom: var(--dev-space-2);
+      border-bottom:  1px solid var(--border);
+    }
+
+    &__text { min-height: 280px; }
+  }
+}
 </style>

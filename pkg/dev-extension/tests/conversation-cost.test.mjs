@@ -206,9 +206,8 @@ test('agents-api: each identity read takes the status line\'s file and the trans
 test('the page: the chat line and the rail\'s "For review" read the document\'s cost', () => {
   const pane = read('components/ChatPane.vue');
 
-  // After every branch of the status line, not only "Ready": a chat closed while idle has a cost too.
-  assert.match(pane, /<template v-else>\{\{ pane\.status \|\| 'Ready' \}\}<\/template>\n/);
-  assert.match(pane, /<template v-if="sessionCost && !error && !pasting"><template v-if="!working"> · <\/template>\$\{\{ sessionCost\.toFixed\(2\) \}\} this session<\/template>\n\s+<\/div>/);
+  // Compact cost on the left of the conversation footer without status text or "this session".
+  assert.match(pane, /v-else-if="sessionCost"\n\s+class="mc-chat__cost"[\s\S]*?>\$\{\{ sessionCost\.toFixed\(2\) \}\}<\/span>/);
   assert.doesNotMatch(pane, /state\.cost\.totalCostUSD\.toFixed/);
   assert.match(read('chat-conversation.ts'), /const sessionCost = computed<number \| null>\(\(\) => chatCost\(\n\s+heardList\.value \? conversationCostIn\(heardList\.value, paneId\.value\) : null,\n\s+state\.value\?\.cost\?\.totalCostUSD,/);
 

@@ -978,6 +978,7 @@ export default {
 
         <DevTable
           v-else-if="tool.instances.length"
+          class="dev-tools__leases"
           :headers="tool.headers"
           :rows="tool.instances"
         >
@@ -1264,5 +1265,110 @@ export default {
   display: flex;
   gap: 6px;
   justify-content: flex-end;
+}
+
+@media (max-width: 760px) {
+  .dev-tools__tab {
+    flex:      1 1 auto;
+    min-width: 0;
+    max-width: none;
+  }
+
+  /* Browser contexts table: td:nth-child(2) holds tabs with inline close buttons, not a row actions bar. */
+  .dev-tools__contexts :deep(table.sortable-table tbody td:nth-child(1)) {
+    flex:    1 1 100%;
+    padding: 0 0 2px !important;
+  }
+
+  .dev-tools__contexts :deep(table.sortable-table tbody td:nth-child(2)) {
+    flex:           1 1 100% !important;
+    flex-direction: column;
+    align-items:    stretch;
+    gap:            4px;
+    margin-top:     0;
+    padding:        4px 0 !important;
+    border-top:     0 !important;
+  }
+
+  .dev-tools__contexts :deep(table.sortable-table tbody td:nth-child(2))::before {
+    content: attr(data-title) !important;
+    flex:    0 0 auto !important;
+  }
+
+  .dev-tools__contexts :deep(table.sortable-table tbody td:nth-child(2) > .dev-tools__tabs) {
+    display:        flex;
+    flex-direction: column;
+    flex-wrap:      nowrap;
+    gap:            4px;
+    width:          100%;
+  }
+
+  .dev-tools__contexts :deep(table.sortable-table tbody td:nth-child(2) .dev-tools__tab-close) {
+    flex:       0 0 auto !important;
+    width:      32px !important;
+    height:     32px !important;
+    min-width:  32px !important;
+    min-height: 32px !important;
+  }
+
+  .dev-tools__contexts :deep(table.sortable-table tbody td:nth-child(3)) {
+    flex: 1 1 100%;
+  }
+
+  .dev-tools__contexts :deep(table.sortable-table tbody td:nth-child(3))::before {
+    content: attr(data-title) !important;
+    flex:    0 0 auto !important;
+  }
+
+  /* Running tool leases table: keep Workspace on top, Where compact, and restore the Lease label. */
+  .dev-tools__leases :deep(table.sortable-table tbody td:nth-child(1)) {
+    flex:    1 1 100%;
+    padding: 0 0 2px !important;
+  }
+
+  .dev-tools__leases :deep(table.sortable-table tbody td:nth-child(2)) {
+    flex:        1 1 100%;
+    flex-wrap:   wrap;
+    align-items: center;
+  }
+
+  .dev-tools__leases :deep(table.sortable-table tbody td:nth-child(2) a) {
+    min-height: 0 !important;
+  }
+
+  .dev-tools__leases :deep(table.sortable-table tbody td:nth-child(3)) {
+    flex: 0 1 auto;
+  }
+
+  .dev-tools__leases :deep(table.sortable-table tbody td:nth-child(3))::before {
+    content: attr(data-title) !important;
+    flex:    0 0 auto !important;
+  }
+
+  .dev-tools__ns {
+    margin-left:   0;
+    overflow-wrap: anywhere;
+  }
+
+  .dev-tools__move select,
+  .dev-tools__master-back select,
+  .dev-tools__master-actions select {
+    width:     100%;
+    max-width: 100%;
+  }
+
+  .dev-tools__master-back {
+    display: flex;
+    width:   100%;
+  }
+
+  .dev-tools__master-remove {
+    margin-left: 0;
+  }
+
+  .dev-tools__row-actions {
+    justify-content: flex-start;
+    flex-wrap:       wrap;
+  }
 }
 </style>

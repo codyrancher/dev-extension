@@ -754,6 +754,77 @@ export default {
 }
 
 @media (max-width: 760px) {
-  .autos__actions { justify-content: flex-start; }
+  .autos :deep(table.sortable-table tbody tr) {
+    position:    relative;
+    align-items: center;
+    gap:         4px 8px;
+  }
+
+  .autos :deep(table.sortable-table tbody td:nth-child(1)) {
+    padding: 0 !important;
+  }
+
+  .autos :deep(table.sortable-table tbody td:nth-child(2)) {
+    flex:        1 1 0 !important;
+    min-width:   0;
+    flex-wrap:   wrap;
+    align-items: center;
+    gap:         4px 6px;
+    padding:     0 44px 0 0 !important;
+  }
+
+  .autos :deep(table.sortable-table tbody td:nth-child(2) a.autos__name) {
+    min-height:   32px !important;
+    margin-right: 0;
+  }
+
+  .autos :deep(table.sortable-table tbody td:nth-child(3)) {
+    padding: 2px 0 !important;
+  }
+
+  .autos__what { width: 100%; }
+
+  .autos :deep(table.sortable-table tbody td:nth-child(4)) {
+    flex:        1 1 100% !important;
+    align-items: baseline;
+    margin-top:  4px;
+    padding:     6px 0 0 !important;
+    border-top:  1px solid var(--border) !important;
+  }
+
+  .autos :deep(table.sortable-table tbody td:nth-child(4) a.autos__last) {
+    flex:       1 1 0;
+    min-width:  0;
+    display:    inline !important;
+    min-height: 0 !important;
+    padding:    2px 0;
+  }
+
+  /* Place the single overflow menu trigger in the card's top-right corner instead of a full-width footer row. */
+  .autos :deep(table.sortable-table tbody td:nth-child(5)) {
+    position:   absolute;
+    top:        6px;
+    right:      6px;
+    flex:       0 0 auto !important;
+    width:      auto !important;
+    margin:     0 !important;
+    padding:    0 !important;
+    border-top: 0 !important;
+  }
+
+  .autos :deep(table.sortable-table tbody td:nth-child(5) .autos__actions) {
+    width:           auto !important;
+    justify-content: flex-end !important;
+  }
+
+  .autos :deep(table.sortable-table tbody td:nth-child(5) .s-menu__trigger) {
+    width:      36px !important;
+    height:     36px !important;
+    min-width:  36px !important;
+    min-height: 36px !important;
+  }
+
+  .autos__detail-actions { flex-wrap: wrap; }
+  .autos__delete { margin-left: 0; }
 }
 </style>

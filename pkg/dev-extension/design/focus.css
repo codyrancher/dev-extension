@@ -45,10 +45,10 @@
   --text-faint:    #4d5572;
 
   /* ── The one accent, and the states ──────────────────────────────────── */
-  --accent:        #5b8cff;
-  --accent-hover:  #7aa2ff;
-  --accent-sunk:   #3c68d8;
-  --accent-wash:   rgba(91, 140, 255, 0.14);
+  --accent:        var(--dev-accent, #5b8cff);
+  --accent-hover:  color-mix(in srgb, var(--dev-accent, #5b8cff) 85%, #ffffff);
+  --accent-sunk:   color-mix(in srgb, var(--dev-accent, #5b8cff) 82%, #000000);
+  --accent-wash:   color-mix(in srgb, var(--dev-accent, #5b8cff) 14%, transparent);
   --success:       #48c78e;
   --warning:       #f0b429;
   --danger:        #f2555a;
@@ -208,7 +208,7 @@ body.theme-light .cv {
   --text-muted:    #6b7590;
   --text-faint:    #98a1b8;
 
-  --accent-wash:   rgba(91, 140, 255, 0.12);
+  --accent-wash:   color-mix(in srgb, var(--dev-accent, #5b8cff) 12%, transparent);
   --kind-review-wash:   rgba(141, 116, 255, 0.10);
   --kind-issue-wash:    rgba(63, 185, 160, 0.10);
   --kind-agent-wash:    rgba(240, 163, 63, 0.10);

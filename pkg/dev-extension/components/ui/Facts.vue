@@ -107,4 +107,15 @@ export default {
 .dev-facts__tone--ok { color: var(--status-done); }
 .dev-facts__tone--bad { color: var(--status-error); }
 .dev-facts__tone--warn { color: var(--status-input); }
+
+@media (max-width: 760px) {
+  .dev-facts--tiles {
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap:                   8px 12px;
+  }
+
+  .dev-facts--aside {
+    gap: 6px 12px;
+  }
+}
 </style>

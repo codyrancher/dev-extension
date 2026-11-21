@@ -264,7 +264,9 @@ export default {
 
 /* Sized for the one thing the bare look is: a glyph, 22px square, beside a caret. */
 .split-btn__main.split-btn__plain { min-width: 22px; font-size: 15px; }
-.split-btn__more.split-btn__plain { font-size: 10px; }
+.split-btn__more.split-btn__plain { min-width: 20px; font-size: 10px; }
+.split-btn__more.split-btn__primary,
+.split-btn__more.split-btn__secondary { min-width: 32px; padding: 0 8px; }
 
 /*
  * One control, so the halves meet: the radius is on the outside edges only.

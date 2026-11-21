@@ -644,4 +644,73 @@ export default {
     overflow-wrap: anywhere;
   }
 }
+
+@media (max-width: 760px) {
+  .events__filters {
+    flex-direction: column;
+    align-items:    stretch;
+    gap:            var(--dev-space-2);
+  }
+
+  .events__select {
+    width: 100%;
+  }
+
+  .events__toggles {
+    gap: 4px var(--dev-space-4);
+  }
+
+  .events :deep(table.sortable-table tbody tr) {
+    align-items: center;
+    gap:         4px 8px;
+  }
+
+  .events :deep(table.sortable-table tbody td:nth-child(1)) {
+    padding: 0 !important;
+  }
+
+  .events :deep(table.sortable-table tbody td:nth-child(2)) {
+    flex:      1 1 0 !important;
+    min-width: 0;
+    padding:   0 !important;
+  }
+
+  .events :deep(table.sortable-table tbody td:nth-child(3)) {
+    padding: 2px 0 !important;
+  }
+
+  .events :deep(table.sortable-table tbody td:nth-child(3) a.events__about) {
+    display:        flex !important;
+    flex-direction: column;
+    align-items:    flex-start;
+    gap:            2px;
+    min-height:     0 !important;
+    padding:        4px 0;
+  }
+
+  .events :deep(table.sortable-table tbody td:nth-child(4)) {
+    flex:    0 0 auto;
+    padding: 2px 0 !important;
+  }
+
+  .events :deep(table.sortable-table tbody td:nth-child(5)) {
+    flex:           1 1 100% !important;
+    flex-direction: column;
+    align-items:    flex-start;
+    gap:            4px;
+    margin-top:     2px;
+    padding:        6px 0 0 !important;
+    border-top:     1px solid var(--border) !important;
+  }
+
+  .events__outcome {
+    white-space:   normal;
+    overflow-wrap: anywhere;
+  }
+
+  .event__try {
+    flex-direction: column;
+    align-items:    stretch;
+  }
+}
 </style>

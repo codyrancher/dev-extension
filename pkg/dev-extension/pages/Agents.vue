@@ -58,7 +58,6 @@ export default {
   >
     <template #actions>
       <RcButton
-        v-if="tab === 'automations'"
         variant="primary"
         size="small"
         data-testid="agents-new"
@@ -105,6 +104,8 @@ export default {
 }
 
 @media (max-width: 760px) {
+  .dev-automations { height: auto; }
+
   /* The same narrowing My Work gives its tables: the 640px floor mobile.css puts under every
      table is the only reason these would scroll sideways, and their columns already drop. */
   .dev-automations :deep(table.sortable-table) { min-width: 0; }

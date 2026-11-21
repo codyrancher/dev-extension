@@ -365,7 +365,7 @@ export default {
         const old = claude.staleSince ? ` · as of ${ at(claude.staleSince, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) }, since ${ claude.error || 'it could not be read' }` : '';
 
         out.push({
-          label:   'CLAUDE',
+          label:   'CLD',
           percent: week.percent,
           value:   `${ week.percent }% wk`,
           title:   `Claude${ claude.plan ? ` (${ claude.plan })` : '' }: ${ week.percent }% of this week's limit used${ resets ? `, resets ${ resets }` : '' }${ beside.length ? ` · ${ beside.join(' · ') }` : '' }${ old }`,
@@ -1801,8 +1801,8 @@ export default {
   font-size:      10px;
   letter-spacing: 0.06em;
   color:          var(--muted);
-  // Wide enough for CLAUDE, and the same on every row so the bars start together.
-  width:          44px;
+  // Wide enough for CLD, AGY, MEM, DISK so all four bars start on the same vertical edge.
+  width:          30px;
   flex-shrink:    0;
 }
 

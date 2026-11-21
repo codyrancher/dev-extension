@@ -150,10 +150,12 @@ export default {
 
 <style lang="scss" scoped>
 .s-icon {
-  display:     inline-flex;
-  align-items: center;
-  flex:        0 0 auto;
-  line-height: 1;
+  display:         inline-flex;
+  align-items:     center;
+  justify-content: center;
+  flex:            0 0 auto;
+  line-height:     1;
+  overflow:        hidden;
 
   &--svg {
     display: inline-block;

@@ -183,7 +183,7 @@ body {
    * and not the `--primary` that shouted (see above): a sidebar of statuses should be read, not
    * shouted from.
    */
-  --status-working: color-mix(in srgb, var(--primary), var(--body-text) 45%);
+  --status-working: color-mix(in srgb, var(--dev-accent), var(--body-text) 45%);
   --status-input:   color-mix(in srgb, var(--warning), var(--body-text) 45%);
   --status-info:    color-mix(in srgb, var(--info),    var(--body-text) 45%);
   --status-done:    color-mix(in srgb, var(--success), var(--body-text) 45%);
@@ -231,4 +231,57 @@ body {
    * amber to be told apart in a column of eight rows without reading the labels.
    */
   --status-waiting: color-mix(in srgb, #a877bd, var(--body-text) 38%);
+}
+
+/*
+ * Align Rancher's primary/secondary button and control tokens to `--dev-accent` inside every Dev
+ * surface (pages, teleported modals/popovers, and the global agent drawer) without affecting
+ * Rancher's own pages outside Dev. Eliminates the bright royal-blue `--primary` inconsistency on
+ * RcButton, `.btn.role-primary`, SplitButton, StageSteps, PromptEditor, and focus rings.
+ */
+.dev-root,
+.dev-modal,
+.dev-popover,
+.mc-agent {
+  --primary:            var(--dev-accent);
+  --primary-text:       var(--dev-on-accent);
+  --primary-hover-bg:   color-mix(in srgb, var(--dev-accent) 88%, var(--body-text));
+  --primary-hover-text: var(--dev-on-accent);
+  --primary-active-bg:  color-mix(in srgb, var(--dev-accent) 78%, var(--body-text));
+  --on-secondary:       var(--dev-accent);
+  --secondary-border:   var(--dev-accent);
+  --active:             var(--dev-accent);
+}
+
+/* Consistent active tab across every Dev page (desktop and mobile): subtle accent tint + 2px bar,
+   never a solid accent fill that competes with primary buttons. */
+.dev-root .tabs.horizontal li.tab:not(.active) a {
+  color: var(--input-label);
+}
+
+.dev-root .tabs.horizontal li.tab.active {
+  border-bottom: 0;
+}
+
+.dev-root .tabs.horizontal li.tab.active a {
+  background-color: color-mix(in srgb, var(--dev-accent) 14%, transparent);
+  color:            var(--dev-accent);
+  font-weight:      600;
+}
+
+/* Reserve a stable 1em x 1em box for icon-font glyphs so buttons, carets, headers and nav rows
+   do not pop or shift while Rancher's icon webfont loads. */
+.dev-root .icon,
+.dev-modal .icon,
+.dev-popover .icon,
+.mc-agent .icon {
+  display:         inline-flex;
+  align-items:     center;
+  justify-content: center;
+  width:           1em;
+  height:          1em;
+  flex-shrink:     0;
+  line-height:     1;
+  vertical-align:  middle;
+  overflow:        hidden;
 }

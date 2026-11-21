@@ -174,12 +174,19 @@ export default {
     // Its place in the pile, for the z-index: see `layerStyle`.
     this.depth = depthOf(this.layer);
     this.returnTo = document.activeElement;
-    // After paint, because the panel and everything in it has to exist to be focused. The
-    // panel itself takes focus when it holds nothing focusable, which is why it has tabindex.
+    // After paint, because the panel and everything in it has to exist to be focused. Focus
+    // stays on an explicit [autofocus] field or a child that already claimed focus; otherwise
+    // focus the panel itself rather than the close button so the X never opens highlighted.
     this.$nextTick(() => {
-      const first = this.focusable()[0] || this.$refs.panel;
+      const panel = this.$refs.panel;
 
-      first?.focus?.({ preventScroll: true });
+      if (!panel || (document.activeElement && panel.contains(document.activeElement) && document.activeElement !== panel)) {
+        return;
+      }
+
+      const target = panel.querySelector('[autofocus]') || panel;
+
+      target?.focus?.({ preventScroll: true });
     });
   },
 

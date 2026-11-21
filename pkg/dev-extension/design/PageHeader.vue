@@ -64,22 +64,40 @@ export default {
 }
 
 .dev-page-header__title {
+  order:         1;
+  display:       flex;
+  align-items:   center;
+  min-height:    36px;
   min-width:     0;
   margin:        0;
   overflow-wrap: anywhere;
 }
 
 .dev-page-header__lede {
-  flex:      1 1 24ch;
+  order:     3;
+  flex:      1 1 100%;
   max-width: 90ch;
   margin:    0;
   color:     var(--muted);
 }
 
 .dev-page-header__actions {
+  order:       2;
   display:     flex;
   align-items: center;
+  flex-wrap:   wrap;
   gap:         var(--dev-space-2);
   margin-left: auto;
+}
+
+@media (max-width: 760px) {
+  .dev-page-header {
+    gap:           var(--dev-space-2) var(--dev-space-3);
+    margin-bottom: var(--dev-space-4);
+  }
+
+  .dev-page-header__title {
+    min-height: 44px;
+  }
 }
 </style>

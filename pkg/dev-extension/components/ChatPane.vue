@@ -295,7 +295,20 @@ export default {
     useImageFont(this.$refs.ghost);
     // Anything typed into this pane and not yet recorded, from a previous visit - which the
     // box has to be sized for before it is seen.
-    this.$nextTick(this.autoGrow);
+    this.$nextTick(() => {
+      this.autoGrow();
+      if (!this.coarse) {
+        this.$refs.box?.focus?.({ preventScroll: true });
+      }
+    });
+    if (typeof ResizeObserver !== 'undefined' && this.$refs.log) {
+      this.logObserver = new ResizeObserver(() => {
+        if (this.atBottom) {
+          this.scrollToEnd(true);
+        }
+      });
+      this.logObserver.observe(this.$refs.log);
+    }
   },
 
   updated() {
@@ -304,6 +317,7 @@ export default {
 
   beforeUnmount() {
     clearTimeout(this.noticeTimer);
+    this.logObserver?.disconnect();
   },
 
   methods: {
@@ -315,6 +329,13 @@ export default {
       if (el && (force || this.atBottom)) {
         el.scrollTop = el.scrollHeight;
         this.atBottom = true;
+      }
+    },
+
+    onBoxFocus() {
+      this.focused = true;
+      if (this.atBottom) {
+        requestAnimationFrame(() => this.scrollToEnd(true));
       }
     },
 
@@ -1263,10 +1284,8 @@ export default {
       <div class="mc-chat__status">
         <span v-if="error" class="mc-chat__error">{{ error }}</span>
         <template v-else-if="pasting">{{ pasting }}</template>
-        <template v-else-if="working" />
-        <template v-else-if="!attached">Closed while idle. Sending wakes it.</template>
         <template v-else-if="pane.gone">
-          {{ agentName }} is not running in this pane.
+          {{ agentName }} is not running.
           <button
             v-if="isClaude"
             type="button"
@@ -1277,7 +1296,6 @@ export default {
           </button>
         </template>
         <template v-else-if="state.phase === 'waiting'">
-          {{ pane.status || `${ agentName } is waiting for you` }}
           <button
             type="button"
             class="mc-chat__link"
@@ -1287,13 +1305,11 @@ export default {
             open the terminal
           </button>
         </template>
-        <template v-else>{{ pane.status || 'Ready' }}</template>
-        <!--
-          What the session has cost, after whatever the line says, in every state but an error or
-          a paste being sent: it was only on "Ready", so a conversation closed while idle, waiting
-          on a question or working said nothing about it. Working says nothing else, so no dot.
-        -->
-        <template v-if="sessionCost && !error && !pasting"><template v-if="!working"> · </template>${{ sessionCost.toFixed(2) }} this session</template>
+        <span
+          v-else-if="sessionCost"
+          class="mc-chat__cost"
+          title="Estimated cost for this session"
+        >${{ sessionCost.toFixed(2) }}</span>
       </div>
       <!--
         Getting around: the caret, your messages one by one, and the bottom.
@@ -1777,7 +1793,7 @@ export default {
         @input="syncCaret"
         @paste="onPaste"
         @scroll="syncGhost"
-        @focus="focused = true"
+        @focus="onBoxFocus"
         @blur="focused = false"
       />
       <div class="mc-chat__bar">
@@ -1925,7 +1941,7 @@ export default {
     // The top inset clears the view toggle that floats over this corner (PodTerminal's
     // __tools): on a touch screen there is no hover to hide it, so without this the first
     // line of the conversation is read through a pair of buttons.
-    padding:    32px var(--mc-chat-gutter) 8px;
+    padding:    32px var(--mc-chat-gutter) 0;
     min-height: 0;
   }
 
@@ -1950,6 +1966,8 @@ export default {
     border-radius: var(--r-md);
     max-width:     100%;
     border:        1px solid transparent;
+
+    &:last-child { margin-bottom: 0; }
 
     &--user {
       background:   color-mix(in srgb, var(--link) 12%, transparent);
@@ -2495,7 +2513,7 @@ export default {
     display:         flex;
     align-items:     center;
     gap:             8px;
-    padding:         0 var(--mc-chat-gutter) 6px;
+    padding:         14px var(--mc-chat-gutter);
     min-height:      26px;
   }
 
@@ -2508,6 +2526,11 @@ export default {
     display:     flex;
     gap:         8px;
     align-items: center;
+  }
+
+  &__cost {
+    white-space:          nowrap;
+    font-variant-numeric: tabular-nums;
   }
 
   &__error { color: var(--error); }
@@ -3145,6 +3168,7 @@ export default {
    */
   &__nav {
     flex:            0 0 auto;
+    margin-left:     auto;
     display:         flex;
     justify-content: flex-end;
     align-items:     center;

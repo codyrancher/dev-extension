@@ -1375,7 +1375,10 @@ export default {
       root.style.setProperty('--kb-inset', `${ covered }px`);
       this.$refs.xterm?.style?.setProperty('--kb-inset', `${ covered }px`);
       this.scheduleFit();
-      requestAnimationFrame(() => this.terminal?.scrollToBottom());
+      requestAnimationFrame(() => {
+        this.terminal?.scrollToBottom();
+        this.$refs.chat?.scrollToEnd?.();
+      });
     },
 
     onFontSizeQuery() {
@@ -1451,7 +1454,8 @@ export default {
       </button>
     </div>
     <ChatPane
-        :skin="skin"
+      ref="chat"
+      :skin="skin"
       v-if="view === 'chat'"
       class="mc-terminal__chat"
       :session="session"

@@ -16,7 +16,9 @@
  * Paths are handled by delegation rather than by a handler per link: `linkPaths` in chat.ts
  * writes `data-path` into the rendered HTML, and there are hundreds of them in a long log.
  */
-import { computed, nextTick, ref, watch } from 'vue';
+import {
+  computed, nextTick, onBeforeUnmount, onMounted, ref, watch,
+} from 'vue';
 import ChatTurn from './ChatTurn.vue';
 import { thumbHtml } from '../../chat';
 import { isNarrow } from '../../design/narrow';
@@ -218,6 +220,24 @@ watch(() => props.turns.length, (now, before) => {
 });
 // The working row is one more row at the bottom, and it arrives between polls too.
 watch(() => props.working, (now) => now && nextTick(() => scrollToEnd()));
+
+let logObserver: ResizeObserver | null = null;
+
+onMounted(() => {
+  if (typeof ResizeObserver !== 'undefined' && log.value) {
+    logObserver = new ResizeObserver(() => {
+      if (atBottom.value) {
+        scrollToEnd(true);
+      }
+    });
+    logObserver.observe(log.value);
+  }
+});
+
+onBeforeUnmount(() => {
+  logObserver?.disconnect();
+  logObserver = null;
+});
 
 defineExpose({ scrollToEnd, atBottom });
 </script>

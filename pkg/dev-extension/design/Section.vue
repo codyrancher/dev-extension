@@ -402,6 +402,13 @@ h4.dev-section__title { font-size: 13px; }
 }
 
 @media (max-width: 760px) {
+  .dev-section__head {
+    flex-wrap: wrap;
+    gap:       var(--dev-space-2) var(--dev-space-3);
+  }
+
+  .dev-section__actions { flex-wrap: wrap; }
+
   .dev-section.dev-section--inline {
     flex-direction: column;
     align-items:    stretch;

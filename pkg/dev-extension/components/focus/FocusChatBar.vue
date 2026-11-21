@@ -25,7 +25,7 @@
  * state so the bar does not rearrange itself under the pointer.
  */
 import {
-  computed, nextTick, ref, watch,
+  computed, nextTick, onBeforeUnmount, onMounted, ref, watch,
 } from 'vue';
 import AppIcon from './AppIcon.vue';
 import ChatTurns from '../chat/ChatTurns.vue';
@@ -331,6 +331,37 @@ async function onPath(path: string): Promise<void> {
   }, 6000);
 }
 
+const barEl = ref<HTMLElement | null>(null);
+let lastKbInset = 0;
+
+function onViewport(): void {
+  const vv = window.visualViewport;
+  const el = barEl.value;
+
+  if (!vv || !el) {
+    return;
+  }
+  const covered = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+
+  el.style.setProperty('--kb-inset', `${ covered }px`);
+  el.style.setProperty('--vv-height', `${ Math.round(vv.height) }px`);
+  if (Math.abs(covered - lastKbInset) >= 12) {
+    lastKbInset = covered;
+    requestAnimationFrame(() => turnsView.value?.scrollToEnd());
+  }
+}
+
+onMounted(() => {
+  window.visualViewport?.addEventListener('resize', onViewport);
+  window.visualViewport?.addEventListener('scroll', onViewport);
+  onViewport();
+});
+
+onBeforeUnmount(() => {
+  window.visualViewport?.removeEventListener('resize', onViewport);
+  window.visualViewport?.removeEventListener('scroll', onViewport);
+});
+
 defineExpose({ ask, focus: focusBox });
 </script>
 
@@ -340,7 +371,7 @@ defineExpose({ ask, focus: focusBox });
     <div v-if="open" class="veil" @click="setOpen(false)" />
   </Transition>
 
-  <section class="bar" :class="{ 'bar--open': open }" aria-label="The conversation">
+  <section ref="barEl" class="bar" :class="{ 'bar--open': open }" aria-label="The conversation">
     <div class="bar__middle">
       <Transition name="history">
         <div v-if="open" class="bar__history">
@@ -509,7 +540,7 @@ defineExpose({ ask, focus: focusBox });
   z-index: 50;
   left: max(calc(var(--pins-w, 0px) + var(--deck-pad-l, var(--s4))), var(--bar-side, 0px));
   right: max(var(--deck-pad-r, var(--s4)), var(--bar-side, 0px));
-  bottom: var(--bar-bottom, clamp(var(--s3), 2.4vh, var(--s5)));
+  bottom: calc(var(--bar-bottom, clamp(var(--s3), 2.4vh, var(--s5))) + var(--kb-inset, 0px));
   display: flex;
   /*
    * Shut, the three pieces are one row and they line up on their middles. Open, the middle one
@@ -640,7 +671,8 @@ defineExpose({ ask, focus: focusBox });
    * thing that scrolls - without it a flex column hands its child the child's content height
    * and the whole panel grows instead.
    */
-  height: min(52vh, 460px);
+  height: min(52dvh, 460px);
+  max-height: calc(var(--vv-height, 100dvh) - 140px);
   min-height: 0;
   overflow: hidden;
 }

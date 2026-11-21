@@ -84,10 +84,9 @@
     overflow-y: hidden;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
-    /* The space between tabs is here rather than on each tab's own sides, so that the first and
-       the last one are inset from the edge of the screen by the whole of it and not by half. */
-    gap: var(--dev-space-3);
-    padding: 0 var(--dev-space-3);
+    gap: var(--dev-space-2);
+    padding: 0;
+    border: 0 !important;
   }
 
   .dev-root .tabs::-webkit-scrollbar { display: none; }
@@ -146,8 +145,8 @@
   .dev-root .tabs li.tab.active { border-bottom: 0; }
 
   .dev-root .tabs li.tab.active a {
-    background-color: var(--dev-accent);
-    color: var(--dev-on-accent);
+    background-color: color-mix(in srgb, var(--dev-accent) 14%, transparent);
+    color: var(--dev-accent);
     font-weight: 600;
   }
 
@@ -313,55 +312,126 @@
  */
 @media (max-width: 760px) {
   .dev-root table.sortable-table {
-    display:   block !important;
-    min-width: 0 !important;
+    display:         block !important;
+    min-width:       0 !important;
+    width:           100% !important;
+    border:          0 !important;
+    outline:         0 !important;
+    border-collapse: separate !important;
+    background:      transparent !important;
+    box-shadow:      none !important;
+    overflow:        visible !important;
+  }
+
+  .dev-root .sortable-table-wrapper {
+    border:     0 !important;
+    outline:    0 !important;
+    box-shadow: none !important;
+    overflow-x: visible !important;
+  }
+
+  .dev-root .sortable-table-header {
+    display:       flex !important;
+    flex-wrap:     wrap !important;
+    gap:           var(--dev-space-3) !important;
+    margin-bottom: var(--dev-space-3) !important;
+  }
+
+  .dev-root .fixed-header-actions {
+    display:        flex !important;
+    flex-direction: column !important;
+    align-items:    stretch !important;
+    gap:            var(--dev-space-3) !important;
+    padding:        0 0 var(--dev-space-3) 0 !important;
+  }
+
+  .dev-root .fixed-header-actions .bulk,
+  .dev-root .fixed-header-actions .middle,
+  .dev-root .fixed-header-actions .search,
+  .dev-root .sortable-table-header .search,
+  .dev-root .sortable-table-header .bulk {
+    flex:      1 1 100% !important;
     width:     100% !important;
+    min-width: 0 !important;
+    margin:    0 !important;
+  }
+
+  .dev-root .fixed-header-actions .bulk:empty,
+  .dev-root .fixed-header-actions .middle:empty { display: none !important; }
+
+  .dev-root .fixed-header-actions .search input,
+  .dev-root .sortable-table-header .search input {
+    width:      100% !important;
+    min-width:  0 !important;
+    box-sizing: border-box;
   }
 
   .dev-root table.sortable-table thead { display: none !important; }
   .dev-root table.sortable-table tbody { display: block !important; }
 
   .dev-root table.sortable-table tbody tr {
-    display:       block !important;
+    display:       flex !important;
+    flex-wrap:     wrap;
+    align-items:   baseline;
+    gap:           2px 10px;
+    box-sizing:    border-box;
+    width:         100%;
     height:        auto !important;
+    background:    var(--box-bg, transparent);
     border:        1px solid var(--border) !important;
-    border-radius: 6px;
+    border-radius: var(--r-md, 4px);
     margin-bottom: 10px;
-    padding:       8px 12px;
+    padding:       10px 12px;
+  }
+
+  .dev-root table.sortable-table tbody tr:last-child { margin-bottom: 0; }
+
+  /*
+   * A table or boxed Facts inside an already-boxed Section does not draw a second card border
+   * around every row — use clean hairline dividers inside the Section instead of double borders.
+   */
+  .dev-root .dev-section--boxed table.sortable-table tbody tr {
+    border:        0 !important;
+    border-top:    1px solid var(--border) !important;
+    border-radius: 0;
+    background:    transparent;
+    margin-bottom: 0;
+    padding:       10px 0;
+  }
+
+  .dev-root .dev-section--boxed table.sortable-table tbody tr:last-child {
+    padding-bottom: 0;
+  }
+
+  .dev-root .dev-section--boxed .dev-facts--boxed {
+    border:        0;
+    border-top:    1px solid var(--border);
+    border-radius: 0;
+    padding:       10px 0 0;
   }
 
   .dev-root table.sortable-table tbody td {
     display:     flex !important;
-    gap:         12px;
+    gap:         8px;
     align-items: baseline;
+    box-sizing:  border-box;
+    min-width:   0;
+    max-width:   100% !important;
     width:       auto !important;
-    max-width:   none !important;
-    padding:     5px 0 !important;
+    padding:     4px 0 !important;
     border:      0 !important;
     white-space: normal !important;
   }
 
-  /*
-   * The first two cells are the row's identity - a state and a number - and they say what they
-   * are by looking like what they are. A green "Open" does not need to be told it is a STATE,
-   * and a card that spends two of its four lines on the words STATE and PR is a card carrying
-   * less than the table it replaced. So those two go on one line, unlabelled, and the lines
-   * underneath carry what actually needs naming.
-   *
-   * Positional rather than by column name, because the names are the product's and they are
-   * not all English: whatever a table's first two columns are, they are the short ones.
-   */
-  .dev-root table.sortable-table tbody tr {
-    display:     flex !important;
-    flex-wrap:   wrap;
-    align-items: baseline;
-    gap:         2px 10px;
-  }
-
-  .dev-root table.sortable-table tbody td:nth-child(1),
-  .dev-root table.sortable-table tbody td:nth-child(2) {
+  .dev-root table.sortable-table tbody td:nth-child(1) {
     width: auto !important;
     flex:  0 0 auto;
+  }
+
+  .dev-root table.sortable-table tbody td:nth-child(2) {
+    width: auto !important;
+    flex:  0 1 auto;
+    min-width: 0;
   }
 
   /*
@@ -401,7 +471,9 @@
   .dev-root table.sortable-table tbody td:has(button),
   .dev-root table.sortable-table tbody td:has(.btn) {
     flex:            1 1 100% !important;
-    margin-top:      2px;
+    margin-top:      4px;
+    padding-top:     8px !important;
+    border-top:      1px solid var(--border) !important;
     /*
      * Left, whatever the column said. An actions column is declared `align: 'right'` because
      * on a wide table its buttons belong at the far end of the row; as a full-width block on a
@@ -429,7 +501,13 @@
   }
 
   .dev-root table.sortable-table tbody td:has(button) button,
-  .dev-root table.sortable-table tbody td:has(.btn) .btn { flex: 1 1 100%; }
+  .dev-root table.sortable-table tbody td:has(.btn) .btn { flex: 1 1 auto; min-width: 0; }
+
+  .dev-root table.sortable-table tbody td:has(button) .s-menu__trigger {
+    flex:      0 0 auto !important;
+    width:     36px !important;
+    min-width: 36px !important;
+  }
 
   .dev-root table.sortable-table tbody td:nth-child(2)::before,
   .dev-root table.sortable-table tbody td:nth-child(n+4)::before {
@@ -448,6 +526,7 @@
     font-size:      11px;
     letter-spacing: 0.05em;
     text-transform: uppercase;
+    white-space:    nowrap;
   }
 
   /* A link in a card is that row's target, not a word in a sentence. */
@@ -481,6 +560,19 @@
    */
   .dev-root .tabbed-container,
   .dev-root .tab-container { min-width: 0 !important; }
+
+  /*
+   * Remove the shell's outer box around tab content on phones: every table row is already a
+   * bordered card, so keeping `.tab-container`'s border created double borders down both sides
+   * of My Work and Automations. A single top divider under the tab strip is enough.
+   */
+  .dev-root .tab-container {
+    border:     0 !important;
+    border-top: 1px solid var(--border) !important;
+    padding:    var(--dev-space-4) 0 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
 }
 
 /*

@@ -411,4 +411,9 @@ export default {
     border-radius: var(--dev-r-ctl, 4px);
   }
 }
+
+@media (max-width: 760px) {
+  .source__select { width: 100%; }
+  .source__watches li { gap: 2px var(--dev-space-2); }
+}
 </style>
