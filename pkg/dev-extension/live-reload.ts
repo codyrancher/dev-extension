@@ -36,6 +36,9 @@ let pending: Json = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
 /** What the badge says now, so a wait does not write the same words every second. */
 let said = '';
+/** The build and asset hashes currently applied in this tab (updated on CSS HMR without a reload). */
+let appliedBuild = 0;
+let appliedCssHash = '';
 
 /** The build this tab last reloaded for or fell back from (TRIED_KEY), 0 for none. */
 function triedBuild(): number {
@@ -116,12 +119,35 @@ function say(note: string): void {
   noteOnBadge(note);
 }
 
-/** Note the build as tried, then reload or go live. Nothing when the note cannot be kept: it is what stops a loop. */
+/** Note the build as tried, then reload, hot-swap CSS, or go live. Nothing when the note cannot be kept: it is what stops a loop. */
 function go(step: Json): void {
   if (step.act === 'escape') {
     backToStable();
 
     return;
+  }
+  if (step.act === 'css') {
+    const cfg = (window as Json).__devLiveConfig;
+
+    if (typeof cfg?.swapCss === 'function') {
+      cfg.swapCss(
+        step.css,
+        () => {
+          appliedBuild = Number(step.build) || appliedBuild;
+          appliedCssHash = String(step.cssHash || '');
+          cfg.build = appliedBuild;
+          cfg.cssHash = appliedCssHash;
+          cfg.css = step.css;
+          try {
+            window.sessionStorage.setItem(TRIED_KEY, String(appliedBuild));
+          } catch (e) {}
+          say('');
+        },
+        () => reloadPage(),
+      );
+
+      return;
+    }
   }
   const build = String(step.build);
 
@@ -148,6 +174,18 @@ function settle(): void {
   }
   if (!pending) {
     say('');
+
+    return;
+  }
+  // CSS-only updates swap the stylesheet in place without touching DOM state, focus or unsent text,
+  // so they only wait while a newer compile is actively running.
+  if (pending.act === 'css') {
+    if (!pending.building) {
+      const step = pending;
+
+      pending = null;
+      go(step);
+    }
 
     return;
   }
@@ -198,12 +236,16 @@ export function liveReloadSeen(record: Json): void {
     return;
   }
   const tab = liveTabOf(window);
+  const cfg = (window as Json).__devLiveConfig || {};
+  const running = appliedBuild || tab.build;
+  const runningJsHash = String(cfg.jsHash || '');
+  const runningCssHash = appliedCssHash || String(cfg.cssHash || '');
   const step = liveReloadStep({
-    active: tab.active, wanted: storedChannel(), running: tab.build, tried: triedBuild(), record,
+    active: tab.active, wanted: storedChannel(), running, tried: triedBuild(), runningJsHash, runningCssHash, record,
   });
 
   pending = step.act === 'none' ? null : step;
-  if (!pending && tab.active === 'live' && record?.build?.state === 'failed' && Number(record?.build?.build) > Number(tab.build || 0)) {
+  if (!pending && tab.active === 'live' && record?.build?.state === 'failed' && Number(record?.build?.build) > Number(running || 0)) {
     const err = record?.build?.errors?.[0]?.message ? `: ${ String(record.build.errors[0].message).split('\n')[0].slice(0, 120) }` : '';
 
     say(`#${ record.build.build } failed${ err }.`);

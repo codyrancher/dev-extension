@@ -75,25 +75,83 @@ if (process.argv[2] === 'status') {
   process.exit(0);
 }
 
+const AGY_MODEL_RATES = [
+  [/claude.*opus/i, { input: 5, cacheRead: 0.5, output: 25 }],
+  [/claude.*sonnet/i, { input: 3, cacheRead: 0.3, output: 15 }],
+  [/claude.*haiku/i, { input: 0.8, cacheRead: 0.08, output: 4 }],
+  [/gemini.*flash/i, { input: 0.3, cacheRead: 0.03, output: 2.5 }],
+  [/gpt-oss/i, { input: 0.5, cacheRead: 0.05, output: 2 }],
+];
+const AGY_DEFAULT_RATE = { input: 1.25, cacheRead: 0.125, output: 10 };
+
+function estimateAgyTranscriptCost(transcriptFile) {
+  if (!transcriptFile) {
+    return null;
+  }
+  let text = '';
+
+  try {
+    text = fs.readFileSync(transcriptFile, 'utf8');
+  } catch {
+    return null;
+  }
+  let total = 0;
+  let steps = 0;
+
+  for (const line of text.split('\n')) {
+    if (!line.includes('"type":"PLANNER_RESPONSE"') || (!line.includes('"input_tokens"') && !line.includes('"output_tokens"'))) {
+      continue;
+    }
+    try {
+      const entry = JSON.parse(line);
+
+      if (entry?.type !== 'PLANNER_RESPONSE') {
+        continue;
+      }
+      const input = Math.max(0, Number(entry.input_tokens) || 0);
+      const cacheRead = Math.max(0, Number(entry.cache_read_tokens) || 0);
+      const output = Math.max(0, Number(entry.output_tokens) || 0);
+
+      if (!input && !cacheRead && !output) {
+        continue;
+      }
+      const model = String(entry.model || '');
+      const rate = AGY_MODEL_RATES.find(([re]) => re.test(model))?.[1] || AGY_DEFAULT_RATE;
+
+      total += (input * rate.input + cacheRead * rate.cacheRead + output * rate.output) / 1_000_000;
+      steps++;
+    } catch { /* skip partial line */ }
+  }
+
+  return steps > 0 ? Math.round(total * 10000) / 10000 : null;
+}
+
+// Antigravity (`agy`) sends camelCase hook payloads (`hookEventName`, `conversationId`, `transcriptPath`).
+const isAgyHook = Boolean(payload.hookEventName || payload.conversationId);
+const rawEvent = payload.hook_event_name || payload.hookEventName || process.argv[2] || 'unknown';
+const mappedEvent = rawEvent === 'PreInvocation' ? 'UserPromptSubmit' : rawEvent;
+
 // Closed for being idle (rest-idle.mjs). Nothing ended as far as anyone reading is concerned, so
 // the last thing it really did stays the last thing on record, and nobody is told it stopped.
-if ((payload.hook_event_name || process.argv[2]) === 'SessionEnd' && fs.existsSync(path.join(DIR, `${ SESSION }.resting`))) {
+if (mappedEvent === 'SessionEnd' && fs.existsSync(path.join(DIR, `${ SESSION }.resting`))) {
   process.exit(0);
 }
 
 const event = {
-  event:      payload.hook_event_name || process.argv[2] || 'unknown',
+  event:      mappedEvent,
   at:         new Date().toISOString(),
-  sessionId:  payload.session_id || '',
-  transcript: payload.transcript_path || '',
+  sessionId:  payload.session_id || payload.conversationId || '',
+  transcript: payload.transcript_path || payload.transcriptPath || '',
   cwd:        payload.cwd || '',
   pid:        process.ppid,
 };
 
 // The parts of each payload the chat reads. Kept short on purpose: the transcript has the
 // content, this has the moment.
-if (payload.prompt !== undefined) {
-  event.prompt = String(payload.prompt).slice(0, 2000);
+const promptText = payload.prompt !== undefined ? payload.prompt : payload.lastUserInput;
+
+if (promptText !== undefined) {
+  event.prompt = String(promptText).slice(0, 2000);
 }
 if (payload.notification_type) {
   event.notification = payload.notification_type;
@@ -145,6 +203,21 @@ try {
     try {
       fs.writeFileSync(path.join(DIR, `${ SESSION }.id`), `${ event.sessionId }\n`);
     } catch { /* the loop's own watcher is the fallback */ }
+  }
+  // For Antigravity (`agy`) hooks, estimate the session's USD cost from the transcript's token counts
+  // on PostInvocation / Stop and write the same `<pane>.cost.json` file Claude's status line writes.
+  if (isAgyHook && (rawEvent === 'PostInvocation' || rawEvent === 'Stop') && event.sessionId && event.transcript) {
+    const usd = estimateAgyTranscriptCost(event.transcript);
+
+    if (Number.isFinite(usd) && usd >= 0) {
+      try {
+        const costFile = path.join(DIR, `${ SESSION }.cost.json`);
+        const costTmp = `${ costFile }.${ process.pid }`;
+
+        fs.writeFileSync(costTmp, `${ JSON.stringify({ usd, sessionId: event.sessionId, estimated: true, at: new Date().toISOString() }) }\n`);
+        fs.renameSync(costTmp, costFile);
+      } catch { /* the transcript reader is the fallback */ }
+    }
   }
   const tmp = `${ state }.${ process.pid }`;
 
@@ -211,6 +284,11 @@ if (context.trim()) {
   try {
     fs.writeSync(1, JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: context } }));
   } catch { /* a hook must never fail the turn it is observing */ }
+} else if (isAgyHook) {
+  // Antigravity expects every hook command to output a JSON object on stdout.
+  try {
+    fs.writeSync(1, '{}');
+  } catch { /* best-effort */ }
 }
 
 const NOTIFY = new Set(['UserPromptSubmit', 'Stop', 'Notification', 'SessionEnd']);

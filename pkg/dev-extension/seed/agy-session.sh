@@ -104,6 +104,34 @@ trust_here() {
 
 trust_here
 
+# Register the shared chat-hook in agy's global hooks.json so agy conversations report state,
+# ring dev-api on turn boundaries, and write estimated USD cost into `<pane>.cost.json` just like
+# Claude Code's hooks and status line. Merged rather than overwritten so user hooks stay intact.
+install_hooks() {
+  [ -f /seed/chat-hook.mjs ] || return 0
+  node -e '
+    const fs = require("fs"), path = require("path");
+    const file = process.argv[1];
+    let hooks = {};
+    try { hooks = JSON.parse(fs.readFileSync(file, "utf8")) || {}; } catch {}
+    const entry = {
+      SessionStart:   [{ type: "command", command: "node /seed/chat-hook.mjs SessionStart", timeout: 5 }],
+      PreInvocation:  [{ type: "command", command: "node /seed/chat-hook.mjs PreInvocation", timeout: 5 }],
+      PostInvocation: [{ type: "command", command: "node /seed/chat-hook.mjs PostInvocation", timeout: 5 }],
+      Stop:           [{ type: "command", command: "node /seed/chat-hook.mjs Stop", timeout: 5 }],
+    };
+    if (JSON.stringify(hooks["dev-chat-hook"]) === JSON.stringify(entry)) { process.exit(0); }
+    hooks["dev-chat-hook"] = entry;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(`${ file }.tmp`, `${ JSON.stringify(hooks, null, 2) }\n`);
+      fs.renameSync(`${ file }.tmp`, file);
+    } catch {}
+  ' "$HOME/.gemini/config/hooks.json" 2>/dev/null || true
+}
+
+install_hooks
+
 # A prompt somebody queued for this conversation, used once and then gone. Read before the loop
 # and deleted before agy runs, so a crash on the prompt does not ask it again on every restart.
 # Under the queue directory's lock, as claude-session.sh takes it and for the same reason.

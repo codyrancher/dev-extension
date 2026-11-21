@@ -1168,7 +1168,7 @@ test('the wrapper vue.config.js: the package\'s own config, with the live build\
     chain.plugin('fork-ts-checker').use(class Checker {});
     assert.equal(base.parallel, false);
     assert.equal(base.productionSourceMap, false);
-    assert.equal(base.css.extract, false, 'the package\'s own options are kept');
+    assert.equal(base.css.extract, true, 'live builds extract CSS for zero-reload CSS HMR');
     base.chainWebpack(chain);
     assert.equal(chain.plugins.has('webpack-bundle-analyzer'), false, 'the package\'s analyzer, added and then taken out');
     assert.equal(chain.plugins.has('fork-ts-checker'), false);
@@ -1181,7 +1181,10 @@ test('the wrapper vue.config.js: the package\'s own config, with the live build\
     assert.equal(config.resolve.alias['@shell'], path.join(pkg, '.shell'), 'the shell\'s own configureWebpack ran');
     assert.deepEqual(config.cache, { type: 'memory' });
     assert.equal(config.devtool, false);
-    assert.deepEqual(config.optimization, { minimize: false, splitChunks: false });
+    assert.equal(config.optimization.minimize, false);
+    assert.deepEqual(config.optimization.splitChunks.cacheGroups.styles, {
+      name: 'styles', type: 'css/mini-extract', chunks: 'all', enforce: true,
+    });
     assert.deepEqual(config.performance, { hints: false });
     assert.equal(config.watchOptions.aggregateTimeout, 1500);
     assert.ok(config.watchOptions.ignored.test('/w/dashboard/node_modules/x.js'));

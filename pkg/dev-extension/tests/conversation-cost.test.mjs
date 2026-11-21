@@ -217,3 +217,43 @@ test('the page: the chat line and the rail\'s "For review" read the document\'s 
   assert.match(rail, /data-testid="dev-for-review-cost"/);
   assert.match(rail, /return this\.chatCost\?\.known \? `Chats \$\$\{ this\.chatCost\.usd\.toFixed\(2\) \}` : '';/);
 });
+
+test('Antigravity (agy) transcript cost estimation, liveCostOf brain path matching, and chat-hook integration', async() => {
+  const agyTranscript = [
+    JSON.stringify({
+      type: 'PLANNER_RESPONSE', model: 'gemini-4-neon-medium', input_tokens: 1_000_000, cache_read_tokens: 0, output_tokens: 100_000,
+    }),
+    JSON.stringify({
+      type: 'PLANNER_RESPONSE', model: 'claude-opus-5-5-medium', input_tokens: 100_000, cache_read_tokens: 1_000_000, output_tokens: 10_000,
+    }),
+  ].join('\n');
+
+  // gemini-4-neon: 1.25 + 1.00 = 2.25; claude-opus-5-5: 0.50 + 0.50 + 0.25 = 1.25 -> 3.50 total
+  assert.equal(costIn(agyTranscript), 3.5);
+  assert.equal(
+    liveCostOf(JSON.stringify({ usd: 3.5, sessionId: '5e4ae061-0f24-4e9a-bb0e-6a4f1eeb1521' }), '/workspace/.home/.gemini/antigravity-cli/brain/5e4ae061-0f24-4e9a-bb0e-6a4f1eeb1521/.system_generated/logs/transcript.jsonl'),
+    3.5,
+  );
+
+  // Run chat-hook.mjs with an agy Stop payload pointing at a real temp transcript.
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-hook-cost-'));
+  const transcriptPath = path.join(tmpDir, 'transcript.jsonl');
+
+  try {
+    fs.writeFileSync(transcriptPath, `${ agyTranscript }\n`);
+    const res = await runHook(['Stop'], {
+      hookEventName:  'Stop',
+      conversationId: 'agy-conv-1',
+      transcriptPath,
+      cwd:            '/workspace/conversations',
+    });
+
+    assert.equal(res.out, '{}', 'agy hooks receive a JSON object on stdout');
+    assert.equal(res.cost?.usd, 3.5);
+    assert.equal(res.cost?.sessionId, 'agy-conv-1');
+    assert.equal(res.cost?.estimated, true);
+    assert.equal(res.rang.length, 1, 'Stop rings dev-api for the pane');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

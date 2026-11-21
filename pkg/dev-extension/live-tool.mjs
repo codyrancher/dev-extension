@@ -62,6 +62,9 @@ base.parallel = false;
 // Source maps would more than double what each build writes and most of the time it takes. The live build is
 // unminified, so what a tab shows is readable without them.
 base.productionSourceMap = false;
+// Extract CSS into a single content-hashed stylesheet in live builds so CSS-only edits leave
+// entry.js and every JS chunk byte-for-byte identical, enabling zero-reload CSS HMR.
+base.css = Object.assign({}, base.css, { extract: true });
 
 const previousChain = base.chainWebpack;
 
@@ -76,6 +79,13 @@ base.chainWebpack = (config) => {
     if (config.plugins.has(name)) {
       config.plugins.delete(name);
     }
+  }
+  if (config.plugins.has('extract-css')) {
+    config.plugin('extract-css').tap((args) => {
+      args[0] = Object.assign({}, args[0], { ignoreOrder: true });
+
+      return args;
+    });
   }
   // The build's channel, read by the entry gate from Phase 2 on: 'live' only here.
   if (config.plugins.has('define')) {
@@ -97,8 +107,21 @@ base.configureWebpack = (config) => {
   config.cache = { type: 'memory' };
   config.devtool = false;
   // Production mode, as the release is built, so a bug that only a production build has shows here first;
-  // unminified, because minifying would be most of every rebuild.
-  config.optimization = Object.assign({}, config.optimization, { minimize: false });
+  // unminified, because minifying would be most of every rebuild. Consolidate all extracted CSS into one
+  // stylesheet so async chunks never embed CSS hashes into entry.js.
+  const prevSplit = (config.optimization && config.optimization.splitChunks && typeof config.optimization.splitChunks === 'object') ? config.optimization.splitChunks : {};
+  const prevGroups = (prevSplit.cacheGroups && typeof prevSplit.cacheGroups === 'object') ? prevSplit.cacheGroups : {};
+
+  config.optimization = Object.assign({}, config.optimization, {
+    minimize:    false,
+    splitChunks: Object.assign({}, prevSplit, {
+      cacheGroups: Object.assign({}, prevGroups, {
+        styles: {
+          name: 'styles', type: 'css/mini-extract', chunks: 'all', enforce: true,
+        },
+      }),
+    }),
+  });
   config.performance = Object.assign({}, config.performance, { hints: false });
   // node_modules is the workspace's, written by its own install and never by an edit; watching it would be
   // tens of thousands of inotify watches for nothing.
@@ -136,6 +159,7 @@ export const LIVE_DONE_PLUGIN = String.raw`// The extension-live tool's webpack 
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 
 const NAME = 'LiveDonePlugin';
@@ -264,6 +288,8 @@ function keepBuild(dir, n, assets, meta) {
   const files = path.join(dir, 'files');
   const at = path.join(builds, String(n));
   const names = [];
+  const cssParts = [];
+  const jsAssets = [];
   const entry = assets.find((asset) => asset.name === ENTRY);
 
   if (!entry) {
@@ -278,6 +304,13 @@ function keepBuild(dir, n, assets, meta) {
     // vue-cli's demo page for a library, and source maps if a config turned them back on: never served.
     if (/\.(html|map)$/.test(asset.name)) {
       continue;
+    }
+    if (/\.css$/.test(asset.name) && asset.name.indexOf('chunks/') !== 0) {
+      cssParts.push(asset);
+      continue;
+    }
+    if (/\.js$/.test(asset.name)) {
+      jsAssets.push(asset);
     }
     const target = path.join(files, asset.name);
 
@@ -298,6 +331,36 @@ function keepBuild(dir, n, assets, meta) {
     }
     names.push(asset.name);
   }
+  let css = '';
+  let cssHash = '';
+
+  if (cssParts.length) {
+    cssParts.sort((a, b) => a.name.localeCompare(b.name));
+    const cssBuf = Buffer.concat(cssParts.map((a) => a.buffer));
+
+    cssHash = crypto.createHash('sha256').update(cssBuf).digest('hex').slice(0, 16);
+    css = 'styles.' + cssHash + '.css';
+    const cssTarget = path.join(files, css);
+    let sameCss = false;
+
+    try {
+      sameCss = fs.statSync(cssTarget).size === cssBuf.length;
+    } catch (e) {}
+    if (!sameCss) {
+      fs.mkdirSync(files, { recursive: true });
+      fs.writeFileSync(cssTarget + '.tmp', cssBuf);
+      fs.renameSync(cssTarget + '.tmp', cssTarget);
+    }
+    names.push(css);
+  }
+  const jsHasher = crypto.createHash('sha256');
+
+  jsHasher.update(entry.buffer);
+  for (const asset of jsAssets.sort((a, b) => a.name.localeCompare(b.name))) {
+    jsHasher.update('\0' + asset.name + '\0');
+    jsHasher.update(asset.buffer);
+  }
+  const jsHash = jsHasher.digest('hex').slice(0, 16);
   const file = path.join(at, 'entry.js');
 
   fs.writeFileSync(file, entry.buffer);
@@ -308,8 +371,10 @@ function keepBuild(dir, n, assets, meta) {
 
     return problem;
   }
-  writeJson(path.join(at, 'build.json'), Object.assign({ build: n, files: names }, meta));
-  writeJson(path.join(dir, 'current.json'), Object.assign({ build: n }, meta));
+  const hashes = Object.assign({ jsHash }, cssHash ? { cssHash, css } : {});
+
+  writeJson(path.join(at, 'build.json'), Object.assign({ build: n, files: names }, hashes, meta));
+  writeJson(path.join(dir, 'current.json'), Object.assign({ build: n }, hashes, meta));
 
   return '';
 }
@@ -638,6 +703,26 @@ const HEAD = [
   '    window[' + JSON.stringify(LIBRARY) + '] = { default: function () {} };',
   '    return;',
   '  }',
+  '  try {',
+  '    var cfg = window.__devLiveConfig || (window.__devLiveConfig = {});',
+  '    var cs = document.currentScript && document.currentScript.src;',
+  '    if (cs) { cfg.base = cs.replace(/\\/entry\\.js(?:[?#].*)?$/, \'\'); }',
+  '    cfg.swapCss = function (css, onDone, onFail) {',
+  '      try {',
+  '        if (!css || !cfg.base || !document.head) { if (onFail) { onFail(); } return; }',
+  '        var old = document.getElementById(\'dev-live-css\');',
+  '        var href = cfg.base + \'/\' + css;',
+  '        if (old && old.getAttribute(\'href\') === href) { if (onDone) { onDone(); } return; }',
+  '        var next = document.createElement(\'link\');',
+  '        next.rel = \'stylesheet\';',
+  '        next.href = href;',
+  '        next.onload = function () { if (old && old.parentNode) { old.parentNode.removeChild(old); } next.id = \'dev-live-css\'; if (onDone) { onDone(); } };',
+  '        next.onerror = function () { if (next.parentNode) { next.parentNode.removeChild(next); } if (onFail) { onFail(); } };',
+  '        if (old && old.parentNode) { old.parentNode.insertBefore(next, old.nextSibling); } else { document.head.appendChild(next); }',
+  '      } catch (e) { if (onFail) { onFail(); } }',
+  '    };',
+  '    if (cfg.css && cfg.base && document.head) { cfg.swapCss(cfg.css); }',
+  '  } catch (e) {}',
   '',
 ].join('\n');
 // On a line of its own: a build that ends in a line comment would otherwise comment the close out.
@@ -690,11 +775,13 @@ function state() {
   const status = readJson(path.join(DIR, 'status.json')) || { state: 'starting', why: 'the build has not started yet' };
   const current = Number((readJson(path.join(DIR, 'current.json')) || {}).build) || 0;
   const held = hold();
+  const serving = held ? held.build : current;
+  const servingMeta = serving ? (readJson(path.join(DIR, 'builds', String(serving), 'build.json')) || {}) : {};
   const backends = backendsNow();
 
   return Object.assign({}, status, {
-    current, serving: held ? held.build : current, hold: held, builds: builds(),
-  }, backends ? { backends } : {});
+    current, serving, hold: held, builds: builds(),
+  }, servingMeta.jsHash ? { jsHash: String(servingMeta.jsHash) } : {}, servingMeta.cssHash ? { cssHash: String(servingMeta.cssHash) } : {}, servingMeta.css ? { css: String(servingMeta.css) } : {}, backends ? { backends } : {});
 }
 
 /** The served entry, made once per build: the config line, the wrapper, the build. */
@@ -710,7 +797,12 @@ function entryNow() {
   const backends = backendsNow() || {};
   // Per request rather than per build, so a later phase can change what the config says (the backends) with
   // no rebuild; first in the file, so the build number can be read off its first line.
-  const config = JSON.stringify({ build: n, sha: String(meta.sha || ''), backends });
+  const config = JSON.stringify(Object.assign(
+    { build: n, sha: String(meta.sha || ''), backends },
+    meta.jsHash ? { jsHash: String(meta.jsHash) } : {},
+    meta.cssHash ? { cssHash: String(meta.cssHash) } : {},
+    meta.css ? { css: String(meta.css) } : {},
+  ));
   const key = n + ' ' + config;
 
   if (made.key !== key) {

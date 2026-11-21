@@ -153,34 +153,78 @@ export function aiTitleIn(text) {
 }
 
 /**
+ * Estimated per-million-token USD rates for Antigravity (`agy`) models, which record exact token
+ * counts on each `PLANNER_RESPONSE` transcript step rather than a `totalCostUSD` summary.
+ */
+const AGY_MODEL_RATES = [
+  [/claude.*opus/i, { input: 5, cacheRead: 0.5, output: 25 }],
+  [/claude.*sonnet/i, { input: 3, cacheRead: 0.3, output: 15 }],
+  [/claude.*haiku/i, { input: 0.8, cacheRead: 0.08, output: 4 }],
+  [/gemini.*flash/i, { input: 0.3, cacheRead: 0.03, output: 2.5 }],
+  [/gpt-oss/i, { input: 0.5, cacheRead: 0.05, output: 2 }],
+];
+const AGY_DEFAULT_RATE = { input: 1.25, cacheRead: 0.125, output: 10 };
+
+export function agyStepCostUsd(entry) {
+  if (entry?.type !== 'PLANNER_RESPONSE') {
+    return 0;
+  }
+  const input = Math.max(0, Number(entry.input_tokens) || 0);
+  const cacheRead = Math.max(0, Number(entry.cache_read_tokens) || 0);
+  const output = Math.max(0, Number(entry.output_tokens) || 0);
+
+  if (!input && !cacheRead && !output) {
+    return 0;
+  }
+  const model = String(entry.model || '');
+  const rate = AGY_MODEL_RATES.find(([re]) => re.test(model))?.[1] || AGY_DEFAULT_RATE;
+
+  return (input * rate.input + cacheRead * rate.cacheRead + output * rate.output) / 1_000_000;
+}
+
+/**
  * What the session had cost by the last `cost-state` line in a stretch of its transcript, in US
- * dollars, or null when the stretch has none.
+ * dollars, or estimated from Antigravity `PLANNER_RESPONSE` token counts when there is no
+ * `cost-state` line, or null when the stretch has neither.
  *
  * The CLI writes that line when it flushes the session (an exit, a resume), so it is the cost as of
  * then. Parsed as JSON for the reason aiTitleIn is: a line cut off at an edge is skipped.
  */
 export function costIn(text) {
   let found = null;
+  let agyTotal = 0;
+  let agySteps = 0;
 
   for (const line of String(text || '').split('\n')) {
-    if (!line.includes('"type":"cost-state"')) {
+    if (line.includes('"type":"cost-state"')) {
+      try {
+        const entry = JSON.parse(line);
+        const usd = Number(entry?.totalCostUSD);
+
+        if (entry?.type === 'cost-state' && Number.isFinite(usd) && usd >= 0) {
+          found = usd;
+        }
+      } catch { /* cut off at the edge of what was read */ }
       continue;
     }
-    try {
-      const entry = JSON.parse(line);
-      const usd = Number(entry?.totalCostUSD);
+    if (line.includes('"type":"PLANNER_RESPONSE"') && (line.includes('"input_tokens"') || line.includes('"output_tokens"'))) {
+      try {
+        const stepUsd = agyStepCostUsd(JSON.parse(line));
 
-      if (entry?.type === 'cost-state' && Number.isFinite(usd) && usd >= 0) {
-        found = usd;
-      }
-    } catch { /* cut off at the edge of what was read */ }
+        if (stepUsd > 0) {
+          agyTotal += stepUsd;
+          agySteps++;
+        }
+      } catch { /* cut off at the edge of what was read */ }
+    }
   }
 
-  return found;
+  return found !== null ? found : (agySteps > 0 ? Math.round(agyTotal * 10000) / 10000 : null);
 }
 
 /**
- * What the status line last said the session had cost (`<id>.cost.json`, seed/chat-hook.mjs), or null.
+ * What the status line or agy hook last said the session had cost (`<id>.cost.json`,
+ * seed/chat-hook.mjs), or null.
  *
  * Only for the transcript the conversation is on now: an id handed out again, or a pane that moved
  * to another transcript, leaves a figure that belongs to a different session.
@@ -194,7 +238,10 @@ export function liveCostOf(text, transcript) {
     return null;
   }
   const usd = Number(held?.usd);
-  const session = /([^/]+)\.jsonl$/.exec(String(transcript || ''))?.[1] || '';
+  const raw = String(transcript || '');
+  const session = /\/brain\/([^/]+)\/\.system_generated\/logs\/transcript\.jsonl$/.exec(raw)?.[1]
+    || /([^/]+)\.jsonl$/.exec(raw)?.[1]
+    || '';
 
   return Number.isFinite(usd) && usd >= 0 && session && held.sessionId === session ? usd : null;
 }

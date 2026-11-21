@@ -38,7 +38,7 @@ export const LIVE_RELOAD_SAID = ['form', 'unsent', 'typing'];
  * says a newer build is compiling, which the reload waits for rather than loading one about to be replaced.
  */
 export function liveReloadStep({
-  active = 'stable', wanted = 'stable', running = 0, tried = 0, record = null,
+  active = 'stable', wanted = 'stable', running = 0, tried = 0, runningJsHash = '', runningCssHash = '', record = null,
 } = {}) {
   const none = { act: 'none', build: 0, building: false };
   const bound = record?.bound;
@@ -61,7 +61,21 @@ export function liveReloadStep({
   if (active === 'live') {
     const at = Number(running) || 0;
 
-    return at && serving !== at ? { act: 'reload', build: serving, building } : none;
+    if (!at || serving === at) {
+      return none;
+    }
+    const nextJsHash = String(build.jsHash || '');
+    const nextCssHash = String(build.cssHash || '');
+    const nextCss = String(build.css || '');
+
+    // When JS is byte-for-byte identical and only the extracted stylesheet changed, hot-swap CSS in place.
+    if (runningJsHash && nextJsHash && runningJsHash === nextJsHash && nextCss && nextCssHash && nextCssHash !== runningCssHash) {
+      return {
+        act: 'css', build: serving, building, css: nextCss, cssHash: nextCssHash,
+      };
+    }
+
+    return { act: 'reload', build: serving, building };
   }
   if (wanted === 'live' && record.plugin === 'present') {
     return { act: 'retry', build: serving, building };
