@@ -101,6 +101,30 @@ export default {
       return this.record === undefined ? '' : `${ this.release.state } ${ this.record?.release?.version || '' } ${ this.record?.release?.pin?.pin || '' }`;
     },
 
+    /** Why this tab automatically fell back from live to stable, if it did. */
+    fallbackReason() {
+      return String(window?.__devChannel?.fallback || '');
+    },
+
+    /** Live backend status summary when backends are running live or have failed builds. */
+    backendNote() {
+      const b = this.record?.build?.backends;
+
+      if (!b) {
+        return '';
+      }
+      const failed = Object.entries(b.runtime?.failedBuilds || {});
+
+      if (failed.length) {
+        return `Backend live failed (${ failed.map(([k]) => k).join(', ') })`;
+      }
+      if (b.runtime?.active && b.mode?.channel !== 'stable') {
+        return `Backends live (${ b.runtime.active })`;
+      }
+
+      return '';
+    },
+
     /** The live workspace's own page. */
     workspaceTo() {
       return {
@@ -230,6 +254,16 @@ export default {
       data-testid="dev-menu-live-pin"
       :data-stops="String(view.pinStops)"
     >{{ view.pin }}</span>
+    <span
+      v-if="fallbackReason"
+      class="live-menu__pin live-menu__pin--stops"
+      data-testid="dev-menu-live-fallback"
+    >Fell back to stable: {{ fallbackReason }}</span>
+    <span
+      v-if="backendNote"
+      class="live-menu__pin"
+      data-testid="dev-menu-live-backends"
+    >{{ backendNote }}</span>
     <span
       v-if="pinLine"
       class="live-menu__pin live-menu__pin--stops"

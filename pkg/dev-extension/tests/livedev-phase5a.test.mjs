@@ -489,7 +489,7 @@ const DRIVERS = {
   'ensure.ts:ensureCurrent': 'creates the agent objects replaceIfStale orders by version',
 };
 const ORDERED = [
-  'api.ts:ensureSourceConfigMap', 'api.ts:ensureUiAggregatorApi', 'api.ts:ensureUiAggregatorApiService', 'api.ts:ensureVersioned',
+  'api.ts:ensureRules', 'api.ts:ensureSourceConfigMap', 'api.ts:ensureUiAggregatorApi', 'api.ts:ensureUiAggregatorApiService', 'api.ts:ensureVersioned',
   'apps.ts:ensureDefaultApp', 'ensure.ts:replaceIfStale',
 ];
 

@@ -43,6 +43,8 @@ export interface LineLabel {
 
 export interface BackupState {
   repo?: string;
+  login?: string;
+  repos?: string[];
   checkedAt?: string;
   backedUpAt?: string;
   commit?: string;
@@ -149,8 +151,12 @@ export const api = {
   uploadImage: (noteId: string, image: { filename: string; mimetype: string; data: string; thumbnail: string; width: number; height: number }) => call<UploadedImage>(`/notes/${ enc(noteId) }/images`, 'POST', image),
   deleteImage: (id: string) => call<void>(`/images/${ enc(id) }`, 'DELETE'),
 
-  getBackup: () => call<BackupState>('/backup'),
-  backupNow: () => devFetch(strataPath('/backup'), { method: 'POST', body: '{}', timeoutMs: 300_000 }) as Promise<BackupState>,
+  getBackup: (opts?: { repos?: boolean }) => call<BackupState>(opts?.repos ? '/backup?repos=1' : '/backup'),
+  backupNow: (repo?: string) => devFetch(strataPath('/backup'), {
+    method:    'POST',
+    body:      JSON.stringify(repo ? { repo } : {}),
+    timeoutMs: 300_000,
+  }) as Promise<BackupState>,
 
   search: (q?: string, labels?: string) => {
     const params = new URLSearchParams();

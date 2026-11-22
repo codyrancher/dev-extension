@@ -7,6 +7,8 @@ import { computed, onMounted, ref } from 'vue';
 import { api } from '../../strata/api';
 import type { BackupState } from '../../strata/api';
 
+const emit = defineEmits<{ (e: 'configure'): void }>();
+
 const state = ref<BackupState | null>(null);
 const busy = ref(false);
 const failed = ref('');
@@ -105,6 +107,15 @@ const commitUrl = computed(() => (repoUrl.value && state.value?.commit ? `${ rep
       @click="backUp"
     >
       Back up now
+    </button>
+    <button
+      type="button"
+      class="strata-backup__now"
+      :disabled="busy || state?.running"
+      data-testid="strata-backup-configure"
+      @click="emit('configure')"
+    >
+      Change repo
     </button>
   </div>
 </template>

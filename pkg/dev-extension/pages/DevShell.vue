@@ -33,7 +33,8 @@ import DevPopover from '../components/DevPopover.vue';
 import LiveMenu from '../components/LiveMenu.vue';
 import { createWorkspaceAsk, closeCreateWorkspace } from '../create-workspace';
 import { secretPromptState, promptForSecret } from '../secret-prompt';
-import { setSecretKeys } from '../api';
+import { setSecretKeys, probeDevApiHealth } from '../api';
+import { installState, retryClusterInstall } from '../install-state';
 import { readPrefs } from '../prefs';
 import { watch as watchApi } from '../events';
 import { VPN_PATH } from '../vpn';
@@ -54,6 +55,8 @@ export default {
       drawer: false, menu: false, socketsBlocked: false, ownAddress: '',
       showQuickSetup: false,
       secretPrompt:   secretPromptState,
+      install:        installState,
+      healthTimer:    null,
       /**
        * The terminal drawer's conversations, open over the page (GlobalConversations).
        *
@@ -136,6 +139,25 @@ export default {
       return { name: FOCUS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
     },
 
+    /** True when the cluster is on a cold fresh install and dev-api is not serving yet. */
+    blockingSetup() {
+      return this.$route?.query?.['setup-gate'] === '1' || this.install.phase === 'bootstrapping' || this.install.phase === 'needs-admin';
+    },
+
+    installReadyCount() {
+      return this.install.steps.filter((s) => s.status === 'ready').length;
+    },
+
+    installProgressPct() {
+      const total = this.install.steps.length || 1;
+
+      return Math.round((this.installReadyCount / total) * 100);
+    },
+
+    installProblemsList() {
+      return Object.entries(this.install.problems || {}).map(([what, why]) => ({ what, why }));
+    },
+
     host() {
       return window.location.host;
     },
@@ -153,6 +175,12 @@ export default {
       this.drawer = false;
       this.menu = false;
       this.checkQuickSetup();
+    },
+
+    'install.devApiReachable'(ok) {
+      if (ok) {
+        this.checkQuickSetup();
+      }
     },
   },
 
@@ -173,10 +201,19 @@ export default {
       this.socketsBlocked = true;
       this.ownAddress = await rancherOwnAddress(this.$store);
     }
+    if (!this.install.checked) {
+      await probeDevApiHealth();
+    }
+    this.healthTimer = setInterval(() => {
+      if (this.blockingSetup || this.install.phase === 'upgrading' || this.install.phase === 'degraded') {
+        probeDevApiHealth();
+      }
+    }, 5000);
     this.checkQuickSetup();
   },
 
   beforeUnmount() {
+    clearInterval(this.healthTimer);
     this.stopVpn?.();
     this.stopGithubSignin?.();
     document.removeEventListener('keydown', this.onKey);
@@ -200,14 +237,27 @@ export default {
 
         return;
       }
-      const [keys, prefs] = await Promise.all([
-        setSecretKeys().catch(() => null),
-        readPrefs().catch(() => ({})),
-      ]);
+      // Never lock the user in Quick Start while cluster services are still bootstrapping or down.
+      if (!this.install.devApiReachable) {
+        return;
+      }
+      let keys = null;
 
-      if (Array.isArray(keys) && !keys.includes('GH_TOKEN') && !prefs?.setupDone) {
+      try {
+        keys = await setSecretKeys();
+      } catch {
+        return;
+      }
+      const prefs = await readPrefs().catch(() => null);
+
+      if (Array.isArray(keys) && !keys.includes('GH_TOKEN') && prefs && !prefs.setupDone) {
         this.showQuickSetup = true;
       }
+    },
+
+    async retrySetup() {
+      await retryClusterInstall();
+      await probeDevApiHealth();
     },
 
     /** The drawer goes as the list comes: it is a nav entry, and a nav entry leaves the drawer. */
@@ -234,11 +284,11 @@ export default {
 <template>
   <div
     class="dashboard-root dev-root"
-    :class="{ 'dev-root--bare': bare }"
+    :class="{ 'dev-root--bare': bare || blockingSetup }"
   >
     <div class="dashboard-content">
       <header
-        v-if="!bare"
+        v-if="!bare && !blockingSetup"
         class="dev-top"
       >
         <button
@@ -325,7 +375,7 @@ export default {
       </header>
 
       <DevSidebar
-        v-if="!bare"
+        v-if="!bare && !blockingSetup"
         class="default-side-nav dev-nav"
         :class="{ 'dev-nav--open': drawer }"
         @conversations="openConversations"
@@ -361,7 +411,105 @@ export default {
             &times;
           </button>
         </div>
-        <router-view />
+        <div
+          v-if="!blockingSetup && (install.phase === 'upgrading' || install.phase === 'degraded')"
+          class="dev-blocked dev-blocked--upgrade"
+          data-testid="dev-upgrade-banner"
+        >
+          <i :class="install.phase === 'upgrading' ? 'icon icon-spinner icon-spin' : 'icon icon-warning'" />
+          <span>
+            <template v-if="install.phase === 'upgrading'">
+              Updating cluster services… Some actions may pause briefly until rollout completes.
+            </template>
+            <template v-else>
+              Some cluster services reported an issue ({{ installProblemsList.length }}).
+              <template v-if="installProblemsList[0]">
+                {{ installProblemsList[0].what }}: {{ installProblemsList[0].why }}
+              </template>
+            </template>
+          </span>
+          <button
+            type="button"
+            class="btn role-secondary btn-sm"
+            :disabled="install.retrying"
+            @click="retrySetup"
+          >
+            {{ install.retrying ? 'Retrying…' : 'Retry' }}
+          </button>
+        </div>
+
+        <div
+          v-if="blockingSetup"
+          class="dev-bootstrap"
+          data-testid="dev-bootstrap-gate"
+        >
+          <div class="dev-bootstrap__card">
+            <h2>{{ install.phase === 'needs-admin' ? 'Waiting for cluster setup' : 'Setting up Dev Extension…' }}</h2>
+            <p
+              v-if="install.phase === 'needs-admin'"
+              class="dev-bootstrap__lede"
+            >
+              A Rancher administrator needs to open the Dev Extension once to bootstrap its in-cluster services. This page will unlock automatically once setup completes.
+            </p>
+            <template v-else>
+              <p class="dev-bootstrap__lede">
+                Initializing in-cluster services before opening Quick Start. Nothing can fail while we wait for everything to become healthy.
+              </p>
+              <div class="dev-bootstrap__progress">
+                <div class="dev-bootstrap__progress-meta">
+                  <span>{{ installReadyCount }} of {{ install.steps.length }} ready</span>
+                  <span>{{ installProgressPct }}%</span>
+                </div>
+                <div class="dev-bootstrap__bar">
+                  <div
+                    class="dev-bootstrap__bar-fill"
+                    :style="{ width: `${ installProgressPct }%` }"
+                  />
+                </div>
+              </div>
+              <ul class="dev-bootstrap__steps">
+                <li
+                  v-for="s in install.steps"
+                  :key="s.id"
+                  class="dev-bootstrap__step"
+                  :class="`dev-bootstrap__step--${ s.status }`"
+                >
+                  <span class="dev-bootstrap__dot">{{ s.status === 'ready' ? '✓' : s.status === 'failed' ? '!' : s.status === 'running' ? '…' : '·' }}</span>
+                  <div class="dev-bootstrap__info">
+                    <div class="dev-bootstrap__row">
+                      <span class="dev-bootstrap__label">{{ s.label }}</span>
+                      <a
+                        v-if="s.href"
+                        :href="s.href"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="dev-bootstrap__link"
+                        :title="`Open ${ s.resourceLabel } in Rancher`"
+                      >
+                        {{ s.resourceLabel }} <i class="icon icon-external-link" />
+                      </a>
+                    </div>
+                    <span
+                      v-if="s.detail"
+                      class="dev-bootstrap__detail"
+                    >{{ s.detail }}</span>
+                  </div>
+                </li>
+              </ul>
+              <div class="dev-bootstrap__actions">
+                <button
+                  type="button"
+                  class="btn role-secondary btn-sm"
+                  :disabled="install.retrying"
+                  @click="retrySetup"
+                >
+                  {{ install.retrying ? 'Retrying…' : 'Retry setup' }}
+                </button>
+              </div>
+            </template>
+          </div>
+        </div>
+        <router-view v-else />
       </main>
       <!--
         The terminal drawer. `default` rather than a layout of this template's own, because a
@@ -555,6 +703,12 @@ export default {
   font-size:     13px;
   line-height:   1.5;
 
+  &--upgrade {
+    align-items:  center;
+    border-color: var(--dev-accent);
+    background:   var(--accent-btn);
+  }
+
   .icon { color: var(--warning); margin-top: 2px; }
   code { word-break: break-all; }
 
@@ -567,6 +721,130 @@ export default {
     color:       var(--muted);
     font-size:   18px;
     cursor:      pointer;
+  }
+}
+
+.dev-bootstrap {
+  display:         flex;
+  align-items:     center;
+  justify-content: center;
+  padding:         48px var(--dev-space-4);
+
+  &__card {
+    width:         100%;
+    max-width:     520px;
+    padding:       24px;
+    border:        1px solid var(--dev-card-border, var(--border));
+    border-radius: var(--border-radius);
+    background:    var(--dev-card-bg, var(--box-bg));
+
+    h2 {
+      margin:    0 0 var(--dev-space-2);
+      font-size: 18px;
+    }
+  }
+
+  &__lede {
+    margin:      0 0 var(--dev-space-4);
+    font-size:   13px;
+    line-height: 1.5;
+    color:       var(--muted);
+  }
+
+  &__progress {
+    margin-bottom: var(--dev-space-4);
+  }
+
+  &__progress-meta {
+    display:         flex;
+    justify-content: space-between;
+    font-size:       12px;
+    color:           var(--muted);
+    margin-bottom:   6px;
+  }
+
+  &__bar {
+    height:        6px;
+    border-radius: 999px;
+    background:    var(--border);
+    overflow:      hidden;
+  }
+
+  &__bar-fill {
+    height:        100%;
+    border-radius: 999px;
+    background:    var(--dev-accent);
+    transition:    width 0.25s ease;
+  }
+
+  &__steps {
+    display:        flex;
+    flex-direction: column;
+    gap:            var(--dev-space-3);
+    margin:         0 0 var(--dev-space-4);
+    padding:        0;
+    list-style:     none;
+  }
+
+  &__step {
+    display:     flex;
+    align-items: flex-start;
+    gap:         var(--dev-space-2);
+    font-size:   13px;
+
+    &--ready .dev-bootstrap__dot { color: var(--success); }
+    &--failed .dev-bootstrap__dot { color: var(--error); }
+    &--failed .dev-bootstrap__detail { color: var(--error); }
+    &--running .dev-bootstrap__dot { color: var(--dev-accent); }
+  }
+
+  &__info {
+    flex:           1 1 auto;
+    min-width:      0;
+    display:        flex;
+    flex-direction: column;
+    gap:            2px;
+  }
+
+  &__row {
+    display:     flex;
+    align-items: baseline;
+    gap:         var(--dev-space-2);
+    flex-wrap:   wrap;
+  }
+
+  &__label {
+    font-weight: 500;
+    color:       var(--body-text);
+  }
+
+  &__link {
+    margin-left:     auto;
+    font-size:       11px;
+    font-family:     monospace;
+    color:           var(--dev-accent);
+    text-decoration: none;
+
+    &:hover { text-decoration: underline; }
+  }
+
+  &__dot {
+    width:       16px;
+    text-align:  center;
+    font-weight: 700;
+    color:       var(--muted);
+    flex-shrink: 0;
+  }
+
+  &__detail {
+    font-size:   12px;
+    line-height: 1.4;
+    color:       var(--muted);
+  }
+
+  &__actions {
+    display:         flex;
+    justify-content: flex-end;
   }
 }
 

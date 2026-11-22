@@ -35,7 +35,100 @@ const filtering = computed(() => !!(notesStore.searchQuery.trim() || notesStore.
 const empty = computed(() => notesStore.sortedNotes.length === 0);
 const showBackupPrompt = ref(false);
 const backupBusy = ref(false);
-const backupRepo = ref('');
+const backupLogin = ref('');
+const backupRepos = ref<string[]>([]);
+const backupMode = ref<'existing' | 'create'>('create');
+const selectedRepo = ref('');
+const repoMenuOpen = ref(false);
+const repoActiveIdx = ref(-1);
+const newRepoName = ref('notes');
+const backupError = ref('');
+const backupKey = ref(0);
+
+const filteredBackupRepos = computed(() => {
+  const q = selectedRepo.value.trim().toLowerCase();
+
+  if (!q) {
+    return backupRepos.value;
+  }
+
+  return backupRepos.value.filter((r) => r.toLowerCase().includes(q));
+});
+
+function pickExistingRepo(repo: string) {
+  selectedRepo.value = repo;
+  repoMenuOpen.value = false;
+  repoActiveIdx.value = -1;
+}
+
+function onRepoKeydown(e: KeyboardEvent) {
+  const list = filteredBackupRepos.value;
+
+  if (e.key === 'Escape') {
+    repoMenuOpen.value = false;
+
+    return;
+  }
+  if (!list.length) {
+    return;
+  }
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    repoMenuOpen.value = true;
+    repoActiveIdx.value = (repoActiveIdx.value + 1) % list.length;
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    repoMenuOpen.value = true;
+    repoActiveIdx.value = repoActiveIdx.value <= 0 ? list.length - 1 : repoActiveIdx.value - 1;
+  } else if (e.key === 'Enter' && repoMenuOpen.value && repoActiveIdx.value >= 0) {
+    e.preventDefault();
+    pickExistingRepo(list[repoActiveIdx.value]);
+  }
+}
+
+function closeRepoMenuLater() {
+  setTimeout(() => {
+    repoMenuOpen.value = false;
+  }, 150);
+}
+
+const chosenBackupRepo = computed(() => {
+  if (backupMode.value === 'existing') {
+    return selectedRepo.value.trim();
+  }
+  const name = newRepoName.value.trim().replace(/^\/+|\/+$/g, '');
+
+  if (!name) {
+    return '';
+  }
+
+  return name.includes('/') ? name : (backupLogin.value ? `${ backupLogin.value }/${ name }` : '');
+});
+
+const repoValid = computed(() => /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(chosenBackupRepo.value));
+
+async function openBackupPrompt() {
+  backupError.value = '';
+  const backup = await api.getBackup({ repos: true }).catch(() => null);
+
+  backupLogin.value = backup?.login || (backup?.repo?.includes('/') ? backup.repo.split('/')[0] : '');
+  backupRepos.value = backup?.repos || [];
+
+  const current = backup?.repo || '';
+
+  if (current && backupRepos.value.includes(current)) {
+    backupMode.value = 'existing';
+    selectedRepo.value = current;
+  } else if (backupRepos.value.length && !current) {
+    backupMode.value = 'existing';
+    selectedRepo.value = backupRepos.value[0];
+  } else {
+    backupMode.value = 'create';
+    newRepoName.value = current.includes('/') ? current.split('/')[1] : 'notes';
+    selectedRepo.value = backupRepos.value[0] || '';
+  }
+  showBackupPrompt.value = true;
+}
 
 onMounted(async() => {
   await loadStrata(true);
@@ -45,26 +138,32 @@ onMounted(async() => {
   }
   if (!STRATA_STORE) {
     const forced = route.value?.query?.['notes-backup-prompt'] === '1';
-    const [prefs, backup] = await Promise.all([
-      readPrefs().catch(() => ({})),
-      api.getBackup().catch(() => null),
-    ]);
+    const prefs = await readPrefs().catch(() => ({}));
 
-    backupRepo.value = backup?.repo || '';
     if (forced || !prefs?.notesBackup) {
-      showBackupPrompt.value = true;
+      await openBackupPrompt();
     }
   }
 });
 
 async function chooseNotesBackup(enable: boolean) {
   backupBusy.value = true;
+  backupError.value = '';
   try {
     await patchPrefs([{ op: 'set', path: 'notesBackup', value: enable ? 'enabled' : 'disabled' }]).catch(() => {});
     if (enable) {
-      await api.backupNow().catch(() => {});
+      const res = await api.backupNow(chosenBackupRepo.value);
+
+      if (res?.result === 'failed' && res?.error) {
+        backupError.value = res.error;
+
+        return;
+      }
+      backupKey.value++;
     }
     showBackupPrompt.value = false;
+  } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
+    backupError.value = e?.message || String(e);
   } finally {
     backupBusy.value = false;
   }
@@ -163,13 +262,17 @@ function handleLabelClick(labelId: string) {
           @label-click="handleLabelClick"
         />
       </div>
-      <StrataBackup v-if="!STRATA_STORE" />
+      <StrataBackup
+        v-if="!STRATA_STORE"
+        :key="backupKey"
+        @configure="openBackupPrompt"
+      />
     </div>
     <UndoToast />
     <DevModal
       v-if="showBackupPrompt"
       title="Back up your notes?"
-      width="480px"
+      width="500px"
       @close="chooseNotesBackup(false)"
     >
       <div
@@ -177,27 +280,113 @@ function handleLabelClick(labelId: string) {
         data-testid="notes-backup-prompt"
       >
         <p>
-          Your notes are stored on this Rancher cluster (not just your browser) and stay private here by default.
+          Your notes are stored on this Rancher cluster and stay private here by default.
+          To also back them up daily to GitHub, select an existing private repository or create a new one.
         </p>
-        <p v-if="backupRepo">
-          If you enable daily backup, the extension will automatically create a private GitHub repository named <code class="strata-page__code">{{ backupRepo }}</code> (after the notes engine) and commit changes once a day.
+
+        <template v-if="backupLogin">
+          <div class="strata-page__backup-modes">
+            <label class="strata-page__backup-mode">
+              <input
+                v-model="backupMode"
+                type="radio"
+                value="existing"
+              >
+              <span>Use an existing private repository</span>
+            </label>
+            <label class="strata-page__backup-mode">
+              <input
+                v-model="backupMode"
+                type="radio"
+                value="create"
+              >
+              <span>Create a new private repository</span>
+            </label>
+          </div>
+
+          <div
+            v-if="backupMode === 'existing'"
+            class="strata-page__backup-field strata-page__backup-combo"
+          >
+            <input
+              v-model="selectedRepo"
+              type="text"
+              class="strata-page__backup-input"
+              placeholder="Search private repositories or enter owner/repo…"
+              autocomplete="off"
+              role="combobox"
+              :aria-expanded="repoMenuOpen && filteredBackupRepos.length > 0"
+              aria-autocomplete="list"
+              aria-label="Existing private repository"
+              data-testid="notes-backup-select"
+              @focus="repoMenuOpen = true"
+              @input="repoMenuOpen = true; repoActiveIdx = -1"
+              @blur="closeRepoMenuLater"
+              @keydown="onRepoKeydown"
+            >
+            <ul
+              v-if="repoMenuOpen && filteredBackupRepos.length"
+              class="strata-page__backup-dropdown"
+              role="listbox"
+              data-testid="notes-backup-options"
+            >
+              <li
+                v-for="(r, idx) in filteredBackupRepos"
+                :key="r"
+                role="option"
+                :aria-selected="r === selectedRepo"
+                class="strata-page__backup-option"
+                :class="{ 'strata-page__backup-option--active': idx === repoActiveIdx || r === selectedRepo }"
+                @mousedown.prevent="pickExistingRepo(r)"
+              >
+                {{ r }}
+              </li>
+            </ul>
+          </div>
+
+          <div
+            v-else
+            class="strata-page__backup-field strata-page__backup-create"
+          >
+            <span class="strata-page__backup-owner">{{ backupLogin }} /</span>
+            <input
+              v-model="newRepoName"
+              type="text"
+              class="strata-page__backup-input"
+              placeholder="notes"
+              aria-label="New repository name"
+              data-testid="notes-backup-new-repo"
+            >
+          </div>
+
+          <p class="strata-page__backup-note">
+            Notes are only ever written to a private repository. You can change this or back up manually anytime at the bottom of Notes.
+          </p>
+        </template>
+        <p
+          v-else
+          class="strata-page__backup-note"
+        >
+          Connect GitHub in <strong>Settings</strong> first to choose or create a private backup repository.
         </p>
-        <p v-else>
-          Once GitHub is connected in <strong>Settings</strong>, daily backup automatically creates a private <code class="strata-page__code">strata</code> repository on your GitHub account and commits changes once a day.
-        </p>
-        <p class="strata-page__backup-note">
-          You can change this or trigger a backup anytime at the bottom of Notes.
+
+        <p
+          v-if="backupError"
+          class="strata-page__backup-error"
+          role="alert"
+        >
+          {{ backupError }}
         </p>
       </div>
       <template #footer>
         <RcButton
           variant="primary"
           size="small"
-          :disabled="backupBusy || !backupRepo"
+          :disabled="backupBusy || !repoValid"
           data-testid="notes-backup-accept"
           @click="chooseNotesBackup(true)"
         >
-          {{ backupBusy ? 'Enabling…' : 'Enable daily backup' }}
+          {{ backupBusy ? 'Saving…' : (backupMode === 'create' ? 'Create & enable backup' : 'Enable daily backup') }}
         </RcButton>
         <RcButton
           variant="secondary"
@@ -266,6 +455,82 @@ function handleLabelClick(labelId: string) {
   &__backup-note {
     font-size: 12px;
     color:     var(--muted);
+  }
+
+  &__backup-modes {
+    display:        flex;
+    flex-direction: column;
+    gap:            var(--dev-space-2);
+  }
+
+  &__backup-mode {
+    display:     inline-flex;
+    align-items: center;
+    gap:         var(--dev-space-2);
+    font-size:   13px;
+    cursor:      pointer;
+  }
+
+  &__backup-field {
+    display:     flex;
+    align-items: center;
+    gap:         var(--dev-space-2);
+  }
+
+  &__backup-combo {
+    display:        flex;
+    flex-direction: column;
+    gap:            4px;
+    align-items:    stretch;
+  }
+
+  &__backup-dropdown {
+    max-height:    180px;
+    overflow-y:    auto;
+    margin:        0;
+    padding:       4px 0;
+    list-style:    none;
+    background:    var(--dropdown-bg, var(--box-bg));
+    border:        1px solid var(--border);
+    border-radius: var(--dev-r-ctl);
+  }
+
+  &__backup-option {
+    padding:     6px 10px;
+    font-size:   13px;
+    font-family: monospace;
+    color:       var(--body-text);
+    cursor:      pointer;
+
+    &:hover,
+    &--active {
+      background: color-mix(in srgb, var(--dev-accent) 16%, transparent);
+      color:      var(--dev-accent);
+    }
+  }
+
+  &__backup-owner {
+    color:       var(--muted);
+    font-family: monospace;
+    font-size:   13px;
+    white-space: nowrap;
+  }
+
+  &__backup-input {
+    flex:          1 1 auto;
+    min-width:     0;
+    padding:       6px 10px;
+    border:        1px solid var(--border);
+    border-radius: var(--dev-r-ctl);
+    background:    var(--input-bg);
+    color:         var(--input-text);
+    font-size:     13px;
+  }
+
+  &__backup-error {
+    margin:    0;
+    color:     var(--error);
+    font-size: 12px;
   }
 
   &__code {

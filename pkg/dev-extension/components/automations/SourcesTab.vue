@@ -13,17 +13,10 @@ import { RcButton } from '@components/RcButton';
 import Facts from '../ui/Facts.vue';
 import Section from '../../design/Section.vue';
 import { watch } from '../../events';
+import { DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE } from '../../config/constants';
 import {
   EVENTS_PATH, pollNow, setMutes, near, stamp
 } from '../../automations';
-
-const SET_WORDS = [
-  ['assigned', 'assigned to you', 'issues and pull requests'],
-  ['requested', 'asking for your review', 'directly, as My Work counts it'],
-  ['reviewed', 'reviewed by you and still open', 'so a push or a reply after your review is seen'],
-  ['authored', 'yours and open', 'your own pull requests'],
-  ['workspaces', 'only a workspace is about', 'watched for that workspace\'s stage'],
-];
 
 export default {
   name: 'SourcesTab',
@@ -61,15 +54,50 @@ export default {
       return this.data?.mutes || [];
     },
 
-    /** The four sets and how many items each holds, in words. */
-    sets() {
-      const counts = this.github.counts || {};
+    githubTokenTo() {
+      return {
+        name:   SETTINGS_ROUTE,
+        params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER },
+        hash:   '#GH_TOKEN',
+      };
+    },
 
-      return SET_WORDS
-        .filter(([key]) => typeof counts[key] === 'number' && (key !== 'workspaces' || counts[key] > 0))
-        .map(([key, what, why]) => ({
-          key, n: counts[key], what, why
-        }));
+    githubStatus() {
+      if (this.github.ok === false) {
+        return this.github.error || 'Error';
+      }
+      if (this.github.login) {
+        return `Connected (@${ this.github.login })`;
+      }
+
+      return this.github.at ? 'Connected' : 'Waiting for first sync';
+    },
+
+    stagesStatus() {
+      if (this.stages.live) {
+        return 'Live';
+      }
+      if (this.stages.error) {
+        return `Degraded (${ this.stages.error })`;
+      }
+
+      return 'Polling';
+    },
+
+    k8sStatus() {
+      const unresolved = (this.kubernetes.unresolved || []).length;
+      const watches = this.kubernetes.watches || [];
+
+      if (unresolved) {
+        return `${ unresolved } unresolved`;
+      }
+      if (!watches.length) {
+        return 'Idle (no resource triggers)';
+      }
+
+      return watches.every((w) => w.live)
+        ? `Live (${ watches.length } watched)`
+        : `Connecting (${ watches.length } watched)`;
     },
 
     /** Workspaces the log has seen, for the mute picker, the noisiest first. */
@@ -89,6 +117,7 @@ export default {
   mounted() {
     this.unwatch = watch(EVENTS_PATH, (value) => {
       this.data = value;
+      this.now = Date.now();
     }, { every: 5000 });
     this.clock = setInterval(() => {
       this.now = Date.now();
@@ -164,13 +193,14 @@ export default {
       <template #title>
         <span class="source__dot" />GitHub
       </template>
-      <template #badges>
-        <span
-          v-if="github.login"
-          class="source__who"
-        >@{{ github.login }}</span>
-      </template>
       <template #actions>
+        <router-link
+          :to="githubTokenTo"
+          class="source__cfg"
+          data-testid="source-github-settings"
+        >
+          Configure token
+        </router-link>
         <RcButton
           variant="tertiary"
           size="small"
@@ -179,44 +209,21 @@ export default {
           data-testid="automation-poll"
           @click="readNow"
         >
-          {{ reading ? 'Reading' : 'Read now' }}
+          {{ reading ? 'Updating' : 'Update now' }}
         </RcButton>
       </template>
-      <p class="source__what">
-        Polls your open issues and pull requests every three minutes and reads updated items in full.
-      </p>
-      <Banner
-        v-if="github.ok === false"
-        color="warning"
-        :label="github.error"
-      />
-      <ul
-        v-if="sets.length"
-        class="source__sets"
-      >
-        <li
-          v-for="set in sets"
-          :key="set.key"
-        >
-          <strong>{{ set.n }}</strong> {{ set.what }} <span class="text-muted">- {{ set.why }}</span>
-        </li>
-      </ul>
       <Facts layout="tiles">
         <div>
-          <dt>Last read</dt>
-          <dd>{{ github.at ? `${ stamp(github.at) } (${ near(github.at, now) })` : 'not yet' }}</dd>
+          <dt>Status</dt>
+          <dd :class="{ 'source__err': github.ok === false }">{{ githubStatus }}</dd>
         </div>
         <div>
-          <dt>Next</dt>
-          <dd>{{ github.next ? near(github.next, now) : '-' }}</dd>
+          <dt>Last update</dt>
+          <dd>{{ github.at ? `${ stamp(github.at) } (${ near(github.at, now) })` : 'Not yet' }}</dd>
         </div>
-        <div v-if="typeof github.read === 'number'">
-          <dt>That read</dt>
-          <dd>{{ github.read }} read in full{{ github.full ? ' (the regular full pass)' : '' }}, {{ github.found || 0 }} event{{ github.found === 1 ? '' : 's' }}</dd>
-        </div>
-        <div v-if="github.rate">
-          <dt>Rate limit</dt>
-          <dd>{{ github.rate.remaining }} left, resets {{ near(github.rate.resetAt, now) }}</dd>
+        <div>
+          <dt>Next update</dt>
+          <dd>{{ github.next ? near(github.next, now) : '—' }}</dd>
         </div>
       </Facts>
     </Section>
@@ -229,24 +236,18 @@ export default {
       <template #title>
         <span class="source__dot" />Workspace stages
       </template>
-      <template #badges>
-        <span class="source__who">{{ stages.live ? 'live' : 'read every minute' }}</span>
-      </template>
-      <p class="source__what">
-        Emits an event whenever a workspace's stage changes.
-      </p>
       <Facts layout="tiles">
-        <div v-if="stages.since">
-          <dt>Watching since</dt>
-          <dd>{{ stamp(stages.since) }}</dd>
+        <div>
+          <dt>Status</dt>
+          <dd :class="{ 'source__err': !stages.live && stages.error }">{{ stagesStatus }}</dd>
         </div>
-        <div v-if="stages.at">
-          <dt>Last read</dt>
-          <dd>{{ near(stages.at, now) }}</dd>
+        <div>
+          <dt>Last update</dt>
+          <dd>{{ stages.at ? near(stages.at, now) : (stages.since ? stamp(stages.since) : '—') }}</dd>
         </div>
-        <div v-if="!stages.live && stages.error">
-          <dt>Watch</dt>
-          <dd>{{ stages.error }}</dd>
+        <div>
+          <dt>Next update</dt>
+          <dd>{{ stages.live ? 'Real-time' : 'Every minute' }}</dd>
         </div>
       </Facts>
     </Section>
@@ -259,33 +260,20 @@ export default {
       <template #title>
         <span class="source__dot" />Kubernetes
       </template>
-      <template #badges>
-        <span class="source__who">{{ kubernetes.watches.length ? `${ kubernetes.watches.length } watched` : 'nothing watched' }}</span>
-      </template>
-      <p class="source__what">
-        Watches Kubernetes resources referenced by resource-triggered automations.
-      </p>
-      <ul
-        v-if="kubernetes.watches.length || (kubernetes.unresolved || []).length"
-        class="source__watches"
-      >
-        <li
-          v-for="w in kubernetes.watches"
-          :key="w.path"
-        >
-          <code>{{ w.path }}</code>
-          <span :class="w.live ? 'source__ok' : 'source__err'">{{ w.live ? 'live' : (w.error || 'connecting') }}</span>
-          <span class="text-muted">for {{ w.automations.join(', ') }}</span>
-        </li>
-        <li
-          v-for="u in kubernetes.unresolved || []"
-          :key="`${ u.automation }-${ u.type }`"
-        >
-          <code>{{ u.type }}</code>
-          <span class="source__err">{{ u.error }}</span>
-          <span class="text-muted">for {{ u.automation }}</span>
-        </li>
-      </ul>
+      <Facts layout="tiles">
+        <div>
+          <dt>Status</dt>
+          <dd :class="{ 'source__err': (kubernetes.unresolved || []).length }">{{ k8sStatus }}</dd>
+        </div>
+        <div>
+          <dt>Last update</dt>
+          <dd>{{ kubernetes.watches.length ? 'Live watch' : '—' }}</dd>
+        </div>
+        <div>
+          <dt>Next update</dt>
+          <dd>{{ kubernetes.watches.length ? 'Real-time' : '—' }}</dd>
+        </div>
+      </Facts>
     </Section>
 
     <Section
@@ -364,6 +352,16 @@ export default {
   &--bad &__dot { background: var(--error); }
 
   &__who { color: var(--muted); font-size: 13px; }
+
+  &__cfg {
+    color:           var(--dev-accent);
+    font-size:       12px;
+    font-weight:     500;
+    text-decoration: none;
+    white-space:     nowrap;
+
+    &:hover { text-decoration: underline; }
+  }
 
   &__what { margin: 0; color: var(--muted); font-size: 13px; max-width: 900px; }
 

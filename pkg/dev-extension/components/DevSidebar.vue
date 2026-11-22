@@ -223,8 +223,14 @@ export default {
       // The event socket's unwatch for the workspace registrar.
       stopRegistrar: null,
       stopStats:     null,
-      /** `{ memTotal, memUsed, diskTotal, diskUsed, ok }`, or null until the first answer. */
-      stats:         null,
+      /** `{ memTotal, memUsed, diskTotal, diskUsed, ok }`, seeded from localStorage cache so bars never pop. */
+      stats:         (() => {
+        try {
+          return JSON.parse(localStorage.getItem('dev.systemStats') || 'null');
+        } catch {
+          return null;
+        }
+      })(),
       stopUsage:     null,
       /** dev-api's `/system/usage`: Claude and agy plan windows, seeded from localStorage cache. */
       usage:         (() => {
@@ -542,15 +548,26 @@ export default {
     // tab rather than a timer per tab. Ten seconds is the floor dev-api reads it at; it is
     // pushed only when one of the numbers has actually moved.
     this.stopStats = watch('/system/stats', (seen) => {
-      this.stats = seen || null;
+      if (seen?.ok) {
+        this.stats = seen;
+        try {
+          localStorage.setItem('dev.systemStats', JSON.stringify(seen));
+        } catch {}
+      }
     }, { every: 10000 });
     // The plan's usage, the same way. dev-api asks Anthropic at most every five minutes whatever
     // this asks, so the minute here is only how soon a new number is seen.
     this.stopUsage = watch('/system/usage', (seen) => {
       if (seen?.claude?.week || seen?.agy?.week) {
-        this.usage = seen;
+        const merged = {
+          ...(this.usage || {}),
+          ...(seen.claude?.week ? { claude: seen.claude } : {}),
+          ...(seen.agy?.week ? { agy: seen.agy } : {}),
+        };
+
+        this.usage = merged;
         try {
-          localStorage.setItem('dev.planUsage', JSON.stringify(seen));
+          localStorage.setItem('dev.planUsage', JSON.stringify(merged));
         } catch {}
       }
     }, { every: 60000 });

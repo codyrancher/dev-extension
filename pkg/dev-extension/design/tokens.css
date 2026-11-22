@@ -258,8 +258,28 @@ body {
   --active:             var(--dev-accent);
 }
 
-/* Consistent active tab across every Dev page (desktop and mobile): subtle accent tint + 2px bar,
-   never a solid accent fill that competes with primary buttons. */
+/* Consistent active tab and clean borderless tab container across every Dev page (desktop and mobile):
+   flush-aligned tab strip with a single 1px bottom rule, subtle accent tint + 2px active bar,
+   and no nested double-borders around tables inside tab panels. */
+.dev-root .tabs.horizontal {
+  border:        0 !important;
+  border-bottom: 1px solid var(--dev-card-border) !important;
+  padding:       0 !important;
+  gap:           var(--dev-space-2);
+  background:    transparent;
+}
+
+.dev-root .tabs.horizontal li.tab {
+  border:        0 !important;
+  background:    transparent;
+  margin-bottom: -1px;
+}
+
+.dev-root .tabs.horizontal li.tab a {
+  border-radius: var(--dev-r-ctl) var(--dev-r-ctl) 0 0;
+  padding:       8px 14px;
+}
+
 .dev-root .tabs.horizontal li.tab:not(.active) a {
   color: var(--input-label);
 }
@@ -269,9 +289,27 @@ body {
 }
 
 .dev-root .tabs.horizontal li.tab.active a {
-  background-color: color-mix(in srgb, var(--dev-accent) 14%, transparent);
+  background-color: color-mix(in srgb, var(--dev-accent) 12%, transparent);
   color:            var(--dev-accent);
   font-weight:      600;
+  box-shadow:       inset 0 -2px 0 var(--dev-accent);
+}
+
+.dev-root .tabbed > .tab-container,
+.dev-root .tab-container {
+  border:     0 !important;
+  background: transparent !important;
+  padding:    var(--dev-space-5) 0 0 !important;
+}
+
+/* Remove Rancher's extra SortableTable outline on desktop too, leaving one crisp 1px card border. */
+.dev-root table.sortable-table {
+  outline:         none !important;
+  border:          1px solid var(--dev-card-border);
+  border-radius:   var(--dev-card-radius);
+  border-collapse: separate;
+  border-spacing:  0;
+  overflow:        hidden;
 }
 
 /* Reserve a stable 1em x 1em box for icon-font glyphs so buttons, carets, headers and nav rows

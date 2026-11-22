@@ -315,14 +315,19 @@ async function sayLoaded(release: Json): Promise<void> {
   if (CHANNEL === 'live' || loadsSaid.has(key)) {
     return;
   }
-  loadsSaid.add(key);
   const now = await readReleaseRecord();
   const record = now.record;
 
-  if (!record || record.version !== OUR_VERSION || record.state !== 'installed' || record.loadedAt) {
+  if (!record || record.version !== OUR_VERSION || record.state !== 'installed') {
+    return;
+  }
+  if (record.loadedAt) {
+    loadsSaid.add(key);
+
     return;
   }
   if (await writeReleaseRecord(now.configMap, releaseInstallData(now.configMap?.data, { ...record, loadedAt: new Date().toISOString(), loadedBy: RELEASE_INSTALL_TAB }))) {
+    loadsSaid.add(key);
     step('loaded', `the first page of ${ OUR_VERSION } since it was installed`);
   }
 }

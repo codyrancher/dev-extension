@@ -1,5 +1,7 @@
 import { IPlugin } from '@shell/core/types';
-import { installDevResources } from './api';
+import { isAdminUser } from '@shell/store/type-map';
+import { installDevResources, probeDevApiHealth } from './api';
+import { markNeedsAdmin } from './install-state';
 import { whenLoggedIn } from './dashboard-app';
 import { BLANK_CLUSTER, DEV_PRODUCT, WORKSPACES_ROUTE } from './config/constants';
 
@@ -58,7 +60,29 @@ function devProduct($plugin: IPlugin, store: any) {
    * extension is served there, and a local login does not initialize them again.
    */
   whenLoggedIn(() => {
-    installDevResources(store).catch(() => {});
+    const run = () => {
+      let admin = true;
+
+      try {
+        if (store?.state?.managementReady) {
+          admin = !!isAdminUser(store.getters);
+        }
+      } catch {
+        admin = true;
+      }
+      if (!admin) {
+        probeDevApiHealth().then((ok) => {
+          if (!ok) {
+            markNeedsAdmin();
+          }
+        }).catch(() => {});
+
+        return;
+      }
+      installDevResources(store).catch(() => {});
+    };
+
+    run();
   });
 
 }

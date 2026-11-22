@@ -9783,12 +9783,18 @@ function gitBlobSha(bytes) {
   return crypto.createHash('sha1').update(`blob ${ bytes.length }\0`).update(bytes).digest('hex');
 }
 
-function strataBackupRepo(login) {
-  return (process.env.STRATA_BACKUP_REPO || '').trim() || (login ? `${ login }/strata` : '');
+function strataBackupRepo(login, chosen = '') {
+  const pick = String(chosen || '').trim();
+
+  if (pick) {
+    return pick.includes('/') ? pick : (login ? `${ login }/${ pick }` : '');
+  }
+
+  return (strataBackupState().repo || '').trim() || (process.env.STRATA_BACKUP_REPO || '').trim() || (login ? `${ login }/strata` : '');
 }
 
 /** Back up now, or join the backup already running. Resolves with what backup.json says after. */
-function strataBackupNow(reason = 'scheduled') {
+function strataBackupNow(reason = 'scheduled', chosenRepo = '') {
   strataBackingUp ||= (async() => {
     const before = strataBackupState();
     const at = new Date().toISOString();
@@ -9796,16 +9802,15 @@ function strataBackupNow(reason = 'scheduled') {
 
     try {
       const backup = strataBackupFiles(await strataDb());
+      const login = chosenRepo || backup.live || before.backedUpAt ? await githubViewer() : '';
+      const repo = strataBackupRepo(login, chosenRepo);
 
       // Nothing to back up, unless there was before: then emptying it is a change to commit.
       if (!backup.live && !before.backedUpAt) {
         next = {
-          ...before, checkedAt: at, result: 'empty', error: ''
+          ...before, ...(repo ? { repo } : {}), checkedAt: at, result: 'empty', error: ''
         };
       } else {
-        const login = await githubViewer();
-        const repo = strataBackupRepo(login);
-
         if (!repo) {
           throw failure(503, 'The GitHub token could not be read, so there is no repository to back up to.');
         }
@@ -9867,18 +9872,28 @@ async function strataBackupTick() {
 }
 
 /** What the page shows about backups: the last one, where to, when the next is due. */
-async function strataBackupAnswer() {
+async function strataBackupAnswer(url = null) {
   const state = strataBackupState();
   const last = Date.parse(state.checkedAt || '') || 0;
+  const login = await githubViewer().catch(() => '');
   let repo = state.repo || '';
 
   if (!repo) {
-    repo = strataBackupRepo(await githubViewer().catch(() => ''));
+    repo = strataBackupRepo(login);
+  }
+  let repos;
+
+  if (url?.searchParams?.get('repos') === '1' && login) {
+    const res = await ghAnswer('GET', '/user/repos?visibility=private&sort=updated&per_page=100').catch(() => null);
+
+    repos = Array.isArray(res?.body) ? res.body.map((r) => r.full_name).filter(Boolean) : [];
   }
 
   return {
     ...state,
     repo,
+    login,
+    ...(repos ? { repos } : {}),
     running: !!strataBackingUp,
     dueAt:   new Date((last || Date.now()) + (state.result === 'failed' ? STRATA_BACKUP_RETRY_MS : last && state.result !== 'empty' ? STRATA_BACKUP_EVERY_MS : 0)).toISOString(),
   };
@@ -11542,9 +11557,9 @@ const routes = [
   ['GET', /^\/strata\/labels\/([\w-]+)\/line-labels$/, withStrata((db, m) => strataLabelLines(db, m[1]))],
   ['DELETE', /^\/strata\/line-labels\/([\w-]+)$/, withStrata((db, m) => strataRemoveLineLabel(db, m[1]))],
   ['DELETE', /^\/strata\/images\/([\w-]+)$/, withStrata((db, m) => strataDeleteImage(db, m[1]))],
-  ['GET', /^\/strata\/backup$/, () => strataBackupAnswer()],
-  ['POST', /^\/strata\/backup$/, async() => {
-    await strataBackupNow('asked');
+  ['GET', /^\/strata\/backup$/, (m, url) => strataBackupAnswer(url)],
+  ['POST', /^\/strata\/backup$/, async(m, url, body) => {
+    await strataBackupNow('asked', body?.repo || '');
 
     return strataBackupAnswer();
   }],

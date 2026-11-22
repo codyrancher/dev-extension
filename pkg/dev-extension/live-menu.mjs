@@ -119,10 +119,12 @@ export function liveMenuView({
   }
   // Nothing holds the slot, or it is moving: dev-api brings it up on lte-live within a minute, whatever any page does.
   if (!held) {
+    const why = String(record?.always?.error || record?.always?.why || '').slice(0, LIVE_MENU_ERROR_MAX);
+
     view.kind = 'starting';
-    view.tone = 'busy';
+    view.tone = record?.always?.error ? 'failed' : 'busy';
     view.title = 'Live dev';
-    view.detail = 'dev-api is starting the live build';
+    view.detail = why || 'dev-api is starting the live build';
 
     return view;
   }
@@ -150,6 +152,8 @@ export function liveMenuView({
     view.detail = `ok #${ serving } · building #${ newest }`;
   } else if (newest > serving && state === 'failed') {
     view.detail = `ok #${ serving } · #${ newest } failed${ error ? `: ${ error }` : '' }`;
+  } else if (state === 'waiting' && build.why) {
+    view.detail = `ok #${ serving } · waiting: ${ String(build.why).slice(0, LIVE_MENU_ERROR_MAX) }`;
   } else if (record.plugin === 'absent') {
     view.detail = `ok #${ serving } · making the live UIPlugin`;
   } else {

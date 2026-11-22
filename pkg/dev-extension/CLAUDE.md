@@ -140,6 +140,22 @@ methods, which Chrome refuses ("Illegal invocation") and node allows (refactor-p
   `tests/page-write-sites.mjs` (step C4's table) begins with `if (CHANNEL === 'live') { return; }`, with
   `CHANNEL` from `channel.ts`: a branch's version can be higher than the release's, so the version order
   would let it win. A new installer gets the same first line; `tests/livedev-phase2.test.mjs` holds it.
+
+## Install, upgrade, first-run & live-dev standards
+
+Every change to this extension must be evaluated against three user journeys before shipping:
+
+1. **Fresh installs & upgrades (`install-state.ts`, `api.ts`, `release-install.ts`)**:
+   - Every cluster reconciler must be version-ordered (`VERSION_LABEL` + `installPinned`), conflict-safe, and report failures into `installState` via `noteInstall` — never swallow errors silently.
+   - Never let the UI open blocking modals (such as `QuickSetupModal`) or trigger writes before `installState.devApiReachable` is confirmed; show live bootstrap/upgrade progress and disable or gate actions that would fail mid-rollout.
+   - Non-admin users on an uninitialized cluster must see a clear waiting state instead of 403 storms.
+2. **Seamless first start & first use (`QuickSetupModal.vue`, `SecretPromptModal.vue`, `Strata.vue`)**:
+   - Keep Quick Start strictly minimal (only what is required to start code fixes and PR reviews) and clearly explain *why* each credential/setting is needed and *where* it is stored.
+   - Optional integrations (Jira, Figma, Confluence, VPN, Notes backup) must prompt on demand at first use with direct token-creation links and required scopes — never dump users in Settings.
+   - New features must default safely on fresh installs (automations disabled by default, personal/cost automations omitted, Notes local until opted in).
+3. **Live dev safety (`live-feed.ts`, `live-menu.mjs`, `channel.ts`)**:
+   - Live dev status, waiting/stall reasons, fallback causes, and backend live states must always be visible in the UI — never leave a user staring at a silent hang or mystery reload.
+   - Test both standard mode (`e2e/run.mjs --channel live`) and first-run onboarding (`e2e/specs/09-first-run.mjs`) before shipping.
 - **An installer that orders by version reads the release pin** (`dev-system/dev-release`, live dev's
   Phase 5a): right after that guard, `if (await installPinned('<what>')) { return; }` (api.ts), so a pin
   naming another release makes it write nothing. `tests/livedev-phase5a.test.mjs` holds the list: every

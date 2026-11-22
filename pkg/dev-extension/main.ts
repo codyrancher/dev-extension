@@ -25,6 +25,7 @@ import { openBuilder, toggleBuilder, restoreBuilder } from './builder/overlay';
 import { initPageMarks } from './builder/page-marks';
 import { ADD_TO_APP_ACTION } from './config/types';
 import { ensureAgent } from './agent';
+import { setInstallStep } from './install-state';
 import { registerAgentOverlay } from './overlay';
 import { installBrowserApi } from './public-api';
 import { countPageCalls } from './page-calls';
@@ -55,7 +56,11 @@ export default function(plugin: IPlugin): void {
   // bundle is served to the login page too (`rancher.noAuth`), and a local login does not load it
   // again. Still caught, because not every person who signs in may create it.
   whenLoggedIn(() => {
-    ensureAgent().catch(() => {});
+    setInstallStep('agent', 'running');
+    ensureAgent().then(
+      () => setInstallStep('agent', 'ready'),
+      (e) => setInstallStep('agent', 'failed', String(e?.message || e).slice(0, 160)),
+    );
   });
 
   // And the chord that opens a terminal into it, from any page in Rancher.

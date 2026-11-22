@@ -948,6 +948,7 @@ const agyCostScans = new Map();
 const AGY_COST_CHUNK = 256 * 1024;
 
 async function scanAgyCost(lib, file, held) {
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
   let handle;
 
   try {

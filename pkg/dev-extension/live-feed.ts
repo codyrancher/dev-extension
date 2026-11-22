@@ -71,9 +71,13 @@ export async function ensureLivePlugin(record: Json): Promise<string> {
   if (asked.has(namespace)) {
     return 'asked already';
   }
-  asked.add(namespace);
+  const result = await createLivePlugin(namespace);
 
-  return createLivePlugin(namespace);
+  if (result === 'created' || result === 'present') {
+    asked.add(namespace);
+  }
+
+  return result;
 }
 
 /**

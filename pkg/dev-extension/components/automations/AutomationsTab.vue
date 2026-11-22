@@ -41,7 +41,7 @@ const HEADERS = [
   },
   { name: 'what', label: 'Does', value: 'whatText' },
   {
-    name: 'last', label: 'Last run', value: 'lastMs', sort: ['lastMs:desc'], width: 260
+    name: 'last', label: 'Last run', value: 'lastMs', sort: ['lastMs:desc'], width: '38%'
   },
   {
     name: 'actions', label: '', align: 'right', width: 60
@@ -208,10 +208,13 @@ export default {
       }
     },
 
-    /** What it does, in a phrase: the skill or the start of the prompt, or the script's first line. */
+    /** What it does, in a phrase: the skill or the start of the prompt, or the script's first meaningful line. */
     doesWords(def, kind) {
       if (kind === 'script') {
-        const line = String(def.script || '').split('\n').find((l) => l.trim() && !l.startsWith('#')) || 'a script';
+        const line = String(def.script || '')
+          .split('\n')
+          .map((l) => l.trim())
+          .find((l) => l && !l.startsWith('#') && !/^set\s+-[a-zA-Z]+(\s|$)/.test(l) && !/^set\s+-o\s+/.test(l)) || 'Script automation';
 
         return line.length > 70 ? `${ line.slice(0, 70) }…` : line;
       }
@@ -366,12 +369,12 @@ export default {
       return [exit, run.result || run.note || (run.workspace ? `in ${ run.workspace }` : '')].filter(Boolean).join(' · ');
     },
 
-    lastWords(run) {
-      if (!run) {
-        return '';
-      }
+    lastStamp(run) {
+      return run ? stamp(run.startedAt) : '';
+    },
 
-      return [stamp(run.startedAt), run.result || run.note || ''].filter(Boolean).join(' · ');
+    lastNote(run) {
+      return run ? (run.result || run.note || '') : '';
     },
   },
 };
@@ -441,8 +444,14 @@ export default {
       </template>
       <template #cell:what="{ row }">
         <div class="autos__what">
-          <span v-if="row.def.description">{{ row.def.description }}</span>
-          <span class="autos__does">{{ row.does }}</span>
+          <span
+            v-if="row.def.description"
+            class="autos__summary"
+          >{{ row.def.description }}</span>
+          <span
+            v-else
+            class="autos__does"
+          >{{ row.does }}</span>
           <span
             v-for="w in row.triggers"
             :key="w"
@@ -456,16 +465,22 @@ export default {
           href="#"
           class="autos__last"
           :class="`autos__last--${ row.last.state }`"
-          :title="row.last.result || row.last.note || ''"
+          :title="lastNote(row.last)"
           @click.prevent="runId = row.last.id"
         >
-          <span class="autos__last-state">{{ row.last.state === 'requested' ? 'queued' : row.last.state }}</span>
-          {{ lastWords(row.last) }}
+          <span class="autos__last-top">
+            <span class="autos__last-state">{{ row.last.state === 'requested' ? 'queued' : row.last.state }}</span>
+            <span class="autos__last-time">{{ lastStamp(row.last) }}</span>
+          </span>
+          <span
+            v-if="lastNote(row.last)"
+            class="autos__last-note"
+          >{{ lastNote(row.last) }}</span>
         </a>
         <span
           v-else
           class="text-muted"
-        >never run</span>
+        >Never run</span>
       </template>
       <template #cell:actions="{ row }">
         <div class="autos__actions">
@@ -657,28 +672,56 @@ export default {
   &__what {
     display:        flex;
     flex-direction: column;
-    gap:            2px;
+    gap:            3px;
     min-width:      0;
   }
 
+  &__summary { line-height: 1.4; }
   &__does { font-family: monospace; font-size: 12px; overflow-wrap: anywhere; }
   &__when { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 
   &__last {
+    display:         flex;
+    flex-direction:  column;
+    gap:             3px;
+    min-width:       0;
     color:           var(--body-text);
     text-decoration: none;
-    overflow-wrap:   anywhere;
 
-    &:hover { text-decoration: underline; }
+    &:hover .autos__last-note,
+    &:hover .autos__last-time { text-decoration: underline; }
+  }
+
+  &__last-top {
+    display:     flex;
+    align-items: baseline;
+    gap:         var(--dev-space-2);
+    white-space: nowrap;
   }
 
   &__last-state {
-    margin-right:   var(--dev-space-1);
     font-size:      10px;
     font-weight:    600;
     letter-spacing: 0.04em;
     text-transform: uppercase;
     color:          var(--muted);
+  }
+
+  &__last-time {
+    font-size:            12px;
+    color:                var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  &__last-note {
+    font-size:          12px;
+    line-height:        1.35;
+    color:              var(--body-text);
+    display:            -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow:           hidden;
+    overflow-wrap:      anywhere;
   }
 
   &__last--done &__last-state { color: var(--success); }
@@ -793,11 +836,13 @@ export default {
   }
 
   .autos :deep(table.sortable-table tbody td:nth-child(4) a.autos__last) {
-    flex:       1 1 0;
-    min-width:  0;
-    display:    inline !important;
-    min-height: 0 !important;
-    padding:    2px 0;
+    flex:           1 1 0;
+    min-width:      0;
+    display:        flex !important;
+    flex-direction: column;
+    align-items:    flex-start;
+    min-height:     0 !important;
+    padding:        2px 0;
   }
 
   /* Place the single overflow menu trigger in the card's top-right corner instead of a full-width footer row. */

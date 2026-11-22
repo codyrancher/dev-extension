@@ -73,6 +73,7 @@ export default {
       launchChoices: null,
       launchSaving:  '',
       /** The cards that fold, shut until opened: what is in them is changed rarely. */
+      showTokens:   this.$route?.hash === '#tokens' || (typeof window !== 'undefined' && window.location.hash === '#tokens'),
       showCreds:    false,
       showCli:      false,
       /** The team, one login a row as edited, and as dev-api has it. */
@@ -122,7 +123,22 @@ export default {
        */
       pin:         null,
       pinSkipped:  [],
+      highlighted: '',
+      highlightTimer: null,
     };
+  },
+
+  watch: {
+    '$route.hash'() {
+      this.applyFocusTarget();
+    },
+    '$route.query.focus'() {
+      this.applyFocusTarget();
+    },
+  },
+
+  beforeUnmount() {
+    clearTimeout(this.highlightTimer);
   },
 
   computed: {
@@ -348,6 +364,79 @@ export default {
       };
     },
 
+    /**
+     * Expand, scroll to, and highlight a section or specific secret setting referenced by
+     * `#<target>` or `?focus=<target>` (for example `#GH_TOKEN`, `#tokens`, `#team`, `#cli`).
+     */
+    async applyFocusTarget() {
+      const raw = String(
+        this.$route?.query?.focus
+        || this.$route?.hash
+        || (typeof window !== 'undefined' ? window.location.hash : '')
+        || ''
+      ).replace(/^#/, '').trim();
+
+      if (!raw) {
+        return;
+      }
+
+      const secretMatch = this.sections
+        .flatMap((s) => s.secrets)
+        .find((s) => s.storeKey.toLowerCase() === raw.toLowerCase());
+
+      let domId = '';
+      let highlightKey = '';
+
+      if (secretMatch) {
+        this.showTokens = true;
+        domId = `setting-${ secretMatch.storeKey }`;
+        highlightKey = secretMatch.storeKey;
+      } else {
+        const lower = raw.toLowerCase();
+        const sectionMap = {
+          tokens:          { id: 'tokens', open: () => { this.showTokens = true; } },
+          creds:           { id: 'creds', open: () => { this.showCreds = true; } },
+          credentials:     { id: 'creds', open: () => { this.showCreds = true; } },
+          cli:             { id: 'cli', open: () => { this.showCli = true; } },
+          'agent-cli':     { id: 'cli', open: () => { this.showCli = true; } },
+          team:            { id: 'team', open: () => { this.showTeam = true; } },
+          'comment-style': { id: 'comment-style', open: () => { this.showStyle = true; } },
+          style:           { id: 'comment-style', open: () => { this.showStyle = true; } },
+          skills:          { id: 'skills' },
+          files:           { id: 'files' },
+          about:           { id: 'about' },
+        };
+        const hit = sectionMap[lower];
+
+        if (!hit) {
+          return;
+        }
+        hit.open?.();
+        domId = hit.id;
+        highlightKey = hit.id;
+      }
+
+      this.highlighted = highlightKey;
+      clearTimeout(this.highlightTimer);
+      this.highlightTimer = setTimeout(() => {
+        if (this.highlighted === highlightKey) {
+          this.highlighted = '';
+        }
+      }, 4000);
+
+      await this.$nextTick();
+      const el = this.$el?.querySelector?.(`[id="${ domId }"]`);
+
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (secretMatch) {
+          const input = el.querySelector('input, textarea');
+
+          input?.focus?.({ preventScroll: true });
+        }
+      }
+    },
+
     async refresh() {
       const [keys, prefs, credentials, team, style] = await Promise.all([
         setSecretKeys().catch(() => []),
@@ -372,6 +461,7 @@ export default {
       this.teamRows = [...this.teamSaved];
 
       this.keys = keys;
+      this.$nextTick(() => this.applyFocusTarget());
       this.cli = prefs.cli || '';
       this.credentials = credentials.map((cred) => ({ ...cred }));
       this.credsSaved = credentials.map((cred) => ({ ...cred }));
@@ -625,12 +715,16 @@ export default {
       -->
       <Section
         v-for="section in sections"
+        :id="section.id"
         :key="section.id"
         boxed
         collapsible
+        :open="section.id === 'tokens' ? showTokens : null"
+        :class="{ 'dev-settings--highlighted': highlighted === section.id }"
         :title="section.title"
         icon="icon-gear"
         :meta="`${ configured(section) } of ${ section.secrets.length } keys configured`"
+        @update:open="(v) => { if (section.id === 'tokens') showTokens = v; }"
       >
         <!--
           A heading per group, because these are not all the same kind of thing: the tokens that
@@ -648,8 +742,13 @@ export default {
         >
           <div
             v-for="secret in group.secrets"
+            :id="`setting-${ secret.storeKey }`"
             :key="secret.storeKey"
-            :class="{ 'dev-settings__field--set': secret.set && !shown[secret.storeKey] }"
+            class="dev-settings__field"
+            :class="{
+              'dev-settings__field--set': secret.set && !shown[secret.storeKey],
+              'dev-settings--highlighted': highlighted === secret.storeKey,
+            }"
           >
             <!--
               Bound through a handler rather than with v-model, so a key is in `edits` only
@@ -724,9 +823,11 @@ export default {
         that already exist.
       -->
       <Section
+        id="creds"
         v-model:open="showCreds"
         boxed
         collapsible
+        :class="{ 'dev-settings--highlighted': highlighted === 'creds' }"
         title="Cloud credentials"
         icon="icon-globe"
         :meta="`${ credentials.filter((c) => c.propagate).length } of ${ credentials.length } propagated`"
@@ -770,9 +871,11 @@ export default {
         a pane is its CLI for as long as it lives, so this decides what the next one opens with.
       -->
       <Section
+        id="cli"
         v-model:open="showCli"
         boxed
         collapsible
+        :class="{ 'dev-settings--highlighted': highlighted === 'cli' }"
         title="Agent CLI"
         icon="icon-terminal"
         :meta="cliLabel"
@@ -829,6 +932,7 @@ export default {
         v-model:open="showTeam"
         boxed
         collapsible
+        :class="{ 'dev-settings--highlighted': highlighted === 'team' }"
         title="Team"
         icon="icon-user"
         :meta="teamMeta"
@@ -867,9 +971,11 @@ export default {
       -->
       <Section
         v-if="style"
+        id="comment-style"
         v-model:open="showStyle"
         boxed
         collapsible
+        :class="{ 'dev-settings--highlighted': highlighted === 'comment-style' }"
         title="Comment style"
         icon="icon-comment"
         :meta="styleMeta"
@@ -918,6 +1024,8 @@ export default {
         title="Skills"
         icon="icon-file"
         :to="skillsTo"
+        id="skills"
+        :class="{ 'dev-settings--highlighted': highlighted === 'skills' }"
         data-testid="settings-skills"
       />
 
@@ -937,6 +1045,8 @@ export default {
         go
         title="Filesystem"
         icon="icon-folder"
+        id="files"
+        :class="{ 'dev-settings--highlighted': highlighted === 'files' }"
         data-testid="settings-files"
         @go="showFiles = true"
       />
@@ -948,7 +1058,9 @@ export default {
         it is something to check, not something to set.
       -->
       <Section
+        id="about"
         boxed
+        :class="{ 'dev-settings--highlighted': highlighted === 'about' }"
         title="About"
         icon="icon-info"
         data-testid="settings-about"
@@ -1197,6 +1309,22 @@ export default {
     // Save, at its own width at the foot of the card rather than the card's.
     &__actions {
       display: flex;
+    }
+
+    &__field {
+      border-radius: var(--dev-card-radius);
+      transition:    background-color 0.35s ease, box-shadow 0.35s ease;
+    }
+
+    &--highlighted {
+      box-shadow:       0 0 0 2px var(--dev-accent) !important;
+      background-color: color-mix(in srgb, var(--dev-accent) 10%, transparent) !important;
+      border-radius:    var(--dev-card-radius);
+    }
+
+    &__field.dev-settings--highlighted {
+      padding: var(--dev-space-3);
+      margin:  calc(-1 * var(--dev-space-3));
     }
   }
 </style>

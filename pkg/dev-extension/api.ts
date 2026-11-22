@@ -17,6 +17,9 @@
  */
 import { reactive } from 'vue';
 import { CHANNEL } from './channel';
+import {
+  setInstallStep, noteInstallStateProblem, markInstallStarted, markInstallCompleted, markDevApiReachable, registerInstallRetry,
+} from './install-state';
 import { WORKSPACE_API_FILES } from './workspace-api';
 import { EXT_API_SERVER } from './ext-api.generated';
 import { extApiObjects, EXT_API_NAME, EXT_API_INSTALLATIONS } from './ext-api-install.mjs';
@@ -1683,18 +1686,48 @@ async function ensureRules(type: string, name: string, body: Json, base = BASE):
   if (CHANNEL === 'live') {
     return;
   }
+  if (await installPinned(`${ type }/${ name }`)) {
+    return;
+  }
 
   const path = `${ base }/v1/${ type }/${ name }`;
   const existing = await devFetch(path).catch(() => null);
 
   if (!existing) {
-    await devFetch(`${ base }/v1/${ type }`, { method: 'POST', body: JSON.stringify(body) }).catch(() => null);
+    try {
+      await devFetch(`${ base }/v1/${ type }`, {
+        method: 'POST',
+        body:   JSON.stringify({ ...body, metadata: { ...body.metadata, labels: stampedLabels(body.metadata?.labels) } }),
+      });
+      noteInstall(`${ type }/${ name }`, null);
+    } catch (e: any) {
+      const why = String(e?.message || e);
+
+      noteInstall(`${ type }/${ name }`, /409|already exists/i.test(why) ? null : why.slice(0, 200));
+    }
 
     return;
   }
 
-  if (JSON.stringify(existing.rules) !== JSON.stringify(body.rules)) {
-    await devFetch(path, { method: 'PUT', body: JSON.stringify({ ...existing, rules: body.rules }) }).catch(() => null);
+  const stamped = String(existing.metadata?.labels?.[VERSION_LABEL] || '');
+  const putBack = !!stamped && laterThan(stamped, OUR_VERSION) && pinnedHere();
+
+  if (!putBack && stamped && laterThan(stamped, OUR_VERSION)) {
+    return;
+  }
+
+  if (JSON.stringify(existing.rules) !== JSON.stringify(body.rules) || (putBack && stamped !== OUR_VERSION)) {
+    try {
+      await devFetch(path, {
+        method: 'PUT',
+        body:   JSON.stringify({ ...existing, metadata: { ...existing.metadata, labels: stampedLabels(existing.metadata?.labels) }, rules: body.rules }),
+      });
+      noteInstall(`${ type }/${ name }`, null);
+    } catch (e: any) {
+      const why = String(e?.message || e);
+
+      noteInstall(`${ type }/${ name }`, /409/i.test(why) ? null : why.slice(0, 200));
+    }
   }
 }
 
@@ -1746,13 +1779,58 @@ export async function installDevResources(store: Store): Promise<void> {
     return;
   }
 
-  await ensureDevRbac().catch(() => undefined);
-  await ensureWorkspaceApi().catch(() => undefined);
+  registerInstallRetry(() => installDevResources(store));
+  await probeDevApiHealth();
+  markInstallStarted();
+
+  setInstallStep('rbac', 'running');
+  await ensureDevRbac().then(
+    () => setInstallStep('rbac', 'ready'),
+    (e) => setInstallStep('rbac', 'failed', String(e?.message || e).slice(0, 160)),
+  );
+
+  setInstallStep('extApi', 'running');
+  setInstallStep('devApi', 'running');
+  setInstallStep('uiAgg', 'running');
+  await ensureWorkspaceApi().then(
+    () => {
+      setInstallStep('extApi', 'ready');
+      setInstallStep('devApi', 'ready');
+      setInstallStep('uiAgg', 'ready');
+    },
+    (e) => {
+      const msg = String(e?.message || e).slice(0, 160);
+
+      setInstallStep('devApi', 'failed', msg);
+    },
+  );
+
   await ensureGithubBrowser().catch(() => undefined);
 
+  setInstallStep('apps', 'running');
   const { ensureDefaultApp } = await import('./apps');
 
-  await ensureDefaultApp(store).catch(() => undefined);
+  await ensureDefaultApp(store).then(
+    () => setInstallStep('apps', 'ready'),
+    (e) => setInstallStep('apps', 'failed', String(e?.message || e).slice(0, 160)),
+  );
+
+  await probeDevApiHealth();
+  markInstallCompleted();
+}
+
+/** Check whether dev-api answers /health through Rancher's service proxy. */
+export async function probeDevApiHealth(): Promise<boolean> {
+  try {
+    await devFetch(`${ DEV_API }/live`, { timeoutMs: 8_000 });
+    markDevApiReachable(true);
+
+    return true;
+  } catch {
+    markDevApiReachable(false);
+
+    return false;
+  }
 }
 
 /**
@@ -1835,6 +1913,9 @@ function noteInstall(what: string, why: string | null) {
     installFailures.set(what, why);
   } else {
     installFailures.delete(what);
+  }
+  if (typeof noteInstallStateProblem === 'function') {
+    noteInstallStateProblem(what, why);
   }
 }
 
@@ -2191,6 +2272,7 @@ export async function saveSecrets(changes: Record<string, string>): Promise<void
 /** The store written through Steve, as before C4b: read, merge the keys that changed, replace or create. */
 async function saveSecretsViaSteve(changes: Record<string, string>): Promise<void> {
   const name = await secretStoreName();
+  uiAggRetries = 0;
   const base = clusterBase(DEFAULT_CLUSTER);
   const url = `${ base }/v1/secrets/${ DEV_SYSTEM_NAMESPACE }/${ name }`;
   const existing = await devFetch(url).catch(() => null);
@@ -2432,10 +2514,10 @@ async function rollDeployment(namespace: string, name: string, base = BASE): Pro
     return;
   }
 
-  const pods = await devFetch(`${ BASE }/v1/pods/${ namespace }?labelSelector=app%3D${ name }`).catch(() => null);
+  const pods = await devFetch(`${ base }/v1/pods/${ namespace }?labelSelector=app%3D${ name }`).catch(() => null);
 
   for (const pod of pods?.data || []) {
-    await devFetch(`${ BASE }/v1/pods/${ namespace }/${ pod.metadata.name }`, { method: 'DELETE' }).catch(() => null);
+    await devFetch(`${ base }/v1/pods/${ namespace }/${ pod.metadata.name }`, { method: 'DELETE' }).catch(() => null);
   }
 }
 
@@ -2473,13 +2555,13 @@ export function laterThan(a: string, b: string): boolean {
  * A merge patch replaces the containers array whole, so the live container is sent back with
  * only that field altered.
  */
-async function reconcileApiMounts(namespace: string): Promise<void> {
+async function reconcileApiMounts(namespace: string, base = BASE): Promise<void> {
   // A live build never writes this: its version can outrank the release's (channel.ts).
   if (CHANNEL === 'live') {
     return;
   }
 
-  const url = `${ BASE }/v1/apps.deployments/${ namespace }/${ API_NAME }`;
+  const url = `${ base }/v1/apps.deployments/${ namespace }/${ API_NAME }`;
   const live = await devFetch(url).catch(() => null);
   const container = live?.spec?.template?.spec?.containers?.[0];
   const mounts = container?.volumeMounts;
@@ -3037,6 +3119,7 @@ export async function ensureUiAggregatorApi(): Promise<void> {
   if (await installPinned(UI_AGG_NAME)) {
     return;
   }
+  uiAggRetries = 0;
   const base = clusterBase(DEFAULT_CLUSTER);
   const namespace = DEV_SYSTEM_NAMESPACE;
   const objects = uiAggregatorObjects({ namespace });

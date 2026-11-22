@@ -233,22 +233,21 @@ export default {
             :data-testid="item.testid || null"
             @click.stop="choose(item)"
           >
-            <CliMark
-              v-if="item.mark"
-              class="s-menu__glyph"
-              :mark="item.mark"
-              :size="13"
-            />
-            <SIcon
-              v-else-if="item.icon"
-              class="s-menu__glyph"
-              :name="item.icon"
-              :size="13"
-            />
             <span
-              v-else-if="glyphs"
+              v-if="glyphs"
               class="s-menu__glyph"
-            />
+            >
+              <CliMark
+                v-if="item.mark"
+                :mark="item.mark"
+                :size="13"
+              />
+              <SIcon
+                v-else-if="item.icon"
+                :name="item.icon"
+                :size="13"
+              />
+            </span>
             <span class="s-menu__item-label">{{ item.label }}</span>
             <span
               v-if="item.note"
@@ -330,13 +329,19 @@ export default {
  * so a row reads as a word with a mark beside it, and brightened with the row on hover.
  */
 .s-menu__glyph {
-  flex:            0 0 14px;
-  width:           14px;
-  // The shell puts 6px after an icon in a button, which reached the font glyphs and not the
-  // drawings.
-  margin:          0;
+  display:         inline-flex;
+  align-items:     center;
   justify-content: center;
+  flex:            0 0 16px;
+  width:           16px;
+  height:          16px;
+  margin:          0 !important;
   color:           var(--muted);
+
+  :deep(.icon),
+  :deep(.s-icon) {
+    margin: 0 !important;
+  }
 }
 
 .s-menu__item:hover .s-menu__glyph { color: var(--body-text); }

@@ -53,18 +53,19 @@ export default {
 
 <style lang="scss" scoped>
 .dev-page-header {
-  display:       flex;
-  align-items:   center;
-  flex-wrap:     wrap;
-  gap:           var(--dev-space-2) var(--dev-space-4);
+  display:               grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items:           center;
+  gap:                   var(--dev-space-2) var(--dev-space-4);
   // The height Rancher's own page headers have, so a page here starts its content where one of
   // Rancher's would, with or without a button on the row.
-  min-height:    48px;
-  margin-bottom: var(--dev-space-5);
+  min-height:            48px;
+  margin-bottom:         var(--dev-space-5);
 }
 
 .dev-page-header__title {
-  order:         1;
+  grid-column:   1;
+  grid-row:      1;
   display:       flex;
   align-items:   center;
   min-height:    36px;
@@ -74,20 +75,23 @@ export default {
 }
 
 .dev-page-header__lede {
-  order:     3;
-  flex:      1 1 100%;
-  max-width: 90ch;
-  margin:    0;
-  color:     var(--muted);
+  grid-column: 1 / -1;
+  grid-row:    2;
+  max-width:   90ch;
+  margin:      0;
+  color:       var(--muted);
+  font-size:   13px;
+  line-height: 1.45;
 }
 
 .dev-page-header__actions {
-  order:       2;
-  display:     flex;
-  align-items: center;
-  flex-wrap:   wrap;
-  gap:         var(--dev-space-2);
-  margin-left: auto;
+  grid-column:  2;
+  grid-row:     1;
+  justify-self: end;
+  display:      flex;
+  align-items:  center;
+  flex-wrap:    wrap;
+  gap:          var(--dev-space-2);
 }
 
 @media (max-width: 760px) {
