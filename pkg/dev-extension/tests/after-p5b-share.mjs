@@ -75,7 +75,7 @@
  * live backend status in liveSlotBuild and test receipt on POST /live/shipped (2026-11-20, 1,920): 26,147 in all.
  * Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 26_300;
+export const AFTER_P5B_SCATTERED = 26_900;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
@@ -138,7 +138,9 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'const BROWSER_CONTEXT_IDLE_MS = ', 'function browserContextsSweepPlan(')
     + afterP5bPiece(src, 'const GITHUB_LOGIN_TTL_MS = ', 'function githubLoginDriver(')
     + afterP5bPiece(src, 'const LAUNCH_CLIS = ', 'function launchModels(')
-    + afterP5bPiece(src, 'const AGENT_DEFAULTS_DOC = ', 'async function launchOfAsk(');
+    + afterP5bPiece(src, 'const AGENT_DEFAULTS_DOC = ', 'async function launchOfAsk(')
+    + afterP5bPiece(src, 'const AUTOMATION_REPO_OMIT = ', 'async function automationRepoCommit(')
+    + afterP5bPiece(src, "let lastSyncedAutomationsSha = '';", 'async function syncAutomationsFromRepo(');
 }
 
 // external-services-api grew too: the store reads each open pull request's review threads with its comments. Its whole

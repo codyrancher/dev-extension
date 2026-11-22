@@ -132,11 +132,6 @@ export default {
     host() {
       return window.location.host;
     },
-
-    /** Where the page is, in a word, for the bar on a phone - the sidebar is shut there. */
-    where() {
-      return this.$route.params.workspace || this.$route.name?.split('-').pop() || '';
-    },
   },
 
   watch: {
@@ -294,10 +289,6 @@ export default {
             </div>
           </DevPopover>
         </div>
-        <span
-          v-if="where"
-          class="dev-top__where"
-        >{{ where }}</span>
         <div class="dev-top__spacer" />
       </header>
 
@@ -467,18 +458,6 @@ export default {
     letter-spacing: 0.01em;
   }
 
-  // On a phone the sidebar is shut, so the bar says where the page is instead.
-  &__where {
-    display:       none;
-    min-width:     0;
-    overflow:      hidden;
-    text-overflow: ellipsis;
-    white-space:   nowrap;
-    font-family:   monospace;
-    font-size:     12px;
-    color:         var(--muted);
-  }
-
   &__spacer { flex: 1 1 auto; }
 
   // The list; the surface and the placing are DevPopover's.
@@ -597,7 +576,6 @@ export default {
     gap: var(--dev-space-3);
 
     &__burger { display: flex; }
-    &__where { display: block; }
     // The menu's rows, big enough for a thumb. The popover is teleported out of `.dev-root`, so mobile.css's rules
     // do not reach it; this file's scoped ones do.
     &__item { min-height: 44px; }

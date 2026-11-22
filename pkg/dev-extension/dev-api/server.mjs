@@ -124,6 +124,9 @@ import { stageWriterFor, stageWriteNewer, stageWriteRouteFor } from './stage-wri
 import { informerFor, informerSoon } from './informer.mjs';
 import { automationWritesFor } from './automation-writes.mjs';
 import {
+  automationRepoParse, automationRepoPlanSync, automationRepoCommit,
+} from './automation-repo.mjs';
+import {
   holderLeaseKeeper, holderLeaseOwnIp, HOLDER_LEASE_CALL_MS,
 } from './holder-lease.mjs';
 import {
@@ -2519,7 +2522,7 @@ function untar(tgz) {
   return files;
 }
 
-let aiSkills = null; // { sha, files, checkedAt }
+let aiSkills = null; // { sha, files, automations, checkedAt }
 let aiSkillsInFlight = null;
 
 async function aiSkillsSnapshot() {
@@ -2528,8 +2531,9 @@ async function aiSkillsSnapshot() {
     const snapshot = JSON.parse(zlib.gunzipSync(Buffer.from(map.data['snapshot.json.gz.b64'], 'base64')).toString('utf8'));
 
     // A copy kept by a release that still shipped the scripts itself has no layout step in it,
-    // and one of this extension's own keys. It is not a seed any more; fetch instead.
-    return snapshot?.files?.['layout.mjs'] && !(SHIPPED_KEY in snapshot.files) ? snapshot : null;
+    // and one of this extension's own keys; a copy from before automations moved here has no
+    // `automations` field. Fetch fresh in either case.
+    return snapshot?.files?.['layout.mjs'] && !(SHIPPED_KEY in snapshot.files) && snapshot.automations ? snapshot : null;
   } catch {
     return null;
   }
@@ -2587,15 +2591,18 @@ async function aiSkillsFiles(force = false) {
       const tarball = await githubRaw(`/repos/${ AI_SKILLS_REPO }/tarball/${ sha }`, 'application/vnd.github+json').catch((e) => {
         throw e.github ? failure(502, `GitHub would not send ${ AI_SKILLS_REPO }@${ sha.slice(0, 12) }: ${ e.github }`) : e;
       });
+      const tarFiles = untar(Buffer.from(await tarball.arrayBuffer()));
       const files = {};
 
-      for (const [repoPath, content] of Object.entries(untar(Buffer.from(await tarball.arrayBuffer())))) {
+      for (const [repoPath, content] of Object.entries(tarFiles)) {
         const key = seedKeyFor(repoPath);
 
         if (key) {
           files[key] = content;
         }
       }
+      const automations = automationRepoParse(tarFiles, AI_SKILLS_ROOT);
+
       if (!Object.keys(files).some((k) => /^skills\/[^/]+\/SKILL\.md$/.test(k))) {
         throw failure(502, `${ AI_SKILLS_REPO }@${ sha.slice(0, 12) } has no skills under ${ AI_SKILLS_ROOT }/.claude/skills.`);
       }
@@ -2604,9 +2611,11 @@ async function aiSkillsFiles(force = false) {
       if (!files['layout.mjs']) {
         throw failure(502, `${ AI_SKILLS_REPO }@${ sha.slice(0, 12) } has no ${ AI_SKILLS_ROOT }/seed/layout.mjs.`);
       }
-      aiSkills = { sha, files, checkedAt: Date.now() };
-      await saveAiSkillsSnapshot({ sha, files }).catch((e) => console.error('[dev-api] could not keep the ai-skills snapshot:', e.message || e));
-      console.log(`[dev-api] skills from ${ AI_SKILLS_REPO }@${ sha.slice(0, 12) }: ${ Object.keys(files).length } files`);
+      aiSkills = {
+        sha, files, automations, checkedAt: Date.now(),
+      };
+      await saveAiSkillsSnapshot({ sha, files, automations }).catch((e) => console.error('[dev-api] could not keep the ai-skills snapshot:', e.message || e));
+      console.log(`[dev-api] skills from ${ AI_SKILLS_REPO }@${ sha.slice(0, 12) }: ${ Object.keys(files).length } files, ${ Object.keys(automations.defs).length } automations`);
 
       return aiSkills;
     } catch (e) {
@@ -9899,7 +9908,53 @@ const automationWrites = automationWritesFor({
   forget:     () => {
     auto.defs.at = 0;
   },
+  commitSave:   (name, def) => commitAutomationChange({ name, def }),
+  commitRemove: (name) => commitAutomationChange({ name, remove: true }),
 });
+
+let lastSyncedAutomationsSha = '';
+
+async function commitAutomationChange({ name, def, remove = false }) {
+  const result = await automationRepoCommit({
+    gh:     ghRest,
+    hash:   gitBlobSha,
+    repo:   AI_SKILLS_REPO,
+    branch: AI_SKILLS_REF,
+    root:   AI_SKILLS_ROOT,
+    name,
+    def,
+    remove,
+  });
+
+  if (result?.committed) {
+    lastSyncedAutomationsSha = result.sha;
+    aiSkillsFiles(true).catch(() => {});
+  }
+
+  return result;
+}
+
+/** Sync automations from the skills repository into cluster ConfigMaps when main moves. */
+async function syncAutomationsFromRepo() {
+  const fresh = await aiSkillsFiles();
+
+  if (!fresh?.automations?.hasDir || fresh.sha === lastSyncedAutomationsSha) {
+    return;
+  }
+  const plan = automationRepoPlanSync(fresh.automations.defs, await automationDefs(true));
+
+  for (const { name, def } of plan.upsert) {
+    await automationWrites.save(name, def, null, { localOnly: true, who: 'ai-skills' });
+  }
+  for (const name of plan.remove) {
+    await automationWrites.remove(name, { localOnly: true });
+  }
+  lastSyncedAutomationsSha = fresh.sha;
+  if (plan.upsert.length || plan.remove.length) {
+    hubPublish((p) => p === '/automations/defs');
+    console.log(`[dev-api] automations synced from ${ AI_SKILLS_REPO }@${ fresh.sha.slice(0, 12) }: ${ plan.upsert.length } updated, ${ plan.remove.length } removed`);
+  }
+}
 
 /*
  * Step 13: a person's preferences written by key (PATCH /prefs/<owner>, prefs-writes.mjs), each write
@@ -18171,6 +18226,7 @@ function kickSeedRollout() {
         console.error('[dev-api] skill rollout: the seed\'s version could not be read:', seedRolloutError);
       }
     });
+    syncAutomationsFromRepo().catch((e) => console.error('[dev-api] automations sync failed:', e.message || e));
   }
 }
 

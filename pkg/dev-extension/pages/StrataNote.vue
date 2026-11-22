@@ -17,7 +17,7 @@ const listTo = { name: STRATA_ROUTE, params: { product: DEV_PRODUCT, cluster: BL
       class="strata-detail__back"
       data-testid="strata-back"
     >
-      <i class="icon icon-chevron-left" /> Strata
+      <i class="icon icon-chevron-left" /> Notes
     </router-link>
     <NoteView
       :key="noteId"

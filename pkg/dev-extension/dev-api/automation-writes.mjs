@@ -71,7 +71,7 @@ export function automationWriteBody(existing, def, {
  *   DELETE /automations/<name>   the definition and what was kept beside it; answers `{ ok }`
  */
 export function automationWritesFor({
-  k8s, namespace, failure, callerName, forget, dropRuns,
+  k8s, namespace, failure, callerName, forget, dropRuns, commitSave, commitRemove,
 }) {
   const at = `/api/v1/namespaces/${ namespace }/configmaps`;
   const named = (name) => {
@@ -80,23 +80,26 @@ export function automationWritesFor({
     }
   };
 
-  async function save(name, def, req) {
+  async function save(name, def, req, opts = {}) {
     named(name);
     if (!def || typeof def !== 'object' || Array.isArray(def) || (def.name !== undefined && def.name !== name)) {
       throw failure(400, `the body is the definition of ${ name }, with its name or none`);
     }
+    const who = opts.who !== undefined ? opts.who : callerName(req);
+    const commit = !opts.localOnly && commitSave ? await commitSave(name, def, who) : null;
+
     // Read, put in, write, again on a 409: two tabs saving at once both land, the later one standing.
     for (let attempt = 0; attempt < 3; attempt++) {
       const existing = await k8s(`${ at }/dev-agent-${ name }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
       const written = automationWriteBody(existing, def, {
-        namespace, name, who: callerName(req), now: new Date().toISOString(),
+        namespace, name, who, now: new Date().toISOString(),
       });
 
       try {
         await k8s(existing ? `${ at }/dev-agent-${ name }` : at, { method: existing ? 'PUT' : 'POST', body: JSON.stringify(written.body) });
         forget();
 
-        return { automation: written.stored };
+        return commit ? { automation: written.stored, commit } : { automation: written.stored };
       } catch (e) {
         if (e?.status !== 409) {
           throw e;
@@ -106,15 +109,17 @@ export function automationWritesFor({
     throw failure(409, `dev-agent-${ name } changed under three writes in a row`);
   }
 
-  async function remove(name) {
+  async function remove(name, opts = {}) {
     named(name);
+    const commit = !opts.localOnly && commitRemove ? await commitRemove(name) : null;
+
     for (const kept of [`dev-agent-${ name }`, `dev-agent-runs-${ name }`, `dev-agent-watch-${ name }`]) {
       await k8s(`${ at }/${ kept }`, { method: 'DELETE' }).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
     }
     dropRuns(name);
     forget();
 
-    return { ok: true };
+    return commit ? { ok: true, commit } : { ok: true };
   }
 
   return { save, remove };

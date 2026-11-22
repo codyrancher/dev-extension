@@ -36,6 +36,7 @@ import { ensureCertControllers } from '../certs';
 import DevList from './DevList.vue';
 import ToolMark from './ToolMark.vue';
 import StrataMark from './StrataMark.vue';
+import ChatMark from './ChatMark.vue';
 import DevDialog from './DevDialog.vue';
 import DevModal from './DevModal.vue';
 import { readKept, writeKept } from '../page-memory.mjs';
@@ -164,7 +165,7 @@ export default {
   name: 'DevSidebar',
 
   components: {
-    DevList, Stack, Row, ClaudeLogo, ToolMark, StrataMark, DevDialog, DevModal, RancherPicker, NavRow, NavHead, HoverCard
+    DevList, Stack, Row, ClaudeLogo, ToolMark, StrataMark, ChatMark, DevDialog, DevModal, RancherPicker, NavRow, NavHead, HoverCard
   },
 
   mixins: [hoverCard, NarrowMixin],
@@ -259,7 +260,7 @@ export default {
         },
         // Notes, and the labels on them and on their lines: Strata, brought in as a page.
         {
-          label: 'Strata', mark: 'StrataMark', route: STRATA_ROUTE
+          label: 'Notes', mark: 'StrataMark', route: STRATA_ROUTE
         },
         /*
          * The terminal drawer's conversations, on a phone only.
@@ -270,7 +271,7 @@ export default {
          * carries an action instead of a route. Admin only, as the drawer is.
          */
         {
-          label: 'Conversations', icon: 'icon-terminal', action: 'conversations', phone: true, admin: true
+          label: 'Conversations', mark: 'ChatMark', action: 'conversations', phone: true, admin: true
         },
         // Last, and on the end of the row on purpose: it is the one entry you go to to change
         // something rather than to work, and that is where a settings control belongs.
@@ -1667,7 +1668,13 @@ export default {
           :data-testid="`dev-nav-${ global.action }`"
           @click="$emit(global.action)"
         >
+          <component
+            :is="global.mark"
+            v-if="global.mark"
+            class="icon dev-sidebar__globals-mark"
+          />
           <i
+            v-else
             class="icon"
             :class="global.icon"
           />

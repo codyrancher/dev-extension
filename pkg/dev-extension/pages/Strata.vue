@@ -58,7 +58,7 @@ function handleLabelClick(labelId: string) {
 
 <template>
   <Page
-    :title="STRATA_STORE ? `Strata (${ STRATA_STORE } store)` : 'Strata'"
+    :title="STRATA_STORE ? `Notes (${ STRATA_STORE } store)` : 'Notes'"
     lede="Rich notes with note-level and line-level labels."
     class="strata-page"
   >
