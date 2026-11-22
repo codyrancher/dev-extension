@@ -56,6 +56,7 @@ import {
 import { identityOf, identityIs } from '../workspace-identity.mjs';
 import { NarrowMixin } from '../design/narrow';
 import DevDialog from '../components/DevDialog.vue';
+import SplitButton from '../components/SplitButton.vue';
 import Page from '../design/Page.vue';
 import Section from '../design/Section.vue';
 import ask from '../components/ask';
@@ -79,7 +80,7 @@ import ask from '../components/ask';
  * in that column's own cell, so a phone could not provision a workspace from this page. A
  * column that carries an action is not a column you can shed for space.
  */
-const NARROW_COLUMNS = ['state', 'pr', 'title', 'ci', 'updated', 'workspace', 'actions'];
+const NARROW_COLUMNS = ['state', 'pr', 'title', 'ci', 'updated', 'actions'];
 const NARROW_ALERT_COLUMNS = ['severity', 'advisory', 'actions'];
 const NARROW_BOT_COLUMNS = ['pr', 'package', 'actions'];
 
@@ -266,7 +267,7 @@ export default {
   },
 
   components: {
-    DevTable, Tabbed, Tab, Banner, RcButton, AsyncButton, StageSteps, DevDialog, Page, Section,
+    DevTable, Tabbed, Tab, Banner, RcButton, AsyncButton, StageSteps, DevDialog, SplitButton, Page, Section,
   },
 
   async fetch() {
@@ -316,6 +317,7 @@ export default {
        * a time, because two open at once is the wrapping this exists to stop.
        */
       openActions: '',
+      rowBusy:     {},
       // The workspaces that exist, so a row can say whether it already has one: each one's name,
       // repository and what it is for (step 17), which is how a row finds its own (workspaceOf).
       workspaces: cache.workspaces,
@@ -1383,6 +1385,135 @@ export default {
       return !!this.botReview(row);
     },
 
+    /** Mobile split-button options: primary action first, secondary actions in the caret menu. */
+    reviewingActions(row) {
+      return [
+        { id: 'review', label: 'Review', icon: 'icon-eye' },
+        { id: 'workspace', label: this.hasWorkspace(row) ? 'Open workspace' : 'Start workspace', icon: 'icon-folder' },
+        ...(row.runs?.length ? [{ id: 'rerun', label: 'Rerun failed jobs', icon: 'icon-refresh' }] : []),
+      ];
+    },
+
+    mineActions(row) {
+      const failing = !!(row.checks && row.checks.failing);
+      const mergeDisabled = !!(row.draft || (row.checks && (row.checks.failing || row.checks.pending)));
+      const primary = failing
+        ? { id: 'fix-ci', label: 'Fix CI', icon: 'icon-ai' }
+        : { id: 'merge', label: 'Merge', icon: 'icon-checkmark', disabled: mergeDisabled };
+
+      return [
+        primary,
+        ...(row.runs?.length ? [{ id: 'rerun', label: 'Rerun failed jobs', icon: 'icon-refresh' }] : []),
+        ...(!failing ? [] : [{ id: 'merge', label: 'Merge', icon: 'icon-checkmark', disabled: mergeDisabled }]),
+        { id: 'workspace', label: this.hasWorkspace(row) ? 'Open workspace' : 'Start workspace', icon: 'icon-folder' },
+      ];
+    },
+
+    issueActions(row, tracker = false) {
+      const hasWs = tracker ? this.trackerHasWorkspace(row) : this.hasIssueWorkspace(row);
+
+      return [
+        { id: 'fix', label: 'Start fix', icon: 'icon-ai' },
+        { id: 'workspace', label: hasWs ? 'Open workspace' : 'Start workspace', icon: 'icon-folder' },
+        ...(tracker && row.followed ? [{ id: 'unfollow', label: 'Unfollow', icon: 'icon-close' }] : []),
+      ];
+    },
+
+    botActions(row) {
+      const review = this.botReview(row);
+      const canMerge = review && review.verdict === 'merge';
+      const mergeDisabled = !!(row.ci && (row.ci.failing || row.ci.pending));
+
+      if (canMerge) {
+        return [
+          { id: 'merge', label: 'Approve & merge', icon: 'icon-checkmark', disabled: mergeDisabled },
+          { id: 'review', label: 'Review again', icon: 'icon-eye' },
+          { id: 'forget', label: 'Forget review', icon: 'icon-close' },
+        ];
+      }
+
+      return [
+        { id: 'review', label: review ? 'Review again' : 'Review', icon: 'icon-eye' },
+        ...(review ? [{ id: 'forget', label: 'Forget review', icon: 'icon-close' }] : []),
+      ];
+    },
+
+    runRowAction(kind, row, id) {
+      const key = `${ kind }:${ row.key || row.number }`;
+
+      if (this.rowBusy[key]) {
+        return;
+      }
+
+      const run = (fn) => {
+        this.rowBusy = { ...this.rowBusy, [key]: true };
+        const done = () => {
+          const next = { ...this.rowBusy };
+
+          delete next[key];
+          this.rowBusy = next;
+        };
+
+        Promise.resolve(fn(done)).catch(done);
+      };
+
+      if (kind === 'reviewing') {
+        if (id === 'review') {
+          return run((done) => this.review(row, done));
+        }
+        if (id === 'rerun') {
+          return run((done) => this.rerun(row, done));
+        }
+        if (id === 'workspace') {
+          return this.hasWorkspace(row) ? this.$router.push(this.workspaceTo(row)) : run((done) => this.startPrWorkspace(row, done));
+        }
+      } else if (kind === 'mine') {
+        if (id === 'fix-ci') {
+          return run((done) => this.fixCi(row, done));
+        }
+        if (id === 'merge') {
+          if (row.draft || (row.checks && (row.checks.failing || row.checks.pending))) {
+            return;
+          }
+
+          return run((done) => this.merge(row, done));
+        }
+        if (id === 'rerun') {
+          return run((done) => this.rerun(row, done));
+        }
+        if (id === 'workspace') {
+          return this.hasWorkspace(row) ? this.$router.push(this.workspaceTo(row)) : run((done) => this.startPrWorkspace(row, done));
+        }
+      } else if (kind === 'issue' || kind === 'tracker') {
+        if (id === 'fix') {
+          return run((done) => this.startFix(row, done));
+        }
+        if (id === 'unfollow') {
+          return this.unfollow(row);
+        }
+        if (id === 'workspace') {
+          const hasWs = kind === 'tracker' ? this.trackerHasWorkspace(row) : this.hasIssueWorkspace(row);
+          const to = kind === 'tracker' ? this.trackerWorkspaceTo(row) : this.issueWorkspaceTo(row);
+
+          return hasWs ? this.$router.push(to) : run((done) => this.startIssueWorkspace(row, done));
+        }
+      } else if (kind === 'bot') {
+        if (id === 'merge') {
+          if (row.ci && (row.ci.failing || row.ci.pending)) {
+            return;
+          }
+
+          return run((done) => this.mergeBotPr(row, done));
+        }
+        if (id === 'review') {
+          return run((done) => this.reviewBotPr(row, done));
+        }
+        if (id === 'forget') {
+          return this.closeBotReview(row);
+        }
+      }
+    },
+
     botReview(pr) {
       return this.botReviews[String(pr.number)] || null;
     },
@@ -1529,6 +1660,7 @@ export default {
 <template>
   <Page
     title="My Work"
+    lede="Pull requests, assigned issues, Jira bugs, and Dependabot alerts waiting on you."
     class="dev-my-work"
   >
     <template #lede>
@@ -1689,6 +1821,7 @@ export default {
               <AsyncButton
                 v-else
                 mode="apply"
+                action-color="role-secondary"
                 action-label="Start workspace"
                 waiting-label="Starting"
                 success-label="Started"
@@ -1697,11 +1830,24 @@ export default {
               />
             </template>
             <template #cell:actions="{ row }">
-              <div class="dev-my-work__actions">
+              <SplitButton
+                v-if="narrow"
+                variant="secondary"
+                :options="reviewingActions(row)"
+                :disabled="!!rowBusy[`reviewing:${ row.key || row.number }`]"
+                @pick="(id) => runRowAction('reviewing', row, id)"
+              >
+                Review
+              </SplitButton>
+              <div
+                v-else
+                class="dev-my-work__actions"
+              >
                 <!-- Rerun the failed jobs, moved out of the CI column to sit with the row's actions. -->
                 <AsyncButton
                   v-if="row.runs.length"
                   mode="apply"
+                  action-color="role-secondary"
                   action-label="Rerun"
                   waiting-label="Asking"
                   success-label="Asked"
@@ -1809,6 +1955,7 @@ export default {
               <AsyncButton
                 v-else
                 mode="apply"
+                action-color="role-secondary"
                 action-label="Start workspace"
                 waiting-label="Starting"
                 success-label="Started"
@@ -1821,7 +1968,19 @@ export default {
               harness's own row says the same by leaving it empty.
             -->
             <template #cell:actions="{ row }">
-              <div class="dev-my-work__actions">
+              <SplitButton
+                v-if="narrow"
+                variant="secondary"
+                :options="mineActions(row)"
+                :disabled="!!rowBusy[`mine:${ row.key || row.number }`]"
+                @pick="(id) => runRowAction('mine', row, id)"
+              >
+                {{ row.checks && row.checks.failing ? 'Fix CI' : 'Merge' }}
+              </SplitButton>
+              <div
+                v-else
+                class="dev-my-work__actions"
+              >
                 <!--
                   Rerun the failed jobs as they are, next to Fix CI which opens an agent to fix them:
                   the two CI actions sit together here rather than one in the CI column and one here.
@@ -1829,6 +1988,7 @@ export default {
                 <AsyncButton
                   v-if="row.runs.length"
                   mode="apply"
+                  action-color="role-secondary"
                   action-label="Rerun"
                   waiting-label="Asking"
                   success-label="Asked"
@@ -1846,6 +2006,7 @@ export default {
                 />
                 <AsyncButton
                   mode="apply"
+                  :action-color="row.checks && row.checks.failing ? 'role-secondary' : 'role-primary'"
                   action-label="Merge"
                   waiting-label="Merging"
                   success-label="Merged"
@@ -1991,6 +2152,7 @@ export default {
               <AsyncButton
                 v-else
                 mode="apply"
+                action-color="role-secondary"
                 action-label="Start workspace"
                 waiting-label="Starting"
                 success-label="Started"
@@ -1999,7 +2161,17 @@ export default {
               />
             </template>
             <template #cell:actions="{ row }">
+              <SplitButton
+                v-if="narrow"
+                variant="secondary"
+                :options="issueActions(row, false)"
+                :disabled="!!rowBusy[`issue:${ row.key || row.number }`]"
+                @pick="(id) => runRowAction('issue', row, id)"
+              >
+                Start fix
+              </SplitButton>
               <AsyncButton
+                v-else
                 mode="apply"
                 action-label="Start fix"
                 waiting-label="Opening"
@@ -2159,6 +2331,7 @@ export default {
           <AsyncButton
             v-else
             mode="apply"
+            action-color="role-secondary"
             action-label="Start workspace"
             waiting-label="Starting"
             success-label="Started"
@@ -2168,7 +2341,19 @@ export default {
         </template>
 
         <template #cell:actions="{ row }">
-          <div class="dev-my-work__tracker__actions">
+          <SplitButton
+            v-if="narrow"
+            variant="secondary"
+            :options="issueActions(row, true)"
+            :disabled="!!rowBusy[`tracker:${ row.key || row.number }`]"
+            @pick="(id) => runRowAction('tracker', row, id)"
+          >
+            Start fix
+          </SplitButton>
+          <div
+            v-else
+            class="dev-my-work__tracker__actions"
+          >
             <AsyncButton
               mode="apply"
               action-label="Start fix"
@@ -2536,49 +2721,47 @@ export default {
               that gets clipped by it.
             -->
             <template #cell:actions="{ row }">
+              <SplitButton
+                v-if="narrow"
+                variant="secondary"
+                :options="botActions(row)"
+                :disabled="!!rowBusy[`bot:${ row.key || row.number }`]"
+                @pick="(id) => runRowAction('bot', row, id)"
+              >
+                {{ botReview(row) && botReview(row).verdict === 'merge' ? 'Approve & merge' : (botReview(row) ? 'Review again' : 'Review') }}
+              </SplitButton>
               <div
+                v-else
                 class="dev-my-work__actions"
-                :class="{ 'dev-my-work__actions--split': narrow && hasMoreActions(row) }"
               >
                 <AsyncButton
                   mode="apply"
+                  :action-color="botReview(row) && botReview(row).verdict === 'merge' ? 'role-secondary' : 'role-primary'"
                   :action-label="botReview(row) ? 'Review again' : 'Review'"
                   waiting-label="Opening"
                   success-label="Opened"
                   size="sm"
                   @click="(done) => reviewBotPr(row, done)"
                 />
-                <button
-                  v-if="narrow && hasMoreActions(row)"
-                  type="button"
-                  class="dev-my-work__more"
-                  :aria-expanded="String(openActions === row.key)"
-                  :title="openActions === row.key ? 'Fewer actions' : 'More actions'"
-                  @click="openActions = openActions === row.key ? '' : row.key"
+                <AsyncButton
+                  v-if="botReview(row) && botReview(row).verdict === 'merge'"
+                  mode="apply"
+                  action-label="Approve & merge"
+                  waiting-label="Merging"
+                  success-label="Merged"
+                  size="sm"
+                  :disabled="!!(row.ci && (row.ci.failing || row.ci.pending))"
+                  @click="(done) => mergeBotPr(row, done)"
+                />
+                <RcButton
+                  v-if="botReview(row)"
+                  variant="tertiary"
+                  size="small"
+                  title="Forget this review"
+                  @click="closeBotReview(row)"
                 >
-                  <i :class="openActions === row.key ? 'icon icon-chevron-up' : 'icon icon-chevron-down'" />
-                </button>
-                <template v-if="!narrow || openActions === row.key">
-                  <AsyncButton
-                    v-if="botReview(row) && botReview(row).verdict === 'merge'"
-                    mode="apply"
-                    action-label="Approve & merge"
-                    waiting-label="Merging"
-                    success-label="Merged"
-                    size="sm"
-                    :disabled="!!(row.ci && (row.ci.failing || row.ci.pending))"
-                    @click="(done) => mergeBotPr(row, done)"
-                  />
-                  <RcButton
-                    v-if="botReview(row)"
-                    variant="tertiary"
-                    size="small"
-                    title="Forget this review"
-                    @click="closeBotReview(row)"
-                  >
-                    ×
-                  </RcButton>
-                </template>
+                  ×
+                </RcButton>
               </div>
             </template>
           </DevTable>

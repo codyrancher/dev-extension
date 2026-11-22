@@ -474,7 +474,7 @@ export default {
 <template>
   <Page
     title="Tools"
-    lede="What can be attached to a piece of work, and what is attached now."
+    lede="Shared services and on-demand tools available to workspaces."
   >
     <template #actions>
       <RcButton

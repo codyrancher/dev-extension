@@ -24,11 +24,11 @@ export default {
       default: 'div',
     },
 
-    /** The inset, a step on the space scale. */
+    /** The inset, a step on the space scale. Omit to use `--dev-card-pad`. */
     pad: {
       type:      [String, Number],
-      default:   4,
-      validator: step,
+      default:   null,
+      validator: (value) => value === null || step(value),
     },
 
     /** The gap between the things in it, a step on the space scale. */
@@ -76,7 +76,10 @@ export default {
 
   computed: {
     style() {
-      return { padding: spaceVar(this.pad), gap: spaceVar(this.gap) };
+      return {
+        padding: this.pad === null ? 'var(--dev-card-pad)' : spaceVar(this.pad),
+        gap:     spaceVar(this.gap),
+      };
     },
   },
 };
@@ -98,9 +101,9 @@ export default {
   display:        flex;
   flex-direction: column;
   min-width:      0;
-  border:         1px solid var(--border);
-  border-radius:  var(--r-md);
-  background:     transparent;
+  border:         1px solid var(--dev-card-border);
+  border-radius:  var(--dev-card-radius);
+  background:     var(--dev-card-bg);
   color:          var(--body-text);
   text-align:     left;
 }

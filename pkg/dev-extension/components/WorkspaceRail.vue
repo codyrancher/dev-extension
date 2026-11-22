@@ -29,6 +29,8 @@ import { readPrefs } from '../prefs';
 import ask from './ask';
 import PromptEditor from './PromptEditor.vue';
 import Facts from './ui/Facts.vue';
+import Pager from './ui/Pager.vue';
+import { swipeDirection, isSwipeExcluded } from '../design/swipe-page.mjs';
 import PrButton from './pr/PrButton.vue';
 import CommentDiscussion from './pr/CommentDiscussion.vue';
 import CommentAttachments from './pr/CommentAttachments.vue';
@@ -157,7 +159,7 @@ export default {
   name: 'WorkspaceRail',
 
   components: {
-    ApprovalDetails, NewConversationModal, Banner, RcButton, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, PrButton, CommentDiscussion, CommentAttachments, Reviewers, ArtifactViewer, WorkspaceArtifacts, WorkspaceTools, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, Section,
+    ApprovalDetails, NewConversationModal, Banner, RcButton, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, PrButton, CommentDiscussion, CommentAttachments, Reviewers, ArtifactViewer, WorkspaceArtifacts, WorkspaceTools, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, Pager, Section,
   },
 
   // Every question this rail asks goes through DevDialog (components/ask.ts). The browser's
@@ -2879,6 +2881,115 @@ export default {
      * yellow until the review goes out, green when approved to go with it. A thread is GitHub's:
      * an agent's draft reply or a pending review comment is the unsent thing in it.
      */
+    /** Items for Pager's numbered status pills on a paged review/comments section. */
+    pagerItems(item) {
+      return (item?.items || []).map((c, n) => ({
+        key:   c.id || n,
+        label: n + 1,
+        tone:  this.pageTone(c),
+        fresh: !!c.fresh,
+        title: `${ c.where }${ c.fresh ? ' · replied since your review' : '' }${ this.pageNote(c) }`,
+      }));
+    },
+
+    onThreadTouchStart(event) {
+      if (!event.touches || event.touches.length !== 1 || isSwipeExcluded(event.target, event.currentTarget)) {
+        this._threadSwipe = null;
+
+        return;
+      }
+      this._threadSwipe = {
+        x:    event.touches[0].clientX,
+        y:    event.touches[0].clientY,
+        axis: '',
+        el:   event.currentTarget,
+      };
+    },
+
+    onThreadTouchMove(section, item, event) {
+      const s = this._threadSwipe;
+
+      if (!s || !item?.paged || (item.items?.length || 0) <= 1 || !event.touches || event.touches.length !== 1) {
+        return;
+      }
+      const dx = event.touches[0].clientX - s.x;
+      const dy = event.touches[0].clientY - s.y;
+
+      if (!s.axis) {
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
+          return;
+        }
+        s.axis = Math.abs(dx) >= Math.abs(dy) * 1.1 ? 'x' : 'y';
+      }
+      if (s.axis !== 'x' || !s.el?.style) {
+        return;
+      }
+      const at = this.pageOf(section, item);
+      const blocked = (dx < 0 && at >= item.items.length - 1) || (dx > 0 && at <= 0);
+      const offset = blocked
+        ? Math.sign(dx) * Math.min(40, Math.abs(dx) * 0.25)
+        : dx;
+
+      s.el.style.transition = 'none';
+      s.el.style.transform = `translate3d(${ offset.toFixed(1) }px, 0, 0)`;
+    },
+
+    onThreadTouchEnd(section, item, event) {
+      const s = this._threadSwipe;
+
+      this._threadSwipe = null;
+      if (!s || !item?.paged || (item.items?.length || 0) <= 1 || !event.changedTouches?.length) {
+        if (s?.el?.style) {
+          s.el.style.transition = '';
+          s.el.style.transform = '';
+        }
+
+        return;
+      }
+      const dx = event.changedTouches[0].clientX - s.x;
+      const dy = event.changedTouches[0].clientY - s.y;
+      const dir = swipeDirection(dx, dy);
+      const el = s.el;
+      const at = this.pageOf(section, item);
+      const canTurn = (dir > 0 && at < item.items.length - 1) || (dir < 0 && at > 0);
+
+      if (dir && canTurn) {
+        if (el?.style) {
+          const width = Math.max(el.clientWidth || 320, 240);
+          const exitX = dir > 0 ? -width : width;
+          const enterX = dir > 0 ? Math.round(width * 0.55) : -Math.round(width * 0.55);
+
+          el.style.transition = 'transform 130ms cubic-bezier(0.4, 0, 1, 1), opacity 130ms ease';
+          el.style.transform = `translate3d(${ exitX }px, 0, 0)`;
+          el.style.opacity = '0';
+          setTimeout(() => {
+            this.turn(section, item, dir, event);
+            el.style.transition = 'none';
+            el.style.transform = `translate3d(${ enterX }px, 0, 0)`;
+            el.style.opacity = '0';
+            void el.offsetWidth;
+            el.style.transition = 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease';
+            el.style.transform = 'translate3d(0, 0, 0)';
+            el.style.opacity = '1';
+            setTimeout(() => {
+              el.style.transition = '';
+              el.style.transform = '';
+              el.style.opacity = '';
+            }, 230);
+          }, 130);
+        } else {
+          this.turn(section, item, dir, event);
+        }
+      } else if (s.axis === 'x' && el?.style) {
+        el.style.transition = 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)';
+        el.style.transform = 'translate3d(0, 0, 0)';
+        setTimeout(() => {
+          el.style.transition = '';
+          el.style.transform = '';
+        }, 230);
+      }
+    },
+
     pageTone(c) {
       if (c.local) {
         return c.answered ? '' : c.status === 'approved' ? 'sent' : 'pending';
@@ -4983,37 +5094,13 @@ export default {
                 v-if="(item.paged && item.items.length > 1) || findingsToPost(shownSection, item) || repliesToSend(shownSection, item)"
                 class="workspace-rail__pager"
               >
-                <template v-if="item.paged && item.items.length > 1">
-                <button
-                  type="button"
-                  class="workspace-rail__page-step workspace-rail__page-step--prev"
-                  aria-label="Previous"
-                  :disabled="pageOf(shownSection, item) === 0"
-                  @click="turn(shownSection, item, -1, $event)"
-                >‹<span class="workspace-rail__page-word"> Previous</span></button>
-                <span class="workspace-rail__page-nums">
-                  <button
-                    v-for="(c, n) in item.items"
-                    :key="c.id || n"
-                    type="button"
-                    class="workspace-rail__page-num"
-                    :class="[pageTone(c) ? `workspace-rail__page-num--${ pageTone(c) }` : '', {
-                      'workspace-rail__page-num--on':  n === pageOf(shownSection, item),
-                      'workspace-rail__page-num--new': c.fresh,
-                    }]"
-                    :title="`${ c.where }${ c.fresh ? ' · replied since your review' : '' }${ pageNote(c) }`"
-                    @click="goTo(shownSection, n, $event)"
-                  >{{ n + 1 }}</button>
-                </span>
-                <button
-                  type="button"
-                  class="workspace-rail__page-step workspace-rail__page-step--next"
-                  aria-label="Next"
-                  :disabled="pageOf(shownSection, item) >= item.items.length - 1"
-                  @click="turn(shownSection, item, 1, $event)"
-                ><span class="workspace-rail__page-word">Next </span>›</button>
-                <span class="workspace-rail__page-of">{{ pageOf(shownSection, item) + 1 }} of {{ item.items.length }}</span>
-                </template>
+                <Pager
+                  v-if="item.paged && item.items.length > 1"
+                  :page="pageOf(shownSection, item) + 1"
+                  :total="item.items.length"
+                  :items="pagerItems(item)"
+                  @page="(p, ev) => goTo(shownSection, p - 1, ev)"
+                />
                 <!--
                   The findings, sent together: once every one is marked good, one review with all
                   of them on it - Post, at the end of the pager, where going through them ends.
@@ -5089,6 +5176,10 @@ export default {
                 class="workspace-rail__thread-card"
                 :class="{ 'workspace-rail__thread-card--asked': flash === `finding-${ c.id }` }"
                 :data-ask="`finding-${ c.id }`"
+                @touchstart.passive="onThreadTouchStart"
+                @touchmove.passive="(e) => onThreadTouchMove(shownSection, item, e)"
+                @touchend.passive="(e) => onThreadTouchEnd(shownSection, item, e)"
+                @touchcancel.passive="(e) => onThreadTouchEnd(shownSection, item, e)"
               >
                 <!--
                   The name and the file are one box.
@@ -7561,9 +7652,10 @@ export default {
 
   .workspace-rail__page-step {
     min-width:   40px;
-    min-height:  36px;
-    padding:     0 12px;
-    font-size:   18px;
+    height:      40px;
+    min-height:  40px;
+    padding:     0 10px;
+    font-size:   16px;
     line-height: 1;
   }
 

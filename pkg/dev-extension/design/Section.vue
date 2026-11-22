@@ -157,7 +157,7 @@ export default {
     },
 
     padStep() {
-      return this.pad ?? (this.inline ? 4 : 5);
+      return this.pad ?? (this.inline ? 4 : null);
     },
 
     root() {
@@ -170,7 +170,9 @@ export default {
 
     // A box draws its own gap; the head of one that is a control reaches out by its inset.
     rootStyle() {
-      return this.boxed ? { '--dev-section-pad': spaceVar(this.padStep) } : { gap: spaceVar(this.gapStep) };
+      return this.boxed
+        ? { '--dev-section-pad': this.padStep === null ? 'var(--dev-card-pad)' : spaceVar(this.padStep) }
+        : { gap: spaceVar(this.gapStep) };
     },
   },
 

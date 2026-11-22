@@ -59,7 +59,7 @@ function handleLabelClick(labelId: string) {
 <template>
   <Page
     :title="STRATA_STORE ? `Strata (${ STRATA_STORE } store)` : 'Strata'"
-    lede="Notes, the labels on them, and the lines you label inside them."
+    lede="Rich notes with note-level and line-level labels."
     class="strata-page"
   >
     <template #actions>

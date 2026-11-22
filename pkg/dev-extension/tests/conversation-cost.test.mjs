@@ -209,7 +209,7 @@ test('the page: the chat line and the rail\'s "For review" read the document\'s 
   // Compact cost on the left of the conversation footer without status text or "this session".
   assert.match(pane, /v-else-if="sessionCost"\n\s+class="mc-chat__cost"[\s\S]*?>\$\{\{ sessionCost\.toFixed\(2\) \}\}<\/span>/);
   assert.doesNotMatch(pane, /state\.cost\.totalCostUSD\.toFixed/);
-  assert.match(read('chat-conversation.ts'), /const sessionCost = computed<number \| null>\(\(\) => chatCost\(\n\s+heardList\.value \? conversationCostIn\(heardList\.value, paneId\.value\) : null,\n\s+state\.value\?\.cost\?\.totalCostUSD,/);
+  assert.match(read('chat-conversation.ts'), /const raw = chatCost\(\n\s+heardList\.value \? conversationCostIn\(heardList\.value, paneId\.value\) : null,\n\s+state\.value\?\.cost\?\.totalCostUSD,/);
 
   const rail = read('components/WorkspaceRail.vue');
 

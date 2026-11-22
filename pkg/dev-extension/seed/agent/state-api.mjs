@@ -728,6 +728,7 @@ const SESSIONS_DIR = `${ AGENT_ROOT }/sessions`;
 const PANES_DIR = `${ AGENT_ROOT }/.panes`;
 /** Where claude keeps every transcript, and the only place a title is read out of one. */
 const PROJECTS_DIR = `${ AGENT_ROOT }/.home/.claude/projects`;
+const AGY_BRAIN_DIR = `${ AGENT_ROOT }/.home/.gemini/antigravity-cli/brain`;
 /** Where this container's first process says when the container started. */
 const PROC = process.env.STATE_API_PROC || '/proc';
 /**
@@ -943,6 +944,83 @@ async function aiTitleOf(lib, file, deadline) {
   return held.title;
 }
 
+const agyCostScans = new Map();
+const AGY_COST_CHUNK = 256 * 1024;
+
+async function scanAgyCost(lib, file, held) {
+  let handle;
+
+  try {
+    handle = await fs.promises.open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    const stat = await handle.stat();
+
+    if (!stat.isFile()) {
+      return;
+    }
+    if (held.ino && (held.ino !== stat.ino || stat.size < held.offset)) {
+      // File was truncated or rewritten (e.g. compaction): preserve accumulated cost as a floor.
+      held.base = Math.max(held.base || 0, held.cost || 0);
+      held.offset = 0;
+      held.tail = '';
+      held.sum = 0;
+    }
+    held.ino = stat.ino;
+    if (stat.size <= held.offset) {
+      return;
+    }
+
+    let pos = held.offset;
+
+    while (pos < stat.size) {
+      const end = Math.min(stat.size, pos + AGY_COST_CHUNK);
+      const text = held.tail + await readRange(handle, pos, end);
+      const cut = text.lastIndexOf('\n');
+
+      if (cut >= 0) {
+        const complete = text.slice(0, cut + 1);
+        const added = lib.costIn(complete);
+
+        if (Number.isFinite(added) && added > 0) {
+          held.sum += added;
+        }
+        held.tail = text.slice(cut + 1);
+      } else {
+        held.tail = text;
+      }
+      pos = end;
+    }
+    held.offset = pos;
+    const total = Math.max(held.base || 0, held.sum || 0);
+
+    held.cost = total > 0 ? Math.round(total * 10000) / 10000 : held.cost;
+  } catch { /* gone or unreadable: keep last known cost */ } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
+async function agyCostOf(lib, file, deadline) {
+  if (!TRANSCRIPT.test(file) || file.includes('..') || !file.startsWith(`${ AGY_BRAIN_DIR }/`)) {
+    return null;
+  }
+
+  let held = agyCostScans.get(file);
+
+  if (!held) {
+    held = {
+      ino: 0, offset: 0, tail: '', sum: 0, base: 0, cost: null, scanning: null,
+    };
+    agyCostScans.set(file, held);
+  }
+  if (!held.scanning) {
+    held.scanning = scanAgyCost(lib, file, held).finally(() => {
+      held.scanning = null;
+    });
+  }
+  await within(held.scanning, Math.max(0, deadline - Date.now()));
+
+  return held.cost;
+}
+
 /**
  * Who one conversation is, or null when it has no directory.
  *
@@ -956,17 +1034,19 @@ async function readIdentity(lib, id, transcript, deadline) {
   if (!stat?.isDirectory()) {
     return null;
   }
-  const [manual, pane, ai, born, live] = await Promise.all([
+  const [manual, pane, ai, born, live, agyRecorded] = await Promise.all([
     readSmall(`${ SESSIONS_DIR }/${ id }/.title`),
     readSmall(`${ PANES_DIR }/${ id }`),
     transcript ? aiTitleOf(lib, transcript, deadline) : '',
     readSmall(`${ SESSIONS_DIR }/${ id }/.born`),
     // What the status line last said the session had cost (seed/chat-hook.mjs, `status`).
     transcript ? readSmall(`${ SESSIONS_DIR }/${ id }.cost.json`) : '',
+    transcript ? agyCostOf(lib, transcript, deadline) : null,
   ]);
   const generation = lib.bornStamp(born);
-  // The transcript's own last record of it, which the title search keeps as it reads.
-  const recorded = transcript ? titleScans.get(transcript)?.cost ?? null : null;
+  // The transcript's own last record of it, which the title search keeps as it reads (or the full
+  // incremental Antigravity transcript sum when the transcript lives in AGY_BRAIN_DIR).
+  const recorded = (transcript ? titleScans.get(transcript)?.cost ?? null : null) ?? agyRecorded;
 
   return {
     id,

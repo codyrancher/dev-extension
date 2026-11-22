@@ -53,7 +53,7 @@ export default {
 <template>
   <Page
     title="Automations"
-    lede="What happened on your work, and what runs when it does."
+    lede="Event-driven and scheduled automations, recent events, and connected sources."
     class="dev-automations"
   >
     <template #actions>

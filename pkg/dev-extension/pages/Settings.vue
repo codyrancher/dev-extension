@@ -543,6 +543,7 @@ export default {
   <Page
     v-else
     title="Settings"
+    lede="Integrations, credentials, team members, and workspace defaults."
   >
     <div class="dev-settings">
       <!--

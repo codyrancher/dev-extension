@@ -17,11 +17,26 @@
  * `sub-row`, `header-left`, `group-by`, `no-rows`.
  */
 import SortableTable from '@shell/components/SortableTable';
+import Pager from './Pager.vue';
+import { attachPageSwipe } from '../../design/swipe-page.mjs';
 
 export default {
-  name: 'DevTable',
+  name:         'DevTable',
+  inheritAttrs: false,
 
-  components: { SortableTable },
+  components: { SortableTable, Pager },
+
+  data() {
+    return {
+      ready:        false,
+      stopSwipe:    null,
+      peekDir:      0,
+      peekProgress: 0,
+      peekDx:       0,
+      peekWidth:    320,
+      peekAnimate:  false,
+    };
+  },
 
   props: {
     /** SortableTable's column shape: `{ name, label | labelKey, value, sort?, width?, align? }`. */
@@ -71,6 +86,80 @@ export default {
     pages() {
       return this.paging ?? (!!this.rowsPerPage && this.rows.length > this.rowsPerPage);
     },
+
+    tableRef() {
+      return this.ready ? this.$refs.table : null;
+    },
+
+    /** The actual next or previous page's rows, rendered underneath while swiping. */
+    peekRows() {
+      const t = this.tableRef;
+
+      if (!this.peekDir || !t?.showPaging) {
+        return [];
+      }
+      const next = t.page + this.peekDir;
+
+      if (next < 1 || next > t.totalPages) {
+        return [];
+      }
+      const per = t.perPage || this.rowsPerPage || 10;
+      const start = (next - 1) * per;
+
+      return (t.filteredRows || this.rows).slice(start, start + per);
+    },
+
+    peekStyle() {
+      if (this.peekDir < 0) {
+        // Previous page slides in ON TOP of the current page from the left edge.
+        const x = Math.min(0, -this.peekWidth + this.peekDx);
+
+        return {
+          transform:  `translate3d(${ x.toFixed(1) }px, 0, 0)`,
+          opacity:    '1',
+          transition: this.peekAnimate ? 'transform 150ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none',
+        };
+      }
+
+      // Next page rests underneath and rises into place as the current page slides off.
+      const scale = 0.97 + (0.03 * this.peekProgress);
+      const opacity = 0.55 + (0.45 * this.peekProgress);
+
+      return {
+        transform:  `scale(${ scale.toFixed(3) })`,
+        opacity:    opacity.toFixed(3),
+        transition: this.peekAnimate ? 'transform 150ms ease-out, opacity 150ms ease-out' : 'transform 60ms ease-out, opacity 60ms ease-out',
+      };
+    },
+  },
+
+  mounted() {
+    this.ready = true;
+    this.stopSwipe = attachPageSwipe(this.$el, {
+      target:      () => this.$refs.table?.$el,
+      hasUnderlay: true,
+      canPrev:     () => !!this.tableRef?.showPaging && this.tableRef.page > 1,
+      canNext:     () => !!this.tableRef?.showPaging && this.tableRef.page < this.tableRef.totalPages,
+      onDrag:      (dir, progress, dx = 0, width = 320, animate = false) => {
+        this.peekDir = dir;
+        this.peekProgress = progress;
+        this.peekDx = dx;
+        this.peekWidth = width;
+        this.peekAnimate = animate;
+      },
+      onDone:      () => {
+        this.peekDir = 0;
+        this.peekProgress = 0;
+        this.peekDx = 0;
+        this.peekAnimate = false;
+      },
+      onPrev:      () => this.tableRef?.goToPage?.('prev'),
+      onNext:      () => this.tableRef?.goToPage?.('next'),
+    });
+  },
+
+  beforeUnmount() {
+    this.stopSwipe?.();
   },
 
   methods: {
@@ -80,45 +169,129 @@ export default {
 
       return this.headers.length + (expander || expander === '' ? 1 : 0);
     },
+
+    setPage(page) {
+      this.$refs.table?.setPage?.(page);
+    },
   },
 };
 </script>
 
 <template>
-  <SortableTable
-    class="dev-table"
-    :headers="headers"
-    :rows="rows"
-    :key-field="keyField"
-    :search="search"
-    :paging="pages"
-    :rows-per-page="rowsPerPage"
-    :table-actions="false"
-    :row-actions="false"
-  >
-    <template
-      v-for="name in Object.keys($slots)"
-      #[name]="scope"
-    >
-      <slot
-        :name="name"
-        v-bind="scope || {}"
-      />
-    </template>
-    <template
-      v-if="empty && !$slots['no-rows']"
-      #no-rows
-    >
-      <tr class="dev-table__empty">
-        <td :colspan="span()">
-          {{ empty }}
-        </td>
-      </tr>
-    </template>
-  </SortableTable>
+  <div class="dev-table-wrap">
+    <div class="dev-table-stage">
+      <div
+        v-if="peekRows.length"
+        class="dev-table__peek"
+        :class="{ 'dev-table__peek--over': peekDir < 0 }"
+        :style="peekStyle"
+        aria-hidden="true"
+      >
+        <SortableTable
+          class="dev-table"
+          :headers="headers"
+          :rows="peekRows"
+          :key-field="keyField"
+          :search="false"
+          :paging="false"
+          :table-actions="false"
+          :row-actions="false"
+        >
+          <template
+            v-for="name in Object.keys($slots).filter((n) => n.startsWith('cell:') || n === 'sub-row')"
+            #[name]="scope"
+          >
+            <slot
+              :name="name"
+              v-bind="scope || {}"
+            />
+          </template>
+        </SortableTable>
+      </div>
+      <SortableTable
+        ref="table"
+        class="dev-table dev-table--front"
+        v-bind="$attrs"
+        :headers="headers"
+        :rows="rows"
+        :key-field="keyField"
+        :search="search"
+        :paging="pages"
+        :rows-per-page="rowsPerPage"
+        :table-actions="false"
+        :row-actions="false"
+      >
+        <template
+          v-for="name in Object.keys($slots)"
+          #[name]="scope"
+        >
+          <slot
+            :name="name"
+            v-bind="scope || {}"
+          />
+        </template>
+        <template
+          v-if="empty && !$slots['no-rows']"
+          #no-rows
+        >
+          <tr class="dev-table__empty">
+            <td :colspan="span()">
+              {{ empty }}
+            </td>
+          </tr>
+        </template>
+      </SortableTable>
+    </div>
+    <Pager
+      v-if="tableRef && tableRef.showPaging"
+      class="dev-table__pager"
+      :page="tableRef.page"
+      :total="tableRef.totalPages"
+      :label="tableRef.pagingDisplay"
+      :disabled="!!$attrs.loading"
+      @page="setPage"
+    />
+  </div>
 </template>
 
 <style lang="scss" scoped>
+.dev-table-wrap {
+  min-width:    0;
+  overflow-x:   hidden;
+  touch-action: pan-y;
+}
+
+.dev-table-stage {
+  position: relative;
+}
+
+.dev-table--front {
+  position:   relative;
+  z-index:    1;
+  background: var(--body-bg);
+}
+
+.dev-table__peek {
+  position:       absolute;
+  inset:          0;
+  z-index:        0;
+  overflow:       hidden;
+  pointer-events: none;
+
+  &--over {
+    z-index:    2;
+    background: var(--body-bg);
+  }
+}
+
+.dev-table :deep(.paging) {
+  display: none !important;
+}
+
+.dev-table__pager {
+  margin-top: var(--dev-space-4);
+}
+
 .dev-table__empty td {
   color:       var(--muted);
   white-space: normal;

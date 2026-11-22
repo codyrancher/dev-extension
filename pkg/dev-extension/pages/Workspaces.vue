@@ -203,7 +203,7 @@ export default {
   <Page
     v-else
     title="Workspaces"
-    lede="Every workspace is an installation of an Apps Plus app: a namespace with what the app renders into it. Starting and stopping scales its Deployment; deleting removes the installation, and the namespace with it."
+    lede="Development environments for issues, pull requests, and reviews."
     class="dev-workspaces"
   >
     <template #actions>

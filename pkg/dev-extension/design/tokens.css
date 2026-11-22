@@ -39,7 +39,10 @@
    * that nearly agree. A step off the scale rather than a value of its own, and narrower on a
    * phone - design/mobile.css moves it down a step, which is the only place it changes.
    */
-  --dev-inset: var(--dev-space-5);
+  --dev-inset:       var(--dev-space-5);
+  --dev-card-pad:    16px;
+  --dev-card-gap:    var(--dev-space-4);
+  --dev-card-radius: var(--r-md);
 
   /*
    * Control heights: a row in a list, a compact control, and a control on a toolbar. The shell's
@@ -243,6 +246,8 @@ body {
 .dev-modal,
 .dev-popover,
 .mc-agent {
+  --dev-card-bg:        var(--box-bg, transparent);
+  --dev-card-border:    var(--border);
   --primary:            var(--dev-accent);
   --primary-text:       var(--dev-on-accent);
   --primary-hover-bg:   color-mix(in srgb, var(--dev-accent) 88%, var(--body-text));
@@ -284,4 +289,36 @@ body {
   line-height:     1;
   vertical-align:  middle;
   overflow:        hidden;
+}
+
+/* Unified table pagination across My Work, Automations, Events and every DevTable. */
+.dev-root .paging {
+  display:         flex;
+  align-items:     center;
+  justify-content: center;
+  gap:             var(--dev-space-2);
+  margin-top:      var(--dev-space-4);
+}
+
+.dev-root .paging .btn {
+  display:         inline-flex;
+  align-items:     center;
+  justify-content: center;
+  min-width:       32px;
+  height:          32px;
+  min-height:      32px;
+  padding:         0 8px;
+  border-radius:   var(--dev-r-ctl);
+}
+
+.dev-root .paging > span {
+  display:              inline-flex;
+  align-items:          center;
+  justify-content:      center;
+  min-width:            0;
+  padding:              0 var(--dev-space-3);
+  color:                var(--muted);
+  font-size:            12px;
+  font-variant-numeric: tabular-nums;
+  white-space:          nowrap;
 }

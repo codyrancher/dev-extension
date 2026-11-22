@@ -603,7 +603,7 @@ export default {
 <template>
   <Page
     :title="editing ? `Edit ${ def.name }` : 'New automation'"
-    lede="Something that runs by itself: what it does, and what sets it off."
+    lede="Configure what this automation runs and which events or schedules trigger it."
     class="agent-edit"
   >
     <Banner

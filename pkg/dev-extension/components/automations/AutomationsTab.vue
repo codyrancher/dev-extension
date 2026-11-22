@@ -803,8 +803,8 @@ export default {
   /* Place the single overflow menu trigger in the card's top-right corner instead of a full-width footer row. */
   .autos :deep(table.sortable-table tbody td:nth-child(5)) {
     position:   absolute;
-    top:        6px;
-    right:      6px;
+    top:        10px;
+    right:      10px;
     flex:       0 0 auto !important;
     width:      auto !important;
     margin:     0 !important;

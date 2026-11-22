@@ -2482,10 +2482,26 @@ export function useConversation(source: () => ConversationSource) {
   const unhear = onConversations((answer) => {
     heardList.value = answer;
   });
-  const sessionCost = computed<number | null>(() => chatCost(
-    heardList.value ? conversationCostIn(heardList.value, paneId.value) : null,
-    state.value?.cost?.totalCostUSD,
-  ));
+  let costFloorFile = '';
+  let costFloorUsd = 0;
+  const sessionCost = computed<number | null>(() => {
+    const currentFile = file.value || '';
+
+    if (currentFile !== costFloorFile) {
+      costFloorFile = currentFile;
+      costFloorUsd = 0;
+    }
+    const raw = chatCost(
+      heardList.value ? conversationCostIn(heardList.value, paneId.value) : null,
+      state.value?.cost?.totalCostUSD,
+    );
+
+    if (raw !== null && raw > costFloorUsd) {
+      costFloorUsd = raw;
+    }
+
+    return costFloorUsd > 0 ? costFloorUsd : raw;
+  });
 
   /* ── The push ───────────────────────────────────────────────────────────────────────────── */
 
