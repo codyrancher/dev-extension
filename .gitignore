@@ -6,3 +6,4 @@ dist-pkg/
 # build-pkg.sh links the shell into the package while it builds, and the extension-live tool keeps that link for
 # as long as it watches; it is a link into node_modules, never source.
 pkg/dev-extension/.shell
+e2e/artifacts/
