@@ -134,13 +134,19 @@ export function automationRepoParse(tarFiles, root = 'rancher-dashboard') {
   return { hasDir, defs };
 }
 
+const AUTOMATION_REPO_FRESH_SKIP = new Set(['workspace-costs']);
+
 /** Plan what cluster ConfigMaps need to be created/updated or removed to match the repo. */
-export function automationRepoPlanSync(repoDefs, clusterDefs) {
+export function automationRepoPlanSync(repoDefs, clusterDefs, { freshInstall = false } = {}) {
   const upsert = [];
   const remove = [];
   const clusterByName = new Map((clusterDefs || []).map((d) => [d.name, d]));
 
-  for (const [name, def] of Object.entries(repoDefs || {})) {
+  for (const [name, rawDef] of Object.entries(repoDefs || {})) {
+    if (freshInstall && AUTOMATION_REPO_FRESH_SKIP.has(name)) {
+      continue;
+    }
+    const def = freshInstall ? { ...rawDef, enabled: false } : rawDef;
     const existing = clusterByName.get(name);
 
     if (!existing || !automationRepoEqual(existing, def)) {

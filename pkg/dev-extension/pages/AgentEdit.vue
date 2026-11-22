@@ -60,7 +60,7 @@ const TEMPLATES = {
   'review-requests': {
     label: "Review PRs I'm asked to review",
     def: {
-      name: 'review-requests', description: 'Reviews each pull request I am asked to review, the first time and once it is ready - what My Work\'s Review button does.', action: 'script', script: REVIEW_PR_SCRIPT, timeoutSec: 1800,
+      name: 'review-requests', description: 'Reviews pull requests you are asked to review once they are ready.', action: 'script', script: REVIEW_PR_SCRIPT, timeoutSec: 1800,
     },
     evt: {
       source: 'github', names: 'pr.review-requested, pr.ready-for-review', repos: 'rancher/dashboard', authors: '', condition: REVIEW_PR_CONDITION,
@@ -70,7 +70,7 @@ const TEMPLATES = {
   'review-new-commits': {
     label: "Review new commits when I'm asked again",
     def: {
-      name: 'review-new-commits', description: 'Reviews the new commits on a pull request I reviewed before, when I am asked to review it again or the push dismissed my review - the workspace\'s "Review the new commits" button.', action: 'script', script: REVIEW_NEW_COMMITS_SCRIPT, timeoutSec: 1800,
+      name: 'review-new-commits', description: 'Reviews new commits pushed after your previous review.', action: 'script', script: REVIEW_NEW_COMMITS_SCRIPT, timeoutSec: 1800,
     },
     evt: {
       source: 'github', names: 'pr.review-requested, pr.pushed', repos: '', authors: '', condition: REVIEW_NEW_COMMITS_CONDITION,
@@ -80,7 +80,7 @@ const TEMPLATES = {
   'address-feedback': {
     label: 'Address feedback when a review asks for changes',
     def: {
-      name: 'address-feedback', description: 'Addresses the feedback when a review asks for changes on a pull request of mine - the developer workspace\'s "Address the feedback" button.', action: 'script', script: ADDRESS_FEEDBACK_SCRIPT, timeoutSec: 1800,
+      name: 'address-feedback', description: 'Addresses requested changes on your pull requests in their workspace.', action: 'script', script: ADDRESS_FEEDBACK_SCRIPT, timeoutSec: 1800,
     },
     evt: {
       source: 'github', names: 'pr.reviewed', repos: '', authors: '', condition: ADDRESS_FEEDBACK_CONDITION,
@@ -90,7 +90,7 @@ const TEMPLATES = {
   'fix-when-assigned': {
     label: "Fix issues I'm assigned",
     def: {
-      name: 'fix-when-assigned', description: 'Starts the fix of each issue I am assigned - what My Work\'s "Start fix" does: the issue\'s workspace, and a Fix #N conversation with the fix as its first message.', action: 'script', script: FIX_ASSIGNED_SCRIPT, timeoutSec: 1800,
+      name: 'fix-when-assigned', description: 'Starts a workspace and fix conversation when an issue is assigned to you.', action: 'script', script: FIX_ASSIGNED_SCRIPT, timeoutSec: 1800,
     },
     evt: {
       source: 'github', names: 'issue.assigned', repos: '', authors: '', condition: FIX_ASSIGNED_CONDITION,

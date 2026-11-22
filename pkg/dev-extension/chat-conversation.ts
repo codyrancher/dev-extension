@@ -2482,13 +2482,13 @@ export function useConversation(source: () => ConversationSource) {
   const unhear = onConversations((answer) => {
     heardList.value = answer;
   });
-  let costFloorFile = '';
+  let costFloorPane = '';
   let costFloorUsd = 0;
   const sessionCost = computed<number | null>(() => {
-    const currentFile = file.value || '';
+    const currentPane = paneId.value || '';
 
-    if (currentFile !== costFloorFile) {
-      costFloorFile = currentFile;
+    if (currentPane !== costFloorPane) {
+      costFloorPane = currentPane;
       costFloorUsd = 0;
     }
     const raw = chatCost(

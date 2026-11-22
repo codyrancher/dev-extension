@@ -27,9 +27,14 @@ import VpnLogin from '../components/VpnLogin.vue';
 import GithubSignin from '../components/GithubSignin.vue';
 import { GITHUB_SIGNIN_PATH, notifyGithubSigninDone } from '../github-signin';
 import CreateWorkspaceModal from '../components/CreateWorkspaceModal.vue';
+import QuickSetupModal from '../components/QuickSetupModal.vue';
+import SecretPromptModal from '../components/SecretPromptModal.vue';
 import DevPopover from '../components/DevPopover.vue';
 import LiveMenu from '../components/LiveMenu.vue';
 import { createWorkspaceAsk, closeCreateWorkspace } from '../create-workspace';
+import { secretPromptState, promptForSecret } from '../secret-prompt';
+import { setSecretKeys } from '../api';
+import { readPrefs } from '../prefs';
 import { watch as watchApi } from '../events';
 import { VPN_PATH } from '../vpn';
 import { socketsWork, rancherOwnAddress } from '../sockets';
@@ -41,12 +46,14 @@ export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, GlobalConversations, ClaudeLogo, FocusMark, VpnLogin, GithubSignin, CreateWorkspaceModal, DevPopover, LiveMenu
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, GlobalConversations, ClaudeLogo, FocusMark, VpnLogin, GithubSignin, CreateWorkspaceModal, QuickSetupModal, SecretPromptModal, DevPopover, LiveMenu
   },
 
   data() {
     return {
       drawer: false, menu: false, socketsBlocked: false, ownAddress: '',
+      showQuickSetup: false,
+      secretPrompt:   secretPromptState,
       /**
        * The terminal drawer's conversations, open over the page (GlobalConversations).
        *
@@ -145,6 +152,7 @@ export default {
     $route() {
       this.drawer = false;
       this.menu = false;
+      this.checkQuickSetup();
     },
   },
 
@@ -165,6 +173,7 @@ export default {
       this.socketsBlocked = true;
       this.ownAddress = await rancherOwnAddress(this.$store);
     }
+    this.checkQuickSetup();
   },
 
   beforeUnmount() {
@@ -176,6 +185,29 @@ export default {
   methods: {
     closeCreate() {
       closeCreateWorkspace();
+    },
+
+    async checkQuickSetup() {
+      const q = this.$route?.query || {};
+
+      if (q['prompt-secret']) {
+        void promptForSecret(String(q['prompt-secret']));
+
+        return;
+      }
+      if (q.setup === '1') {
+        this.showQuickSetup = true;
+
+        return;
+      }
+      const [keys, prefs] = await Promise.all([
+        setSecretKeys().catch(() => null),
+        readPrefs().catch(() => ({})),
+      ]);
+
+      if (Array.isArray(keys) && !keys.includes('GH_TOKEN') && !prefs?.setupDone) {
+        this.showQuickSetup = true;
+      }
     },
 
     /** The drawer goes as the list comes: it is a nav entry, and a nav entry leaves the drawer. */
@@ -367,6 +399,17 @@ export default {
         v-if="githubPrompt && !vpnPrompt"
         :status="githubSignin"
         @close="githubClosedOn = githubLatestAsk"
+      />
+      <QuickSetupModal
+        v-if="showQuickSetup"
+        @close="showQuickSetup = false"
+        @done="showQuickSetup = false"
+      />
+      <SecretPromptModal
+        v-if="secretPrompt.open"
+        :key="secretPrompt.seq"
+        :service-id="secretPrompt.serviceId"
+        :reason="secretPrompt.reason"
       />
     </div>
   </div>

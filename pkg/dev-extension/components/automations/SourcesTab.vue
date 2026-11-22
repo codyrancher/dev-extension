@@ -183,7 +183,7 @@ export default {
         </RcButton>
       </template>
       <p class="source__what">
-        The open issues and pull requests you are part of, read every three minutes: GitHub has no push channel for them short of a webhook on every repository. A cheap search says what moved, and only that is read in full - which is also what tells the workspaces their pull request moved.
+        Polls your open issues and pull requests every three minutes and reads updated items in full.
       </p>
       <Banner
         v-if="github.ok === false"
@@ -233,7 +233,7 @@ export default {
         <span class="source__who">{{ stages.live ? 'live' : 'read every minute' }}</span>
       </template>
       <p class="source__what">
-        The in-cluster API works out every workspace's stage itself - from the pull request, which it reads again when GitHub says it moved, and the agent's state - and stores it. It is the store's one writer, so a stage moving is an event the moment it writes it, whether or not a dashboard is open; the store is read back once a minute only for a write another copy of the API made while two were running.
+        Emits an event whenever a workspace's stage changes.
       </p>
       <Facts layout="tiles">
         <div v-if="stages.since">
@@ -263,7 +263,7 @@ export default {
         <span class="source__who">{{ kubernetes.watches.length ? `${ kubernetes.watches.length } watched` : 'nothing watched' }}</span>
       </template>
       <p class="source__what">
-        The resources an automation's "When a resource changes" trigger names, listed and then watched live by the in-cluster API. A change that fires an automation is an event in the log.
+        Watches Kubernetes resources referenced by resource-triggered automations.
       </p>
       <ul
         v-if="kubernetes.watches.length || (kubernetes.unresolved || []).length"
@@ -294,7 +294,7 @@ export default {
       data-testid="source-mutes"
     >
       <p class="source__what">
-        A muted workspace's events are still recorded, but they are hidden on the Events tab unless you ask for them, and they start no automation.
+        Muted workspaces still record events, but stay hidden on Events and do not trigger automations.
       </p>
       <div class="source__mutes">
         <span

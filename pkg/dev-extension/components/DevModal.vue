@@ -85,6 +85,12 @@ export default {
       default: true,
     },
 
+    /** Whether the close button and Escape key are available. Off for mandatory setup wizards. */
+    closable: {
+      type:    Boolean,
+      default: true,
+    },
+
     /** A test id for the dialog, and `<id>-close` for its close button. */
     testid: {
       type:    String,
@@ -157,7 +163,9 @@ export default {
           // Stopped: the deck and the page under this have Escape bindings of their own, and
           // the keypress was this dialog's.
           e.stopPropagation();
-          this.$emit('close', 'escape');
+          if (this.closable) {
+            this.$emit('close', 'escape');
+          }
 
           return true;
         }
@@ -308,6 +316,7 @@ export default {
             <slot name="head" />
           </div>
           <RcButton
+            v-if="closable"
             variant="secondary"
             type="button"
             class="dev-modal__close"

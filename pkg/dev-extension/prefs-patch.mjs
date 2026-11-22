@@ -38,6 +38,10 @@ export const PREFS_PATCH_FIELDS = {
   'focus.awaiting': 'map',
   // The discussions open under findings and threads, by `<repo>#<pr>:<comment>` (open-discussions.ts).
   discussions:      'map',
+  // First-run onboarding state: quick setup completion, preferred GitHub login, and Notes backup opt-in.
+  setupDone:        'value',
+  githubUser:       'value',
+  notesBackup:      'value',
 };
 
 /** The operations, in the order a reader meets them. */

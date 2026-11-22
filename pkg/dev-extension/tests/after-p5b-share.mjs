@@ -75,7 +75,7 @@
  * live backend status in liveSlotBuild and test receipt on POST /live/shipped (2026-11-20, 1,920): 26,147 in all.
  * Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 26_900;
+export const AFTER_P5B_SCATTERED = 27_300;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since

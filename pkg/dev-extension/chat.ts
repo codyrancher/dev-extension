@@ -656,54 +656,8 @@ export function projectKey(cwd: string): string {
 
 // ── Paths in what was said, as things to open ───────────────────────────────────────────────
 
-const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
-const VIDEO_EXT = /\.(webm|mp4|mov|mkv)$/i;
-/**
- * An absolute path under one of the roots a pane works in. Not preceded by a word character,
- * a quote or `=`, so a URL's path and an HTML attribute are left alone; ends before whitespace
- * or markup.
- */
-// `workspaces` as well as `workspace`: a workspace's tree moved to /workspaces/<name>, and
-// for a while every path an agent named there - every recording, every screenshot - was the
-// one kind the log would not open, while /var/lib/... beside it was a link.
-const PATH_RE = /(^|[^\w"'=/:@.-])((?:~|\/(?:workspaces?|app|tmp|home|root|etc|var|usr|opt|srv|mnt|data))\/[^\s<>"'`)\]&;]*[^\s<>"'`)\]&;.,:!?])/g;
-
-export function mediaKind(path: string): 'image' | 'video' | '' {
-  return IMAGE_EXT.test(path) ? 'image' : VIDEO_EXT.test(path) ? 'video' : '';
-}
-
-/**
- * Wrap every path in rendered HTML as something to click: a link for a file or directory,
- * and for an image or a recording a thumbnail placeholder as well (ChatPane fills it in from
- * the pod). Runs over HTML this module produced, so tags are its own and never contain a path
- * in an attribute other than the ones it writes.
- */
-export function linkPaths(html: string): string {
-  return html.replace(PATH_RE, (whole, before, path) => {
-    const kind = mediaKind(path);
-    const attr = escapeHtml(path);
-
-    /*
-     * A screenshot pasted into a conversation is its picture and nothing else.
-     *
-     * Its path is `/workspace/.images/<conversation>/<timestamp>.png`, which says nothing a reader
-     * wants - it is where the paste was put, not what it shows - and it ran to most of a line
-     * after the thumbnail of the same thing. So the thumbnail stands in for it, drawn larger than
-     * the one-line marks beside other paths, and opens the same way; the path is on the hover.
-     */
-    if (kind === 'image' && isPastedShot(path)) {
-      return `${ before }<span class="mc-chat__media mc-chat__media--shot" data-path="${ attr }" data-kind="image" role="button" tabindex="0" title="Open ${ attr }" aria-label="Screenshot: ${ attr }"></span>`;
-    }
-    const thumb = kind ? `<span class="mc-chat__media" data-path="${ attr }" data-kind="${ kind }"></span>` : '';
-
-    return `${ before }${ thumb }<a class="mc-chat__path" data-path="${ attr }" title="Open ${ attr }">${ escapeHtml(path) }</a>`;
-  });
-}
-
-/** Where a chat puts what is pasted or dropped into it: `<pane home's parent>/.images/<pane>/`. */
-export function isPastedShot(path: string): boolean {
-  return /\/\.images\/[^/]+\/[^/]+$/.test(path);
-}
+export { mediaKind, isPastedShot, linkPaths } from './chat-links.mjs';
+import { linkPaths } from './chat-links.mjs';
 
 /**
  * What goes into a media placeholder once its thumbnail has been read, for every host that draws

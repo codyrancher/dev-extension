@@ -9852,7 +9852,7 @@ function strataBackupNow(reason = 'scheduled') {
 
 /** The quarter-hourly check: whether today's backup is due, on the one process that may make it. */
 async function strataBackupTick() {
-  if (!auto.holder || strataBackingUp || !fs.existsSync(path.join(STRATA_DIR, 'strata.db'))) {
+  if (!auto.holder || strataBackingUp || !fs.existsSync(path.join(STRATA_DIR, 'strata.db')) || !fs.existsSync(STRATA_BACKUP_FILE)) {
     return;
   }
   const state = strataBackupState();
@@ -9941,7 +9941,8 @@ async function syncAutomationsFromRepo() {
   if (!fresh?.automations?.hasDir || fresh.sha === lastSyncedAutomationsSha) {
     return;
   }
-  const plan = automationRepoPlanSync(fresh.automations.defs, await automationDefs(true));
+  const clusterDefs = await automationDefs(true);
+  const plan = automationRepoPlanSync(fresh.automations.defs, clusterDefs, { freshInstall: clusterDefs.length === 0 });
 
   for (const { name, def } of plan.upsert) {
     await automationWrites.save(name, def, null, { localOnly: true, who: 'ai-skills' });

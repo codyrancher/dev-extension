@@ -6,10 +6,11 @@
  * the top, search and its label filters, then the notes as cards. Strata's sync, offline store,
  * sign-in and app install are not here; dev-api keeps the notes (strata-store.mjs).
  */
-import { computed, onMounted } from 'vue';
-import { useHostRouter } from '../strata/router';
+import { computed, onMounted, ref } from 'vue';
+import { useHostRoute, useHostRouter } from '../strata/router';
 import { RcButton } from '@components/RcButton';
 import Page from '../design/Page.vue';
+import DevModal from '../components/DevModal.vue';
 import PinnedBar from '../components/strata/PinnedBar.vue';
 import SearchBar from '../components/strata/SearchBar.vue';
 import NoteCard from '../components/strata/NoteCard.vue';
@@ -18,18 +19,23 @@ import StrataBackup from '../components/strata/StrataBackup.vue';
 import {
   useNotesStore, useLabelsStore, loadStrata, strataProblem
 } from '../strata/stores';
-import { STRATA_STORE } from '../strata/api';
+import { api, STRATA_STORE } from '../strata/api';
+import { readPrefs, patchPrefs } from '../prefs';
 import '../strata/style';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, STRATA_NOTE_ROUTE
 } from '../config/constants';
 
+const route = useHostRoute();
 const router = useHostRouter();
 const notesStore = useNotesStore();
 const labelsStore = useLabelsStore();
 
 const filtering = computed(() => !!(notesStore.searchQuery.trim() || notesStore.searchLabels));
 const empty = computed(() => notesStore.sortedNotes.length === 0);
+const showBackupPrompt = ref(false);
+const backupBusy = ref(false);
+const backupRepo = ref('');
 
 onMounted(async() => {
   await loadStrata(true);
@@ -37,7 +43,32 @@ onMounted(async() => {
   if (filtering.value) {
     notesStore.search();
   }
+  if (!STRATA_STORE) {
+    const forced = route.value?.query?.['notes-backup-prompt'] === '1';
+    const [prefs, backup] = await Promise.all([
+      readPrefs().catch(() => ({})),
+      api.getBackup().catch(() => null),
+    ]);
+
+    backupRepo.value = backup?.repo || '';
+    if (forced || !prefs?.notesBackup) {
+      showBackupPrompt.value = true;
+    }
+  }
 });
+
+async function chooseNotesBackup(enable: boolean) {
+  backupBusy.value = true;
+  try {
+    await patchPrefs([{ op: 'set', path: 'notesBackup', value: enable ? 'enabled' : 'disabled' }]).catch(() => {});
+    if (enable) {
+      await api.backupNow().catch(() => {});
+    }
+    showBackupPrompt.value = false;
+  } finally {
+    backupBusy.value = false;
+  }
+}
 
 function openNote(id: string) {
   router.push({ name: STRATA_NOTE_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, id } });
@@ -135,6 +166,50 @@ function handleLabelClick(labelId: string) {
       <StrataBackup v-if="!STRATA_STORE" />
     </div>
     <UndoToast />
+    <DevModal
+      v-if="showBackupPrompt"
+      title="Back up your notes?"
+      width="480px"
+      @close="chooseNotesBackup(false)"
+    >
+      <div
+        class="strata-page__backup-copy"
+        data-testid="notes-backup-prompt"
+      >
+        <p>
+          Your notes are stored on this Rancher cluster (not just your browser) and stay private here by default.
+        </p>
+        <p v-if="backupRepo">
+          If you enable daily backup, the extension will automatically create a private GitHub repository named <code class="strata-page__code">{{ backupRepo }}</code> (after the notes engine) and commit changes once a day.
+        </p>
+        <p v-else>
+          Once GitHub is connected in <strong>Settings</strong>, daily backup automatically creates a private <code class="strata-page__code">strata</code> repository on your GitHub account and commits changes once a day.
+        </p>
+        <p class="strata-page__backup-note">
+          You can change this or trigger a backup anytime at the bottom of Notes.
+        </p>
+      </div>
+      <template #footer>
+        <RcButton
+          variant="primary"
+          size="small"
+          :disabled="backupBusy || !backupRepo"
+          data-testid="notes-backup-accept"
+          @click="chooseNotesBackup(true)"
+        >
+          {{ backupBusy ? 'Enabling…' : 'Enable daily backup' }}
+        </RcButton>
+        <RcButton
+          variant="secondary"
+          size="small"
+          :disabled="backupBusy"
+          data-testid="notes-backup-decline"
+          @click="chooseNotesBackup(false)"
+        >
+          Keep on cluster only
+        </RcButton>
+      </template>
+    </DevModal>
   </Page>
 </template>
 
@@ -176,6 +251,27 @@ function handleLabelClick(labelId: string) {
     transition:            opacity 0.15s ease;
 
     &--stale { opacity: 0.6; }
+  }
+
+  &__backup-copy {
+    display:        flex;
+    flex-direction: column;
+    gap:            var(--dev-space-3);
+    font-size:      13px;
+    line-height:    1.45;
+
+    p { margin: 0; }
+  }
+
+  &__backup-note {
+    font-size: 12px;
+    color:     var(--muted);
+  }
+
+  &__code {
+    padding:       1px 5px;
+    border-radius: 3px;
+    font-size:     12px;
   }
 }
 

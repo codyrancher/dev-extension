@@ -50,6 +50,7 @@ import {
   workspaceStatuses, readStatusNow, agentOf, storedStages
 } from '../workspace-status';
 import { readPrefs, patchPrefs } from '../prefs';
+import { promptForSecret } from '../secret-prompt';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE, WORKSPACE_ROUTE, DEFAULT_APP
 } from '../config/constants';
@@ -947,6 +948,12 @@ export default {
      * external-services-api behind it (which makes the Jira calls since step B2), not answering for
      * a rollout's few seconds is not an empty queue, and the next visit reads it again.
      */
+    async connectJira() {
+      if (await promptForSecret('jira')) {
+        await this.refreshJira(true);
+      }
+    },
+
     async refreshJira(now = false) {
       this.jiraError = '';
       this.loadingJira = true;
@@ -2445,8 +2452,16 @@ export default {
             color="info"
             data-testid="my-work-jira-unconfigured"
           >
-            No Jira token, or Jira would not accept the one that is set. Add or replace
-            <code>JIRA_TOKEN</code> in Settings.
+            <span>No Jira token, or Jira would not accept the one that is set.</span>
+            <RcButton
+              variant="secondary"
+              size="small"
+              style="margin-left: 12px;"
+              data-testid="my-work-connect-jira"
+              @click="connectJira"
+            >
+              Connect Jira
+            </RcButton>
           </Banner>
 
           <template v-else-if="jira">

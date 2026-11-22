@@ -111,6 +111,16 @@ test('automationRepoPlanSync computes upserts and removals', () => {
   const synced = automationRepoPlanSync(repoDefs, [repoDefs['address-feedback'], repoDefs['morning-triage']]);
 
   assert.deepEqual(synced, { upsert: [], remove: [] });
+
+  // Fresh install: omits workspace-costs and disables every synced automation by default.
+  const fresh = automationRepoPlanSync({
+    ...repoDefs,
+    'workspace-costs': { ...SAMPLE_SCRIPT_DEF, name: 'workspace-costs', enabled: true },
+  }, [], { freshInstall: true });
+
+  assert.deepEqual(fresh.upsert.map((u) => u.name).sort(), ['address-feedback', 'morning-triage']);
+  assert.ok(fresh.upsert.every((u) => u.def.enabled === false), 'fresh install automations must start disabled');
+  assert.deepEqual(fresh.remove, []);
 });
 
 test('automationRepoCommit uploads changed blobs, deletes stale files, and skips no-ops', async() => {

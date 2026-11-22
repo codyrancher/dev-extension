@@ -958,8 +958,8 @@ async function scanAgyCost(lib, file, held) {
       return;
     }
     if (held.ino && (held.ino !== stat.ino || stat.size < held.offset)) {
-      // File was truncated or rewritten (e.g. compaction): preserve accumulated cost as a floor.
-      held.base = Math.max(held.base || 0, held.cost || 0);
+      // File was truncated or rewritten (e.g. compaction): preserve accumulated cost as a base.
+      held.base = (held.base || 0) + (held.sum || 0);
       held.offset = 0;
       held.tail = '';
       held.sum = 0;
@@ -990,7 +990,7 @@ async function scanAgyCost(lib, file, held) {
       pos = end;
     }
     held.offset = pos;
-    const total = Math.max(held.base || 0, held.sum || 0);
+    const total = (held.base || 0) + (held.sum || 0);
 
     held.cost = total > 0 ? Math.round(total * 10000) / 10000 : held.cost;
   } catch { /* gone or unreadable: keep last known cost */ } finally {
@@ -1034,15 +1034,21 @@ async function readIdentity(lib, id, transcript, deadline) {
   if (!stat?.isDirectory()) {
     return null;
   }
-  const [manual, pane, ai, born, live, agyRecorded] = await Promise.all([
+  const [manual, pane, ai, born, live, agyIdRaw] = await Promise.all([
     readSmall(`${ SESSIONS_DIR }/${ id }/.title`),
     readSmall(`${ PANES_DIR }/${ id }`),
     transcript ? aiTitleOf(lib, transcript, deadline) : '',
     readSmall(`${ SESSIONS_DIR }/${ id }/.born`),
     // What the status line last said the session had cost (seed/chat-hook.mjs, `status`).
     transcript ? readSmall(`${ SESSIONS_DIR }/${ id }.cost.json`) : '',
-    transcript ? agyCostOf(lib, transcript, deadline) : null,
+    readSmall(`${ SESSIONS_DIR }/${ id }.id`),
   ]);
+  const cli = lib.cliOf(pane);
+  const agyId = String(agyIdRaw || '').trim();
+  const agyTranscript = (transcript && transcript.startsWith(`${ AGY_BRAIN_DIR }/`))
+    ? transcript
+    : (cli === 'agy' && /^[A-Za-z0-9_-]{8,128}$/.test(agyId) ? `${ AGY_BRAIN_DIR }/${ agyId }/.system_generated/logs/transcript.jsonl` : '');
+  const agyRecorded = agyTranscript ? await agyCostOf(lib, agyTranscript, deadline) : null;
   const generation = lib.bornStamp(born);
   // The transcript's own last record of it, which the title search keeps as it reads (or the full
   // incremental Antigravity transcript sum when the transcript lives in AGY_BRAIN_DIR).
@@ -1053,7 +1059,7 @@ async function readIdentity(lib, id, transcript, deadline) {
     born:    generation || bornOf(id, stat),
     stamped: !!generation,
     title:   lib.titleOf(id, manual, ai),
-    cli:     lib.cliOf(pane),
+    cli,
     cost:    lib.conversationCost(lib.liveCostOf(live, transcript), recorded),
   };
 }
