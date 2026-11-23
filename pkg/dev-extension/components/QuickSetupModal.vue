@@ -281,7 +281,7 @@ export default {
 
       .quick-setup__prog-dot {
         background: var(--dev-accent);
-        color:      #fff;
+        color:      var(--dev-on-accent);
       }
     }
 

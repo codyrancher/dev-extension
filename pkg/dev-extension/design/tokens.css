@@ -271,6 +271,7 @@ body {
 
 .dev-root .tabs.horizontal li.tab {
   border:        0 !important;
+  padding:       0 !important;
   background:    transparent;
   margin-bottom: -1px;
 }
@@ -285,7 +286,7 @@ body {
 }
 
 .dev-root .tabs.horizontal li.tab.active {
-  border-bottom: 0;
+  border-bottom: 0 !important;
 }
 
 .dev-root .tabs.horizontal li.tab.active a {

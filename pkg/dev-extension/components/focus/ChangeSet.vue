@@ -29,6 +29,7 @@ import { isNarrow, onNarrowChange } from '../../design/narrow';
 import { listConversations, conversationHandle, paneCommand } from '../../conversations';
 import { requestWorkspace } from '../../workspace-service';
 import { startAgentSession, queueSessionPrompt, stageSessionContext } from '../../agent';
+import { focusConversation } from '../../chat-focus';
 import type { ConversationOrigin } from '../../agent';
 import { linesPrompt, discussPrompt, quietContext } from '../../reviews';
 
@@ -281,6 +282,7 @@ async function discuss(comment: CardComment): Promise<void> {
     // `{ session: id }` with no `id` on it.
     await stageSessionContext(conversation.id, context).catch(() => queueSessionPrompt(conversation.id, context)).catch(() => {});
     set({ session: conversation.id });
+    focusConversation(conversation.id);
   } catch (e) {
     set({ error: (e as Error)?.message || String(e) });
   } finally {
@@ -592,6 +594,7 @@ async function openThread(thread: CodeThread, code: string): Promise<void> {
     // `{ session: id }` with no `id` on it.
     await queueSessionPrompt(conversation.id, staged ? thread.text : `${ context }\n\n${ thread.text }`).catch(() => {});
     patch(thread.id, { session: conversation.id });
+    focusConversation(conversation.id);
   } catch (e) {
     patch(thread.id, { error: (e as Error)?.message || String(e) });
   } finally {

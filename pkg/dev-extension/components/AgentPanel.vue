@@ -42,7 +42,10 @@ import { isAdminUser } from '@shell/store/type-map';
 import '../design/studio';
 import PodTerminal from './PodTerminal';
 import SplitButton from './SplitButton.vue';
-import { CLI_CHOICES } from '../agent-clis.mjs';
+import { CLI_CHOICES, NEW_CONVERSATION_CHOICES } from '../agent-clis.mjs';
+import NewConversationModal from './NewConversationModal.vue';
+import { focusConversation } from '../chat-focus';
+import { readTabOrder, writeTabOrder, orderedBy } from '../tab-order.mjs';
 import Tab from '@shell/components/Tabbed/Tab';
 import ConversationTabbed from './tabbed/ConversationTabbed.vue';
 import ConversationTab from './tabbed/ConversationTab.vue';
@@ -119,7 +122,7 @@ export default {
   name: 'AgentPanel',
 
   components: {
-    PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab },
+    PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal },
 
   data() {
     const stored = readDrawerState();
@@ -127,6 +130,10 @@ export default {
     return {
       /** Which CLI the plain press makes, from the preference; '' reads as claude. */
       defaultCli: '',
+      /** The new-conversation dialog, open (NewConversationModal). */
+      choosing:   false,
+      /** The tabs in the order they were dragged into, in this browser (tab-order.mjs). */
+      tabOrder:   readTabOrder('agent-panel'),
       open:     false,
       /** [{ id, title, state }], as the pod reports them. `state` drives the tab's status dot. */
       sessions: [],
@@ -158,7 +165,13 @@ export default {
 
   computed: {
     /** The CLIs to offer; a module constant is not visible to a template. */
-    CLI_CHOICES: () => CLI_CHOICES,
+    CLI_CHOICES:              () => CLI_CHOICES,
+
+    /** The conversations in the strip's order: as dragged, then any it has not met, newest last. */
+    orderedSessions() {
+      return orderedBy(this.sessions, this.tabOrder);
+    },
+    NEW_CONVERSATION_CHOICES: () => NEW_CONVERSATION_CHOICES,
 
     /**
      * Whether to show any of this at all.
@@ -555,19 +568,37 @@ export default {
      * itself remembers - shell.sh writes the CLI into the pane's record and reads it back when
      * nobody says, which is what makes a conversation reopened next week still its own CLI.
      */
-    async startNew(cli = '') {
+    async startNew(cli = '', launch = {}) {
+      if (cli === 'choose') {
+        this.choosing = true;
+
+        return;
+      }
       this.error = '';
 
       try {
-        const id = await startAgentSession();
+        // The CLI goes in when it is made, so Settings' model, effort and mode for that CLI are this one's.
+        const id = await startAgentSession('panel', '', { ...launch, cli: typeof cli === 'string' ? cli : '' });
 
         this.sessions = [...this.sessions, {
           id, title: conversationLabel(id), state: 'none', cli: cli === 'claude' ? '' : cli,
         }];
-        this.select(id);
+        this.choosing = false;
+        this.show(id);
       } catch (e) {
         this.error = e?.message || String(e);
       }
+    },
+
+    /**
+     * A conversation just opened, on its tab with the cursor in its box (chat-focus.ts). The strip has to be
+     * told: it takes its default tab only when none is active, so `select` alone left a new tab behind the old.
+     * On the next tick, when the new tab is one the strip has heard of.
+     */
+    show(id) {
+      this.select(id);
+      this.$nextTick(() => this.$refs.tabs?.select?.(id));
+      focusConversation(id);
     },
 
     /**
@@ -595,7 +626,7 @@ export default {
         const forked = await forkAgentSession(source);
 
         await this.refresh();
-        this.select(forked);
+        this.show(forked);
       } catch (e) {
         this.error = e?.message || String(e);
       } finally {
@@ -647,6 +678,12 @@ export default {
     },
 
     /** A tab became the active one. The strip decides which; this records it. */
+    /** The strip dragged into a new order: drawn in it, and kept in this browser. */
+    reorderTabs(order) {
+      this.tabOrder = order;
+      writeTabOrder('agent-panel', order);
+    },
+
     onTabChanged({ tab }) {
       if (tab?.name) {
         this.select(tab.name);
@@ -753,10 +790,13 @@ export default {
       changed by hand any more. If it should be, it goes in ConversationTabbed, once, for both.
     -->
     <ConversationTabbed
+      ref="tabs"
       class="mc-agent__tabbed"
       flat
       :default-tab="active"
+      reorderable
       @changed="onTabChanged"
+      @reorder="reorderTabs"
     >
       <template #tab-header="{ tab }">
         <ConversationTab
@@ -784,7 +824,7 @@ export default {
             class="mc-agent__new-split"
             label="New conversation"
             :value="defaultCli"
-            :options="CLI_CHOICES"
+            :options="NEW_CONVERSATION_CHOICES"
             @pick="startNew"
           >
             <SIcon
@@ -823,11 +863,11 @@ export default {
         at all.
       -->
       <Tab
-        v-for="(session, i) in sessions"
+        v-for="(session, i) in orderedSessions"
         :key="session.id"
         :name="session.id"
         :label="session.title || 'Conversation'"
-        :weight="sessions.length - i"
+        :weight="orderedSessions.length - i"
       >
         <PodTerminal
           v-if="seen.includes(session.id)"
@@ -847,6 +887,12 @@ export default {
         Start one with the + above.
       </p>
     </div>
+    <NewConversationModal
+      v-if="choosing"
+      :initial-cli="defaultCli"
+      @start="(asked) => startNew(asked.cli, asked)"
+      @close="choosing = false"
+    />
   </div>
 </template>
 

@@ -25,6 +25,7 @@ import DevDialog from './DevDialog.vue';
 import SplitButton from './SplitButton.vue';
 import { CLI_CHOICES, NEW_CONVERSATION_CHOICES } from '../agent-clis.mjs';
 import NewConversationModal from './NewConversationModal.vue';
+import { focusConversation } from '../chat-focus';
 import { readPrefs } from '../prefs';
 import ask from './ask';
 import PromptEditor from './PromptEditor.vue';
@@ -72,6 +73,7 @@ import {
   openDiscussions, discussionsOf, onDiscussions, rememberDiscussion as rememberOpenDiscussion, forgetDiscussion
 } from '../open-discussions';
 import { readKept, writeKept } from '../page-memory.mjs';
+import { readTabOrder, writeTabOrder, orderedBy } from '../tab-order.mjs';
 import { readCommentStyle } from '../comment-style';
 import { commentStyleProblems } from '../comment-style.mjs';
 import {
@@ -362,6 +364,8 @@ export default {
       live:     {},
       /** Which live conversation the panel is showing, when more than one is running. */
       liveShown: '',
+      /** This workspace's tabs in the order they were dragged into, in this browser (tab-order.mjs). */
+      tabOrder:  readTabOrder(`rail:${ this.workspace?.name || '' }`),
       /**
        * What this workspace's conversations have cost together, from dev-api's document: the sum
        * in US dollars, and how many of them it had a figure for. Null until the document answers.
@@ -948,7 +952,8 @@ export default {
        * component's memory of the discussions IT opened, and a second tab, or this one after a
        * refresh, knows nothing about them.
        */
-      return this.mine(this.conversations)
+      // In the order the strip was dragged into; one it has not met goes at the end, where new tabs appear.
+      return orderedBy(this.mine(this.conversations), this.tabOrder)
         .map((c) => ({
           ...c, alive: !!this.live[c.id], agent: this.live[c.id] || 'idle',
         }));
@@ -1195,7 +1200,8 @@ export default {
      * drawn with the old one's tabs.
      */
     'workspace.name'() {
-      // The sheet belongs to the workspace that opened it.
+      // The sheet belongs to the workspace that opened it, and so does the order of its tabs.
+      this.tabOrder = readTabOrder(`rail:${ this.workspace?.name || '' }`);
       this.phoneChat = '';
       this.phoneRestored = false;
       this.viewing = '';
@@ -3272,6 +3278,12 @@ export default {
      * whatever the last poll had defaulted to. Changing tabs is the clearest statement a person
      * can make about which conversation they mean.
      */
+    /** The strip dragged into a new order: drawn in it, and kept for this workspace in this browser. */
+    reorderTabs(order) {
+      this.tabOrder = order;
+      writeTabOrder(`rail:${ this.workspace?.name || '' }`, order);
+    },
+
     onLiveTab({ tab }) {
       this.liveShown = tab.name;
       if (tab.name && this.conversations.some((c) => c.id === tab.name)) {
@@ -3529,7 +3541,8 @@ export default {
         }
         await prepareWorkspaceNow(workspace);
         await startPaneDetached(workspace, conversation.id);
-        this.liveShown = conversation.id;
+        this.showConversation(conversation.id);
+        focusConversation(conversation.id);
         await this.refreshLive();
       } catch (e) {
         this.noteError(e);
@@ -3567,9 +3580,8 @@ export default {
         const forked = await forkConversation(conversation.workspace || this.workspace.name, conversation);
 
         await this.loadConversations();
-        this.liveShown = forked.id;
-        this.currentConversation = forked.id;
-        this.$refs.liveTabs?.select?.(forked.id);
+        this.showConversation(forked.id);
+        focusConversation(forked.id);
         await this.refreshLive();
       } catch (e) {
         this.noteError(e);
@@ -3621,8 +3633,9 @@ export default {
         this.choosing = false;
 
         await this.loadConversations();
-        this.liveShown = started.id;
-        this.currentConversation = started.id;
+        // On its tab, with the cursor in its box: the strip has to be told, or the new tab sat behind the old one.
+        this.showConversation(started.id);
+        focusConversation(started.id);
         await this.refreshLive();
       } catch (e) {
         this.noteError(e);
@@ -4784,7 +4797,9 @@ export default {
           :class="{ 'workspace-rail__live-tabs--empty': !railConversations.length }"
           flat
           :default-tab="shownConversation ? shownConversation.id : ''"
+          reorderable
           @changed="onLiveTab"
+          @reorder="reorderTabs"
         >
           <template #tab-header="{ tab }">
             <ConversationTab
@@ -6509,12 +6524,18 @@ export default {
      * what they are showing.
      */
     :deep(.tabs.horizontal) {
-      border:        none;
-      border-bottom: 1px solid var(--border);
+      border:        none !important;
+      border-bottom: 1px solid var(--border) !important;
+      gap:           0;
+    }
+
+    :deep(.tabs.horizontal li.tab a) {
+      border-radius: 0;
     }
 
     :deep(.tabs.horizontal + .tab-container) {
-      border: none;
+      border:  none !important;
+      padding: 0 !important;
     }
 
     &--asked {
@@ -6870,7 +6891,7 @@ export default {
     height:          20px;
     border-radius:   50%;
     background:      var(--primary);
-    color:           #fff;
+    color:           var(--dev-on-accent);
     font-size:       11px;
     font-weight:     700;
   }

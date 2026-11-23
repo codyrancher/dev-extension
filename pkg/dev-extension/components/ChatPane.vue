@@ -31,6 +31,7 @@ import { readLook, writeLook } from '../look';
 import { toolGroup } from '../chat-state.mjs';
 import { useImageFont } from '../draft-images.mjs';
 import { AGY_MODES } from '../agy-model.mjs';
+import { takeConversationFocus, onConversationFocus, focusUnlessBusy } from '../chat-focus';
 import PodFileViewer from './PodFileViewer.vue';
 import DevDialog from './DevDialog.vue';
 import DevModal from './DevModal.vue';
@@ -228,6 +229,11 @@ export default {
   },
 
   watch: {
+    // Another conversation in this pane: if it was the one asked for, it takes the cursor too.
+    paneId() {
+      this.takeFocus();
+    },
+
     // A new name being typed starts the menu at the top again, and un-dismisses it: Escape
     // hides the menu for the command being typed, not for the rest of the session.
     //
@@ -301,6 +307,14 @@ export default {
         this.$refs.box?.focus?.({ preventScroll: true });
       }
     });
+    // A conversation somebody just opened takes the cursor here when this is what draws it (chat-focus.ts):
+    // asked for before this was mounted, or while it already was - a tab brought back to the front.
+    this.takeFocus();
+    this.stopFocus = onConversationFocus((id) => {
+      if (id === this.paneId) {
+        this.takeFocus();
+      }
+    });
     if (typeof ResizeObserver !== 'undefined' && this.$refs.log) {
       this.logObserver = new ResizeObserver(() => {
         if (this.atBottom) {
@@ -318,9 +332,17 @@ export default {
   beforeUnmount() {
     clearTimeout(this.noticeTimer);
     this.logObserver?.disconnect();
+    this.stopFocus?.();
   },
 
   methods: {
+    /** The cursor into the box, when this conversation was asked to have it; not on a touch screen, where it is a keyboard. */
+    takeFocus() {
+      if (takeConversationFocus(this.paneId) && !this.coarse) {
+        this.$nextTick(() => focusUnlessBusy(this.$refs.box));
+      }
+    },
+
     /* ── The log: where it is scrolled, and what is open in it ───────────────────────────── */
 
     scrollToEnd(force = false) {
@@ -3033,7 +3055,7 @@ export default {
     // is the difference you can see without being able to name it.
     border-color: transparent;
     background:   var(--link);
-    color:        var(--link-text, #fff);
+    color:        var(--dev-on-accent);
     font-size:    15px;
     cursor:       pointer;
 

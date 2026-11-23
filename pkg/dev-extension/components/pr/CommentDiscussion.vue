@@ -15,6 +15,7 @@
 // drawn by the Studio's own pane (StudioTerminal). Self-contained so several can run side by
 // side under different comments. The conversation persists in the agent pod; the panel above
 // remembers which conversation belongs to which comment, so closing and reopening reattaches.
+import { focusConversation } from '../../chat-focus';
 import { Banner } from '@components/Banner';
 import StudioTerminal from '../StudioTerminal.vue';
 import PrButton from './PrButton.vue';
@@ -156,9 +157,12 @@ export default {
   },
 
   mounted() {
-    // Straight into the conversation: there is nothing to say before it opens any more.
+    // Straight into the conversation: there is nothing to say before it opens any more. One already there is
+    // opened again, and takes the cursor as a new one does (chat-focus.ts).
     if (!this.current) {
       this.start();
+    } else {
+      focusConversation(this.current);
     }
     this.stopNarrow = onNarrowChange((narrow) => {
       this.narrow = narrow;
@@ -238,6 +242,7 @@ export default {
           this.current = conversation.id;
           this.draft = '';
           this.$emit('session', conversation.id);
+          focusConversation(conversation.id);
 
           return;
         }
@@ -255,6 +260,7 @@ export default {
         this.current = conversation.id;
         this.draft = '';
         this.$emit('session', conversation.id);
+        focusConversation(conversation.id);
       } catch (e) {
         this.error = e.message || String(e);
       } finally {

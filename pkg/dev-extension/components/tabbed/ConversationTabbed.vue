@@ -6,12 +6,17 @@
 // for anything else, so a conversation tab could only carry its title - the agent's state, the
 // open-larger and the close all had to live in a second ConversationHeader bar below the strip,
 // nesting one set of tabs inside another. The slot lets the conversation pages put those
-// controls in the tab itself and drop that bar. Everything else here is the shell's, unchanged,
-// so any other user of the fork looks exactly like a shell Tabbed. Keep it that way.
+// controls in the tab itself and drop that bar.
+//
+// And a second, `reorderable` (2026-11-23): its tabs can be dragged into another order, or moved with
+// Alt+Shift+Left/Right, and the strip says the new order (`reorder`) for its owner to keep and draw in
+// (tab-order.mjs). Off unless asked for. Everything else here is the shell's, unchanged, so any other
+// user of the fork looks exactly like a shell Tabbed. Keep it that way.
 import head from 'lodash/head';
 import isEmpty from 'lodash/isEmpty';
 import { sortBy } from '@shell/utils/sort';
 import findIndex from 'lodash/findIndex';
+import { movedTabOrder, steppedTabOrder } from '../../tab-order.mjs';
 
 // addObject/removeObject/findBy are the shell's own array helpers, inlined here rather than
 // imported from `@shell/utils/array`: that is a `.ts` file, and importing it pulls it into this
@@ -49,9 +54,15 @@ export default {
 
   components: { Tab },
 
-  emits: ['changed', 'addTab', 'removeTab'],
+  emits: ['changed', 'addTab', 'removeTab', 'reorder'],
 
   props: {
+    /** Tabs that can be dragged into another order, or moved with Alt+Shift+Left/Right: `reorder` says the order. */
+    reorderable: {
+      type:    Boolean,
+      default: false,
+    },
+
     defaultTab: {
       type:    String,
       default: null,
@@ -179,7 +190,11 @@ export default {
       tabs:          [...parsedExtTabs],
       extensionTabs: parsedExtTabs,
       activeTabName: null,
-      tabRefs:       {}
+      tabRefs:       {},
+      /** The tab being dragged, the one it is over, and which side of it it would land (reorderable). */
+      dragging:      '',
+      dropOn:        '',
+      dropAfter:     false,
     };
   },
 
@@ -305,6 +320,67 @@ export default {
       this.activeTabName = selected.name;
     },
 
+    /* ── Reordering (reorderable) ─────────────────────────────────────────────────────────────── */
+
+    onDragStart(name, event) {
+      if (!this.reorderable) {
+        return;
+      }
+      this.dragging = name;
+      event.dataTransfer.effectAllowed = 'move';
+      // Firefox starts no drag without data.
+      event.dataTransfer.setData('text/plain', name);
+    },
+
+    /** Over a tab: which half says which side of it the dragged one lands. */
+    onDragOver(name, event) {
+      if (!this.reorderable || !this.dragging) {
+        return;
+      }
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      const box = event.currentTarget.getBoundingClientRect();
+
+      this.dropOn = name;
+      this.dropAfter = this.sideTabs ? event.clientY > box.top + (box.height / 2) : event.clientX > box.left + (box.width / 2);
+    },
+
+    onDragLeave(name) {
+      if (this.dropOn === name) {
+        this.dropOn = '';
+      }
+    },
+
+    onDrop(name, event) {
+      if (!this.reorderable || !this.dragging) {
+        return;
+      }
+      event.preventDefault();
+      const order = movedTabOrder(this.sortedTabs.map((t) => t.name), this.dragging, name, this.dropAfter);
+
+      this.onDragEnd();
+      if (order) {
+        this.$emit('reorder', order);
+      }
+    },
+
+    onDragEnd() {
+      this.dragging = '';
+      this.dropOn = '';
+    },
+
+    /** The active tab one place left or right, and still the one with the cursor once the owner redraws. */
+    moveActive(by) {
+      const active = this.sortedTabs.find((t) => t.active);
+      const order = active && steppedTabOrder(this.sortedTabs.map((t) => t.name), active.name, by);
+
+      if (!order) {
+        return;
+      }
+      this.$emit('reorder', order);
+      this.$nextTick(() => this.tabRefs[active.name]?.focus());
+    },
+
     selectNext(direction) {
       const { sortedTabs } = this;
       const currentIdx = sortedTabs.findIndex((x) => x.active);
@@ -366,8 +442,8 @@ export default {
       :class="{'clearfix':!sideTabs, 'vertical': sideTabs, 'horizontal': !sideTabs, 'remove-borders': removeBorders}"
       :data-testid="`${componentTestid}-block`"
       tabindex="0"
-      @keydown.right.prevent="selectNext(1)"
-      @keydown.left.prevent="selectNext(-1)"
+      @keydown.right.prevent="(e) => (reorderable && e.altKey && e.shiftKey ? moveActive(1) : selectNext(1))"
+      @keydown.left.prevent="(e) => (reorderable && e.altKey && e.shiftKey ? moveActive(-1) : selectNext(-1))"
       @keydown.down.prevent="selectNext(1)"
       @keydown.up.prevent="selectNext(-1)"
     >
@@ -377,7 +453,13 @@ export default {
         :id="tab.name"
         :key="tab.name"
         :data-testid="tab.name"
-        :class="{tab: true, active: tab.active, disabled: tab.disabled, error: (tab.error)}"
+        :class="{tab: true, active: tab.active, disabled: tab.disabled, error: (tab.error), dragging: dragging === tab.name, 'drop-before': dropOn === tab.name && !dropAfter, 'drop-after': dropOn === tab.name && dropAfter}"
+        :draggable="reorderable ? 'true' : null"
+        @dragstart="onDragStart(tab.name, $event)"
+        @dragover="onDragOver(tab.name, $event)"
+        @dragleave="onDragLeave(tab.name)"
+        @drop="onDrop(tab.name, $event)"
+        @dragend="onDragEnd"
       >
         <a
           :id="`tab-${tab.name}`"
@@ -387,6 +469,7 @@ export default {
           :aria-selected="tab.active"
           :aria-label="tab.labelDisplay || ''"
           role="tab"
+          :aria-keyshortcuts="reorderable ? 'Alt+Shift+ArrowLeft Alt+Shift+ArrowRight' : null"
           :tabindex="tab.active ? '0' : '-1'"
           @click.prevent="select(tab.name, $event)"
           @keyup.enter.space="select(tab.name, $event)"
@@ -491,6 +574,31 @@ export default {
   min-width: fit-content;
 }
 
+/* Reorderable: the tab in hand fades, and a bar on the side of the tab it would land beside. */
+.tab[draggable="true"] {
+  &.dragging {
+    opacity: 0.45;
+  }
+
+  &.drop-before {
+    box-shadow: inset 2px 0 0 var(--primary);
+  }
+
+  &.drop-after {
+    box-shadow: inset -2px 0 0 var(--primary);
+  }
+}
+
+.vertical .tab[draggable="true"] {
+  &.drop-before {
+    box-shadow: inset 0 2px 0 var(--primary);
+  }
+
+  &.drop-after {
+    box-shadow: inset 0 -2px 0 var(--primary);
+  }
+}
+
 .tabs {
   list-style-type: none;
   margin: 0;
@@ -584,7 +692,7 @@ export default {
     .tab-badge {
       margin-left: 5px;
       background-color: var(--link);
-      color: #fff;
+      color: var(--dev-on-accent);
       border-radius: var(--r-sm);
       padding: 1px 7px;
       font-size: 11px;

@@ -208,7 +208,7 @@ export default {
 .stage-steps__step--done .stage-steps__dot {
   background:   var(--primary);
   border-color: var(--primary);
-  color:        #fff;
+  color:        var(--dev-on-accent);
 }
 
 .stage-steps__step--now .stage-steps__dot {
@@ -223,8 +223,9 @@ export default {
   opacity:      .85;
 }
 
+.stage-steps__step--done .stage-steps__label { color: var(--input-label); }
 .stage-steps__step--now .stage-steps__label { color: var(--body-text); font-weight: 700; }
-.stage-steps__step--shown .stage-steps__label { text-decoration: underline; text-underline-offset: 3px; }
+.stage-steps__step--shown .stage-steps__label { color: var(--body-text); text-decoration: underline; text-underline-offset: 3px; }
 .stage-steps__step--done .stage-steps__btn:hover .stage-steps__label { color: var(--body-text); }
 .stage-steps__label { font-size: 12px; }
 

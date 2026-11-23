@@ -21,6 +21,7 @@ import SplitButton from './SplitButton.vue';
 import PodTerminal from './PodTerminal';
 import { CLI_CHOICES, NEW_CONVERSATION_CHOICES } from '../agent-clis.mjs';
 import NewConversationModal from './NewConversationModal.vue';
+import { focusConversation } from '../chat-focus';
 import { readPrefs } from '../prefs';
 import {
   agentSessions, panelSessions, startAgentSession, renameAgentSession, endAgentSession, forkAgentSession,
@@ -201,6 +202,8 @@ export default {
       this.chat = session.id;
       writeKept('conversations-chat', session.id, 'session');
       this.push();
+      // Opened - new, forked or picked from the list - is somewhere to type: the cursor goes in its box.
+      focusConversation(session.id);
     },
 
     act(session, what) {

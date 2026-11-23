@@ -28,6 +28,7 @@ import ChatComposer from '../chat/ChatComposer.vue';
 import { conversationHandle, paneCommand } from '../../conversations';
 import { requestWorkspace } from '../../workspace-service';
 import { startAgentSession } from '../../agent';
+import { focusConversation } from '../../chat-focus';
 import type { ConversationOrigin } from '../../agent';
 import AppButton from './AppButton.vue';
 import KindChip from './KindChip.vue';
@@ -876,6 +877,7 @@ async function askOnCard(action: CardAction) {
     const made = await conversationFor(`${ label } · ${ props.task.what }`.slice(0, 80), `focus-${ label }`);
 
     set({ session: made.id, draft: actionPrompt(action, props.task, props.prompts) });
+    focusConversation(made.id);
   } catch (e) {
     set({ error: (e as Error)?.message || String(e) });
   } finally {

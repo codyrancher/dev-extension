@@ -26,6 +26,7 @@
 // Since step C5 that socket opens through ui-aggregator-api (`streams/terminal/proxy`, dev-api's same
 // route after it), which carries the person to dev-api, and by dev-api's service proxy only for an
 // open that learned the aggregator is absent (afterAggregatorRefused).
+import { takeConversationFocus, onConversationFocus, focusUnlessBusy } from '../chat-focus';
 import { allHash } from '@shell/utils/promise';
 import { base64Decode, base64Encode } from '@shell/utils/crypto';
 import Socket, {
@@ -393,10 +394,19 @@ export default {
     window.addEventListener('focus', this.onRefocus);
     document.addEventListener('visibilitychange', this.onRefocus);
     this.$refs.xterm?.addEventListener('focusin', this.onRefocus);
+    // A conversation somebody just opened takes the cursor here when the terminal is its view (chat-focus.ts);
+    // in the chat view the chat's box takes it (ChatPane).
+    this.takeFocus();
+    this.stopFocus = onConversationFocus((id) => {
+      if (id === this.agentConversation()) {
+        this.takeFocus();
+      }
+    });
   },
 
   beforeUnmount() {
     this.unmounted = true;
+    this.stopFocus?.();
     clearTimeout(this.settleTimer);
     cancelAnimationFrame(this.fitFrame);
     window.visualViewport?.removeEventListener('resize', this.onViewport);
@@ -1119,6 +1129,13 @@ export default {
      * through dev-api (step A5a), and '' means a pane in another pod, which still takes one by exec.
      * The same test the chat makes (chat-conversation.ts, inAgentPod).
      */
+    /** The terminal takes the cursor, when this conversation was asked to have it and the terminal is what shows it. */
+    takeFocus() {
+      if (this.view === 'terminal' && takeConversationFocus(this.agentConversation())) {
+        this.$nextTick(() => focusUnlessBusy(this.terminal?.textarea));
+      }
+    },
+
     agentConversation() {
       const argv = this.command?.length ? this.command : sessionCommand(this.session, this.runs);
       const at = argv.indexOf('/seed/shell.sh');
