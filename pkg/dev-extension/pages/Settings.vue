@@ -24,6 +24,8 @@ import Loading from '@shell/components/Loading';
 import AsyncButton from '@shell/components/AsyncButton';
 import { Banner } from '@components/Banner';
 import { LabeledInput } from '@components/Form/LabeledInput';
+import { RcButton } from '@components/RcButton';
+import LabeledSelect from '@shell/components/form/LabeledSelect';
 import {
   setSecretKeys, saveSecrets, secretValue,
   listCloudCredentials, setCloudCredentialPropagate, installProblems, OUR_VERSION, releasePin, pinnedInstalls,
@@ -34,12 +36,11 @@ import { GLOBAL_SECRETS, SECRET_GROUPS } from '../secrets';
 import { readPrefs, patchPrefs } from '../prefs';
 import { CLI_CHOICES } from '../agent-clis.mjs';
 import { readTeam, setTeam } from '../automations';
-import { readCommentStyle, saveCommentStyle } from '../comment-style';
 import { readAgentDefaults, saveAgentDefaults, readAgentChoices } from '../launch-defaults';
 import LaunchFields from '../components/LaunchFields.vue';
-import { COMMENT_STYLE_RULES, commentStyleOf } from '../comment-style.mjs';
 import ArrayList from '@shell/components/form/ArrayList';
 import GithubLoginInput from '../components/GithubLoginInput.vue';
+import CloudCredentialInput from '../components/CloudCredentialInput.vue';
 import { DEV_PRODUCT, BLANK_CLUSTER, SKILLS_ROUTE } from '../config/constants';
 import DevModal from '../components/DevModal';
 import FileExplorer from '../components/FileExplorer';
@@ -50,7 +51,7 @@ export default {
   name: 'DevSettings',
 
   components: {
-    Loading, AsyncButton, Banner, LabeledInput, DevModal, FileExplorer, ArrayList, GithubLoginInput, Page, Section, LaunchFields
+    Loading, AsyncButton, Banner, LabeledInput, LabeledSelect, RcButton, DevModal, FileExplorer, ArrayList, GithubLoginInput, CloudCredentialInput, Page, Section, LaunchFields
   },
 
   async fetch() {
@@ -87,18 +88,39 @@ export default {
        */
       // The route's hash on a link from inside the dashboard; the window's on a page loaded at #team.
       showTeam:     this.$route?.hash === '#team' || (typeof window !== 'undefined' && window.location.hash === '#team'),
-      /** The comment-style profile as kept, and as being edited (comment-style.mjs). */
-      styleSaved:   null,
-      style:        null,
-      styleRules:   COMMENT_STYLE_RULES,
-      showStyle:    false,
       /** The filesystem explorer, which is a dialog rather than a section: it wants the room. */
       showFiles:    false,
       keys:     [],
       // The managing Rancher's cloud credentials, and which are set to propagate to new
       // provisioned instances. `credsSaved` is the on-disk state, to know what a Save changed.
-      credentials:  [],
-      credsSaved:   [],
+      credentials:        [],
+      credsSaved:         [],
+      propagatedCredRows: [],
+      addingCred:         false,
+      savingNewCred: false,
+      newCredError: '',
+      newCred:      {
+        provider:        'aws',
+        name:            '',
+        propagate:       true,
+        accessKey:       '',
+        secretKey:       '',
+        defaultRegion:   'us-west-2',
+        token:           '',
+        clientId:        '',
+        clientSecret:    '',
+        subscriptionId:  '',
+        authEncodedJson: '',
+        kubeconfig:      '',
+      },
+      credProviders: [
+        { label: 'Amazon EC2 (AWS)', value: 'aws' },
+        { label: 'DigitalOcean', value: 'digitalocean' },
+        { label: 'Linode', value: 'linode' },
+        { label: 'Azure', value: 'azure' },
+        { label: 'Google (GCP)', value: 'google' },
+        { label: 'Harvester', value: 'harvester' },
+      ],
       // Key to the string typed into its field. A key that is not in here was not touched, and
       // is not written on Save. An empty field is never in here: clearing is what Clear is for.
       edits:    {},
@@ -188,18 +210,6 @@ export default {
     },
 
     /** Who the team is, as the shut Team card says it. */
-    /** The comment-style card's line: the two limits, and how many rules are on. */
-    styleMeta() {
-      const st = this.styleSaved;
-
-      if (!st) {
-        return '';
-      }
-      const on = COMMENT_STYLE_RULES.filter((r) => st[r.key]).length;
-
-      return `${ st.maxSentences ? `${ st.maxSentences } sentences` : 'any length' }, ${ on } of ${ COMMENT_STYLE_RULES.length } rules on`;
-    },
-
     teamMeta() {
       if (this.teamUnread) {
         return 'The in-cluster API could not be asked for the team.';
@@ -325,23 +335,6 @@ export default {
       return this.teamList().join(' ').toLowerCase() !== this.teamSaved.join(' ').toLowerCase();
     },
 
-    styleChanged() {
-      return !!this.style && JSON.stringify(commentStyleOf(this.style)) !== JSON.stringify(this.styleSaved);
-    },
-
-    async saveStyle(done) {
-      this.error = '';
-
-      try {
-        this.styleSaved = await saveCommentStyle(commentStyleOf(this.style));
-        this.style = { ...this.styleSaved };
-        done(true);
-      } catch (e) {
-        this.error = e.message || String(e);
-        done(false);
-      }
-    },
-
     async saveTeam(done) {
       this.error = '';
 
@@ -394,17 +387,17 @@ export default {
       } else {
         const lower = raw.toLowerCase();
         const sectionMap = {
-          tokens:          { id: 'tokens', open: () => { this.showTokens = true; } },
-          creds:           { id: 'creds', open: () => { this.showCreds = true; } },
-          credentials:     { id: 'creds', open: () => { this.showCreds = true; } },
-          cli:             { id: 'cli', open: () => { this.showCli = true; } },
-          'agent-cli':     { id: 'cli', open: () => { this.showCli = true; } },
-          team:            { id: 'team', open: () => { this.showTeam = true; } },
-          'comment-style': { id: 'comment-style', open: () => { this.showStyle = true; } },
-          style:           { id: 'comment-style', open: () => { this.showStyle = true; } },
-          skills:          { id: 'skills' },
-          files:           { id: 'files' },
-          about:           { id: 'about' },
+          tokens:              { id: 'tokens', open: () => { this.showTokens = true; } },
+          rancher:             { id: 'rancher', open: () => { this.showCreds = true; } },
+          creds:               { id: 'cloud-credentials', open: () => { this.showCreds = true; } },
+          credentials:         { id: 'cloud-credentials', open: () => { this.showCreds = true; } },
+          'cloud-credentials': { id: 'cloud-credentials', open: () => { this.showCreds = true; } },
+          cli:                 { id: 'cli', open: () => { this.showCli = true; } },
+          'agent-cli':         { id: 'cli', open: () => { this.showCli = true; } },
+          team:                { id: 'team', open: () => { this.showTeam = true; } },
+          skills:              { id: 'skills' },
+          files:               { id: 'files' },
+          about:               { id: 'about' },
         };
         const hit = sectionMap[lower];
 
@@ -438,12 +431,11 @@ export default {
     },
 
     async refresh() {
-      const [keys, prefs, credentials, team, style] = await Promise.all([
+      const [keys, prefs, credentials, team] = await Promise.all([
         setSecretKeys().catch(() => []),
         readPrefs().catch(() => ({})),
         listCloudCredentials().catch(() => []),
         readTeam().catch(() => null),
-        readCommentStyle(),
       ]);
 
       readAgentDefaults().then((d) => {
@@ -452,9 +444,6 @@ export default {
       readAgentChoices().then((c) => {
         this.launchChoices = c;
       });
-
-      this.styleSaved = style;
-      this.style = { ...style };
 
       this.teamUnread = !team;
       this.teamSaved = team || [];
@@ -465,38 +454,141 @@ export default {
       this.cli = prefs.cli || '';
       this.credentials = credentials.map((cred) => ({ ...cred }));
       this.credsSaved = credentials.map((cred) => ({ ...cred }));
+      this.propagatedCredRows = credentials.filter((cred) => cred.propagate).map((cred) => cred.id);
     },
 
-    /** Toggle whether one credential propagates; the change is written on Save. */
-    setCredPropagate(id, on) {
-      this.credentials = this.credentials.map((cred) => (cred.id === id ? { ...cred, propagate: on } : cred));
+    /** Unique selected credential ids from the ArrayList rows. */
+    selectedCredIds() {
+      const valid = new Set(this.credentials.map((c) => c.id));
+
+      return [...new Set(this.propagatedCredRows.filter((id) => valid.has(id)))].sort();
     },
 
-    /** Whether any credential's propagate choice differs from what is stored. */
+    /** Whether the chosen default credentials differ from what is stored. */
     credsChanged() {
-      const was = Object.fromEntries(this.credsSaved.map((cred) => [cred.id, cred.propagate]));
+      const saved = this.credsSaved.filter((c) => c.propagate).map((c) => c.id).sort();
 
-      return this.credentials.some((cred) => !!was[cred.id] !== !!cred.propagate);
+      return this.selectedCredIds().join(',') !== saved.join(',');
     },
 
-    /** Write only the credentials whose choice changed, so this touches nothing else. */
+    /** Write only the credentials whose default status changed, so this touches nothing else. */
     async saveCreds(done) {
       this.error = '';
       this.saved = false;
 
-      const was = Object.fromEntries(this.credsSaved.map((cred) => [cred.id, cred.propagate]));
-      const changed = this.credentials.filter((cred) => !!was[cred.id] !== !!cred.propagate);
+      const nextSet = new Set(this.selectedCredIds());
+      const was = Object.fromEntries(this.credsSaved.map((cred) => [cred.id, !!cred.propagate]));
+      const changed = this.credentials.filter((cred) => !!was[cred.id] !== nextSet.has(cred.id));
 
       try {
         for (const cred of changed) {
-          await setCloudCredentialPropagate(cred.id, cred.propagate);
+          await setCloudCredentialPropagate(cred.id, nextSet.has(cred.id));
         }
+        this.credentials = this.credentials.map((cred) => ({ ...cred, propagate: nextSet.has(cred.id) }));
         this.credsSaved = this.credentials.map((cred) => ({ ...cred }));
+        this.propagatedCredRows = this.selectedCredIds();
         this.saved = true;
         done(true);
       } catch (e) {
         this.error = e.message || String(e);
         done(false);
+      }
+    },
+
+    resetNewCred() {
+      this.newCredError = '';
+      this.newCred = {
+        provider:        'aws',
+        name:            '',
+        propagate:       true,
+        accessKey:       '',
+        secretKey:       '',
+        defaultRegion:   'us-west-2',
+        token:           '',
+        clientId:        '',
+        clientSecret:    '',
+        subscriptionId:  '',
+        authEncodedJson: '',
+        kubeconfig:      '',
+      };
+    },
+
+    canCreateCred() {
+      const c = this.newCred;
+
+      if (!c.name.trim()) {
+        return false;
+      }
+      if (c.provider === 'aws') {
+        return !!(c.accessKey.trim() && c.secretKey.trim());
+      }
+      if (c.provider === 'digitalocean' || c.provider === 'linode') {
+        return !!c.token.trim();
+      }
+      if (c.provider === 'azure') {
+        return !!(c.clientId.trim() && c.clientSecret.trim() && c.subscriptionId.trim());
+      }
+      if (c.provider === 'google') {
+        return !!c.authEncodedJson.trim();
+      }
+      if (c.provider === 'harvester') {
+        return !!c.kubeconfig.trim();
+      }
+
+      return false;
+    },
+
+    async createCloudCred() {
+      if (!this.canCreateCred() || this.savingNewCred) {
+        return;
+      }
+      const c = this.newCred;
+      const body = { type: 'cloudCredential', name: c.name.trim() };
+
+      if (c.provider === 'aws') {
+        body.amazonec2credentialConfig = {
+          accessKey:     c.accessKey.trim(),
+          secretKey:     c.secretKey.trim(),
+          defaultRegion: c.defaultRegion.trim() || 'us-west-2',
+        };
+      } else if (c.provider === 'digitalocean') {
+        body.digitaloceancredentialConfig = { accessToken: c.token.trim() };
+      } else if (c.provider === 'linode') {
+        body.linodecredentialConfig = { token: c.token.trim() };
+      } else if (c.provider === 'azure') {
+        body.azurecredentialConfig = {
+          clientId:       c.clientId.trim(),
+          clientSecret:   c.clientSecret.trim(),
+          subscriptionId: c.subscriptionId.trim(),
+        };
+      } else if (c.provider === 'google') {
+        body.googlecredentialConfig = { authEncodedJson: c.authEncodedJson.trim() };
+      } else if (c.provider === 'harvester') {
+        body.harvestercredentialConfig = { kubeconfigContent: c.kubeconfig.trim() };
+      }
+
+      this.savingNewCred = true;
+      this.newCredError = '';
+      try {
+        const model = await this.$store.dispatch('rancher/create', body);
+        const saved = await model.save();
+        const rawId = String(saved?.id || model?.id || '');
+        const secretId = rawId.includes(':') ? rawId.split(':').pop() : rawId;
+
+        if (c.propagate && secretId) {
+          await setCloudCredentialPropagate(secretId, true).catch(() => {});
+        }
+        const credentials = await listCloudCredentials().catch(() => []);
+
+        this.credentials = credentials.map((cred) => ({ ...cred }));
+        this.credsSaved = credentials.map((cred) => ({ ...cred }));
+        this.propagatedCredRows = credentials.filter((cred) => cred.propagate).map((cred) => cred.id);
+        this.addingCred = false;
+        this.resetNewCred();
+      } catch (e) {
+        this.newCredError = e?.message || String(e);
+      } finally {
+        this.savingNewCred = false;
       }
     },
 
@@ -816,54 +908,77 @@ export default {
       </Section>
 
       <!--
-        Which of the managing Rancher's cloud credentials a newly provisioned Rancher instance gets
-        a copy of, so it can create clusters on the same clouds. The credentials are Rancher's own
-        (Cluster Management > Cloud Credentials); this only chooses which propagate, and copies the
-        chosen ones into each instance at provision time. Changing this does not touch instances
-        that already exist.
+        Rancher instance defaults: define Rancher cloud credentials and choose which ones are
+        automatically copied into newly provisioned Rancher instances by default.
       -->
       <Section
-        id="creds"
+        id="rancher"
         v-model:open="showCreds"
         boxed
         collapsible
-        :class="{ 'dev-settings--highlighted': highlighted === 'creds' }"
-        title="Cloud credentials"
+        :class="{ 'dev-settings--highlighted': highlighted === 'rancher' }"
+        title="Rancher"
         icon="icon-globe"
-        :meta="`${ credentials.filter((c) => c.propagate).length } of ${ credentials.length } propagated`"
+        :meta="`${ credsSaved.filter((c) => c.propagate).length } of ${ credentials.length } cloud credentials copied by default`"
         head-testid="settings-creds-toggle"
       >
-        <p
-          v-if="!credentials.length"
-          class="dev-settings__help"
+        <Section
+          id="cloud-credentials"
+          variant="label"
+          level="4"
+          title="Cloud credentials"
+          meta="Select cloud credentials to copy into newly provisioned Rancher instances by default, or create a new one."
+          class="dev-settings__group"
+          :class="{ 'dev-settings--highlighted': highlighted === 'cloud-credentials' }"
         >
-          No cloud credentials yet: add them in Cluster Management &rsaquo; Cloud Credentials.
-        </p>
-        <template v-else>
-          <div class="dev-settings__list">
-            <label
-              v-for="cred in credentials"
-              :key="cred.id"
-              class="dev-settings__app"
+          <template #actions>
+            <a
+              href="/dashboard/c/_/manager/cloudCredential"
+              class="dev-settings__ext-link"
+            >Open in Rancher</a>
+            <RcButton
+              variant="secondary"
+              size="small"
+              data-testid="settings-add-cred-toggle"
+              @click="resetNewCred(); addingCred = true"
             >
-              <input
-                type="checkbox"
-                :checked="cred.propagate"
-                @change="(event) => setCredPropagate(cred.id, event.target.checked)"
-              >
-              <span class="dev-settings__app-name">{{ cred.name }}</span>
-              <span class="dev-settings__app-desc">{{ cred.driver }}</span>
-            </label>
-          </div>
-          <div class="dev-settings__actions">
-            <AsyncButton
-              mode="apply"
-              action-label="Save credentials"
-              :disabled="!credsChanged()"
-              @click="saveCreds"
-            />
-          </div>
-        </template>
+              Create cloud credential
+            </RcButton>
+          </template>
+
+          <p
+            v-if="!credentials.length"
+            class="dev-settings__help"
+          >
+            No cloud credentials on this Rancher yet. Click <strong>Create cloud credential</strong> to define one.
+          </p>
+          <template v-else>
+            <ArrayList
+              v-model:value="propagatedCredRows"
+              :protip="false"
+              add-label="Add credential"
+              remove-label="Remove"
+              data-testid="settings-creds-list"
+            >
+              <template #value="{ row }">
+                <CloudCredentialInput
+                  v-model:value="row.value"
+                  :options="credentials"
+                  :exclude="propagatedCredRows"
+                  aria-label="Cloud credential to copy by default"
+                />
+              </template>
+            </ArrayList>
+            <div class="dev-settings__actions">
+              <AsyncButton
+                mode="apply"
+                action-label="Save defaults"
+                :disabled="!credsChanged()"
+                @click="saveCreds"
+              />
+            </div>
+          </template>
+        </Section>
       </Section>
 
       <!--
@@ -965,58 +1080,6 @@ export default {
         </div>
       </Section>
 
-      <!--
-        How a comment or reply reads on GitHub (2026-11-20): one stored profile the skills read and check against,
-        and the review panel notes under each unsent finding and reply. comment-style.mjs has the rules.
-      -->
-      <Section
-        v-if="style"
-        id="comment-style"
-        v-model:open="showStyle"
-        boxed
-        collapsible
-        :class="{ 'dev-settings--highlighted': highlighted === 'comment-style' }"
-        title="Comment style"
-        icon="icon-comment"
-        :meta="styleMeta"
-        data-testid="settings-comment-style"
-      >
-        <div class="dev-settings__style">
-          <div class="dev-settings__style-limits">
-            <LabeledInput
-              v-model:value="style.maxSentences"
-              type="number"
-              label="Sentences at most (0 for any)"
-              data-testid="settings-style-sentences"
-            />
-            <LabeledInput
-              v-model:value="style.maxChars"
-              type="number"
-              label="Visible characters, about (0 for any)"
-            />
-          </div>
-          <label
-            v-for="rule in styleRules"
-            :key="rule.key"
-            class="dev-settings__app"
-          >
-            <input
-              v-model="style[rule.key]"
-              type="checkbox"
-            >
-            <span>{{ rule.label }}</span>
-          </label>
-        </div>
-        <div class="dev-settings__actions">
-          <AsyncButton
-            mode="apply"
-            action-label="Save comment style"
-            :disabled="!styleChanged()"
-            @click="saveStyle"
-          />
-        </div>
-      </Section>
-
       <!-- Skills lives here rather than as a rail shortcut of its own: it is something you set up,
            like the secrets, not somewhere you go often. -->
       <Section
@@ -1086,6 +1149,136 @@ export default {
         </p>
       </Section>
     </div>
+
+    <DevModal
+      v-if="addingCred"
+      title="Create cloud credential"
+      width="560px"
+      @close="addingCred = false; resetNewCred()"
+    >
+      <div
+        class="dev-settings__new-cred"
+        data-testid="settings-new-cred-form"
+      >
+        <Banner
+          v-if="newCredError"
+          color="error"
+          :label="newCredError"
+        />
+
+        <div class="dev-settings__new-cred-grid">
+          <LabeledSelect
+            v-model:value="newCred.provider"
+            label="Provider"
+            :options="credProviders"
+            data-testid="settings-new-cred-provider"
+          />
+          <LabeledInput
+            v-model:value="newCred.name"
+            label="Name"
+            placeholder="e.g. aws-dev"
+            required
+            data-testid="settings-new-cred-name"
+          />
+        </div>
+
+        <template v-if="newCred.provider === 'aws'">
+          <div class="dev-settings__new-cred-grid">
+            <LabeledInput
+              v-model:value="newCred.accessKey"
+              label="Access key"
+              required
+            />
+            <LabeledInput
+              v-model:value="newCred.secretKey"
+              type="password"
+              label="Secret key"
+              required
+            />
+          </div>
+          <LabeledInput
+            v-model:value="newCred.defaultRegion"
+            label="Default region"
+            placeholder="us-west-2"
+          />
+        </template>
+
+        <template v-else-if="newCred.provider === 'digitalocean' || newCred.provider === 'linode'">
+          <LabeledInput
+            v-model:value="newCred.token"
+            type="password"
+            :label="newCred.provider === 'digitalocean' ? 'Access token' : 'Personal access token'"
+            required
+          />
+        </template>
+
+        <template v-else-if="newCred.provider === 'azure'">
+          <div class="dev-settings__new-cred-grid">
+            <LabeledInput
+              v-model:value="newCred.clientId"
+              label="Client ID"
+              required
+            />
+            <LabeledInput
+              v-model:value="newCred.clientSecret"
+              type="password"
+              label="Client secret"
+              required
+            />
+          </div>
+          <LabeledInput
+            v-model:value="newCred.subscriptionId"
+            label="Subscription ID"
+            required
+          />
+        </template>
+
+        <template v-else-if="newCred.provider === 'google'">
+          <LabeledInput
+            v-model:value="newCred.authEncodedJson"
+            type="multiline"
+            label="Service account JSON"
+            required
+          />
+        </template>
+
+        <template v-else-if="newCred.provider === 'harvester'">
+          <LabeledInput
+            v-model:value="newCred.kubeconfig"
+            type="multiline"
+            label="Kubeconfig content"
+            required
+          />
+        </template>
+
+        <label class="dev-settings__app">
+          <input
+            v-model="newCred.propagate"
+            type="checkbox"
+          >
+          <span>Copy into new Rancher instances by default</span>
+        </label>
+      </div>
+      <template #footer>
+        <RcButton
+          variant="primary"
+          size="small"
+          :disabled="!canCreateCred() || savingNewCred"
+          data-testid="settings-new-cred-save"
+          @click="createCloudCred"
+        >
+          {{ savingNewCred ? 'Creating…' : 'Create credential' }}
+        </RcButton>
+        <RcButton
+          variant="secondary"
+          size="small"
+          :disabled="savingNewCred"
+          @click="addingCred = false; resetNewCred()"
+        >
+          Cancel
+        </RcButton>
+      </template>
+    </DevModal>
 
     <DevModal
       v-if="showFiles"
@@ -1309,6 +1502,28 @@ export default {
     // Save, at its own width at the foot of the card rather than the card's.
     &__actions {
       display: flex;
+    }
+
+    &__ext-link {
+      color:           var(--dev-accent);
+      font-size:       12px;
+      text-decoration: none;
+      white-space:     nowrap;
+
+      &:hover { text-decoration: underline; }
+    }
+
+    &__new-cred {
+      display:        flex;
+      flex-direction: column;
+      gap:            var(--dev-space-3);
+    }
+
+    &__new-cred-grid {
+      display:               grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap:                   var(--dev-space-3);
+      align-items:           start;
     }
 
     &__field {

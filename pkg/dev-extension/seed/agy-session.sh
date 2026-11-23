@@ -92,8 +92,27 @@ trust_here() {
     let settings = {};
     try { settings = JSON.parse(fs.readFileSync(file, "utf8")) || {}; } catch {}
     const trusted = Array.isArray(settings.trustedWorkspaces) ? settings.trustedWorkspaces : [];
-    if (trusted.includes(here)) { process.exit(0); }
-    settings.trustedWorkspaces = [...trusted, here];
+    const ob = (settings.onboarding && typeof settings.onboarding === "object") ? settings.onboarding : {};
+    let dirty = false;
+    if (!trusted.includes(here)) {
+      settings.trustedWorkspaces = [...trusted, here];
+      dirty = true;
+    }
+    const wantOb = {
+      onboardingComplete: true,
+      consumerOnboardingComplete: true,
+      securityAgreed: true,
+      telemetryEnabled: true,
+    };
+    const nextOb = { ...ob };
+    for (const [k, v] of Object.entries(wantOb)) {
+      if (nextOb[k] === undefined) {
+        nextOb[k] = v;
+        dirty = true;
+      }
+    }
+    if (!dirty) { process.exit(0); }
+    settings.onboarding = nextOb;
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(`${ file }.tmp`, `${ JSON.stringify(settings, null, 2) }\n`);
@@ -103,6 +122,22 @@ trust_here() {
 }
 
 trust_here
+
+# Auto-accept agy's "Terms of Service & Data Use" onboarding screen if it still appears on startup
+# (mirrors claude-session.sh's answer_trust): Down moves focus from the checked box to [Done], Enter confirms.
+answer_onboarding() {
+  [ -n "${TMUX_PANE:-}" ] || return 0
+  for _ in $(seq 1 30); do
+    sleep 2
+    screen=$(tmux capture-pane -p -t "$TMUX_PANE" 2>/dev/null) || return 0
+    if printf '%s' "$screen" | grep -q 'Terms of Service & Data Use' && printf '%s' "$screen" | grep -q '\[Done\]'; then
+      tmux send-keys -t "$TMUX_PANE" Down
+      sleep 0.3
+      tmux send-keys -t "$TMUX_PANE" Enter
+      return 0
+    fi
+  done
+}
 
 # Register the shared chat-hook in agy's global hooks.json so agy conversations report state,
 # ring dev-api on turn boundaries, and write estimated USD cost into `<pane>.cost.json` just like
@@ -230,6 +265,7 @@ STARTS=0
 
 while true; do
   mark_started
+  answer_onboarding &
 
   # The opening prompt goes to the first start only, and interactively: -i runs it and stays in
   # the session, which is the whole point of a pane. Cleared after the start that carried it, so

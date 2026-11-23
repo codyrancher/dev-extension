@@ -33,6 +33,7 @@ import { keepThemeLocal } from './theme-local';
 import { installScrollbars } from './scrollbars';
 import { whenLoggedIn } from './dashboard-app';
 import { startLiveFeed } from './live-feed';
+import { CHANNEL } from './channel';
 
 // Init the package
 export default function(plugin: IPlugin): void {
@@ -83,8 +84,14 @@ export default function(plugin: IPlugin): void {
   // picked up by the one call: they are folders of one package now (see apps-plus.ts).
   importTypes(plugin);
 
-  // Provide plugin metadata from package.json
-  plugin.metadata = require('./package.json');
+  // Provide plugin metadata from package.json. In a live build, preserve the live UIPlugin CR's
+  // name/version (`dev-extension-live` 1.0.0) so Rancher's Extensions page matches both CRs cleanly
+  // without a permanent "Extensions changed - reload required" banner.
+  const pkg = require('./package.json');
+
+  plugin.metadata = CHANNEL === 'live'
+    ? { ...pkg, name: 'dev-extension-live', version: '1.0.0' }
+    : pkg;
 
   plugin.addRoutes(routes);
 

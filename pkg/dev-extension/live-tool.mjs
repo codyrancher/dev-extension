@@ -700,7 +700,7 @@ const HEAD = [
   '    }',
   '  } catch (e) { want = \'stable\'; }',
   '  if (want !== \'live\') {',
-  '    window[' + JSON.stringify(LIBRARY) + '] = { default: function () {} };',
+  '    window[' + JSON.stringify(LIBRARY) + '] = { default: function (p) { if (p) { p.metadata = { name: \'dev-extension-live\', version: \'1.0.0\' }; } } };',
   '    return;',
   '  }',
   '  try {',

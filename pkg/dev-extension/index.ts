@@ -16,11 +16,26 @@ import {
   CHANNEL, liveMayStart, noteLiveFailure, stableMayStart,
 } from './channel';
 
+/**
+ * Stamp name and version onto a stepped-aside plugin from its script id (`<name>-<version>`) so
+ * Rancher's Extensions page still matches it to its UIPlugin CR instead of showing a duplicate
+ * Third-Party card and a permanent "Extensions changed - reload required" banner.
+ */
+function stampSteppedAside(plugin: IPlugin): void {
+  const match = /^(.+)-(\d+\.\d+\.\d+.*)$/.exec(String(plugin?.id || ''));
+
+  if (match && plugin) {
+    plugin.metadata = { name: match[1], version: match[2] };
+  }
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default function(plugin: IPlugin, internal?: any): void {
   if (CHANNEL === 'live') {
     // The served wrapper has already given a stable tab an empty plugin; this is the second line.
     if (!liveMayStart(internal)) {
+      stampSteppedAside(plugin);
+
       return;
     }
     try {
@@ -37,5 +52,7 @@ export default function(plugin: IPlugin, internal?: any): void {
 
   if (stableMayStart(internal)) {
     require('./main').default(plugin);
+  } else {
+    stampSteppedAside(plugin);
   }
 }

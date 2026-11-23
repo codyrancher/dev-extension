@@ -39,12 +39,12 @@ test('the profile: switches off what the person turned off, limits kept in range
   assert.deepEqual(commentStyleOf(null), COMMENT_STYLE_DEFAULT);
 });
 
-test('dev-api keeps it and checks a body; Settings edits it; the panel notes unsent findings and replies', () => {
+test('dev-api keeps it and checks a body; the panel notes unsent findings and replies', () => {
   const server = read('dev-api/server.mjs');
 
   assert.match(server, /\['POST', \/\^\\\/comment-style\\\/check\$\/, async\(m, url, body\) => \(\{ problems: commentStyleProblems\(String\(body\?\.body \|\| ''\), await commentStyle\(\), \{ review: !!body\?\.review \}\) \}\)\],/);
   assert.ok(uiAggDevApiAllowed('PUT', '/comment-style'));
-  assert.match(read('pages/Settings.vue'), /data-testid="settings-comment-style"[\s\S]*?action-label="Save comment style"/);
+  assert.doesNotMatch(read('pages/Settings.vue'), /data-testid="settings-comment-style"/);
   const rail = read('components/WorkspaceRail.vue');
 
   assert.match(rail, /if \(t\.rd\) \{\n\s+return commentStyleProblems\(t\.rd\.body, this\.commentStyle\);/);
