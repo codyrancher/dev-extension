@@ -88,50 +88,56 @@ fi
 trust_here() {
   node -e '
     const fs = require("fs"), path = require("path");
-    const file = process.argv[1], here = process.argv[2];
+    const file = process.argv[1], here = process.argv[2], obFile = process.argv[3];
     let settings = {};
     try { settings = JSON.parse(fs.readFileSync(file, "utf8")) || {}; } catch {}
     const trusted = Array.isArray(settings.trustedWorkspaces) ? settings.trustedWorkspaces : [];
-    const ob = (settings.onboarding && typeof settings.onboarding === "object") ? settings.onboarding : {};
-    let dirty = false;
     if (!trusted.includes(here)) {
       settings.trustedWorkspaces = [...trusted, here];
-      dirty = true;
+      try {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(`${ file }.tmp`, `${ JSON.stringify(settings, null, 2) }\n`);
+        fs.renameSync(`${ file }.tmp`, file);
+      } catch {}
     }
-    const wantOb = {
-      onboardingComplete: true,
-      consumerOnboardingComplete: true,
-      securityAgreed: true,
-      telemetryEnabled: true,
-    };
-    const nextOb = { ...ob };
-    for (const [k, v] of Object.entries(wantOb)) {
-      if (nextOb[k] === undefined) {
-        nextOb[k] = v;
-        dirty = true;
-      }
+    let ob = {};
+    try { ob = JSON.parse(fs.readFileSync(obFile, "utf8")) || {}; } catch {}
+    if (!ob.onboardingComplete || !ob.consumerOnboardingComplete) {
+      const next = {
+        consumerOnboardingComplete:   true,
+        enterpriseOnboardingComplete: Boolean(ob.enterpriseOnboardingComplete),
+        onboardingComplete:           true,
+        ...ob,
+        consumerOnboardingComplete:   true,
+        onboardingComplete:           true,
+      };
+      try {
+        fs.mkdirSync(path.dirname(obFile), { recursive: true });
+        fs.writeFileSync(`${ obFile }.tmp`, `${ JSON.stringify(next, null, 2) }\n`);
+        fs.renameSync(`${ obFile }.tmp`, obFile);
+      } catch {}
     }
-    if (!dirty) { process.exit(0); }
-    settings.onboarding = nextOb;
-    try {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(`${ file }.tmp`, `${ JSON.stringify(settings, null, 2) }\n`);
-      fs.renameSync(`${ file }.tmp`, file);
-    } catch {}
-  ' "$HOME/.gemini/antigravity-cli/settings.json" "$(pwd)" 2>/dev/null || true
+  ' "$HOME/.gemini/antigravity-cli/settings.json" "$(pwd)" "$HOME/.gemini/antigravity-cli/cache/onboarding.json" 2>/dev/null || true
 }
 
 trust_here
 
-# Auto-accept agy's "Terms of Service & Data Use" onboarding screen if it still appears on startup
-# (mirrors claude-session.sh's answer_trust): Down moves focus from the checked box to [Done], Enter confirms.
+# Auto-complete agy's two-step onboarding wizard if it still appears on startup
+# (mirrors claude-session.sh's answer_trust): Enter on "Choose your color scheme" ([Next]),
+# then Down -> Right -> Enter on "Terms of Service & Data Use" ([Done]).
 answer_onboarding() {
   [ -n "${TMUX_PANE:-}" ] || return 0
   for _ in $(seq 1 30); do
     sleep 2
     screen=$(tmux capture-pane -p -t "$TMUX_PANE" 2>/dev/null) || return 0
+    if printf '%s' "$screen" | grep -q 'Choose your color scheme:' && printf '%s' "$screen" | grep -q '\[Next\]'; then
+      tmux send-keys -t "$TMUX_PANE" Enter
+      continue
+    fi
     if printf '%s' "$screen" | grep -q 'Terms of Service & Data Use' && printf '%s' "$screen" | grep -q '\[Done\]'; then
       tmux send-keys -t "$TMUX_PANE" Down
+      sleep 0.3
+      tmux send-keys -t "$TMUX_PANE" Right
       sleep 0.3
       tmux send-keys -t "$TMUX_PANE" Enter
       return 0
