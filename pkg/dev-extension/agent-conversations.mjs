@@ -42,7 +42,7 @@ export function parseStates(text) {
       continue;
     }
 
-    const [id, alive, wrote, head] = line.split('\t');
+    const [id, alive, wrote, head, sub] = line.split('\t');
 
     if (!id || !isConversationId(id)) {
       continue;
@@ -57,6 +57,7 @@ export function parseStates(text) {
       alive:        alive === 'yes',
       resting:      alive === 'rest',
       wroteAgo:     Number.isFinite(Number(wrote)) ? Number(wrote) : -1,
+      ...(sub !== undefined && Number.isFinite(Number(sub)) ? { subAgo: Number(sub) } : {}),
       event:        String(hook.event || ''),
       notification: String(hook.notification || ''),
       message:      String(hook.message || '').slice(0, MESSAGE_MAX),

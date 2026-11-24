@@ -439,9 +439,16 @@ export function agyPhase(entries, screen = '') {
     return '';
   }
   // agy at its prompt says so in its footer, and that overrules the steps: a turn cancelled with
-  // Esc ends on whatever step it was at, with nothing written to say it stopped.
-  const footer = String(screen || '').split('\n').map((line) => line.trim()).filter(Boolean).pop() || '';
+  // Esc ends on whatever step it was at, with nothing written to say it stopped. However, a
+  // running background task or subagent keeps agy working even while the prompt footer reads
+  // `? for shortcuts ... · 1 task(s) · /tasks` or shows `● [HH:MM:SS] ... running`.
+  const lines = String(screen || '').split('\n').map((line) => line.trim()).filter(Boolean);
+  const footer = lines[lines.length - 1] || '';
+  const tail = lines.slice(-6).join('\n');
 
+  if (/\b[1-9]\d*\s+(?:task|agent|subagent)\(s\)/i.test(footer) || /^●\s+\[\d{2}:\d{2}:\d{2}\].*\brunning\b/m.test(tail)) {
+    return 'working';
+  }
   if (/^\? for shortcuts\b/.test(footer)) {
     return 'idle';
   }

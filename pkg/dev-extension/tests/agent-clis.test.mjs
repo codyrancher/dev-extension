@@ -257,6 +257,8 @@ test('agy mid-turn reads working: a call, a tool\'s output and a question all ha
   assert.equal(agyPhase([asked, call, output, reply]), 'idle', 'a reply that calls nothing ends the turn');
   assert.equal(agyPhase([asked, call, output], '>\n──\n? for shortcuts            auto · Gemini 4 Neon · medium'), 'idle', 'agy at its prompt: a cancelled turn');
   assert.equal(agyPhase([asked, call, output], '>\n──\nesc to cancel            auto · Gemini 4 Neon · medium'), 'working');
+  assert.equal(agyPhase([asked, call, output, reply], '>\n──\n  ● [12:45:56] gh pr create ... running\n──\n? for shortcuts            auto · Gemini 4 Neon · medium · 1 task(s) · /tasks'), 'working', 'background task keeps agy working even at prompt footer');
+  assert.equal(agyPhase([asked, call, output, reply], '>\n──\n? for shortcuts            auto · Gemini 4 Neon · medium · 2 agent(s)'), 'working', 'running subagents keep agy working even at prompt footer');
 
   // And one card for the turn, as claude's consecutive lines are: both calls, their outputs, both thoughts.
   const messages = parseAgyTranscript([asked, call, output, call2, output2, reply].map((s) => JSON.stringify(s)));

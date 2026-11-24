@@ -365,6 +365,7 @@ case "$VERB" in
       transcript=$(sed -n 's/.*"transcript":"\([^"]*\)".*/\1/p' "$state" | head -1)
       mtime=0
 
+      sub_mtime=0
       if [ -n "$transcript" ] && [ -f "$transcript" ]; then
         mtime=$(stat -c %Y "$transcript" 2>/dev/null || echo 0)
 
@@ -391,14 +392,44 @@ case "$VERB" in
 
           sm=$(stat -c %Y "$sub" 2>/dev/null || echo 0)
           [ "$sm" -gt "$mtime" ] && mtime=$sm
+          [ "$sm" -gt "$sub_mtime" ] && sub_mtime=$sm
         done
+
+        # agy subagents live in brain/<sub-id>/.system_generated/logs/transcript.jsonl, indexed by
+        # brain/<uuid>/.system_generated/subagents/*.json; active background tasks show in the
+        # tmux footer (`1 task(s)`) even after agy fires Stop to wait for them.
+        case "$transcript" in
+          */.gemini/antigravity-cli/brain/*/.system_generated/logs/*)
+            brain_root=${transcript%/.system_generated/logs/*}
+            brain_dir=${brain_root%/*}
+            for sf in "$brain_root"/.system_generated/subagents/*.json; do
+              [ -f "$sf" ] || continue
+              sid=$(basename "$sf" .json)
+              st="$brain_dir/$sid/.system_generated/logs/transcript.jsonl"
+              [ -f "$st" ] || continue
+              sm=$(stat -c %Y "$st" 2>/dev/null || echo 0)
+              [ "$sm" -gt "$sub_mtime" ] && sub_mtime=$sm
+            done
+            if [ "$alive" = yes ]; then
+              tail_screen=$(tmux capture-pane -p -S -6 -t "mc-$id" 2>/dev/null || true)
+              if printf '%s' "$tail_screen" | grep -Eq '([1-9][0-9]* (task|agent|subagent)\(s\)|\[[0-9]{2}:[0-9]{2}:[0-9]{2}\].*running)'; then
+                sub_mtime=$now
+              fi
+            fi
+            ;;
+        esac
       fi
 
       if [ "$mtime" -gt 0 ]; then wrote=$((now - mtime)); else wrote=-1; fi
+      if [ "$sub_mtime" -gt 0 ]; then sub_wrote=$((now - sub_mtime)); else sub_wrote=-1; fi
 
       # Tabs and newlines out of the state head, because this listing is tab separated and one
-      # line per conversation.
-      printf '%s\t%s\t%s\t%s\n' "$id" "$alive" "$wrote" "$(head -c 800 "$state" | tr -d '\n\t')"
+      # line per conversation. Optional 5th column carries subagent / background-task recency.
+      if [ "$sub_wrote" -ge 0 ]; then
+        printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$alive" "$wrote" "$(head -c 800 "$state" | tr -d '\n\t')" "$sub_wrote"
+      else
+        printf '%s\t%s\t%s\t%s\n' "$id" "$alive" "$wrote" "$(head -c 800 "$state" | tr -d '\n\t')"
+      fi
     done
 
     # The sentinel, and only on `states-all` and `state`.
