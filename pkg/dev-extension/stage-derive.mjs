@@ -340,6 +340,17 @@ export function fixWork(d, agent, coded = false) {
   if (ci.pending) {
     return { label: `CI ${ ci.pending } running`, tone: 'working', stage: 'review' };
   }
+  // A PR ready for review with no human reviewer requested (and no human review yet) still needs
+  // the author to assign someone: yellow attention tone and "Needs reviewer" stage label so it
+  // sorts above PRs already waiting on an assigned reviewer.
+  const hasReviewer = (m.reviewers || []).some((login) => login && login !== m.author && !isBot(login))
+    || (d.reviews || []).some((r) => r.author && r.author !== m.author && !isBot(r.author));
+
+  if (!hasReviewer) {
+    return {
+      label: 'needs a reviewer', tone: 'attention', stage: 'review', stageLabel: 'Needs reviewer',
+    };
+  }
 
   return { label: 'waiting for a reviewer', tone: 'waiting', stage: 'review' };
 }
@@ -414,7 +425,9 @@ export function attentionRank(status) {
   if (status.agent === 'working' || status.tone === 'working') {
     return ATTENTION_RANK.moving;
   }
-  if (status.tone === 'attention') {
+  // Anything waiting on you — including an idle workspace with no agent running (`muted`, drawn
+  // yellow by attentionTone) — belongs at the top ahead of items waiting on somebody else.
+  if (status.tone === 'attention' || (status.tone === 'muted' && !!status.stage)) {
     return ATTENTION_RANK.mine;
   }
   if (status.tone === 'waiting') {
@@ -434,7 +447,7 @@ export function displayOf(rec, w) {
 
   return {
     stage:      rec.stage,
-    stageLabel: rec.stageLabel || STAGE_LABELS[rec.stage] || '',
+    stageLabel: (match && w.stageLabel) || rec.stageLabel || STAGE_LABELS[rec.stage] || '',
     reviewed:   !!rec.reviewed,
     round:      rec.round || 1,
     label:      match ? (w.label || '') : '',

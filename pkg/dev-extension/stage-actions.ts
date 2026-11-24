@@ -106,21 +106,18 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0):
         // No "Ask for a change" beside it: the conversation is on this page, under this
         // bar, with its own box to type in. A button whose whole job is to move the cursor
         // into a box the reader can already see is a button that reads as another decision.
-        headline: 'The draft PR is ready for you to read', detail: 'Read the description and the change on the left. Marking it ready is yours; so is the reviewer, on GitHub. Restart CI runs the failed jobs again.', primary: { label: 'Mark ready for review', run: 'markReady' }, tools: [RESTART_CI],
+        headline: 'The draft PR is ready for you to read', detail: 'Read the description and the change on the left. Marking it ready checks off the checklist and takes it out of draft; Add reviewer requests one or more reviewers; Restart CI runs the failed jobs again.', primary: { label: 'Mark ready for review', run: 'markReady' }, tools: [{ label: 'Add reviewer', run: 'openAddReviewer' }, RESTART_CI],
       };
     // From In review on, a red CI is restarted here rather than on GitHub (2026-11-19): it was Approved's
     // alone, and a flake on a PR waiting for review or answering feedback had to be rerun by hand. A draft's
     // CI runs too, and a red one is what stops it being marked ready, so Draft PR has it as well (2026-11-20).
     case 'review':
       return {
-        headline: 'Waiting for a reviewer', detail: 'Nothing here is yours until someone comments. The agent can still be asked for something meanwhile; Restart CI runs the failed jobs again.', primary: { label: 'Ask the agent', run: 'focusAsk' }, tools: [RESTART_CI],
+        headline: 'Waiting for a reviewer', detail: 'Nothing here is yours until someone comments. Restart CI runs the failed jobs again.', primary: null, tools: [RESTART_CI],
       };
     case 'feedback':
-      // Only the primary. Answering the feedback already re-verifies before it pushes, so a separate
-      // "Re-verify" was the second half of the primary offered on its own; and "Ask the agent"
-      // only moved the cursor into the conversation box that is already on the page below.
       return {
-        headline: 'Reviewers left comments after your last push', detail: 'The agent reads each comment, answers or changes the code, re-verifies and pushes. You read its report before anything else happens.', primary: { label: 'Answer the feedback', run: 'answerFeedback' }, tools: [RESTART_CI],
+        headline: 'Reviewers left comments after your last push', detail: 'The agent reads each comment, answers or changes the code, re-verifies and pushes. You read its report before anything else happens.', primary: null, tools: [RESTART_CI],
       };
     case 'approved':
       // Approved and not merged: the merge is the person's, and it waits on CI. Merge refuses while

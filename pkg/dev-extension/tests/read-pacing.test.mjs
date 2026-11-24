@@ -249,7 +249,7 @@ test('"For review" ends with the linked pull requests and issues, as buttons tha
 
   assert.match(linked, /closingRefs\(body, this\.repo\)/, 'a review: the issues its pull request closes');
   assert.ok(linked.includes('/^PR #\\d+/.test(link.label)'), 'a fix: the pull request it became');
-  const at = rail.indexOf('v-for="section in evidence"');
+  const at = rail.indexOf('v-for="section in forReviewEvidence"');
   const row = rail.slice(at, rail.indexOf('v-if="lookingBack"', at));
 
   assert.ok(row.indexOf('v-for="link in linkedItems"') > row.indexOf('openCameBack(section)'), 'after the sections');

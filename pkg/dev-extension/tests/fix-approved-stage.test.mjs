@@ -86,8 +86,8 @@ test('Restart CI from In review on: In review and Feedback have it as well as Ap
   const fix = actions.slice(actions.indexOf("    case 'review':\n      return {\n        headline: 'Waiting for a reviewer'"), actions.indexOf("    case 'merged':"));
 
   assert.equal((fix.match(/tools: \[RESTART_CI\]/g) || []).length, 3, 'In review, Feedback and Approved');
-  assert.match(fix, /primary: \{ label: 'Ask the agent', run: 'focusAsk' \}, tools: \[RESTART_CI\]/);
-  assert.match(fix, /primary: \{ label: 'Answer the feedback', run: 'answerFeedback' \}, tools: \[RESTART_CI\]/);
+  assert.match(fix, /primary: null, tools: \[RESTART_CI\]/);
+  assert.match(fix, /case 'feedback':[\s\S]*?primary: null, tools: \[RESTART_CI\]/);
   // And a draft's (2026-11-20): its CI runs as well, and red is what keeps it from being marked ready.
-  assert.match(actions, /primary: \{ label: 'Mark ready for review', run: 'markReady' \}, tools: \[RESTART_CI\]/);
+  assert.match(actions, /primary: \{ label: 'Mark ready for review', run: 'markReady' \}, tools: \[\{ label: 'Add reviewer', run: 'openAddReviewer' \}, RESTART_CI\]/);
 });

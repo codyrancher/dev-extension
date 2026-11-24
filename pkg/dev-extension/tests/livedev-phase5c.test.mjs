@@ -1264,7 +1264,7 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5c\'s piece
   // owner, external-services-api's review threads, the agent seed's chat read and live guide), and the last one held to
   // Phase 5b's copy, agent-seed.generated.ts, changed for the e2e runner (CLAUDE.dev.md, 2026-11-18), so none is now.
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
-  assert.ok(devApiAsSent() < 400_000, `about 358,600, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), and about 392,400 since the CLI launch options (2026-11-20) (${ devApiAsSent() })`);
+  assert.ok(devApiAsSent() < 410_000, `about 358,600, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24) (${ devApiAsSent() })`);
   const devSource = devApiSource();
   const share = livedevP5cShare(devSource);
 

@@ -49,7 +49,7 @@ import {
 } from '../workspace-rail';
 import { prFile, openConversation } from '../reviews';
 import { stageAction, sayInWorkspace } from '../stage-actions';
-import { setTask } from '../pr-body.mjs';
+import { setTask, tickAllTasks } from '../pr-body.mjs';
 import { isProjectConversationId } from '../conversation-id.mjs';
 // Which conversation an action's prompt goes to, and what counts as a discussion rather than one
 // of the workspace's own. Pure and tested, because this has been wrong three times and each time
@@ -249,6 +249,8 @@ export default {
       readSeq:     0,
       /** What the reviewers block could not do, said under it. */
       reviewerError: '',
+      /** The Add reviewers modal, opened from Draft PR actions or the For review row. */
+      reviewerModal: false,
       /** The thread a reply is being written in, by its root comment's id; '' when none is. */
       replyTo:   '',
       /** The agent's draft the reply box was opened from, so posting it also clears the draft. */
@@ -691,6 +693,96 @@ export default {
       const pr = this.status?.pr;
 
       return pr ? githubStore.items[`${ this.repo }#${ pr }`]?.detail?.meta || null : null;
+    },
+
+    /** Full PR detail from the store (reviewComments, discussion, reviews, meta), or null. */
+    prDetail() {
+      const pr = this.status?.pr;
+
+      return pr ? githubStore.items[`${ this.repo }#${ pr }`]?.detail || null : null;
+    },
+
+    /** Evidence chips shown in the "For review" row — artifacts are hidden from it across all stages. */
+    forReviewEvidence() {
+      return (this.evidence || []).filter((section) => section.id !== 'artifacts');
+    },
+
+    /**
+     * "For review"'s reviewers chip on the Draft PR stage: shows who is assigned for review
+     * (or that nobody is assigned yet), and opens the Add reviewers modal on click.
+     */
+    reviewersChip() {
+      const m = this.prMeta;
+
+      if (!this.status?.pr || !m || m.merged || (this.shown !== 'draft' && !m.draft)) {
+        return null;
+      }
+      const assigned = [...new Set([...(m.approvedBy || []), ...(m.reviewers || [])].map(String).filter(Boolean))];
+
+      if (assigned.length) {
+        return {
+          label: `${ assigned.length === 1 ? 'Reviewer' : 'Reviewers' }: ${ assigned.join(', ') }`,
+          tone:  '',
+          title: `Assigned for review: ${ assigned.join(', ') } — click to manage reviewers`,
+        };
+      }
+
+      return {
+        label: 'No reviewers',
+        tone:  'attention',
+        title: 'No reviewer assigned yet — click to add reviewers',
+      };
+    },
+
+    /**
+     * Recommended reviewers for the Add reviewers modal: people who commented on the diff,
+     * commented on the PR, reviewed it before, or were requested on other open PRs in this repo.
+     */
+    recommendedReviewers() {
+      const d = this.prDetail;
+      const m = this.prMeta;
+      const author = String(m?.author || '');
+      const isBotLogin = (u) => /\[bot\]$/i.test(u) || /^(dependabot|renovate|github-actions|codecov)$/i.test(u);
+      const named = (rows, why) => (rows || []).map((r) => ({ who: String(r?.author || ''), why }));
+
+      const currentPr = Number(this.status?.pr) || 0;
+      const peerCounts = new Map();
+      const peerPr = new Map();
+
+      for (const entry of Object.values(githubStore.items || {})) {
+        const em = entry?.detail?.meta;
+
+        if (!em || em.state !== 'OPEN' || Number(em.number) === currentPr || (em.repo && em.repo !== this.repo)) {
+          continue;
+        }
+        for (const r of (em.reviewers || [])) {
+          const who = String(r || '');
+
+          if (!who || who === author || isBotLogin(who)) {
+            continue;
+          }
+          peerCounts.set(who, (peerCounts.get(who) || 0) + 1);
+          if (!peerPr.has(who)) {
+            peerPr.set(who, em.number);
+          }
+        }
+      }
+      const fromOtherPrs = [...peerCounts.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .map(([who, count]) => ({
+          who,
+          why: count > 1 ? `requested on ${ count } of your open PRs` : `requested on #${ peerPr.get(who) }`,
+        }));
+
+      return [
+        ...named(d?.reviewComments, 'already commented on the diff'),
+        ...named(d?.discussion, 'already commented on it'),
+        ...named(d?.reviews, 'has reviewed it before'),
+        ...fromOtherPrs,
+      ]
+        .filter((row) => row.who && row.who !== author && !isBotLogin(row.who))
+        .filter((row, n, all) => all.findIndex((other) => other.who === row.who) === n)
+        .slice(0, 6);
     },
 
     /**
@@ -1561,6 +1653,21 @@ export default {
       item.asked = asked;
       // The held copy changed, which draws the column again from it (prPushed); GitHub's push follows.
       amendPrReviewers(item.pr, asked, item.repo);
+    },
+
+    openAddReviewer() {
+      if (!this.status?.pr) {
+        throw new Error('There is no PR to add a reviewer to yet.');
+      }
+      this.reviewerError = '';
+      this.reviewerModal = true;
+    },
+
+    modalReviewersChanged(asked) {
+      this.reviewerError = '';
+      if (this.status?.pr) {
+        amendPrReviewers(this.status.pr, asked, this.repo);
+      }
     },
 
     /**
@@ -3772,6 +3879,9 @@ export default {
      * keeps the short id. See conversation-id.mjs.
      */
     async say(title, text, reuse = !title, from = title, what = '') {
+      if (this.issue && this.current === 'assess') {
+        setIssueStatus(this.repo, this.issue).catch(() => null);
+      }
       // Where it goes and how is stage-actions.ts's, so the Focus deck sends the same way; the
       // strip on show is the first choice, which is what "into the conversation" means here.
       const { conversation, running, started } = await sayInWorkspace(this.workspace.name, title, text, {
@@ -3900,11 +4010,35 @@ export default {
     },
 
     async markReady() {
-      if (!this.status?.pr) {
+      const pr = this.status?.pr;
+
+      if (!pr) {
         throw new Error('There is no PR to mark ready yet.');
       }
-      await markReadyForReview(this.repo, this.status.pr);
-      this.notice = `PR #${ this.status.pr } is ready for review. Request a reviewer on GitHub.`;
+      const body = await prBodyNow(this.repo, pr);
+      const checked = tickAllTasks(body);
+
+      if (checked !== body) {
+        await describePr(this.repo, pr, { body: checked });
+        amendPrBody(pr, checked, this.repo);
+      }
+      await markReadyForReview(this.repo, pr);
+      const issueRef = this.issue ? { repo: this.repo, number: this.issue } : closingRefs(body, this.repo)[0] || null;
+      let board = null;
+      let boardError = '';
+
+      if (issueRef) {
+        board = await setIssueStatus(issueRef.repo, issueRef.number, ['review', 'in review']).catch((e) => {
+          boardError = e?.message || String(e);
+
+          return null;
+        });
+      }
+      this.notice = [
+        `PR #${ pr } checklist checked and marked ready for review.`,
+        board?.changed ? `#${ issueRef.number } is now ${ board.name } on ${ board.project || 'its board' }.` : '',
+        boardError ? `Issue #${ issueRef.number } board status could not be set to Review: ${ boardError }` : '',
+      ].filter(Boolean).join(' ');
       await this.settle();
     },
 
@@ -4566,7 +4700,7 @@ export default {
         class="workspace-rail__came-back"
       >
         <div
-          v-if="!evidence.length && !linkedItems.length && !chatCostLabel && !ciChip && !approvalChip"
+          v-if="!forReviewEvidence.length && !linkedItems.length && !chatCostLabel && !ciChip && !approvalChip && !reviewersChip"
           class="workspace-rail__came-back-empty"
         >
           {{ reading ? 'Reading…' : steps.length ? 'Nothing to show for this stage yet.' : 'Nothing to show yet.' }}
@@ -4577,7 +4711,7 @@ export default {
         >
           <!-- `data-section` is the section's id: what a check finds the findings by (`findings`). -->
           <button
-            v-for="section in evidence"
+            v-for="section in forReviewEvidence"
             :key="section.title"
             type="button"
             class="workspace-rail__came-back-item"
@@ -4655,6 +4789,18 @@ export default {
             :pr-url="(prMeta && prMeta.url) || ''"
             @close="approvalOpen = null"
           />
+          <button
+            v-if="reviewersChip"
+            type="button"
+            class="workspace-rail__came-back-item"
+            :class="reviewersChip.tone ? `workspace-rail__state--${ reviewersChip.tone }` : null"
+            data-testid="dev-for-review-reviewers"
+            :title="reviewersChip.title"
+            @click="openAddReviewer"
+          >
+            <span class="workspace-rail__came-back-name">{{ reviewersChip.label }}</span>
+            <i class="icon icon-chevron-right" />
+          </button>
           <!-- What the workspace's conversations have cost, last: a figure to read, not a button. -->
           <span
             v-if="chatCostLabel"
@@ -5957,6 +6103,40 @@ export default {
       rectangle at every stage.
     -->
     <DevModal
+      v-if="reviewerModal && status && status.pr"
+      size="medium"
+      :title="`Add reviewers · PR #${ status.pr }`"
+      data-testid="dev-add-reviewer-modal"
+      @close="reviewerModal = false"
+    >
+      <Reviewers
+        inline
+        :repo="repo"
+        :pr="status.pr"
+        :asked="(prMeta && prMeta.reviewers) || []"
+        :approved="(prMeta && prMeta.approvedBy) || []"
+        :suggested="recommendedReviewers"
+        :author="(prMeta && prMeta.author) || ''"
+        @changed="modalReviewersChanged"
+        @error="reviewerError = $event"
+      />
+      <p
+        v-if="reviewerError"
+        class="workspace-rail__error"
+      >
+        {{ reviewerError }}
+      </p>
+      <template #footer>
+        <RcButton
+          variant="primary"
+          size="small"
+          @click="reviewerModal = false"
+        >
+          Done
+        </RcButton>
+      </template>
+    </DevModal>
+    <DevModal
       v-if="popped"
       size="large"
       :title="`${ workspace.name } · ${ (conversations.find((c) => c.id === currentConversation) || {}).title || 'conversation' }`"
@@ -7014,6 +7194,7 @@ export default {
   &__count--good { color: var(--success); }
   // The For review row's CI and approval chips, in the canonical status colors (design/tokens.css).
   &__state--error .workspace-rail__came-back-name { color: var(--status-error); }
+  &__state--attention .workspace-rail__came-back-name { color: var(--status-attention); }
   &__state--working .workspace-rail__came-back-name { color: var(--status-working); }
   &__state--done .workspace-rail__came-back-name { color: var(--status-done); }
   &__count--warn { color: var(--warning); }

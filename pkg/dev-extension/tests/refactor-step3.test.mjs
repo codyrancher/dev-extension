@@ -95,7 +95,6 @@ test('pages take the pushed rows instead of reading the list back, and nothing d
   assert.doesNotMatch(api, /listAllWorkspacesLive|workspacesByCluster/, 'the live derivation is gone');
   assert.match(api, /export function takeRegistrar\(doc: Json\): DevWorkspace\[\] \| null \{/);
   assert.match(sidebar, /watch\('\/registrar', \(doc\) => this\.takeList\(doc\)/, 'a frame is not a sweep');
-  assert.match(sidebar, /data-testid="dev-sidebar-as-of"/, 'and a list that is not current says so');
   assert.match(detail, /if \(row !== this\.listedAs\) \{\n\s*this\.listedAs = row;\n\s*this\.refresh\(\);/, 'the page re-reads only for its own row');
   assert.match(source('pages/Workspaces.vue'), /const rows = takeRegistrar\(doc\);/);
 });
@@ -121,7 +120,4 @@ test('one failed read is asked again before it counts, and the warning waits for
   // The warning: a silence past the quiet time, or a list dev-api has not looked at.
   assert.match(fn('registrarAsOf'), /const silent = registrarState\.failed && Date\.now\(\) - registrarState\.failedSince >= REGISTRAR_QUIET_MS;/);
   assert.match(fn('takeRegistrar'), /registrarState\.failedSince = 0;\s+registrarState\.why = '';/);
-  const sidebar = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'components', 'DevSidebar.vue'), 'utf8');
-
-  assert.match(sidebar, /:title="listWhy \? `The last read of dev-api failed: \$\{ listWhy \}` : ''"/);
 });

@@ -12,7 +12,7 @@
 // Presentational apart from the two writes it owns (request and remove). It reports what it did
 // through `changed` rather than re-reading the pull request itself: the page that owns the detail
 // decides when to read GitHub again.
-import { requestReviewers, removeReviewers, reviewerPool } from '../../github';
+import { requestReviewers, removeReviewers, reviewerPool, topReviewers } from '../../github';
 import DevPopover from '../DevPopover.vue';
 
 /** GitHub's own ceiling on one pull request, and what its panel says. */
@@ -57,9 +57,22 @@ export default {
       type:    String,
       default: '',
     },
+
+    /** Render the typeahead picker inline (e.g. inside a modal) rather than behind a gear popover. */
+    inline: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   emits: ['changed', 'error'],
+
+  mounted() {
+    if (this.inline) {
+      this.loadPool();
+      this.$nextTick(() => this.$refs.search?.focus?.());
+    }
+  },
 
   data() {
     return {
@@ -67,6 +80,8 @@ export default {
       filter: '',
       /** The repository's collaborators, read when the picker is first opened. */
       pool:   [],
+      /** Top 5 reviewers the user most frequently asks (cached weekly in localStorage). */
+      frequent: [],
       loading: false,
       /** The login being asked or un-asked right now, so its row can say so and not be pressed twice. */
       busy:   '',
@@ -113,13 +128,24 @@ export default {
       const needle = this.filter.trim().replace(/^@/, '').toLowerCase();
       const matches = (who) => !needle || who.toLowerCase().includes(needle);
       const suggested = this.suggested
-        .map((s) => ({ who: String(s.who || ''), why: String(s.why || '') }))
+        .map((s) => ({ who: String(s.who || ''), why: String(s.why || ''), recommended: true }))
         .filter((s) => s.who && s.who !== this.author && matches(s.who));
       const named = new Set(suggested.map((s) => s.who));
+      const frequent = this.frequent
+        .map((f) => ({
+          who:         String(f.who || ''),
+          why:         f.count > 1 ? `asked on ${ f.count } PRs` : 'frequently asked',
+          recommended: true,
+        }))
+        .filter((f) => f.who && f.who !== this.author && !named.has(f.who) && matches(f.who));
+
+      for (const f of frequent) {
+        named.add(f.who);
+      }
       const rest = [...new Set([...this.pool, ...this.asked, ...this.approved])]
         .filter((who) => who && who !== this.author && !named.has(who) && matches(who))
         .sort((a, b) => a.localeCompare(b))
-        .map((who) => ({ who, why: '' }));
+        .map((who) => ({ who, why: '', recommended: false }));
 
       /*
        * A login nobody here has heard of, offered only once nothing else matches.
@@ -131,11 +157,11 @@ export default {
        * matching is the only moment the typed name is what was meant.
        */
       const typed = this.filter.trim().replace(/^@/, '');
-      const unknown = typed && !suggested.length && !rest.length
-        ? [{ who: typed, why: 'not a collaborator - ask anyway' }]
+      const unknown = typed && !suggested.length && !frequent.length && !rest.length
+        ? [{ who: typed, why: 'not a collaborator - ask anyway', recommended: false }]
         : [];
 
-      return [...suggested, ...rest, ...unknown];
+      return [...suggested, ...frequent, ...rest, ...unknown];
     },
 
     full() {
@@ -205,6 +231,11 @@ export default {
     },
 
     async loadPool() {
+      if (!this.frequent.length) {
+        topReviewers(this.repo, 5).then((items) => {
+          this.frequent = items;
+        }).catch(() => {});
+      }
       if (this.pool.length || this.loading) {
         return;
       }
@@ -268,9 +299,13 @@ export default {
   <div
     ref="block"
     class="reviewers"
+    :class="{ 'reviewers--inline': inline }"
   >
     <!-- The heading and the one control, as GitHub has them: the gear is the way in. -->
-    <div class="reviewers__head">
+    <div
+      v-if="!inline"
+      class="reviewers__head"
+    >
       <span class="reviewers__label">Reviewers</span>
       <button
         ref="trigger"
@@ -289,6 +324,7 @@ export default {
     <ul
       v-if="rows.length"
       class="reviewers__list"
+      :class="{ 'reviewers__list--chips': inline }"
     >
       <li
         v-for="row in rows"
@@ -330,10 +366,87 @@ export default {
       v-else
       class="reviewers__none"
     >
-      No reviews
+      {{ inline ? `No reviewers assigned yet — pick up to ${ max } below.` : 'No reviewers assigned yet' }}
     </p>
 
+    <div
+      v-if="inline"
+      class="reviewers__inline-picker"
+      @keydown="onKey"
+    >
+      <div class="reviewers__search-wrap">
+        <i class="icon icon-search reviewers__search-icon" />
+        <input
+          ref="search"
+          v-model="filter"
+          class="reviewers__search reviewers__search--inline"
+          type="text"
+          placeholder="Search collaborators or type a GitHub handle…"
+          aria-label="Filter users"
+        >
+      </div>
+      <div
+        class="reviewers__panel reviewers__panel--inline"
+        role="listbox"
+        aria-label="Request reviewers"
+      >
+        <div
+          v-if="loading && !pool.length"
+          class="reviewers__loading"
+        >
+          <i class="icon icon-spinner icon-spin" /> Reading the collaborators…
+        </div>
+        <ul
+          ref="choices"
+          class="reviewers__choices"
+        >
+          <li
+            v-for="(choice, i) in choices"
+            :key="choice.who"
+          >
+            <button
+              type="button"
+              class="reviewers__choice"
+              :class="{
+                'reviewers__choice--active': i === active,
+                'reviewers__choice--on': on.has(choice.who),
+              }"
+              role="option"
+              :aria-selected="on.has(choice.who) ? 'true' : 'false'"
+              :disabled="!!busy"
+              @mouseenter="active = i"
+              @click="toggle(choice.who)"
+            >
+              <span class="reviewers__tick">
+                <i
+                  v-if="busy === choice.who"
+                  class="icon icon-spinner icon-spin"
+                />
+                <i
+                  v-else-if="on.has(choice.who)"
+                  class="icon icon-checkmark"
+                />
+              </span>
+              <span class="reviewers__avatar">{{ initial(choice.who) }}</span>
+              <span class="reviewers__choice-who">{{ choice.who }}</span>
+              <span
+                v-if="choice.why"
+                class="reviewers__why"
+              >{{ choice.why }}</span>
+            </button>
+          </li>
+          <li
+            v-if="!choices.length && !loading"
+            class="reviewers__empty"
+          >
+            Nobody here matches “{{ filter }}”.
+          </li>
+        </ul>
+      </div>
+    </div>
+
     <DevPopover
+      v-else
       :open="open"
       :anchor="$refs.block"
       role="listbox"
@@ -552,6 +665,108 @@ export default {
     max-width:      100%;
     border-radius:  inherit;
     overflow:       hidden;
+
+    &--inline {
+      border:        1px solid var(--pr-border);
+      border-radius: var(--dev-r-ctl, 4px);
+      background:    var(--pr-bg);
+      max-height:    min(48vh, 340px);
+    }
+  }
+
+  &__inline-picker {
+    display:        flex;
+    flex-direction: column;
+    gap:            12px;
+  }
+
+  &__search-wrap {
+    position:    relative;
+    display:     flex;
+    align-items: center;
+  }
+
+  &__search-icon {
+    position:       absolute;
+    left:           12px;
+    color:          var(--pr-muted);
+    font-size:      14px;
+    pointer-events: none;
+  }
+
+  &__list--chips {
+    flex-direction: row;
+    flex-wrap:      wrap;
+    gap:            8px;
+
+    .reviewers__row {
+      padding:       5px 8px 5px 6px;
+      border:        1px solid var(--pr-border);
+      border-radius: 999px;
+      background:    var(--pr-el);
+      gap:           6px;
+    }
+
+    .reviewers__who {
+      flex:      0 1 auto;
+      font-size: 12px;
+    }
+  }
+
+  &--inline {
+    --pr-bg:      var(--body-bg);
+    --pr-el:      var(--sortable-table-header-bg);
+    --pr-border:  var(--border);
+    --pr-text:    var(--body-text);
+    --pr-muted:   var(--muted);
+    --pr-accent:  var(--link);
+    --pr-success: var(--status-done);
+    --pr-error:   var(--status-error);
+
+    gap: 14px;
+
+    .reviewers__drop { opacity: 1; }
+
+    .reviewers__choices {
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap:     2px;
+    }
+
+    .reviewers__choice {
+      align-items:   center;
+      gap:           10px;
+      padding:       8px 10px;
+      border-radius: var(--dev-r-xs, 4px);
+      font-size:     13px;
+
+      &--on {
+        background: color-mix(in srgb, var(--pr-accent) 10%, transparent);
+      }
+
+      &--active {
+        background: var(--pr-el-hover);
+      }
+    }
+
+    .reviewers__avatar {
+      width:     22px;
+      height:    22px;
+      font-size: 11px;
+    }
+
+    .reviewers__why {
+      text-align: right;
+      font-size:  12px;
+    }
+
+    .reviewers__loading,
+    .reviewers__empty {
+      padding: 16px 12px;
+      text-align: center;
+      font-size: 13px;
+    }
   }
 
   &__panel-head {
@@ -574,6 +789,22 @@ export default {
     font-size:     13px;
 
     &:focus { outline: none; }
+
+    &--inline {
+      height:        40px;
+      line-height:   40px;
+      padding:       0 12px 0 36px;
+      border:        1px solid var(--pr-border);
+      border-radius: var(--dev-r-ctl, 4px);
+      background:    var(--input-bg, var(--pr-bg));
+      font-size:     13px;
+      box-sizing:    border-box;
+
+      &:focus {
+        border-color: var(--pr-accent);
+        outline:      none;
+      }
+    }
   }
 
   &__loading,

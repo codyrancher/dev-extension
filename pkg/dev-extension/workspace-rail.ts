@@ -1001,13 +1001,15 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
    * the whole-file context and the diff options, which is where all of this reads properly.
    */
   const branchSection = () => {
-    if (!branch?.files.length) {
+    const count = branch?.files.length || d?.files?.length || 0;
+
+    if (!count) {
       return;
     }
     sections.push({
       id:    'the-change',
       title: 'The change',
-      items: [{ kind: 'review', label: `Review the change: ${ branch.files.length } file${ branch.files.length === 1 ? '' : 's' }` }],
+      items: [{ kind: 'review', label: `Review the change: ${ count } file${ count === 1 ? '' : 's' }` }],
     });
   };
   const prSection = () => {
@@ -1183,6 +1185,7 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
     switch (stage) {
     case 'assess':
       reportSection(report && branch?.commits.length ? 'Agent\'s latest report' : 'Agent\'s assessment');
+      branchSection();
       artifactsSection('reproduce');
       if (have.issue) {
         issueSection();
@@ -1234,6 +1237,7 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
         }
       }
       prSection();
+      branchSection();
       reportSection();
       artifactsSection('verify', 'reproduce');
       break;
@@ -1310,6 +1314,7 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
       reportSection(status.agent === 'working' ? 'Where the agent is' : 'Agent\'s report');
       artifactsSection('review');
       prSection();
+      branchSection();
       break;
     case 'findings': {
       sections.push({ id: 'findings', title: `Findings (${ pending.length } to go through)`, items: pending.length ? [findings(pending)] : [{ kind: 'empty', text: submitted.length ? 'All submitted.' : 'None yet.' }] });
@@ -1335,6 +1340,7 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
       }
       artifactsSection('review');
       prSection();
+      branchSection();
       break;
     }
     case 'submitted': {
@@ -1359,6 +1365,7 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
       // slice is what made people check both.
       artifactsSection('review');
       prSection();
+      branchSection();
       break;
     }
     case 'response':
@@ -1382,11 +1389,13 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
       }
       artifactsSection('review');
       prSection();
+      branchSection();
       break;
     case 'approved':
     case 'merged':
       artifactsSection('review');
       prSection();
+      branchSection();
       break;
     }
   } else {
@@ -1705,30 +1714,14 @@ export function skillsFor(kind: WorkspaceStatus['kind'], stage: Stage): SkillBut
   if (kind === 'fix') {
     switch (stage) {
     case 'assess':
-      return [
-        { label: 'Reproduce it', skill: 'my-issue-reproduce', note: 'Record the bug happening, against the current build' },
-        { label: 'Root cause', skill: 'my-root-cause-analysis', note: 'Candidates with evidence, the chosen one, the plan' },
-      ];
+      return [];
     case 'code':
       return [
         { label: 'Verify the fix', skill: 'my-fix-verify', note: 'Self-review, a test that fails without the fix, edge cases' },
         { label: 'Demonstrate it', skill: 'my-fix-demonstrate', note: 'Record the same walk, now correct' },
       ];
     case 'draft':
-      /*
-       * One, not three. Checklist and Rewrite the body both went.
-       *
-       * Both act on a PR body that is already written - one ticking its template's boxes, the
-       * other composing the body again from that template - and a draft PR the agent has just
-       * opened has both of those done. What is left at this stage is the thing that is not done
-       * yet: the recording of the bug, which is what a reviewer opens the PR wanting to see.
-       *
-       * The skills are still there to be run from a conversation. They are not a button on the
-       * one row a person reads before deciding whether to mark the PR ready.
-       */
-      return [
-        { label: 'Demo the issue', skill: 'my-pr-demo-issue', note: 'Record the bug on a build without the fix' },
-      ];
+      return [];
     case 'review':
       // Nothing. The PR is with a reviewer and the stage's own words are "nothing here is yours
       // until someone comments" - so the one button offered here was Checklist, which ticks

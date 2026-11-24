@@ -100,6 +100,33 @@ export function setTask(body, n, done) {
 }
 
 /**
+ * The description with every unchecked task box ticked, or unchanged when none are unchecked.
+ *
+ * Replaces only the space inside each `[ ]` found by `taskPositions`, so fenced code blocks and
+ * non-task brackets are untouched and no other line in the description is reformatted.
+ *
+ * @param {string} body
+ * @returns {string}
+ */
+export function tickAllTasks(body) {
+  const text = String(body || '');
+  const boxes = taskPositions(text).filter((b) => !b.done);
+
+  if (!boxes.length) {
+    return text;
+  }
+  let out = '';
+  let from = 0;
+
+  for (const box of boxes) {
+    out += `${ text.slice(from, box.at) }x`;
+    from = box.at + 1;
+  }
+
+  return out + text.slice(from);
+}
+
+/**
  * Whether the Nth box is ticked, or null when there is no Nth box.
  *
  * @param {string} body

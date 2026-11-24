@@ -89,7 +89,7 @@ export function chatReadScript({ id, off, sub, soff, nonce, projKey, cli }) {
      */
     ...(cli === 'agy' ? [
       'BRAIN="$HOME/.gemini/antigravity-cli/brain"',
-      'if [ -n "$uuid" ] && [ -f "$BRAIN/$uuid/.system_generated/logs/transcript.jsonl" ]; then FILE="$BRAIN/$uuid/.system_generated/logs/transcript.jsonl"; fi',
+      'if [ -n "$uuid" ]; then if [ -f "$BRAIN/$uuid/.system_generated/logs/transcript_full.jsonl" ]; then FILE="$BRAIN/$uuid/.system_generated/logs/transcript_full.jsonl"; elif [ -f "$BRAIN/$uuid/.system_generated/logs/transcript.jsonl" ]; then FILE="$BRAIN/$uuid/.system_generated/logs/transcript.jsonl"; fi; fi',
     ] : [
       'if [ -n "$uuid" ] && [ -f "$PROJ/$uuid.jsonl" ]; then FILE="$PROJ/$uuid.jsonl";',
       'elif [ "$(ls "$PROJ"/*.jsonl 2>/dev/null | wc -l)" -eq 1 ]; then',
@@ -120,7 +120,7 @@ export function chatReadScript({ id, off, sub, soff, nonce, projKey, cli }) {
      * another session read exactly like this one.
      */
     ...(cli === 'agy' ? [
-      'if [ -n "$SUB" ]; then SF="$BRAIN/$SUB/.system_generated/logs/transcript.jsonl"; fi',
+      'if [ -n "$SUB" ]; then if [ -f "$BRAIN/$SUB/.system_generated/logs/transcript_full.jsonl" ]; then SF="$BRAIN/$SUB/.system_generated/logs/transcript_full.jsonl"; else SF="$BRAIN/$SUB/.system_generated/logs/transcript.jsonl"; fi; fi',
     ] : [
       'if [ -n "$SUB" ] && [ -n "$FILE" ]; then SF="${FILE%.jsonl}/subagents/agent-$SUB.jsonl"; fi',
     ]),

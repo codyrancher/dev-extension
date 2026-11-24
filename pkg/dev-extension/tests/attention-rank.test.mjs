@@ -28,7 +28,7 @@ test('a question first, then mine to move on, then somebody else\'s, then in mot
 
   assert.equal(attentionRank({ agent: 'working', tone: 'attention', stage: 'feedback' }), moving, 'an agent at work on it is not mine yet');
   assert.equal(attentionRank({ agent: 'idle', tone: 'working', stage: 'agent' }), moving, 'a pass still running');
-  assert.equal(attentionRank({ agent: 'none', tone: 'muted', stage: 'code' }), moving, 'no PR yet: unclear');
+  assert.equal(attentionRank({ agent: 'none', tone: 'muted', stage: 'code' }), mine, 'idle with no PR yet: needs my attention to progress');
   assert.equal(attentionRank({ agent: 'none', tone: 'muted', stage: '' }), moving);
   assert.equal(attentionRank(null), moving, 'not read yet');
 
@@ -42,16 +42,18 @@ test('every stage the rail derives lands in the rank its words say', () => {
   const pr = (meta = {}, more = {}) => ({ meta: { author: 'dev', ...meta }, viewer: 'me', ...more });
 
   assert.equal(attentionRank(fixWork(pr({ draft: true }), 'finished')), mine, 'a draft to mark ready');
-  assert.equal(attentionRank(fixWork(pr(), 'none')), theirs, 'waiting for a reviewer');
+  assert.equal(attentionRank(fixWork(pr(), 'none')), mine, 'in review with no reviewer assigned needs attention');
+  assert.equal(fixWork(pr(), 'none').stageLabel, 'Needs reviewer');
+  assert.equal(attentionRank(fixWork(pr({ reviewers: ['alice'] }), 'none')), theirs, 'waiting for an assigned reviewer');
   assert.equal(attentionRank(fixWork(pr({ approved: true }), 'none')), done, 'approved');
-  assert.equal(attentionRank(fixWork(null, 'none')), moving, 'no PR yet');
+  assert.equal(attentionRank(fixWork(null, 'none')), mine, 'idle with no PR yet needs attention');
   assert.equal(attentionRank(reviewWork(pr({ approved: true }), 'none')), done);
-  assert.equal(attentionRank(reviewWork(pr(), 'none')), moving, 'not started');
+  assert.equal(attentionRank(reviewWork(pr(), 'none')), mine, 'not started needs attention');
   // Each stage in its own tone, as a stored stage with no derived words is drawn.
   for (const [stage, tone] of Object.entries(STAGE_TONE)) {
     const rank = attentionRank({ agent: 'none', tone, stage });
 
-    assert.equal(rank, { attention: mine, waiting: theirs, muted: moving, green: done }[tone], `${ stage } (${ tone })`);
+    assert.equal(rank, { attention: mine, waiting: theirs, muted: mine, green: done }[tone], `${ stage } (${ tone })`);
   }
 });
 

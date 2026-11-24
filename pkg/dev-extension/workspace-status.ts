@@ -306,6 +306,9 @@ export function attentionReason(status: Pick<WorkspaceStatus, 'tone' | 'agent'> 
   if (status.stage === 'review' && /^CI \d+ (failing|running)$/.test(status.label || '')) {
     return status.tone === 'asking' ? `${ status.label }: restart it or fix it` : `${ status.label }`;
   }
+  if (status.stage === 'review' && status.label === 'needs a reviewer') {
+    return 'No reviewer assigned - request a reviewer';
+  }
   switch (attentionTone(status)) {
   case 'asking':
     return 'An agent asked something and stopped until it hears back';

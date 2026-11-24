@@ -369,6 +369,95 @@ export async function reviewerPool(repo: string): Promise<string[]> {
   return rows.map((r: Json) => String(r?.login || '')).filter(Boolean).sort((a, b) => a.localeCompare(b));
 }
 
+const TOP_REVIEWERS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const TOP_REVIEWERS_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;
+const TOP_REVIEWERS_KEY = 'dev.topReviewers.v2:';
+const BOT_LOGIN = /\[bot\]$|^(dependabot|renovate|github-actions|codecov)$/i;
+
+export interface TopReviewer {
+  who: string;
+  count: number;
+}
+
+/**
+ * The top people this user asks for review in `repo` (default 5), biased toward PRs from the
+ * last 3 months (90 days) and cached in localStorage for a week.
+ */
+export async function topReviewers(repo: string, limit = 5): Promise<TopReviewer[]> {
+  const key = `${ TOP_REVIEWERS_KEY }${ repo }`;
+
+  try {
+    const cached = JSON.parse(localStorage.getItem(key) || 'null');
+
+    if (cached && Array.isArray(cached.items) && cached.items.length && Date.now() - Number(cached.at || 0) < TOP_REVIEWERS_TTL_MS) {
+      return cached.items.slice(0, limit);
+    }
+  } catch {
+    // Ignore corrupt or unavailable localStorage.
+  }
+
+  const queue = await readMyWorkQueue().catch(() => null);
+  const mine = queue?.work?.mine || [];
+  const now = Date.now();
+  const recentSame = new Map<string, { count: number; score: number }>();
+  const recentOther = new Map<string, { count: number; score: number }>();
+  const older = new Map<string, { count: number; score: number }>();
+
+  for (const pr of mine) {
+    const ts = Date.parse(pr.updatedAt || pr.createdAt || '') || 0;
+    const age = ts ? Math.max(0, now - ts) : TOP_REVIEWERS_WINDOW_MS;
+    const isRecent = ts > 0 && age <= TOP_REVIEWERS_WINDOW_MS;
+    // Linear recency weight inside the 90-day window (2.0 today -> 1.0 at 90 days).
+    const weight = isRecent ? 1 + (1 - age / TOP_REVIEWERS_WINDOW_MS) : 0.5;
+    const target = isRecent ? (pr.repo === repo ? recentSame : recentOther) : older;
+
+    for (const r of (pr.reviewers || [])) {
+      const login = String(r || '').trim();
+
+      if (!login || login.includes('/') || BOT_LOGIN.test(login)) {
+        continue;
+      }
+      const prev = target.get(login) || { count: 0, score: 0 };
+
+      target.set(login, { count: prev.count + 1, score: prev.score + weight });
+    }
+  }
+
+  const rank = (m: Map<string, { count: number; score: number }>) => [...m.entries()]
+    .sort((a, b) => b[1].score - a[1].score || b[1].count - a[1].count || a[0].localeCompare(b[0]))
+    .map(([who, { count }]) => ({ who, count }));
+
+  const picked: TopReviewer[] = [];
+  const seen = new Set<string>();
+
+  for (const bucket of [recentSame, recentOther, older]) {
+    for (const item of rank(bucket)) {
+      if (picked.length >= limit) {
+        break;
+      }
+      if (!seen.has(item.who)) {
+        seen.add(item.who);
+        picked.push(item);
+      }
+    }
+    if (picked.length >= limit) {
+      break;
+    }
+  }
+
+  const items = picked.slice(0, limit);
+
+  if (items.length) {
+    try {
+      localStorage.setItem(key, JSON.stringify({ at: now, items }));
+    } catch {
+      // Ignore quota / storage errors.
+    }
+  }
+
+  return items;
+}
+
 /** A GitHub account, as the login pickers show one. */
 export interface GithubIdentity {
   login: string;

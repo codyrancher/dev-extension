@@ -277,9 +277,9 @@ export default {
     align-items: center;
     min-width:   0;
     max-width:   200px;
-    // Trailing room for the menu's caret (20px wide, at 4px), reserved so it can appear on hover
-    // without moving the label.
-    padding-right: 26px;
+    // Trailing room for the menu's caret (24px wide, centered in the trailing space), reserved so
+    // it can appear on hover without moving the label.
+    padding-right: 30px;
 
     // The agent's state as a filled dot, coloured by how much it wants a person. The same 7px
     // circle and colours the agents panel's tabs use.
@@ -342,14 +342,14 @@ export default {
     // the pointer/focus is on it. A 20px glyph at 0.6 opacity, full on a quiet hover surface -
     // the agents panel's tab-control, to the pixel.
     &__control {
-      display:         none;
+      display:         flex;
       position:        absolute;
       top:             50%;
       transform:       translateY(-50%);
       align-items:     center;
       justify-content: center;
-      width:           20px;
-      height:          20px;
+      width:           24px;
+      height:          24px;
       min-height:      0;
       padding:         0;
       border:          none;
@@ -359,30 +359,20 @@ export default {
       cursor:          pointer;
       opacity:         0.6;
 
-      .icon { font-size: 12px; }
+      .icon { font-size: 13px; }
 
       &:hover { opacity: 1; background: var(--default-hover-bg, var(--body-bg)); }
 
-      &--menu { right: 4px; }
+      &--menu { right: -4px; }
     }
 
-    // The menu is a component rather than a button, so the shared rules reach it through the
-    // same class; `display: none` on it hides its caret with the rest.
-    &--active .conversation-tab__control,
-    &:hover .conversation-tab__control,
-    &:focus-within .conversation-tab__control { display: flex; }
-
-    // ...and while its list is open the caret stays put, or choosing a row would mean chasing a
-    // control that vanished when the pointer left the tab.
-    &__control--menu:has(.conversation-tab__caret--open) { display: flex; }
-
-    // The same 20px glyph as the rename and close controls beside it, so they read as one set.
+    // 24px hit target with a 13px chevron, centered in the tab's trailing space.
     &__caret {
       display:         inline-flex;
       align-items:     center;
       justify-content: center;
-      width:           20px;
-      height:          20px;
+      width:           24px;
+      height:          24px;
       min-height:      0;
       padding:         0;
       border:          none;
@@ -392,7 +382,7 @@ export default {
       cursor:          pointer;
       opacity:         0.6;
 
-      .icon { font-size: 10px; }
+      .icon { font-size: 13px; margin: 0; }
 
       &:hover,
       &--open { opacity: 1; background: var(--default-hover-bg, var(--body-bg)); }

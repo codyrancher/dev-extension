@@ -10,14 +10,17 @@ import { fileURLToPath } from 'node:url';
 import { fixWork, attentionRank, ATTENTION_RANK } from '../stage-derive.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const pr = (ci) => ({
-  meta: { number: 7, state: 'OPEN', ...(ci ? { ci } : {}) }, reviews: [], threads: [], discussion: [], reviewComments: [],
+const pr = (ci, extra = {}) => ({
+  meta: { number: 7, state: 'OPEN', reviewers: ['alice'], ...(ci ? { ci } : {}), ...extra }, reviews: [], threads: [], discussion: [], reviewComments: [],
 });
 
-test('In review takes its colour from CI: running is working, failed is asking, done is waiting', () => {
+test('In review takes its colour from CI: running is working, failed is asking, done is waiting (or attention without a reviewer)', () => {
   assert.deepEqual(fixWork(pr({ pending: 12, failing: 0, total: 40 }), 'none'), { label: 'CI 12 running', tone: 'working', stage: 'review' });
   assert.deepEqual(fixWork(pr({ pending: 3, failing: 1, total: 40 }), 'none'), { label: 'CI 1 failing', tone: 'asking', stage: 'review' }, 'red wins over running');
   assert.deepEqual(fixWork(pr({ pending: 0, failing: 0, total: 40 }), 'none'), { label: 'waiting for a reviewer', tone: 'waiting', stage: 'review' });
+  assert.deepEqual(fixWork(pr({ pending: 0, failing: 0, total: 40 }, { reviewers: [] }), 'none'), {
+    label: 'needs a reviewer', tone: 'attention', stage: 'review', stageLabel: 'Needs reviewer',
+  }, 'no reviewer assigned needs attention');
   assert.equal(fixWork(pr(), 'none').tone, 'waiting', 'no checks read yet');
   assert.equal(fixWork(pr({ pending: 1, failing: 0, total: 1 }), 'working').tone, 'working', 'an agent at work is still its own');
 });

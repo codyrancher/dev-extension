@@ -1021,7 +1021,7 @@ export default {
       min-width:      0;
       max-width:      100%;
       overflow:       hidden;
-      padding:        0;
+      padding:        0 !important;
     }
 
     :deep([role='tabpanel']) {

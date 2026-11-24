@@ -1207,7 +1207,7 @@ test('dev-api stays under its budget, grown by Phase 1\'s pieces and little else
   const share = livedevP1Share(devSource);
 
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
-  assert.ok(devApiAsSent() < 400_000, 'about 325,500, about 332,600 since Phase 5a, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), and about 392,400 since the CLI launch options (2026-11-20)');
+  assert.ok(devApiAsSent() < 410_000, 'about 325,500, about 332,600 since Phase 5a, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24)');
   assert.ok(share > 10_000 && share < 16_000, `Phase 1's pieces of dev-api: ${ share } bytes`);
   assert.ok(devSource.length - share - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= LIVEDEV_P0B_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 1's`);
   for (const name of ['async function followLiveSlot(', 'async function liveSlotAnswer(', 'async function liveSlotHold(', 'function liveSlotAlwaysStep(', 'async function liveSlotFollow(']) {

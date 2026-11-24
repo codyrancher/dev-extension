@@ -3363,7 +3363,9 @@ function openChat(socket, head, {
       return '';
     }
     if (cli === 'agy') {
-      return `${ home }/.gemini/antigravity-cli/brain/${ at.sub }/.system_generated/logs/transcript.jsonl`;
+      const full = `${ home }/.gemini/antigravity-cli/brain/${ at.sub }/.system_generated/logs/transcript_full.jsonl`;
+
+      return fs.existsSync(full) ? full : `${ home }/.gemini/antigravity-cli/brain/${ at.sub }/.system_generated/logs/transcript.jsonl`;
     }
 
     return at.file ? `${ at.file.slice(0, -'.jsonl'.length) }/subagents/agent-${ at.sub }.jsonl` : '';

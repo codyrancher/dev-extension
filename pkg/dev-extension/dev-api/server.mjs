@@ -18107,6 +18107,13 @@ async function workspaceRequest(body, req, { wait = 0 } = {}) {
     console.log(`[dev-api] workspace ${ name }: ${ created ? 'made' : 'asked for' }${ conversation ? `, ${ conversation.title || conversation.id } ${ conversation.delivery }` : '' }`);
 
     const pr = message?.pr || identity.pr;
+    const issue = message?.issue || identity.issue;
+
+    // Starting assessment on an issue (from automations or workspace creation): move its project
+    // board status forward to Working / In Progress (no-op if already there or beyond).
+    if (issue > 0 && (created || message?.template === 'fix')) {
+      ghWrite({ action: 'set-issue-status', item: { repo, number: issue }, wanted: ['working', 'in progress'] }).catch(() => {});
+    }
 
     // A review started is a review starting, on the record the review stage reads, until the
     // agent's own skill reports where it is.

@@ -1041,7 +1041,7 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5b\'s piece
 
   assert.equal(JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length - AFTER_P5B_AGGREGATOR, 91_420, 'ui-aggregator-api as the PUT carries it: 580 bytes left of 92,000, untouched (what came after Phase 5b measured out)');
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
-  assert.ok(devApiAsSent() < 400_000, `about 348,400, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), and about 392,400 since the CLI launch options (2026-11-20) (${ devApiAsSent() })`);
+  assert.ok(devApiAsSent() < 410_000, `about 348,400, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24) (${ devApiAsSent() })`);
   const devSource = devApiSource();
   const share = livedevP5bShare(devSource);
 

@@ -218,14 +218,52 @@ open_conversation() {
 # (one a test made, 2026-11-20), and missed a pane's own when its first message came later than five
 # minutes, which is when agy makes one. Following what agy holds open is right whenever it is read,
 # and follows a /clear to the conversation that replaces the old one.
+# Detect a dropped reactive wakeup in agy: when a subagent or background-task `[Message]` lands
+# as the last step of `transcript.jsonl` and agy sits idle at its prompt for >60s without starting
+# the next model turn, send `continue` once for that step so unattended runs do not stall.
+nudge_dropped_wakeup() {
+  [ -n "${TMUX_PANE:-}" ] && [ -n "$1" ] || return 0
+  local tr="$HOME/.gemini/antigravity-cli/brain/$1/.system_generated/logs/transcript.jsonl"
+  [ -f "$tr" ] || return 0
+  local step
+  step=$(node -e '
+    const fs = require("fs");
+    try {
+      const lines = fs.readFileSync(process.argv[1], "utf8").trim().split("\n");
+      if (!lines.length) process.exit(0);
+      const last = JSON.parse(lines[lines.length - 1]);
+      if (last.type === "SYSTEM_MESSAGE" && /\[Message\]/.test(String(last.content || ""))) {
+        const age = Date.now() - Date.parse(last.created_at || "");
+        if (age >= 60_000) process.stdout.write(String(last.step_index ?? lines.length));
+      }
+    } catch {}
+  ' "$tr" 2>/dev/null)
+  [ -n "$step" ] && [ "$step" != "$NUDGED_STEP" ] || return 0
+  local screen
+  screen=$(tmux capture-pane -t "$TMUX_PANE" -p 2>/dev/null) || return 0
+  # Only nudge when agy is sitting idle at its prompt (never mid-turn).
+  printf '%s' "$screen" | grep -q 'esc to cancel' && return 0
+  printf '%s' "$screen" | grep -q 'for shortcuts' || return 0
+  NUDGED_STEP="$step"
+  tmux send-keys -t "$TMUX_PANE" -l "continue" 2>/dev/null || true
+  sleep 0.2
+  tmux send-keys -t "$TMUX_PANE" Enter 2>/dev/null || true
+}
+
 follow_conversation() {
   [ -n "$IDFILE" ] || return 0
+  NUDGED_STEP=""
+  local ticks=0
   while kill -0 "$MAIN" 2>/dev/null; do
     pid=$(pgrep -P "$MAIN" -x agy 2>/dev/null | head -1)
     open=''
     [ -n "$pid" ] && open=$(open_conversation "$pid")
     if [ -n "$open" ] && [ "$open" != "$(cat "$IDFILE" 2>/dev/null)" ]; then
       printf '%s' "$open" > "$IDFILE" 2>/dev/null || true
+    fi
+    ticks=$((ticks + 1))
+    if [ $((ticks % 5)) -eq 0 ] && [ -n "$open" ]; then
+      nudge_dropped_wakeup "$open"
     fi
     sleep 3
   done

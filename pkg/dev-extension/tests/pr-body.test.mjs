@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  taskPositions, toggleTask, numberTaskBoxes, setTask, taskDone
+  taskPositions, toggleTask, numberTaskBoxes, setTask, taskDone, tickAllTasks
 } from '../pr-body.mjs';
 
 const BODY = [
@@ -109,4 +109,12 @@ test('a press is written as a state, so a box ticked elsewhere in between stays 
 test('setting a box that is not there changes nothing', () => {
   assert.equal(setTask(BODY, 99, true), BODY);
   assert.equal(taskDone(BODY, 99), null);
+});
+
+test('tickAllTasks ticks every unchecked box and leaves fenced code blocks untouched', () => {
+  const ticked = tickAllTasks(BODY);
+
+  assert.equal(taskPositions(ticked).every((b) => b.done), true);
+  assert.equal(tickAllTasks(ticked), ticked);
+  assert.match(ticked, /```sh\n- \[ \] not a box: this is a shell block/);
 });

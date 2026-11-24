@@ -64,8 +64,10 @@ import {
   WORKSPACE_ROUTE, SETTINGS_ROUTE, DEV_PRODUCT, BLANK_CLUSTER
 } from '../config/constants';
 import type { RancherTarget } from '../ranchers';
+import { tickAllTasks } from '../pr-body.mjs';
+import { closingRefs } from '../linked-refs.mjs';
 import {
-  readMyWorkQueue, watchMyWorkQueue, scopedWork, assignToMe, requestReviewers, describePr, markReadyForReview, setIssueStatus
+  readMyWorkQueue, watchMyWorkQueue, scopedWork, assignToMe, requestReviewers, describePr, markReadyForReview, setIssueStatus, prBodyNow
 } from '../github';
 import type { GithubQueue } from '../github';
 import { cardRow, stagePrompt, sayInWorkspace } from '../stage-actions';
@@ -1722,11 +1724,23 @@ async function runStage(task: FocusTask, action: CardAction) {
   case 'reviewAgain':
     await tell('', stagePrompt({ run: action.run }, status, issue, name, repo, edited), true);
     break;
-  case 'markReady':
+  case 'markReady': {
+    const body = await prBodyNow(repo, pr);
+    const checked = tickAllTasks(body);
+
+    if (checked !== body) {
+      await describePr(repo, pr, { body: checked });
+    }
     await markReadyForReview(repo, pr);
-    say(`PR #${ pr } is ready for review. Request a reviewer on GitHub.`);
+    const issueRef = issue ? { repo, number: issue } : closingRefs(body, repo)[0] || null;
+
+    if (issueRef) {
+      await setIssueStatus(issueRef.repo, issueRef.number, ['review', 'in review']).catch(() => null);
+    }
+    say(`PR #${ pr } checklist checked and marked ready for review.`);
     await load();
     break;
+  }
   case 'merge':
     await mergePr(pr, repo);
     say(`PR #${ pr } merged.`);
@@ -1924,8 +1938,20 @@ async function readyForReview(task: FocusTask) {
 
     return;
   }
-  await markReadyForReview(cardRepo(), pr);
-  say(`${ task.what } is ready for review.`);
+  const prRepo = cardRepo();
+  const body = await prBodyNow(prRepo, pr);
+  const checked = tickAllTasks(body);
+
+  if (checked !== body) {
+    await describePr(prRepo, pr, { body: checked });
+  }
+  await markReadyForReview(prRepo, pr);
+  const issueRef = closingRefs(body, prRepo)[0] || null;
+
+  if (issueRef) {
+    await setIssueStatus(issueRef.repo, issueRef.number, ['review', 'in review']).catch(() => null);
+  }
+  say(`${ task.what } checklist checked and marked ready for review.`);
   await done(task);
 }
 
