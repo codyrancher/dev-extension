@@ -46,6 +46,9 @@ import {
 } from '../../strata/api';
 import { parseNoteHtml } from '../../strata/parseHtml';
 import { prepareImage } from '../../strata/images';
+import {
+  Box, Divider, Stack, UiInput
+} from '../../ui';
 import '../../strata/style';
 
 const props = defineProps<{
@@ -71,8 +74,18 @@ const emit = defineEmits<{
 const labelsStore = useLabelsStore();
 const lineLabelsStore = useLineLabelsStore();
 
-const rootEl = ref<HTMLElement | null>(null);
+const rootEl = ref<HTMLElement | { $el?: HTMLElement } | null>(null);
 const viewingImage = ref<string | null>(null);
+
+function rootDom(): HTMLElement | null {
+  const r = rootEl.value;
+
+  if (!r) {
+    return null;
+  }
+
+  return '$el' in r ? (r.$el ?? null) : r;
+}
 
 // ── Phone or not, keyboard up or not ──
 // The product's one breakpoint. "Keyboard up" is a focused editor on a phone, or a visual
@@ -300,7 +313,7 @@ function revealHighlight() {
   if (!props.highlightLineKey) {
     return;
   }
-  setTimeout(() => rootEl.value?.querySelector('.highlighted-line')?.scrollIntoView({ block: 'center' }), 50);
+  setTimeout(() => rootDom()?.querySelector('.highlighted-line')?.scrollIntoView({ block: 'center' }), 50);
 }
 
 watch(editor, (e) => {
@@ -509,7 +522,7 @@ async function clearCheckedItems() {
   }
   clearing.value = true;
   let covers: HTMLElement[] = [];
-  const prose = rootEl.value?.querySelector('.strata-editor-scroll .ProseMirror');
+  const prose = rootDom()?.querySelector('.ProseMirror');
 
   if (prose) {
     try {
@@ -571,9 +584,10 @@ function uncheckAllItems() {
 </script>
 
 <template>
-  <div
+  <Stack
     ref="rootEl"
-    class="strata-editor"
+    gap="3"
+    fill
   >
     <TitleBar
       :pinned="notePinned"
@@ -581,18 +595,17 @@ function uncheckAllItems() {
       @toggle-pin="emit('toggle-pin')"
       @delete="emit('delete')"
     >
-      <input
-        class="strata-editor__title"
-        :value="title"
+      <UiInput
+        :model-value="title"
         type="text"
+        variant="title"
         placeholder="Note title..."
         aria-label="Title"
         data-testid="strata-title"
-        @input="emit('update:title', ($event.target as HTMLInputElement).value)"
-      >
+        @update:model-value="emit('update:title', $event)"
+      />
     </TitleBar>
-    <div
-      class="strata-editor__labels"
+    <Box
       @touchstart.stop
       @touchmove.stop
     >
@@ -601,18 +614,19 @@ function uncheckAllItems() {
         placeholder="Add note label..."
         @toggle="emit('toggle-note-label', $event)"
       />
-    </div>
+    </Box>
     <EditorToolbar
       :editor="editor"
       @insert-image="uploadImage"
     />
-    <div
-      class="strata-editor-scroll"
-      :class="{ 'strata-editor-scroll--clearing': clearing }"
+    <Divider />
+    <Box
+      fill
+      scroll="y"
       @contextmenu="handleContextMenu"
     >
       <EditorContent :editor="editor" />
-    </div>
+    </Box>
     <QuickToolsBar
       :is-mobile="isMobile"
       :keyboard-open="keyboardOpen"
@@ -648,44 +662,5 @@ function uncheckAllItems() {
       :items="[{ kind: 'image', src: viewingImage, label: 'Image', caption: '', at: '' }]"
       @close="viewingImage = null"
     />
-  </div>
+  </Stack>
 </template>
-
-<style lang="scss" scoped>
-.strata-editor {
-  display:        flex;
-  flex:           1;
-  flex-direction: column;
-  gap:            var(--dev-space-3);
-  min-height:     0;
-
-  &__title {
-    flex:        1;
-    min-width:   0;
-    height:      auto;
-    padding:     2px 0;
-    border:      0;
-    border-bottom: 1px solid transparent;
-    border-radius: 0;
-    background:  none;
-    box-shadow:  none;
-    color:       var(--body-text);
-    font-size:   24px;
-    font-weight: 600;
-    line-height: 1.3;
-
-    &:focus { border-bottom-color: var(--dev-accent); outline: none; }
-    &::placeholder { color: var(--muted); }
-  }
-
-  &__labels { flex-shrink: 0; }
-}
-
-.strata-editor-scroll {
-  flex:                1;
-  min-height:          0;
-  overflow-y:          auto;
-  overscroll-behavior: contain;
-  border-top:          1px solid var(--border);
-}
-</style>

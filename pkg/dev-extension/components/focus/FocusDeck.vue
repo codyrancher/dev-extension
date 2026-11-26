@@ -20,6 +20,9 @@ import {
   computed, onBeforeUnmount, onErrorCaptured, onMounted, ref, watch,
 } from 'vue';
 import type { FocusTask, CardAction } from '../../focus';
+import {
+  Box, Card, Row, Stack, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiText,
+} from '../../ui';
 import FocusCard from './FocusCard.vue';
 import AppIcon from './AppIcon.vue';
 import { overlayOpen } from '../layers';
@@ -136,6 +139,7 @@ const behind = computed(() => {
   return Array.from({ length: Math.min(3, Math.max(0, n - 1)) }, (_, k) => props.cards[(props.index + k + 1) % n]);
 });
 
+const elOf = (v: unknown): HTMLElement | null => ((v as { $el?: HTMLElement } | null)?.$el ?? (v as HTMLElement | null)) || null;
 const deck = ref<HTMLElement>();
 
 /** How far back each step in the stack sits, shrinks and dims. */
@@ -200,7 +204,7 @@ function bandStyle(depth: number) {
  * places the classes name.
  */
 function carry(out: string | null, into: string | null, dim: string | null) {
-  const el = deck.value;
+  const el = elOf(deck.value);
 
   if (!el) {
     return;
@@ -228,7 +232,7 @@ const clearCarry = () => carry(null, null, null);
  * animation played once and never again. A flight is not a turn; it is drawn as its own thing.
  */
 function topRect(): DOMRect | null {
-  return (deck.value?.querySelector('.deck__top') as HTMLElement | null)?.getBoundingClientRect() || null;
+  return (elOf(deck.value)?.querySelector('[data-deck-top]') as HTMLElement | null)?.getBoundingClientRect() || null;
 }
 
 defineExpose({ topRect });
@@ -548,7 +552,7 @@ let wheelSum = 0;
 function scrollingUnder(target: HTMLElement | null): boolean {
   let el: HTMLElement | null = target;
 
-  while (el && el !== deck.value) {
+  while (el && el !== elOf(deck.value)) {
     if (el.scrollHeight - el.clientHeight > 1) {
       const how = getComputedStyle(el).overflowY;
 
@@ -667,8 +671,8 @@ const topFailed = computed(() => (current.value ? failed.value[current.value.id]
 const dots = ref<HTMLElement>();
 
 function showDot() {
-  const box = dots.value;
-  const dot = box?.querySelector('.deck__dot--on');
+  const box = elOf(dots.value);
+  const dot = box?.querySelector('[aria-current="true"]');
 
   if (!box || !dot) {
     return;
@@ -686,647 +690,141 @@ watch(() => props.index, () => {
 </script>
 
 <template>
-  <section ref="deck" class="deck" aria-label="Tasks needing your attention" @wheel="onWheel">
-    <!-- The two behind, drawn first so the top card sits over them without a z-index fight. -->
-    <div
-      v-for="(task, depth) in behind"
-      :key="task.id"
-      class="deck__behind"
-      :class="{ 'deck__behind--dragging': dragging }"
-      :style="bandStyle(depth + 1)"
-      :inert="narrow"
-      aria-hidden="true"
-    >
-      <FocusCard :task="task" />
-    </div>
+  <Box ref="deck" as="section" fill :pad="narrow ? 2 : 4" max-width="1120px" center aria-label="Tasks needing your attention" @wheel="onWheel">
+    <component :is="narrow ? Stack : Row" :gap="narrow ? 2 : 4" align="stretch" fill>
+      <Stack gap="3" fill>
+        <Transition
+          :name="quiet ? 'turn-none' : (direction === 1 ? 'turn-fwd' : 'turn-back')"
+          @before-leave="onBeforeLeave"
+          @after-leave="clearCarry"
+          @after-enter="clearCarry"
+        >
+          <Box
+            v-if="current && !topFailed"
+            :key="current.id"
+            data-deck-top
+            fill
+            @pointerdown="onDown"
+            @pointermove="onMove"
+            @pointerup="onUp"
+            @pointercancel="onUp"
+            @lostpointercapture="onLostCapture"
+          >
+            <FocusCard
+              :task="current"
+              interactive
+              :busy="busy"
+              :pinned="current.pinned"
+              :notes="(notes as any)"
+              :notes-failed="notesFailed"
+              :prompts="prompts"
+              :artifacts="(artifacts as any)"
+              :stage="(stage as any)"
+              :reading="reading"
+              @prompt-save="emit('prompt-save', $event)"
+              @prompt-reset="emit('prompt-reset', $event)"
+              @act="(action) => emit('act', { task: current!, action })"
+              @ask="emit('ask', current!)"
+              @pin="emit('pin', current!)"
+              @resolve="emit('resolve', $event)"
+              @ask-code="emit('ask-code', $event)"
+              @reply="emit('reply', $event)"
+              @expand="emit('expand', $event)"
+              @answer="emit('answer', $event)"
+              @take="emit('take', $event)"
+              @about-issue="emit('about-issue', $event)"
+              @ask-reviewer="emit('ask-reviewer', $event)"
+              @merge-bump="emit('merge-bump', $event)"
+              @about-bump="emit('about-bump', $event)"
+              @make-workspace="emit('make-workspace')"
+            />
+          </Box>
 
-    <!--
-      No `mode`: both cards are on screen at once, which is the whole effect. Going forward the
-      top one falls off the bottom of the screen and uncovers the one that was behind it; going
-      back that card comes up off the floor and is laid on top of this one.
-    -->
-    <!-- Off the bottom edge, drawn and ready: the card the deck goes back to. -->
-    <!--
-      Keyed: when the deck turns, this becomes a different card, and a fresh element starts on
-      the floor rather than sliding down to it from wherever the last drag had lifted it.
-    -->
-    <div v-if="previous" :key="previous.id" class="deck__prev" :style="prevStyle" :inert="narrow" aria-hidden="true">
-      <FocusCard :task="previous" />
-    </div>
+          <Card v-else-if="current" :key="`fail-${ current.id }`" pad="6" gap="3">
+            <Stack gap="2" align="center">
+              <AppIcon name="cross" :size="28" />
+              <UiHeading :level="2">{{ current.title || current.what }}</UiHeading>
+              <UiText as="p" size="sm" tone="muted">This card could not be drawn. Turn the deck past it with the rail, or the arrow keys.</UiText>
+              <UiCode block>{{ topFailed }}</UiCode>
+            </Stack>
+          </Card>
 
-    <Transition
-      :name="quiet ? 'turn-none' : (direction === 1 ? 'turn-fwd' : 'turn-back')"
-      @before-leave="onBeforeLeave"
-      @after-leave="clearCarry"
-      @after-enter="clearCarry"
-    >
-      <div
-        v-if="current && !topFailed"
-        :key="current.id"
-        class="deck__top"
-        :class="{ 'deck__top--dragging': dragging, 'deck__top--landing': landing }"
-        :style="topStyle"
-        @pointerdown="onDown"
-        @pointermove="onMove"
-        @pointerup="onUp"
-        @pointercancel="onUp"
-        @lostpointercapture="onLostCapture"
-      >
-        <FocusCard
-          :task="current"
-          interactive
-          :busy="busy"
-          :pinned="current.pinned"
-          :notes="(notes as any)"
-          :notes-failed="notesFailed"
-          :prompts="prompts"
-          @prompt-save="emit('prompt-save', $event)"
-          @prompt-reset="emit('prompt-reset', $event)"
-          :artifacts="(artifacts as any)"
-          :stage="(stage as any)"
-          :reading="reading"
-          @act="(action) => emit('act', { task: current!, action })"
-          @ask="emit('ask', current!)"
-          @pin="emit('pin', current!)"
-          @resolve="emit('resolve', $event)"
-          @ask-code="emit('ask-code', $event)"
-          @reply="emit('reply', $event)"
-          @expand="emit('expand', $event)"
-          @answer="emit('answer', $event)"
-          @take="emit('take', $event)"
-          @about-issue="emit('about-issue', $event)"
-          @ask-reviewer="emit('ask-reviewer', $event)"
-          @merge-bump="emit('merge-bump', $event)"
-          @about-bump="emit('about-bump', $event)"
-          @make-workspace="emit('make-workspace')"
-        />
-      </div>
+          <UiEmptyState
+            v-else-if="setup"
+            :key="'setup'"
+            icon="icon-gear"
+            title="Not connected yet"
+            :description="setup"
+          >
+            <template #actions>
+              <UiButton variant="primary" @click="emit('settings')">Open Settings</UiButton>
+            </template>
+          </UiEmptyState>
 
-      <!--
-        It is there, and it could not be drawn. Same place and same padding as the empty state,
-        because that is what this is: the deck reporting absent data about itself.
-      -->
-      <div v-else-if="current" :key="`fail-${ current.id }`" class="deck__empty deck__empty--fail">
-        <span class="deck__empty-mark deck__empty-mark--fail"><AppIcon name="cross" :size="28" /></span>
-        <h2>{{ current.title || current.what }}</h2>
-        <p>This card could not be drawn. Turn the deck past it with the rail, or the arrow keys.</p>
-        <code class="deck__why">{{ topFailed }}</code>
-      </div>
-
-      <!--
-        Not set up, which is not the same as nothing waiting.
-
-        A fresh install has no GitHub token, so nothing is read and the deck is empty - and the
-        empty state below would congratulate somebody who has not started. This says what is
-        missing and where to put it.
-      -->
-      <div v-else-if="setup" :key="'setup'" class="deck__empty deck__empty--setup">
-        <span class="deck__empty-mark deck__empty-mark--setup"><AppIcon name="settings" :size="28" /></span>
-        <h2>Not connected yet</h2>
-        <p>{{ setup }}</p>
-        <button type="button" class="deck__go" @click="emit('settings')">Open Settings</button>
-      </div>
-
-      <!--
-        Not readable, which is not the same as nothing waiting either.
-
-        The queue is dev-api's since step B4b, and a dev-api older than this page does not serve it
-        yet; nothing the deck could draw from GitHub was read, so the congratulations below would be
-        a guess. This says why instead.
-      -->
-      <div v-else-if="unavailable" :key="'unavailable'" class="deck__empty deck__empty--setup" data-testid="focus-queue-unavailable">
-        <span class="deck__empty-mark deck__empty-mark--setup"><AppIcon name="settings" :size="28" /></span>
-        <h2>The queue is not available</h2>
-        <p>{{ unavailable }}</p>
-      </div>
-
-      <!--
-        Still reading: say that, rather than the congratulations.
-
-        An empty deck and a deck that has not been filled yet look identical from here, and for
-        the second or two a first load takes they were drawn the same - so arriving at Focus
-        began with a green tick and "Nothing is waiting on you", which then vanished and was
-        replaced by the queue. Reassurance that turns out to be wrong is worse than a pause.
-      -->
-      <!--
-        Still reading, and drawing nothing for it.
-
-        This was a spinner and "Looking for what needs you", which was the second of two things
-        saying so: `DeckSkeleton` is on screen for the same stretch, above this. On a first load
-        that is quick the heading appeared and dropped out again before it could be read, over
-        the top of the card arriving underneath it.
-
-        The branch itself has to stay. It is the only thing standing between a deck that has not
-        been filled yet and the `v-else` below, which congratulates whoever is looking at it for
-        having nothing left to do - the exact wrong answer, and the one this chain was built to
-        avoid. So: no mark, no heading, no transition to notice. The skeleton says we are
-        reading; this only says we are not finished.
-      -->
-      <div v-else-if="loading" :key="'loading'" class="deck__empty deck__empty--loading" aria-hidden="true" />
-
-      <div v-else class="deck__empty">
-        <span class="deck__empty-mark"><AppIcon name="check" :size="28" /></span>
-        <h2>Nothing is waiting on you</h2>
-        <p>Everything that came in is dealt with. The next one will land here.</p>
-      </div>
-    </Transition>
-
-    <!--
-      The rail: where you are in the deck, and what is coming, in the colours of the kinds.
-
-      The hue comes off `task.card.kind` and not `task.kind`: a FocusTask is a queue item with a
-      card attached, and the kind belongs to the card. `task.kind` is undefined, which is not an
-      error anywhere - the class is just `deck__dot--undefined`, `--dot` goes unset, and every
-      dot quietly falls back to grey.
-    -->
-    <nav v-if="cards.length" class="deck__rail" aria-label="Deck position">
-      <!--
-        Which way, and how many only on hover.
-        
-        The chevrons carried the counts beside them - the window has room for about thirteen of
-        twenty-six dots, so a rail with no number on it says little about there being a second
-        half. But two digits in a 28px control next to a column of dots is three things competing
-        in a strip whose whole job is one glance, and the dots already say roughly where you are.
-        The counts live in the titles, where they answer the question when it is actually asked.
-      -->
-      <button
-        class="deck__step"
-        type="button"
-        :title="index ? `${ index } above — previous card (←)` : 'Previous card (←)'"
-        aria-label="Previous card"
-        @click="go(-1)"
-      >
-        <AppIcon name="chevron-up" :size="16" />
-      </button>
-
-      <ol ref="dots" class="deck__dots">
-        <li v-for="(task, n) in cards" :key="task.id">
-          <button
-            type="button"
-            class="deck__dot"
-            :class="[`deck__dot--${ task.card.kind }`, { 'deck__dot--on': n === index }]"
-            :title="task.title"
-            :aria-label="`Card ${ n + 1 }: ${ task.title }`"
-            :aria-current="n === index"
-            @click="emit('jump', n)"
+          <UiEmptyState
+            v-else-if="unavailable"
+            :key="'unavailable'"
+            data-testid="focus-queue-unavailable"
+            icon="icon-gear"
+            title="The queue is not available"
+            :description="unavailable"
           />
-        </li>
-      </ol>
 
-      <button
-        class="deck__step"
-        type="button"
-        :title="cards.length - index - 1 ? `${ cards.length - index - 1 } below — next card (→)` : 'Next card (→)'"
-        aria-label="Next card"
-        @click="go(1)"
-      >
-        <AppIcon name="chevron-down" :size="16" />
-      </button>
-    </nav>
-  </section>
+          <Box v-else-if="loading" :key="'loading'" aria-hidden="true" />
+
+          <UiEmptyState
+            v-else
+            icon="icon-checkmark"
+            title="Nothing is waiting on you"
+            description="Everything that came in is dealt with. The next one will land here."
+          />
+        </Transition>
+      </Stack>
+
+      <Box v-if="cards.length" as="nav" compact aria-label="Deck position">
+        <component :is="narrow ? Row : Stack" gap="2" align="center" :justify="narrow ? 'between' : 'center'" :fill="!narrow">
+          <UiChip
+            size="xs"
+            icon-only
+            :title="index ? `${ index } above — previous card (←)` : 'Previous card (←)'"
+            aria-label="Previous card"
+            @click="go(-1)"
+          >
+            <AppIcon :name="narrow ? 'chevron-left' : 'chevron-up'" :size="16" />
+          </UiChip>
+
+          <Box ref="dots" :scroll="narrow ? 'x' : 'y'" :max-height="narrow ? '' : '60vh'" :fill="narrow">
+            <component :is="narrow ? Row : Stack" gap="1" align="center" :justify="narrow ? 'center' : 'start'">
+              <UiChip
+                v-for="(task, n) in cards"
+                :key="task.id"
+                size="xs"
+                subtle
+                :selected="n === index"
+                :title="task.title"
+                :aria-label="`Card ${ n + 1 }: ${ task.title }`"
+                :aria-current="n === index ? 'true' : undefined"
+                @click="emit('jump', n)"
+              >
+                <UiDot
+                  :size="n === index ? 'md' : 'sm'"
+                  :tone="n === index ? 'accent' : 'muted'"
+                />
+              </UiChip>
+            </component>
+          </Box>
+
+          <UiChip
+            size="xs"
+            icon-only
+            :title="cards.length - index - 1 ? `${ cards.length - index - 1 } below — next card (→)` : 'Next card (→)'"
+            aria-label="Next card"
+            @click="go(1)"
+          >
+            <AppIcon :name="narrow ? 'chevron-right' : 'chevron-down'" :size="16" />
+          </UiChip>
+        </component>
+      </Box>
+    </component>
+  </Box>
 </template>
-
-<style scoped>
-.deck {
-  position: relative;
-  display: grid;
-  /*
-   * `minmax(0, …)`, not `auto`: a grid track sized to its content takes the widest thing
-   * inside it, and the card's actions are a row that does not wrap on a phone - so the track,
-   * the card and then the page all grew wider than the screen, and the whole thing scrolled
-   * sideways. The track is told it may be narrower than its content; the row keeps its own
-   * scroller.
-   */
-  grid-template-columns: minmax(0, 1fr);
-  /*
-   * One row, exactly the height there is.
-   *
-   * This is what makes a card a fixed object rather than one that grows with what is on it. With
-   * no explicit row the grid gets an implicit `auto` one, which is sized to its tallest item - so
-   * `height: 100%` bounded this element while the row inside it grew with the card's content, and
-   * a card with forty comments on it ran off the bottom of the screen, taking its actions with it.
-   * `minmax(0, 1fr)` pins the row to the deck, the card stretches to the row, and the scrolling
-   * happens where it belongs: inside the card's body. See FocusCard.
-   */
-  grid-template-rows: minmax(0, 1fr);
-  place-items: stretch center;
-  height: 100%;
-  min-height: 0;
-  /*
-   * The card takes the room. What is left is only what something else needs: a lane on the
-   * right for the rail, a line at the bottom for what is coming next, and a hair at the top so
-   * the card does not touch the header.
-   */
-  /*
-   * The card takes the room, and the room is most of what this screen is for: 293px of a 478px
-   * card was chrome and 195px was content. The top was 34px for the stack's bands to show above
-   * the card (`--stack-y` is -15px), which needs 24, and the two horizontal numbers are published
-   * by the page as tokens so the chat bar can land on the card's own edges. See `--pins-w` in
-   * pages/Focus.vue.
-   */
-  padding: var(--s5) var(--deck-pad-r, 62px) var(--s3) var(--deck-pad-l, clamp(var(--s3), 2vw, var(--s6)));
-  /* The axis the deck turns around is horizontal and in front of the screen. */
-  perspective: 2200px;
-  perspective-origin: 50% 45%;
-
-  /*
-   * The two places a card is, other than here.
-   *
-   * In the stack: a step up, a hair smaller, a shade darker. On the floor: off the bottom of
-   * the screen entirely, which is why the travel is the card's own height plus a piece of the
-   * viewport rather than a percentage that leaves a corner showing on a short window.
-   *
-   * Every transition below is written against these, so the place a card leaves for is exactly
-   * the place the card that replaces it is drawn - nothing is ever in two positions for a
-   * frame.
-   */
-  --stack-y: -15px;
-  --stack-scale: 0.984;
-  --stack-dim: 0.86;
-  --floor-y: calc(100% + 24vh);
-  --floor-scale: 0.94;
-  --floor-tilt: 9deg;
-
-  /*
-   * Falling is quicker than being placed, and accelerates; arriving decelerates and settles.
-   * Neither overshoots: a card that bounces reads as a widget, and this one is meant to read as
-   * a piece of card with somewhere to be.
-   */
-  --turn-fall: 430ms;
-  --turn-reveal: 400ms;
-  --turn-place: 440ms;
-  --turn-settle: 380ms;
-  --ease-fall: cubic-bezier(0.42, 0, 0.72, 0.36);
-  --ease-reveal: cubic-bezier(0.22, 0.74, 0.3, 1);
-  --ease-place: cubic-bezier(0.16, 0.84, 0.28, 1);
-}
-
-.deck__top,
-.deck__behind,
-.deck__prev {
-  grid-area: 1 / 1;
-  /*
-   * As wide as a card is worth being, which is not as wide as the window.
-   *
-   * It was `min(1680px, 100%)`, and every part of this card but one is a fixed height - the 119px
-   * header, the 37px facts band, the 61px footer - so every extra pixel of width went to a surface
-   * that was still two rows tall. On a big monitor that is a 1660px letterbox over a 127px diff.
-   * Capped, the proportions are the ones the surface was budgeted against, and the deck's own
-   * `place-items: stretch center` puts it in the middle of whatever room there is.
-   *
-   * Then 1100 proved too mean. On a 1512px screen it left 400px of empty desk either side of a
-   * card whose subject is a diff, and a diff is the one thing on here that is genuinely better
-   * wide: more of each line before it wraps, and the file tree beside it rather than under it.
-   * The letterbox argument was about *height* going unused, and it is answered by the surface
-   * growing with the window rather than by starving the width. Prose does not get worse either,
-   * because a paragraph is capped at 78ch where it is drawn (see Markdown.vue), not by the card.
-   */
-  width: min(1600px, 100%);
-  min-width: 0;
-  max-width: 100%;
-  min-height: 0;
-  /*
-   * Every card in the deck is measured from its top edge - the edge the stack is made of - so
-   * a scaled card in the stack and a card scaled by a transition land on the same pixel.
-   */
-  transform-origin: 50% 0;
-  backface-visibility: hidden;
-  /* The deck owns the vertical gesture now, so the browser keeps the horizontal one. */
-  touch-action: pan-x;
-}
-
-.deck__top {
-  /* Above the stack, and opaque: the bands are only ever an edge above this card's own edge. */
-  z-index: 10;
-  cursor: grab;
-  will-change: transform;
-  transform-style: preserve-3d;
-  transition: transform var(--base) var(--ease-spring), filter var(--base) var(--ease-spring);
-}
-.deck__top--dragging { cursor: grabbing; }
-
-/*
- * The rest of the deck, stacked above the card you are reading.
- *
- * Each one is set back and lifted by its depth, so what shows of it is a band along the top -
- * and that band is its own colour, which is the point: the stack says what is coming without
- * anything having to be read. They are pulled down as a drag gets closer to turning, so the
- * deck answers the gesture before it commits to it.
- */
-/*
- * Position, depth and dimming all come from `bandStyle` in script. What is left here is how
- * they move: with the card that is being revealed, and at once with the drag that is pulling
- * them.
- *
- * Opaque, always. Fading these made the ground and the card below show through the band, which
- * reads as a smear rather than as another card - so depth is carried by the scale and by each
- * one being a step darker than the one in front of it, and never by transparency.
- */
-.deck__behind {
-  transition: transform var(--turn-reveal) var(--ease-reveal), filter var(--turn-reveal) var(--ease-reveal);
-  pointer-events: none;
-}
-
-/* A drag is the hand's, not the deck's: the stack follows the finger frame for frame. */
-.deck__behind--dragging { transition: none; }
-
-/*
- * Only the top edge of these is ever seen, so from here a card wears its band - the layer the
- * card itself carries, which a turn can fade off as it comes forward.
- */
-.deck__behind :deep(.card__band) { opacity: 1; }
-.deck__behind :deep(.card) { box-shadow: var(--shadow-2); }
-
-/*
- * The cards in the stack are drawn in full, contents and all.
- *
- * They used to be blanked - only the coloured band shows, so why lay out a card nobody can
- * see - but that is exactly what made the turn feel like a pop: the band slid down into place
- * as an empty card and its contents appeared at the end of the journey. The card that arrives
- * is now the card that was already there, finished, the whole way.
- *
- * Nothing of it is visible above the card in front anyway: the band is fifteen pixels and a
- * card's own padding is three times that.
- */
-
-/*
- * The card the deck came from, parked where a card leaves to. Same transform as
- * `.turn-fwd-leave-to`, on purpose: going back, this is what comes up, and it should come up
- * from where the last one went down.
- */
-.deck__prev {
-  z-index: 0;
-  transform: translate3d(0, var(--floor-y), 0) scale(var(--floor-scale)) rotateX(var(--floor-tilt));
-  transition: transform var(--turn-settle) var(--ease-reveal);
-  pointer-events: none;
-}
-
-/*
- * ── The turn ──────────────────────────────────────────────────────────────
- *
- * Two readings, one for each direction, and the difference between them is mostly which card
- * is in front.
- *
- * Forward, the card you have finished with falls: it stays on top, accelerates off the bottom
- * of the screen, and uncovers the card that was behind it. That card barely moves - a step down
- * out of the stack, brightening as it comes - because it is being revealed, not thrown in. A
- * card that flew in from somewhere would be a second event competing with the first.
- *
- * Back, the reading is a hand putting a card down: the one that left comes up off the floor and
- * is laid over the top of the deck, which settles a step back under it without going anywhere.
- *
- * Both ends are seams rather than fades. A card leaves for exactly where the element that
- * replaces it is already drawn - the floor for `.deck__prev`, the first step of the stack for
- * `.deck__behind` - so when Vue takes the leaving element away, nothing on the screen changes.
- */
-
-/* Forward: this one falls, in front, all the way off. */
-.turn-fwd-leave-active {
-  z-index: 30;
-  transition: transform var(--turn-fall) var(--ease-fall);
-}
-.turn-fwd-leave-from,
-.turn-back-leave-from { transform: var(--carry-out, none); }
-
-/* `--carry-dim` belongs to whichever card is between brightnesses; only one ever is. */
-.turn-back-leave-from { filter: var(--carry-dim, none); }
-
-.turn-fwd-leave-to {
-  transform: translate3d(0, var(--floor-y), 0) scale(var(--floor-scale)) rotateX(var(--floor-tilt));
-}
-
-/* Forward: this one is uncovered where it already was, and stops being a band as it comes. */
-.turn-fwd-enter-active {
-  transition: transform var(--turn-reveal) var(--ease-reveal), filter var(--turn-reveal) var(--ease-reveal);
-}
-.turn-fwd-enter-from {
-  transform: var(--carry-in, translate3d(0, var(--stack-y), 0) scale(var(--stack-scale)));
-  filter: var(--carry-dim, brightness(var(--stack-dim)));
-}
-.turn-fwd-enter-active :deep(.card__band) { transition: opacity calc(var(--turn-reveal) * 0.6) linear; }
-.turn-fwd-enter-from :deep(.card__band) { opacity: 1; }
-
-/* Back: this one is picked up off the floor and laid on top. */
-.turn-back-enter-active {
-  z-index: 30;
-  transition: transform var(--turn-place) var(--ease-place);
-}
-.turn-back-enter-from {
-  transform: var(--carry-in, translate3d(0, var(--floor-y), 0) scale(var(--floor-scale)) rotateX(var(--floor-tilt)));
-}
-
-/*
- * Back: this one settles into the stack under it, taking on the band as it goes and arriving
- * as the thing that is already drawn there. The last of the opacity is the only fade in the
- * whole turn, and it is a card dissolving into its own copy, a step from the top of the
- * screen, under the card that has just been put down.
- */
-.turn-back-leave-active {
-  transition:
-    transform var(--turn-settle) var(--ease-reveal),
-    filter var(--turn-settle) var(--ease-reveal),
-    opacity calc(var(--turn-settle) * 0.3) linear calc(var(--turn-settle) * 0.7);
-}
-.turn-back-leave-to {
-  transform: translate3d(0, var(--stack-y), 0) scale(var(--stack-scale));
-  filter: brightness(var(--stack-dim));
-  opacity: 0;
-}
-.turn-back-leave-active :deep(.card__band) { transition: opacity calc(var(--turn-settle) * 0.6) linear; }
-.turn-back-leave-to :deep(.card__band) { opacity: 1; }
-
-/* ── Nothing left ─────────────────────────────────────────────────────────── */
-.deck__empty {
-  grid-area: 1 / 1;
-  display: grid;
-  justify-items: center;
-  gap: var(--s3);
-  max-width: 44ch;
-  text-align: center;
-  color: var(--text-dim);
-}
-
-.deck__empty-mark {
-  display: grid;
-  place-items: center;
-  width: 64px;
-  height: 64px;
-  margin-bottom: var(--s2);
-  border-radius: var(--r-pill);
-  background: var(--success-wash);
-  color: var(--success);
-}
-
-.deck__empty h2 { font-size: var(--t-xl); color: var(--text); }
-
-/* Not a success, so not the success colour. */
-.deck__empty--fail { max-width: 52ch; }
-.deck__empty-mark--fail { background: var(--danger-wash); color: var(--danger); }
-
-.deck__why {
-  max-width: 100%;
-  color: var(--text-faint);
-  font-family: var(--mono);
-  font-size: var(--t-xs);
-  overflow-wrap: anywhere;
-}
-
-/* ── The rail ─────────────────────────────────────────────────────────────── */
-/*
- * Bounded, because the deck is real.
- *
- * Thirty-six cards is thirty-six dots, and with no `max-height` the rail was a 1117px column
- * centred on a 678px window: 241px of it above the top edge, 198px below the bottom, with no
- * scroller of its own - so the first eight dots, the last eight, and one of the two step
- * buttons were off-screen and unclickable. Most of the deck could not be reached from its only
- * navigation control. The rail is now at most the stage's height and the dots scroll inside it;
- * the two steps stay pinned outside the scroller.
- */
-.deck__rail {
-  position: absolute;
-  top: 50%;
-  right: clamp(6px, 1.6vw, 22px);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--s2);
-  max-height: calc(100% - var(--s6));
-  transform: translateY(-50%);
-}
-
-.deck__step {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  /* Never squeezed: it is a flex item in a bounded column, which shrinks by default - and a
-     step button compressed to 12px is the same bug the card's header had. */
-  flex: 0 0 auto;
-  width: var(--control-h);
-  min-height: var(--control-h);
-  padding: 2px 0;
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
-  background: var(--surface);
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: color var(--fast), border-color var(--fast), transform var(--fast) var(--ease-spring);
-}
-
-/* How many are that way, under the arrow: tabular so the two counts do not jitter as you turn. */
-.deck__step:hover { color: var(--text); border-color: var(--border-strong); transform: scale(1.06); }
-
-/*
- * Not drawn, but still laid out: the card flying in needs to know where it is going, and
- * `visibility` keeps the box measurable where `display: none` would not. See CardFlight.
- */
-.deck__top--landing { visibility: hidden; }
-
-/*
- * The scroller, and the only thing in the rail that gives.
- *
- * `min-height: 0` because an unbounded flex column refuses to be smaller than its content and
- * would push the steps out again. No gap: the 30px targets below supply the rhythm, and 6px on
- * top of them was 36px between marks.
- */
-.deck__dots {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  min-height: 0;
-  margin: var(--s2) 0;
-  padding: 0;
-  list-style: none;
-  overflow-y: auto;
-  /* The scrollbar would be wider than the dots it sits beside. */
-  scrollbar-width: none;
-}
-
-.deck__dots::-webkit-scrollbar { width: 0; height: 0; }
-
-/*
- * The mark is 9px; the thing you press is 30px.
- *
- * It was one 9px button - a quarter of the 30px this view sets as its own minimum, and the
- * deck's only navigation control. Visual size and target size are different numbers: the button
- * is a transparent 30px square and the dot is drawn in its `::before`, so nothing about the
- * rail's appearance changes and all of it becomes hittable.
- */
-.deck__dot {
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 0;
-  background: none;
-  cursor: pointer;
-}
-
-.deck__dot::before {
-  content: '';
-  display: block;
-  width: 9px;
-  height: 9px;
-  border-radius: var(--r-pill);
-  background: var(--dot, var(--text-faint));
-  opacity: 0.45;
-  transition: opacity var(--fast), height var(--base) var(--ease-spring), transform var(--fast);
-}
-
-.deck__dot:hover::before { opacity: 0.85; transform: scale(1.25); }
-.deck__dot--on::before { height: 22px; opacity: 1; }
-
-.deck__dot--review   { --dot: var(--kind-review); }
-.deck__dot--issue    { --dot: var(--kind-issue); }
-.deck__dot--agent    { --dot: var(--kind-agent); }
-.deck__dot--question { --dot: var(--kind-question); }
-.deck__dot--signal   { --dot: var(--kind-signal); }
-
-@media (max-width: 860px) {
-  .deck { padding: 30px var(--s3) var(--s5); }
-  .deck__top,
-  .deck__behind { min-height: 0; }
-  .deck__rail {
-    top: auto;
-    right: auto;
-    bottom: 0;
-    left: 50%;
-    flex-direction: row;
-    transform: translateX(-50%);
-  }
-  /* On a phone the rail lies along the bottom, so it is the width that has to be bounded and
-     the dots that scroll sideways. */
-  .deck__rail { max-width: calc(100% - var(--s6)); max-height: none; }
-  .deck__dots { flex-direction: row; margin: 0 var(--s2); min-width: 0; overflow-x: auto; overflow-y: visible; }
-  .deck__dot--on::before { height: 9px; width: 22px; }
-}
-
-/* ── Not connected yet ────────────────────────────────────────────────────── */
-.deck__empty--setup h2 { color: var(--text); }
-
-.deck__empty-mark--setup {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-  color: var(--accent);
-}
-
-.deck__go {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--primary-h);
-  margin-top: var(--s4);
-  padding: 0 var(--s5);
-  border: 0;
-  border-radius: var(--r-pill);
-  background: var(--accent);
-  color: var(--on-accent, #fff);
-  font: inherit;
-  font-size: var(--t-md);
-  font-weight: 650;
-  cursor: pointer;
-}
-
-.deck__go:hover { filter: brightness(1.08); }
-</style>

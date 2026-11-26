@@ -1,12 +1,11 @@
 <script>
 import LabeledSelect from '@shell/components/form/LabeledSelect';
 import { LabeledInput } from '@components/Form/LabeledInput';
-import { Banner } from '@components/Banner';
-import { RcButton } from '@components/RcButton';
 import YamlEditor from '@shell/components/YamlEditor';
 import FieldPicker from './FieldPicker';
-import Section from '../design/Section.vue';
-import Card from '../design/Card.vue';
+import {
+  Box, Card, Divider, Row, Section, Stack, UiBanner, UiButton, UiChip, UiIcon, UiText,
+} from '../ui';
 import {
   APP, APP_INSTANCE, APP_QUERY, BLANK_CLUSTER, CREATE_ROUTE, DETAIL_ROUTE, PRODUCT_NAME
 } from '../config/types';
@@ -30,7 +29,7 @@ export default {
   name: 'BuilderPanel',
 
   components: {
-    LabeledSelect, LabeledInput, Banner, RcButton, YamlEditor, FieldPicker, Section, Card
+    Box, Card, Divider, FieldPicker, LabeledInput, LabeledSelect, Row, Section, Stack, UiBanner, UiButton, UiChip, UiIcon, UiText, YamlEditor,
   },
 
   data() {
@@ -370,456 +369,295 @@ export default {
 </script>
 
 <template>
-  <div
+  <Box
     v-if="builder.open"
-    class="builder"
-    :style="style"
+    tone="surface"
+    bordered
+    fill
   >
-    <header class="builder__head">
-      <span class="builder__title">{{ t('appsPlus.builder.title') }}</span>
-      <RcButton
-        variant="tertiary"
-        :aria-label="t('generic.close')"
-        @click="close"
-      >
-        {{ t('generic.close') }}
-      </RcButton>
-    </header>
-
-    <div class="builder__app">
-      <template v-if="creating">
-        <LabeledInput
-          v-model:value="newName"
-          :label="t('appsPlus.builder.newApp')"
-          :placeholder="t('appsPlus.builder.newAppPlaceholder')"
-          @keyup.enter="createApp"
-        />
-        <div class="builder__row">
-          <RcButton
-            variant="tertiary"
-            @click="creating = false"
-          >
-            {{ t('generic.cancel') }}
-          </RcButton>
-          <RcButton
-            variant="secondary"
-            :disabled="!newName.trim() || saving"
-            @click="createApp"
-          >
-            {{ t('appsPlus.builder.create') }}
-          </RcButton>
-        </div>
-      </template>
-
-      <template v-else>
-        <!--
-          append-to-body off: mounted on <body> the menu hangs at a viewport position and
-          stays put while the drawer scrolls under it. Inside the drawer it stacks in the
-          drawer's own context and moves with the field it belongs to.
-        -->
-        <LabeledSelect
-          v-model:value="builder.app"
-          :options="appOptions"
-          :searchable="true"
-          :append-to-body="false"
-          :label="t('appsPlus.builder.app')"
-          :placeholder="t('appsPlus.builder.appPlaceholder')"
-        />
-        <RcButton
-          variant="tertiary"
-          class="mt-5"
-          @click="creating = true"
-        >
-          {{ t('appsPlus.builder.newApp') }}
-        </RcButton>
-      </template>
-    </div>
-
-    <Banner
-      v-if="gone"
-      color="warning"
-      :label="t('appsPlus.builder.appGone', { app: gone })"
-    />
-    <Banner
-      v-else-if="!builder.app"
-      color="info"
-      :label="t('appsPlus.builder.pickFirst')"
-    />
-    <Banner
-      v-if="error"
-      color="error"
-      :label="error"
-    />
-    <!-- A bulk add that dropped something must say so: "2 selected" quietly becoming one
-         card reads as the add working, and the missing resource is only noticed on install. -->
-    <Banner
-      v-for="notice in builder.notices"
-      :key="notice.skipped"
-      color="warning"
-      :closable="true"
-      :label="t('appsPlus.builder.skipped', notice)"
-      @close="dismissNotice(notice.skipped)"
-    />
-    <Banner
-      v-if="saved"
-      color="success"
+    <Stack
+      gap="1"
+      fill
     >
-      <div class="builder__saved">
-        <span>{{ saved.message }}</span>
-        <span class="builder__next">
-          <RcButton
-            variant="tertiary"
-            @click="openApp"
-          >
-            {{ t('appsPlus.builder.openApp') }}
-          </RcButton>
-          <RcButton
-            variant="tertiary"
-            @click="installApp"
-          >
-            {{ t('appsPlus.action.createInstance') }}
-          </RcButton>
-        </span>
-      </div>
-    </Banner>
-
-    <div class="builder__list">
-      <p
-        v-if="!builder.templates.length"
-        class="builder__empty"
-      >
-        {{ t('appsPlus.builder.empty') }}
-      </p>
-
-      <Section
-        v-for="group in groups"
-        :key="group.kind"
-        variant="label"
-        level="4"
-        :title="group.kind"
-        :count="group.templates.length"
-        gap="2"
-        class="group"
-      >
-        <Card
-          v-for="template in group.templates"
-          :key="template.name"
-          pad="1"
-          gap="1"
-          :tone="expanded === template.name ? 'raised' : 'plain'"
-          class="card"
-          :class="{ 'card--flash': flashing === template.name }"
-          :data-template="template.name"
+      <Box pad="3">
+        <Row
+          justify="between"
+          align="center"
         >
-          <div class="card__row">
-            <button
-              class="card__head"
-              type="button"
-              @click="toggle(template.name)"
-            >
-              <i
-                class="icon"
-                :class="expanded === template.name ? 'icon-chevron-down' : 'icon-chevron-right'"
-              />
-              <span class="card__text">
-                <span class="card__name">{{ template.name }}</span>
-                <span
-                  v-if="template.source"
-                  class="card__source"
-                >{{ template.source }}</span>
-              </span>
-            </button>
-
-            <RcButton
-              variant="tertiary"
-              class="card__remove"
-              @click="remove(template.name)"
-            >
-              {{ t('generic.remove') }}
-            </RcButton>
-          </div>
-
-          <!-- Always visible, not only when expanded: a reference nothing here satisfies is
-               the kind of thing that installs cleanly and fails a day later. -->
-          <p
-            v-for="ref in danglingByName[template.name]"
-            :key="`${ template.name }-${ ref.kind }-${ ref.name }`"
-            class="card__dangling"
+          <UiText weight="semibold">
+            {{ t('appsPlus.builder.title') }}
+          </UiText>
+          <UiButton
+            variant="tertiary"
+            :aria-label="t('generic.close')"
+            @click="close"
           >
-            <i class="icon icon-warning" />
-            {{ t('appsPlus.builder.dangling', { kind: ref.kind, name: ref.name }) }}
-          </p>
+            {{ t('generic.close') }}
+          </UiButton>
+        </Row>
+      </Box>
+      <Divider />
 
-          <template v-if="expanded === template.name">
-            <!--
-              Fields first, YAML behind a switch. The YAML is the source of truth and always
-              reachable, but it is not what somebody opening a card wants to read - they want
-              the three lines of it that an installation will change.
-            -->
-            <div class="card__tabs">
-              <button
-                v-for="tab in ['fields', 'yaml']"
-                :key="tab"
-                type="button"
-                :class="{ 'card__tab--on': view === tab }"
-                class="card__tab"
-                @click="view = tab"
+      <Box pad="3">
+        <Stack gap="2">
+          <template v-if="creating">
+            <LabeledInput
+              v-model:value="newName"
+              :label="t('appsPlus.builder.newApp')"
+              :placeholder="t('appsPlus.builder.newAppPlaceholder')"
+              @keyup.enter="createApp"
+            />
+            <Row
+              justify="end"
+              gap="2"
+            >
+              <UiButton
+                variant="tertiary"
+                @click="creating = false"
               >
-                {{ t(tab === 'fields' ? 'appsPlus.fields.tab' : 'appsPlus.fields.yamlTab') }}
-              </button>
-            </div>
-
-            <FieldPicker
-              v-if="view === 'fields'"
-              :content="template.content"
-              :values="builder.values"
-              :labels="builder.labels"
-              class="card__fields"
-              @update:content="v => updateContent(template.name, v)"
-              @update:values="v => builder.values = v"
-              @update:labels="v => builder.labels = v"
-            />
-
-            <YamlEditor
-              v-else
-              :key="template.name"
-              :value="template.content"
-              :hide-preview-buttons="true"
-              class="card__yaml"
-              @update:value="v => updateContent(template.name, v)"
-            />
+                {{ t('generic.cancel') }}
+              </UiButton>
+              <UiButton
+                variant="secondary"
+                :disabled="!newName.trim() || saving"
+                @click="createApp"
+              >
+                {{ t('appsPlus.builder.create') }}
+              </UiButton>
+            </Row>
           </template>
-        </Card>
-      </Section>
-    </div>
 
-    <footer class="builder__foot">
-      <RcButton
-        variant="tertiary"
-        :disabled="!builder.templates.length"
-        :class="{ 'builder__clear-confirm': confirmClear }"
-        @click="clearAll"
-      >
-        {{ confirmClear ? t('appsPlus.builder.clearConfirm', { count: builder.templates.length }) : t('appsPlus.builder.clear') }}
-      </RcButton>
-      <RcButton
-        variant="primary"
-        :disabled="!canSave"
-        @click="save"
-      >
-        {{ t('appsPlus.builder.save', { count: builder.templates.length }) }}
-      </RcButton>
-    </footer>
+          <template v-else>
+            <LabeledSelect
+              v-model:value="builder.app"
+              :options="appOptions"
+              :searchable="true"
+              :append-to-body="false"
+              :label="t('appsPlus.builder.app')"
+              :placeholder="t('appsPlus.builder.appPlaceholder')"
+            />
+            <UiButton
+              variant="tertiary"
+              @click="creating = true"
+            >
+              {{ t('appsPlus.builder.newApp') }}
+            </UiButton>
+          </template>
+        </Stack>
+      </Box>
+      <Divider />
 
-    <!-- The edge, four pixels wide, with no paint of its own so the border stays the only line. -->
-    <div
-      class="builder__grip"
-      @mousedown="onGrab"
-    />
-  </div>
+      <UiBanner
+        v-if="gone"
+        color="warning"
+        :label="t('appsPlus.builder.appGone', { app: gone })"
+      />
+      <UiBanner
+        v-else-if="!builder.app"
+        color="info"
+        :label="t('appsPlus.builder.pickFirst')"
+      />
+      <UiBanner
+        v-if="error"
+        color="error"
+        :label="error"
+      />
+      <UiBanner
+        v-for="notice in builder.notices"
+        :key="notice.skipped"
+        color="warning"
+        :closable="true"
+        :label="t('appsPlus.builder.skipped', notice)"
+        @close="dismissNotice(notice.skipped)"
+      />
+      <UiBanner
+        v-if="saved"
+        color="success"
+      >
+        <Stack gap="2">
+          <UiText>{{ saved.message }}</UiText>
+          <Row gap="2">
+            <UiButton
+              variant="tertiary"
+              @click="openApp"
+            >
+              {{ t('appsPlus.builder.openApp') }}
+            </UiButton>
+            <UiButton
+              variant="tertiary"
+              @click="installApp"
+            >
+              {{ t('appsPlus.action.createInstance') }}
+            </UiButton>
+          </Row>
+        </Stack>
+      </UiBanner>
+
+      <Box
+        pad="3"
+        fill
+        scroll="y"
+      >
+        <Stack gap="4">
+          <UiText
+            v-if="!builder.templates.length"
+            as="p"
+            size="sm"
+            tone="muted"
+          >
+            {{ t('appsPlus.builder.empty') }}
+          </UiText>
+
+          <Section
+            v-for="group in groups"
+            :key="group.kind"
+            variant="label"
+            level="4"
+            :title="group.kind"
+            :count="group.templates.length"
+            gap="2"
+          >
+            <Card
+              v-for="template in group.templates"
+              :key="template.name"
+              pad="2"
+              gap="2"
+              :tone="flashing === template.name ? 'accent' : (expanded === template.name ? 'raised' : 'plain')"
+              :data-template="template.name"
+            >
+              <Row
+                gap="2"
+                align="center"
+                justify="between"
+              >
+                <UiButton
+                  variant="tertiary"
+                  @click="toggle(template.name)"
+                >
+                  <Row
+                    gap="2"
+                    align="center"
+                  >
+                    <UiIcon
+                      :name="expanded === template.name ? 'icon-chevron-down' : 'icon-chevron-right'"
+                      size="sm"
+                    />
+                    <Stack gap="1">
+                      <UiText
+                        mono
+                        size="sm"
+                      >
+                        {{ template.name }}
+                      </UiText>
+                      <UiText
+                        v-if="template.source"
+                        size="xs"
+                        tone="muted"
+                        truncate
+                      >
+                        {{ template.source }}
+                      </UiText>
+                    </Stack>
+                  </Row>
+                </UiButton>
+
+                <UiButton
+                  variant="tertiary"
+                  size="small"
+                  @click="remove(template.name)"
+                >
+                  {{ t('generic.remove') }}
+                </UiButton>
+              </Row>
+
+              <Row
+                v-for="ref in danglingByName[template.name]"
+                :key="`${ template.name }-${ ref.kind }-${ ref.name }`"
+                gap="1"
+                align="center"
+              >
+                <UiIcon
+                  name="icon-warning"
+                  size="xs"
+                  tone="attention"
+                />
+                <UiText
+                  size="xs"
+                  tone="attention"
+                >
+                  {{ t('appsPlus.builder.dangling', { kind: ref.kind, name: ref.name }) }}
+                </UiText>
+              </Row>
+
+              <template v-if="expanded === template.name">
+                <Divider />
+                <Row gap="1">
+                  <UiChip
+                    v-for="tab in ['fields', 'yaml']"
+                    :key="tab"
+                    :selected="view === tab"
+                    size="xs"
+                    @click="view = tab"
+                  >
+                    {{ t(tab === 'fields' ? 'appsPlus.fields.tab' : 'appsPlus.fields.yamlTab') }}
+                  </UiChip>
+                </Row>
+
+                <Box
+                  v-if="view === 'fields'"
+                  scroll="y"
+                >
+                  <FieldPicker
+                    :content="template.content"
+                    :values="builder.values"
+                    :labels="builder.labels"
+                    @update:content="v => updateContent(template.name, v)"
+                    @update:values="v => builder.values = v"
+                    @update:labels="v => builder.labels = v"
+                  />
+                </Box>
+
+                <Box
+                  v-else
+                  scroll="both"
+                >
+                  <YamlEditor
+                    :key="template.name"
+                    :value="template.content"
+                    :hide-preview-buttons="true"
+                    @update:value="v => updateContent(template.name, v)"
+                  />
+                </Box>
+              </template>
+            </Card>
+          </Section>
+        </Stack>
+      </Box>
+
+      <Divider />
+      <Box pad="3">
+        <Row
+          justify="between"
+          gap="2"
+        >
+          <UiButton
+            variant="tertiary"
+            :disabled="!builder.templates.length"
+            @click="clearAll"
+          >
+            {{ confirmClear ? t('appsPlus.builder.clearConfirm', { count: builder.templates.length }) : t('appsPlus.builder.clear') }}
+          </UiButton>
+          <UiButton
+            variant="primary"
+            :disabled="!canSave"
+            @click="save"
+          >
+            {{ t('appsPlus.builder.save', { count: builder.templates.length }) }}
+          </UiButton>
+        </Row>
+      </Box>
+
+      <Box @mousedown="onGrab" />
+    </Stack>
+  </Box>
 </template>
-
-<style lang="scss" scoped>
-.builder {
-  position:       fixed;
-  top:            0;
-  left:           0;
-  bottom:         0;
-  // Above the page it borrows its width from, below every overlay the shell floats: modals
-  // (53), dropdowns (55) and tooltips (57) all outrank it, so a confirm dialog is never
-  // clipped behind the drawer's edge. The page itself cannot overlap either way - the
-  // drawer's width is padding taken out of .dashboard-root, not paint over it.
-  z-index:        50;
-  display:        flex;
-  flex-direction: column;
-  background:     var(--body-bg);
-  border-right:   1px solid var(--border);
-  box-shadow:     0 0 18px var(--shadow, rgba(0, 0, 0, 0.25));
-
-  &__head {
-    display:         flex;
-    align-items:     center;
-    justify-content: space-between;
-    padding:         12px 14px;
-    border-bottom:   1px solid var(--border);
-  }
-
-  &__title { font-weight: 600; }
-
-  &__app {
-    padding:       12px 14px;
-    border-bottom: 1px solid var(--border);
-  }
-
-  &__row {
-    display:         flex;
-    justify-content: flex-end;
-    gap:             8px;
-    margin-top:      8px;
-  }
-
-  &__list {
-    flex:       1;
-    overflow-y: auto;
-    padding:    12px 14px;
-  }
-
-  &__saved {
-    display:        flex;
-    flex-direction: column;
-    gap:            6px;
-  }
-
-  &__next {
-    display: flex;
-    gap:     8px;
-  }
-
-  &__empty {
-    color:      var(--muted);
-    font-size:  12px;
-    text-align: center;
-    margin-top: 24px;
-  }
-
-  &__foot {
-    display:         flex;
-    justify-content: space-between;
-    gap:             8px;
-    padding:         12px 14px;
-    border-top:      1px solid var(--border);
-  }
-
-  // The question form of the Clear button. Colored like the loss it is about to cause, so the
-  // second press is made knowingly. Doubled specificity because RcButton's own variant color
-  // outranks a single class.
-  &__foot &__clear-confirm.rc-button {
-    color: var(--error);
-  }
-
-  &__grip {
-    position: absolute;
-    top:      0;
-    bottom:   0;
-    right:    -2px;
-    width:    5px;
-    cursor:   ew-resize;
-    z-index:  2;
-  }
-}
-
-.group {
-  margin-bottom: 16px;
-}
-
-// A template, as a Card: its row, anything it references that nothing here provides, and its
-// fields or YAML while it is open.
-.card {
-  position: relative;
-
-  // The answer to a re-add: the card the resource already has, pulsed instead of duplicated.
-  &--flash {
-    animation: card-flash 0.8s ease-in-out 2;
-  }
-
-  // The name and where it came from stack, so a long source truncates instead of pushing the
-  // Remove button out of the card.
-  &__row {
-    display:     flex;
-    align-items: center;
-    gap:         4px;
-    padding:     4px 6px 4px 8px;
-  }
-
-  &__head {
-    display:     flex;
-    align-items: center;
-    gap:         8px;
-    flex:        1;
-    min-width:   0;
-    padding:     4px 0;
-    background:  none;
-    border:      none;
-    color:       inherit;
-    cursor:      pointer;
-    text-align:  left;
-  }
-
-  &__text {
-    display:        flex;
-    flex-direction: column;
-    min-width:      0;
-  }
-
-  &__name {
-    font-family: monospace;
-    font-size:   12px;
-  }
-
-  &__source {
-    color:         var(--muted);
-    font-size:     11px;
-    overflow:      hidden;
-    text-overflow: ellipsis;
-    white-space:   nowrap;
-  }
-
-  &__remove { flex-shrink: 0; }
-
-  &__dangling {
-    margin:    0;
-    padding:   2px 8px 4px 30px;
-    font-size: 11px;
-    color:     var(--warning);
-  }
-
-  /**
-   * Capped, and scrolling inside itself.
-   *
-   * YamlEditor grows to its content, and a Deployment is a hundred lines - so one expanded card
-   * pushed the group below it, the Save button and every other card off the bottom of a drawer
-   * that is the height of the window. A card should stay a card.
-   */
-  &__yaml {
-    height:      320px;
-    max-height:  40vh;
-    overflow:    auto;
-    border-top:  1px solid var(--border);
-  }
-
-  &__fields {
-    max-height: 44vh;
-    overflow:   auto;
-    border-top: 1px solid var(--border);
-  }
-
-  &__tabs {
-    display:    flex;
-    gap:        2px;
-    padding:    0 6px;
-    border-top: 1px solid var(--border);
-  }
-
-  &__tab {
-    background:    none;
-    border:        none;
-    border-bottom: 2px solid transparent;
-    color:         var(--muted);
-    cursor:        pointer;
-    font-size:     11px;
-    padding:       6px 8px;
-
-    &--on {
-      color:         var(--body-text);
-      border-color:  var(--primary);
-    }
-  }
-}
-
-@keyframes card-flash {
-  50% {
-    background:   var(--info-banner-bg, var(--info));
-    border-color: var(--primary);
-  }
-}
-</style>

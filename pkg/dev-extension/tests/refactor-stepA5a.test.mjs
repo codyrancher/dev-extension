@@ -1265,7 +1265,7 @@ test('the chat\'s send, stop, escape, thinking and attach controls carry stable 
   const chat = read('components/ChatPane.vue');
 
   for (const [id, does] of [['chat-input', 'v-model="draft"'], ['chat-send', '@click="send"'], ['chat-stop', '@click="stop"'], ['chat-escape', '@click="escapePane"'],
-    ['chat-thinking', '@click="toggleThinking"'], ['chat-actions', "@click=\"toggleMenu('actions')\""], ['chat-attach', '@click="$refs.filePick.click(); menu = \'\'"'],
+    ['chat-thinking', '@click="toggleThinking"'], ['chat-actions', "@click=\"toggleMenu('actions')\""], ['chat-attach', "@click=\"$refs.filePick?.click(); menu = ''\""],
     ['chat-attach-input', '@change="attachPicked"'], ['chat-mention', '@click="openFiles"'], ['chat-commands', '@click="openCommandMenu"']]) {
     const at = chat.indexOf(`data-testid="${ id }"`);
 

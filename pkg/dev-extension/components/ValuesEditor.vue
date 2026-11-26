@@ -1,5 +1,6 @@
 <script>
 import KeyValue from '@shell/components/form/KeyValue';
+import { UiButton, UiInput } from '../ui';
 
 /**
  * The values editor, used by both the App's Default Values and an installation's Values.
@@ -12,7 +13,7 @@ import KeyValue from '@shell/components/form/KeyValue';
 export default {
   name: 'ValuesEditor',
 
-  components: { KeyValue },
+  components: { KeyValue, UiButton, UiInput },
 
   props: {
     /** The values themselves, as a plain map. */
@@ -133,7 +134,6 @@ export default {
     typed, and the declaration silently never happens.
   -->
   <KeyValue
-    class="values-editor"
     :value="value"
     :mode="mode"
     :read-allowed="false"
@@ -155,12 +155,12 @@ export default {
       simply shows whatever label that key already has.
     -->
     <template #col:label="{ row }">
-      <input
-        :value="labels[row.key] || ''"
+      <UiInput
+        :model-value="labels[row.key] || ''"
         :disabled="mode === 'view'"
         :placeholder="t('appsPlus.values.labelPlaceholder')"
         @change="e => setLabel(row.key, e.target.value)"
-      >
+      />
     </template>
     <!--
       KeyValue's own Add disables itself once every option in key-options is a row - which under
@@ -168,47 +168,14 @@ export default {
       how a NEW key is declared, so the button has to work precisely when the stock one gives up.
     -->
     <template #add="{ add }">
-      <button
-        type="button"
-        class="btn role-tertiary add"
+      <UiButton
+        variant="tertiary"
+        left-icon="icon-plus"
         data-testid="values-editor-add"
         @click="add()"
       >
-        <i class="mr-5 icon icon-plus" /> {{ t('generic.add') }}
-      </button>
+        {{ t('generic.add') }}
+      </UiButton>
     </template>
   </KeyValue>
 </template>
-
-<style lang="scss" scoped>
-/**
- * One height for both columns.
- *
- * The value is a 40px control. The key becomes a Select the moment it is given options, and the
- * box that is actually drawn there is `.unlabeled-select` - 40px of dropdown wrapped in 3px of
- * its own padding and a 1px border, so 48. Setting the inner toggle to 40 changes nothing,
- * because it was already 40; the padding is what has to go.
- *
- * The toggle then fills what is left inside the border, and the selected text is centred by the
- * flex box rather than by the padding that used to hold it down.
- */
-.values-editor :deep(.kv-item.key) {
-  .unlabeled-select {
-    height: 40px;
-    min-height: 40px;
-    padding-top: 0;
-    padding-bottom: 0;
-  }
-
-  .v-select,
-  .vs__dropdown-toggle {
-    height: 100%;
-    min-height: 0;
-  }
-
-  .vs__selected-options {
-    padding-top: 0;
-    align-items: center;
-  }
-}
-</style>

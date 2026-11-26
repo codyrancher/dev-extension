@@ -14,6 +14,9 @@
  * claiming nothing is a card they will never see.
  */
 import { computed } from 'vue';
+import {
+  Card, Grid, Row, Spacer, Stack, UiBadge, UiIconButton, UiText,
+} from '../../ui';
 import MiniCard from './MiniCard.vue';
 import AppIcon from './AppIcon.vue';
 import type { CardDef, FocusTask } from '../../focus';
@@ -35,13 +38,6 @@ const VERBS: Record<string, string> = {
   done:   'takes it off the deck',
 };
 
-/**
- * A task that does not exist, so the card has something to draw.
- *
- * Written in the definition's own voice rather than with lorem: `{why}` and the rest are
- * filled with what they would hold, which is how somebody checks that a summary template reads
- * as a sentence before they have anything in the queue that uses it.
- */
 function sample(card: CardDef): FocusTask {
   const rule = card.rules[0] || 'example';
 
@@ -67,161 +63,70 @@ function sample(card: CardDef): FocusTask {
 }
 
 const shown = computed(() => props.cards.map((card) => ({ card, task: sample(card) })));
-
-
 </script>
 
 <template>
-  <div class="gallery">
-    <article
+  <Grid min-col-width="320px" gap="4">
+    <Card
       v-for="entry in shown"
       :key="entry.card.id"
-      class="mini"
-      :class="`mini--${ entry.card.kind }`"
+      as="article"
+      pad="3"
+      gap="2"
     >
-      <header class="mini__head">
-        <span class="mini__id">{{ entry.card.id }}</span>
-        <button
-          type="button"
-          class="mini__edit"
-          :title="`Change ${ entry.card.label }`"
+      <Row gap="2" align="center">
+        <UiText size="xs" tone="muted" mono>{{ entry.card.id }}</UiText>
+        <Spacer />
+        <UiIconButton
+          icon="icon-edit"
+          :aria-label="`Change ${ entry.card.label }`"
+          size="sm"
           @click="emit('edit', entry.card.id)"
-        >
-          <AppIcon name="pencil" :size="14" />
-        </button>
-      </header>
+        />
+      </Row>
 
-      <!--
-        The card itself, at the size it is drawn at, scaled into the frame. `inert`, because
-        everything in it is a control and none of it is pressable here.
-      -->
       <MiniCard :task="entry.task" />
 
-      <!-- What it draws, and whether anything is in it. A rule holding nothing is dimmed. -->
-      <ul class="mini__rules">
-        <li
+      <Row gap="1" wrap>
+        <UiBadge
           v-for="rule in entry.card.rules"
           :key="rule"
-          class="mini__rule"
-          :class="{ 'mini__rule--idle': !counts[rule] }"
+          :tone="counts[rule] ? 'accent' : 'muted'"
+          size="xs"
         >
-          {{ rule }}<span
-            v-if="counts[rule]"
-            class="u-badge u-badge--solid"
-          >{{ counts[rule] }}</span>
-        </li>
-        <li
+          {{ rule }}<template v-if="counts[rule]"> ({{ counts[rule] }})</template>
+        </UiBadge>
+        <UiBadge
           v-if="!entry.card.rules.length"
-          class="mini__rule mini__rule--any"
-        >anything with no card of its own</li>
-      </ul>
+          tone="muted"
+          size="xs"
+        >anything with no card of its own</UiBadge>
+      </Row>
 
-      <p class="mini__verbs">
-        <span
+      <Stack gap="1">
+        <UiText
           v-for="action in entry.card.actions"
           :key="action.label"
-          class="mini__verb"
+          size="xs"
+          tone="muted"
         >
-          <strong>{{ action.label }}</strong> {{ VERBS[action.verb] || action.verb }}<template v-if="action.verb === 'snooze' && action.hours"> {{ action.hours }}h</template>
-        </span>
-      </p>
-    </article>
+          <UiText size="xs" weight="semibold">{{ action.label }}</UiText>
+          {{ VERBS[action.verb] || action.verb }}<template v-if="action.verb === 'snooze' && action.hours"> {{ action.hours }}h</template>
+        </UiText>
+      </Stack>
+    </Card>
 
-    <!-- The way to another one, drawn as the gap in the set rather than as a button elsewhere. -->
-    <button
+    <Card
+      as="button"
       type="button"
-      class="mini mini--new"
+      interactive
+      pad="4"
+      gap="1"
       @click="emit('add')"
     >
       <AppIcon name="sparkle" :size="20" />
-      <span class="mini__new-label">Make a new card</span>
-      <span class="mini__new-about">Describe it to the agent and it writes the definition.</span>
-    </button>
-  </div>
+      <UiText size="sm" weight="semibold">Make a new card</UiText>
+      <UiText size="xs" tone="muted">Describe it to the agent and it writes the definition.</UiText>
+    </Card>
+  </Grid>
 </template>
-
-<style scoped>
-/*
- * A grid of miniatures rather than a column of them: a card drawn small is about 350px wide, so
- * a column of them in a dialog twice that wide is half a dialog of nothing.
- */
-.gallery {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: var(--s5) var(--s4);
-}
-
-.mini { display: flex; flex-direction: column; gap: var(--s2); min-width: 0; }
-
-.mini__head { display: flex; align-items: center; gap: var(--s2); }
-.mini__id { color: var(--text-faint); font-family: var(--mono); font-size: var(--t-xs); }
-
-.mini__edit {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  margin-left: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: color var(--fast), border-color var(--fast);
-}
-
-.mini__edit:hover { color: var(--kind-c); border-color: color-mix(in srgb, var(--kind-c) 50%, transparent); }
-
-
-
-.mini__rules { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
-
-.mini__rule {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border: 1px solid color-mix(in srgb, var(--kind-c) 28%, transparent);
-  border-radius: var(--r-pill);
-  background: color-mix(in srgb, var(--kind-c) 10%, transparent);
-  color: var(--text-dim);
-  font-family: var(--mono);
-  font-size: var(--t-2xs);
-}
-
-.mini__rule--idle { border-color: var(--border); background: transparent; color: var(--text-faint); }
-.mini__rule--any { font-family: var(--font); font-style: italic; }
-
-
-.mini__verbs { display: flex; flex-direction: column; gap: 2px; margin: 0; }
-.mini__verb { color: var(--text-faint); font-size: var(--t-xs); }
-.mini__verb strong { color: var(--text-muted); font-weight: 600; }
-
-.mini--review   { --kind-c: var(--kind-review); }
-.mini--issue    { --kind-c: var(--kind-issue); }
-.mini--agent    { --kind-c: var(--kind-agent); }
-.mini--question { --kind-c: var(--kind-question); }
-.mini--signal   { --kind-c: var(--kind-signal); }
-
-/* The one that is not a card yet. */
-.mini--new {
-  --kind-c: var(--accent);
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  min-height: 48px;
-  padding: var(--s4);
-  border: 1px dashed var(--border);
-  border-radius: var(--r-md);
-  background: transparent;
-  color: var(--accent);
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--fast), border-color var(--fast);
-}
-
-.mini--new:hover { background: var(--accent-wash); border-color: var(--accent); }
-.mini__new-label { color: var(--text); font-size: var(--t-sm); font-weight: 650; }
-.mini__new-about { color: var(--text-faint); font-size: var(--t-xs); }
-</style>

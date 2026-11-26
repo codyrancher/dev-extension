@@ -274,6 +274,6 @@ test('the fields are named for a password manager: GitHub\'s username, password 
   assert.match(prompt, /name="github-username"\n\s+type="text"\n\s+autocomplete="username"/);
   assert.match(prompt, /name="github-password"\n\s+type="password"\n\s+autocomplete="current-password"/);
   assert.match(prompt, /name="github-otp"[\s\S]*?autocomplete="one-time-code"/);
-  assert.match(prompt, /<form\n\s+ref="form"\n\s+name="github-signin"\n\s+autocomplete="on"/);
+  assert.match(prompt, /<Box\n\s+ref="form"\n\s+as="form"\n\s+name="github-signin"\n\s+autocomplete="on"/);
   assert.doesNotMatch(prompt, /v-model:value="password"/, 'not LabeledInput\'s own input, which turns autocomplete off');
 });

@@ -7,8 +7,9 @@
  * It decides and says what it decided: the caller makes the conversation (createConversation, with
  * these as `cli`, `model`, `effort`, `mode`), so where it goes stays the caller's.
  */
-import { RcButton } from '@components/RcButton';
-import DevModal from './DevModal.vue';
+import {
+  Row, Stack, UiButton, UiChip, UiModal, UiText,
+} from '../ui';
 import LaunchFields from './LaunchFields.vue';
 import { CLI_CHOICES } from '../agent-clis.mjs';
 import { readAgentDefaults, readAgentChoices } from '../launch-defaults';
@@ -16,7 +17,9 @@ import { readAgentDefaults, readAgentChoices } from '../launch-defaults';
 export default {
   name: 'NewConversationModal',
 
-  components: { RcButton, DevModal, LaunchFields },
+  components: {
+    LaunchFields, Row, Stack, UiButton, UiChip, UiModal, UiText,
+  },
 
   props: {
     /** The CLI to start on: the one the split button showed. */
@@ -88,32 +91,30 @@ export default {
 </script>
 
 <template>
-  <DevModal
+  <UiModal
     title="New conversation"
     size="medium"
     @close="$emit('close')"
   >
-    <div class="dev-newconv">
-      <div
-        class="dev-newconv__clis"
+    <Stack gap="4">
+      <Row
+        gap="2"
+        wrap
         role="radiogroup"
         aria-label="CLI"
       >
-        <label
+        <UiChip
           v-for="choice in CLI_CHOICES"
           :key="choice.id"
-          class="dev-newconv__cli"
+          role="radio"
+          :aria-checked="cli === choice.id"
+          :selected="cli === choice.id"
+          :data-testid="`newconv-cli-${ choice.id }`"
+          @click="pickCli(choice.id)"
         >
-          <input
-            type="radio"
-            name="dev-newconv-cli"
-            :checked="cli === choice.id"
-            :data-testid="`newconv-cli-${ choice.id }`"
-            @change="pickCli(choice.id)"
-          >
           {{ choice.label }}
-        </label>
-      </div>
+        </UiChip>
+      </Row>
       <LaunchFields
         :key="cli"
         v-model:value="launch"
@@ -121,50 +122,29 @@ export default {
         :choices="choices ? choices[cli] : null"
         :unset="unset"
       />
-      <p class="dev-newconv__note">
+      <UiText
+        as="p"
+        size="sm"
+        tone="muted"
+      >
         Each is the CLI's flag every time this conversation's pane starts. The chat's model menu changes the running session.
-      </p>
-    </div>
+      </UiText>
+    </Stack>
     <template #footer>
-      <RcButton
-        primary
+      <UiButton
+        variant="primary"
         :disabled="busy"
         data-testid="newconv-start"
         @click="start"
       >
         {{ busy ? 'Starting…' : 'Start' }}
-      </RcButton>
-      <RcButton
+      </UiButton>
+      <UiButton
         variant="secondary"
         @click="$emit('close')"
       >
         Cancel
-      </RcButton>
+      </UiButton>
     </template>
-  </DevModal>
+  </UiModal>
 </template>
-
-<style lang="scss" scoped>
-  .dev-newconv {
-    display:        flex;
-    flex-direction: column;
-    gap:            var(--dev-space-4, 16px);
-
-    &__clis {
-      display: flex;
-      gap:     var(--dev-space-4, 16px);
-    }
-
-    &__cli {
-      display:     flex;
-      align-items: center;
-      gap:         6px;
-      cursor:      pointer;
-    }
-
-    &__note {
-      margin: 0;
-      color:  var(--muted);
-    }
-  }
-</style>

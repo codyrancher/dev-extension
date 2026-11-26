@@ -14,6 +14,9 @@ import { computed } from 'vue';
 import type { CardMedia } from '../../focus-artifacts';
 import AppIcon from './AppIcon.vue';
 import { firstFrame, still } from './media';
+import {
+  Card, Row, UiChip, UiText,
+} from '../../ui';
 
 const props = defineProps<{ items: CardMedia[] }>();
 
@@ -42,156 +45,55 @@ const KIND = { image: 'Screenshot', video: 'Recording', text: 'File' } as const;
 </script>
 
 <template>
-  <div class="ms">
+  <Row gap="2" align="center">
     <!--
       One line of them, and the ones that do not fit are not drawn at all rather than cut in
       half: the box wraps, is one thumbnail tall, and hides what wrapped.
     -->
-    <div v-if="shown.length" class="ms__thumbs">
-      <button
+    <Row v-if="shown.length" gap="2" align="center">
+      <Card
         v-for="{ item, at } in shown"
         :key="item.src"
+        as="button"
         type="button"
-        class="ms__thumb"
+        interactive
+        pad="1"
+        gap="1"
         :title="`${ KIND[item.kind] }: ${ item.caption || item.label }`"
         @click="emit('open', at)"
       >
-        <video
+        <component
+          :is="'video'"
           v-if="item.kind === 'video'"
-          class="ms__media"
           :src="firstFrame(item.src)"
           preload="metadata"
           muted
           playsinline
           @loadedmetadata="still"
         />
-        <img
+        <component
+          :is="'img'"
           v-else
-          class="ms__media"
           :src="item.src"
           :alt="item.caption || item.label"
           loading="lazy"
-        >
-        <span v-if="item.kind === 'video'" class="ms__play"><AppIcon name="play" :size="10" /></span>
-        <!-- What it was recorded for, which is the directory it was written into. -->
-        <span v-if="item.badge || item.dir" class="ms__dir">{{ item.badge || item.dir }}</span>
-      </button>
-    </div>
+        />
+        <Row v-if="item.kind === 'video' || item.badge || item.dir" gap="1" align="center">
+          <AppIcon v-if="item.kind === 'video'" name="play" :size="10" />
+          <!-- What it was recorded for, which is the directory it was written into. -->
+          <UiText v-if="item.badge || item.dir" size="xs" mono truncate>{{ item.badge || item.dir }}</UiText>
+        </Row>
+      </Card>
+    </Row>
 
-    <button
+    <UiChip
       v-if="items.length > shown.length"
-      type="button"
-      class="ms__all"
+      size="xs"
       :title="`Look through all ${ items.length }: ${ items.map((item) => item.label).join(', ') }`"
       @click="emit('open')"
     >
       <AppIcon name="grid" :size="11" />
       Show all {{ items.length }}
-    </button>
-  </div>
+    </UiChip>
+  </Row>
 </template>
-
-<style scoped>
-/* On the facts row, as tall as the row: `--shot-h` is declared with the other heights. */
-.ms {
-  display: flex;
-  align-items: center;
-  flex: 0 1 auto;
-  gap: var(--s2);
-  min-width: 0;
-}
-
-.ms__thumbs {
-  display: flex;
-  flex: 0 1 auto;
-  flex-wrap: wrap;
-  gap: var(--s2);
-  height: var(--shot-h);
-  /* Never fewer than one: a row with no picture on it is the pill this replaced. */
-  min-width: calc(var(--shot-h) * 1.6);
-  overflow: hidden;
-}
-
-.ms__thumb {
-  position: relative;
-  flex: 0 0 auto;
-  height: var(--shot-h);
-  aspect-ratio: 16 / 10;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  /* A recording paints its own background before a frame arrives; see `.shot__frame`. */
-  background: var(--ground-deep);
-  overflow: hidden;
-  cursor: pointer;
-  transition: border-color var(--fast) var(--ease-out);
-}
-
-.ms__thumb:hover { border-color: var(--kind); }
-
-/* Inside the edge, because the row clips and a ring outside the thumbnail is cut off by it. */
-.ms__thumb:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.ms__media {
-  display: block;
-  width: 100%;
-  height: 100%;
-  /*
-   * `cover`, where the viewer's tiles are `contain`. At this size the letterbox is most of the
-   * picture, and what tells two of these apart is the directory written on them, not their edges.
-   */
-  object-fit: cover;
-  object-position: top;
-}
-
-.ms__play {
-  position: absolute;
-  inset: var(--s1) var(--s1) auto auto;
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: var(--r-pill);
-  background: color-mix(in srgb, var(--ground) 72%, transparent);
-  color: var(--text);
-}
-
-.ms__dir {
-  position: absolute;
-  inset: auto 0 0 0;
-  padding: 2px var(--s1);
-  background: color-mix(in srgb, var(--ground) 78%, transparent);
-  color: var(--text);
-  font-family: var(--mono);
-  font-size: var(--t-2xs);
-  line-height: 1.2;
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ms__all {
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-  gap: var(--s1);
-  height: var(--control-h);
-  padding: 0 var(--s3);
-  border: 1px solid color-mix(in srgb, var(--kind) 34%, var(--border));
-  border-radius: var(--r-pill);
-  background: transparent;
-  color: var(--kind);
-  font: inherit;
-  font-size: var(--t-xs);
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background var(--fast), color var(--fast);
-}
-
-.ms__all:hover { background: color-mix(in srgb, var(--kind) 12%, transparent); color: var(--text); }
-</style>

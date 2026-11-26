@@ -9,12 +9,14 @@
 import { computed, watch } from 'vue';
 import { useHostRouter } from '../../strata/router';
 import { useLabelsStore, useNotesStore, useLineLabelsStore } from '../../strata/stores';
-import ColorDot from './ColorDot.vue';
 import type { Note, Label, LineLabel } from '../../strata/api';
 import { extractLineText, extractLineDescendants, truncateText } from '../../strata/noteLines';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, STRATA_NOTE_ROUTE, STRATA_LABEL_ROUTE
 } from '../../config/constants';
+import {
+  Box, Row, Spacer, Stack, UiDot, UiIcon, UiIconButton, UiLink, UiText
+} from '../../ui';
 
 const props = defineProps<{ labelId: string }>();
 
@@ -173,242 +175,137 @@ function goToLine(noteId: string, lineKey: string) {
 </script>
 
 <template>
-  <div
-    class="strata-tree"
+  <Box
+    bordered
+    radius="ctl"
+    tone="raised"
+    pad="2"
     data-testid="strata-tree"
   >
-    <div
-      v-for="(row, i) in unifiedTree"
-      :key="row.type + '-' + row.id + '-' + i"
-      class="strata-tree__row"
-      :class="[`strata-tree__row--${ row.type }`, { 'strata-tree__row--current': row.isCurrent }]"
-      :style="{ paddingLeft: `${ row.depth * 20 + 12 }px` }"
-      :data-testid="`strata-tree-${ row.type }`"
-    >
-      <template v-if="row.type === 'label'">
-        <ColorDot :color="rowLabel(row)?.color || ''" />
-        <router-link
-          v-if="!row.isCurrent"
-          class="strata-tree__label"
-          :to="labelTo(row.id)"
+    <Stack gap="1">
+      <Box
+        v-for="(row, i) in unifiedTree"
+        :key="row.type + '-' + row.id + '-' + i"
+        pad="1"
+        radius="xs"
+        :tone="row.isCurrent ? 'sunk' : 'transparent'"
+        :data-testid="`strata-tree-${ row.type }`"
+      >
+        <Row
+          gap="3"
+          align="center"
         >
-          {{ rowLabel(row)?.name }}
-        </router-link>
-        <span
-          v-else
-          class="strata-tree__label strata-tree__label--current"
-        >{{ rowLabel(row)?.name }}</span>
-      </template>
-      <template v-else-if="row.type === 'note'">
-        <i class="icon icon-file strata-tree__icon" />
-        <router-link
-          class="strata-tree__note"
-          :to="noteTo(row.id)"
-        >
-          {{ rowNote(row)?.title || 'Untitled' }}
-        </router-link>
-        <button
-          type="button"
-          class="strata-tree__remove"
-          title="Remove label"
-          aria-label="Remove label from this note"
-          data-testid="strata-tree-remove-note"
-          @click.stop="removeFromNote(row.id, row.parentLabelId!)"
-        >
-          <i class="icon icon-close" />
-        </button>
-      </template>
-      <template v-else-if="row.type === 'line'">
-        <svg
-          class="strata-tree__line-icon"
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          aria-hidden="true"
-        >
-          <line
-            x1="3"
-            y1="6"
-            x2="21"
-            y2="6"
-          /><line
-            x1="3"
-            y1="12"
-            x2="15"
-            y2="12"
-          /><line
-            x1="3"
-            y1="18"
-            x2="18"
-            y2="18"
+          <Spacer
+            v-for="d in row.depth"
+            :key="d"
+            size="4"
           />
-        </svg>
-        <a
-          class="strata-tree__line"
-          :href="router.resolve(noteTo(row.noteId!, row.lineKey!)).href"
-          :title="rowLineText(row)"
-          @click.prevent="goToLine(row.noteId!, row.lineKey!)"
-        >{{ truncateText(rowLineText(row)) || '(empty line)' }}</a>
-        <button
-          type="button"
-          class="strata-tree__remove"
-          title="Remove line label"
-          aria-label="Remove label from this line"
-          data-testid="strata-tree-remove-line"
-          @click.stop="removeLineLabel(row.id)"
-        >
-          <i class="icon icon-close" />
-        </button>
-      </template>
-      <template v-else-if="row.type === 'line-desc'">
-        <span
-          v-if="row.isChecked !== undefined"
-          class="strata-tree__mark"
-        >
-          <svg
-            v-if="row.isChecked"
-            width="12"
-            height="12"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            aria-label="done"
-          ><polyline points="9 11 12 14 22 4" /><rect
-            x="3"
-            y="3"
-            width="18"
-            height="18"
-            rx="2"
-          /></svg>
-          <svg
-            v-else
-            width="12"
-            height="12"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            aria-label="not done"
-          ><rect
-            x="3"
-            y="3"
-            width="18"
-            height="18"
-            rx="2"
-          /></svg>
-        </span>
-        <span
-          v-else
-          class="strata-tree__mark"
-        >&#8226;</span>
-        <span
-          class="strata-tree__desc"
-          :class="{ 'strata-tree__desc--done': row.isChecked }"
-        >{{ truncateText(row.descText || '', 80) }}</span>
-      </template>
-    </div>
-  </div>
+          <template v-if="row.type === 'label'">
+            <UiDot :color="rowLabel(row)?.color || ''" />
+            <UiLink
+              v-if="!row.isCurrent"
+              tone="default"
+              :to="labelTo(row.id)"
+            >
+              <UiText
+                size="md"
+                weight="medium"
+              >
+                {{ rowLabel(row)?.name }}
+              </UiText>
+            </UiLink>
+            <UiText
+              v-else
+              size="md"
+              weight="bold"
+            >
+              {{ rowLabel(row)?.name }}
+            </UiText>
+          </template>
+          <template v-else-if="row.type === 'note'">
+            <UiIcon
+              name="icon-file"
+              size="sm"
+              tone="muted"
+            />
+            <UiLink
+              tone="default"
+              :to="noteTo(row.id)"
+            >
+              <UiText
+                size="md"
+                truncate
+              >
+                {{ rowNote(row)?.title || 'Untitled' }}
+              </UiText>
+            </UiLink>
+            <Spacer />
+            <UiIconButton
+              icon="icon-close"
+              size="sm"
+              tone="muted"
+              title="Remove label"
+              aria-label="Remove label from this note"
+              data-testid="strata-tree-remove-note"
+              @click.stop="removeFromNote(row.id, row.parentLabelId!)"
+            />
+          </template>
+          <template v-else-if="row.type === 'line'">
+            <UiIcon
+              name="icon-list"
+              size="sm"
+              tone="accent"
+            />
+            <UiLink
+              tone="muted"
+              :href="router.resolve(noteTo(row.noteId!, row.lineKey!)).href"
+              :title="rowLineText(row)"
+              @click.prevent="goToLine(row.noteId!, row.lineKey!)"
+            >
+              <UiText
+                size="md"
+                tone="muted"
+                truncate
+              >
+                {{ truncateText(rowLineText(row)) || '(empty line)' }}
+              </UiText>
+            </UiLink>
+            <Spacer />
+            <UiIconButton
+              icon="icon-close"
+              size="sm"
+              tone="muted"
+              title="Remove line label"
+              aria-label="Remove label from this line"
+              data-testid="strata-tree-remove-line"
+              @click.stop="removeLineLabel(row.id)"
+            />
+          </template>
+          <template v-else-if="row.type === 'line-desc'">
+            <UiIcon
+              v-if="row.isChecked !== undefined"
+              :name="row.isChecked ? 'icon-checkmark' : 'icon-dot'"
+              size="xs"
+              tone="muted"
+              :aria-label="row.isChecked ? 'done' : 'not done'"
+            />
+            <UiText
+              v-else
+              size="xs"
+              tone="muted"
+            >
+              &#8226;
+            </UiText>
+            <UiText
+              size="sm"
+              tone="muted"
+              truncate
+            >
+              {{ truncateText(row.descText || '', 80) }}
+            </UiText>
+          </template>
+        </Row>
+      </Box>
+    </Stack>
+  </Box>
 </template>
-
-<style lang="scss" scoped>
-.strata-tree {
-  padding:       var(--dev-space-3) 0;
-  border:        1px solid var(--border);
-  border-radius: var(--r-sm);
-  background:    var(--box-bg);
-
-  &__row {
-    display:     flex;
-    align-items: center;
-    gap:         var(--dev-space-4);
-    min-height:  32px;
-    padding:     4px 12px;
-
-    &--current { background: var(--sortable-table-hover-bg); }
-    &--note:hover, &--line:hover { background: var(--sortable-table-hover-bg); }
-    &--line-desc { min-height: 24px; padding-top: 2px; padding-bottom: 2px; opacity: 0.75; }
-  }
-
-  &__label {
-    color:       var(--body-text);
-    font-size:   13px;
-    font-weight: 500;
-
-    &--current { font-weight: 700; }
-  }
-
-  &__icon { flex-shrink: 0; color: var(--muted); font-size: 13px; }
-  &__line-icon { flex-shrink: 0; color: var(--dev-accent); }
-
-  &__note {
-    flex:      1;
-    min-width: 0;
-    overflow:  hidden;
-    font-size: 13px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  &__line {
-    flex:          1;
-    min-width:     0;
-    overflow:      hidden;
-    color:         var(--muted);
-    font-size:     13px;
-    text-overflow: ellipsis;
-    white-space:   nowrap;
-
-    &:hover { color: var(--dev-accent); text-decoration: underline; }
-  }
-
-  &__remove {
-    flex-shrink: 0;
-    width:       24px;
-    height:      24px;
-    min-height:  0;
-    padding:     0;
-    border:      0;
-    background:  none;
-    color:       var(--muted);
-    line-height: 1;
-    opacity:     0;
-    cursor:      pointer;
-    transition:  opacity 0.15s ease;
-
-    &:hover { color: var(--error); }
-    &:focus-visible { opacity: 1; }
-  }
-
-  &__row:hover &__remove { opacity: 1; }
-
-  /* No hover on a touch screen: the × stays visible there. */
-  @media (hover: none) {
-    &__remove { opacity: 0.6; }
-  }
-
-  &__mark {
-    display:         flex;
-    flex-shrink:     0;
-    align-items:     center;
-    justify-content: center;
-    width:           14px;
-    color:           var(--muted);
-    font-size:       10px;
-  }
-
-  &__desc {
-    overflow:      hidden;
-    color:         var(--muted);
-    font-size:     12px;
-    text-overflow: ellipsis;
-    white-space:   nowrap;
-
-    &--done { text-decoration: line-through; opacity: 0.6; }
-  }
-}
-</style>

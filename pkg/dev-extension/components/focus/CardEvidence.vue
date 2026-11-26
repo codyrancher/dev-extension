@@ -31,6 +31,9 @@
  * it was on a row.
  */
 import { computed, ref } from 'vue';
+import {
+  Row, Stack, UiButton, UiChip, UiDot, UiLink, UiText,
+} from '../../ui';
 import AppIcon from './AppIcon.vue';
 import MediaViewer from './MediaViewer.vue';
 import MediaStrip from './MediaStrip.vue';
@@ -84,23 +87,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{ (e: 'read'): void; (e: 'talk'): void; (e: 'pr'): void; (e: 'issue'): void }>();
 
-/*
- * Teleported rather than opened in place: this card is inside a transformed, clipped element,
- * and a `position: fixed` child of a transform is fixed to the transform rather than to the
- * window. The deck transforms every card it holds.
- */
-/*
- * Open with no `start`, which is how the viewer is asked for the tiled view of the set rather
- * than one artifact with arrows under it: that is `Show all`. A thumbnail names the one it is,
- * and the viewer opens on that. See MediaStrip and MediaViewer.
- */
 const viewing = ref<{ start?: number } | null>(null);
 
-/**
- * Whether a thumbnail is drawn, which is what makes this row as tall as one - by MediaStrip's own
- * rule: in a ranked set only the chosen are drawn (see PR_PAIR in focus-artifacts.ts), so a set
- * with neither recording of the pair draws none and the row stays a line.
- */
 const pictured = computed(() => {
   const pictures = props.artifacts.media.filter((item) => item.kind !== 'text');
 
@@ -111,26 +99,12 @@ const pictured = computed(() => {
 const moreOpen = ref(false);
 const more = ref<HTMLElement | null>(null);
 
-/**
- * Who has already said yes.
- *
- * A fact about the work rather than a surface for it: the card that offers to merge your own
- * pull request justified the merge with the line 'approved and still open' and never named the
- * person. `reviewersOf` reads it off the same `prDetail` response the stat and the checks come
- * from, so it is free - and it belongs here, beside them, for the same reason they do.
- */
 const approved = computed(() => props.artifacts.reviewers?.approved || []);
 
 /** One tone per kind of number, so the colour does the work the borders were doing badly. */
 type Tone = '' | 'good' | 'bad' | 'warn';
 interface Fact { n: string; of: string; tone: Tone }
 
-/**
- * The facts, as a sentence.
- *
- * Deliberately in the order somebody asks them - how big, did it build, who looked at it, how
- * long has it been there - rather than in the order the artifacts happen to arrive.
- */
 const facts = computed<Fact[]>(() => {
   const a = props.artifacts;
   const out: Fact[] = [];
@@ -158,12 +132,6 @@ const facts = computed<Fact[]>(() => {
   return out;
 });
 
-/**
- * Something you go and look at: a link, a recording, the description.
- *
- * The failing checks are not in here, or on this row at all: they are joined to the card's
- * identifier in its header. See `.card__pr` in FocusCard.
- */
 interface Go {
   key: string;
   label: string;
@@ -176,10 +144,6 @@ interface Go {
 
 const goes = computed<Go[]>(() => {
   const a = props.artifacts;
-  /*
-   * The pull request first: of the things on this line it is the one every PR card has, and the
-   * only one that opens all of it - so it is the chip that is never folded into `+n`.
-   */
   const out: Go[] = props.pr ? [{
     key: 'pr', label: `PR #${ props.pr }`, icon: 'document', url: '', state: '', title: 'The pull request as it renders, with its checklist and a review box',
   }] : props.issue ? [{
@@ -211,13 +175,6 @@ const goes = computed<Go[]>(() => {
   return out;
 });
 
-/**
- * How many of them get a chip of their own.
- *
- * Three controls on a 26px line is about 390px of the ~480px this row has beside a 36px lede, and
- * the thumbnails take the room of one where there are any. Past that the line could only grow or
- * scroll, and both of those are what this row was being fixed for.
- */
 const room = computed(() => (pictured.value ? 2 : 3));
 const shown = computed(() => goes.value.slice(0, room.value));
 const over = computed(() => goes.value.slice(shown.value.length));
@@ -236,80 +193,126 @@ function pressed(go: Go) {
 }
 
 const has = computed(() => Boolean(facts.value.length || goes.value.length || props.artifacts.media.length));
+
+function factTone(tone: Tone): 'default' | 'done' | 'error' | 'attention' {
+  if (tone === 'good') {
+    return 'done';
+  }
+  if (tone === 'bad') {
+    return 'error';
+  }
+
+  return tone === 'warn' ? 'attention' : 'default';
+}
+
+function liveTone(state: string): 'done' | 'attention' | 'error' | 'muted' {
+  if (state === 'serving') {
+    return 'done';
+  }
+  if (state === 'building') {
+    return 'attention';
+  }
+
+  return state === 'failed' ? 'error' : 'muted';
+}
 </script>
 
 <template>
-  <div v-if="has" class="ev" :class="{ 'ev--shots': pictured }">
+  <Row v-if="has" gap="2" align="center" wrap fill>
     <!-- The numbers, as one line of text that loses its tail rather than scrolling. -->
-    <p v-if="facts.length" class="ev__line">
+    <Row v-if="facts.length" gap="1" align="center" wrap fill>
       <template v-for="(fact, n) in facts" :key="`${ fact.n }-${ fact.of }`">
-        <span v-if="n" class="ev__sep">·</span><span class="ev__fact" :class="`ev__fact--${ fact.tone || 'plain' }`"><span class="ev__n">{{ fact.n }}</span><span v-if="fact.of" class="ev__of">{{ fact.of }}</span></span>
+        <UiText v-if="n" size="sm" tone="muted">·</UiText>
+        <Row gap="1" align="center">
+          <UiText size="sm" weight="semibold" :tone="factTone(fact.tone)">{{ fact.n }}</UiText>
+          <UiText v-if="fact.of" size="sm" tone="muted">{{ fact.of }}</UiText>
+        </Row>
       </template>
-    </p>
+    </Row>
 
     <!-- What was recorded, as the few stills that say the most and a way to the rest. -->
     <MediaStrip v-if="artifacts.media.length" :items="artifacts.media" @open="viewing = { start: $event }" />
 
     <!-- Everything you go and look at, bordered because it is pressed. -->
-    <component
-      :is="go.url ? 'a' : 'button'"
-      v-for="go in shown"
-      :key="go.key"
-      class="u-pill ev__go"
-      :class="[`ev__go--${ go.key.split('-')[0] }`, go.state ? `ev__go--${ go.state }` : '']"
-      :type="go.url ? undefined : 'button'"
-      :href="go.url || undefined"
-      :target="go.url ? '_blank' : undefined"
-      :rel="go.url ? 'noopener' : undefined"
-      :title="go.title"
-      @click="go.url ? undefined : pressed(go)"
-    >
-      <span v-if="go.state" class="ev__dot" />
-      <AppIcon v-else :name="go.icon" :size="11" />
-      {{ go.label }}
-    </component>
+    <template v-for="go in shown" :key="go.key">
+      <UiLink
+        v-if="go.url"
+        :href="go.url"
+        external
+        tone="accent"
+        :title="go.title"
+      >
+        <Row gap="1" align="center">
+          <UiDot v-if="go.state" size="sm" :tone="liveTone(go.state)" :pulse="go.state === 'building'" />
+          <AppIcon v-else :name="go.icon" :size="11" />
+          <UiText size="xs" tone="accent">{{ go.label }}</UiText>
+        </Row>
+      </UiLink>
+      <UiChip
+        v-else
+        tone="accent"
+        size="xs"
+        :title="go.title"
+        @click="pressed(go)"
+      >
+        <UiDot v-if="go.state" size="sm" :tone="liveTone(go.state)" :pulse="go.state === 'building'" />
+        <AppIcon v-else :name="go.icon" :size="11" />
+        {{ go.label }}
+      </UiChip>
+    </template>
 
     <!-- And the rest behind one chip, rather than off the edge of the card. -->
     <template v-if="over.length">
-      <button
+      <UiChip
         ref="more"
-        type="button"
-        class="u-pill ev__go"
+        tone="accent"
+        size="xs"
         :title="over.map((go) => go.label).join(', ')"
         :aria-expanded="moreOpen ? 'true' : 'false'"
         @click="moreOpen = !moreOpen"
       >
         +{{ over.length }}
         <AppIcon :name="moreOpen ? 'chevron-up' : 'chevron-down'" :size="11" />
-      </button>
+      </UiChip>
 
-      <!-- A DevPopover for the reason CardChecks' list is: four boxes between here and the page
-           clip, and the deck transforms the card. -->
       <DevPopover
         focus
         align="start"
         :open="moreOpen"
-        :anchor="more"
+        :anchor="(more as any)?.$el || more"
         @close="moreOpen = false"
       >
-        <div class="ev__menu">
-          <component
-            :is="go.url ? 'a' : 'button'"
-            v-for="go in over"
-            :key="go.key"
-            class="ev__row"
-            role="menuitem"
-            :type="go.url ? undefined : 'button'"
-            :href="go.url || undefined"
-            :target="go.url ? '_blank' : undefined"
-            :rel="go.url ? 'noopener' : undefined"
-            :title="go.title"
-            @click="go.url ? (moreOpen = false) : pressed(go)"
-          >
-            <AppIcon :name="go.icon" :size="12" />
-            {{ go.label }}
-          </component>
-        </div>
+        <Stack gap="1">
+          <template v-for="go in over" :key="go.key">
+            <UiLink
+              v-if="go.url"
+              role="menuitem"
+              :href="go.url"
+              external
+              tone="default"
+              :title="go.title"
+              @click="moreOpen = false"
+            >
+              <Row gap="2" align="center">
+                <AppIcon :name="go.icon" :size="12" />
+                <UiText size="sm">{{ go.label }}</UiText>
+              </Row>
+            </UiLink>
+            <UiButton
+              v-else
+              variant="tertiary"
+              size="small"
+              role="menuitem"
+              :title="go.title"
+              @click="pressed(go)"
+            >
+              <Row gap="2" align="center">
+                <AppIcon :name="go.icon" :size="12" />
+                <UiText size="sm">{{ go.label }}</UiText>
+              </Row>
+            </UiButton>
+          </template>
+        </Stack>
       </DevPopover>
     </template>
 
@@ -319,126 +322,5 @@ const has = computed(() => Boolean(facts.value.length || goes.value.length || pr
       :start="viewing.start"
       @close="viewing = null"
     />
-  </div>
+  </Row>
 </template>
-
-
-<style scoped>
-/*
- * One line of facts, one height, never squeezed and never scrolled.
- *
- * It was `display: contents` so that the card's own two pills could join the row - which is also
- * what made it a 0px-wide snap target that arrived pre-scrolled. The card hands those two in as
- * props now (`waited`, `prose`), so this is the row itself and there is one owner of it.
- */
-.ev {
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex: 1 1 auto;
-  flex-wrap: nowrap;
-  gap: var(--s2);
-  min-width: 0;
-  height: var(--pill-h);
-  /* No scroller. What does not fit is a `+n` chip or an ellipsis, both of which say so. */
-  overflow: hidden;
-}
-
-/* As tall as a thumbnail where there is one. The facts and the chips stay centred on it. */
-.ev--shots { height: var(--shot-h); }
-
-/* ── The numbers, as a sentence ──────────────────────────────────────────────────────────── */
-/*
- * The one thing on this row allowed to lose its tail, because it is the only thing on it that is
- * prose. The controls beside it are pinned: an ellipsised control is a control you cannot read.
- */
-.ev__line {
-  /*
-   * It gives way first: a shrink this much larger than the thumbnails' means the sentence has
-   * lost its tail entirely before the row takes a thumbnail away.
-   */
-  flex: 1 99 auto;
-  min-width: 0;
-  color: var(--text-muted);
-  font-size: var(--t-sm);
-  line-height: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ev__sep { margin: 0 6px; color: var(--text-faint); }
-.ev__n { font-weight: 650; font-variant-numeric: tabular-nums; }
-.ev__fact--plain .ev__n { color: var(--text); }
-.ev__fact--good .ev__n { color: var(--success); }
-.ev__fact--bad .ev__n { color: var(--danger); }
-.ev__fact--warn .ev__n { color: var(--warning); }
-/*
- * The gap after the number, as a margin.
- *
- * It was a literal space in the template - `<span class="ev__of"> {{ fact.of }}</span>` - and the
- * compiler condensed it away, so the line read "157files·+13281·−507". Whitespace that has to
- * survive a template compiler is not whitespace, it is spacing.
- */
-.ev__of { margin-left: var(--s1); color: var(--text-muted); }
-
-/* ── The things you go and look at ───────────────────────────────────────────────────────── */
-/*
- * `.u-pill` carries the box. What is left here is the hue and the fact that it is pressed: on a
- * row where only the controls have a border, a border is what says "this does something".
- */
-.ev__go {
-  flex: 0 0 auto;
-  border: 1px solid color-mix(in srgb, var(--kind) 34%, var(--border));
-  background: transparent;
-  color: var(--kind);
-  cursor: pointer;
-  text-decoration: none;
-  transition: background var(--fast), color var(--fast);
-}
-
-.ev__go:hover { background: color-mix(in srgb, var(--kind) 12%, transparent); color: var(--text); }
-
-/* What is up on a link says so with a dot, as it always did. */
-.ev__dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--text-faint);
-}
-
-.ev__go--serving .ev__dot { background: var(--success); }
-/* `--warning` is declared in focus.css; the fallback was a second, slightly different yellow
-   waiting to be used the day somebody renamed the token. */
-.ev__go--building .ev__dot { background: var(--warning); animation: live-pulse 1.4s ease-in-out infinite; }
-.ev__go--failed .ev__dot { background: var(--danger); }
-
-@keyframes live-pulse { 50% { opacity: 0.35; } }
-
-/* The overflow, which is what keeps this a line. DevPopover is the surface and places it. */
-.ev__menu {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.ev__row {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  min-height: var(--control-h);
-  padding: 0 var(--s3);
-  border: 0;
-  border-radius: var(--r-sm);
-  background: none;
-  color: var(--text-dim);
-  font: inherit;
-  font-size: var(--t-sm);
-  text-align: left;
-  text-decoration: none;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.ev__row:hover { background: var(--surface-raised); color: var(--text); }
-</style>

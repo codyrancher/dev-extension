@@ -11,10 +11,9 @@
 // It used to be tabs - Conversations, Review, PR, Browser, Share - for anything without stages,
 // addressed by the hash. Each of those is on the rail now, so the tabs went with the last
 // workspaces that used them.
-import Loading from '@shell/components/Loading';
-import { Banner } from '@components/Banner';
-import Row from '../design/Row.vue';
-import { RcButton } from '@components/RcButton';
+import {
+  Box, Row, Stack, UiBanner, UiButton, UiCode, UiLoading, UiText
+} from '../ui';
 import WorkspacePreview from '../components/WorkspacePreview.vue';
 import WorkspaceRail from '../components/WorkspaceRail.vue';
 import { workspaceInstance } from '../apps';
@@ -39,7 +38,7 @@ export default {
   name: 'DevWorkspaceDetail',
 
   components: {
-    Loading, Banner, RcButton, Row, WorkspacePreview, WorkspaceRail
+    Box, Row, Stack, UiBanner, UiButton, UiCode, UiLoading, UiText, WorkspacePreview, WorkspaceRail
   },
 
   async fetch() {
@@ -476,31 +475,33 @@ export default {
 </script>
 
 <template>
-  <Loading v-if="$fetchState.pending" />
-  <div
+  <UiLoading v-if="$fetchState.pending" />
+  <Box
     v-else-if="!workspace"
-    class="dev-workspace dev-workspace--message"
+    pad="5"
+    fill
   >
-    <Banner
+    <UiBanner
       v-if="restarting"
       color="info"
       :label="`${ name } is restarting, or this Rancher is - its pod is not answering right now. Conversations carry on; this page catches up in a moment.`"
     />
-    <Banner
+    <UiBanner
       v-else
       color="warning"
       :label="`There is no workspace called ${ name }. It may have been deleted.`"
     />
-  </div>
-  <div
+  </Box>
+  <Stack
     v-else
-    class="dev-workspace"
+    gap="2"
+    fill
   >
     <!--
       Its cluster is gone: said plainly, because "the pod is not answering" reads as something
       that will pass, and this will not until the workspace is made somewhere that exists.
     -->
-    <Banner
+    <UiBanner
       v-if="clusterGone"
       color="warning"
       :label="`${ name } was made on cluster ${ workspace.cluster }, which is not registered in this Rancher any more. It has no pod and cannot get one; its conversations are in the agent pod and still open. Make it again on a cluster that is here, or delete it.`"
@@ -514,7 +515,7 @@ export default {
       copy on top. `restarting` is also set for a lookup that simply missed a poll while the pod
       is up and fine, and "its pod is not answering right now" is then not even true.
     -->
-    <Banner
+    <UiBanner
       v-if="error"
       color="error"
       :label="error"
@@ -526,28 +527,28 @@ export default {
       Everything below it needs a pod: one sentence and the button that fixes it is better than a
       page of controls that each say the workspace is stopped in its own way.
     -->
-    <Banner
+    <UiBanner
       v-if="stopped"
       color="info"
     >
       <Row gap="4">
-        <span>This workspace is stopped, so there is nothing to talk to.</span>
-        <RcButton
+        <UiText>This workspace is stopped, so there is nothing to talk to.</UiText>
+        <UiButton
           variant="secondary"
           size="small"
           :disabled="busy"
           @click="startStopped"
         >
           Start it
-        </RcButton>
+        </UiButton>
       </Row>
-    </Banner>
+    </UiBanner>
 
     <!--
       Up, but the dev server is not serving yet. A line, not a wall: everything on the page
       works while webpack finishes, which takes one to three minutes after a restart.
     -->
-    <Banner
+    <UiBanner
       v-if="serverComing"
       color="info"
       :label="`${ name } is up and its dev server is still compiling, so anything that opens the app in a browser will not answer for a minute or two. Everything else works now.`"
@@ -558,40 +559,48 @@ export default {
       stages are not drawn at all - every button on them needs a pod to run in, and a page of
       buttons that do nothing is worse than a sentence that says why.
     -->
-    <div
+    <Box
       v-if="notReady"
-      class="dev-workspace__waiting"
+      inset
     >
-      <Banner color="info">
-        <Row gap="4">
-          <span>{{ notReadyLabel }}</span>
-          <RcButton
-            variant="secondary"
-            size="small"
-            :disabled="busy"
-            @click="refresh"
-          >
-            Look again
-          </RcButton>
-          <RcButton
-            variant="secondary"
-            size="small"
-            :disabled="busy"
-            @click="restartWorkspace"
-          >
-            Restart it
-          </RcButton>
-        </Row>
-      </Banner>
-      <pre
-        v-if="logTail"
-        class="dev-workspace__log"
-      >{{ logTail }}</pre>
-      <p class="dev-workspace__waiting-note">
-        Its conversations are in the agent pod and are not affected by this; they carry on where
-        they were once the workspace answers.
-      </p>
-    </div>
+      <Stack gap="2">
+        <UiBanner color="info">
+          <Row gap="4">
+            <UiText>{{ notReadyLabel }}</UiText>
+            <UiButton
+              variant="secondary"
+              size="small"
+              :disabled="busy"
+              @click="refresh"
+            >
+              Look again
+            </UiButton>
+            <UiButton
+              variant="secondary"
+              size="small"
+              :disabled="busy"
+              @click="restartWorkspace"
+            >
+              Restart it
+            </UiButton>
+          </Row>
+        </UiBanner>
+        <UiCode
+          v-if="logTail"
+          block
+        >
+          {{ logTail }}
+        </UiCode>
+        <UiText
+          as="p"
+          size="sm"
+          tone="muted"
+        >
+          Its conversations are in the agent pod and are not affected by this; they carry on where
+          they were once the workspace answers.
+        </UiText>
+      </Stack>
+    </Box>
 
     <WorkspaceRail
       v-if="!stopped && !notReady && !preview"
@@ -601,57 +610,12 @@ export default {
     />
 
     <!-- A preview: the build, its state and its link. -->
-    <WorkspacePreview
+    <Box
       v-if="!stopped && !notReady && preview"
-      class="dev-workspace__preview"
-      :workspace="workspace"
-    />
-  </div>
+      pad="5"
+      fill
+    >
+      <WorkspacePreview :workspace="workspace" />
+    </Box>
+  </Stack>
 </template>
-
-<style lang="scss" scoped>
-  .dev-workspace__waiting {
-    display:        flex;
-    flex-direction: column;
-    gap:            8px;
-    padding:        0 var(--dev-inset, 20px);
-  }
-
-  .dev-workspace__log {
-    max-height:    160px;
-    overflow:      auto;
-    margin:        0;
-    padding:       8px 10px;
-    border:        1px solid var(--border);
-    border-radius: var(--r-sm);
-    background:    var(--box-bg);
-    font-size:     12px;
-    white-space:   pre-wrap;
-  }
-
-  .dev-workspace__waiting-note {
-    margin:    0;
-    color:     var(--muted);
-    font-size: 12px;
-  }
-
-  .dev-workspace {
-    display:        flex;
-    flex-direction: column;
-    // The page is the whole area: the rail (or a preview's panel) sizes itself from it.
-    height:         100%;
-    min-height:     0;
-
-    &--message {
-      padding: var(--dev-space-5);
-    }
-
-    // A preview's panel takes the page, as its tab used to.
-    &__preview {
-      flex:       1 1 auto;
-      min-height: 0;
-      min-width:  0;
-      padding:    var(--dev-space-5);
-    }
-  }
-</style>

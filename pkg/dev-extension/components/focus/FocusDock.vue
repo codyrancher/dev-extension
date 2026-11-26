@@ -1,22 +1,11 @@
 <script setup lang="ts">
 /**
  * What else is running, behind one status badge in the deck's top-right corner.
- *
- * The deck is one card at a time on purpose, and the cost of that is losing sight of everything
- * else - four workspaces with agents in them and two Ranchers up, and the view shows you one
- * card. This is the answer to "what else is there" without leaving.
- *
- * It was two badges, Workspaces and Ranchers, in the bottom-left corner on the chat bar's line,
- * where they crowded the bar's first words. Now it is one, in the header: a dot that says the
- * state of the whole - something waiting on you, something broken, something working, all quiet
- * - and a count, and the lists behind it, one section each. The badge says whether to look; the
- * card says what at.
- *
- * Hovered rather than clicked, and it stays while the pointer is on the card, because what is in
- * it is a list of links - a control that exists only while the pointer is on the mark is a
- * control you have to chase. The delays are the dashboard's own hover cards'; see hover-open.ts.
  */
 import { computed, onBeforeUnmount, ref } from 'vue';
+import {
+  Box, Card, Divider, Row, Spacer, Stack, UiBadge, UiChip, UiDot, UiText,
+} from '../../ui';
 import AppIcon from './AppIcon.vue';
 import DevPopover from '../DevPopover.vue';
 import { hoverOpen } from '../hover-open';
@@ -37,12 +26,6 @@ const emit = defineEmits<{
   (e: 'act', value: { row: DockRow; action: string; section: string }): void;
 }>();
 
-/**
- * The destructive action that has been pressed once.
- *
- * Deleting a Rancher takes its cluster and its node with it, and this is a list you open by
- * resting a pointer in a corner - so it asks, the way the card's own merge does.
- */
 const sure = ref('');
 
 function press(section: string, row: DockRow, action: { id: string; danger?: boolean }) {
@@ -60,12 +43,6 @@ function press(section: string, row: DockRow, action: { id: string; danger?: boo
 const open = ref(false);
 const mark = ref<HTMLElement | null>(null);
 
-/*
- * A DevPopover, out of the deck: the deck sets `perspective` on itself and `transform-style:
- * preserve-3d` on the card it is showing, and inside a 3D rendering context what paints on top
- * follows Z position rather than `z-index` - so the card drew over this whatever number it was
- * given. It hangs under the mark, or over it when there is more room above.
- */
 const hover = hoverOpen(() => {
   open.value = true;
 }, () => {
@@ -74,18 +51,12 @@ const hover = hoverOpen(() => {
 
 onBeforeUnmount(hover.cancel);
 
-/** Each section's rows, up first and then the rest: a stopped one is still worth seeing, just not first. */
 const shown = computed(() => props.sections.map((section) => {
   const rows = [...section.rows].sort((a, b) => Number(b.up) - Number(a.up) || a.name.localeCompare(b.name));
 
   return { ...section, rows, live: rows.filter((row) => row.up).length };
 }));
 
-/**
- * The state of everything at once, worst first: something waiting on you, something broken,
- * something working, everything up, nothing up. One dot, so the corner can be read without
- * opening it - and the words beside it say how many of the worst there are.
- */
 const status = computed<{ tone: 'needs' | 'bad' | 'busy' | 'good' | 'muted'; text: string }>(() => {
   const rows = shown.value.flatMap((section) => section.rows);
   const needs = rows.filter((row) => row.tone === 'needs').length;
@@ -105,306 +76,110 @@ const status = computed<{ tone: 'needs' | 'bad' | 'busy' | 'good' | 'muted'; tex
   return { tone: live ? 'good' : 'muted', text: live ? `${ live } running` : 'Nothing running' };
 });
 
-/** The badge's title: every section's count, the way each section's own header says it. */
 const summary = computed(() => shown.value.map((section) => `${ section.label }: ${ section.live } of ${ section.rows.length } up`).join(' · '));
+
+function uiTone(tone?: string): 'accent' | 'error' | 'working' | 'done' | 'muted' {
+  if (tone === 'needs') {
+    return 'accent';
+  }
+  if (tone === 'bad') {
+    return 'error';
+  }
+  if (tone === 'busy') {
+    return 'working';
+  }
+
+  return tone === 'good' ? 'done' : 'muted';
+}
 </script>
 
 <template>
-  <div class="dock" @mouseenter="hover.enter" @mouseleave="hover.leave">
-    <button
-      type="button"
-      class="dock__mark"
-      :class="{ 'dock__mark--on': open }"
+  <Box @mouseenter="hover.enter" @mouseleave="hover.leave">
+    <UiChip
+      ref="mark"
+      size="sm"
+      :selected="open"
       :title="summary"
       :aria-label="`${ label }: ${ status.text }. ${ summary }`"
-      ref="mark"
       :aria-expanded="open ? 'true' : 'false'"
       @click="hover.cancel(); open = !open"
     >
       <AppIcon :name="icon" :size="15" />
-      <span class="dock__dot" :class="`dock__dot--${ status.tone }`" />
-      <!--
-        What it is saying, in words: a dot alone is a thing people press to find out what it means.
-      -->
-      <span class="dock__name">{{ status.text }}</span>
-    </button>
+      <UiDot :tone="uiTone(status.tone)" :pulse="status.tone === 'busy'" />
+      <UiText size="sm">{{ status.text }}</UiText>
+    </UiChip>
 
     <DevPopover
       focus
       role="dialog"
       :aria-label="label"
       :open="open"
-      :anchor="mark"
+      :anchor="(mark as any)?.$el || mark"
       :holds="false"
       @close="open = false"
       @mouseenter="hover.enter"
       @mouseleave="hover.leave"
     >
-      <div class="dock__card">
-        <section v-for="section in shown" :key="section.key" class="dock__section">
-        <header class="dock__head">
-          <span class="dock__title">{{ section.label }}</span>
-          <span class="dock__count">{{ section.live }} of {{ section.rows.length }} up</span>
-        </header>
+      <Box scroll="y" max-width="340px">
+        <Stack gap="3">
+          <template v-for="(section, idx) in shown" :key="section.key">
+            <Divider v-if="idx > 0" />
+            <Stack gap="2">
+              <Row gap="2" align="baseline">
+                <UiText size="sm" weight="semibold">{{ section.label }}</UiText>
+                <Spacer />
+                <UiText size="xs" tone="muted">{{ section.live }} of {{ section.rows.length }} up</UiText>
+              </Row>
 
-        <ul v-if="section.rows.length" class="dock__list">
-          <li v-for="row in section.rows" :key="row.id">
-            <button
-              type="button"
-              class="ws"
-              :class="{ 'ws--here': section.here && (row.id === section.here || row.name === section.here) }"
-              @click="emit('open', { id: row.id, section: section.key })"
-            >
-              <span
-                class="ws__dot"
-                :class="{ 'ws__dot--up': row.up, 'ws__dot--bad': row.bad }"
-              />
-              <span class="ws__name">{{ row.name }}</span>
-              <span v-if="section.here && (row.id === section.here || row.name === section.here)" class="u-badge">this card</span>
-              <span class="ws__state" :class="`ws__state--${ row.tone || 'muted' }`">{{ row.state }}</span>
-            </button>
+              <Stack v-if="section.rows.length" gap="1">
+                <Stack v-for="row in section.rows" :key="row.id" gap="1">
+                  <Card
+                    as="button"
+                    type="button"
+                    row
+                    interactive
+                    pad="2"
+                    gap="2"
+                    :selected="Boolean(section.here && (row.id === section.here || row.name === section.here))"
+                    @click="emit('open', { id: row.id, section: section.key })"
+                  >
+                    <UiDot size="sm" :tone="row.bad ? 'error' : (row.up ? 'done' : 'muted')" />
+                    <UiText size="xs" mono truncate>{{ row.name }}</UiText>
+                    <UiBadge v-if="section.here && (row.id === section.here || row.name === section.here)" size="xs" tone="accent">this card</UiBadge>
+                    <Spacer />
+                    <UiText size="xs" :tone="uiTone(row.tone)">{{ row.state }}</UiText>
+                  </Card>
 
-            <!-- What the sidebar's own rows offer for this thing, in the card where it is listed. -->
-            <span v-if="row.actions && row.actions.length" class="ws__acts">
-              <button
-                v-for="action in row.actions"
-                :key="action.id"
-                type="button"
-                class="ws__act"
-                :class="{ 'ws__act--danger': action.danger, 'ws__act--sure': sure === `${ section.key }:${ row.id }:${ action.id }` }"
-                :title="sure === `${ section.key }:${ row.id }:${ action.id }` ? `${ action.label } — press again` : action.label"
-                @click="press(section.key, row, action)"
-              >
-                <AppIcon :name="(action.icon as never)" :size="12" />
-              </button>
-            </span>
+                  <Row v-if="row.actions && row.actions.length" gap="1">
+                    <UiChip
+                      v-for="action in row.actions"
+                      :key="action.id"
+                      size="xs"
+                      :tone="action.danger ? 'error' : 'default'"
+                      :selected="sure === `${ section.key }:${ row.id }:${ action.id }`"
+                      :title="sure === `${ section.key }:${ row.id }:${ action.id }` ? `${ action.label } — press again` : action.label"
+                      @click="press(section.key, row, action)"
+                    >
+                      <AppIcon :name="(action.icon as never)" :size="12" />
+                    </UiChip>
+                  </Row>
 
-            <!-- What the normal view says about it: what it needs, and the room it has. -->
-            <p v-if="row.note" class="ws__note">{{ row.note }}</p>
-            <div v-if="section.meters && row.room" class="ws__room">
-              <span v-for="meter in row.room" :key="meter.label" class="meter" :title="`${ meter.label }: ${ meter.text }`">
-                <span class="meter__label">{{ meter.label }}</span>
-                <span class="meter__track"><span class="meter__fill" :style="{ width: meter.fill }" /></span>
-                <span class="meter__text">{{ meter.text }}</span>
-              </span>
-            </div>
-          </li>
-        </ul>
+                  <UiText v-if="row.note" as="p" size="xs" tone="muted">{{ row.note }}</UiText>
 
-        <p v-else class="dock__empty">{{ section.empty || 'Nothing here yet.' }}</p>
-        </section>
-      </div>
+                  <Row v-if="section.meters && row.room" gap="3" wrap>
+                    <Row v-for="meter in row.room" :key="meter.label" gap="1" align="center" :title="`${ meter.label }: ${ meter.text }`">
+                      <UiText size="xs" tone="muted">{{ meter.label }}</UiText>
+                      <UiBadge size="xs" tone="done">{{ meter.text }}</UiBadge>
+                    </Row>
+                  </Row>
+                </Stack>
+              </Stack>
+
+              <UiText v-else as="p" size="sm" tone="muted">{{ section.empty || 'Nothing here yet.' }}</UiText>
+            </Stack>
+          </template>
+        </Stack>
+      </Box>
     </DevPopover>
-  </div>
+  </Box>
 </template>
-
-<style scoped>
-/*
- * Placed by the page: the bottom-left corner on the chat bar's line, or the header on a phone.
- * See `.focus__status` in Focus.vue. The card is a DevPopover, on whichever side has the room.
- */
-.dock { position: relative; }
-
-.dock__mark {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  /* 34px: a corner control, and above the 30px the prototype's smallest button sets. */
-  /* The bar's height: these sit on its line and must not be a different size. */
-  height: var(--bar-h, 34px);
-  min-width: 34px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
-  background: color-mix(in srgb, var(--surface) 86%, transparent);
-  color: var(--text-muted);
-  cursor: pointer;
-  backdrop-filter: blur(8px);
-  transition: color var(--fast), border-color var(--fast), background var(--fast);
-}
-
-.dock__mark:hover,
-.dock__mark--on { border-color: var(--accent); color: var(--text); background: var(--surface); }
-
-.dock__name { color: var(--text-dim); font-size: var(--t-sm); white-space: nowrap; }
-
-/* The state of the whole, worst first: see `status`. The tones are the sidebar rows' own. */
-.dock__dot {
-  flex: 0 0 auto;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--text-faint);
-}
-
-.dock__dot--needs { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
-.dock__dot--bad { background: var(--danger); }
-.dock__dot--busy { background: var(--kind-agent, var(--success)); animation: dock-pulse 1.6s ease-in-out infinite; }
-.dock__dot--good { background: var(--success); }
-
-@keyframes dock-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .dock__dot--busy { animation: none; }
-}
-
-/* A rule between the sections, and the sections' own scroll: the card scrolls as one. */
-.dock__section + .dock__section {
-  margin-top: var(--s3);
-  padding-top: var(--s3);
-  border-top: 1px solid var(--border);
-}
-
-/* The surface is DevPopover's; this is how wide the list is. */
-.dock__card { width: min(340px, 78vw); }
-
-.dock__head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--s2);
-  margin-bottom: var(--s2);
-}
-
-.dock__title { color: var(--text); font-size: var(--t-sm); font-weight: 650; }
-.dock__count { margin-left: auto; color: var(--text-faint); font-size: var(--t-xs); }
-
-/* Never taller than the room its side has; the rest scrolls, as one list of sections. */
-.dock__card { max-height: min(70vh, calc(100vh - 96px)); display: flex; flex-direction: column; overflow-y: auto; }
-
-.dock__list {
-  /*
-   * The state dot's width, declared where all three things that depend on it can see it: the
-   * dot itself and the two lines that hang under a row and indent past it. The 7 was written
-   * out in three places, so the indent could drift off the dot by anybody changing one.
-   */
-  --ws-dot: 7px;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-/*
- * Never squeezed.
- *
- * A flex item shrinks by default, and a scrolling column of forty of them hands each one less
- * height than its content needs - so the rows collapse into each other and their text draws over
- * the row below, which is what the file tree was doing. Pinning the row is what makes the column
- * scroll instead of compressing. The same mistake, and the same fix, as the card's own header.
- */
-.ws {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  width: 100%;
-  min-height: 30px;
-  padding: 0 var(--s2);
-  border: 0;
-  border-radius: var(--r-sm);
-  background: none;
-  color: var(--text-dim);
-  font: inherit;
-  font-size: var(--t-sm);
-  text-align: left;
-  cursor: pointer;
-}
-
-.ws:hover { background: var(--surface-raised); color: var(--text); }
-.ws--here { background: var(--accent-wash); color: var(--text); }
-
-.ws__dot {
-  flex: 0 0 auto;
-  width: var(--ws-dot);
-  height: var(--ws-dot);
-  border-radius: 50%;
-  background: var(--text-faint);
-}
-
-.ws__dot--up { background: var(--success); }
-.ws__dot--bad { background: var(--danger); }
-
-.ws__name {
-  min-width: 0;
-  overflow: hidden;
-  font-family: var(--mono);
-  font-size: var(--t-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ws__state { margin-left: auto; flex: 0 0 auto; color: var(--text-faint); font-size: var(--t-xs); }
-
-/* ── What you can do to a row ─────────────────────────────────────────────────────────────── */
-.ws__acts {
-  display: flex;
-  gap: 2px;
-  /* `--ws-dot`, which `.dock__list` declares for exactly this: the 7 was written out in three
-     places, and this was the third one still writing it out. */
-  padding: 0 var(--s2) var(--s2) calc(var(--ws-dot) + var(--s2));
-}
-
-.ws__act {
-  display: grid;
-  place-items: center;
-  /* 30px, the smallest the prototype presses. A 20px icon button in a popover is a dare. */
-  width: 30px;
-  height: 30px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: color var(--fast), border-color var(--fast), background var(--fast);
-}
-
-.ws__act:hover { border-color: var(--accent); color: var(--text); }
-.ws__act--danger:hover { border-color: var(--danger); color: var(--danger); }
-
-/* Pressed once: the next press does it. */
-.ws__act--sure {
-  border-color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 16%, transparent);
-  color: var(--danger);
-}
-
-/* The tones the sidebar's own rows use, so a state reads the same in both places. */
-.ws__state--busy { color: var(--kind-agent, var(--text-dim)); }
-.ws__state--needs { color: var(--accent); font-weight: 600; }
-.ws__state--bad { color: var(--danger); }
-.ws__state--good { color: var(--success); }
-
-/* What it needs, in the words the sidebar uses. */
-.ws__note {
-  margin: 0 0 var(--s2);
-  padding: 0 var(--s2) 0 calc(var(--ws-dot) + var(--s2));
-  color: var(--text-muted);
-  font-size: var(--t-xs);
-  line-height: 1.45;
-}
-
-/* ── The room, for the things that have any ───────────────────────────────────────────────── */
-.ws__room { display: flex; gap: var(--s3); padding: 0 var(--s2) var(--s2) calc(var(--ws-dot) + var(--s2)); }
-
-.meter { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.meter__label { color: var(--text-faint); font-size: var(--t-2xs); }
-
-.meter__track {
-  width: 46px;
-  height: 4px;
-  border-radius: var(--r-pill);
-  background: var(--surface-raised);
-  overflow: hidden;
-}
-
-.meter__fill { display: block; height: 100%; background: var(--success); }
-.meter__text { color: var(--text-muted); font-size: var(--t-2xs); font-variant-numeric: tabular-nums; }
-
-.dock__empty { margin: 0; color: var(--text-muted); font-size: var(--t-sm); line-height: 1.5; }
-
-</style>

@@ -2,19 +2,14 @@
 // Making or changing an automation: what it does - an agent conversation or a script - and what
 // sets it off. dev-api runs it (agent-defs.ts says how); constraints on an event trigger are tried
 // here, in the browser, against the events already recorded, before anything is saved.
-import { Banner } from '@components/Banner';
 import AsyncButton from '@shell/components/AsyncButton';
 import LabeledSelect from '@shell/components/form/LabeledSelect';
 import { LabeledInput } from '@components/Form/LabeledInput';
-import { Checkbox } from '@components/Form/Checkbox';
-import { RcButton } from '@components/RcButton';
-import DevModal from '../components/DevModal.vue';
 import ScriptEditor from '../components/ScriptEditor.vue';
-import Page from '../design/Page.vue';
-import Section from '../design/Section.vue';
-import Card from '../design/Card.vue';
-import Stack from '../design/Stack.vue';
 import EventOutcomes from '../components/automations/EventOutcomes.vue';
+import {
+  Box, Card, Divider, Grid, Page, Row, Section, Stack, UiBanner, UiButton, UiCheckbox, UiChip, UiCode, UiDot, UiIcon, UiLink, UiModal, UiText, UiTextarea
+} from '../ui';
 import {
   getAgent, saveAgent, validName, cronValid, CRON_PRESETS, triggersOf, compileFilter, filterError, PROMPT_KEYS
 } from '../agent-defs';
@@ -117,7 +112,7 @@ export default {
   name: 'AgentEdit',
 
   components: {
-    Banner, AsyncButton, LabeledSelect, LabeledInput, Checkbox, RcButton, DevModal, Page, Section, Card, Stack, ScriptEditor, EventOutcomes
+    AsyncButton, Box, Card, Divider, EventOutcomes, Grid, LabeledInput, LabeledSelect, Page, Row, ScriptEditor, Section, Stack, UiBanner, UiButton, UiCheckbox, UiChip, UiCode, UiDot, UiIcon, UiLink, UiModal, UiText, UiTextarea
   },
 
   data() {
@@ -471,7 +466,7 @@ export default {
     complete(name) {
       this.def.prompt = `/${ name } `;
       this.$nextTick(() => {
-        const el = this.$refs.prompt;
+        const el = this.$refs.prompt?.$el || this.$refs.prompt;
 
         if (el) {
           el.focus();
@@ -604,9 +599,8 @@ export default {
   <Page
     :title="editing ? `Edit ${ def.name }` : 'New automation'"
     lede="Configure what this automation runs and which events or schedules trigger it."
-    class="agent-edit"
   >
-    <Banner
+    <UiBanner
       v-if="error"
       color="error"
       :label="error"
@@ -646,8 +640,8 @@ export default {
           placeholder="Reviews every PR that asks for me, first thing."
           :min-height="40"
         />
-        <Checkbox
-          v-model:value="def.enabled"
+        <UiCheckbox
+          v-model="def.enabled"
           label="Enabled - a disabled automation keeps its definition and history and starts nothing"
           data-testid="automation-enabled"
         />
@@ -658,119 +652,176 @@ export default {
         title="What it does"
         icon="icon-code"
       >
-        <div
-          class="agent-edit__kinds"
+        <Grid
+          min-col-width="260px"
+          gap="3"
           role="radiogroup"
           aria-label="What it does"
         >
           <Card
-            as="label"
+            as="button"
+            type="button"
+            role="radio"
+            :aria-checked="def.action === 'agent'"
             row
             interactive
             :selected="def.action === 'agent'"
             pad="3"
             gap="2"
-            class="agent-edit__kind"
+            data-testid="automation-kind-agent"
+            @click="def.action = 'agent'"
           >
-            <input
-              v-model="def.action"
-              type="radio"
-              value="agent"
-              data-testid="automation-kind-agent"
-            >
-            <span><strong>An agent</strong> - a conversation in the agents drawer, opened with a prompt or a skill</span>
+            <UiDot :tone="def.action === 'agent' ? 'accent' : 'muted'" />
+            <UiText size="sm">
+              <UiText weight="bold">
+                An agent
+              </UiText> - a conversation in the agents drawer, opened with a prompt or a skill
+            </UiText>
           </Card>
           <Card
-            as="label"
+            as="button"
+            type="button"
+            role="radio"
+            :aria-checked="def.action === 'script'"
             row
             interactive
             :selected="def.action === 'script'"
             pad="3"
             gap="2"
-            class="agent-edit__kind"
+            data-testid="automation-kind-script"
+            @click="def.action = 'script'"
           >
-            <input
-              v-model="def.action"
-              type="radio"
-              value="script"
-              data-testid="automation-kind-script"
-            >
-            <span><strong>A script</strong> - run in the agent pod, with gh, git, kubectl and claude to hand</span>
+            <UiDot :tone="def.action === 'script' ? 'accent' : 'muted'" />
+            <UiText size="sm">
+              <UiText weight="bold">
+                A script
+              </UiText> - run in the agent pod, with gh, git, kubectl and claude to hand
+            </UiText>
           </Card>
-        </div>
+        </Grid>
 
         <template v-if="def.action === 'script'">
-          <label class="agent-edit__label">Script - bash, unless it starts with <code>#!</code>. The event is on stdin as JSON; its output is the run's log, and its last line is the run's summary.</label>
+          <UiText
+            as="label"
+            size="sm"
+            tone="muted"
+          >
+            Script - bash, unless it starts with <UiCode>#!</UiCode>. The event is on stdin as JSON; its output is the run's log, and its last line is the run's summary.
+          </UiText>
           <ScriptEditor
             v-model:value="def.script"
             data-testid="automation-script"
           />
           <template v-if="!def.script.trim()">
-            <p class="text-muted agent-edit__hint">
+            <UiText
+              as="p"
+              size="sm"
+              tone="muted"
+            >
               For example:
-            </p>
-            <pre class="agent-edit__example">{{ SCRIPT_EXAMPLE }}</pre>
+            </UiText>
+            <UiCode block>
+              {{ SCRIPT_EXAMPLE }}
+            </UiCode>
           </template>
-          <div class="agent-edit__row agent-edit__timeout">
-            <LabeledInput
-              v-model:value="def.timeoutSec"
-              type="number"
-              label="Time limit (seconds)"
-              :min="5"
-              :max="SCRIPT_TIMEOUT_MAX_S"
-            />
-            <p class="text-muted agent-edit__hint">
-              Set for it: <code>EVENT_FILE</code>, <code>EVENT_ID</code>, <code>EVENT_SOURCE</code>, <code>EVENT_NAME</code>, <code>EVENT_SUBJECT</code>, <code>EVENT_TITLE</code>, <code>EVENT_URL</code>, <code>EVENT_ACTOR</code>, <code>EVENT_WORKSPACE</code>, <code>TEAM</code>, <code>TRIGGER</code>, <code>RUN_ID</code>, <code>RUN_DIR</code> and <code>DEV_API</code>. It runs as the pane user, from <code>/workspace/conversations</code>.
-            </p>
-          </div>
+          <Stack gap="2">
+            <Box max-width="200px">
+              <LabeledInput
+                v-model:value="def.timeoutSec"
+                type="number"
+                label="Time limit (seconds)"
+                :min="5"
+                :max="SCRIPT_TIMEOUT_MAX_S"
+              />
+            </Box>
+            <UiText
+              as="p"
+              size="sm"
+              tone="muted"
+            >
+              Set for it: <UiCode>EVENT_FILE</UiCode>, <UiCode>EVENT_ID</UiCode>, <UiCode>EVENT_SOURCE</UiCode>, <UiCode>EVENT_NAME</UiCode>, <UiCode>EVENT_SUBJECT</UiCode>, <UiCode>EVENT_TITLE</UiCode>, <UiCode>EVENT_URL</UiCode>, <UiCode>EVENT_ACTOR</UiCode>, <UiCode>EVENT_WORKSPACE</UiCode>, <UiCode>TEAM</UiCode>, <UiCode>TRIGGER</UiCode>, <UiCode>RUN_ID</UiCode>, <UiCode>RUN_DIR</UiCode> and <UiCode>DEV_API</UiCode>. It runs as the pane user, from <UiCode>/workspace/conversations</UiCode>.
+            </UiText>
+          </Stack>
         </template>
         <template v-else-if="def.action === 'agent'">
-          <div class="agent-edit__prompt-head">
-            <label class="agent-edit__label">Prompt - what the conversation opens with; start with <code>/</code> for a skill</label>
-            <span
-              v-if="command"
-              class="agent-edit__command"
-              :class="{ 'agent-edit__command--known': known, 'agent-edit__command--unknown': !known && !typing }"
+          <Row
+            gap="3"
+            align="baseline"
+            wrap
+          >
+            <UiText
+              as="label"
+              size="sm"
+              tone="muted"
             >
-              <a
-                v-if="known"
-                href="#"
-                :title="`Read the ${ command } skill`"
-                data-testid="agent-skill-link"
-                @click.prevent="showSkill(command)"
-              >/{{ command }}</a>
-              <template v-else-if="!typing">/{{ command }} is not a skill the agents have</template>
-            </span>
-          </div>
-          <div class="agent-edit__prompt-wrap">
-            <textarea
+              Prompt - what the conversation opens with; start with <UiCode>/</UiCode> for a skill
+            </UiText>
+            <UiLink
+              v-if="command && known"
+              href="#"
+              :title="`Read the ${ command } skill`"
+              data-testid="agent-skill-link"
+              @click.prevent="showSkill(command)"
+            >
+              <UiText
+                size="sm"
+                weight="semibold"
+                tone="done"
+                mono
+              >
+                /{{ command }}
+              </UiText>
+            </UiLink>
+            <UiText
+              v-else-if="command && !typing"
+              size="sm"
+              tone="error"
+              mono
+            >
+              /{{ command }} is not a skill the agents have
+            </UiText>
+          </Row>
+          <Stack gap="2">
+            <UiTextarea
               ref="prompt"
               v-model="def.prompt"
-              class="agent-edit__prompt"
-              :class="{ 'agent-edit__prompt--skill': known }"
-              rows="6"
-              placeholder="/my-pr-full-review Review rancher/dashboard PR #<n> - harness portal context, file through $CLAUDE_HARNESS_API/my-work/pr/<n>."
+              mono
+              :rows="6"
+              placeholder="/my-pr-full-review Review rancher/dashboard PR #&lt;n&gt; - harness portal context, file through $CLAUDE_HARNESS_API/my-work/pr/&lt;n&gt;."
               data-testid="agent-prompt"
               @keydown="onKey"
             />
-            <ul
+            <Box
               v-if="suggestions.length"
-              class="agent-edit__suggest"
+              pad="2"
+              tone="surface"
+              bordered
+              radius="ctl"
               data-testid="agent-suggest"
             >
-              <li
-                v-for="(name, i) in suggestions"
-                :key="name"
-                :class="{ 'agent-edit__suggest--on': i === cursor }"
-                @mousedown.prevent="complete(name)"
+              <Row
+                gap="2"
+                wrap
               >
-                /{{ name }}
-              </li>
-            </ul>
-          </div>
-          <p class="text-muted agent-edit__hint">
-            On an event, the prompt can name it: <code>{{ placeholder('event.subject') }}</code>, <code>{{ placeholder('event.title') }}</code>, <code>{{ placeholder('event.url') }}</code>, <code>{{ placeholder('payload.comment.body') }}</code> - any path into the event - and <code>{{ placeholder('event.file') }}</code> is a file holding all of it.
-          </p>
+                <UiChip
+                  v-for="(name, i) in suggestions"
+                  :key="name"
+                  :selected="i === cursor"
+                  size="sm"
+                  @mousedown.prevent="complete(name)"
+                >
+                  /{{ name }}
+                </UiChip>
+              </Row>
+            </Box>
+          </Stack>
+          <UiText
+            as="p"
+            size="sm"
+            tone="muted"
+          >
+            On an event, the prompt can name it: <UiCode>{{ placeholder('event.subject') }}</UiCode>, <UiCode>{{ placeholder('event.title') }}</UiCode>, <UiCode>{{ placeholder('event.url') }}</UiCode>, <UiCode>{{ placeholder('payload.comment.body') }}</UiCode> - any path into the event - and <UiCode>{{ placeholder('event.file') }}</UiCode> is a file holding all of it.
+          </UiText>
         </template>
       </Section>
 
@@ -779,259 +830,370 @@ export default {
         title="What sets it off"
         icon="icon-play"
       >
-        <p class="agent-edit__always">
-          <i class="icon icon-checkmark" /> By hand, always: Run now on the Automations tab, or Run an automation on this on any event in the log
-        </p>
+        <Row
+          gap="2"
+          align="center"
+        >
+          <UiIcon
+            name="icon-checkmark"
+            tone="done"
+            size="sm"
+          />
+          <UiText>By hand, always: Run now on the Automations tab, or Run an automation on this on any event in the log</UiText>
+        </Row>
 
         <!-- Each trigger is its checkbox, and while it is ticked its fields, set in under it. -->
-        <div class="agent-edit__trigger">
-          <Checkbox
-            v-model:value="on.event"
+        <Divider />
+        <Stack gap="2">
+          <UiCheckbox
+            v-model="on.event"
             label="On an event - a workspace's stage moving, or something happening on an issue or PR you are part of"
             data-testid="automation-on-event"
           />
-          <div
+          <Box
             v-if="on.event"
-            class="agent-edit__trigger-body"
+            pad="4"
+            tone="sunk"
+            bordered
+            radius="ctl"
           >
-            <div class="agent-edit__row">
-              <LabeledSelect
-                v-model:value="evt.source"
-                :options="sourceOptions"
-                label="From"
-                class="agent-edit__source"
+            <Stack gap="3">
+              <Grid
+                min-col-width="220px"
+                gap="3"
+                align="end"
+              >
+                <LabeledSelect
+                  v-model:value="evt.source"
+                  :options="sourceOptions"
+                  label="From"
+                />
+                <!--
+                  Taggable only while what is typed has a *, so a wildcard - pr.*, *.closed - is kept like a
+                  name, and Enter on "work" takes workspace.cost-update rather than a tag called "work".
+                -->
+                <LabeledSelect
+                  v-model:value="pickedNames"
+                  :options="knownNames"
+                  :multiple="true"
+                  :taggable="nameSearch.includes('*')"
+                  :searchable="true"
+                  :selectable="(name) => !covered(name)"
+                  label="Events - * for any part; none for all"
+                  placeholder="Pick, or type a wildcard such as pr.*"
+                  data-testid="automation-event-names"
+                  @search="(q) => nameSearch = q || ''"
+                />
+              </Grid>
+              <UiText
+                v-if="sourceMismatch"
+                as="p"
+                size="sm"
+                tone="error"
+                data-testid="automation-source-mismatch"
+              >
+                {{ sourceMismatch }}
+              </UiText>
+              <Grid
+                min-col-width="220px"
+                gap="3"
+                align="end"
+              >
+                <LabeledSelect
+                  v-model:value="pickedRepos"
+                  :options="repoOptions"
+                  :multiple="true"
+                  :taggable="true"
+                  :searchable="true"
+                  label="Repositories - only these; none for all"
+                  placeholder="rancher/dashboard, rancher/ui-*"
+                  data-testid="automation-event-repos"
+                />
+                <LabeledSelect
+                  v-model:value="pickedAuthors"
+                  :options="authorOptions"
+                  :multiple="true"
+                  :taggable="true"
+                  :searchable="true"
+                  label="Authors - only work by these people; none for anyone"
+                  placeholder="A GitHub login"
+                  data-testid="automation-event-authors"
+                />
+              </Grid>
+              <UiText
+                as="label"
+                size="sm"
+                tone="muted"
+              >
+                Constraints - one JavaScript expression per line, and every one must hold. They read <UiCode>event</UiCode> (<UiCode>e</UiCode>), its <UiCode>payload</UiCode> (<UiCode>p</UiCode>) and <UiCode>me</UiCode>, your GitHub login.
+              </UiText>
+              <ScriptEditor
+                v-model:value="evt.condition"
+                mode="javascript"
+                compact
+                :invalid="!!eventProblem"
+                data-testid="automation-constraints"
               />
-              <!--
-                Taggable only while what is typed has a *, so a wildcard - pr.*, *.closed - is kept like a
-                name, and Enter on "work" takes workspace.cost-update rather than a tag called "work".
-              -->
-              <LabeledSelect
-                v-model:value="pickedNames"
-                :options="knownNames"
-                :multiple="true"
-                :taggable="nameSearch.includes('*')"
-                :searchable="true"
-                :selectable="(name) => !covered(name)"
-                label="Events - * for any part; none for all"
-                placeholder="Pick, or type a wildcard such as pr.*"
-                data-testid="automation-event-names"
-                @search="(q) => nameSearch = q || ''"
-              />
-            </div>
-            <p
-              v-if="sourceMismatch"
-              class="agent-edit__bad"
-              data-testid="automation-source-mismatch"
-            >
-              {{ sourceMismatch }}
-            </p>
-            <div class="agent-edit__row">
-              <LabeledSelect
-                v-model:value="pickedRepos"
-                :options="repoOptions"
-                :multiple="true"
-                :taggable="true"
-                :searchable="true"
-                label="Repositories - only these; none for all"
-                placeholder="rancher/dashboard, rancher/ui-*"
-                data-testid="automation-event-repos"
-              />
-              <LabeledSelect
-                v-model:value="pickedAuthors"
-                :options="authorOptions"
-                :multiple="true"
-                :taggable="true"
-                :searchable="true"
-                label="Authors - only work by these people; none for anyone"
-                placeholder="A GitHub login"
-                data-testid="automation-event-authors"
-              />
-            </div>
-            <label class="agent-edit__label">Constraints - one JavaScript expression per line, and every one must hold. They read <code>event</code> (<code>e</code>), its <code>payload</code> (<code>p</code>) and <code>me</code>, your GitHub login.</label>
-            <ScriptEditor
-              v-model:value="evt.condition"
-              mode="javascript"
-              compact
-              :invalid="!!eventProblem"
-              data-testid="automation-constraints"
-            />
-            <p
-              v-if="eventProblem"
-              class="agent-edit__bad"
-            >
-              {{ eventProblem }}
-            </p>
-            <template v-if="!evt.condition.trim()">
-              <p class="text-muted agent-edit__hint">
-                For example:
-              </p>
-              <pre class="agent-edit__example">!p.self
+              <UiText
+                v-if="eventProblem"
+                as="p"
+                size="sm"
+                tone="error"
+              >
+                {{ eventProblem }}
+              </UiText>
+              <template v-if="!evt.condition.trim()">
+                <UiText
+                  as="p"
+                  size="sm"
+                  tone="muted"
+                >
+                  For example:
+                </UiText>
+                <UiCode block>!p.self
 p.comment.author !== 'dependabot[bot]'
 e.workspace !== ''
-p.labels.includes('QA/manual-test')</pre>
-            </template>
-            <div class="agent-edit__row agent-edit__try">
-              <AsyncButton
-                mode="apply"
-                action-color="role-secondary"
-                action-label="Try it on recent events"
-                waiting-label="Trying"
-                success-label="Tried"
-                size="sm"
-                data-testid="automation-try"
-                @click="async (done) => { await tryEvents(); done(!(triedEvents && triedEvents.error)); }"
+p.labels.includes('QA/manual-test')</UiCode>
+              </template>
+              <Row
+                gap="3"
+                align="center"
+                wrap
+              >
+                <AsyncButton
+                  mode="apply"
+                  action-color="role-secondary"
+                  action-label="Try it on recent events"
+                  waiting-label="Trying"
+                  success-label="Tried"
+                  size="sm"
+                  data-testid="automation-try"
+                  @click="async (done) => { await tryEvents(); done(!(triedEvents && triedEvents.error)); }"
+                />
+                <UiText
+                  v-if="triedEvents && triedEvents.error"
+                  size="sm"
+                  tone="error"
+                >
+                  {{ triedEvents.error }}
+                </UiText>
+                <UiText
+                  v-else-if="triedEvents"
+                  size="sm"
+                  tone="muted"
+                  data-testid="automation-try-result"
+                >
+                  Of the last {{ triedEvents.total }} events, {{ triedEvents.reached }} {{ triedEvents.reached === 1 ? 'is' : 'are' }} ones it listens to, and {{ triedEvents.ran }} would have run it.
+                </UiText>
+              </Row>
+              <EventOutcomes
+                v-if="triedEvents && triedEvents.rows && triedEvents.rows.length"
+                :rows="triedEvents.rows"
               />
-              <span
-                v-if="triedEvents && triedEvents.error"
-                class="agent-edit__bad"
-              >{{ triedEvents.error }}</span>
-              <span
-                v-else-if="triedEvents"
-                class="text-muted agent-edit__hint"
-                data-testid="automation-try-result"
-              >Of the last {{ triedEvents.total }} events, {{ triedEvents.reached }} {{ triedEvents.reached === 1 ? 'is' : 'are' }} ones it listens to, and {{ triedEvents.ran }} would have run it.</span>
-            </div>
-            <EventOutcomes
-              v-if="triedEvents && triedEvents.rows && triedEvents.rows.length"
-              :rows="triedEvents.rows"
-            />
-            <p class="text-muted agent-edit__hint">
-              Every event it listens to is put to it as it is recorded, and the Events tab shows what happened: that it ran, or which constraint stopped it. At most three runs start from one batch of events. A muted workspace's events start nothing.
-            </p>
-          </div>
-        </div>
-        <div class="agent-edit__trigger">
-          <Checkbox
-            v-model:value="on.cron"
+              <UiText
+                as="p"
+                size="sm"
+                tone="muted"
+              >
+                Every event it listens to is put to it as it is recorded, and the Events tab shows what happened: that it ran, or which constraint stopped it. At most three runs start from one batch of events. A muted workspace's events start nothing.
+              </UiText>
+            </Stack>
+          </Box>
+        </Stack>
+
+        <Divider />
+        <Stack gap="2">
+          <UiCheckbox
+            v-model="on.cron"
             label="On a schedule"
           />
-          <div
+          <Box
             v-if="on.cron"
-            class="agent-edit__trigger-body"
+            pad="4"
+            tone="sunk"
+            bordered
+            radius="ctl"
           >
-            <LabeledInput
-              v-model:value="cron"
-              :label="`Schedule (cron, five fields, in ${ tz })`"
-              placeholder="0 9 * * 1-5"
-            />
-            <div class="agent-edit__presets">
-              <button
-                v-for="p in CRON_PRESETS"
-                :key="p.cron"
-                type="button"
-                class="agent-edit__preset"
-                :class="{ 'agent-edit__preset--on': cron.trim() === p.cron }"
-                @click="preset(p.cron)"
+            <Stack gap="3">
+              <LabeledInput
+                v-model:value="cron"
+                :label="`Schedule (cron, five fields, in ${ tz })`"
+                placeholder="0 9 * * 1-5"
+              />
+              <Row
+                gap="2"
+                wrap
               >
-                {{ p.label }}
-              </button>
-            </div>
-            <p class="text-muted agent-edit__hint">
-              Kept by the in-cluster API, in the zone this browser is in, so it runs whether or not a dashboard is open.
-            </p>
-          </div>
-        </div>
-        <div class="agent-edit__trigger">
-          <Checkbox
-            v-model:value="on.api"
+                <UiChip
+                  v-for="p in CRON_PRESETS"
+                  :key="p.cron"
+                  :selected="cron.trim() === p.cron"
+                  size="sm"
+                  @click="preset(p.cron)"
+                >
+                  {{ p.label }}
+                </UiChip>
+              </Row>
+              <UiText
+                as="p"
+                size="sm"
+                tone="muted"
+              >
+                Kept by the in-cluster API, in the zone this browser is in, so it runs whether or not a dashboard is open.
+              </UiText>
+            </Stack>
+          </Box>
+        </Stack>
+
+        <Divider />
+        <Stack gap="2">
+          <UiCheckbox
+            v-model="on.api"
             label="On an API call"
           />
-          <div
+          <Box
             v-if="on.api"
-            class="agent-edit__trigger-body"
+            pad="4"
+            tone="sunk"
+            bordered
+            radius="ctl"
           >
-            <pre class="agent-edit__code">curl -s -X POST {{ apiUrl }} -H 'Content-Type: application/json' -d '{"note":"why"}'</pre>
-            <p class="text-muted agent-edit__hint">
-              Anything in the cluster can call it. The run starts at once.
-            </p>
-          </div>
-        </div>
-        <div class="agent-edit__trigger">
-          <Checkbox
-            v-model:value="on.resource"
+            <Stack gap="3">
+              <UiCode block>
+                curl -s -X POST {{ apiUrl }} -H 'Content-Type: application/json' -d '{"note":"why"}'
+              </UiCode>
+              <UiText
+                as="p"
+                size="sm"
+                tone="muted"
+              >
+                Anything in the cluster can call it. The run starts at once.
+              </UiText>
+            </Stack>
+          </Box>
+        </Stack>
+
+        <Divider />
+        <Stack gap="2">
+          <UiCheckbox
+            v-model="on.resource"
             label="When a resource changes"
           />
-          <div
+          <Box
             v-if="on.resource"
-            class="agent-edit__trigger-body"
+            pad="4"
+            tone="sunk"
+            bordered
+            radius="ctl"
           >
-            <div class="agent-edit__row">
-              <LabeledInput
-                v-model:value="resource.type"
-                label="Resource type"
-                placeholder="management.cattle.io.cluster"
-                data-testid="agent-resource-type"
-              />
-              <LabeledInput
-                v-model:value="resource.namespace"
-                label="Namespace (optional)"
-              />
-              <LabeledSelect
-                v-model:value="resource.event"
-                :options="EVENTS"
-                label="On"
-              />
-            </div>
-            <label class="agent-edit__label">Which of them - a JavaScript expression over <code>resource</code> (or <code>r</code>) and <code>event</code>. Empty means all of them, for example <code>r.spec.displayName === 'prod'</code>.</label>
-            <ScriptEditor
-              v-model:value="resource.filter"
-              mode="javascript"
-              compact
-              :invalid="!!filterProblem"
-              data-testid="agent-filter"
-            />
-            <p
-              v-if="filterProblem"
-              class="agent-edit__bad"
-              data-testid="agent-filter-error"
-            >
-              {{ filterProblem }}
-            </p>
-            <div class="agent-edit__row agent-edit__try">
-              <AsyncButton
-                mode="apply"
-                action-color="role-secondary"
-                action-label="Test it"
-                waiting-label="Listing"
-                success-label="Listed"
+            <Stack gap="3">
+              <Grid
+                min-col-width="220px"
+                gap="3"
+                align="end"
+              >
+                <LabeledInput
+                  v-model:value="resource.type"
+                  label="Resource type"
+                  placeholder="management.cattle.io.cluster"
+                  data-testid="agent-resource-type"
+                />
+                <LabeledInput
+                  v-model:value="resource.namespace"
+                  label="Namespace (optional)"
+                />
+                <LabeledSelect
+                  v-model:value="resource.event"
+                  :options="EVENTS"
+                  label="On"
+                />
+              </Grid>
+              <UiText
+                as="label"
                 size="sm"
-                :disabled="!resource.type.trim()"
-                data-testid="agent-filter-test"
-                @click="testFilter"
+                tone="muted"
+              >
+                Which of them - a JavaScript expression over <UiCode>resource</UiCode> (or <UiCode>r</UiCode>) and <UiCode>event</UiCode>. Empty means all of them, for example <UiCode>r.spec.displayName === 'prod'</UiCode>.
+              </UiText>
+              <ScriptEditor
+                v-model:value="resource.filter"
+                mode="javascript"
+                compact
+                :invalid="!!filterProblem"
+                data-testid="agent-filter"
               />
-              <span
-                v-if="tried && tried.error"
-                class="agent-edit__bad"
-              >{{ tried.error }}</span>
-              <span
-                v-else-if="tried"
-                class="text-muted agent-edit__hint"
-                data-testid="agent-filter-result"
-              >{{ tried.hits }} of {{ tried.total }} match now<template v-if="tried.names.length">: <code>{{ tried.names.join(', ') }}</code></template></span>
-            </div>
-            <Checkbox
-              v-model:value="resource.edge"
-              label="Only when it starts matching, rather than on every change while it matches"
-            />
-            <p class="text-muted agent-edit__hint">
-              Watched by the in-cluster API, live, whether or not a dashboard is open; the filter reads the resource as Kubernetes returns it. Nothing fires the first time a type is looked at: that pass records what is already there, and after a restart what changed in between still fires. Each change that fires is in the Events log. The prompt can carry <code
-                v-for="k in PROMPT_KEYS"
-                :key="k"
-                class="agent-edit__key"
-              >{{ placeholder(k) }}</code>, filled with what changed. At most three runs start in any twenty seconds.
-            </p>
-          </div>
-        </div>
+              <UiText
+                v-if="filterProblem"
+                as="p"
+                size="sm"
+                tone="error"
+                data-testid="agent-filter-error"
+              >
+                {{ filterProblem }}
+              </UiText>
+              <Row
+                gap="3"
+                align="center"
+                wrap
+              >
+                <AsyncButton
+                  mode="apply"
+                  action-color="role-secondary"
+                  action-label="Test it"
+                  waiting-label="Listing"
+                  success-label="Listed"
+                  size="sm"
+                  :disabled="!resource.type.trim()"
+                  data-testid="agent-filter-test"
+                  @click="testFilter"
+                />
+                <UiText
+                  v-if="tried && tried.error"
+                  size="sm"
+                  tone="error"
+                >
+                  {{ tried.error }}
+                </UiText>
+                <UiText
+                  v-else-if="tried"
+                  size="sm"
+                  tone="muted"
+                  data-testid="agent-filter-result"
+                >
+                  {{ tried.hits }} of {{ tried.total }} match now<template v-if="tried.names.length">: <UiCode>{{ tried.names.join(', ') }}</UiCode></template>
+                </UiText>
+              </Row>
+              <UiCheckbox
+                v-model="resource.edge"
+                label="Only when it starts matching, rather than on every change while it matches"
+              />
+              <UiText
+                as="p"
+                size="sm"
+                tone="muted"
+              >
+                Watched by the in-cluster API, live, whether or not a dashboard is open; the filter reads the resource as Kubernetes returns it. Nothing fires the first time a type is looked at: that pass records what is already there, and after a restart what changed in between still fires. Each change that fires is in the Events log. The prompt can carry <template
+                  v-for="(k, idx) in PROMPT_KEYS"
+                  :key="k"
+                ><UiCode>{{ placeholder(k) }}</UiCode><template v-if="idx < PROMPT_KEYS.length - 1">&nbsp;</template></template>, filled with what changed. At most three runs start in any twenty seconds.
+              </UiText>
+            </Stack>
+          </Box>
+        </Stack>
       </Section>
 
       <!-- Held at the foot of the page's scrolling frame, so Save is in reach from anywhere in a long form. -->
-      <div class="agent-edit__actions">
-        <RcButton
+      <Divider />
+      <Row
+        gap="3"
+        justify="end"
+      >
+        <UiButton
           variant="tertiary"
           @click="$router.push(backTo)"
         >
           Cancel
-        </RcButton>
+        </UiButton>
         <AsyncButton
           mode="edit"
           :action-label="editing ? 'Save' : 'Create'"
@@ -1039,171 +1201,19 @@ p.labels.includes('QA/manual-test')</pre>
           success-label="Saved"
           @click="save"
         />
-      </div>
+      </Row>
     </Stack>
 
-    <DevModal
+    <UiModal
       v-if="doc"
       size="wide"
       :title="`/${ doc.name }`"
       subtitle="the skill, as the agents carry it"
       @close="doc = null"
     >
-      <pre class="agent-edit__modal-body">{{ doc.text }}</pre>
-    </DevModal>
+      <UiCode block>
+        {{ doc.text }}
+      </UiCode>
+    </UiModal>
   </Page>
 </template>
-
-<style lang="scss" scoped>
-.agent-edit {
-  // The frame grows with the form and Rancher's main scrolls it, so a frame that clipped its own
-  // overflow would be the sticky action bar's scroller and the bar would never stick.
-  overflow-y: visible;
-
-  &__row { display: flex; gap: var(--dev-space-3); align-items: flex-end; flex-wrap: wrap; > * { flex: 1 1 220px; } }
-  &__hint { font-size: 12px; margin: 0; flex: 1 1 100%; }
-  /* Rancher boxes every <code>; inside a sentence of help it is a word, not a field. */
-  &__hint code, &__label code { border: 0; padding: 0 2px; }
-  &__label { font-size: 12px; color: var(--muted); }
-
-  &__prompt {
-    width:         100%;
-    min-height:    120px;
-    font-family:   monospace;
-    font-size:     12px;
-    padding:       var(--dev-space-3);
-    background:    var(--body-bg);
-    color:         var(--body-text);
-    border:        1px solid var(--border);
-    border-radius: var(--r-sm);
-    resize:        vertical;
-  }
-
-  &__presets { display: flex; flex-wrap: wrap; gap: var(--dev-space-2); }
-  &__preset {
-    min-height:    0;
-    padding:       3px 10px;
-    font-size:     12px;
-    border-radius: var(--r-md);
-    border:        1px solid var(--border);
-    background:    transparent;
-    color:         var(--body-text);
-    cursor:        pointer;
-
-    &:hover, &--on { border-color: var(--dev-accent); color: var(--dev-accent); }
-  }
-
-  &__code {
-    margin:        0;
-    padding:       var(--dev-space-3);
-    font-size:     12px;
-    white-space:   pre-wrap;
-    word-break:    break-all;
-    background:    color-mix(in srgb, var(--body-text) 5%, transparent);
-    border-radius: var(--r-sm);
-  }
-
-  // Stuck to the foot of what scrolls, over the form that scrolls under it, and flush with the page's
-  // foot once the form ends.
-  &__actions {
-    position:        sticky;
-    bottom:          0;
-    z-index:         2;
-    display:         flex;
-    gap:             var(--dev-space-3);
-    justify-content: flex-end;
-    margin-bottom:   calc(var(--dev-inset) * -1);
-    padding:         var(--dev-space-3) 0 var(--dev-inset);
-    background:      var(--body-bg);
-    border-top:      1px solid var(--border);
-  }
-}
-
-.agent-edit {
-  &__prompt-head { display: flex; align-items: baseline; gap: var(--dev-space-3); flex-wrap: wrap; }
-
-  &__command {
-    font-family: monospace;
-    font-size:   12px;
-
-    a { color: var(--success); font-weight: 600; text-decoration: underline dotted; }
-    &--unknown { color: var(--error); }
-  }
-
-  &__prompt-wrap { position: relative; }
-  &__prompt--skill { border-color: var(--success) !important; }
-
-  &__suggest {
-    position:      absolute;
-    left:          0;
-    top:           calc(1.6em + 14px);
-    z-index:       5;
-    margin:        0;
-    padding:       4px 0;
-    list-style:    none;
-    min-width:     260px;
-    background:    var(--body-bg);
-    border:        1px solid var(--border);
-    border-radius: var(--r-sm);
-    box-shadow:    0 8px 24px rgba(0, 0, 0, 0.25);
-    font-family:   monospace;
-    font-size:     13px;
-
-    li { padding: 4px 12px; cursor: pointer; }
-    li:hover, &--on { background: var(--accent-btn); color: var(--link); }
-  }
-
-  &__bad { color: var(--error); font-size: 12px; margin: 0; }
-  &__key { margin-right: 4px; }
-  &__try { align-items: center; > * { flex: 0 0 auto; } }
-
-  &__always { display: flex; align-items: center; gap: var(--dev-space-2); margin: 0; font-size: 13px; .icon { color: var(--success); } }
-  &__trigger { display: flex; flex-direction: column; gap: var(--dev-space-2); padding: var(--dev-space-3) 0; border-top: 1px solid var(--border); }
-
-  // A ticked trigger's fields, set in under its checkbox so it is plain which trigger they belong to.
-  &__trigger-body {
-    display:        flex;
-    flex-direction: column;
-    gap:            var(--dev-space-3);
-    margin:         var(--dev-space-2) 0 0 7px;
-    padding-left:   var(--dev-space-4);
-    border-left:    2px solid var(--border);
-  }
-
-  &__kinds { display: flex; gap: var(--dev-space-3); flex-wrap: wrap; }
-
-  // An option card each (design/Card): the radio, and what choosing it means.
-  &__kind {
-    flex:      1 1 260px;
-    margin:    0;
-    font-size: 12px;
-
-    input { margin-top: 2px; }
-    strong { font-size: 13px; }
-  }
-
-  &__example {
-    margin:    0;
-    font-size: 12px;
-    color:     var(--muted);
-  }
-  &__timeout { align-items: flex-start; > :first-child { flex: 0 0 180px; } }
-  &__source { flex: 0 0 180px !important; }
-
-  &__modal-body { flex: 1 1 auto; margin: 0; padding: 14px 18px; border: 0; border-radius: 0; background: transparent; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
-}
-
-/* ── Phones: the form is one column and the buttons are full width. ── */
-@media (max-width: 760px) {
-  .agent-edit {
-    &__row { flex-direction: column; align-items: stretch; }
-    &__row > * { flex: 1 1 auto; }
-    // Their fixed 180px is a width in a row, and would be a height in this column.
-    &__source, &__timeout > :first-child { flex: 0 0 auto !important; }
-    &__actions { flex-direction: column-reverse; }
-    &__trigger-body { margin-left: 0; padding-left: var(--dev-space-3); }
-    &__actions > * { width: 100%; }
-    &__suggest { width: 100%; min-width: 0; }
-  }
-}
-</style>

@@ -5,6 +5,16 @@ import {
   isWalkable, shared, childPath, parentPath, crumbs, humanSize,
 } from '../fs-listing.mjs';
 import PodFileViewer from './PodFileViewer';
+import {
+  Box, Row, Stack, UiBadge, UiButton, UiChip, UiCode, UiIcon, UiIconButton, UiTable, UiText,
+} from '../ui';
+
+const FS_HEADERS = [
+  { name: 'name', label: 'Name', value: 'name', sort: ['name'] },
+  { name: 'size', label: 'Size', value: 'size', align: 'right', sort: ['size'] },
+  { name: 'mtime', label: 'Modified', value: 'mtime', sort: ['mtime'] },
+  { name: 'inode', label: 'Inode', value: 'inode', sort: ['inode'] },
+];
 
 /**
  * The disk, as it actually is.
@@ -41,7 +51,9 @@ import PodFileViewer from './PodFileViewer';
 export default {
   name: 'FileExplorer',
 
-  components: { PodFileViewer },
+  components: {
+    Box, PodFileViewer, Row, Stack, UiBadge, UiButton, UiChip, UiCode, UiIcon, UiIconButton, UiTable, UiText,
+  },
 
   props: {
     /** The pod whose filesystem this is. Empty means the agent pod, which pod.ts defaults to. */
@@ -88,6 +100,10 @@ export default {
 
     crumbs() {
       return crumbs(this.path);
+    },
+
+    headers() {
+      return FS_HEADERS;
     },
 
   },
@@ -226,6 +242,17 @@ export default {
       return Number.isFinite(date.getTime()) ? date.toLocaleString() : '';
     },
 
+    iconTone(entry) {
+      if (entry.kind === 'dir') {
+        return 'accent';
+      }
+      if (entry.kind === 'link') {
+        return entry.broken || entry.loop ? 'error' : 'attention';
+      }
+
+      return 'muted';
+    },
+
     /** What a symlink row says after the arrow. A broken one says so where the size would be. */
     note(entry) {
       if (entry.loop) {
@@ -242,141 +269,218 @@ export default {
 </script>
 
 <template>
-  <div class="fs">
-    <div class="fs__bar">
-      <button
-        type="button"
-        class="btn role-tertiary btn-sm"
+  <Stack
+    gap="2"
+    fill
+  >
+    <Row
+      gap="2"
+      align="center"
+      wrap
+    >
+      <UiIconButton
+        icon="icon-chevron-left"
+        size="sm"
+        aria-label="Back"
         :disabled="!history.length"
-        title="Back"
         @click="back"
-      >
-        <i class="icon icon-chevron-left" />
-      </button>
-      <button
-        type="button"
-        class="btn role-tertiary btn-sm"
+      />
+      <UiIconButton
+        icon="icon-chevron-up"
+        size="sm"
+        aria-label="Up one directory"
         :disabled="path === '/'"
-        title="Up one directory"
         @click="up"
-      >
-        <i class="icon icon-chevron-up" />
-      </button>
-      <button
-        type="button"
-        class="btn role-tertiary btn-sm"
-        title="Read this directory again"
+      />
+      <UiIconButton
+        icon="icon-refresh"
+        size="sm"
+        aria-label="Read this directory again"
         @click="read"
-      >
-        <i class="icon icon-refresh" />
-      </button>
+      />
 
-      <nav class="fs__crumbs">
-        <template
-          v-for="(crumb, i) in crumbs"
-          :key="crumb.path"
+      <Box as="nav">
+        <Row
+          gap="1"
+          align="center"
+          wrap
         >
-          <span
-            v-if="i"
-            class="fs__sep"
-          >/</span>
-          <button
-            type="button"
-            class="fs__crumb"
-            :class="{ 'fs__crumb--here': crumb.path === path }"
-            @click="go(crumb.path)"
-          >{{ crumb.name }}</button>
-        </template>
-      </nav>
-    </div>
-
-    <div class="fs__body">
-      <p
-        v-if="loading"
-        class="fs__note"
-      >
-        Reading {{ path }}…
-      </p>
-      <p
-        v-else-if="error"
-        class="fs__note fs__note--bad"
-      >
-        {{ error }}
-      </p>
-      <p
-        v-else-if="!entries.length"
-        class="fs__note"
-      >
-        This directory is empty.
-      </p>
-
-      <table
-        v-else
-        class="fs__table"
-      >
-        <thead>
-          <tr>
-            <th>Name</th>
-            <th class="fs__num">
-              Size
-            </th>
-            <th>Modified</th>
-            <th>Inode</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-for="entry in entries"
-            :key="entry.name"
-            class="fs__row"
-            :class="{ 'fs__row--dim': entry.broken || entry.loop }"
-            @click="click(entry)"
+          <template
+            v-for="(crumb, i) in crumbs"
+            :key="crumb.path"
           >
-            <td class="fs__name">
-              <i
-                class="icon fs__icon"
-                :class="[icon(entry), `fs__icon--${ entry.kind }`]"
-              />
-              <span class="fs__label">{{ entry.name }}</span>
-              <span
-                v-if="entry.kind === 'link'"
-                class="fs__link"
-              >→ {{ entry.target }}</span>
-              <span
-                v-if="note(entry)"
-                class="fs__flag fs__flag--bad"
-              >{{ note(entry) }}</span>
-              <span
-                v-else-if="shared(entry)"
-                class="fs__flag"
-                :title="`This file has ${ entry.links } names on this disk - the same inode, shared between workspaces. Writing through one writes through all of them.`"
-              >{{ entry.links }} names</span>
-            </td>
-            <td class="fs__num">
-              {{ entry.kind === 'dir' ? '' : humanSize(entry.size) }}
-            </td>
-            <td class="fs__when">
-              {{ when(entry.mtime) }}
-            </td>
-            <td class="fs__ino">
-              {{ entry.inode || '' }}
-            </td>
-          </tr>
-        </tbody>
-      </table>
+            <UiText
+              v-if="i"
+              mono
+              tone="muted"
+            >
+              /
+            </UiText>
+            <UiChip
+              :selected="crumb.path === path"
+              size="xs"
+              @click="go(crumb.path)"
+            >
+              {{ crumb.name }}
+            </UiChip>
+          </template>
+        </Row>
+      </Box>
+    </Row>
 
-      <p
-        v-if="omitted"
-        class="fs__note"
+    <Box
+      bordered
+      radius="ctl"
+      fill
+      scroll="both"
+    >
+      <Box
+        v-if="loading"
+        pad="3"
       >
-        Showing {{ entries.length }} of {{ total }} entries; {{ omitted }} not listed.
-      </p>
-    </div>
+        <UiText
+          as="p"
+          size="sm"
+          tone="muted"
+        >
+          Reading {{ path }}…
+        </UiText>
+      </Box>
+      <Box
+        v-else-if="error"
+        pad="3"
+      >
+        <UiText
+          as="p"
+          size="sm"
+          tone="error"
+        >
+          {{ error }}
+        </UiText>
+      </Box>
+      <Box
+        v-else-if="!entries.length"
+        pad="3"
+      >
+        <UiText
+          as="p"
+          size="sm"
+          tone="muted"
+        >
+          This directory is empty.
+        </UiText>
+      </Box>
 
-    <p class="fs__whose">
-      <template v-if="resolved">Read live from <code>{{ resolved }}</code> in <code>{{ namespace || 'dev-agents' }}</code>, which has the node's own disk mounted.</template>
-      <template v-else>Looking for the agent pod…</template>
-    </p>
+      <UiTable
+        v-else
+        :headers="headers"
+        :rows="entries"
+        key-field="name"
+        :search="false"
+        :paging="false"
+      >
+        <template #cell:name="{ row }">
+          <Row
+            gap="2"
+            align="center"
+            wrap
+          >
+            <UiIcon
+              :name="icon(row)"
+              size="sm"
+              :tone="iconTone(row)"
+            />
+            <UiButton
+              variant="link"
+              size="small"
+              :disabled="row.broken || row.loop"
+              @click="click(row)"
+            >
+              <UiText
+                mono
+                size="sm"
+              >
+                {{ row.name }}
+              </UiText>
+            </UiButton>
+            <UiText
+              v-if="row.kind === 'link'"
+              size="xs"
+              tone="muted"
+              mono
+            >
+              → {{ row.target }}
+            </UiText>
+            <UiBadge
+              v-if="note(row)"
+              tone="error"
+              size="xs"
+            >
+              {{ note(row) }}
+            </UiBadge>
+            <UiBadge
+              v-else-if="shared(row)"
+              tone="muted"
+              size="xs"
+              :title="`This file has ${ row.links } names on this disk - the same inode, shared between workspaces. Writing through one writes through all of them.`"
+            >
+              {{ row.links }} names
+            </UiBadge>
+          </Row>
+        </template>
+        <template #cell:size="{ row }">
+          <UiText
+            size="sm"
+            mono
+          >
+            {{ row.kind === 'dir' ? '' : humanSize(row.size) }}
+          </UiText>
+        </template>
+        <template #cell:mtime="{ row }">
+          <UiText
+            size="sm"
+            tone="muted"
+          >
+            {{ when(row.mtime) }}
+          </UiText>
+        </template>
+        <template #cell:inode="{ row }">
+          <UiText
+            size="sm"
+            tone="muted"
+            mono
+          >
+            {{ row.inode || '' }}
+          </UiText>
+        </template>
+      </UiTable>
+
+      <Box
+        v-if="omitted"
+        pad="3"
+      >
+        <UiText
+          as="p"
+          size="sm"
+          tone="muted"
+        >
+          Showing {{ entries.length }} of {{ total }} entries; {{ omitted }} not listed.
+        </UiText>
+      </Box>
+    </Box>
+
+    <UiText
+      as="p"
+      size="xs"
+      tone="muted"
+    >
+      <template v-if="resolved">
+        Read live from <UiCode>{{ resolved }}</UiCode> in <UiCode>{{ namespace || 'dev-agents' }}</UiCode>, which has the node's own disk mounted.
+      </template>
+      <template v-else>
+        Looking for the agent pod…
+      </template>
+    </UiText>
 
     <PodFileViewer
       v-if="open"
@@ -386,173 +490,5 @@ export default {
       :path="open"
       @close="open = ''"
     />
-  </div>
+  </Stack>
 </template>
-
-<style lang="scss" scoped>
-.fs {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  height: 100%;
-  min-height: 0;
-}
-
-.fs__bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.fs__crumbs {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 2px;
-  min-width: 0;
-  font-family: monospace;
-  font-size: 13px;
-}
-
-.fs__sep {
-  color: var(--muted);
-}
-
-.fs__crumb {
-  background: none;
-  border: none;
-  padding: 1px 3px;
-  color: var(--link);
-  cursor: pointer;
-  border-radius: var(--r-sm);
-
-  &:hover {
-    background: var(--accent-btn-hover);
-  }
-
-  &--here {
-    color: var(--body-text);
-    font-weight: 600;
-  }
-}
-
-.fs__body {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-}
-
-.fs__whose {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-
-  code {
-    font-size: 12px;
-    padding: 0 3px;
-  }
-}
-
-.fs__note {
-  margin: 0;
-  padding: 10px 12px;
-  color: var(--muted);
-  font-size: 13px;
-
-  &--bad {
-    color: var(--error);
-  }
-}
-
-.fs__table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-
-  th {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    text-align: left;
-    padding: 6px 10px;
-    background: var(--header-bg, var(--box-bg));
-    border-bottom: 1px solid var(--border);
-    color: var(--muted);
-    font-weight: 600;
-  }
-
-  td {
-    padding: 4px 10px;
-    border-bottom: 1px solid var(--border);
-    vertical-align: top;
-  }
-}
-
-.fs__row {
-  cursor: pointer;
-
-  &:hover {
-    background: var(--accent-btn-hover);
-  }
-
-  &--dim {
-    opacity: 0.65;
-    cursor: default;
-  }
-}
-
-.fs__name {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 6px;
-  font-family: monospace;
-  word-break: break-all;
-}
-
-.fs__icon {
-  color: var(--muted);
-
-  &--dir {
-    color: var(--primary);
-  }
-
-  &--link {
-    color: var(--warning);
-  }
-}
-
-.fs__link {
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.fs__flag {
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  padding: 0 5px;
-  font-size: 11px;
-  color: var(--muted);
-
-  &--bad {
-    border-color: var(--error);
-    color: var(--error);
-  }
-}
-
-.fs__num {
-  text-align: right;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.fs__when,
-.fs__ino {
-  white-space: nowrap;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-</style>

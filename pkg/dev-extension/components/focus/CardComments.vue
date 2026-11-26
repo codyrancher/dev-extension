@@ -16,6 +16,9 @@
  * already said is context for reading it rather than part of the queue.
  */
 import { computed } from 'vue';
+import {
+  Box, Card, Row, Spacer, Stack, UiBadge, UiLink, UiText,
+} from '../../ui';
 import CodeView from '../code/CodeView.vue';
 import { fromDiffLines, highlighted } from '../code/rows';
 import AppIcon from './AppIcon.vue';
@@ -54,165 +57,69 @@ const hasCode = (comment: CardComment) => comment.hunk.some((line) => line.text.
 </script>
 
 <template>
-  <section class="talk">
+  <Stack gap="3" fill>
     <SectionHead label="What was said" :count="`${ comments.length } comments`">
-      <span v-if="waiting.length" class="talk__waiting">{{ waiting.length }} waiting on you</span>
+      <Spacer />
+      <UiText v-if="waiting.length" size="sm" weight="semibold" tone="accent">{{ waiting.length }} waiting on you</UiText>
     </SectionHead>
 
-    <ol class="talk__list u-fade-y">
-      <li
-        v-for="comment in comments"
-        :key="comment.id"
-        class="note"
-        :class="{ 'note--mine': comment.mine, 'note--pending': comment.pending, 'note--waiting': waiting.includes(comment) }"
-      >
-        <div class="note__head">
-          <span class="note__who">{{ comment.author }}</span>
-          <span v-if="comment.pending" class="u-badge">not posted</span>
-          <span v-if="comment.path" class="note__where" dir="rtl">{{ file(comment.path) }}<template v-if="comment.line">:{{ comment.line }}</template></span>
-          <span class="note__when">{{ when(comment.at) }}</span>
-        </div>
+    <Box fill scroll="y">
+      <Stack gap="3">
+        <Card
+          v-for="comment in comments"
+          :key="comment.id"
+          pad="3"
+          gap="2"
+          :tone="waiting.includes(comment) ? 'accent' : 'plain'"
+        >
+          <Row gap="2" align="center">
+            <UiText size="sm" weight="semibold">{{ comment.author }}</UiText>
+            <UiBadge v-if="comment.pending" size="xs" tone="muted">not posted</UiBadge>
+            <UiText v-if="comment.path" size="xs" tone="muted" mono truncate dir="rtl">
+              {{ file(comment.path) }}<template v-if="comment.line">:{{ comment.line }}</template>
+            </UiText>
+            <Spacer />
+            <UiText size="xs" tone="muted">{{ when(comment.at) }}</UiText>
+          </Row>
 
-        <!--
-          The lines it is about, so the comment can be read where it was written - when there are
-          any. A comment anchored to a file GitHub sent no usable hunk for came through as one
-          blank row, which drew an empty code box with a `0 0` gutter and nothing in it.
-        -->
-        <CodeView
-          v-if="hasCode(comment)"
-          :rows="rowsFor(comment)"
-          :mark-lines="comment.line ? [comment.line, comment.line] : null"
-          expandable
-          expand-label="See the whole file"
-          @expand="emit('expand', { path: comment.path, mark: [comment.line || 1, comment.line || 1] })"
-        />
+          <CodeView
+            v-if="hasCode(comment)"
+            :rows="rowsFor(comment)"
+            :mark-lines="comment.line ? [comment.line, comment.line] : null"
+            expandable
+            expand-label="See the whole file"
+            @expand="emit('expand', { path: comment.path, mark: [comment.line || 1, comment.line || 1] })"
+          />
 
-        <!-- What a reviewer wrote is GitHub markdown, so it is drawn as GitHub markdown. It was
-             interpolated into a `<p>` with `white-space: pre-wrap`, which shows a code fence as
-             three backticks and a checklist as hyphens. -->
-        <Markdown class="note__body" :text="comment.body" dense />
+          <Markdown :text="comment.body" dense />
 
-        <!-- What the agent attached to prove it: the screenshot, the recording. -->
-        <div v-if="comment.media.length" class="note__shots">
-          <a
-            v-for="item in comment.media"
-            :key="item.src"
-            class="note__shot"
-            :href="item.src"
-            target="_blank"
-            rel="noopener"
-            :title="item.caption"
-          >
-            <AppIcon :name="item.kind === 'video' ? 'play' : 'expand'" :size="11" />
-            {{ item.label }}
-          </a>
-        </div>
+          <Row v-if="comment.media.length" gap="2" wrap>
+            <UiLink
+              v-for="item in comment.media"
+              :key="item.src"
+              :href="item.src"
+              external
+              tone="muted"
+              :title="item.caption"
+            >
+              <Row gap="1" align="center">
+                <AppIcon :name="item.kind === 'video' ? 'play' : 'expand'" :size="11" />
+                <UiText size="xs">{{ item.label }}</UiText>
+              </Row>
+            </UiLink>
+          </Row>
 
-        <AppButton
-          v-if="waiting.includes(comment)"
-          variant="quiet"
-          size="sm"
-          icon="sparkle"
-          :busy="busy"
-          class="note__answer"
-          @click="emit('reply', { comment })"
-        >Answer this one</AppButton>
-      </li>
-    </ol>
-  </section>
+          <Row v-if="waiting.includes(comment)" justify="start">
+            <AppButton
+              variant="quiet"
+              size="sm"
+              icon="sparkle"
+              :busy="busy"
+              @click="emit('reply', { comment })"
+            >Answer this one</AppButton>
+          </Row>
+        </Card>
+      </Stack>
+    </Box>
+  </Stack>
 </template>
-
-<style scoped>
-/* The surface takes the room it is given; see the budget on `.card__body`. */
-.talk {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s3);
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
-
-
-.talk__waiting { margin-left: auto; color: var(--kind); font-size: var(--t-sm); font-weight: 600; }
-
-.talk__list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s3);
-  min-height: 0;
-  margin: 0;
-  /* The fade's own room; see `.u-fade-y` in design/focus.css. */
-  padding: 0 var(--s2) var(--s5) 0;
-  list-style: none;
-  overflow-y: auto;
-}
-
-/*
- * Never squeezed.
- *
- * A flex item shrinks by default, and a scrolling column of forty of them hands each one less
- * height than its content needs - so the rows collapse into each other and their text draws over
- * the row below, which is what the file tree was doing. Pinning the row is what makes the column
- * scroll instead of compressing. The same mistake, and the same fix, as the card's own header.
- */
-.note {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-  min-width: 0;
-  padding: var(--s3);
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--surface-sunk);
-}
-
-/* Yours: context for reading the rest, not part of what is waiting. */
-.note--mine { background: transparent; opacity: 0.68; }
-.note--waiting { border-color: color-mix(in srgb, var(--kind) 44%, transparent); background: color-mix(in srgb, var(--kind) 7%, transparent); }
-.note--pending { border-style: dashed; }
-
-.note__head {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  min-width: 0;
-}
-
-.note__who { color: var(--text); font-size: var(--t-sm); font-weight: 650; }
-
-/* Right-to-left so a long path loses its start, which is the part nobody reads. */
-.note__where {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text-faint);
-  font-family: var(--mono);
-  font-size: var(--t-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.note__when { margin-left: auto; flex: 0 0 auto; color: var(--text-faint); font-size: var(--t-xs); }
-
-.note__body { min-width: 0; }
-
-.note__shots { display: flex; flex-wrap: wrap; gap: var(--s2); }
-
-.note__shot {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
-  color: var(--text-muted);
-  font-size: var(--t-xs);
-  text-decoration: none;
-}
-
-.note__shot:hover { border-color: var(--kind); color: var(--text); }
-
-.note__answer { align-self: flex-start; }
-</style>

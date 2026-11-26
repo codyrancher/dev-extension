@@ -17,6 +17,9 @@ import {
 } from '../../strata/stores';
 import { api, NO_SUCH_NOTE } from '../../strata/api';
 import { DEV_PRODUCT, BLANK_CLUSTER, STRATA_ROUTE } from '../../config/constants';
+import {
+  Row, Stack, UiBanner, UiButton, UiText
+} from '../../ui';
 
 const props = defineProps<{ noteId: string }>();
 const route = useHostRoute();
@@ -178,32 +181,39 @@ async function restore() {
 </script>
 
 <template>
-  <div
+  <Stack
     v-if="loaded"
-    class="strata-note"
+    gap="4"
+    fill
     data-testid="strata-note"
   >
-    <p
+    <UiBanner
       v-if="wasDeleted"
-      class="strata-note__notice"
+      color="warning"
     >
-      This note is deleted.
-      <button
-        type="button"
-        class="btn btn-sm role-secondary"
-        data-testid="strata-restore"
-        @click="restore"
+      <Row
+        gap="4"
+        align="center"
       >
-        Restore it
-      </button>
-    </p>
-    <p
+        <UiText size="md">
+          This note is deleted.
+        </UiText>
+        <UiButton
+          variant="secondary"
+          size="small"
+          data-testid="strata-restore"
+          @click="restore"
+        >
+          Restore it
+        </UiButton>
+      </Row>
+    </UiBanner>
+    <UiBanner
       v-if="strataProblem"
-      class="strata-note__problem"
+      color="error"
+      :label="strataProblem"
       role="alert"
-    >
-      {{ strataProblem }}
-    </p>
+    />
     <NoteEditor
       v-model:content="content"
       v-model:title="title"
@@ -217,53 +227,29 @@ async function restore() {
       @delete="handleDelete"
       @clear-highlight="highlightLineKey = null"
     />
-  </div>
-  <div
+  </Stack>
+  <Stack
     v-else-if="unreadable"
-    class="strata-note__unreadable"
+    gap="3"
+    align="start"
     data-testid="strata-note-unreadable"
   >
-    <p>The note could not be read: {{ unreadable }}</p>
-    <button
-      type="button"
-      class="btn role-secondary btn-sm"
+    <UiText as="p">
+      The note could not be read: {{ unreadable }}
+    </UiText>
+    <UiButton
+      variant="secondary"
+      size="small"
       @click="load"
     >
       Try again
-    </button>
-  </div>
-  <p
+    </UiButton>
+  </Stack>
+  <UiText
     v-else
-    class="text-muted"
+    as="p"
+    tone="muted"
   >
     Opening the note…
-  </p>
+  </UiText>
 </template>
-
-<style lang="scss" scoped>
-.strata-note__unreadable .btn { line-height: 1.4; }
-
-.strata-note {
-  display:        flex;
-  flex:           1;
-  flex-direction: column;
-  gap:            var(--dev-space-4);
-  min-height:     0;
-
-  &__notice, &__problem {
-    display:     flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap:         var(--dev-space-4);
-    margin:      0;
-    padding:     var(--dev-space-3) var(--dev-space-4);
-    border-radius: var(--r-sm);
-    font-size:   13px;
-
-    .btn { line-height: 1.4; }
-  }
-
-  &__notice { background: var(--warning-banner-bg, color-mix(in srgb, var(--warning) 14%, transparent)); }
-  &__problem { background: var(--error-banner-bg); color: var(--error); }
-}
-</style>

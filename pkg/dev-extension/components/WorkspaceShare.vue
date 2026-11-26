@@ -7,10 +7,11 @@
 // this workspace, listed in the sidebar under "Other apps", with a NodePort of its own. What a
 // reviewer needs is the link and, for the dashboard, an account on that Rancher; nothing of
 // the workspace's own tools is exposed, which is the point of keeping them apart.
-import { Banner } from '@components/Banner';
 import AsyncButton from '@shell/components/AsyncButton';
-import Facts from './ui/Facts.vue';
-import Section from '../design/Section.vue';
+import LabeledSelect from '@shell/components/form/LabeledSelect';
+import {
+  Box, Grid, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiFacts, UiIcon, UiInput, UiLink, UiText,
+} from '../ui';
 import {
   previewState, removePreview, shareWorkspace, previewBase, retargetPreview, rebuildPreview, pickShareHost, LOCAL_HOST
 } from '../previews';
@@ -31,7 +32,7 @@ export default {
   name: 'WorkspaceShare',
 
   components: {
-    Banner, AsyncButton, Facts, Section
+    AsyncButton, Box, Grid, LabeledSelect, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiFacts, UiIcon, UiInput, UiLink, UiText,
   },
 
   props: {
@@ -400,377 +401,351 @@ export default {
         this.notice = url;
       }
     },
+
+    badgeTone(state) {
+      const t = this.tone(state);
+
+      return t === 'serving' ? 'done' : t === 'failed' ? 'error' : 'attention';
+    },
+
+    certBadgeTone(state) {
+      const t = this.certTone(state);
+
+      return t === 'ok' ? 'done' : t === 'waiting' ? 'attention' : 'muted';
+    },
+
+    branchSelectOptions(kind) {
+      return this.branchOptions(kind).map((name) => ({
+        label: `${ name }${ name === this.ref ? ' (checked out)' : '' }`,
+        value: name,
+      }));
+    },
+
+    hostSelectOptions() {
+      return this.hostOptions().map((h) => ({ label: h.label, value: h.id }));
+    },
+
+    rancherSelectOptions(kind) {
+      return [
+        ...this.rancherOptions(kind).map((r) => ({ label: r.label, value: r.url })),
+        { label: 'Another Rancher…', value: '__other' },
+      ];
+    },
+
+    factRowsFor(k) {
+      const rows = [{ k: 'Branch', v: this.branchFor(k.kind) }];
+
+      if (this.buildOf(k.kind) && this.buildOf(k.kind).state !== 'none') {
+        rows.push({ k: 'Build', v: this.buildOf(k.kind).state });
+      }
+      rows.push({
+        k: 'Served on', slot: 'servedOn', v: this.hostOn
+      });
+      if (this.stateOf(k.kind) && this.stateOf(k.kind).exists) {
+        rows.push({ k: 'Link', v: this.stateOf(k.kind).url || '' });
+      }
+      if (k.needsRancher) {
+        rows.push({
+          k: 'Talks to', slot: 'talksTo', v: this.currentRancher(k.kind)
+        });
+      }
+
+      return rows;
+    },
   },
 };
 </script>
 
 <template>
-  <div class="workspace-share">
-    <Banner
-      v-if="error"
-      color="error"
-      :label="error"
-    />
-    <Banner
-      v-if="notice"
-      color="info"
-      :closable="true"
-      :label="notice"
-      @close="notice = ''"
-    />
+  <Box
+    pad="5"
+    scroll="y"
+  >
+    <Stack gap="4">
+      <UiBanner
+        v-if="error"
+        color="error"
+        :label="error"
+      />
+      <UiBanner
+        v-if="notice"
+        color="info"
+        :closable="true"
+        :label="notice"
+        @close="notice = ''"
+      />
 
-    <div class="workspace-share__grid">
-      <Section
-        v-for="k in KINDS"
-        :key="k.kind"
-        boxed
-        :title="k.title"
-        :data-testid="`share-${ k.kind }`"
+      <Grid
+        min-col-width="340px"
+        gap="5"
+        align="start"
       >
-        <template #actions>
-          <span
-            v-if="stateOf(k.kind) && stateOf(k.kind).exists"
-            class="workspace-share__state"
-            :class="`workspace-share__state--${ tone(stateOf(k.kind).state) }`"
-          >{{ stateOf(k.kind).state }}</span>
-        </template>
-
-        <Facts class="workspace-share__facts">
-          <dt>Branch</dt>
-          <dd>
-            <div class="workspace-share__pick">
-              <select
-                :value="branchFor(k.kind)"
-                class="workspace-share__select"
-                aria-label="Branch to build"
-                :data-testid="`share-branch-${ k.kind }`"
-                @change="pickBranch(k.kind, $event.target.value)"
-              >
-                <option
-                  v-for="name in branchOptions(k.kind)"
-                  :key="name"
-                  :value="name"
-                >
-                  {{ name }}{{ name === ref ? ' (checked out)' : '' }}
-                </option>
-              </select>
-              <span
-                v-if="branchFor(k.kind) !== ref"
-                class="text-muted workspace-share__hint"
-              >built from a worktree; the checkout stays as it is</span>
-            </div>
-          </dd>
-
-          <template v-if="buildOf(k.kind) && buildOf(k.kind).state !== 'none'">
-            <dt>Build</dt>
-            <dd
-              class="workspace-share__build"
-              :class="`workspace-share__build--${ buildOf(k.kind).state }`"
+        <Section
+          v-for="k in KINDS"
+          :key="k.kind"
+          boxed
+          :title="k.title"
+          :data-testid="`share-${ k.kind }`"
+        >
+          <template #actions>
+            <UiBadge
+              v-if="stateOf(k.kind) && stateOf(k.kind).exists"
+              :tone="badgeTone(stateOf(k.kind).state)"
             >
-              <i
-                v-if="buildOf(k.kind).state === 'building'"
-                class="icon icon-spinner icon-spin"
+              {{ stateOf(k.kind).state }}
+            </UiBadge>
+          </template>
+
+          <Stack gap="3">
+            <UiFacts :rows="factRowsFor(k)">
+              <template #[`value:Branch`]>
+                <Row
+                  gap="2"
+                  align="center"
+                  wrap
+                >
+                  <LabeledSelect
+                    :value="branchFor(k.kind)"
+                    :options="branchSelectOptions(k.kind)"
+                    aria-label="Branch to build"
+                    :data-testid="`share-branch-${ k.kind }`"
+                    @update:value="(v) => pickBranch(k.kind, v)"
+                  />
+                  <UiText
+                    v-if="branchFor(k.kind) !== ref"
+                    size="sm"
+                    tone="muted"
+                  >
+                    built from a worktree; the checkout stays as it is
+                  </UiText>
+                </Row>
+              </template>
+
+              <template #[`value:Build`]>
+                <Row
+                  gap="1"
+                  align="center"
+                  wrap
+                >
+                  <UiIcon
+                    v-if="buildOf(k.kind).state === 'building'"
+                    name="icon-spinner"
+                    spin
+                    size="xs"
+                  />
+                  <UiText
+                    size="sm"
+                    :tone="buildOf(k.kind).state === 'failed' ? 'error' : buildOf(k.kind).state === 'ok' ? 'done' : 'default'"
+                  >
+                    <template v-if="buildOf(k.kind).state === 'building'">Building</template>
+                    <template v-else-if="buildOf(k.kind).state === 'ok'">Built</template>
+                    <template v-else-if="buildOf(k.kind).state === 'stopped'">Stopped before it finished - the workspace restarted, or the build was killed</template>
+                    <template v-else>Failed</template>
+                  </UiText>
+                  <template v-if="buildOf(k.kind).sha">
+                    <UiText size="sm">at</UiText>
+                    <UiCode>{{ buildOf(k.kind).sha }}</UiCode>
+                  </template>
+                  <UiText
+                    size="sm"
+                    tone="muted"
+                  >
+                    · {{ when(buildOf(k.kind).at) }}
+                  </UiText>
+                  <UiBadge
+                    v-if="stale(k.kind)"
+                    tone="attention"
+                    size="xs"
+                    :title="`Built at ${ stale(k.kind).built }; ${ buildOf(k.kind).branch } is now at ${ stale(k.kind).head }`"
+                    :data-testid="`share-stale-${ k.kind }`"
+                  >
+                    stale · branch is at {{ stale(k.kind).head }}
+                  </UiBadge>
+                </Row>
+              </template>
+
+              <template #value:servedOn>
+                <Row
+                  gap="2"
+                  align="center"
+                  wrap
+                >
+                  <LabeledSelect
+                    :value="hostOn"
+                    :options="hostSelectOptions()"
+                    aria-label="Where the share is served"
+                    :data-testid="`share-host-${ k.kind }`"
+                    @update:value="(v) => (hostOn = v)"
+                  />
+                  <UiText
+                    v-if="movesOnBuild(k.kind)"
+                    size="sm"
+                    tone="muted"
+                  >
+                    {{ hostOn === 'local' ? 'building moves it here' : `building moves it to ${ hostLabel(hostOn) }` }}
+                  </UiText>
+                </Row>
+              </template>
+
+              <template #[`value:Link`]>
+                <Stack gap="2">
+                  <UiText
+                    v-if="stateOf(k.kind).state !== 'serving'"
+                    as="p"
+                    size="sm"
+                    tone="muted"
+                  >
+                    {{ stateOf(k.kind).detail }}
+                  </UiText>
+                  <Row
+                    v-if="stateOf(k.kind).url && stateOf(k.kind).state === 'serving'"
+                    gap="2"
+                    align="center"
+                    wrap
+                  >
+                    <UiLink
+                      :href="stateOf(k.kind).url"
+                      external
+                    >
+                      <UiText
+                        weight="semibold"
+                        tone="accent"
+                      >
+                        {{ stateOf(k.kind).url }}
+                      </UiText>
+                    </UiLink>
+                    <UiButton
+                      variant="tertiary"
+                      size="small"
+                      :left-icon="copiedUrl === stateOf(k.kind).url ? 'icon-checkmark' : 'icon-copy'"
+                      @click="copy(stateOf(k.kind).url)"
+                    >
+                      {{ copiedUrl === stateOf(k.kind).url ? 'Copied' : 'Copy link' }}
+                    </UiButton>
+                    <UiText
+                      size="sm"
+                      tone="muted"
+                    >
+                      {{ stateOf(k.kind).host ? 'public' : 'needs a login here' }}
+                    </UiText>
+                    <UiBadge
+                      v-if="stateOf(k.kind).host"
+                      :tone="certBadgeTone(stateOf(k.kind))"
+                      size="xs"
+                      :title="certTitle(stateOf(k.kind))"
+                    >
+                      {{ certLabel(stateOf(k.kind)) }}
+                    </UiBadge>
+                  </Row>
+                  <Row
+                    v-if="stateOf(k.kind).direct && stateOf(k.kind).state === 'serving'"
+                    gap="2"
+                    align="center"
+                    wrap
+                  >
+                    <UiText
+                      size="sm"
+                      tone="muted"
+                    >
+                      Direct, no login:
+                    </UiText>
+                    <UiLink
+                      :href="stateOf(k.kind).direct"
+                      external
+                    >
+                      <UiText
+                        size="sm"
+                        tone="accent"
+                      >
+                        {{ stateOf(k.kind).direct }}
+                      </UiText>
+                    </UiLink>
+                    <UiButton
+                      variant="tertiary"
+                      size="small"
+                      :left-icon="copiedUrl === stateOf(k.kind).direct ? 'icon-checkmark' : 'icon-copy'"
+                      @click="copy(stateOf(k.kind).direct)"
+                    >
+                      {{ copiedUrl === stateOf(k.kind).direct ? 'Copied' : 'Copy link' }}
+                    </UiButton>
+                  </Row>
+                </Stack>
+              </template>
+
+              <template #value:talksTo>
+                <Row
+                  gap="2"
+                  align="center"
+                  wrap
+                >
+                  <LabeledSelect
+                    :value="other[k.kind] ? '__other' : currentRancher(k.kind)"
+                    :options="rancherSelectOptions(k.kind)"
+                    aria-label="Rancher the build talks to"
+                    @update:value="(v) => pick(k.kind, v)"
+                  />
+                  <template v-if="other[k.kind]">
+                    <UiInput
+                      v-model="custom"
+                      placeholder="https://rancher.example.com"
+                      aria-label="Address of the Rancher"
+                      @keydown.enter.prevent="useCustom(k.kind)"
+                    />
+                    <UiButton
+                      variant="secondary"
+                      size="small"
+                      @click="useCustom(k.kind)"
+                    >
+                      Use
+                    </UiButton>
+                  </template>
+                </Row>
+              </template>
+            </UiFacts>
+
+            <UiCode
+              v-if="buildOf(k.kind) && ['failed', 'stopped'].includes(buildOf(k.kind).state) && buildOf(k.kind).log"
+              block
+            >
+              {{ buildOf(k.kind).log }}
+            </UiCode>
+
+            <Row
+              gap="3"
+              wrap
+            >
+              <template v-if="stateOf(k.kind) && stateOf(k.kind).exists">
+                <AsyncButton
+                  mode="apply"
+                  :action-label="stale(k.kind) ? 'Rebuild (stale)' : 'Rebuild'"
+                  waiting-label="Starting"
+                  success-label="Building"
+                  size="sm"
+                  @click="(done) => rebuild(k.kind, done)"
+                />
+                <AsyncButton
+                  mode="delete"
+                  action-label="Remove"
+                  waiting-label="Removing"
+                  success-label="Removed"
+                  size="sm"
+                  @click="(done) => remove(k.kind, done)"
+                />
+              </template>
+              <AsyncButton
+                v-else
+                mode="apply"
+                :action-label="`Build and share ${ k.kind === 'storybook' ? 'Storybook' : 'the dashboard' }`"
+                waiting-label="Deploying"
+                success-label="Deploying"
+                size="sm"
+                :disabled="k.needsRancher && !rancher.trim()"
+                @click="(done) => deploy(k.kind, done)"
               />
-              <template v-if="buildOf(k.kind).state === 'building'">Building</template>
-              <template v-else-if="buildOf(k.kind).state === 'ok'">Built</template>
-              <template v-else-if="buildOf(k.kind).state === 'stopped'">Stopped before it finished - the workspace restarted, or the build was killed</template>
-              <template v-else>Failed</template>
-              <template v-if="buildOf(k.kind).sha"> at <code>{{ buildOf(k.kind).sha }}</code></template>
-              <span class="text-muted"> · {{ when(buildOf(k.kind).at) }}</span>
-              <span
-                v-if="stale(k.kind)"
-                class="workspace-share__stale"
-                :title="`Built at ${ stale(k.kind).built }; ${ buildOf(k.kind).branch } is now at ${ stale(k.kind).head }`"
-                :data-testid="`share-stale-${ k.kind }`"
-              >stale · branch is at <code>{{ stale(k.kind).head }}</code></span>
-            </dd>
-          </template>
-
-          <dt>Served on</dt>
-          <dd>
-            <div class="workspace-share__pick">
-              <select
-                v-model="hostOn"
-                class="workspace-share__select"
-                aria-label="Where the share is served"
-                :data-testid="`share-host-${ k.kind }`"
-              >
-                <option
-                  v-for="h in hostOptions()"
-                  :key="h.id"
-                  :value="h.id"
-                >
-                  {{ h.label }}
-                </option>
-              </select>
-              <span
-                v-if="movesOnBuild(k.kind)"
-                class="text-muted workspace-share__hint"
-              >{{ hostOn === 'local' ? 'building moves it here' : `building moves it to ${ hostLabel(hostOn) }` }}</span>
-            </div>
-          </dd>
-
-          <template v-if="stateOf(k.kind) && stateOf(k.kind).exists">
-            <dt>Link</dt>
-            <dd>
-              <p
-                v-if="stateOf(k.kind).state !== 'serving'"
-                class="text-muted workspace-share__detail"
-              >
-                {{ stateOf(k.kind).detail }}
-              </p>
-              <p
-                v-if="stateOf(k.kind).url && stateOf(k.kind).state === 'serving'"
-                class="workspace-share__linkrow"
-              >
-                <a
-                  :href="stateOf(k.kind).url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="workspace-share__link"
-                >{{ stateOf(k.kind).url }}</a>
-                <button
-                  type="button"
-                  class="btn role-tertiary btn-sm"
-                  :class="{ 'workspace-share__copied': copiedUrl === stateOf(k.kind).url }"
-                  @click="copy(stateOf(k.kind).url)"
-                >
-                  <i :class="copiedUrl === stateOf(k.kind).url ? 'icon icon-checkmark' : 'icon icon-copy'" />
-                  {{ copiedUrl === stateOf(k.kind).url ? 'Copied' : 'Copy link' }}
-                </button>
-                <span class="text-muted workspace-share__hint">{{ stateOf(k.kind).host ? 'public' : 'needs a login here' }}</span>
-                <!--
-                  Whether the person you send this to will be stopped by a certificate warning.
-                  Worth a word here and nowhere else: this is the row where the link is handed
-                  over, and a warning on a page that asks for a login is the thing that makes a
-                  share look broken. See acme.ts.
-                -->
-                <span
-                  v-if="stateOf(k.kind).host"
-                  class="workspace-share__cert"
-                  :class="`workspace-share__cert--${ certTone(stateOf(k.kind)) }`"
-                  :title="certTitle(stateOf(k.kind))"
-                >{{ certLabel(stateOf(k.kind)) }}</span>
-              </p>
-              <p
-                v-if="stateOf(k.kind).direct && stateOf(k.kind).state === 'serving'"
-                class="workspace-share__linkrow workspace-share__linkrow--direct"
-              >
-                <span class="text-muted">Direct, no login:</span>
-                <a
-                  :href="stateOf(k.kind).direct"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >{{ stateOf(k.kind).direct }}</a>
-                <button
-                  type="button"
-                  class="btn role-tertiary btn-sm"
-                  :class="{ 'workspace-share__copied': copiedUrl === stateOf(k.kind).direct }"
-                  @click="copy(stateOf(k.kind).direct)"
-                >
-                  <i :class="copiedUrl === stateOf(k.kind).direct ? 'icon icon-checkmark' : 'icon icon-copy'" />
-                  {{ copiedUrl === stateOf(k.kind).direct ? 'Copied' : 'Copy link' }}
-                </button>
-              </p>
-            </dd>
-          </template>
-
-          <template v-if="k.needsRancher">
-            <dt>Talks to</dt>
-            <dd>
-              <div class="workspace-share__pick">
-                <select
-                  :value="other[k.kind] ? '__other' : currentRancher(k.kind)"
-                  class="workspace-share__select"
-                  aria-label="Rancher the build talks to"
-                  @change="pick(k.kind, $event.target.value)"
-                >
-                  <option
-                    v-for="r in rancherOptions(k.kind)"
-                    :key="r.url"
-                    :value="r.url"
-                  >
-                    {{ r.label }}
-                  </option>
-                  <option value="__other">
-                    Another Rancher…
-                  </option>
-                </select>
-                <template v-if="other[k.kind]">
-                  <input
-                    v-model="custom"
-                    class="workspace-share__rancher"
-                    type="text"
-                    placeholder="https://rancher.example.com"
-                    aria-label="Address of the Rancher"
-                    @keydown.enter.prevent="useCustom(k.kind)"
-                  >
-                  <button
-                    type="button"
-                    class="btn role-secondary btn-sm"
-                    @click="useCustom(k.kind)"
-                  >
-                    Use
-                  </button>
-                </template>
-              </div>
-            </dd>
-          </template>
-        </Facts>
-
-        <pre
-          v-if="buildOf(k.kind) && ['failed', 'stopped'].includes(buildOf(k.kind).state) && buildOf(k.kind).log"
-          class="workspace-share__log"
-        >{{ buildOf(k.kind).log }}</pre>
-
-        <div class="workspace-share__actions">
-          <template v-if="stateOf(k.kind) && stateOf(k.kind).exists">
-            <AsyncButton
-              mode="apply"
-              :action-label="stale(k.kind) ? 'Rebuild (stale)' : 'Rebuild'"
-              waiting-label="Starting"
-              success-label="Building"
-              size="sm"
-              @click="(done) => rebuild(k.kind, done)"
-            />
-            <AsyncButton
-              mode="delete"
-              action-label="Remove"
-              waiting-label="Removing"
-              success-label="Removed"
-              size="sm"
-              @click="(done) => remove(k.kind, done)"
-            />
-          </template>
-          <AsyncButton
-            v-else
-            mode="apply"
-            :action-label="`Build and share ${ k.kind === 'storybook' ? 'Storybook' : 'the dashboard' }`"
-            waiting-label="Deploying"
-            success-label="Deploying"
-            size="sm"
-            :disabled="k.needsRancher && !rancher.trim()"
-            @click="(done) => deploy(k.kind, done)"
-          />
-        </div>
-      </Section>
-    </div>
-  </div>
+            </Row>
+          </Stack>
+        </Section>
+      </Grid>
+    </Stack>
+  </Box>
 </template>
-
-<style lang="scss" scoped>
-.workspace-share__build {
-  font-size: 12px;
-
-  &--failed { color: var(--status-error); }
-  &--ok { color: var(--status-done); }
-}
-
-.workspace-share__log {
-  max-height: 160px;
-  overflow:   auto;
-  font-size:  11px;
-  margin:     0;
-  padding:    var(--dev-space-2);
-  background: var(--body-bg);
-  border:     1px solid var(--border);
-  white-space: pre-wrap;
-}
-
-  .workspace-share {
-    padding:    var(--dev-space-5);
-    overflow-y: auto;
-
-    &__grid {
-      display:               grid;
-      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
-      gap:                   var(--dev-space-5);
-      align-items:           start;
-    }
-
-    &__state {
-      padding:        1px 8px;
-      border-radius: var(--r-md);
-      font-size:      11px;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-      background:     var(--warning-banner-bg);
-      color:          var(--warning);
-
-      &--serving { background: var(--success-banner-bg); color: var(--success); }
-      &--failed  { background: var(--error-banner-bg);   color: var(--error); }
-    }
-
-    &__linkrow {
-      display:     flex;
-      align-items: center;
-      gap:         var(--dev-space-3);
-      flex-wrap:   wrap;
-    }
-
-    &__link { font-size: 15px; font-weight: 600; word-break: break-all; }
-
-    &__cert {
-      padding:       1px 8px;
-      border-radius: var(--r-md);
-      font-size:     11px;
-      font-weight:   600;
-      background:    var(--box-bg);
-      color:         var(--muted);
-
-      &--ok      { color: var(--success); }
-      &--waiting { color: var(--warning); }
-    }
-    &__linkrow--direct { font-size: 12px; a { word-break: break-all; } }
-
-    &__rancher { flex: 1 1 200px; min-width: 0; }
-
-    &__stale {
-      margin-left:   var(--dev-space-2);
-      padding:       1px 8px;
-      border-radius: var(--r-sm);
-      font-size:     12px;
-      color:         var(--warning);
-      border:        1px solid var(--warning);
-    }
-
-    &__hint { font-size: 12px; }
-    &__copied { color: var(--success) !important; }
-    &__detail { margin: 0; }
-
-    &__pick {
-      display:     flex;
-      align-items: center;
-      flex-wrap:   wrap;
-      gap:         8px;
-    }
-
-    &__select {
-      max-width:  100%;
-      min-height: 0;
-      height:     30px;
-      padding:    0 28px 0 10px;
-      font-size:  13px;
-    }
-
-    &__actions {
-      display:   flex;
-      flex-wrap: wrap;
-      gap:       var(--dev-space-3);
-    }
-  }
-
-/* ── Phones: one card, and the link is allowed to wrap rather than push the page wide. ── */
-@media (max-width: 760px) {
-  .workspace-share {
-    &__grid { grid-template-columns: 1fr; }
-    &__facts dt { margin-top: var(--dev-space-3); }
-    &__link { word-break: break-all; }
-    &__linkrow { flex-wrap: wrap; }
-    &__select { max-width: 100%; }
-  }
-
-  // Under the page's root, to outrank the list's own columns.
-  .workspace-share .workspace-share__facts { grid-template-columns: 1fr; gap: var(--dev-space-1); }
-}
-</style>

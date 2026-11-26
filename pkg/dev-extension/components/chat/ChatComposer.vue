@@ -18,6 +18,9 @@ import {
 import type { ChatCommand } from '../../chat-conversation';
 import { markImages, useImageFont } from '../../draft-images.mjs';
 import AppIcon from '../focus/AppIcon.vue';
+import {
+  Box, Row, Stack, UiChip, UiMenuItem, UiText, UiTextarea,
+} from '../../ui';
 
 const props = defineProps<{
   modelValue: string;
@@ -46,12 +49,16 @@ const emit = defineEmits<{
   (e: 'expand'): void;
 }>();
 
-const box = ref<HTMLTextAreaElement | null>(null);
-const layer = ref<HTMLElement | null>(null);
-const menuList = ref<HTMLElement | null>(null);
+const box = ref<HTMLTextAreaElement | { $el?: HTMLTextAreaElement } | null>(null);
+const layer = ref<HTMLElement | { $el?: HTMLElement } | null>(null);
+const menuList = ref<HTMLElement | { $el?: HTMLElement } | null>(null);
 const index = ref(0);
 const dismissed = ref(false);
 const focused = ref(false);
+
+function elOf<T extends HTMLElement>(v: T | { $el?: T } | null): T | null {
+  return v && '$el' in v ? (v.$el ?? null) : v;
+}
 
 /**
  * The draft as the layer over the box draws it: the same text, invisible, with each picture's
@@ -70,14 +77,19 @@ const pictured = computed(() => {
 
 /** The layer scrolled with the box, so a thumbnail stays on its character. */
 function syncLayer(): void {
-  if (layer.value && box.value) {
-    layer.value.scrollTop = box.value.scrollTop;
+  const l = elOf(layer.value);
+  const b = elOf(box.value);
+
+  if (l && b) {
+    l.scrollTop = b.scrollTop;
   }
 }
 
 // A picture is one character a thumbnail wide, in the box and the layer alike.
-onMounted(() => useImageFont(box.value));
-watch(layer, (el) => {
+onMounted(() => useImageFont(elOf(box.value)));
+watch(layer, (val) => {
+  const el = elOf(val);
+
   if (el) {
     useImageFont(el);
     syncLayer();
@@ -96,7 +108,7 @@ const menu = computed(() => !!props.typing && !dismissed.value && !!props.matche
  * path, the box cleared after a send - sizes it too.
  */
 function autoGrow(): void {
-  const el = box.value;
+  const el = elOf(box.value);
 
   if (!el || props.single) {
     return;
@@ -106,8 +118,8 @@ function autoGrow(): void {
 }
 
 function scrollSelected(): void {
-  const list = menuList.value;
-  const item = list?.querySelector?.('.box__item--on');
+  const list = elOf(menuList.value);
+  const item = list?.querySelector?.('[data-selected="true"]');
 
   if (!list || !item) {
     return;
@@ -158,7 +170,7 @@ function pick(command: ChatCommand | undefined): void {
   if (command) {
     emit('pick', command);
     index.value = 0;
-    nextTick(() => box.value?.focus());
+    nextTick(() => elOf(box.value)?.focus());
   }
 }
 
@@ -205,286 +217,108 @@ function send(): void {
 }
 
 function focus(): void {
-  nextTick(() => box.value?.focus());
+  nextTick(() => elOf(box.value)?.focus());
 }
 
 defineExpose({ focus, autoGrow });
 </script>
 
 <template>
-  <div class="box" :class="{ 'box--single': single, 'box--focus': focused }">
+  <Box
+    position="relative"
+    fill
+  >
     <!--
-      The commands, while one is being typed. Above the box rather than below it, because the
-      box is at the bottom of the page in both shapes and a menu under it would be off-screen.
+      The commands, while one is being typed. Floating above the box rather than pushing the log,
+      because the box is at the bottom of the page in both shapes and a menu under it would be off-screen.
     -->
-    <ul v-if="menu" ref="menuList" class="box__menu">
-      <li v-for="(command, i) in matches" :key="command.name">
-        <button
-          type="button"
-          class="box__item"
-          :class="{ 'box__item--on': i === index }"
+    <Box
+      v-if="menu"
+      ref="menuList"
+      anchor="above"
+      pad="1"
+      tone="raised"
+      bordered
+      radius="card"
+      scroll="y"
+      max-height="220px"
+    >
+      <Stack gap="1">
+        <UiMenuItem
+          v-for="(command, i) in matches"
+          :key="command.name"
+          :selected="i === index"
           @mouseenter="index = i"
           @click="pick(command)"
         >
-          <span class="box__name">{{ command.name }}</span>
-          <span class="box__help">{{ command.help }}</span>
-          <span class="box__source">{{ command.source }}</span>
-        </button>
-      </li>
-    </ul>
+          <UiText size="xs" tone="accent" mono>{{ command.name }}</UiText>
+          <UiText size="xs" tone="muted" truncate>{{ command.help }}</UiText>
+          <UiText size="xs" tone="muted">{{ command.source }}</UiText>
+        </UiMenuItem>
+      </Stack>
+    </Box>
 
-    <div class="box__row">
-      <div class="box__text">
-        <textarea
-          ref="box"
-          class="box__field"
-          data-testid="chat-bar-input"
-          rows="1"
-          :value="modelValue"
-          :placeholder="placeholder || (busy ? 'Queue the next message…' : 'Message Claude — / for commands')"
-          title="Enter to send, Shift+Enter for a new line, / for commands"
-          @input="onInput"
-          @keydown="onKeydown"
-          @keyup="onCaret"
-          @click="onCaret"
-          @select="onCaret"
-          @paste="emit('paste', $event)"
-          @scroll="syncLayer"
-          @focus="focused = true; emit('expand')"
-          @blur="focused = false"
-        />
-        <!--
-          The pictures in the message, drawn over the characters that stand for them: the box's own
-          text and wrapping, invisible but for the thumbnails, and nothing a click can land on.
-        -->
-        <div
-          v-if="pictured"
-          ref="layer"
-          class="box__field box__pictures"
-          aria-hidden="true"
-          v-html="pictured"
-        />
-      </div>
+    <Box
+      :bordered="!single"
+      :focus-ring="!single && focused"
+      :tone="single ? 'transparent' : 'sunk'"
+      radius="ctl"
+      pad="1"
+    >
+      <Row gap="2" align="end">
+        <Box
+          position="relative"
+          fill
+        >
+          <UiTextarea
+            ref="box"
+            borderless
+            :single-line="single"
+            data-testid="chat-bar-input"
+            :rows="1"
+            :model-value="modelValue"
+            :placeholder="placeholder || (busy ? 'Queue the next message…' : 'Message Claude — / for commands')"
+            title="Enter to send, Shift+Enter for a new line, / for commands"
+            @input="onInput"
+            @keydown="onKeydown"
+            @keyup="onCaret"
+            @click="onCaret"
+            @select="onCaret"
+            @paste="emit('paste', $event)"
+            @scroll="syncLayer"
+            @focus="focused = true; emit('expand')"
+            @blur="focused = false"
+          />
+          <!--
+            The pictures in the message, drawn over the characters that stand for them: the box's own
+            text and wrapping, invisible but for the thumbnails, and nothing a click can land on.
+          -->
+          <Box
+            v-if="pictured"
+            ref="layer"
+            aria-hidden="true"
+            v-html="pictured"
+            overlay
+          />
+        </Box>
 
-      <!--
-        No chevron. Putting the cursor in the box is the whole of the intention it asked you to
-        declare a second time, so focus opens the conversation and the button was one press
-        between wanting to type and typing.
-      -->
-      <button
-        type="button"
-        class="box__send"
-        data-testid="chat-bar-send"
-        :disabled="!canSend"
-        :title="canSend ? 'Send' : 'Nothing to send'"
-        @click="send"
-      >
         <!--
-          The paper plane that was already in the icon set and never used here: this button drew
-          a literal "↑", which is a character in whatever font the field happens to have rather
-          than a mark that matches the rest of the view.
+          No chevron. Putting the cursor in the box is the whole of the intention it asked you to
+          declare a second time, so focus opens the conversation and the button was one press
+          between wanting to type and typing.
         -->
-        <AppIcon :name="sending ? 'spinner' : 'send'" :size="15" :class="{ 'box__spin': sending }" />
-      </button>
-    </div>
-  </div>
+        <UiChip
+          size="xs"
+          square
+          solid
+          data-testid="chat-bar-send"
+          :disabled="!canSend"
+          :title="canSend ? 'Send' : 'Nothing to send'"
+          @click="send"
+        >
+          <AppIcon :name="sending ? 'spinner' : 'send'" :size="15" />
+        </UiChip>
+      </Row>
+    </Box>
+  </Box>
 </template>
-
-<style scoped>
-.box {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  /* Between a scroller above and the bar's edge below: it must not be squeezed by either. */
-  flex: 0 0 auto;
-  min-width: 0;
-}
-
-.box__row {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--s2);
-  min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  padding: var(--s2);
-  background: var(--surface-sunk);
-  transition: border-color var(--fast) var(--ease-out);
-}
-
-.box--focus .box__row { border-color: var(--accent); }
-
-/*
- * Shut, the bar is already a bordered, raised surface with a rounded end. A second border
- * inside it is a frame in a frame, which is what the prototype's own note objected to - so in
- * the one-line shape the field is just the field, and the bar is the box.
- */
-.box--single .box__row {
-  border-color: transparent;
-  background: none;
-  padding: var(--s1) var(--s2);
-}
-
-.box--single.box--focus .box__row { border-color: transparent; }
-
-.box__field {
-  flex: 1 1 auto;
-  /*
-   * A minimum of 30, which is the floor under anything in this view you can press, and a
-   * maximum so a pasted essay does not push the deck off the top of the window. Resizing is
-   * `autoGrow`'s job and `resize: none` is what stops the browser doing it differently.
-   */
-  min-height: 30px;
-  max-height: 180px;
-  min-width: 0;
-  padding: var(--s1) var(--s2);
-  overflow-y: auto;
-  border: 0;
-  background: none;
-  color: var(--text);
-  font-family: var(--font);
-  font-size: var(--t-sm);
-  line-height: 1.5;
-  resize: none;
-}
-
-.box--single .box__field {
-  /* One line, and one line only: the bar is 56px and the deck is measured against that. */
-  max-height: 30px;
-  overflow: hidden;
-}
-
-.box__field:focus { outline: none; }
-.box__field::placeholder { color: var(--text-faint); }
-
-/* The box's place in the row, with the picture layer laid exactly over the box. */
-.box__text {
-  position: relative;
-  display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-/*
- * Every pixel of type the same as the box's, which `.box__field` gives it, or the thumbnails drift
- * off their characters; only the thumbnails paint.
- */
-.box__pictures {
-  position: absolute;
-  inset: 0;
-  max-height: none;
-  overflow: hidden;
-  color: transparent;
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-  pointer-events: none;
-}
-
-/* A picture: its character is blank and a thumbnail wide in the box, and this is the thumbnail. */
-.box__pictures :deep(.mc-chat__draft-img) { position: relative; }
-
-.box__pictures :deep(.mc-chat__draft-img img) {
-  position: absolute;
-  left: 0.05em;
-  top: 50%;
-  width: 1.5em;
-  height: 1.3em;
-  transform: translateY(-50%);
-  object-fit: cover;
-  border-radius: var(--r-sm);
-  box-shadow: 0 0 0 1px var(--border);
-}
-
-.box__send {
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  width: 30px;
-  height: 30px;
-  border-radius: var(--r-pill);
-  cursor: pointer;
-  transition: background var(--fast) var(--ease-out), color var(--fast) var(--ease-out);
-}
-
-
-.box__send {
-  background: var(--accent);
-  color: var(--ink-on-kind);
-  font-size: var(--t-sm);
-  font-weight: 700;
-}
-
-.box__send:hover:not(:disabled) { background: var(--accent-hover); }
-
-/*
- * Nothing to send is quieter, not absent. At `text-faint` on `surface-raised` the mark had all
- * but gone, so an empty box read as a chat with no way to send at all.
- */
-.box__send:disabled {
-  background: color-mix(in srgb, var(--accent) 16%, var(--surface-raised));
-  color: var(--text-muted);
-  cursor: default;
-}
-
-.box__spin { animation: box-spin 0.9s linear infinite; }
-
-@keyframes box-spin {
-  to { transform: rotate(360deg); }
-}
-
-.box__menu {
-  position: absolute;
-  right: 0;
-  bottom: 100%;
-  left: 0;
-  z-index: 2;
-  max-height: 220px;
-  margin: 0 0 var(--s2);
-  overflow-y: auto;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-md);
-  background: var(--surface-raised);
-  box-shadow: var(--shadow-2);
-  padding: var(--s1);
-  list-style: none;
-}
-
-.box__item {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  width: 100%;
-  min-height: 30px;
-  min-width: 0;
-  border-radius: var(--r-sm);
-  padding: 0 var(--s2);
-  color: var(--text-dim);
-  font-size: var(--t-xs);
-  text-align: left;
-  cursor: pointer;
-}
-
-.box__item--on,
-.box__item:hover { background: var(--accent-wash); color: var(--text); }
-
-.box__name {
-  flex: 0 0 auto;
-  color: var(--accent);
-  font-family: var(--mono);
-}
-
-.box__help {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text-muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.box__source {
-  flex: 0 0 auto;
-  color: var(--text-faint);
-  font-size: var(--t-2xs);
-}
-</style>

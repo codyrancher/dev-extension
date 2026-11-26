@@ -12,13 +12,17 @@
 // `command` is the argv the pane runs, from the Studio's own `agent.command(id)` when it is a
 // conversation and spelled out by the caller when it is something else - a kubectl exec into
 // a workspace's own pod, say. `session` is the conversation id, for the Studio's default argv.
-import { Banner } from '@components/Banner';
 import { waitForStudio, STUDIO_API_SINCE } from '../conversations';
+import {
+  Box, Stack, UiBanner, UiSpinner, UiText,
+} from '../ui';
 
 export default {
   name: 'StudioTerminal',
 
-  components: { Banner },
+  components: {
+    Box, Stack, UiBanner, UiSpinner, UiText,
+  },
 
   emits: ['state'],
 
@@ -96,15 +100,16 @@ export default {
 </script>
 
 <template>
-  <div class="studio-terminal">
-    <Banner
+  <Stack fill>
+    <Box
       v-if="missing"
-      color="warning"
-      class="studio-terminal__missing"
+      pad="4"
     >
-      Nothing here draws a terminal yet: install the <b>agents</b> extension, which brings the agent pod and the
-      terminal every extension borrows, then reload. ({{ since }} would do as well.)
-    </Banner>
+      <UiBanner color="warning">
+        Nothing here draws a terminal yet: install the <UiText weight="bold">agents</UiText> extension, which brings the agent pod and the
+        terminal every extension borrows, then reload. ({{ since }} would do as well.)
+      </UiBanner>
+    </Box>
     <component
       :is="terminal"
       v-else-if="terminal && argv"
@@ -113,38 +118,13 @@ export default {
       :command="argv"
       :mode="mode"
       :skin="skin"
-      class="studio-terminal__pane"
       @state="onState"
     />
-    <div
+    <Box
       v-else
-      class="studio-terminal__waiting text-muted"
+      pad="4"
     >
-      <i class="icon icon-spinner icon-spin" /> Waiting for the agent terminal
-    </div>
-  </div>
+      <UiSpinner label="Waiting for the agent terminal" />
+    </Box>
+  </Stack>
 </template>
-
-<style lang="scss" scoped>
-  .studio-terminal {
-    display:        flex;
-    flex-direction: column;
-    flex:           1 1 auto;
-    min-height:     0;
-    min-width:      0;
-
-    &__pane {
-      flex:       1 1 auto;
-      min-height: 0;
-    }
-
-    &__waiting {
-      display:     flex;
-      align-items: center;
-      gap:         var(--dev-space-3);
-      padding:     var(--dev-space-4);
-    }
-
-    &__missing { margin: var(--dev-space-4); }
-  }
-</style>

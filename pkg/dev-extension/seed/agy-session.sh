@@ -201,12 +201,22 @@ if [ -n "$IDFILE" ] && [ -f "$IDFILE" ]; then
   CONVERSATION=$(cat "$IDFILE" 2>/dev/null)
 fi
 
-# The conversation the running agy has open, by the files it holds: its `conversations/<id>.db`, or
-# the `presence/<id>.lock` it takes. agy will not open one conversation in two processes ("already
-# open in another CLI instance"), so a file one agy holds is that agy's and nobody else's.
+# The conversation the running agy has open, by the files it holds: its `presence/<id>.lock`
+# first (taken only for the pane's own interactive conversation, never for subagents it spawns),
+# falling back to `conversations/<id>.db` only when no presence lock is open. agy will not open
+# one conversation in two processes ("already open in another CLI instance"), so a lock one agy
+# holds is that agy's and nobody else's.
 open_conversation() {
-  ls -l "/proc/$1/fd" 2>/dev/null |
-    sed -n 's#.*/antigravity-cli/\(conversations\|presence\)/\([0-9a-f-]\{36\}\)\.\(db\|lock\)$#\2#p' | head -1
+  local fds lock
+  fds=$(ls -l "/proc/$1/fd" 2>/dev/null) || return 0
+  lock=$(printf '%s\n' "$fds" |
+    sed -n 's#.*/antigravity-cli/presence/\([0-9a-f-]\{36\}\)\.lock$#\1#p' | head -1)
+  if [ -n "$lock" ]; then
+    printf '%s\n' "$lock"
+    return 0
+  fi
+  printf '%s\n' "$fds" |
+    sed -n 's#.*/antigravity-cli/conversations/\([0-9a-f-]\{36\}\)\.db$#\1#p' | head -1
 }
 
 # This pane's conversation, recorded in its IDFILE whenever the agy it runs has one open, for as long

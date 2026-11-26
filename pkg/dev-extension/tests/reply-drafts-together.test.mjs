@@ -48,7 +48,7 @@ test('the panel: Mark good on each draft, no Send it, the count and Send the rep
   assert.match(rail, /data-testid="dev-draft-good"[\s\S]*?@click="markDraft\(t\)"/);
   assert.match(rail, /\{\{ t\.rd\.status === 'approved' \? 'Marked good' : 'Mark good' \}\}/);
   assert.match(rail, /const good = drafts\.filter\(\(d\) => d\.status === 'approved'\)\.length;\n\n\s+return \{ all: drafts\.length, good, ready: good === drafts\.length \};/);
-  assert.match(rail, /data-testid="dev-replies-post"[\s\S]*?replies marked good[\s\S]*?v-if="repliesToSend\(shownSection, item\)\.ready"[\s\S]*?@pick="sendReplies"/);
+  assert.match(rail, /v-if="repliesToSend\(shownSection, item\)\?\.ready"[\s\S]*?data-testid="dev-replies-post"[\s\S]*?@pick="sendReplies"/);
   assert.match(rail, /sendReplyDrafts\(pr, this\.repo, how === 'send' \? \{\} : \{ rerequest: how === 'rerequest' \? 'only' : true \}\)/);
   assert.match(rail, /\{ id: 'sendRerequest', label: 'Send and re-request review', icon: 'icon-github' \}/);
   // Amber until marked good, green once every reply in the thread is - the findings' colours.

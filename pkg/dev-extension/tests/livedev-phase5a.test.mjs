@@ -621,7 +621,7 @@ test('Settings says the pin in About, and above everything while it keeps this t
   const vue = read('pages/Settings.vue');
 
   assert.match(vue, /data-testid="settings-pin"\n\s+:data-state="pin \? pin\.state : 'loading'"\n\s+:data-pin="pin \? pin\.pin : ''"/);
-  assert.match(vue, /<Banner\n\s+v-if="pinStops"\n\s+color="warning"\n\s+class="dev-settings__install"\n\s+data-testid="settings-pin-banner"/);
+  assert.match(vue, /<UiBanner\n\s+v-if="pinStops"\n\s+color="warning"\n\s+data-testid="settings-pin-banner"/);
   assert.match(vue, /v-for="what in pinSkipped"/);
   assert.match(vue, /async readPin\(\) \{\n\s+this\.pin = await releasePin\(\);\n\s+this\.pinSkipped = pinnedInstalls\(\);/);
   assert.match(vue, /return releasePinLine\(this\.pin, OUR_VERSION\);/);

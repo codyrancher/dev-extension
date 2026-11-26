@@ -33,10 +33,10 @@ function vueFiles(dir) {
 const ALL = ['components', 'pages', 'detail', 'list', 'edit', 'design'].filter((dir) => exists(dir)).flatMap(vueFiles);
 
 test('the box, the heading and the page header live in design/, and the old ones are gone', () => {
-  for (const file of ['design/Card.vue', 'design/Section.vue', 'design/PageHeader.vue', 'design/Page.vue']) {
+  for (const file of ['design/Card.vue', 'design/Section.vue', 'design/PageHeader.vue', 'ui/layout/Page.vue']) {
     assert.ok(exists(file), file);
   }
-  assert.equal(exists('components/DevPage.vue'), false, 'the page frame is design/Page.vue');
+  assert.equal(exists('components/DevPage.vue'), false, 'the page frame is ui/layout/Page.vue');
   assert.ok(ALL.every((file) => !source(file).includes('DevPage')));
 
   // A note's or a label's title bar is not a page header, and is not named like one.
@@ -47,7 +47,7 @@ test('the box, the heading and the page header live in design/, and the old ones
   }
 
   // Rancher draws every bare HEADER as a 48px grid, so none of the three may be one.
-  for (const file of ['design/Card.vue', 'design/Section.vue', 'design/PageHeader.vue', 'design/Page.vue']) {
+  for (const file of ['design/Card.vue', 'design/Section.vue', 'design/PageHeader.vue', 'ui/layout/Page.vue']) {
     assert.doesNotMatch(template(file), /<header\b/, file);
   }
 });
@@ -60,7 +60,7 @@ test('no page draws its own title and lede: the one h1 is PageHeader\'s', () => 
     assert.doesNotMatch(source(file), /class="subheader\b/, `${ file } writes a page's lede by hand`);
   }
   for (const file of ['pages/MyWork.vue', 'pages/Workspaces.vue', 'pages/Settings.vue', 'pages/Tools.vue', 'pages/Agents.vue', 'pages/AgentEdit.vue', 'pages/Strata.vue']) {
-    assert.match(source(file), /import Page from '\.\.\/design\/Page\.vue';/, file);
+    assert.match(source(file), /import\s+(?:Page\s+from\s+'\.\.\/design\/Page\.vue'|\{[^}]*\bPage\b[^}]*\}\s+from\s+'\.\.\/ui')/, file);
     assert.match(template(file), /<Page\b/, file);
   }
   assert.match(template('pages/Skills.vue'), /<PageHeader :title="skill\.name">/, 'the skill being edited heads its column');
@@ -127,7 +127,7 @@ test('the workspace page\'s strips are inline Sections, and the phone stylesheet
   const rail = template('components/WorkspaceRail.vue');
 
   assert.equal((rail.match(/<Section\n\s*(v-if="[^"]*"\n\s*)?boxed\n\s*inline\n\s*variant="label"/g) || []).length, 3, 'Actions, For review, Conversations on a phone');
-  assert.match(rail, /class="workspace-rail__group"/, 'the buttons in a strip are still sized from the wrapper');
+  assert.match(rail, /title="Actions"\n\s*>\n\s*<(?:Row\b|component\n\s*:is="narrow \? 'Stack' : 'Row'")/, 'the Actions strip lays out its buttons in a Row (Stack on narrow)');
   assert.match(template('components/WorkspaceTools.vue'), /<Section\n\s*boxed\n\s*inline\n\s*variant="label"\n\s*tone="raised"\n\s*title="Tools"/);
 
   for (const file of ['components/WorkspaceRail.vue', 'components/WorkspaceTools.vue', 'design/mobile.css']) {
@@ -160,10 +160,11 @@ test('a heading over part of a page is a Section, not an h3 or a span with a cla
 });
 
 test('the strips\' chips set their own line height, not Rancher\'s 40px for every button', () => {
-  const rail = source('components/WorkspaceRail.vue');
-  const tools = source('components/WorkspaceTools.vue');
-  const rule = (text, name) => text.slice(text.indexOf(`  &__${ name } {`), text.indexOf('\n  }\n', text.indexOf(`  &__${ name } {`)));
+  const rail = template('components/WorkspaceRail.vue');
+  const tools = template('components/WorkspaceTools.vue');
+  const chip = source('ui/base/UiChip.vue');
 
-  assert.match(rule(rail, 'came-back-item'), /line-height:\s+1\.3;/);
-  assert.match(rule(tools, 'chip'), /line-height:\s+1\.3;/);
+  assert.match(rail, /<UiChip\b/);
+  assert.match(tools, /<UiChip\b/);
+  assert.match(chip, /line-height:\s+1\.3;/);
 });

@@ -34,11 +34,21 @@ export default {
       default:   'stretch',
       validator: (value) => ['stretch', 'start', 'center', 'end'].includes(value),
     },
+
+    justify: {
+      type:      String,
+      default:   'start',
+      validator: (value) => ['start', 'center', 'end', 'between'].includes(value),
+    },
   },
 
   computed: {
     style() {
-      return { gap: spaceVar(this.gap), alignItems: this.align };
+      const justify = {
+        start: 'flex-start', center: 'center', end: 'flex-end', between: 'space-between',
+      }[this.justify];
+
+      return { gap: spaceVar(this.gap), alignItems: this.align, justifyContent: justify };
     },
   },
 };

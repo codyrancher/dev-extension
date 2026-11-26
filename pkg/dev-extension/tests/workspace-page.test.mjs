@@ -13,7 +13,7 @@ test('every workspace opens on the rail; a preview on its Preview panel; there a
   const page = source('pages/WorkspaceDetail.vue');
 
   assert.match(page, /<WorkspaceRail\n\s*v-if="!stopped && !notReady && !preview"/, 'Other workspaces too, not only ones named for an issue, a PR or a bug');
-  assert.match(page, /<WorkspacePreview\n\s*v-if="!stopped && !notReady && preview"/);
+  assert.match(page, /v-if="!stopped && !notReady && preview"[\s\S]{0,120}<WorkspacePreview/);
   assert.doesNotMatch(page, /<Tabbed|<Tab\b|WorkspaceConversations|onTabChanged|railable|showRail/);
   assert.doesNotMatch(source('config/constants.ts'), /WORKSPACE_TABS|DEFAULT_WORKSPACE_TAB/);
   assert.doesNotMatch(source('recent.ts'), /lastTab|rememberTab/);
@@ -30,7 +30,7 @@ test('a workspace with no stages draws the rail without the stepper and the Acti
 
   assert.match(rail, /<template v-if="status">/, 'the body is not gated on there being stages');
   assert.match(rail, /<StageSteps\n\s*v-if="steps\.length"/);
-  assert.match(rail, /v-if="action && steps\.length"\n\s*class="workspace-rail__action"/);
+  assert.match(rail, /<Stack\n\s*v-if="action && steps\.length"/);
   assert.match(rail, /if \(!this\.status \|\| \(!this\.shown && this\.steps\.length\)\) \{/, 'its column is read all the same');
   assert.doesNotMatch(rail, /This workspace is not named for an issue or a PR, so it has no stages\./);
   // What it holds: the change on its branch, its pull request if it has one, and its artifacts.
@@ -59,28 +59,22 @@ test('Create Workspace is a dialog over the page, opened from anywhere, not a pa
   assert.match(source('pages/Workspaces.vue'), /@click="openCreate"/);
   const modal = source('components/CreateWorkspaceModal.vue');
 
-  assert.match(modal, /<DevModal\n\s*title="Create workspace"/, 'the one modal');
+  assert.match(modal, /<UiModal\n\s*title="Create workspace"/, 'the one modal');
   assert.doesNotMatch(modal, /\$route\.query|\$fetchState/, 'what it starts from comes in as props');
 });
 
 test('each nav section\'s heading sits above its scrolling rows, not inside them, with a thin scrollbar', () => {
   const sidebar = source('components/DevSidebar.vue');
-  const block = (name) => sidebar.slice(sidebar.indexOf(`    &__${ name } {`), sidebar.indexOf('\n    }\n', sidebar.indexOf(`    &__${ name } {`)));
-  const workspaces = sidebar.slice(sidebar.indexOf('<div class="dev-sidebar__workspaces">'), sidebar.indexOf('<DevList'));
+  const box = source('ui/layout/Box.vue');
+  const workspaces = sidebar.slice(sidebar.indexOf('<RancherPicker />'), sidebar.indexOf('<DevList'));
 
   // The find box and the heading come before the scroller opens.
-  assert.ok(workspaces.indexOf('class="dev-sidebar__find"') < workspaces.indexOf('label="Workspaces"'));
-  assert.ok(workspaces.indexOf('label="Workspaces"') < workspaces.indexOf('class="dev-sidebar__scroll"'));
-  assert.match(sidebar, /<DevList\n\s*class="dev-sidebar__app"\n\s*headless/, 'the list draws no heading of its own');
+  assert.ok(workspaces.indexOf('placeholder="Find a workspace"') < workspaces.indexOf('label="Workspaces"'));
+  assert.ok(workspaces.indexOf('label="Workspaces"') < workspaces.indexOf(":scroll=\"narrow ? 'none' : 'y'\""));
+  assert.match(sidebar, /<DevList\n\s*headless/, 'the list draws no heading of its own');
   assert.match(source('components/DevList.vue'), /<NavHead\n\s*v-if="!headless"/);
-  const ranchers = sidebar.slice(sidebar.indexOf('class="dev-sidebar__ranchers"'), sidebar.indexOf('<NavRow'));
+  const ranchers = sidebar.slice(sidebar.indexOf('data-testid="dev-ranchers"'), sidebar.indexOf('<NavRow'));
 
-  assert.ok(ranchers.indexOf('dev-sidebar__ranchers-head') < ranchers.indexOf('class="dev-sidebar__ranchers-list"'));
-  for (const name of ['scroll', 'ranchers-list']) {
-    assert.match(block(name), /overflow-y: auto;/, name);
-    assert.match(block(name), /@include thin-scroll;/, name);
-  }
-  for (const name of ['find', 'ranchers-head']) {
-    assert.doesNotMatch(block(name), /position:\s+sticky/, `${ name } is outside the scroller, not pinned inside it`);
-  }
+  assert.ok(ranchers.indexOf('label="Ranchers"') < ranchers.indexOf(":scroll=\"narrow ? 'none' : 'y'\""));
+  assert.match(box, /&--scroll-y\s*\{[^}]*overflow-y:\s*auto;[^}]*scrollbar-width:\s*thin;/);
 });

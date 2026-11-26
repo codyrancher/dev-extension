@@ -7,6 +7,9 @@ import { LONG_PRESS_MS } from '../../strata/colors';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, STRATA_NOTE_ROUTE, STRATA_LABEL_ROUTE
 } from '../../config/constants';
+import {
+  Box, Row, UiChip, UiIcon, UiPopover, UiText
+} from '../../ui';
 
 // The pinned notes and labels, in their pinned order. A click opens one; holding one picks it up
 // to drag to a new place, and the new order is kept. Kept from Strata as it was.
@@ -31,7 +34,17 @@ const grabOffsetY = ref(0);
 let holdTimer: ReturnType<typeof setTimeout> | null = null;
 let didDrag = false;
 let itemRects: DOMRect[] = [];
-const itemsEl = ref<HTMLElement | null>(null);
+const itemsEl = ref<HTMLElement | { $el?: HTMLElement } | null>(null);
+
+function itemsDom(): HTMLElement | null {
+  const r = itemsEl.value;
+
+  if (!r) {
+    return null;
+  }
+
+  return '$el' in r ? (r.$el ?? null) : r;
+}
 
 const items = computed<PinnedItem[]>(() => {
   const all: PinnedItem[] = [];
@@ -78,7 +91,7 @@ function handleClick(item: PinnedItem) {
 }
 
 function snapshotRects() {
-  const container = itemsEl.value;
+  const container = itemsDom();
   if (!container) return;
   const els = Array.from(container.children) as HTMLElement[];
   itemRects = els.map(el => el.getBoundingClientRect());
@@ -110,7 +123,7 @@ function onPointerDown(e: PointerEvent, idx: number) {
   window.addEventListener('pointercancel', clearHold, { once: true });
   holdTimer = setTimeout(() => {
     holdTimer = null;
-    if (!itemsEl.value) {
+    if (!itemsDom()) {
       return;
     }
     snapshotRects();
@@ -192,14 +205,15 @@ function isGhost(item: PinnedItem): boolean {
 </script>
 
 <template>
-  <div
+  <Box
     v-if="items.length > 0"
-    class="strata-pinned"
     data-testid="strata-pinned"
   >
-    <div
+    <Row
       ref="itemsEl"
-      class="strata-pinned__items"
+      gap="3"
+      align="center"
+      wrap
     >
       <template
         v-for="item in previewOrder"
@@ -209,19 +223,18 @@ function isGhost(item: PinnedItem): boolean {
           v-if="item.type === 'label'"
           :name="getTitle(item)"
           :color="getColor(item)"
-          :class="{ 'strata-pinned--ghost': isGhost(item) }"
           data-testid="strata-pinned-label"
           @click="handleClick(item)"
           @pointerdown="onPointerDown($event, items.indexOf(item))"
           @pointerleave="onPointerLeave"
           @contextmenu.prevent
         />
-        <span
+        <UiChip
           v-else
-          class="strata-pinned__note"
-          :class="{ 'strata-pinned--ghost': isGhost(item) }"
+          size="sm"
           role="link"
           tabindex="0"
+          :disabled="isGhost(item)"
           data-testid="strata-pinned-note"
           @click="handleClick(item)"
           @keydown.enter="handleClick(item)"
@@ -229,88 +242,48 @@ function isGhost(item: PinnedItem): boolean {
           @pointerleave="onPointerLeave"
           @contextmenu.prevent
         >
-          <i class="icon icon-file strata-pinned__icon" />
-          {{ getTitle(item) }}
-        </span>
+          <UiIcon
+            name="icon-file"
+            size="xs"
+            tone="muted"
+          />
+          <UiText
+            size="sm"
+            weight="medium"
+          >
+            {{ getTitle(item) }}
+          </UiText>
+        </UiChip>
       </template>
-    </div>
+    </Row>
 
-    <template v-if="held && draggedItem">
-      <LabelChip
-        v-if="draggedItem.type === 'label'"
-        :name="getTitle(draggedItem)"
-        :color="getColor(draggedItem)"
-        class="strata-pinned--floating"
-        :style="{ left: (pointerX - grabOffsetX) + 'px', top: (pointerY - grabOffsetY) + 'px' }"
-      />
-      <span
-        v-else
-        class="strata-pinned__note strata-pinned--floating"
-        :style="{ left: (pointerX - grabOffsetX) + 'px', top: (pointerY - grabOffsetY) + 'px' }"
-      >
-        <i class="icon icon-file strata-pinned__icon" />
-        {{ getTitle(draggedItem) }}
-      </span>
-    </template>
-  </div>
+    <UiPopover
+      :open="held && !!draggedItem"
+      :anchor="{ x: pointerX - grabOffsetX, y: pointerY - grabOffsetY }"
+    >
+      <template v-if="draggedItem">
+        <LabelChip
+          v-if="draggedItem.type === 'label'"
+          :name="getTitle(draggedItem)"
+          :color="getColor(draggedItem)"
+        />
+        <UiChip
+          v-else
+          size="sm"
+        >
+          <UiIcon
+            name="icon-file"
+            size="xs"
+            tone="muted"
+          />
+          <UiText
+            size="sm"
+            weight="medium"
+          >
+            {{ getTitle(draggedItem) }}
+          </UiText>
+        </UiChip>
+      </template>
+    </UiPopover>
+  </Box>
 </template>
-
-<style lang="scss" scoped>
-.strata-pinned {
-  position: relative;
-
-  &__items {
-    display:     flex;
-    flex-wrap:   wrap;
-    align-items: center;
-    gap:         var(--dev-space-3);
-    user-select: none;
-
-    :deep(.strata-chip) { touch-action: none; }
-  }
-
-  &__note {
-    display:       inline-flex;
-    align-items:   center;
-    gap:           6px;
-    max-width:     100%;
-    height:        28px;
-    padding:       0 10px;
-    border:        1px solid var(--border);
-    border-radius: var(--r-sm);
-    background:    var(--box-bg);
-    color:         var(--body-text);
-    font-size:     12px;
-    font-weight:   500;
-    white-space:   nowrap;
-    cursor:        pointer;
-    user-select:   none;
-    touch-action:  none;
-
-    &:hover, &:focus-visible { border-color: var(--dev-accent); outline: none; }
-
-    /*
-     * The product gives everything with role=button a 44px touch height on a phone
-     * (design/mobile.css), which takes the label chips here; a note is a link, so it stayed
-     * 28px and the bar had two heights in one row.
-     */
-    @media (max-width: 760px) { height: 44px; }
-  }
-
-  &__icon { color: var(--muted); font-size: 12px; }
-
-  /* Through :deep: on a LabelChip these land on a root this component's scope does not mark. */
-  :deep(.strata-pinned--ghost) {
-    opacity:        0.25;
-    pointer-events: none;
-  }
-
-  :deep(.strata-pinned--floating) {
-    position:       fixed;
-    z-index:        var(--dev-z-popover);
-    transform:      translate(-50%, -50%) rotate(4deg) scale(1.05);
-    pointer-events: none;
-    box-shadow:     0 6px 20px rgba(0, 0, 0, 0.35);
-  }
-}
-</style>

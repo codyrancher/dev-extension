@@ -601,14 +601,14 @@ export default {
     // corner, clear of the top-right Live badge.
     &__head &__close.btn-medium {
       order:  -1;
-      width:  40px;
-      height: 40px;
+      width:  44px;
+      height: 44px;
     }
 
     // A row of controls scrolls sideways rather than pushing the close button off the screen.
     &__extra { overflow-x: auto; scrollbar-width: none; }
 
-    &__body { padding: 16px; }
+    &__body { padding: 16px; overflow-x: hidden; min-width: 0; }
     &__panel--flush &__body { padding: 0; }
 
     &__foot { padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); }

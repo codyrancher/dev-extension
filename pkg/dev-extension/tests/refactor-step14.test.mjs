@@ -953,8 +953,9 @@ test('the probe: window.__devCalls.prFrames() says, per pull request held, its f
   // The page's wiring, and the two attributes a check finds the findings view by.
   assert.match(read('page-calls.ts'), /w\.__devCalls\.prFrames = \(\) => prFramesProbe\?\.\(\) \?\? null;/);
   assert.match(read('reviews.ts'), /\nsetPrFramesProbe\(\(\) => prFrames\.report\(\)\);\n/);
-  assert.match(read('components/StageSteps.vue'), /class="stage-steps__btn"\n\s+:data-step="step\.key"/);
-  assert.match(read('components/WorkspaceRail.vue'), /class="workspace-rail__came-back-item"\n\s+:data-section="section\.id"\n\s+@click="openCameBack\(section\)"/);
+  assert.match(read('components/StageSteps.vue'), /<UiStepper\b/);
+  assert.match(read('ui/base/UiStepper.vue'), /:data-step="step\.key"/);
+  assert.match(read('components/WorkspaceRail.vue'), /<UiChip[\s\S]{0,200}:data-section="section\.id"\n\s+@click="openCameBack\(section\)"/);
   // A review's findings are the `findings` stage's section, counted in its title (what the check reads).
   assert.match(read('workspace-rail.ts'), /sections\.push\(\{ id: 'findings', title: `Findings \(\$\{ pending\.length \} to go through\)`/);
   assert.match(read('workspace-rail.ts'), /export const REVIEW_STEPS: RailStep\[\] = \['agent', 'findings', 'submitted', 'response', 'approved', 'merged'\]/);

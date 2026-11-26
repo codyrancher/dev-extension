@@ -16,9 +16,12 @@
    * it spent on nothing, and everything that draws to this inset - the bar, the headings, the
    * page - follows from the one declaration. See design/tokens.css.
    */
-  .dev-root {
-    --dev-inset:    var(--dev-space-4);
-    --dev-card-pad: 14px;
+  .dev-root,
+  .dev-modal,
+  .mc-agent {
+    --dev-inset:       var(--dev-space-4);
+    --dev-gutter-wide: var(--dev-space-4);
+    --dev-card-pad:    14px;
   }
 
   /* ── The page's own box ── */
@@ -217,7 +220,13 @@
   .dev-root .box__field,
   .dev-root textarea,
   .dev-root input[type='text'],
-  .dev-root input[type='search'] { font-size: 16px; }
+  .dev-root input[type='search'],
+  .dev-modal textarea,
+  .dev-modal input[type='text'],
+  .dev-modal input[type='search'],
+  .dev-popover textarea,
+  .dev-popover input[type='text'],
+  .dev-popover input[type='search'] { font-size: 16px; }
 
   /*
    * A thumb is not a mouse pointer.
@@ -288,16 +297,45 @@
   .dev-root summary,
   .dev-root a.dev-list__link,
   .dev-root a.has-clean-tooltip,
-  .dev-root .dev-sidebar__globals a {
+  .dev-root .dev-sidebar__globals a,
+  .dev-root a.ui-icon-btn,
+  .dev-root a.ui-chip,
+  .dev-modal button,
+  .dev-modal .btn,
+  .dev-modal input:not([type='checkbox']):not([type='radio']),
+  .dev-modal select,
+  .dev-popover button,
+  .dev-popover a.ui-menu-item {
     min-height: 44px !important;
   }
 
   /* Icon-only controls need the width as well; a text button sizes to its text. */
   .dev-root button:empty,
   .dev-root .icon-btn,
+  .dev-root .ui-icon-btn,
+  .dev-root .ui-chip--square,
+  .dev-root .ui-chip--icon-only,
+  .dev-modal .ui-icon-btn,
+  .dev-modal .ui-chip--square,
+  .dev-modal .ui-chip--icon-only,
   .dev-root .dev-top__burger,
   .dev-root .dev-nav-head__add {
     min-width: 44px !important;
+  }
+
+  /* Keep circular color swatches and inline input clear buttons at their visual shape. */
+  .dev-root .ui-chip--swatch,
+  .dev-modal .ui-chip--swatch,
+  .dev-popover .ui-chip--swatch {
+    min-width:  24px !important;
+    min-height: 24px !important;
+  }
+
+  .dev-root .ui-input__clear,
+  .dev-modal .ui-input__clear,
+  .dev-popover .ui-input__clear {
+    min-width:  22px !important;
+    min-height: 22px !important;
   }
 }
 
@@ -753,7 +791,9 @@
  * everywhere rather than per component, because the controls that lose a focus ring are always
  * the hand-rolled ones somebody forgot.
  */
-.dev-root :focus-visible {
+.dev-root :focus-visible,
+.dev-modal :focus-visible,
+.dev-popover :focus-visible {
   outline:        2px solid var(--primary, #3d98d3);
   outline-offset: 2px;
   border-radius:  2px;
@@ -767,7 +807,9 @@
 @media (prefers-reduced-motion: reduce) {
   .dev-root *,
   .dev-root *::before,
-  .dev-root *::after {
+  .dev-root *::after,
+  .dev-modal *,
+  .dev-popover * {
     animation-duration:        0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration:       0.01ms !important;
@@ -1138,7 +1180,7 @@
  */
 @media (max-width: 760px) {
   /* `clip`, not `hidden`: a hidden box can still be scrolled by script or by focus. */
-  .dev-root.dev-root--bare .main-layout { overflow: clip !important; }
+  .dev-root.ui-shell--bare .main-layout { overflow: clip !important; }
 
   /*
    * `--bar-h` is the shut bar's real height on a phone: the 44px field below and the 1px border

@@ -23,6 +23,7 @@ import {
 } from 'vue';
 import FocusCard from './FocusCard.vue';
 import type { FocusTask } from '../../focus';
+import { Box } from '../../ui';
 
 defineProps<{
   task: FocusTask;
@@ -39,11 +40,17 @@ defineProps<{
  */
 const DRAWN = { w: 840, h: 520 };
 
-const frame = ref<HTMLElement | null>(null);
+const frame = ref<HTMLElement | { $el?: HTMLElement } | null>(null);
+
+function frameDom(): HTMLElement | null {
+  const v = frame.value;
+
+  return v && '$el' in v ? (v.$el ?? null) : (v as HTMLElement | null);
+}
 
 /** The scale, measured: this sits in a 345px grid cell in one place and a 180px rail in another. */
 function fit() {
-  const el = frame.value;
+  const el = frameDom();
 
   if (el) {
     el.style.setProperty('--mini-scale', String(el.clientWidth / DRAWN.w));
@@ -55,8 +62,10 @@ let watching: ResizeObserver | null = null;
 onMounted(() => {
   fit();
   watching = new ResizeObserver(fit);
-  if (frame.value) {
-    watching.observe(frame.value);
+  const el = frameDom();
+
+  if (el) {
+    watching.observe(el);
   }
 });
 
@@ -64,59 +73,9 @@ onBeforeUnmount(() => watching?.disconnect());
 </script>
 
 <template>
-  <div
-    ref="frame"
-    class="mini-card"
-    :class="[`mini-card--${ task.card.kind }`, { 'mini-card--blur': blur }]"
-    :style="{ '--drawn-w': `${ DRAWN.w }px`, '--drawn-h': `${ DRAWN.h }px` }"
-  >
-    <div class="mini-card__stage" inert>
+  <Box ref="frame" tone="sunk" bordered radius="card">
+    <Box inert>
       <FocusCard :task="task" />
-    </div>
-
-  </div>
+    </Box>
+  </Box>
 </template>
-
-<style scoped>
-.mini-card {
-  position: relative;
-  width: 100%;
-  /* The drawn card's shape, so this is the card rather than a window onto part of it. A ratio,
-     not two lengths: `840px / 520px` is invalid in `aspect-ratio` and is silently dropped. */
-  aspect-ratio: 840 / 520;
-  border: 1px solid color-mix(in srgb, var(--kind-c) 30%, var(--border));
-  border-radius: var(--r-md);
-  background: var(--surface-sunk);
-  overflow: hidden;
-}
-
-.mini-card__stage {
-  width: var(--drawn-w);
-  height: var(--drawn-h);
-  transform: scale(var(--mini-scale, 0.4));
-  transform-origin: 0 0;
-  pointer-events: none;
-}
-
-/*
- * Parked rather than being read.
- *
- * Enough blur that no word in it claims to be current, and enough of the card left that it is
- * recognisably a card: its hue at the edges, its title block, the row of buttons along the
- * bottom. Brighter than it was, now that nothing is drawn over it.
- */
-.mini-card--blur .mini-card__stage {
-  filter: blur(2.2px) saturate(0.9);
-  opacity: 0.72;
-}
-
-
-
-
-
-.mini-card--review   { --kind-c: var(--kind-review); }
-.mini-card--issue    { --kind-c: var(--kind-issue); }
-.mini-card--agent    { --kind-c: var(--kind-agent); }
-.mini-card--question { --kind-c: var(--kind-question); }
-.mini-card--signal   { --kind-c: var(--kind-signal); }
-</style>

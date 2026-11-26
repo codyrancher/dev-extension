@@ -1,0 +1,432 @@
+<script>
+// Generic surface, positioning, and spacing container on the token scale.
+// Replaces one-off `<div>` wrappers that apply padding, border, radius, background, scroll, or overlay positioning.
+import { SPACE, spaceVar } from '../tokens';
+
+export default {
+  name: 'UiBox',
+
+  props: {
+    as: {
+      type:      String,
+      default:   'div',
+      validator: (v) => ['div', 'section', 'article', 'aside', 'main', 'nav', 'form'].includes(v),
+    },
+
+    pad: {
+      type:      [String, Number],
+      default:   0,
+      validator: (v) => Number(v) === 0 || SPACE.includes(Number(v)),
+    },
+
+    tone: {
+      type:      String,
+      default:   'transparent',
+      validator: (v) => ['transparent', 'surface', 'raised', 'sunk', 'accent', 'subtle', 'warning', 'terminal'].includes(v),
+    },
+
+    bordered: {
+      type:    Boolean,
+      default: false,
+    },
+
+    borderStyle: {
+      type:      String,
+      default:   'solid',
+      validator: (v) => ['solid', 'dashed'].includes(v),
+    },
+
+    radius: {
+      type:      String,
+      default:   'none',
+      validator: (v) => ['none', 'xs', 'ctl', 'card'].includes(v),
+    },
+
+    fill: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Prevent flex shrinking in a column or row. */
+    compact: {
+      type:    Boolean,
+      default: false,
+    },
+
+    scroll: {
+      type:      String,
+      default:   'none',
+      validator: (v) => ['none', 'y', 'x', 'both'].includes(v),
+    },
+
+    /** Omit top padding (useful for stacked sections below an already-padded header or bar). */
+    flushTop: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Apply standard page inset padding (`var(--dev-inset)`). */
+    inset: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Apply standard horizontal content gutter (`true` = 10px, `'wide'` = 18px desktop / 10px mobile). */
+    gutter: {
+      type:    [Boolean, String],
+      default: false,
+    },
+
+    /** Reserve top padding (32px desktop / 30px mobile) to clear a floating corner toolbar. */
+    clearance: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Positioning mode for local overlay anchoring. */
+    position: {
+      type:      String,
+      default:   'static',
+      validator: (v) => ['static', 'relative', 'absolute'].includes(v),
+    },
+
+    /** Floating overlay anchor inside a `position="relative"` parent. */
+    anchor: {
+      type:      String,
+      default:   '',
+      validator: (v) => ['', 'top-right', 'bottom-right', 'above'].includes(v),
+    },
+
+    /** Fade in on parent hover/focus-within (always visible on coarse touch pointers). */
+    hoverReveal: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Absolute pointer-transparent overlay matching its relative parent's box (e.g. ghost text layer). */
+    overlay: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Establish an isolated stacking context (`position: relative; z-index: 0`). */
+    layer: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Highlight border with accent color (e.g. focused composite input container). */
+    focusRing: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Horizontal indent or alignment within a column ('start' indents from left; 'end' aligns right up to 78%). */
+    indent: {
+      type:      String,
+      default:   'none',
+      validator: (v) => ['none', 'start', 'end'].includes(v),
+    },
+
+    /** Optional max-width constraint (e.g. '1000px'). */
+    maxWidth: {
+      type:    String,
+      default: '',
+    },
+
+    /** Optional max-height constraint (e.g. '160px'). */
+    maxHeight: {
+      type:    String,
+      default: '',
+    },
+
+    /** Optional min-height constraint (e.g. '320px'). */
+    minHeight: {
+      type:    String,
+      default: '',
+    },
+
+    /** Clip overflowing children (`overflow: hidden`). */
+    clip: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Prevent flex shrinking when false (`flex-shrink: 0`). */
+    shrink: {
+      type:    Boolean,
+      default: true,
+    },
+
+    /** Full-viewport fixed sheet overlay (e.g. mobile discussion sheet). */
+    sheet: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Center horizontally with margin-inline: auto and width: 100%. */
+    center: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Lock to viewport height with overflow: hidden. */
+    viewport: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Fixed dimmed backdrop scrim behind an expanded panel. */
+    backdrop: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Elevate above a backdrop scrim with relative z-index. */
+    elevated: {
+      type:    Boolean,
+      default: false,
+    },
+  },
+
+  computed: {
+    boxStyle() {
+      const style = {};
+
+      if (this.inset) {
+        style.padding = 'var(--dev-page-top, var(--dev-space-2)) var(--dev-inset) var(--dev-inset)';
+      } else if (this.gutter) {
+        const px = this.gutter === 'wide' ? 'var(--dev-gutter-wide, 18px)' : 'var(--dev-space-4)';
+        const py = Number(this.pad) > 0 ? spaceVar(this.pad) : '0px';
+
+        style.padding = `${ py } ${ px }`;
+      } else if (Number(this.pad) > 0) {
+        style.padding = spaceVar(this.pad);
+      }
+      if (this.clearance) {
+        style.paddingTop = '32px';
+      }
+      if (this.flushTop) {
+        style.paddingTop = '0px';
+      }
+      if (this.maxWidth) {
+        style.maxWidth = this.maxWidth;
+      }
+      if (this.maxHeight) {
+        style.maxHeight = this.maxHeight;
+      }
+      if (this.minHeight) {
+        style.minHeight = this.minHeight;
+      }
+
+      return style;
+    },
+  },
+};
+</script>
+
+<template>
+  <component
+    :is="as"
+    class="ui-box"
+    :class="[
+      `ui-box--tone-${ tone }`,
+      `ui-box--radius-${ radius }`,
+      `ui-box--scroll-${ scroll }`,
+      `ui-box--pos-${ position }`,
+      `ui-box--indent-${ indent }`,
+      anchor ? `ui-box--anchor-${ anchor }` : '',
+      {
+        'ui-box--bordered':     bordered,
+        'ui-box--dashed':       bordered && borderStyle === 'dashed',
+        'ui-box--fill':         fill,
+        'ui-box--clip':         clip,
+        'ui-box--no-shrink':    !shrink,
+        'ui-box--compact':      compact,
+        'ui-box--hover-reveal': hoverReveal,
+        'ui-box--overlay':      overlay,
+        'ui-box--layer':        layer,
+        'ui-box--focus-ring':   focusRing,
+        'ui-box--sheet':        sheet,
+        'ui-box--center':       center,
+        'ui-box--viewport':     viewport,
+        'ui-box--backdrop':     backdrop,
+        'ui-box--elevated':     elevated,
+      },
+    ]"
+    :style="boxStyle"
+  >
+    <slot />
+  </component>
+</template>
+
+<style lang="scss" scoped>
+.ui-box {
+  min-width:  0;
+  min-height: 0;
+  box-sizing: border-box;
+
+  &--tone-transparent { background: transparent; }
+  &--tone-surface     { background: var(--body-bg); }
+  &--tone-raised      { background: var(--dev-card-bg); }
+  &--tone-sunk        { background: var(--sortable-table-header-bg); }
+  &--tone-terminal    { background: var(--terminal-bg, var(--body-bg)); }
+  &--tone-accent      { background: color-mix(in srgb, var(--dev-accent) 12%, transparent); }
+  &--tone-subtle      { background: color-mix(in srgb, var(--body-text) 4%, transparent); }
+  &--tone-warning     { background: color-mix(in srgb, var(--warning) 8%, transparent); }
+
+  &--bordered         { border: 1px solid var(--dev-card-border); }
+  &--bordered#{&}--tone-accent  { border-color: color-mix(in srgb, var(--dev-accent) 26%, transparent); }
+  &--bordered#{&}--tone-subtle  { border-color: color-mix(in srgb, var(--body-text) 9%, transparent); }
+  &--bordered#{&}--tone-warning { border-color: color-mix(in srgb, var(--warning) 35%, transparent); }
+  &--dashed           { border-style: dashed; }
+
+  &--focus-ring       { border-color: var(--dev-accent); }
+
+  &--radius-none      { border-radius: 0; }
+  &--radius-xs        { border-radius: var(--dev-r-xs); }
+  &--radius-ctl       { border-radius: var(--dev-r-ctl); }
+  &--radius-card      { border-radius: var(--dev-card-radius); }
+
+  &--fill             { display: flex; flex-direction: column; flex: 1 1 0%; min-height: 0; }
+  &--no-shrink        { flex-shrink: 0; }
+  &--compact          { flex: 0 0 auto; }
+
+  &--scroll-none      { overflow: visible; }
+  &--scroll-y         { overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
+  &--scroll-x         { overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+  &--scroll-both      { overflow: auto; scrollbar-width: thin; }
+  &--clip             { overflow: hidden; }
+
+  &--pos-relative     { position: relative; }
+  &--pos-absolute     { position: absolute; }
+  &--layer            { position: relative; z-index: 0; }
+
+  &--overlay {
+    position:       absolute;
+    inset:          0;
+    overflow:       hidden;
+    color:          transparent;
+    white-space:    pre-wrap;
+    overflow-wrap:  break-word;
+    pointer-events: none;
+    z-index:        1;
+
+    :deep(.mc-chat__draft-img) {
+      position: relative;
+
+      img {
+        position:      absolute;
+        left:          0.05em;
+        top:           50%;
+        width:         1.5em;
+        height:        1.3em;
+        transform:     translateY(-50%);
+        object-fit:    cover;
+        border-radius: var(--dev-r-xs);
+        box-shadow:    0 0 0 1px var(--border);
+      }
+    }
+  }
+
+  &--anchor-top-right {
+    position: absolute;
+    top:      var(--dev-space-1);
+    right:    var(--dev-space-3);
+    z-index:  6;
+  }
+
+  &--anchor-bottom-right {
+    position: absolute;
+    right:    var(--dev-space-3);
+    bottom:   var(--dev-space-2);
+    z-index:  4;
+  }
+
+  &--anchor-above {
+    position:      absolute;
+    left:          0;
+    right:         0;
+    bottom:        100%;
+    z-index:       10;
+    margin-bottom: var(--dev-space-1);
+    box-shadow:    0 -4px 16px var(--shadow, var(--border));
+  }
+
+  &--hover-reveal {
+    padding:         2px;
+    border-radius:   var(--dev-r-ctl);
+    background:      color-mix(in srgb, var(--terminal-bg, var(--body-bg)) 88%, transparent);
+    backdrop-filter: blur(3px);
+    opacity:         0;
+    pointer-events:  none;
+    transition:      opacity 0.15s ease;
+  }
+
+  &--pos-relative:hover > &--hover-reveal,
+  &--hover-reveal:focus-within {
+    opacity:        1;
+    pointer-events: auto;
+  }
+
+  @media (pointer: coarse) {
+    &--hover-reveal {
+      opacity:        1;
+      pointer-events: auto;
+    }
+  }
+
+  &--indent-start {
+    margin-left: 36px;
+
+    @media (max-width: 760px) {
+      margin-left: 14px;
+    }
+  }
+
+  &--indent-end {
+    align-self: flex-end;
+    max-width:  78%;
+  }
+
+  &[data-found='true'] {
+    box-shadow: 0 0 0 2px var(--dev-accent);
+  }
+
+  &--sheet {
+    position:       fixed;
+    inset:          0;
+    z-index:        60;
+    display:        flex;
+    flex-direction: column;
+    height:         auto;
+    max-width:      none;
+    margin:         0;
+    border:         0;
+    border-radius:  0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  &--center {
+    width:         100%;
+    margin-inline: auto;
+  }
+
+  &--viewport {
+    height:   100%;
+    overflow: hidden;
+  }
+
+  &--backdrop {
+    position:   fixed;
+    inset:      0;
+    z-index:    40;
+    background: color-mix(in srgb, var(--body-bg) 72%, transparent);
+  }
+
+  &--elevated {
+    position: relative;
+    z-index:  45;
+  }
+}
+</style>

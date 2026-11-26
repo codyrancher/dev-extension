@@ -154,7 +154,7 @@ test('the menus are SMenu on DevPopover; the pop-out is a DevModal', () => {
   for (const file of ['components/pr/Reviewers.vue', 'components/focus/CardChecks.vue', 'components/focus/CardEvidence.vue',
     'components/focus/FocusCard.vue', 'components/focus/FocusDock.vue', 'components/HoverCard.vue',
     'components/strata/LineLabelPopover.vue', 'pages/DevShell.vue']) {
-    assert.match(source(file), /<DevPopover\b/, file);
+    assert.match(source(file), /<(?:Dev|Ui)Popover\b/, file);
   }
 
   const popout = source('md-popout.mjs');

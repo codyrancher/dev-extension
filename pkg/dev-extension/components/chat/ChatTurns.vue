@@ -20,6 +20,9 @@ import {
   computed, nextTick, onBeforeUnmount, onMounted, ref, watch,
 } from 'vue';
 import ChatTurn from './ChatTurn.vue';
+import {
+  Box, Row, Stack, UiButton, UiChip, UiSpinner, UiText,
+} from '../../ui';
 import { thumbHtml } from '../../chat';
 import { isNarrow } from '../../design/narrow';
 import type { ConversationTurn } from '../../chat-conversation';
@@ -54,8 +57,14 @@ const emit = defineEmits<{
   (e: 'stop'): void;
 }>();
 
-const log = ref<HTMLElement | null>(null);
+const log = ref<HTMLElement | { $el?: HTMLElement } | null>(null);
 const atBottom = ref(true);
+
+function logEl(): HTMLElement | null {
+  const v = log.value;
+
+  return v && '$el' in v ? (v.$el ?? null) : v;
+}
 
 /**
  * What scrolls this log when it does not scroll itself, which is inside a card on a phone: the log
@@ -75,7 +84,7 @@ function outerScroller(el: HTMLElement): HTMLElement | null {
 }
 
 function scrollToEnd(force = false): void {
-  const el = log.value;
+  const el = logEl();
   const outer = el && outerScroller(el);
 
   if (outer) {
@@ -94,7 +103,7 @@ function scrollToEnd(force = false): void {
 
 /** Somebody asked for the end of the thread, by pressing for it or by sending to it. */
 function toNewest(): void {
-  const el = log.value;
+  const el = logEl();
   const outer = el && outerScroller(el);
 
   if (outer) {
@@ -118,8 +127,8 @@ const mineAt = ref(-1);
 const mineCount = computed(() => props.turns.filter((turn) => turn.role === 'user').length);
 
 function stepMine(direction: number): void {
-  const el = log.value;
-  const mine = [...(el?.querySelectorAll('.turn--user') || [])] as HTMLElement[];
+  const el = logEl();
+  const mine = [...(el?.querySelectorAll('[data-turn-role="user"]') || [])] as HTMLElement[];
 
   if (!el || !mine.length) {
     return;
@@ -129,8 +138,8 @@ function stepMine(direction: number): void {
     : Math.min(mine.length - 1, Math.max(0, mineAt.value + direction));
 
   mineAt.value = next;
-  mine.forEach((one) => one.classList.remove('turn--found'));
-  mine[next].classList.add('turn--found');
+  mine.forEach((one) => one.removeAttribute('data-found'));
+  mine[next].setAttribute('data-found', 'true');
 
   /*
    * The log's own scrollTop, not `scrollIntoView`.
@@ -157,7 +166,7 @@ function stepMine(direction: number): void {
 watch(() => props.turns.length, () => { mineAt.value = -1; });
 
 function onScroll(): void {
-  const el = log.value;
+  const el = logEl();
 
   atBottom.value = !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 40;
 }
@@ -181,7 +190,7 @@ function onClick(event: Event): void {
 let hydrating = false;
 
 async function hydrate(): Promise<void> {
-  const el = log.value;
+  const el = logEl();
 
   if (hydrating || !el || !props.thumb) {
     return;
@@ -224,13 +233,15 @@ watch(() => props.working, (now) => now && nextTick(() => scrollToEnd()));
 let logObserver: ResizeObserver | null = null;
 
 onMounted(() => {
-  if (typeof ResizeObserver !== 'undefined' && log.value) {
+  const el = logEl();
+
+  if (typeof ResizeObserver !== 'undefined' && el) {
     logObserver = new ResizeObserver(() => {
       if (atBottom.value) {
         scrollToEnd(true);
       }
     });
-    logObserver.observe(log.value);
+    logObserver.observe(el);
   }
 });
 
@@ -243,35 +254,41 @@ defineExpose({ scrollToEnd, atBottom });
 </script>
 
 <template>
-  <div class="turns">
-    <div
+  <Box
+    fill
+    position="relative"
+  >
+    <Box
       ref="log"
-      class="turns__log"
+      fill
+      scroll="y"
+      pad="4"
       @click="onClick"
       @keydown.enter="onClick"
       @scroll.passive="onScroll"
     >
-      <p v-if="!turns.length && empty" class="turns__empty">{{ empty }}</p>
+      <Stack gap="4">
+        <UiText v-if="!turns.length && empty" as="p" size="sm" tone="muted">{{ empty }}</UiText>
 
-      <ChatTurn
-        v-for="turn in turns"
-        :key="turn.key"
-        :turn="turn"
-        :times="times"
-        :tool-io="toolIo"
-        :thoughts="thoughts"
-        :commands="commands"
-        @resend="emit('resend', $event)"
-        @discard="emit('discard', $event)"
-      />
+        <ChatTurn
+          v-for="turn in turns"
+          :key="turn.key"
+          :turn="turn"
+          :times="times"
+          :tool-io="toolIo"
+          :thoughts="thoughts"
+          :commands="commands"
+          @resend="emit('resend', $event)"
+          @discard="emit('discard', $event)"
+        />
 
-      <!-- Working: said where the next message will appear, moving, so it reads as happening. -->
-      <div v-if="working" class="turns__working">
-        <span class="turns__dots"><i /><i /><i /></span>
-        <span class="turns__status">{{ status || 'Working' }}</span>
-        <button type="button" class="turns__stop" @click="emit('stop')">Stop</button>
-      </div>
-    </div>
+        <!-- Working: said where the next message will appear, moving, so it reads as happening. -->
+        <Row v-if="working" gap="3" align="center">
+          <UiSpinner size="sm" :label="status || 'Working'" />
+          <UiButton variant="link" size="small" @click="emit('stop')">Stop</UiButton>
+        </Row>
+      </Stack>
+    </Box>
 
     <!--
       Back to the bottom, only while you are not there.
@@ -280,159 +297,27 @@ defineExpose({ scrollToEnd, atBottom });
       the transcript and the composer moves both of them, and this view has been through that
       with four other rows already.
     -->
-    <!--
-      Where you have been, and where the newest is. Only while there is something to step
-      through: a chat with one message of yours in it does not need a way to find it.
-    -->
-    <div class="turns__nav">
-      <template v-if="mineCount > 1">
-        <button type="button" class="turns__jump" title="Your previous message" @click="stepMine(-1)">↑ mine</button>
-        <button type="button" class="turns__jump" title="Your next message" @click="stepMine(1)">↓ mine</button>
-      </template>
-      <Transition name="turns-jump">
-        <button
-          v-if="!atBottom"
-          type="button"
-          class="turns__jump"
-          title="Jump to the newest"
-          @click="toNewest"
-        >
-          ↓ newest
-        </button>
-      </Transition>
-    </div>
-  </div>
+    <Box
+      v-if="mineCount > 1 || !atBottom"
+      anchor="bottom-right"
+    >
+      <Row gap="1">
+        <template v-if="mineCount > 1">
+          <UiChip size="xs" title="Your previous message" @click="stepMine(-1)">↑ mine</UiChip>
+          <UiChip size="xs" title="Your next message" @click="stepMine(1)">↓ mine</UiChip>
+        </template>
+        <Transition name="turns-jump">
+          <UiChip
+            v-if="!atBottom"
+            size="xs"
+            tone="accent"
+            title="Jump to the newest"
+            @click="toNewest"
+          >
+            ↓ newest
+          </UiChip>
+        </Transition>
+      </Row>
+    </Box>
+  </Box>
 </template>
-
-<style scoped>
-/* The two controls that find a message, kept together at the corner the jump already used. */
-.turns__nav {
-  position: absolute;
-  right: var(--turns-gutter, var(--s3));
-  bottom: var(--s3);
-  display: flex;
-  gap: var(--s1, 4px);
-  z-index: 2;
-}
-
-/* Where stepping landed. A ring, because changing the background would read as a new state. */
-.turn--found { box-shadow: 0 0 0 2px var(--accent); border-radius: var(--r-sm); }
-
-.turns {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-  min-width: 0;
-}
-
-/*
- * A column flex with a gap, which is what gives the deck's chat its rhythm - and the reason
- * every child in here carries `flex: 0 0 auto`. A flex child shrinks below its content by
- * default, and a turn that is squeezed and does not clip paints over the turn under it.
- */
-.turns__log {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  gap: var(--s4);
-  min-height: 0;
-  overflow-y: auto;
-  padding: var(--s4) var(--s4) var(--s2);
-  /*
-   * The scrollbar sits on the element's edge, outside its padding - so in a panel it rides the
-   * wall while everything else in there is inset. A host that wants it brought in sets this;
-   * zero by default, so the drawer's pane is unchanged.
-   */
-  margin-right: var(--turns-gutter, 0);
-  overscroll-behavior: contain;
-}
-
-.turns__empty {
-  flex: 0 0 auto;
-  margin: auto;
-  color: var(--text-muted);
-  font-size: var(--t-sm);
-  text-align: center;
-}
-
-.turns__working {
-  display: flex;
-  align-items: center;
-  flex: 0 0 auto;
-  gap: var(--s3);
-  color: var(--text-muted);
-  font-size: var(--t-sm);
-}
-
-.turns__dots {
-  display: inline-flex;
-  flex: 0 0 auto;
-  gap: var(--s1);
-}
-
-.turns__dots i {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--r-pill);
-  background: var(--text-muted);
-  animation: turns-pulse 1.4s infinite ease-in-out;
-}
-
-.turns__dots i:nth-child(2) { animation-delay: 0.16s; }
-.turns__dots i:nth-child(3) { animation-delay: 0.32s; }
-
-@keyframes turns-pulse {
-  0%, 80%, 100% { opacity: 0.25; }
-  40% { opacity: 1; }
-}
-
-.turns__status {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.turns__stop {
-  flex: 0 0 auto;
-  min-height: 30px;
-  padding: 0 var(--s3);
-  border-radius: var(--r-pill);
-  color: var(--accent);
-  font-size: var(--t-xs);
-  cursor: pointer;
-}
-
-.turns__stop:hover { background: var(--accent-wash); }
-
-/*
- * The buttons themselves are in the flow now; `.turns__nav` places the row.
- *
- * This was `position: absolute` with its own right and bottom, which was fine while it was the
- * only one of them - and would have stacked all three in the same corner the moment there were
- * three, because each would have positioned against the same containing block rather than
- * sitting beside its neighbour.
- */
-.turns__jump {
-  flex: 0 0 auto;
-  min-height: 30px;
-  padding: 0 var(--s3);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-pill);
-  background: var(--surface-raised);
-  box-shadow: var(--shadow-2);
-  color: var(--text-dim);
-  font-size: var(--t-xs);
-  cursor: pointer;
-}
-
-.turns__jump:hover { color: var(--text); }
-
-.turns-jump-enter-active,
-.turns-jump-leave-active { transition: opacity var(--fast) var(--ease-out); }
-.turns-jump-enter-from,
-.turns-jump-leave-to { opacity: 0; }
-</style>

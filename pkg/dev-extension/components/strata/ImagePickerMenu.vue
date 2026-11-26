@@ -1,7 +1,9 @@
 <script setup lang="ts">
 /** On a phone, a picture is chosen from the library or taken now: forcing the camera is Android's default otherwise. */
-import DevModal from '../DevModal.vue';
 import { S } from '../../strata/editor/icons';
+import {
+  Row, Stack, UiButton, UiModal, UiText
+} from '../../ui';
 
 const emit = defineEmits<{ (e: 'close'): void; (e: 'pick', capture?: 'environment'): void }>();
 
@@ -10,55 +12,43 @@ const cameraSvg = S('<path d=\'M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 
 </script>
 
 <template>
-  <DevModal
+  <UiModal
     title="Add a picture"
     @close="emit('close')"
   >
-    <div class="strata-pick">
-      <button
-        type="button"
-        class="strata-pick__btn"
+    <Stack gap="2">
+      <UiButton
+        variant="tertiary"
         data-testid="strata-pick-library"
         @click="emit('pick')"
       >
-        <span v-html="gallerySvg" />
-        Choose photo
-      </button>
-      <button
-        type="button"
-        class="strata-pick__btn"
+        <Row
+          gap="3"
+          align="center"
+        >
+          <UiText
+            as="span"
+            v-html="gallerySvg"
+          />
+          <UiText>Choose photo</UiText>
+        </Row>
+      </UiButton>
+      <UiButton
+        variant="tertiary"
         data-testid="strata-pick-camera"
         @click="emit('pick', 'environment')"
       >
-        <span v-html="cameraSvg" />
-        Take photo
-      </button>
-    </div>
-  </DevModal>
+        <Row
+          gap="3"
+          align="center"
+        >
+          <UiText
+            as="span"
+            v-html="cameraSvg"
+          />
+          <UiText>Take photo</UiText>
+        </Row>
+      </UiButton>
+    </Stack>
+  </UiModal>
 </template>
-
-<style lang="scss" scoped>
-.strata-pick {
-  display:        flex;
-  flex-direction: column;
-  gap:            var(--dev-space-2);
-
-  &__btn {
-    display:       flex;
-    align-items:   center;
-    gap:           var(--dev-space-4);
-    min-height:    0;
-    padding:       12px;
-    border:        0;
-    border-radius: var(--r-sm);
-    background:    none;
-    color:         var(--body-text);
-    font-size:     14px;
-    line-height:   1.3;
-    text-align:    left;
-    cursor:        pointer;
-
-    &:hover { background: var(--dropdown-hover-bg); }
-  }
-}
-</style>

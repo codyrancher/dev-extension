@@ -68,8 +68,8 @@ export default {
 
 <template>
   <div
-    class="row"
-    :class="{ 'row--fill': fill }"
+    class="ui-row"
+    :class="{ 'ui-row--fill': fill }"
     :style="style"
   >
     <slot />
@@ -77,7 +77,7 @@ export default {
 </template>
 
 <style lang="scss" scoped>
-.row {
+.ui-row {
   display:   flex;
   // The horizontal twin of Stack's `min-height: 0`, and needed as often: without it a long
   // name or a wide table inside a Row makes the Row wider than its parent instead of

@@ -17,6 +17,7 @@
  * the second half of that identifier - see `.card__pr` in FocusCard, which owns the one border.
  */
 import { computed, ref } from 'vue';
+import { Box, Row, UiChip } from '../../ui';
 import AppIcon from './AppIcon.vue';
 import CheckList from './CheckList.vue';
 import DevPopover from '../DevPopover.vue';
@@ -56,13 +57,13 @@ const named = computed(() => props.checks.filter((check) => check.state === 'fai
 </script>
 
 <template>
-  <div class="ck" :class="{ 'ck--joined': joined }">
-    <button
+  <Row gap="1" align="center">
+    <UiChip
       v-if="ci.failing"
       ref="badge"
-      type="button"
-      class="u-pill ck__badge"
-      :class="{ 'ck__badge--on': open }"
+      tone="error"
+      size="xs"
+      :selected="open"
       :title="open ? 'Hide which ones' : 'See which ones are failing'"
       :aria-expanded="open ? 'true' : 'false'"
       @click="open = !open"
@@ -70,60 +71,20 @@ const named = computed(() => props.checks.filter((check) => check.state === 'fai
       <AppIcon name="cross" :size="11" />
       {{ claimed === 'checks' ? 'which ones' : `${ ci.failing } failing` }}
       <AppIcon :name="open ? 'chevron-up' : 'chevron-down'" :size="11" />
-    </button>
+    </UiChip>
 
-    <!--
-      A DevPopover, because every box between this badge and the page clips it: `.ev`,
-      `.card__facts`, `.card__body` and `.card` are all `overflow: hidden`, each for its own good
-      reason, and the deck transforms the card besides.
-    -->
     <DevPopover
       focus
       align="start"
       role="dialog"
       aria-label="Failing checks"
       :open="open && named.length > 0"
-      :anchor="badge"
+      :anchor="(badge as any)?.$el || badge"
       @close="open = false"
     >
-      <div class="ck__list">
+      <Box scroll="y">
         <CheckList :checks="named" :failing="ci.failing" />
-      </div>
+      </Box>
     </DevPopover>
-  </div>
+  </Row>
 </template>
-
-<style scoped>
-/* The row's height, so a control on a line of facts is on the line. */
-.ck { position: relative; display: inline-flex; align-items: center; height: var(--pill-h); flex: 0 0 auto; }
-
-/*
- * `.u-pill` carries the box; this carries what makes it a check.
- *
- * The 24px here was wrong and said so in a comment - "the height everything else in the
- * evidence band is" - while its two neighbours on that row were 32px and 26px.
- */
-.ck__badge {
-  border: 1px solid color-mix(in srgb, var(--danger) 42%, transparent);
-  background: transparent;
-  color: var(--danger);
-  font-family: var(--font);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.ck__badge:hover,
-.ck__badge--on { background: color-mix(in srgb, var(--danger) 12%, transparent); }
-
-/* Half of a control: the height, the border and the round ends are `.card__pr`'s. */
-.ck--joined { height: auto; }
-
-.ck--joined .ck__badge {
-  height: 100%;
-  padding: 0 var(--s3) 0 var(--s2);
-  border: 0;
-  border-radius: 0;
-}
-
-.ck__list { max-height: 60vh; overflow: hidden auto; }
-</style>

@@ -95,6 +95,10 @@ import { movedNote } from '../review-anchors.mjs';
 import { previewState } from '../previews';
 import { updateComment, deleteComment } from '../reviews';
 import '../design/focus.css';
+import {
+  Stack, Row, Grid, Box, Card, Spacer, Divider,
+  UiHeading, UiText, UiBanner, UiButton, UiCode, UiField, UiInput, UiChip, UiToast,
+} from '../ui';
 
 /**
  * How long the deck will wait for the top card's detail before drawing it without. See load.
@@ -237,7 +241,7 @@ function flightDone() {
 
 /** Where a pin sits in the rail, once it is there to measure. */
 function slotOf(key: string): Box | null {
-  const found = document.querySelector(`.focus__pins .pin[data-key="${ CSS.escape(key) }"]`);
+  const found = document.querySelector(`[data-focus-pins] [data-key="${ CSS.escape(key) }"]`);
 
   return boxOf(found?.getBoundingClientRect());
 }
@@ -2670,47 +2674,83 @@ async function onChatOpen(open: boolean) {
 </script>
 
 <template>
-  <div class="dev-focus" :class="{ 'dev-focus--pins': pinLane }" :style="{ '--status-w': `${ statusW }px` }">
-    <header class="focus__top">
-      <div class="focus__brand">
-        <span class="focus__mark"><AppIcon name="sparkle" :size="16" /></span>
-        <span class="focus__name">Focus</span>
-      </div>
+  <Box
+    viewport
+    fill
+  >
+    <Stack
+      gap="2"
+      fill
+    >
+    <Box
+      pad="3"
+      compact
+    >
+      <Row
+        gap="4"
+        align="center"
+        wrap
+      >
+        <Row
+          gap="2"
+          align="center"
+        >
+          <Box
+            pad="1"
+            tone="raised"
+            radius="xs"
+          >
+            <AppIcon
+              name="sparkle"
+              :size="16"
+            />
+          </Box>
+          <UiText
+            weight="semibold"
+            size="lg"
+          >
+            Focus
+          </UiText>
+        </Row>
 
-      <!--
-        No position in the deck. "8 of 26 waiting" counted the queue at you on every card, and a
-        number that large is discouraging rather than informative: the deck is one card at a
-        time by design, and how many are behind it is not a thing to act on. What is left is
-        the two states that are worth a sentence - still gathering, and nothing to do.
-      -->
-      <p class="focus__count">
-        <template v-if="loading">Gathering what needs you…</template>
-        <template v-else-if="queueUnavailable && deck.length">GitHub's half is not available</template>
-        <template v-else-if="!deck.length">Nothing in the deck</template>
-        <template v-else-if="snoozedCount">{{ snoozedCount }} put off</template>
-      </p>
+        <!--
+          No position in the deck. "8 of 26 waiting" counted the queue at you on every card, and a
+          number that large is discouraging rather than informative: the deck is one card at a
+          time by design, and how many are behind it is not a thing to act on. What is left is
+          the two states that are worth a sentence - still gathering, and nothing to do.
+        -->
+        <UiText
+          size="sm"
+          tone="muted"
+        >
+          <template v-if="loading">Gathering what needs you…</template>
+          <template v-else-if="queueUnavailable && deck.length">GitHub's half is not available</template>
+          <template v-else-if="!deck.length">Nothing in the deck</template>
+          <template v-else-if="snoozedCount">{{ snoozedCount }} put off</template>
+        </UiText>
 
-      <!--
-        What is running behind the one card on screen - the workspaces, and the Ranchers they are
-        pointed at - as one status badge: one dot says whether anything wants a look, and the lists
-        are behind it. See FocusDock.
+        <Spacer />
 
-        In the markup here, in the header, and drawn in the bottom-left corner on the chat bar's
-        line (`.focus__status`): the other end of the row the queue's button ends. It was two
-        badges in that corner once, where they crowded the bar's first words; the bar keeps clear
-        of it now (`--bar-side`, from its measured width). On a phone it stays up here.
-      -->
-      <FocusDock
-        ref="statusMark"
-        label="What is running"
-        :sections="statusSections"
-        class="focus__status"
-        @open="openFromStatus"
-        @act="({ row, action }) => actOnRow(row, action)"
-      />
-    </header>
+        <!--
+          What is running behind the one card on screen - the workspaces, and the Ranchers they are
+          pointed at - as one status badge: one dot says whether anything wants a look, and the lists
+          are behind it. See FocusDock.
+        -->
+        <FocusDock
+          ref="statusMark"
+          label="What is running"
+          :sections="statusSections"
+          @open="openFromStatus"
+          @act="({ row, action }) => actOnRow(row, action)"
+        />
+      </Row>
+    </Box>
 
-    <div class="focus__main">
+    <Row
+      gap="3"
+      align="stretch"
+      fill
+    >
       <!--
         The column: what you have pinned, and then what is coming.
 
@@ -2723,36 +2763,48 @@ async function onChatOpen(open: boolean) {
         which moved the deck sideways the moment the page finished loading; `pinLane` decides it
         from the prefs until the queue is in, so that does not come back.
       -->
-      <aside v-if="pinLane" class="focus__pins">
-        <template v-if="pinned.length">
-          <h2 class="focus__pins-head">Pinned</h2>
-          <button
+      <Box
+        v-if="pinLane"
+        as="aside"
+        pad="3"
+        scroll="y"
+        max-width="196px"
+        data-focus-pins
+      >
+        <Stack
+          v-if="pinned.length"
+          gap="2"
+        >
+          <UiHeading
+            :level="5"
+            tone="muted"
+          >
+            Pinned
+          </UiHeading>
+          <Card
             v-for="task in pinned"
             :key="task.key"
+            as="button"
             type="button"
-            class="pin"
-            :class="{ 'pin--flying': task.key === flyingPin }"
+            interactive
+            pad="1"
             :data-key="task.key"
             :title="`${ task.needs } — click to put it back in the deck`"
             @click="unpin(task, $event)"
           >
-            <MiniCard :task="task" blur />
-          </button>
-          <hr class="focus__pins-rule">
-        </template>
+            <MiniCard
+              :task="task"
+              blur
+            />
+          </Card>
+          <Divider space="2" />
+        </Stack>
+      </Box>
 
-        <!--
-          Nothing here about what is next.
-
-          There was a column of the next seven cards, with their kind and their age. The rail of
-          dots down the right already carries that - one dot per card in its kind's hue, the
-          current one marked, each with its title on the pointer - and the settings sheet lists
-          the whole queue. A second list of the same thing in the other margin is a second place
-          to keep in step and one more thing between you and the card you are reading.
-        -->
-      </aside>
-
-      <main class="focus__deck">
+      <Box
+        as="main"
+        fill
+      >
         <!--
           Only while there is nothing better to show.
 
@@ -2761,59 +2813,81 @@ async function onChatOpen(open: boolean) {
           two were on screen together.
         -->
         <DeckSkeleton v-if="settling && !deck.length" />
-        <!--
-          A watcher that cannot read the pod says so here rather than in a log nobody reads.
-
-          `ok: false` is not `stale`: the loop is still running and every state stands as the
-          previous listing left them - old rather than wrong. So this is a note and not a warning,
-          and the cards it is holding stay held: a busy cluster is exactly when an exec times out,
-          which is the worst moment to release everything somebody set working.
-        -->
-        <div v-if="agents && !agents.ok" class="deck__watch">
-          The agent watcher could not read the pod, so what each one is doing may be out of date.
-          <span v-if="agents.detail" class="deck__watch-why">{{ agents.detail }}</span>
-        </div>
-
-        <FocusDeck
+        <Stack
           v-else
-          ref="deckRef"
-          :cards="deck"
-          :index="index"
-          :direction="direction"
-          :busy="busy"
-          :quiet="quiet"
-          :landing="dropping"
-          :notes="notes"
-          :prompts="promptEdits"
-          :notes-failed="notesFailed"
-          :artifacts="artifacts"
-          :stage="stageNow"
-          :reading="readingNow"
-          :loading="settling"
-          :setup="setupNeeded"
-          :unavailable="queueUnavailable"
-          @settings="toSettings"
-          @prompt-save="savePromptFor($event)"
-          @prompt-reset="resetPromptFor($event)"
-          @go="go"
-          @jump="jumpTo"
-          @act="act"
-          @ask="ask"
-          @pin="pin"
-          @resolve="resolveNote"
-          @ask-code="current && askAboutCode(current, $event)"
-          @reply="current && replyTo(current, $event)"
-          @expand="current && openWholeFile(current, $event)"
-          @take="current && takeIssue(current, $event)"
-          @merge-bump="mergeBump($event)"
-          @about-bump="current && askHere(current, `For dependency bump #${ $event.number } (${ $event.package } ${ $event.from } → ${ $event.to }): read the changelog between the two versions and the failing checks, and tell me whether anything here uses what changed and whether you would merge it.`)"
-          @about-issue="current && askHere(current, `About issue #${ $event.number } (${ $event.title }): read it and tell me whether it is specified well enough to start, roughly where in the codebase it lives, and how big it looks.`).then(() => say('Asked — the reply arrives in the bar.'))"
-          @ask-reviewer="current && askReviewer(current, $event)"
-          @answer="current && answerTheAgent(current, $event)"
-          @make-workspace="current && makeWorkspaceFor(current)"
-        />
-      </main>
-    </div>
+          gap="2"
+          fill
+        >
+          <!--
+            A watcher that cannot read the pod says so here rather than in a log nobody reads.
+
+            `ok: false` is not `stale`: the loop is still running and every state stands as the
+            previous listing left them - old rather than wrong. So this is a note and not a warning,
+            and the cards it is holding stay held: a busy cluster is exactly when an exec times out,
+            which is the worst moment to release everything somebody set working.
+          -->
+          <UiBanner
+            v-if="agents && !agents.ok"
+            color="warning"
+          >
+            <Row
+              gap="2"
+              align="baseline"
+              wrap
+            >
+              <UiText size="sm">
+                The agent watcher could not read the pod, so what each one is doing may be out of date.
+              </UiText>
+              <UiText
+                v-if="agents.detail"
+                size="xs"
+                tone="muted"
+              >
+                {{ agents.detail }}
+              </UiText>
+            </Row>
+          </UiBanner>
+
+          <FocusDeck
+            ref="deckRef"
+            :cards="deck"
+            :index="index"
+            :direction="direction"
+            :busy="busy"
+            :quiet="quiet"
+            :landing="dropping"
+            :notes="notes"
+            :prompts="promptEdits"
+            :notes-failed="notesFailed"
+            :artifacts="artifacts"
+            :stage="stageNow"
+            :reading="readingNow"
+            :loading="settling"
+            :setup="setupNeeded"
+            :unavailable="queueUnavailable"
+            @settings="toSettings"
+            @prompt-save="savePromptFor($event)"
+            @prompt-reset="resetPromptFor($event)"
+            @go="go"
+            @jump="jumpTo"
+            @act="act"
+            @ask="ask"
+            @pin="pin"
+            @resolve="resolveNote"
+            @ask-code="current && askAboutCode(current, $event)"
+            @reply="current && replyTo(current, $event)"
+            @expand="current && openWholeFile(current, $event)"
+            @take="current && takeIssue(current, $event)"
+            @merge-bump="mergeBump($event)"
+            @about-bump="current && askHere(current, `For dependency bump #${ $event.number } (${ $event.package } ${ $event.from } → ${ $event.to }): read the changelog between the two versions and the failing checks, and tell me whether anything here uses what changed and whether you would merge it.`)"
+            @about-issue="current && askHere(current, `About issue #${ $event.number } (${ $event.title }): read it and tell me whether it is specified well enough to start, roughly where in the codebase it lives, and how big it looks.`).then(() => say('Asked — the reply arrives in the bar.'))"
+            @ask-reviewer="current && askReviewer(current, $event)"
+            @answer="current && answerTheAgent(current, $event)"
+            @make-workspace="current && makeWorkspaceFor(current)"
+          />
+        </Stack>
+      </Box>
+    </Row>
 
     <!--
       The card between the two places, while it is between them. Keyed on the flight so every one
@@ -2841,47 +2915,60 @@ async function onChatOpen(open: boolean) {
       @close="whole = null"
     />
 
-    <p v-if="error" class="focus__error">{{ error }}</p>
+    <UiToast
+      v-if="error"
+      tone="error"
+      offset="bar"
+      role="alert"
+    >
+      <UiText
+        size="sm"
+        tone="error"
+      >
+        {{ error }}
+      </UiText>
+    </UiToast>
     <Transition name="notice">
-      <p v-if="notice" class="focus__notice">{{ notice }}</p>
+      <UiToast
+        v-if="notice && !error"
+        tone="info"
+        offset="bar"
+        role="status"
+      >
+        <UiText size="sm">
+          {{ notice }}
+        </UiText>
+      </UiToast>
     </Transition>
 
-    <!--
-      The conversation, which is the bar rather than something the bar opens.
-
-      It is handed the two things that say *which* conversation - the id, and the argv when it is
-      a workspace's rather than the panel's - and it reads and writes that conversation itself,
-      through chat-conversation.ts. No slot and no embedded pane: the bar and the drawer's
-      ChatPane are two skins over one conversation, which is the only arrangement in which the
-      bar can be typed into and still be the same chat as everywhere else. `wake` is the bar
-      asking for a conversation because somebody started typing into it before there was one.
-      See components/focus/FocusChatBar.vue.
-    -->
-    <!--
-      Everything waiting, in the right-hand corner.
-
-      It was the last thing inside the bar, which is the width of a card - so it sat at the
-      card's right edge with a strip of empty page beyond it, while the workspace marks were
-      out at the true left edge. Two corners, one row: the marks at one end and this at the
-      other, neither of them bounded by the cards between them.
-    -->
-    <IconButton
-      name="tasks"
-      label="Everything waiting"
-      class="focus__corner"
-      @click="openSettings('queue')"
-    />
-
-    <FocusChatBar
-      ref="bar"
-      :open="chatOpen"
-      :about="current?.title"
-      :context="current ? cardContext(current) : ''"
-      :session="conversation"
-      :command="chatWorkspace ? paneCommand(chatWorkspace, conversation) : null"
-      @update:open="onChatOpen"
-      @wake="wakeChat"
-    />
+    <Box
+      pad="3"
+      max-width="1120px"
+      center
+    >
+      <Row
+        gap="2"
+        align="end"
+      >
+        <Box fill>
+          <FocusChatBar
+            ref="bar"
+            :open="chatOpen"
+            :about="current?.title"
+            :context="current ? cardContext(current) : ''"
+            :session="conversation"
+            :command="chatWorkspace ? paneCommand(chatWorkspace, conversation) : null"
+            @update:open="onChatOpen"
+            @wake="wakeChat"
+          />
+        </Box>
+        <IconButton
+          name="tasks"
+          label="Everything waiting"
+          @click="openSettings('queue')"
+        />
+      </Row>
+    </Box>
 
     <FocusModal
       v-if="settings"
@@ -2893,49 +2980,118 @@ async function onChatOpen(open: boolean) {
     >
       <!-- ── Everything waiting ─────────────────────────────────────────────────────────────── -->
       <template v-if="section === 'queue'">
-        <ol class="queue">
-          <li
-            v-for="(task, n) in deck"
-            :key="task.key"
-            class="queue__item"
-            :class="[`queue__item--${ task.card.kind }`, { 'queue__item--on': n === index }]"
+        <Stack gap="4">
+          <Grid
+            min-col-width="340px"
+            gap="2"
           >
-            <button
+            <Card
+              v-for="(task, n) in deck"
+              :key="task.key"
+              as="button"
               type="button"
-              class="queue__row"
+              row
+              interactive
+              :selected="n === index"
+              pad="3"
+              gap="3"
               @click="jumpTo(n); closeSettings()"
             >
-              <span class="queue__rank">{{ n + 1 }}</span>
+              <UiText
+                size="xs"
+                tone="muted"
+              >
+                {{ n + 1 }}
+              </UiText>
               <!-- The card's own word, as on the card: the queue and the deck name a thing alike. -->
-              <KindChip :kind="task.card.kind" :word="task.card.chip" size="sm" />
-              <span class="queue__text">
-                <span class="queue__title">{{ task.title || task.what }}</span>
-                <span class="queue__needs">{{ task.needs }}</span>
-              </span>
-              <span class="queue__score">{{ task.score }}</span>
-            </button>
-          </li>
-        </ol>
-        <p v-if="!deck.length" class="focus__empty-note">Nothing is waiting on you.</p>
+              <KindChip
+                :kind="task.card.kind"
+                :word="task.card.chip"
+                size="sm"
+              />
+              <Stack
+                gap="1"
+                fill
+              >
+                <UiText
+                  size="sm"
+                  truncate
+                >
+                  {{ task.title || task.what }}
+                </UiText>
+                <UiText
+                  size="xs"
+                  tone="muted"
+                  truncate
+                >
+                  {{ task.needs }}
+                </UiText>
+              </Stack>
+              <UiText
+                size="sm"
+                weight="semibold"
+                tone="accent"
+              >
+                {{ task.score }}
+              </UiText>
+            </Card>
+          </Grid>
+          <UiText
+            v-if="!deck.length"
+            as="p"
+            size="sm"
+            tone="muted"
+          >
+            Nothing is waiting on you.
+          </UiText>
 
-        <template v-if="snoozedCount">
-          <h4 class="focus__subhead">Put off</h4>
-          <ul class="queue queue--quiet">
-            <li v-for="(until, key) in state.snoozed" :key="key" class="queue__item">
-              <div class="queue__row queue__row--static">
-                <span class="queue__text">
-                  <span class="queue__title">{{ key }}</span>
-                  <span class="queue__needs">back {{ new Date(until).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) }}</span>
-                </span>
+          <Stack
+            v-if="snoozedCount"
+            gap="2"
+          >
+            <UiHeading
+              :level="5"
+              tone="muted"
+            >
+              Put off
+            </UiHeading>
+            <Stack gap="2">
+              <Card
+                v-for="(until, key) in state.snoozed"
+                :key="key"
+                row
+                pad="3"
+                gap="3"
+              >
+                <Stack
+                  gap="1"
+                  fill
+                >
+                  <UiText
+                    size="sm"
+                    truncate
+                  >
+                    {{ key }}
+                  </UiText>
+                  <UiText
+                    size="xs"
+                    tone="muted"
+                    truncate
+                  >
+                    back {{ new Date(until).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) }}
+                  </UiText>
+                </Stack>
                 <AppButton
                   size="sm"
                   variant="ghost"
                   @click="remember([{ op: 'delete', path: 'focus.snoozed.' + key }])"
-                >Bring it back</AppButton>
-              </div>
-            </li>
-          </ul>
-        </template>
+                >
+                  Bring it back
+                </AppButton>
+              </Card>
+            </Stack>
+          </Stack>
+        </Stack>
       </template>
 
       <!-- ── What decides the order ─────────────────────────────────────────────────────────── -->
@@ -2958,704 +3114,333 @@ async function onChatOpen(open: boolean) {
 
       <!-- ── Where to look ──────────────────────────────────────────────────────────────────── -->
       <template v-else-if="section === 'repos'">
-        <!-- One section today. The page is named for the question, not for its only answer. -->
-        <h4 class="repo__head">Repos</h4>
+        <Stack gap="3">
+          <!-- One section today. The page is named for the question, not for its only answer. -->
+          <UiHeading :level="4">
+            Repos
+          </UiHeading>
 
-        <div class="form">
-          <label class="field field--wide">
-            <span class="field__label">Add a repository</span>
-            <span class="repo__add">
-              <input
+          <UiField label="Add a repository">
+            <Row
+              gap="2"
+              align="center"
+            >
+              <UiInput
                 v-model="repoDraft"
-                class="field__input"
-                type="text"
                 placeholder="rancher/dashboard"
+                aria-label="Add a repository"
                 @keydown.enter.prevent="addRepo"
+              />
+              <AppButton
+                variant="kind"
+                size="md"
+                :disabled="!repoOk"
+                @click="addRepo"
               >
-              <AppButton variant="kind" size="md" :disabled="!repoOk" @click="addRepo">Add</AppButton>
-            </span>
-          </label>
-        </div>
+                Add
+              </AppButton>
+            </Row>
+          </UiField>
 
-        <template v-if="!(config.repos || []).length">
-          <p class="repo__all">
-            Looking everywhere. Every repository you have an issue or a pull request in can reach the
-            deck, which is usually more than you want.
-          </p>
+          <template v-if="!(config.repos || []).length">
+            <UiText
+              as="p"
+              size="sm"
+              tone="muted"
+            >
+              Looking everywhere. Every repository you have an issue or a pull request in can reach the
+              deck, which is usually more than you want.
+            </UiText>
+
+            <!--
+              Where "everywhere" actually reached, which is the thing the sentence above cannot say.
+              Each one is a press away from being the scope, so narrowing the search does not mean
+              typing out a name the page already knows.
+            -->
+            <UiText
+              v-if="reposSeen.length"
+              as="p"
+              size="sm"
+              tone="muted"
+            >
+              {{ reposSeen.length }} {{ reposSeen.length === 1 ? 'repository is' : 'repositories are' }} reaching the deck right now:
+            </UiText>
+
+            <Stack
+              v-if="reposSeen.length"
+              gap="2"
+            >
+              <Card
+                v-for="seen in reposSeen"
+                :key="seen.repo"
+                row
+                pad="2"
+                gap="3"
+              >
+                <UiCode>{{ seen.repo }}</UiCode>
+                <Spacer />
+                <UiText
+                  size="xs"
+                  tone="muted"
+                  mono
+                >
+                  {{ seen.count }}
+                </UiText>
+                <UiButton
+                  variant="link"
+                  size="small"
+                  :disabled="busy"
+                  @click="onlyRepo(seen.repo)"
+                >
+                  Only this one
+                </UiButton>
+                <!-- The other way round: everything except this. See `excludeRepo`. -->
+                <UiButton
+                  variant="link"
+                  size="small"
+                  :disabled="busy"
+                  @click="excludeRepo(seen.repo)"
+                >
+                  Remove
+                </UiButton>
+              </Card>
+            </Stack>
+          </template>
+
+          <Stack
+            v-else
+            gap="2"
+          >
+            <Card
+              v-for="repo in config.repos"
+              :key="repo"
+              row
+              pad="2"
+              gap="3"
+            >
+              <UiCode>{{ repo }}</UiCode>
+              <Spacer />
+              <UiButton
+                variant="link"
+                size="small"
+                :disabled="busy"
+                @click="dropRepo(repo)"
+              >
+                Remove
+              </UiButton>
+            </Card>
+          </Stack>
 
           <!--
-            Where "everywhere" actually reached, which is the thing the sentence above cannot say.
-            Each one is a press away from being the scope, so narrowing the search does not mean
-            typing out a name the page already knows.
+            Kept out, shown whichever way the scope is set: an exclusion applies to a named list
+            as much as to "everywhere", and a repository that has silently stopped appearing is
+            one somebody will come here to look for.
           -->
-          <p v-if="reposSeen.length" class="repo__seen-head">
-            {{ reposSeen.length }} {{ reposSeen.length === 1 ? 'repository is' : 'repositories are' }} reaching the deck right now:
-          </p>
-
-          <ul v-if="reposSeen.length" class="repo__list">
-            <li v-for="seen in reposSeen" :key="seen.repo" class="repo">
-              <code class="repo__name">{{ seen.repo }}</code>
-              <span class="repo__count">{{ seen.count }}</span>
-              <button type="button" class="repo__drop" :disabled="busy" @click="onlyRepo(seen.repo)">Only this one</button>
-              <!-- The other way round: everything except this. See `excludeRepo`. -->
-              <button type="button" class="repo__drop" :disabled="busy" @click="excludeRepo(seen.repo)">Remove</button>
-            </li>
-          </ul>
-        </template>
-
-        <ul v-else class="repo__list">
-          <li v-for="repo in config.repos" :key="repo" class="repo">
-            <code class="repo__name">{{ repo }}</code>
-            <button type="button" class="repo__drop" :disabled="busy" @click="dropRepo(repo)">Remove</button>
-          </li>
-        </ul>
-
-        <!--
-          Kept out, shown whichever way the scope is set: an exclusion applies to a named list
-          as much as to "everywhere", and a repository that has silently stopped appearing is
-          one somebody will come here to look for.
-        -->
-        <template v-if="(config.without || []).length">
-          <p class="repo__seen-head">
-            {{ config.without.length }} kept out, whatever the searches find:
-          </p>
-          <ul class="repo__list">
-            <li v-for="repo in config.without" :key="repo" class="repo repo--out">
-              <code class="repo__name">{{ repo }}</code>
-              <button type="button" class="repo__drop" :disabled="busy" @click="allowRepo(repo)">Let it back in</button>
-            </li>
-          </ul>
-        </template>
+          <template v-if="(config.without || []).length">
+            <UiText
+              as="p"
+              size="sm"
+              tone="muted"
+            >
+              {{ config.without.length }} kept out, whatever the searches find:
+            </UiText>
+            <Stack gap="2">
+              <Card
+                v-for="repo in config.without"
+                :key="repo"
+                row
+                pad="2"
+                gap="3"
+              >
+                <UiCode>{{ repo }}</UiCode>
+                <Spacer />
+                <UiButton
+                  variant="link"
+                  size="small"
+                  :disabled="busy"
+                  @click="allowRepo(repo)"
+                >
+                  Let it back in
+                </UiButton>
+              </Card>
+            </Stack>
+          </template>
+        </Stack>
       </template>
 
       <!-- ── Something of your own ──────────────────────────────────────────────────────────── -->
       <template v-else>
-        <div class="form">
-          <label class="field field--wide">
-            <span class="field__label">What it is</span>
-            <input v-model="draft.title" class="field__input" type="text" placeholder="Write the release notes">
-          </label>
-          <label class="field">
-            <span class="field__label">What it wants from you</span>
-            <input v-model="draft.needs" class="field__input" type="text" placeholder="Draft them and send them round">
-          </label>
-          <label class="field">
-            <span class="field__label">Why it matters</span>
-            <input v-model="draft.why" class="field__input" type="text" placeholder="the release is on Thursday">
-          </label>
-          <label class="field">
-            <span class="field__label">Where to look (optional)</span>
-            <input v-model="draft.url" class="field__input" type="text" placeholder="https://…">
-          </label>
-          <label class="field">
-            <span class="field__label">How much it matters — {{ draft.score }}</span>
-            <input v-model.number="draft.score" class="field__range" type="range" min="0" max="100">
-          </label>
-          <div class="field field--wide">
-            <span class="field__label">What it looks like</span>
-            <div class="field__kinds">
-              <button
+        <Stack gap="4">
+          <UiField label="What it is">
+            <UiInput
+              v-model="draft.title"
+              placeholder="Write the release notes"
+            />
+          </UiField>
+          <Grid
+            min-col-width="260px"
+            gap="4"
+          >
+            <UiField label="What it wants from you">
+              <UiInput
+                v-model="draft.needs"
+                placeholder="Draft them and send them round"
+              />
+            </UiField>
+            <UiField label="Why it matters">
+              <UiInput
+                v-model="draft.why"
+                placeholder="the release is on Thursday"
+              />
+            </UiField>
+            <UiField label="Where to look (optional)">
+              <UiInput
+                v-model="draft.url"
+                placeholder="https://…"
+              />
+            </UiField>
+            <UiField :label="`How much it matters — ${ draft.score }`">
+              <UiInput
+                :model-value="String(draft.score)"
+                type="range"
+                min="0"
+                max="100"
+                @update:model-value="(v) => draft.score = Number(v)"
+              />
+            </UiField>
+          </Grid>
+          <UiField label="What it looks like">
+            <Row
+              gap="2"
+              wrap
+            >
+              <UiChip
                 v-for="kind in KINDS"
                 :key="kind"
-                type="button"
-                class="field__kind"
-                :class="{ 'field__kind--on': draft.kind === kind }"
+                :selected="draft.kind === kind"
                 @click="draft.kind = kind as FocusKind"
               >
-                <KindChip :kind="kind" size="sm" />
-              </button>
-            </div>
-          </div>
-        </div>
+                <KindChip
+                  :kind="kind"
+                  size="sm"
+                />
+              </UiChip>
+            </Row>
+          </UiField>
 
-        <template v-if="config.tasks?.length">
-          <h4 class="focus__subhead">Already yours</h4>
-          <ul class="queue queue--quiet">
-            <li v-for="task in config.tasks" :key="task.id" class="queue__item" :class="`queue__item--${ task.kind }`">
-              <div class="queue__row queue__row--static">
-                <KindChip :kind="task.kind" size="sm" />
-                <span class="queue__text">
-                  <span class="queue__title">{{ task.title }}</span>
-                  <span class="queue__needs">{{ task.needs }}</span>
-                </span>
-                <span class="queue__score">{{ task.score }}</span>
-                <AppButton size="sm" variant="ghost" @click="dropTask(task.id)">Remove</AppButton>
-              </div>
-            </li>
-          </ul>
-        </template>
+          <Stack
+            v-if="config.tasks?.length"
+            gap="2"
+          >
+            <UiHeading
+              :level="5"
+              tone="muted"
+            >
+              Already yours
+            </UiHeading>
+            <Stack gap="2">
+              <Card
+                v-for="task in config.tasks"
+                :key="task.id"
+                row
+                pad="3"
+                gap="3"
+              >
+                <KindChip
+                  :kind="task.kind"
+                  size="sm"
+                />
+                <Stack
+                  gap="1"
+                  fill
+                >
+                  <UiText
+                    size="sm"
+                    truncate
+                  >
+                    {{ task.title }}
+                  </UiText>
+                  <UiText
+                    size="xs"
+                    tone="muted"
+                    truncate
+                  >
+                    {{ task.needs }}
+                  </UiText>
+                </Stack>
+                <UiText
+                  size="sm"
+                  weight="semibold"
+                  tone="accent"
+                >
+                  {{ task.score }}
+                </UiText>
+                <AppButton
+                  size="sm"
+                  variant="ghost"
+                  @click="dropTask(task.id)"
+                >
+                  Remove
+                </AppButton>
+              </Card>
+            </Stack>
+          </Stack>
+        </Stack>
       </template>
 
       <!-- Whatever the open section can be acted on with, on one footer rather than four. -->
       <template #actions>
         <template v-if="section === 'weights'">
-          <AppButton variant="kind" :busy="busy" @click="saveWeights">Save the order</AppButton>
-          <AppButton variant="ghost" @click="resetWeights">Back to shipped</AppButton>
+          <AppButton
+            variant="kind"
+            :busy="busy"
+            @click="saveWeights"
+          >
+            Save the order
+          </AppButton>
+          <AppButton
+            variant="ghost"
+            @click="resetWeights"
+          >
+            Back to shipped
+          </AppButton>
         </template>
         <template v-else-if="section === 'cards'">
-          <AppButton variant="kind" icon="sparkle" :busy="busy" @click="newCard">Make a new card</AppButton>
-          <AppButton variant="ghost" @click="resetCards">Back to the cards that shipped</AppButton>
+          <AppButton
+            variant="kind"
+            icon="sparkle"
+            :busy="busy"
+            @click="newCard"
+          >
+            Make a new card
+          </AppButton>
+          <AppButton
+            variant="ghost"
+            @click="resetCards"
+          >
+            Back to the cards that shipped
+          </AppButton>
         </template>
         <template v-else-if="section === 'new'">
-          <AppButton variant="kind" :busy="busy" :disabled="!draft.title.trim()" @click="addTask">Add it to the queue</AppButton>
+          <AppButton
+            variant="kind"
+            :busy="busy"
+            :disabled="!draft.title.trim()"
+            @click="addTask"
+          >
+            Add it to the queue
+          </AppButton>
         </template>
         <template v-else>
-          <span class="focus__foot-note">{{ deck.length }} waiting · {{ pinned.length }} pinned · {{ snoozedCount }} put off</span>
+          <UiText
+            size="xs"
+            tone="muted"
+          >
+            {{ deck.length }} waiting · {{ pinned.length }} pinned · {{ snoozedCount }} put off
+          </UiText>
         </template>
       </template>
     </FocusModal>
-
-  </div>
+    </Stack>
+  </Box>
 </template>
-
-<style scoped>
-.deck__watch {
-  display: flex;
-  align-items: baseline;
-  gap: var(--s2);
-  flex-wrap: wrap;
-  margin-bottom: var(--s3);
-  padding: var(--s2) var(--s3);
-  border: 1px solid var(--warning);
-  border-radius: var(--r-sm);
-  background: var(--warning-wash, transparent);
-  color: var(--text-dim);
-  font-size: var(--t-sm);
-}
-
-.deck__watch-why { color: var(--text-faint); font-size: var(--t-xs); }
-
-/*
- * The page is the prototype's: a ground with two soft lights on it, a row across the top, and
- * the deck taking everything that is left. What it does not have is the prototype's chat bar -
- * the product has one conversation and it is already on every page, so asking about a card goes
- * there (focus-agent.ts) rather than into a second one that would forget.
- */
-.dev-focus {
-  display: grid;
-  grid-template-rows: auto 1fr;
-  height: 100%;
-  min-height: 0;
-  /*
-   * Nothing here scrolls the page. A card on its way out travels past the bottom edge, and a
-   * container that grows to fit it hands the window a scrollbar for the length of the
-   * animation - which shifts everything sideways as it appears and again as it goes. The
-   * prototype made the document itself `overflow: hidden`; in here the page is a pane of a
-   * dashboard, so it is this element and the shell's main area (see DevShell, dev-root--bare).
-   */
-  overflow: hidden;
-  /*
-   * Room for the bar, which floats over the deck: its height plus the gap it sits in.
-   *
-   * It was `clamp(96px, 11vh, 118px)`, which at the measured 1024x678 resolved to 96px for a bar
-   * that measures 54px tall at a 16px inset - so 26px of the page was held for nothing, below a
-   * card whose own surface was 173px. The bar's height is a number this view knows; it does not
-   * need to be guessed at with a viewport unit.
-   */
-  /*
-   * The bar's height, how far it floats off the floor, and a gap between the two. Reserving
-   * only the height left the bottom card sitting against the top of the bar, because the
-   * offset is space the bar occupies too.
-   */
-  padding-bottom: calc(var(--bar-h) + var(--bar-bottom) + var(--s4));
-  background:
-    radial-gradient(1200px 680px at 12% -8%, rgba(91, 140, 255, 0.10), transparent 62%),
-    radial-gradient(900px 560px at 92% 4%, rgba(184, 166, 255, 0.07), transparent 58%),
-    var(--ground);
-  color: var(--text);
-  font-family: var(--font);
-  font-size: var(--t-md);
-  line-height: 1.5;
-}
-
-.focus__top {
-  display: flex;
-  align-items: center;
-  gap: var(--s4);
-  padding: var(--s3) clamp(var(--s4), 3vw, var(--s6));
-}
-
-.focus__brand { display: flex; align-items: center; gap: var(--s2); }
-
-.focus__mark {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--r-sm);
-  background: var(--accent-wash);
-  color: var(--accent);
-}
-
-.focus__name { font-weight: 650; letter-spacing: -0.02em; }
-.focus__count { margin: 0 auto 0 var(--s4); color: var(--text-muted); font-size: var(--t-sm); }
-.focus__count strong { color: var(--text); font-variant-numeric: tabular-nums; }
-.focus__aside { color: var(--text-faint); }
-
-.focus__tools { display: flex; align-items: center; gap: var(--s2); }
-
-.focus__tool {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  /* The smallest control in this view is 30px; see AppButton's own sizes. */
-  height: 30px;
-  min-height: 0;
-  padding: 0 var(--s4);
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
-  background: transparent;
-  color: var(--text-muted);
-  font-size: var(--t-xs);
-  cursor: pointer;
-  transition: color var(--fast), border-color var(--fast);
-}
-
-.focus__tool:hover { color: var(--text); border-color: var(--border-strong); }
-.focus__tool--on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
-
-/*
- * One spine, not four.
- *
- * Measured: `.focus__top` at x=0, the chat bar at x=22 running 980px wide to x=1002, the deck
- * region at x=196, the card at x=216 and its content at x=250. So the bar was 234px wider than the
- * 746px card it is about and began underneath the pins column, which put the sentence `Ask about
- * "<this card's title>"` centred on the window rather than on the card it names.
- *
- * The column's width is a token now, so the bar can be inset by it and by the deck's own padding
- * and land on the card's left edge. See `.bar` in FocusChatBar, which reads both, and the phone
- * branch at the bottom of this file, which zeroes the first when the column goes away.
- */
-.dev-focus {
-  /*
-   * No column until something is pinned, and the deck's two gutters the same: the card is centred
-   * on the window and as wide as it goes. The column was always there, empty or not - 196px of
-   * nothing on the left that put the card off-centre and narrower than the screen had room for.
-   * See `pinLane` for why it is decided from the pins rather than drawn from the first one.
-   */
-  --pins-w: 0px;
-  /*
-   * The bar's own height and how far off the floor it sits, named here because three things in
-   * two components have to agree on them: the bar, the marks in the corner beside it, and the
-   * marks' own buttons. They were 34px against the bar's 40 and sitting lower, so the corner
-   * read as a different row of furniture rather than the other end of the same one.
-   */
-  --bar-h: 40px;
-  --bar-bottom: clamp(var(--s3), 2.4vh, var(--s5));
-  /*
-   * The shut bar's real height: the composer's `--bar-h`, the line's `--s1` above and below it and
-   * the frame's hairline. Measured at 50px. What sits on the bar's line centres on this, not on
-   * `--bar-h`, which is the composer alone - the corners sat 4 and 5px under the bar's middle.
-   */
-  --bar-shut-h: calc(var(--bar-h) + 2 * var(--s1) + 2px);
-  --deck-pad-l: 62px;
-  --deck-pad-r: 62px;
-  /*
-   * How far in the bar keeps from both edges so the corners are clear: the status badge on the
-   * left (`--status-w`, measured, since what it says changes its width) and the queue's button on
-   * the right. Both sides alike, so the bar stays centred under the card. See `.bar`.
-   */
-  --bar-side: calc(var(--s3) + var(--status-w, 0px) + var(--s3));
-}
-
-/* Something pinned: its column, and the deck's own left gutter beside it. */
-.dev-focus--pins {
-  --pins-w: 196px;
-  --deck-pad-l: clamp(var(--s3), 2vw, var(--s6));
-}
-
-/* The deck, with whatever has been pinned beside it. */
-.focus__main {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  /*
-   * One row, the height of this element, for the reason the deck's own grid has one: an implicit
-   * `auto` row is sized to its tallest item, so a tall card grew the row past the bounded height
-   * it was supposed to sit in. Every box between the view and the card's scrolling body has to be
-   * pinned, or the card is not a fixed object - this one, the deck's, and the card's own column.
-   */
-  grid-template-rows: minmax(0, 1fr);
-  min-height: 0;
-}
-
-.dev-focus--pins .focus__main { grid-template-columns: auto minmax(0, 1fr); }
-
-.focus__deck { min-height: 0; min-width: 0; }
-
-.focus__pins {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-  /* Wide enough that a parked card's own words are readable at this scale, narrow enough that
-     the deck still has the room: the prototype's card is 90% of its window, and this keeps the
-     deck near that. The bar lines up with the card by subtracting it; see `--pins-w`. */
-  width: var(--pins-w);
-  padding: var(--s2) var(--s4) var(--s5);
-  overflow-y: auto;
-}
-
-.focus__pins-empty {
-  color: var(--text-faint);
-  font-size: var(--t-xs);
-  line-height: 1.4;
-}
-
-.focus__pins-rule {
-  margin: var(--s2) 0;
-  border: 0;
-  border-top: 1px solid var(--border);
-}
-
-.focus__pins-head {
-  color: var(--text-muted);
-  font-size: var(--t-xs);
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-/*
- * A pinned card is the card, parked: the real component scaled into the lane and blurred, with
- * what it is and what it wants drawn over the top. See MiniCard - the blur is the point, not a
- * decoration: a miniature that had to stay true would mean re-reading the pull request to
- * redraw something this small.
- */
-.pin {
-  display: block;
-  padding: 0;
-  border: 0;
-  background: none;
-  cursor: pointer;
-  transition: transform var(--fast) var(--ease-spring);
-}
-
-/* Its place is held, but the card is still in the air on its way here. See CardFlight. */
-.pin--flying { visibility: hidden; }
-
-.pin:hover { transform: translateX(2px) scale(1.015); }
-
-/*
- * The other end of the chat bar's row: fixed to the window, not to the card's box.
- *
- * Centred on the bar's middle, whatever its own height: its bottom at the bar's middle and then
- * half itself back down. It sat on the bar's floor instead, and the bar is 50px against this
- * button's 42, so it was 4px low. `translate` rather than `transform`, which the button animates.
- */
-.focus__corner {
-  position: fixed;
-  right: var(--s3, 16px);
-  bottom: calc(var(--bar-bottom) + var(--bar-shut-h) / 2);
-  translate: 0 50%;
-  height: var(--bar-h);
-  width: var(--bar-h);
-  z-index: 30;
-  box-shadow: var(--shadow-2);
-}
-
-.focus__status { flex: 0 0 auto; }
-
-/*
- * The status badge, in the bottom-left corner on the chat bar's line: the other end of the row the
- * queue's button ends on the right, centred on the bar's middle the same way. Fixed to the window,
- * like that button, so the card between them is centred on the page. A phone has no room beside
- * the bar, so there it stays in the header (see the phone branch).
- */
-@media (min-width: 901px) {
-  /* Under `.dev-focus`, so it outranks the dock's own `position: relative` whichever loads last. */
-  .dev-focus .focus__status {
-    position: fixed;
-    left: var(--s3, 16px);
-    bottom: calc(var(--bar-bottom) + var(--bar-shut-h) / 2);
-    translate: 0 50%;
-    z-index: 30;
-  }
-}
-
-/* ── What the page says to you ────────────────────────────────────────────────────────────── */
-.focus__notice,
-
-.focus__error {
-  position: fixed;
-  left: 50%;
-  /*
-   * Above the chat bar, on top of it. These were at the bottom of the window under the bar's own
-   * line and a layer below it, so every message this view sends - "Opened PR #n", every error - was
-   * drawn behind the bar, and a press that worked or failed looked the same: like nothing.
-   */
-  bottom: calc(var(--bar-bottom, var(--s5)) + var(--bar-shut-h, 50px) + var(--s3));
-  /* The toast band: an error said while a dialog is up is said over it, not behind its veil. */
-  z-index: var(--dev-z-toast);
-  max-width: min(720px, calc(100vw - 2 * var(--s4)));
-  margin: 0;
-  padding: var(--s2) var(--s4);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-pill);
-  background: var(--surface-raised);
-  color: var(--text-dim);
-  font-size: var(--t-sm);
-  transform: translateX(-50%);
-  box-shadow: var(--shadow-2);
-}
-
-.focus__error { border-color: var(--danger); color: var(--danger); }
-
-.notice-enter-active { transition: opacity var(--base) var(--ease-out), transform var(--base) var(--ease-spring); }
-.notice-leave-active { transition: opacity var(--fast) linear, transform var(--fast) var(--ease-in-out); }
-.notice-enter-from,
-.notice-leave-to { opacity: 0; transform: translate(-50%, 10px); }
-
-/* ── What is in the dialog ────────────────────────────────────────────────────────────────── */
-
-.focus__empty-note { color: var(--text-muted); font-size: var(--t-sm); }
-.focus__foot-note { color: var(--text-faint); font-size: var(--t-xs); }
-
-.focus__subhead {
-  margin: var(--s6) 0 var(--s3);
-  color: var(--text-muted);
-  font-size: var(--t-xs);
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-/*
- * The queue, in the deck's own colours.
- *
- * A row is the card it stands for, so it carries that card's hue on its edge and its chip in
- * the hue's own colour - which is what makes thirty rows readable as four kinds of work rather
- * than as thirty titles. Two columns where there is room: a queue is a list to scan, and a
- * single column of thirty in a dialog this wide is a lot of white space beside a lot of
- * scrolling.
- */
-.queue {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-  gap: var(--s2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.queue--quiet { grid-template-columns: minmax(0, 1fr); }
-
-.queue__item { --kind-c: var(--kind-signal); }
-.queue__item--review   { --kind-c: var(--kind-review); }
-.queue__item--issue    { --kind-c: var(--kind-issue); }
-.queue__item--agent    { --kind-c: var(--kind-agent); }
-.queue__item--question { --kind-c: var(--kind-question); }
-.queue__item--signal   { --kind-c: var(--kind-signal); }
-
-.queue__row {
-  display: flex;
-  align-items: center;
-  gap: var(--s3);
-  width: 100%;
-  min-height: 52px;
-  padding: var(--s2) var(--s3);
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-left: 3px solid color-mix(in srgb, var(--kind-c) 70%, transparent);
-  border-radius: var(--r-md);
-  background: var(--surface-sunk);
-  text-align: left;
-  transition: border-color var(--fast), background var(--fast), transform var(--fast) var(--ease-spring);
-}
-
-.queue__row:hover { border-color: var(--kind-c); transform: translateX(2px); }
-.queue__row--static { cursor: default; }
-.queue__row--static:hover { transform: none; border-color: var(--border); border-left-color: color-mix(in srgb, var(--kind-c) 70%, transparent); }
-.queue__item--on .queue__row { background: color-mix(in srgb, var(--kind-c) 10%, var(--surface-sunk)); border-color: var(--kind-c); }
-
-.queue__rank {
-  flex: 0 0 auto;
-  width: 20px;
-  color: var(--text-faint);
-  font-size: var(--t-xs);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
-.queue__text { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
-.queue__title { color: var(--text); font-size: var(--t-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.queue__needs { color: var(--text-faint); font-size: var(--t-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.queue__score {
-  flex: 0 0 auto;
-  color: var(--kind-c);
-  font-size: var(--t-sm);
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-}
-
-/* ── The form ─────────────────────────────────────────────────────────────────────────────── */
-.form {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: var(--s4);
-}
-
-.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.field--wide { grid-column: 1 / -1; }
-.field__label { color: var(--text-muted); font-size: var(--t-xs); letter-spacing: 0.04em; text-transform: uppercase; }
-
-.field__input {
-  width: 100%;
-  height: 34px;
-  padding: 0 var(--s3);
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  background: var(--surface-sunk);
-  color: var(--text);
-  font-size: var(--t-sm);
-}
-
-.field__input:focus { outline: none; border-color: var(--accent); }
-.field__kinds { display: flex; flex-wrap: wrap; gap: var(--s2); }
-
-.field__kind {
-  display: inline-flex;
-  align-items: center;
-  height: 32px;
-  padding: 0 var(--s2);
-  border: 1px solid transparent;
-  border-radius: var(--r-pill);
-  opacity: 0.5;
-  transition: opacity var(--fast), border-color var(--fast);
-}
-
-.field__kind--on { opacity: 1; border-color: var(--border-strong); }
-
-/* How much a task of your own is worth: the one plain slider left. */
-.field__range {
-  width: 100%;
-  height: 30px;
-  appearance: none;
-  background: none;
-  cursor: ew-resize;
-}
-
-.field__range::-webkit-slider-runnable-track { height: 6px; border-radius: var(--r-pill); background: var(--surface-raised); }
-.field__range::-moz-range-track { height: 6px; border-radius: var(--r-pill); background: var(--surface-raised); }
-
-.field__range::-webkit-slider-thumb {
-  appearance: none;
-  width: 14px;
-  height: 14px;
-  margin-top: -4px;
-  border: 2px solid var(--ground);
-  border-radius: var(--r-pill);
-  background: var(--accent);
-}
-
-.field__range::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
-  border: 2px solid var(--ground);
-  border-radius: var(--r-pill);
-  background: var(--accent);
-}
-
-@media (max-width: 900px) {
-  /* No column, so nothing for the bar to be inset by, and no badge beside it. See `--pins-w`. */
-  .dev-focus,
-  .dev-focus--pins { --pins-w: 0px; --deck-pad-l: var(--s3); --deck-pad-r: var(--s3); --bar-side: 0px; }
-  .focus__main,
-  .dev-focus--pins .focus__main { grid-template-columns: minmax(0, 1fr); }
-  .dev-focus { padding-bottom: 96px; }
-  .focus__pins { display: none; }
-  .focus__name { display: none; }
-}
-
-/* ── Where to look ────────────────────────────────────────────────────────── */
-.repo__add {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-}
-
-.repo__all {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--t-sm);
-  line-height: 1.6;
-  max-width: 72ch;
-}
-
-/* The page's one section today, so its heading reads as a heading and not as a sentence. */
-.repo__head {
-  margin: 0 0 var(--s3);
-  color: var(--text);
-  font-size: var(--t-md);
-  font-weight: 600;
-}
-
-/* Kept out: still legible, visibly not in play. */
-.repo--out { opacity: 0.72; }
-.repo--out .repo__name { text-decoration: line-through; }
-
-/* The answer "everywhere" cannot give, so it reads as a list and not as a second paragraph. */
-.repo__seen-head {
-  margin: var(--s4) 0 var(--s2);
-  color: var(--text-muted);
-  font-size: var(--t-sm);
-}
-
-/* The tally, pushed to the far end so the column lines up down the list. */
-.repo__count {
-  margin-left: auto;
-  color: var(--text-faint);
-  font-family: var(--mono);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-.repo__list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.repo {
-  display: flex;
-  align-items: center;
-  gap: var(--s3);
-  /* Never squeezed: a list of these scrolls, and a flex child shrinks by default. */
-  flex: 0 0 auto;
-  min-height: var(--control-h);
-  padding: 0 var(--s3);
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--surface-sunk);
-}
-
-.repo__name {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text);
-  font-family: var(--mono);
-  font-size: var(--t-sm);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.repo__drop {
-  display: inline-flex;
-  align-items: center;
-  min-height: 30px;
-  margin-left: auto;
-  padding: 0 var(--s2);
-  border: 0;
-  border-radius: var(--r-sm);
-  background: none;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: var(--t-xs);
-  cursor: pointer;
-}
-
-.repo__drop:hover:not(:disabled) { color: var(--danger); }
-.repo__drop:disabled { opacity: 0.5; cursor: default; }
-</style>

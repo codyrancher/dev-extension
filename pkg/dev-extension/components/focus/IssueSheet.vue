@@ -18,6 +18,9 @@ import { issueBody, githubLogin } from '../../github';
 import { ghAssetUrl } from '../../reviews';
 import type { PoolIssue } from '../../focus-artifacts';
 import type { NoteMedia } from '../../focus-review';
+import {
+  Box, Card, Divider, Row, Stack, UiHeading, UiLink, UiText,
+} from '../../ui';
 
 const props = defineProps<{ issue: number; repo: string }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
@@ -79,35 +82,36 @@ function when(iso: string): string {
     :at="repo"
     @close="emit('close')"
   >
-    <div class="iss">
-      <p v-if="loading" class="iss__note">Reading the issue…</p>
-      <p v-else-if="error" class="iss__note iss__note--bad">{{ error }}</p>
+    <Stack gap="3">
+      <UiText v-if="loading" as="p" size="sm" tone="muted">Reading the issue…</UiText>
+      <UiText v-else-if="error" as="p" size="sm" tone="error">{{ error }}</UiText>
       <template v-else-if="summary">
-        <GithubIssue :issue="summary" class="iss__issue" />
+        <GithubIssue :issue="summary" />
 
         <!-- What was said under it, oldest first, the way the thread reads on GitHub. -->
-        <section v-if="read && read.comments_list.length" class="iss__thread" aria-label="Comments">
-          <h4 class="iss__head">
-            {{ read.comments }} {{ read.comments === 1 ? 'comment' : 'comments' }}<template v-if="read.comments > read.comments_list.length">, the last {{ read.comments_list.length }}</template>
-          </h4>
-          <article v-for="(c, i) in read.comments_list" :key="i" class="iss__comment">
-            <header class="iss__who">
-              <strong>{{ c.author }}</strong>
-              <span class="iss__at">{{ when(c.at) }}</span>
-            </header>
-            <CommentBody :body="c.body" :asset-url="ghAssetUrl" @open="viewer = $event" />
-          </article>
-        </section>
+        <template v-if="read && read.comments_list.length">
+          <Divider />
+          <Box as="section" aria-label="Comments">
+            <Stack gap="3">
+              <UiHeading :level="5" tone="muted">
+                {{ read.comments }} {{ read.comments === 1 ? 'comment' : 'comments' }}<template v-if="read.comments > read.comments_list.length">, the last {{ read.comments_list.length }}</template>
+              </UiHeading>
+              <Card v-for="(c, i) in read.comments_list" :key="i" as="article" pad="3" gap="2">
+                <Row gap="2" align="baseline">
+                  <UiText size="sm" weight="bold">{{ c.author }}</UiText>
+                  <UiText size="xs" tone="muted">{{ when(c.at) }}</UiText>
+                </Row>
+                <CommentBody :body="c.body" :asset-url="ghAssetUrl" @open="viewer = $event" />
+              </Card>
+            </Stack>
+          </Box>
+        </template>
 
-        <a
-          v-if="summary.url"
-          :href="summary.url"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="iss__out"
-        >Open on GitHub</a>
+        <Row v-if="summary.url" justify="end">
+          <UiLink :href="summary.url" external tone="muted">Open on GitHub</UiLink>
+        </Row>
       </template>
-    </div>
+    </Stack>
 
     <MediaViewer
       v-if="viewer"
@@ -117,58 +121,3 @@ function when(iso: string): string {
     />
   </TextModal>
 </template>
-
-<style scoped>
-.iss {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s3);
-  min-height: 0;
-}
-
-.iss__thread {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s3);
-  padding-top: var(--s3);
-  border-top: 1px solid var(--border);
-}
-
-.iss__head {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--t-xs);
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.iss__comment {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-  padding: var(--s2) var(--s3);
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-}
-
-.iss__who {
-  display: flex;
-  align-items: baseline;
-  gap: var(--s2);
-  font-size: var(--t-sm);
-}
-
-.iss__at { color: var(--text-faint); font-size: var(--t-xs); }
-
-.iss__out {
-  align-self: flex-end;
-  color: var(--text-muted);
-  font-size: var(--t-xs);
-}
-
-.iss__out:hover { color: var(--accent); }
-
-.iss__note { margin: 0; color: var(--text-muted); font-size: var(--t-sm); }
-.iss__note--bad { color: var(--danger); }
-</style>

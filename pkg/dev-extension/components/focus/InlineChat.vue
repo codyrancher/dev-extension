@@ -28,6 +28,9 @@ import { useConversation } from '../../chat-conversation';
 import { readLook } from '../../look';
 import { AGENT_NS } from '../../pod';
 import { AGENT_CONTAINER } from '../../agent';
+import {
+  Box, Card, Row, Spacer, Stack, UiButton, UiChip, UiCode, UiText,
+} from '../../ui';
 
 const props = withDefaults(defineProps<{
   /** The conversation this is: an id of a pane in the agent pod. */
@@ -147,191 +150,91 @@ function onCode(text: string): void {
 </script>
 
 <template>
-  <section class="ic" aria-label="The conversation">
-    <div v-if="title || shortcuts.length" class="ic__head">
-      <AppIcon name="sparkle" :size="13" class="ic__mark" />
-      <span v-if="title" class="ic__title" :title="title">{{ title }}</span>
-      <span class="ic__spacer" />
-      <button
-        v-for="shortcut in shortcuts"
-        :key="shortcut.label"
-        type="button"
-        class="ic__shortcut"
-        :title="shortcut.prompt"
-        @click="use(shortcut.prompt)"
-      >{{ shortcut.label }}</button>
-    </div>
+  <Box as="section" aria-label="The conversation">
+    <Stack gap="2">
+      <Row v-if="title || shortcuts.length" gap="2" align="center">
+        <AppIcon name="sparkle" :size="13" />
+        <UiText v-if="title" size="xs" tone="muted" truncate :title="title">{{ title }}</UiText>
+        <Spacer />
+        <UiChip
+          v-for="shortcut in shortcuts"
+          :key="shortcut.label"
+          size="xs"
+          :title="shortcut.prompt"
+          @click="use(shortcut.prompt)"
+        >{{ shortcut.label }}</UiChip>
+      </Row>
 
-    <ChatTurns
-      ref="turnsView"
-      class="ic__turns"
-      :turns="turns"
-      :working="working"
-      :status="pane.status"
-      :empty="nothing"
-      :times="look.times"
-      :tool-io="look.toolIo"
-      :thoughts="look.thoughts"
-      :commands="look.commands"
-      :grew="grew"
-      :restarted="restarted"
-      @resend="chat.resend($event)"
-      @discard="chat.discard($event)"
-      :thumb="chat.thumbFor"
-      @stop="chat.stop()"
-    />
+      <Box scroll="y">
+        <ChatTurns
+          ref="turnsView"
+          :turns="turns"
+          :working="working"
+          :status="pane.status"
+          :empty="nothing"
+          :times="look.times"
+          :tool-io="look.toolIo"
+          :thoughts="look.thoughts"
+          :commands="look.commands"
+          :grew="grew"
+          :restarted="restarted"
+          :thumb="chat.thumbFor"
+          @resend="chat.resend($event)"
+          @discard="chat.discard($event)"
+          @stop="chat.stop()"
+        />
+      </Box>
 
-    <!-- What it is waiting on, above the box so it cannot scroll away. -->
-    <ChatQuestion
-      v-if="pane.dialog"
-      :dialog="pane.dialog"
-      @choose="chat.choose($event)"
-      @next="chat.nextQuestion()"
-      @code="onCode"
-    />
+      <!-- What it is waiting on, above the box so it cannot scroll away. -->
+      <ChatQuestion
+        v-if="pane.dialog"
+        :dialog="pane.dialog"
+        @choose="chat.choose($event)"
+        @next="chat.nextQuestion()"
+        @code="onCode"
+      />
 
-    <p v-if="error" class="ic__error">{{ error }}</p>
-    <p v-else-if="pending.length" class="ic__pending">{{ pending.length }} waiting to go in.</p>
+      <UiText v-if="error" as="p" size="xs" tone="error">{{ error }}</UiText>
+      <UiText v-else-if="pending.length" as="p" size="xs" tone="muted">{{ pending.length }} waiting to go in.</UiText>
 
-    <!--
-      Something in the pane is eating messages. Show what, and offer the way out.
-      See `stuck`: the drawer's `takenOver` cannot see this case.
-    -->
-    <div v-if="stuck" class="ic__stuck">
-      <p class="ic__stuck-what">
-        The agent's terminal is showing something the chat cannot answer, so your message was not
-        delivered. What it says is below. Escape clears most of these; a question with its own
-        answers wants one of those instead, typed in the terminal.
-      </p>
-      <pre v-if="paneTail" class="ic__stuck-tail">{{ paneTail }}</pre>
-      <button type="button" class="ic__stuck-out" @click="chat.escapePane()">Send Escape</button>
-    </div>
+      <!--
+        Something in the pane is eating messages. Show what, and offer the way out.
+        See `stuck`: the drawer's `takenOver` cannot see this case.
+      -->
+      <Card v-if="stuck" tone="warning" pad="2" gap="2">
+        <UiText as="p" size="xs">
+          The agent's terminal is showing something the chat cannot answer, so your message was not
+          delivered. What it says is below. Escape clears most of these; a question with its own
+          answers wants one of those instead, typed in the terminal.
+        </UiText>
+        <UiCode v-if="paneTail" block>{{ paneTail }}</UiCode>
+        <Row gap="2">
+          <UiButton size="small" variant="secondary" @click="chat.escapePane()">Send Escape</UiButton>
+        </Row>
+      </Card>
 
-    <p v-if="modelInfo.spelled" class="ic__model" role="note" :title="modelInfo.title">
-      {{ modelInfo.spelled }}
-    </p>
+      <Row v-if="modelInfo.spelled" justify="end">
+        <UiText as="p" size="xs" tone="muted" truncate role="note" :title="modelInfo.title">
+          {{ modelInfo.spelled }}
+        </UiText>
+      </Row>
 
-    <ChatComposer
-      ref="composer"
-      :model-value="draft"
-      :images="draftImages"
-      :busy="working"
-      :sending="sending"
-      :can-send="canSend"
-      :matches="slashMatches"
-      :typing="!!slashSpot"
-      placeholder="Say something to the agent…"
-      class="ic__box"
-      @update:model-value="draft = $event"
-      @caret="caret = $event"
-      @pick="chat.pickCommand($event)"
-      @paste="onPaste"
-      @send="onSend"
-    />
-  </section>
+      <ChatComposer
+        ref="composer"
+        :model-value="draft"
+        :images="draftImages"
+        :busy="working"
+        :sending="sending"
+        :can-send="canSend"
+        :matches="slashMatches"
+        :typing="!!slashSpot"
+        placeholder="Say something to the agent…"
+        @update:model-value="draft = $event"
+        @caret="caret = $event"
+        @pick="chat.pickCommand($event)"
+        @paste="onPaste"
+        @send="onSend"
+      />
+    </Stack>
+  </Box>
 </template>
-
-<style scoped>
-/* The pane is in the way: what it says, and the one key that gets past it. */
-.ic__stuck {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-  flex: 0 0 auto;
-  margin: var(--s2) 0;
-  padding: var(--s2) var(--s3);
-  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border));
-  border-radius: var(--r-sm);
-  background: var(--warning-wash);
-}
-
-.ic__stuck-what { margin: 0; color: var(--text); font-size: var(--t-xs); }
-
-.ic__stuck-tail {
-  max-height: 7rem;
-  margin: 0;
-  padding: var(--s2);
-  overflow: auto;
-  border-radius: var(--r-sm);
-  background: var(--ground-deep);
-  color: var(--text-muted);
-  font-family: var(--mono);
-  font-size: 11px;
-  white-space: pre-wrap;
-}
-
-.ic__stuck-out {
-  align-self: flex-start;
-  padding: 3px var(--s3);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-pill);
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: var(--t-xs);
-  cursor: pointer;
-}
-
-.ic__stuck-out:hover { border-color: var(--warning); color: var(--warning); }
-
-.ic {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-  min-width: 0;
-}
-
-.ic__head {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  min-width: 0;
-}
-
-.ic__mark { color: var(--accent); flex: 0 0 auto; }
-
-.ic__title {
-  color: var(--text-muted);
-  font-size: var(--t-xs);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ic__spacer { flex: 1 1 auto; }
-
-.ic__shortcut {
-  flex: 0 0 auto;
-  padding: 2px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
-  background: transparent;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: var(--t-xs);
-  cursor: pointer;
-}
-
-.ic__shortcut:hover { color: var(--text); border-color: var(--accent); }
-
-/* The history scrolls inside the card rather than growing it without bound. */
-.ic__turns {
-  max-height: 320px;
-  overflow-y: auto;
-  min-height: 0;
-}
-
-.ic__error { margin: 0; color: var(--bad, #f56c6c); font-size: var(--t-xs); }
-.ic__pending { margin: 0; color: var(--text-muted); font-size: var(--t-xs); }
-
-.ic__model {
-  flex: 0 0 auto;
-  overflow: hidden;
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--t-xs);
-  text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-</style>

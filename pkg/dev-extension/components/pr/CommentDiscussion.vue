@@ -16,7 +16,9 @@
 // side under different comments. The conversation persists in the agent pod; the panel above
 // remembers which conversation belongs to which comment, so closing and reopening reattaches.
 import { focusConversation } from '../../chat-focus';
-import { Banner } from '@components/Banner';
+import {
+  Box, Row, Spacer, Stack, UiBanner, UiModal, UiText
+} from '../../ui';
 import StudioTerminal from '../StudioTerminal.vue';
 import PrButton from './PrButton.vue';
 import {
@@ -42,7 +44,7 @@ export default {
   name: 'CommentDiscussion',
 
   components: {
-    Banner, StudioTerminal, PrButton
+    Box, Row, Spacer, Stack, UiBanner, UiModal, UiText, StudioTerminal, PrButton
   },
 
   emits: ['close', 'session'],
@@ -277,190 +279,179 @@ export default {
 </script>
 
 <template>
-  <div
-    class="cd"
-    :class="{ 'cd--sheet': narrow && sheet, 'cd--row': narrow && !sheet }"
-    :role="narrow && sheet ? 'dialog' : null"
-    :aria-modal="narrow && sheet ? 'true' : null"
-    :aria-label="narrow && sheet ? `Discussion: ${ where }` : null"
+  <Box
+    bordered
+    radius="ctl"
+    tone="surface"
   >
-    <div class="cd__header">
-      <button
-        v-if="narrow && sheet"
-        type="button"
-        class="cd__back"
-        aria-label="Back to the page (the discussion stays open)"
-        data-testid="discussion-sheet-back"
-        @click="closeSheet"
+    <Stack
+      gap="1"
+      fill
+    >
+      <Box
+        pad="2"
+        tone="sunk"
+        compact
       >
-        <i class="icon icon-chevron-left" />
-      </button>
-      <span class="cd__title">Discussion</span>
-      <span class="cd__loc">{{ where }}</span>
-      <!-- The conversation's id, on a desk: on a phone it was the line that crowded the location out. -->
-      <span
-        v-if="current && !narrow"
-        class="cd__session"
-      >{{ current }}</span>
-      <!-- What a caller adds beside the close: a Jira conclusion's Re-read, for one. -->
+        <Row
+          gap="3"
+          align="center"
+        >
+          <UiText
+            size="xs"
+            weight="semibold"
+          >
+            Discussion
+          </UiText>
+          <UiText
+            mono
+            size="xs"
+            tone="accent"
+            truncate
+          >
+            {{ where }}
+          </UiText>
+          <Spacer />
+          <!-- The conversation's id, on a desk: on a phone it was the line that crowded the location out. -->
+          <UiText
+            v-if="current && !narrow"
+            mono
+            size="xs"
+            tone="muted"
+          >
+            {{ current }}
+          </UiText>
+          <!-- What a caller adds beside the close: a Jira conclusion's Re-read, for one. -->
+          <slot name="actions" />
+          <PrButton
+            v-if="narrow && !sheet"
+            variant="primary"
+            size="sm"
+            data-testid="discussion-sheet-open"
+            @click="openSheet"
+          >
+            Open
+          </PrButton>
+          <PrButton
+            variant="ghost"
+            size="mini"
+            title="Close discussion (the conversation keeps running)"
+            @click="$emit('close')"
+          >
+            &times;
+          </PrButton>
+        </Row>
+      </Box>
+      <UiBanner
+        v-if="error && !narrow"
+        color="error"
+        :label="error"
+      />
+      <Box
+        v-if="!narrow"
+        fill
+        min-height="360px"
+      >
+        <Box
+          v-if="!current"
+          pad="4"
+        >
+          <Row
+            gap="3"
+            align="center"
+            justify="center"
+          >
+            <UiText
+              v-if="starting"
+              size="sm"
+              tone="muted"
+            >
+              Opening a conversation about {{ conclusion ? 'the conclusion' : lines ? 'these lines' : 'this comment' }}…
+            </UiText>
+            <PrButton
+              v-else-if="error"
+              variant="primary"
+              size="sm"
+              @click="start"
+            >
+              Try again
+            </PrButton>
+          </Row>
+        </Box>
+        <StudioTerminal
+          v-else
+          :session="current"
+          :command="paneFor(current)"
+          @state="state = $event"
+        />
+      </Box>
+    </Stack>
+  </Box>
+
+  <UiModal
+    v-if="narrow && sheet"
+    size="large"
+    flush
+    :title="`Discussion: ${ where }`"
+    @close="closeSheet"
+  >
+    <template #title>
+      <Row
+        gap="2"
+        align="center"
+      >
+        <UiText weight="semibold">
+          Discussion
+        </UiText>
+        <UiText
+          mono
+          size="xs"
+          tone="accent"
+          truncate
+        >
+          {{ where }}
+        </UiText>
+      </Row>
+    </template>
+    <template #head>
       <slot name="actions" />
-      <PrButton
-        v-if="narrow && !sheet"
-        variant="primary"
-        size="sm"
-        data-testid="discussion-sheet-open"
-        @click="openSheet"
-      >
-        Open
-      </PrButton>
-      <PrButton
-        variant="ghost"
-        size="mini"
-        class="cd__close"
-        title="Close discussion (the conversation keeps running)"
-        @click="$emit('close')"
-      >
-        &times;
-      </PrButton>
-    </div>
-    <Banner
+    </template>
+    <UiBanner
       v-if="error"
       color="error"
       :label="error"
-      class="cd__error"
     />
-    <!-- Hidden rather than removed while a phone's sheet is down, so the conversation is not remounted. -->
-    <div
-      v-show="!narrow || sheet"
-      class="cd__body"
-    >
-    <div
+    <Box
       v-if="!current"
-      class="cd__compose"
+      pad="4"
     >
-      <span
-        v-if="starting"
-        class="cd__hint"
-      >Opening a conversation about {{ conclusion ? 'the conclusion' : lines ? 'these lines' : 'this comment' }}…</span>
-      <PrButton
-        v-else-if="error"
-        variant="primary"
-        size="sm"
-        @click="start"
+      <Row
+        gap="3"
+        align="center"
+        justify="center"
       >
-        Try again
-      </PrButton>
-    </div>
+        <UiText
+          v-if="starting"
+          size="sm"
+          tone="muted"
+        >
+          Opening a conversation about {{ conclusion ? 'the conclusion' : lines ? 'these lines' : 'this comment' }}…
+        </UiText>
+        <PrButton
+          v-else-if="error"
+          variant="primary"
+          size="sm"
+          @click="start"
+        >
+          Try again
+        </PrButton>
+      </Row>
+    </Box>
     <StudioTerminal
       v-else
       :session="current"
       :command="paneFor(current)"
-      class="cd__term"
       @state="state = $event"
     />
-    </div>
-  </div>
+  </UiModal>
 </template>
-
-<style lang="scss" scoped>
-  .cd {
-    height:         320px;
-    display:        flex;
-    flex-direction: column;
-    margin-top:     var(--dev-space-2);
-    border:         1px solid var(--pr-border);
-    border-left:    3px solid var(--pr-accent);
-    border-radius:  var(--r-sm);
-    overflow:       hidden;
-    background:     var(--pr-bg);
-    max-width:      900px;
-
-    &__header {
-      display:       flex;
-      align-items:   center;
-      gap:           var(--dev-space-3);
-      padding:       var(--dev-space-2) var(--dev-space-4);
-      background:    var(--pr-bg-2);
-      border-bottom: 1px solid var(--pr-border);
-      flex-shrink:   0;
-      font-size:     12px;
-    }
-
-    &__title {
-      font-weight:    600;
-      color:          var(--pr-text);
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      font-size:      10px;
-    }
-
-    &__loc {
-      font-family:   monospace;
-      color:         var(--pr-accent);
-      overflow:      hidden;
-      text-overflow: ellipsis;
-      white-space:   nowrap;
-      flex:          1;
-      min-width:     0;
-    }
-
-    &__session { color: var(--pr-muted); font-family: monospace; font-size: 11px; }
-
-    &__close { font-size: 16px; line-height: 1; padding: 0 var(--dev-space-2); }
-
-    &__error { margin: var(--dev-space-2) var(--dev-space-4); }
-
-    &__compose {
-      flex:            1;
-      min-height:      0;
-      display:         flex;
-      align-items:     center;
-      justify-content: center;
-      gap:             var(--dev-space-3);
-      padding:         var(--dev-space-4);
-      font-size:       12px;
-    }
-
-    &__hint { color: var(--pr-muted); }
-
-    &__term { flex: 1; min-height: 0; }
-
-    &__body {
-      flex:           1;
-      min-height:     0;
-      display:        flex;
-      flex-direction: column;
-    }
-
-    // A phone's discussion with its sheet down: the header alone, the location and Open and close.
-    &--row { height: auto; }
-
-    // And with it up: the whole screen, over the page and the dialog it is in.
-    &--sheet {
-      position:       fixed;
-      inset:          0;
-      z-index:        60;
-      height:         auto;
-      max-width:      none;
-      margin:         0;
-      border:         0;
-      border-radius:  0;
-      padding-bottom: env(safe-area-inset-bottom);
-
-      .cd__header { min-height: 52px; padding-left: 0; font-size: 14px; }
-      .cd__title { font-size: 11px; }
-    }
-
-    &__back {
-      display:         inline-flex;
-      align-items:     center;
-      justify-content: center;
-      min-width:       44px;
-      min-height:      44px;
-      border:          0;
-      background:      none;
-      color:           var(--pr-text);
-      cursor:          pointer;
-    }
-  }
-</style>

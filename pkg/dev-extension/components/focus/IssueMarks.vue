@@ -13,6 +13,7 @@
 import { computed } from 'vue';
 import { issueTags } from '../../focus-artifacts';
 import type { PoolIssue } from '../../focus-artifacts';
+import { Row, UiBadge, UiText } from '../../ui';
 
 const props = defineProps<{
   issue: PoolIssue;
@@ -30,14 +31,14 @@ const tags = computed(() => issueTags(props.issue));
 </script>
 
 <template>
-  <span class="marks u-fade-x">
-    <span v-for="tag in tags" :key="tag" class="u-badge">{{ tag }}</span>
-    <span v-if="!tags.length" class="marks__none">no labels</span>
+  <Row gap="2" align="center">
+    <UiBadge v-for="tag in tags" :key="tag" size="xs">{{ tag }}</UiBadge>
+    <UiText v-if="!tags.length" as="em" size="xs" tone="muted">no labels</UiText>
 
-    <span v-if="claimed !== 'waited'" class="marks__fact">{{ issue.age }}d old</span>
-    <span class="marks__fact">
+    <UiText v-if="claimed !== 'waited'" size="xs" tone="muted">{{ issue.age }}d old</UiText>
+    <UiText size="xs" tone="muted">
       {{ issue.comments || 'no' }} {{ issue.comments === 1 ? 'comment' : 'comments' }}
-    </span>
+    </UiText>
     <!--
       Somebody *else* already has it: the one fact that makes "start the fix" the wrong button.
 
@@ -46,46 +47,8 @@ const tags = computed(() => issueTags(props.issue));
       person it was naming. `readArtifacts` takes the reader out of the list now (see `assignee` on
       PoolIssue); what is left is the case worth the colour, and "also" is why.
     -->
-    <span v-if="issue.assignee" class="marks__taken">
+    <UiText v-if="issue.assignee" size="xs" weight="semibold" tone="attention">
       {{ issue.assignee }} {{ issue.mine ? 'also has it' : 'has it' }}
-    </span>
-  </span>
+    </UiText>
+  </Row>
 </template>
-
-<style scoped>
-/*
- * One line, cut with a fade rather than wrapped.
- *
- * These labels live in a SectionHead, and on the two start-fix cards whose issue carries four of
- * them (`bug eks QA/manual-tests …`) they wrapped the head to 42px against 26px everywhere else -
- * so the surface under it dropped from 93px to 78px, and two cards of the same kind gave the
- * issue's own words 16% less room than their neighbours because somebody had added a label. A
- * head's height is not the content's business.
- */
-.marks {
-  display: inline-flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: var(--s2);
-  /* The fade's own room; see `.u-fade-x` in design/focus.css. */
-  padding-right: var(--s5);
-  min-width: 0;
-  overflow: hidden;
-}
-
-/*
- * Never squeezed - the one bug this view has had in four costumes, this time sideways.
- *
- * `flex-wrap: nowrap` on the row above stops the row wrapping; it does nothing about an item
- * being shrunk narrower than its own words. These three are text, so `flex-shrink: 1` made them
- * narrow and the text inside them wrapped instead: measured on the start-fix card, `.marks__fact`
- * came back 33px tall and `codyrancher has it` 50px - three lines of 11px text - which made the
- * SectionHead holding them 50px against 26px everywhere else, and took 24px off the issue's own
- * words. Pinned, the row overflows and `u-fade-x` says so, which is what the fade is for.
- */
-.marks > * { flex: 0 0 auto; white-space: nowrap; }
-
-.marks__fact { color: var(--text-faint); font-size: var(--t-xs); font-variant-numeric: tabular-nums; }
-.marks__none { color: var(--text-faint); font-size: var(--t-xs); font-style: italic; }
-.marks__taken { color: var(--warning); font-size: var(--t-xs); font-weight: 600; }
-</style>

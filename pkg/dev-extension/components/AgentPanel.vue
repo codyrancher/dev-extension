@@ -53,6 +53,9 @@ import { readPrefs } from '../prefs';
 import SIcon from './ui/SIcon.vue';
 import SMenu from './ui/SMenu.vue';
 import {
+  Box, DockPanel, Row, Spacer, UiEmptyState, UiText
+} from '../ui';
+import {
   // `agentSessions` as well as `panelSessions`: `pollStates` has always called it and it has
   // never been imported, so every tick threw `agentSessions is not defined` into a `catch`
   // that returns quietly - "a missed poll is a dot a few seconds stale" - and the strip's
@@ -122,7 +125,8 @@ export default {
   name: 'AgentPanel',
 
   components: {
-    PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal },
+    Box, DockPanel, Row, Spacer, UiEmptyState, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal
+  },
 
   data() {
     const stored = readDrawerState();
@@ -745,53 +749,15 @@ export default {
     other way gets nothing rendered rather than a terminal that would open into a cluster-admin
     ServiceAccount. See agent-overlay.ts for what this gate is and is not.
   -->
-  <div
+  <DockPanel
     v-if="open && admin"
-    class="mc-agent"
-    :class="[`mc-agent--${ placement }`, { 'mc-agent--dragging': !!drag }]"
-    :style="frameStyle"
+    :placement="placement"
+    :size="placement === 'bottom' ? geometry.height : geometry.width"
+    :dragging="!!drag"
+    @grab="onGrab"
   >
-    <!-- The one edge that resizes, per placement. -->
-    <div
-      v-if="placement === 'bottom'"
-      class="mc-agent__grip mc-agent__grip--n"
-      @mousedown="onGrab('n', $event)"
-    />
-    <div
-      v-else-if="placement === 'left'"
-      class="mc-agent__grip mc-agent__grip--e"
-      @mousedown="onGrab('e', $event)"
-    />
-    <div
-      v-else
-      class="mc-agent__grip mc-agent__grip--w"
-      @mousedown="onGrab('w', $event)"
-    />
-
-    <!--
-      The conversations, as the product's one conversation strip.
-
-      This panel used to draw its own: a flex row of tabs, with the status dot, the CLI mark,
-      the rename and the close written out here because the shell's Tabbed renders a label as
-      escaped text with no slot to put any of that in. The workspace page then hit the same wall
-      and solved it the other way, by forking Tabbed and adding the slot - so the product had two
-      conversation strips that looked and behaved differently depending on which half of it you
-      were in.
-
-      There is one now, and this is it: ConversationTabbed with ConversationTab in its
-      `tab-header` slot, exactly as the workspace page mounts it. What differs between the two is
-      the CONTEXT, which is all that should: this one is pointed at the agent pod (see agent.ts),
-      the page's at that workspace's project.
-
-      Dragging a tab along the row went with the old strip, and so did alt+left / alt+right: the
-      strip owns its row's keys now, and a reorder that only half the product has is the thing
-      this change is undoing. The order a browser already had is still honoured - `arrange` still
-      sorts the sessions and the weights below carry that into the strip - it just cannot be
-      changed by hand any more. If it should be, it goes in ConversationTabbed, once, for both.
-    -->
     <ConversationTabbed
       ref="tabs"
-      class="mc-agent__tabbed"
       flat
       :default-tab="active"
       reorderable
@@ -813,15 +779,8 @@ export default {
         />
       </template>
       <template #tab-row-extras>
-        <!--
-          New conversation, at the end of the tabs where a new one would appear. A split button:
-          the press makes one with the CLI you usually use, and the caret is where the others
-          are - the choice belongs here because a pane runs its CLI for life, so it is made when
-          the conversation is, not afterwards in Settings.
-        -->
-        <li class="mc-agent__new">
+        <Box>
           <SplitButton
-            class="mc-agent__new-split"
             label="New conversation"
             :value="defaultCli"
             :options="NEW_CONVERSATION_CHOICES"
@@ -832,20 +791,26 @@ export default {
               :size="14"
             />
           </SplitButton>
-        </li>
-        <!--
-          Pushed to the right edge by `margin-left: auto`: however many conversations are open,
-          the options button is where it was.
-        -->
-        <li class="mc-agent__end">
-          <span
+        </Box>
+        <Spacer />
+        <Row
+          gap="2"
+          align="center"
+        >
+          <UiText
             v-if="loading"
-            class="mc-agent__note"
-          >Reading the pod</span>
-          <span
+            size="sm"
+            tone="muted"
+          >
+            Reading the pod
+          </UiText>
+          <UiText
             v-else-if="error"
-            class="mc-agent__note mc-agent__note--error"
-          >{{ error }}</span>
+            size="sm"
+            tone="error"
+          >
+            {{ error }}
+          </UiText>
 
           <SMenu
             :items="menuItems"
@@ -854,14 +819,8 @@ export default {
             aria-label="Agent panel options"
             @select="onMenu"
           />
-        </li>
+        </Row>
       </template>
-      <!--
-        Mounted on first visit and then kept: the strip hides an inactive panel with v-show
-        rather than unmounting it, so coming back to a conversation is instant and its
-        scrollback is intact, while one nobody has opened in this browser holds no exec socket
-        at all.
-      -->
       <Tab
         v-for="(session, i) in orderedSessions"
         :key="session.id"
@@ -876,281 +835,17 @@ export default {
         />
       </Tab>
     </ConversationTabbed>
-    <div
+    <UiEmptyState
       v-if="!loading && !sessions.length"
-      class="mc-agent__empty"
-    >
-      <p class="mc-agent__empty-title">
-        No conversations
-      </p>
-      <p class="mc-agent__empty-text">
-        Start one with the + above.
-      </p>
-    </div>
+      title="No conversations"
+      description="Start one with the + above."
+    />
     <NewConversationModal
       v-if="choosing"
       :initial-cli="defaultCli"
       @start="(asked) => startNew(asked.cli, asked)"
       @close="choosing = false"
     />
-  </div>
+  </DockPanel>
 </template>
 
-<style lang="scss" scoped>
-.mc-agent {
-  position: fixed;
-  // Above Rancher's header and its side nav, which sit in the low hundreds, and below the
-  // dashboard's own modals, which is where a dialog somebody opened deliberately belongs.
-  z-index: var(--dev-z-panel);
-  display: flex;
-  flex-direction: column;
-  background: var(--terminal-bg, var(--body-bg));
-  box-shadow: 0 0 18px var(--shadow, rgba(0, 0, 0, 0.25));
-
-  // While an edge is being dragged the pointer moves faster than the layout, and a pointer that
-  // lands on the terminal mid-drag would otherwise start selecting text in it.
-  &--dragging {
-    user-select: none;
-    cursor: grabbing;
-  }
-
-  &--bottom {
-    left: 0;
-    right: 0;
-    bottom: 0;
-    border-top: 1px solid var(--border);
-  }
-
-  &--left {
-    left: 0;
-    top: 0;
-    bottom: 0;
-    border-right: 1px solid var(--border);
-  }
-
-  &--right {
-    right: 0;
-    top: 0;
-    bottom: 0;
-    border-left: 1px solid var(--border);
-  }
-
-  // The grips. Four pixels of hit area sitting over the edge, with no paint of their own so the
-  // panel's own border stays the only line there is.
-  &__grip {
-    position: absolute;
-    z-index: 2;
-
-    &--n {
-      top: -2px;
-      left: 0;
-      right: 0;
-      height: 5px;
-      cursor: ns-resize;
-    }
-
-    &--e {
-      top: 0;
-      bottom: 0;
-      right: -2px;
-      width: 5px;
-      cursor: ew-resize;
-    }
-
-    &--w {
-      top: 0;
-      bottom: 0;
-      left: -2px;
-      width: 5px;
-      cursor: ew-resize;
-    }
-
-  }
-
-
-
-
-  // Outside the scroller, so it keeps its place at the right edge no matter how long the row is.
-  /*
-   * The strip fills the panel, and the terminal inside it fills the strip.
-   *
-   * Four elements stand between this box and the terminal - the strip's root, the fork's
-   * `.tab-container`, the Tab's `[role=tabpanel]`, and the pane - and a flex box only hands its
-   * height down through children that are themselves flex and allowed to shrink below their
-   * content. `v-show` hides an inactive panel with an inline `display: none`, which beats these
-   * rules, so making every panel a flex column does not unhide the ones behind it.
-   */
-  // The strip still draws its row, with the +, when it has no tabs; this fills the space under it.
-  &__empty {
-    display:         flex;
-    flex:            1 1 auto;
-    flex-direction:  column;
-    align-items:     center;
-    justify-content: center;
-    gap:             var(--dev-space-2);
-    min-height:      0;
-    color:           var(--muted);
-    text-align:      center;
-
-    p { margin: 0; }
-  }
-
-  &__empty-title {
-    color:       var(--body-text);
-    font-size:   15px;
-    font-weight: 600;
-  }
-
-  &__empty-text { font-size: 13px; }
-
-  &__tabbed {
-    display:        flex;
-    flex-direction: column;
-    flex:           1 1 auto;
-    min-height:     0;
-    // The fork sets `min-width: fit-content` on its own root, which makes the strip as wide as
-    // the widest line in any pane. Both of these, for the reason WorkspaceRail's copy gives.
-    min-width:      0;
-    max-width:      100%;
-
-    :deep(.tab-container) {
-      display:        flex;
-      flex-direction: column;
-      flex:           1 1 auto;
-      min-height:     0;
-      min-width:      0;
-      max-width:      100%;
-      overflow:       hidden;
-      padding:        0 !important;
-    }
-
-    :deep([role='tabpanel']) {
-      display:        flex;
-      flex-direction: column;
-      flex:           1 1 auto;
-      min-height:     0;
-      min-width:      0;
-      max-width:      100%;
-      overflow:       hidden;
-    }
-  }
-
-  /*
-   * The notes and the options button, at the right end of the tab row.
-   *
-   * It is an `li` in the strip's own row now rather than a box beside it, so `margin-left: auto`
-   * is what pins it: however many conversations are open, it is where it was.
-   */
-  &__end {
-    display: flex;
-    align-items: center;
-    flex: 0 0 auto;
-    margin-left: auto;
-    list-style: none;
-    padding: 0 var(--studio-space-4, 4px);
-
-    // The menu's trigger is one more control on this bar, so it is the same control: same box,
-    // same glyph size, same corner, same centre line. SMenu's own trigger is sized for a
-    // toolbar, and its icon size is a prop; the box is reached through :deep because it belongs
-    // to that component.
-    :deep(.s-menu__trigger) {
-      width: 20px;
-      height: 20px;
-      padding: 0;
-      justify-content: center;
-      border-radius: var(--dev-r-xs);
-    }
-  }
-
-
-
-
-
-
-
-
-
-
-  @keyframes mc-agent-dot-pulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.35; }
-  }
-
-  // New conversation, at the end of the tab row where a new tab would appear. The same bare-icon
-  // treatment as the options button at the other end of the bar.
-  /* The split button's own box: layout only. Its halves carry the look - see `main-class`. */
-  /*
-   * The two halves read as one control in this row.
-   *
-   * They were a 28px square and a bordered caret with a gap between them, which looked like two
-   * unrelated glyphs rather than a button with a menu. Here: no borders (nothing else in the
-   * tab row has one), the same height, and the caret narrow and quiet beside the press.
-   */
-  &__new-split {
-    flex:       0 0 auto;
-    align-self: center;
-    margin-left: var(--dev-space-1);
-
-    :deep(.split-btn__main),
-    :deep(.split-btn__more) {
-      height:        24px;
-      min-height:    0;
-      border:        none;
-      background:    none;
-      border-radius: var(--dev-r-xs);
-      color:         var(--body-text);
-      opacity:       .7;
-
-      &:hover:not(:disabled) {
-        opacity:    1;
-        background: var(--default-hover-bg, var(--body-bg));
-      }
-    }
-
-    :deep(.split-btn__main) { width: 22px; }
-
-    :deep(.split-btn__more) {
-      width:     14px;
-      padding:   0;
-      font-size: 9px;
-    }
-  }
-
-  /* The + rides at the end of the conversations, as one more item in the strip's row. */
-  &__new {
-    display:     flex;
-    align-items: center;
-    list-style:  none;
-  }
-
-
-  &__note {
-    padding: 0 var(--studio-space-8, 8px);
-    max-width: 240px;
-    color: var(--muted);
-    font-size: 11px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-
-    &--error {
-      color: var(--error);
-    }
-  }
-
-  .tab-container {
-    flex: 1 1 auto;
-    min-height: 0;
-    position: relative;
-
-    // Rancher pads this by 20px and `--flat` takes it away. A terminal wants the whole box.
-    &--flat {
-      padding: 0;
-    }
-
-    > section {
-      height: 100%;
-    }
-  }
-}
-</style>

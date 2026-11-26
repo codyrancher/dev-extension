@@ -78,7 +78,7 @@ test('the chat offers it: the pill and the menu are both CLIs\', agy\'s set thro
   const chat = fs.readFileSync(path.join(PKG, 'chat-conversation.ts'), 'utf8');
   const api = fs.readFileSync(path.join(PKG, 'seed/agent/state-api.mjs'), 'utf8');
 
-  assert.match(pane, /v-if="options\.read \|\| modelInfo\.known"\n\s+type="button"\n\s+class="mc-chat__pill mc-chat__pill--model"/);
+  assert.match(pane, /<UiChip\n\s+v-if="options\.read \|\| modelInfo\.known"[\s\S]{0,450}@click="toggleMenu\('model'\)"/);
   assert.match(pane, /v-for="value in modelChoices"/);
   assert.match(pane, /v-for="value in agyModes"/);
   assert.match(chat, /kind === 'model' \? `\/model \$\{ agyModelId\(family/);
@@ -105,21 +105,69 @@ test('agy\'s state file is JSON whatever wrote it: the pid is the shell\'s, not 
 test('a pane\'s Antigravity conversation is the one its agy holds open, followed for the pane\'s life (2026-11-20)', async() => {
   const { execFileSync } = await import('node:child_process');
   const session = fs.readFileSync(path.join(PKG, 'seed/agy-session.sh'), 'utf8');
-  const sed = /\n {4}sed -n '([^']+)' \| head -1/.exec(session)?.[1];
+  const fnMatch = /open_conversation\(\) \{[\s\S]*?\n\}/.exec(session)?.[0];
 
-  assert.ok(sed, 'open_conversation reads the fd listing with one sed');
+  assert.ok(fnMatch, 'agy-session.sh defines open_conversation');
+  const runOpen = (text) => {
+    const body = fnMatch.replace('fds=$(ls -l "/proc/$1/fd" 2>/dev/null) || return 0', 'fds=$1');
+
+    return execFileSync('bash', ['-c', `${ body }\nopen_conversation "$1"`, 'x', text]).toString().trim();
+  };
   const listing = [
     'lr-x------ 1 node node 64 Nov 20 19:40 3 -> /workspace/.home/.gemini/antigravity-cli/log/cli-20261120_173249.log',
     'lrwx------ 1 node node 64 Nov 20 19:40 9 -> /workspace/.home/.gemini/antigravity-cli/conversations/921b15e3-ba12-4bfb-a5bd-11b67d97a760.db',
     'lrwx------ 1 node node 64 Nov 20 19:40 10 -> /workspace/.home/.gemini/antigravity-cli/conversations/921b15e3-ba12-4bfb-a5bd-11b67d97a760.db-wal',
   ].join('\n');
-  const read = (text) => execFileSync('bash', ['-c', `printf '%s\\n' "$1" | sed -n '${ sed }' | head -1`, 'x', text]).toString().trim();
+  const withSubagent = [
+    'lrwx------ 1 node node 64 Nov 26 02:08 12 -> /workspace/.home/.gemini/antigravity-cli/conversations/078dd4dd-5bf2-462c-8283-8db8257aa7b2.db',
+    'lrwx------ 1 node node 64 Nov 26 02:08 20 -> /workspace/.home/.gemini/antigravity-cli/presence/5e4ae061-0f24-4e9a-bb0e-6a4f1eeb1521.lock',
+  ].join('\n');
 
-  assert.equal(read(listing), '921b15e3-ba12-4bfb-a5bd-11b67d97a760', 'its conversation database, not the -wal beside it');
-  assert.equal(read('l 1 -> /workspace/.home/.gemini/antigravity-cli/presence/55dfa032-ec61-449d-af08-9e19b48d3293.lock'), '55dfa032-ec61-449d-af08-9e19b48d3293');
-  assert.equal(read('l 1 -> /workspace/.home/.gemini/antigravity-cli/crashes/crash_1.log'), '', 'nothing held: nothing recorded');
+  assert.equal(runOpen(listing), '921b15e3-ba12-4bfb-a5bd-11b67d97a760', 'its conversation database, not the -wal beside it');
+  assert.equal(runOpen('l 1 -> /workspace/.home/.gemini/antigravity-cli/presence/55dfa032-ec61-449d-af08-9e19b48d3293.lock'), '55dfa032-ec61-449d-af08-9e19b48d3293');
+  assert.equal(runOpen(withSubagent), '5e4ae061-0f24-4e9a-bb0e-6a4f1eeb1521', 'prefers the top-level presence lock over a subagent conversation db on an earlier fd');
+  assert.equal(runOpen('l 1 -> /workspace/.home/.gemini/antigravity-cli/crashes/crash_1.log'), '', 'nothing held: nothing recorded');
   assert.match(session, /while kill -0 "\$MAIN" 2>\/dev\/null; do\n\s+pid=\$\(pgrep -P "\$MAIN" -x agy/);
   assert.doesNotMatch(session, /own_conversation|BRAIN_BEFORE|seq 1 150/, 'no guess from what appeared in the brain, and no five-minute limit');
+});
+
+test('chat-hook ignores Antigravity subagent hooks so they cannot overwrite the pane id or state', async() => {
+  const { execFileSync } = await import('node:child_process');
+  const os = await import('node:os');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-subagent-hook-'));
+  const home = path.join(root, '.home');
+  const sessions = path.join(root, 'sessions');
+  const presence = path.join(home, '.gemini', 'antigravity-cli', 'presence');
+  const parentId = '5e4ae061-0f24-4e9a-bb0e-6a4f1eeb1521';
+  const subagentId = '078dd4dd-5bf2-462c-8283-8db8257aa7b2';
+
+  try {
+    fs.mkdirSync(presence, { recursive: true });
+    fs.mkdirSync(sessions, { recursive: true });
+    fs.writeFileSync(path.join(presence, `${ parentId }.lock`), '');
+    fs.writeFileSync(path.join(sessions, 'agent-1.id'), `${ parentId }\n`);
+    fs.writeFileSync(path.join(sessions, 'agent-1.state.json'), JSON.stringify({ event: 'UserPromptSubmit', sessionId: parentId }));
+
+    const fire = (arg, payload) => execFileSync(process.execPath, [path.join(PKG, 'seed/chat-hook.mjs'), arg], {
+      input: JSON.stringify(payload),
+      env:   { ...process.env, HOME: home, MC_SESSION: 'agent-1', CLAUDE_HARNESS_API: 'http://127.0.0.1:1' },
+    }).toString();
+
+    // Subagent has no presence lock -> ignored, stdout still '{}' for agy.
+    assert.equal(fire('SessionStart', { hookEventName: 'SessionStart', conversationId: subagentId, cwd: '/workspace/conversations' }), '{}');
+    assert.equal(fire('Stop', { hookEventName: 'Stop', conversationId: subagentId, cwd: '/workspace/conversations' }), '{}');
+    assert.equal(fs.readFileSync(path.join(sessions, 'agent-1.id'), 'utf8').trim(), parentId, 'subagent SessionStart does not overwrite <pane>.id');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(sessions, 'agent-1.state.json'), 'utf8')).sessionId, parentId, 'subagent Stop does not overwrite <pane>.state.json');
+
+    // Parent conversation with a presence lock still updates normally (e.g. after /clear to a new locked id).
+    const nextParentId = '921b15e3-ba12-4bfb-a5bd-11b67d97a760';
+
+    fs.writeFileSync(path.join(presence, `${ nextParentId }.lock`), '');
+    assert.equal(fire('SessionStart', { hookEventName: 'SessionStart', conversationId: nextParentId, cwd: '/workspace/conversations' }), '{}');
+    assert.equal(fs.readFileSync(path.join(sessions, 'agent-1.id'), 'utf8').trim(), nextParentId, 'top-level SessionStart with a presence lock updates <pane>.id');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('a chat is drawn as the CLI its pane runs, whatever its command named (2026-11-20)', () => {

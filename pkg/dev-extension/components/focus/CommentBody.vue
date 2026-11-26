@@ -1,35 +1,11 @@
 <script setup lang="ts">
 /**
  * A review comment, as the comment it will be once it is posted.
- *
- * These are written to be read on GitHub: a table of what was tested, a paragraph on what breaks,
- * a link to the line it breaks at, and a recording placed at the point in the argument where you
- * should watch it. Drawn as plain text, all of that becomes one grey wall with `|---|---|` in the
- * middle of it, and the judgement the pass is asking for - is this comment right, and is it worth
- * posting - is one you cannot make from a wall.
- *
- * So the markdown is rendered with the same renderer the pull request page uses, and the evidence
- * goes where the comment puts it. Two forms, because the agents write both:
- *
- *   - `[[attach:name.mp4]]`, the marker for a file still sitting in the agent's workspace. It is
- *     replaced by that file, played in place.
- *   - a bare `user-attachments` URL on a line of its own, which is what an already-uploaded
- *     recording looks like and what GitHub itself turns into a player. See reviews.ts.
- *
- * Anything attached but never referenced is drawn at the end rather than dropped: it is still
- * evidence, and a comment that silently loses half of it is worse than one that lists it.
- *
- * Nothing plays here. A recording is drawn as the frame it opens on, at the place and roughly the
- * size GitHub gives it, and pressing it opens the viewer - which is where a video is actually
- * watchable, scrubbable and closable with Escape. An inline player at the point in the argument
- * where the agent put it sounds right and is not: it is a 380px-tall control in the middle of a
- * comment you are reading, on a card that has four more things under it, and it begins playing
- * where it sits rather than where you can see it.
- *
- * `preload="metadata"` is what makes the still: the browser fetches enough to draw the first
- * frame and no more, so the strip costs a header per recording rather than a video.
  */
 import { computed } from 'vue';
+import {
+  Card, Row, Stack, UiText,
+} from '../../ui';
 import Markdown from './Markdown.vue';
 import AppIcon from './AppIcon.vue';
 import type { NoteMedia } from '../../focus-review';
@@ -71,7 +47,6 @@ const parts = computed<Part[]>(() => {
         used.add(item.src);
         out.push({ kind: 'media', media: item });
       } else {
-        // The file is gone from the workspace. Saying so beats a marker rendered as literal text.
         out.push({ kind: 'text', text: `\`${ name }\` (missing)` });
       }
     } else if (found[2]) {
@@ -98,153 +73,43 @@ const parts = computed<Part[]>(() => {
   return out;
 });
 
-/** Everything drawn here, in the order drawn, so the viewer opens on the one that was clicked. */
 const shown = computed(() => parts.value.filter((part): part is { kind: 'media'; media: NoteMedia } => part.kind === 'media').map((part) => part.media));
 
 const open = (item: NoteMedia) => emit('open', { items: shown.value, at: Math.max(0, shown.value.indexOf(item)) });
 </script>
 
 <template>
-  <div class="md">
+  <Stack gap="3">
     <template v-for="(part, n) in parts" :key="n">
-      <!-- A run of text, through the one component that draws markdown. `dense` because this is
-           a comment in a list and not a document in a dialog. -->
       <Markdown v-if="part.kind === 'text'" :text="part.text" dense />
 
-      <figure v-else class="md__media">
-        <button
+      <Stack v-else gap="1">
+        <Card
+          as="button"
           type="button"
-          class="md__shot"
+          interactive
+          pad="2"
+          gap="2"
           :title="`Open ${ part.media.label }`"
           @click="open(part.media)"
         >
-          <video
-            v-if="part.media.kind === 'video'"
-            class="md__frame"
+          <component
+            :is="part.media.kind === 'video' ? 'video' : 'img'"
             :src="part.media.src"
-            preload="metadata"
-            muted
-            playsinline
+            :preload="part.media.kind === 'video' ? 'metadata' : undefined"
+            :muted="part.media.kind === 'video' ? true : undefined"
+            :playsinline="part.media.kind === 'video' ? true : undefined"
+            :alt="part.media.kind === 'video' ? undefined : (part.media.caption || part.media.label)"
+            :loading="part.media.kind === 'video' ? undefined : 'lazy'"
           />
-          <img
-            v-else
-            class="md__frame"
-            :src="part.media.src"
-            :alt="part.media.caption || part.media.label"
-            loading="lazy"
-          >
 
-          <span v-if="part.media.kind === 'video'" class="md__play"><AppIcon name="play" :size="20" /></span>
-          <span class="md__open"><AppIcon name="expand" :size="13" /></span>
-        </button>
-
-        <figcaption class="md__cap">
-          <span class="md__cap-text">{{ part.media.caption || part.media.label }}</span>
-        </figcaption>
-      </figure>
+          <Row gap="2" align="center">
+            <AppIcon v-if="part.media.kind === 'video'" name="play" :size="16" />
+            <AppIcon name="expand" :size="13" />
+            <UiText size="xs" tone="muted">{{ part.media.caption || part.media.label }}</UiText>
+          </Row>
+        </Card>
+      </Stack>
     </template>
-  </div>
+  </Stack>
 </template>
-
-<style scoped>
-.md {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s3);
-  min-width: 0;
-  color: var(--text-dim);
-  font-size: var(--t-sm);
-  line-height: 1.6;
-}
-
-/*
- * Natural height, and never less.
- *
- * This is a flex column, and a flex item defaults to `flex-shrink: 1`: put it anywhere shorter
- * than its content and every part is squeezed to fit instead of overflowing. A paragraph
- * absorbs that - it rewraps. A `<pre>` cannot: its height is its line count times its line
- * height, so being handed less draws the same lines in less room, and they overlap and clip.
- * That is the code block that has been unreadable in these comments, and it was never the code
- * block's own styling.
- *
- * Whatever is short of room, the answer is for the scroller around this to scroll. These parts
- * keep the height they need.
- */
-.md > * { flex: 0 0 auto; }
-
-/* ── The evidence, where the comment put it ───────────────────────────────────────────────── */
-.md__media { margin: 0; min-width: 0; }
-
-/*
- * The frame it opens on, where the comment put it.
- *
- * Narrower than GitHub's full width on purpose: this sits inside a card with a verdict and four
- * buttons under it, and a 760px still is the card. 420px is wide enough to tell what the
- * recording is of, which is all a thumbnail has to do.
- */
-.md__shot {
-  position: relative;
-  display: block;
-  width: 100%;
-  max-width: 420px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--surface-sunk);
-  cursor: zoom-in;
-  overflow: hidden;
-  transition: border-color var(--fast);
-}
-
-.md__shot:hover { border-color: var(--kind); }
-
-.md__frame {
-  display: block;
-  width: 100%;
-  max-height: 236px;
-  object-fit: cover;
-  /* A video with no poster paints its background before its first frame arrives; the deepest
-     ground this view has, rather than a literal black that does not follow the theme. */
-  background: var(--ground-deep);
-}
-
-.md__play,
-.md__open {
-  position: absolute;
-  display: grid;
-  place-items: center;
-  border-radius: var(--r-pill);
-  /* Tokens, so the scrim and its glyph follow `body.theme-light` like everything else; the
-     literals here were this view's own dark ground and dark text written out by hand. */
-  background: color-mix(in srgb, var(--ground) 72%, transparent);
-  color: var(--text);
-}
-
-.md__play {
-  inset: 50% auto auto 50%;
-  width: 40px;
-  height: 40px;
-  transform: translate(-50%, -50%);
-}
-
-.md__open {
-  top: 6px;
-  right: 6px;
-  width: 24px;
-  height: 24px;
-  opacity: 0;
-  transition: opacity var(--fast);
-}
-
-.md__shot:hover .md__open { opacity: 1; }
-
-.md__cap {
-  max-width: 420px;
-  margin-top: 4px;
-  color: var(--text-faint);
-  font-size: var(--t-xs);
-  line-height: 1.4;
-}
-
-.md__cap-text { overflow-wrap: anywhere; }
-</style>

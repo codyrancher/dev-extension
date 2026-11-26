@@ -6,10 +6,7 @@
 // keeps - workspace stages moving, and what happens on the GitHub issues and pull requests you are
 // part of - with what each did to every automation that listens to it. Automations is the
 // definitions (agent-defs.ts): an agent, a script or a review, what sets it off, and its runs.
-import Tabbed from '@shell/components/Tabbed';
-import Tab from '@shell/components/Tabbed/Tab';
-import { RcButton } from '@components/RcButton';
-import Page from '../design/Page.vue';
+import { Page, UiButton, UiTabs, UiTab } from '../ui';
 import EventsTab from '../components/automations/EventsTab.vue';
 import AutomationsTab from '../components/automations/AutomationsTab.vue';
 import SourcesTab from '../components/automations/SourcesTab.vue';
@@ -23,7 +20,7 @@ export default {
   name: 'Automations',
 
   components: {
-    Tabbed, Tab, RcButton, Page, EventsTab, AutomationsTab, SourcesTab
+    UiTabs, UiTab, UiButton, Page, EventsTab, AutomationsTab, SourcesTab
   },
 
   data() {
@@ -54,78 +51,45 @@ export default {
   <Page
     title="Automations"
     lede="Event-driven and scheduled automations, recent events, and connected sources."
-    class="dev-automations"
+    fill
   >
     <template #actions>
-      <RcButton
+      <UiButton
         variant="primary"
         size="small"
         data-testid="agents-new"
         @click="$router.push(newTo)"
       >
         New automation
-      </RcButton>
+      </UiButton>
     </template>
 
-    <Tabbed
+    <UiTabs
       :default-tab="tab"
-      class="dev-automations__tabs"
+      responsive-tables
       @changed="onTab"
     >
-      <Tab
+      <UiTab
         name="automations"
         label="Automations"
         :weight="3"
       >
         <AutomationsTab />
-      </Tab>
-      <Tab
+      </UiTab>
+      <UiTab
         name="events"
         label="Events"
         :weight="2"
       >
         <EventsTab />
-      </Tab>
-      <Tab
+      </UiTab>
+      <UiTab
         name="sources"
         label="Sources"
         :weight="1"
       >
         <SourcesTab />
-      </Tab>
-    </Tabbed>
+      </UiTab>
+    </UiTabs>
   </Page>
 </template>
-
-<style lang="scss" scoped>
-.dev-automations {
-  height:     100%;
-  min-height: 0;
-}
-
-@media (max-width: 760px) {
-  .dev-automations { height: auto; }
-
-  /* The same narrowing My Work gives its tables: the 640px floor mobile.css puts under every
-     table is the only reason these would scroll sideways, and their columns already drop. */
-  .dev-automations :deep(table.sortable-table) { min-width: 0; }
-
-  .dev-automations :deep(table.sortable-table td) {
-    overflow-wrap: anywhere;
-    white-space:   normal;
-  }
-
-  .dev-automations :deep(.sortable-table-header) { flex-wrap: wrap; }
-
-  /* The second cell is the event's name or the automation's: it says what it is by being it, as
-     the first does, so it goes unlabelled beside it rather than under the word EVENT or NAME. */
-  .dev-automations :deep(table.sortable-table tbody td:nth-child(2))::before { content: none !important; }
-
-  /* Pickers and toggles share lines on a phone instead of taking one each. */
-  .dev-automations :deep(.sortable-table-header .bulk),
-  .dev-automations :deep(.sortable-table-header .search) { flex: 1 1 100%; min-width: 0; }
-
-  /* The table's own filter box keeps a desktop width and ran off the card's edge. */
-  .dev-automations :deep(.sortable-table-header .search input) { width: 100%; min-width: 0; }
-}
-</style>

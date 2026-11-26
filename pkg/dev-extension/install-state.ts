@@ -85,6 +85,14 @@ export const installState = reactive<{
 });
 
 let retryHandler: (() => Promise<void>) | null = null;
+let degradedTimer: ReturnType<typeof setTimeout> | null = null;
+/** Brief glitches during a normal rolling upgrade shouldn't flash a banner across every page. */
+const DEGRADED_GRACE_MS = 45_000;
+const TRANSIENT_PROBLEM = /^(?:waiting for |starting |restarting |rollout )/i;
+
+function persistentProblems(): [string, string][] {
+  return Object.entries(installState.problems).filter(([, why]) => why && !TRANSIENT_PROBLEM.test(why.trim()));
+}
 
 export function registerInstallRetry(fn: () => Promise<void>) {
   retryHandler = fn;
@@ -144,9 +152,13 @@ function syncPhase(completed = false) {
     return;
   }
   const anyRunning = installState.steps.some((s) => s.status === 'running');
-  const anyFailed = installState.steps.some((s) => s.status === 'failed') || Object.keys(installState.problems).length > 0;
+  const anyFailed = installState.steps.some((s) => s.status === 'failed') || persistentProblems().length > 0;
 
   if (!installState.devApiReachable) {
+    if (degradedTimer) {
+      clearTimeout(degradedTimer);
+      degradedTimer = null;
+    }
     if (installState.phase === 'bootstrapping') {
       installState.phase = 'bootstrapping';
     } else if (installState.checked && (anyRunning || (completed && anyFailed))) {
@@ -156,10 +168,25 @@ function syncPhase(completed = false) {
     return;
   }
   if (anyRunning) {
+    if (degradedTimer) {
+      clearTimeout(degradedTimer);
+      degradedTimer = null;
+    }
     installState.phase = 'upgrading';
   } else if (anyFailed) {
-    installState.phase = 'degraded';
+    if (installState.phase !== 'degraded' && !degradedTimer) {
+      degradedTimer = setTimeout(() => {
+        degradedTimer = null;
+        if (installState.devApiReachable && !installState.steps.some((s) => s.status === 'running') && (installState.steps.some((s) => s.status === 'failed') || persistentProblems().length > 0)) {
+          installState.phase = 'degraded';
+        }
+      }, DEGRADED_GRACE_MS);
+    }
   } else {
+    if (degradedTimer) {
+      clearTimeout(degradedTimer);
+      degradedTimer = null;
+    }
     installState.phase = 'ready';
   }
 }

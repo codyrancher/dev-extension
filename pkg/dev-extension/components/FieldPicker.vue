@@ -1,7 +1,9 @@
 <script>
 import jsyaml from 'js-yaml';
 import { LabeledInput } from '@components/Form/LabeledInput';
-import { Banner } from '@components/Banner';
+import {
+  Box, Card, Row, Stack, UiBanner, UiField, UiIconButton, UiInput, UiText,
+} from '../ui';
 import {
   suggestedFields, searchFields, applyToggle, writeAt
 } from '../fields';
@@ -25,7 +27,9 @@ import { dumpTemplate } from '../import-resource';
 export default {
   name: 'FieldPicker',
 
-  components: { LabeledInput, Banner },
+  components: {
+    Box, Card, LabeledInput, Row, Stack, UiBanner, UiField, UiIconButton, UiInput, UiText,
+  },
 
   props: {
     /** The template body. */
@@ -151,220 +155,135 @@ export default {
 </script>
 
 <template>
-  <div class="picker">
-    <Banner
-      v-if="!manifest"
-      color="warning"
-      :label="t('appsPlus.fields.unparsed')"
-    />
-
-    <template v-else>
-      <p class="picker__hint">
-        {{ t('appsPlus.fields.hint') }}
-      </p>
-
-      <div
-        v-for="field in suggested"
-        :key="field.path"
-        class="field"
-        :class="{ 'field--on': !!field.parameter }"
-      >
-        <button
-          class="field__switch"
-          type="button"
-          :aria-pressed="!!field.parameter"
-          :aria-label="field.label"
-          @click="toggle(field)"
-        >
-          <i
-            class="icon"
-            :class="field.parameter ? 'icon-checkmark' : 'icon-plus'"
-          />
-        </button>
-
-        <div class="field__body">
-          <div
-            v-if="field.friendly"
-            class="field__title"
-          >
-            {{ field.friendly }}
-          </div>
-          <div class="field__path">
-            {{ field.label }}
-          </div>
-
-          <!-- Captions on both boxes: a pair reading only `replicas` and `1` says nothing
-               about which is the name and which the value it starts at. -->
-          <div
-            v-if="field.parameter"
-            class="field__params"
-          >
-            <label class="field__param">
-              <span class="field__caption">{{ t('appsPlus.fields.name') }}</span>
-              <input
-                class="field__name"
-                :value="field.parameter"
-                @change="e => rename(field, e.target.value)"
-              >
-            </label>
-            <label class="field__param">
-              <span class="field__caption">{{ t('appsPlus.fields.default') }}</span>
-              <input
-                class="field__default"
-                :value="defaultFor(field)"
-                @change="e => setDefault(field, e.target.value)"
-              >
-            </label>
-          </div>
-          <div
-            v-else
-            class="field__value"
-          >
-            {{ field.value }}
-          </div>
-        </div>
-      </div>
-
-      <LabeledInput
-        v-model:value="query"
-        class="picker__search"
-        :label="t('appsPlus.fields.search')"
-        :placeholder="t('appsPlus.fields.searchPlaceholder')"
+  <Box pad="3">
+    <Stack gap="3">
+      <UiBanner
+        v-if="!manifest"
+        color="warning"
+        :label="t('appsPlus.fields.unparsed')"
       />
 
-      <div
-        v-for="field in found"
-        :key="field.path"
-        class="field"
-      >
-        <button
-          class="field__switch"
-          type="button"
-          :aria-label="field.label"
-          @click="toggle(field)"
+      <template v-else>
+        <UiText
+          as="p"
+          size="xs"
+          tone="muted"
         >
-          <i class="icon icon-plus" />
-        </button>
-        <div class="field__body">
-          <div
-            v-if="field.friendly"
-            class="field__title"
+          {{ t('appsPlus.fields.hint') }}
+        </UiText>
+
+        <Card
+          v-for="field in suggested"
+          :key="field.path"
+          row
+          pad="2"
+          gap="2"
+          :tone="field.parameter ? 'raised' : 'plain'"
+        >
+          <UiIconButton
+            :icon="field.parameter ? 'icon-checkmark' : 'icon-plus'"
+            :tone="field.parameter ? 'accent' : 'muted'"
+            size="sm"
+            :aria-pressed="!!field.parameter"
+            :aria-label="field.label"
+            @click="toggle(field)"
+          />
+
+          <Stack
+            gap="1"
+            fill
           >
-            {{ field.friendly }}
-          </div>
-          <div class="field__path">
-            {{ field.label }}
-          </div>
-          <div class="field__value">
-            {{ field.value }}
-          </div>
-        </div>
-      </div>
-    </template>
-  </div>
+            <UiText
+              v-if="field.friendly"
+              size="sm"
+              weight="semibold"
+            >
+              {{ field.friendly }}
+            </UiText>
+            <UiText
+              size="xs"
+              mono
+              tone="muted"
+            >
+              {{ field.label }}
+            </UiText>
+
+            <Row
+              v-if="field.parameter"
+              gap="2"
+              wrap
+            >
+              <UiField :label="t('appsPlus.fields.name')">
+                <UiInput
+                  :model-value="field.parameter"
+                  @change="e => rename(field, e.target.value)"
+                />
+              </UiField>
+              <UiField :label="t('appsPlus.fields.default')">
+                <UiInput
+                  :model-value="defaultFor(field)"
+                  @change="e => setDefault(field, e.target.value)"
+                />
+              </UiField>
+            </Row>
+            <UiText
+              v-else
+              size="xs"
+              tone="muted"
+              truncate
+            >
+              {{ field.value }}
+            </UiText>
+          </Stack>
+        </Card>
+
+        <LabeledInput
+          v-model:value="query"
+          :label="t('appsPlus.fields.search')"
+          :placeholder="t('appsPlus.fields.searchPlaceholder')"
+        />
+
+        <Card
+          v-for="field in found"
+          :key="field.path"
+          row
+          pad="2"
+          gap="2"
+        >
+          <UiIconButton
+            icon="icon-plus"
+            size="sm"
+            :aria-label="field.label"
+            @click="toggle(field)"
+          />
+          <Stack
+            gap="1"
+            fill
+          >
+            <UiText
+              v-if="field.friendly"
+              size="sm"
+              weight="semibold"
+            >
+              {{ field.friendly }}
+            </UiText>
+            <UiText
+              size="xs"
+              mono
+              tone="muted"
+            >
+              {{ field.label }}
+            </UiText>
+            <UiText
+              size="xs"
+              tone="muted"
+              truncate
+            >
+              {{ field.value }}
+            </UiText>
+          </Stack>
+        </Card>
+      </template>
+    </Stack>
+  </Box>
 </template>
-
-<style lang="scss" scoped>
-.picker {
-  padding: 10px 12px;
-
-  &__hint {
-    color:         var(--muted);
-    font-size:     11px;
-    margin-bottom: 8px;
-  }
-
-  &__search { margin-top: 12px; }
-}
-
-.field {
-  display:       flex;
-  align-items:   center;
-  gap:           8px;
-  padding:       5px 6px;
-  border-radius: var(--dev-r-ctl);
-
-  &--on { background: var(--nav-bg); }
-
-  &__switch {
-    flex:          0 0 auto;
-    width:         22px;
-    height:        22px;
-    border:        1px solid var(--border);
-    border-radius: var(--dev-r-ctl);
-    background:    none;
-    color:         var(--muted);
-    cursor:        pointer;
-    line-height:   1;
-  }
-
-  &--on &__switch {
-    color:        var(--primary);
-    border-color: var(--primary);
-  }
-
-  &__body {
-    flex:      1;
-    min-width: 0;
-  }
-
-  &__title {
-    font-size:   12px;
-    font-weight: 600;
-  }
-
-  // Under the words rather than instead of them: the label is for finding the field, the path
-  // is for being certain it is the one you meant.
-  &__path {
-    font-family: monospace;
-    font-size:   10px;
-    color:       var(--muted);
-  }
-
-  &__value {
-    color:         var(--muted);
-    font-size:     11px;
-    overflow:      hidden;
-    text-overflow: ellipsis;
-    white-space:   nowrap;
-  }
-
-  // Wrapping, because this picker lives in narrow places - the builder drawer, and the app
-  // form with that drawer open beside it. Two boxes forced to share 200px shrink until the
-  // name reads `maxmen`; stacked, each keeps enough room to read what is typed in it.
-  //
-  // 120, because a ~200px picker keeps ~128px for a field's body once the switch, gaps and
-  // padding are paid: 130 here overflowed by five pixels and grew a scrollbar.
-  &__params {
-    display:   flex;
-    flex-wrap: wrap;
-    gap:       6px;
-  }
-
-  &__param {
-    display:        flex;
-    flex-direction: column;
-    flex:           1 1 120px;
-    min-width:      120px;
-    gap:            1px;
-  }
-
-  &__caption {
-    font-size: 10px;
-    color:     var(--muted);
-  }
-
-  &__name,
-  &__default {
-    min-width:     0;
-    font-size:     11px;
-    padding:       2px 6px;
-    border:        1px solid var(--border);
-    border-radius: var(--dev-r-xs);
-    background:    var(--body-bg);
-    color:         var(--body-text);
-  }
-
-  &__name { font-family: monospace; }
-}
-</style>

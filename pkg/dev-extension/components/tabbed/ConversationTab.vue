@@ -14,11 +14,16 @@ import { agentLabel } from '../../workspace-status';
 import { cliMark } from '../../agent-clis.mjs';
 import CliMark from '../CliMark.vue';
 import SMenu from '../ui/SMenu.vue';
+import {
+  Row, UiDot, UiIconButton, UiInput, UiText,
+} from '../../ui';
 
 export default {
   name: 'ConversationTab',
 
-  components: { CliMark, SMenu },
+  components: {
+    CliMark, Row, SMenu, UiDot, UiIconButton, UiInput, UiText,
+  },
 
   emits: ['rename', 'popout', 'close', 'fork'],
 
@@ -94,6 +99,17 @@ export default {
     /** The CLI's mark, or '' for a conversation whose CLI nothing has decided. */
     mark() {
       return cliMark(this.cli || this.conversation.cli || '');
+    },
+
+    dotTone() {
+      const map = {
+        working:  'working',
+        input:    'asking',
+        finished: 'done',
+        idle:     'muted',
+      };
+
+      return map[this.agent] || 'muted';
     },
 
     /**
@@ -178,9 +194,9 @@ export default {
 <template>
   <!-- Right-click opens the tab's own menu, the caret below opens the same one, and the tab's
        click (in ConversationTabbed) still switches to it. -->
-  <span
-    class="conversation-tab"
-    :class="{ 'conversation-tab--active': active }"
+  <Row
+    gap="2"
+    align="center"
     data-testid="dev-conversation-tab"
     :data-conversation="conversation.id || null"
     @contextmenu.prevent.stop="openMenu"
@@ -191,11 +207,10 @@ export default {
       The name, double click to rename in place. The input swallows the clicks and keys it sits
       under so the tab does not select and the strip does not navigate while a name is typed.
     -->
-    <input
+    <UiInput
       v-if="renaming"
       ref="input"
       v-model="draft"
-      class="conversation-tab__rename"
       type="text"
       data-testid="dev-conversation-rename-input"
       :aria-label="`Rename ${ title }`"
@@ -205,8 +220,8 @@ export default {
       @keydown.enter.stop.prevent="commit"
       @keydown.esc.stop.prevent="cancel"
       @keydown.stop
-      @blur="commit"
-    >
+      @focusout="commit"
+    />
     <template v-else>
       <!--
         What the agent is doing, said by the CLI's own mark: coloured by how much it wants a
@@ -216,24 +231,26 @@ export default {
       -->
       <CliMark
         v-if="mark"
-        class="conversation-tab__cli"
-        :class="agent && agent !== 'none' ? `conversation-tab__cli--${ agent }` : ''"
         :mark="mark"
         :size="13"
         :status="agent && agent !== 'none' ? label : ''"
       />
-      <span
+      <UiDot
         v-else-if="agent && agent !== 'none'"
-        class="conversation-tab__dot"
-        :class="`conversation-tab__dot--${ agent }`"
+        size="sm"
+        :tone="dotTone"
+        :pulse="agent === 'working'"
         :title="label"
       />
-      <span
-        class="conversation-tab__name"
+      <UiText
+        size="md"
+        truncate
         :title="title"
         data-testid="dev-conversation-tab-name"
         @dblclick.stop.prevent="startRename"
-      >{{ title }}</span>
+      >
+        {{ title }}
+      </UiText>
 
       <!-- The tab's menu, on hover or focus, in reserved trailing space so the tab holds its width. -->
       <!--
@@ -244,153 +261,24 @@ export default {
       <SMenu
         v-if="menu.length"
         ref="menu"
-        class="conversation-tab__control conversation-tab__control--menu"
         :items="menu"
         @select="onMenu"
       >
         <template #toggle="{ open, toggle }">
-          <button
-            type="button"
-            class="conversation-tab__caret"
-            :class="{ 'conversation-tab__caret--open': open }"
-            data-testid="dev-conversation-tab-menu"
+          <UiIconButton
+            :icon="busy ? 'icon-spinner icon-spin' : 'icon-chevron-down'"
             :aria-label="`Actions for ${ title }`"
-            :aria-expanded="open ? 'true' : 'false'"
+            size="sm"
             :disabled="busy"
+            data-testid="dev-conversation-tab-menu"
+            :aria-expanded="open ? 'true' : 'false'"
             aria-haspopup="menu"
             @click.stop.prevent="toggle"
             @mousedown.stop
             @dblclick.stop
-          >
-            <i :class="busy ? 'icon icon-spinner icon-spin' : 'icon icon-chevron-down'" />
-          </button>
+          />
         </template>
       </SMenu>
     </template>
-  </span>
+  </Row>
 </template>
-
-<style lang="scss" scoped>
-  .conversation-tab {
-    position:    relative;
-    display:     flex;
-    align-items: center;
-    min-width:   0;
-    max-width:   200px;
-    // Trailing room for the menu's caret (24px wide, centered in the trailing space), reserved so
-    // it can appear on hover without moving the label.
-    padding-right: 30px;
-
-    // The agent's state as a filled dot, coloured by how much it wants a person. The same 7px
-    // circle and colours the agents panel's tabs use.
-    &__dot {
-      flex:          0 0 auto;
-      width:         7px;
-      height:        7px;
-      margin-right:  6px;
-      border-radius: 50%;
-      background:    var(--status-idle);
-
-      &--working {
-        background: var(--status-working);
-        // Opacity-only pulse: the dot keeps its size, so the title never moves.
-        animation: conversation-tab-dot-pulse 1.4s ease-in-out infinite;
-      }
-
-      // An agent that asked something: the one loud colour, see --status-asking.
-      &--input    { background: var(--status-asking); }
-      &--finished { background: var(--status-done); }
-      &--idle     { background: var(--status-idle); }
-    }
-
-    // The mark, carrying the state the dot used to: the same colours, and the same opacity-only
-    // pulse, so the title beside it never moves.
-    &__cli {
-      flex:         0 0 auto;
-      margin-right: 6px;
-
-      &--working {
-        color:     var(--status-working);
-        animation: conversation-tab-dot-pulse 1.4s ease-in-out infinite;
-      }
-
-      &--input    { color: var(--status-asking); }
-      &--finished { color: var(--status-done); }
-      &--idle     { color: var(--status-idle); }
-    }
-
-    &__name {
-      overflow:      hidden;
-      text-overflow: ellipsis;
-      white-space:   nowrap;
-      min-width:     0;
-    }
-
-    &__rename {
-      width:         100%;
-      min-width:     80px;
-      height:        22px;
-      padding:       0 6px;
-      border:        1px solid var(--border);
-      border-radius: var(--dev-r-xs);
-      background:    var(--body-bg);
-      color:         var(--body-text);
-      font-size:     13px;
-    }
-
-    // The caret: absolute in the reserved trailing space, hidden until the tab is on show or
-    // the pointer/focus is on it. A 20px glyph at 0.6 opacity, full on a quiet hover surface -
-    // the agents panel's tab-control, to the pixel.
-    &__control {
-      display:         flex;
-      position:        absolute;
-      top:             50%;
-      transform:       translateY(-50%);
-      align-items:     center;
-      justify-content: center;
-      width:           24px;
-      height:          24px;
-      min-height:      0;
-      padding:         0;
-      border:          none;
-      border-radius: var(--dev-r-xs);
-      background:      none;
-      color:           var(--body-text);
-      cursor:          pointer;
-      opacity:         0.6;
-
-      .icon { font-size: 13px; }
-
-      &:hover { opacity: 1; background: var(--default-hover-bg, var(--body-bg)); }
-
-      &--menu { right: -4px; }
-    }
-
-    // 24px hit target with a 13px chevron, centered in the tab's trailing space.
-    &__caret {
-      display:         inline-flex;
-      align-items:     center;
-      justify-content: center;
-      width:           24px;
-      height:          24px;
-      min-height:      0;
-      padding:         0;
-      border:          none;
-      border-radius:   var(--dev-r-xs);
-      background:      none;
-      color:           var(--body-text);
-      cursor:          pointer;
-      opacity:         0.6;
-
-      .icon { font-size: 13px; margin: 0; }
-
-      &:hover,
-      &--open { opacity: 1; background: var(--default-hover-bg, var(--body-bg)); }
-    }
-  }
-
-  @keyframes conversation-tab-dot-pulse {
-    0%, 100% { opacity: 1; }
-    50%      { opacity: 0.35; }
-  }
-</style>

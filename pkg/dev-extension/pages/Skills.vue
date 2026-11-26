@@ -14,15 +14,13 @@
 // There is no agent on this page. Asking an agent to improve a skill used to be a panel at the
 // bottom with a conversation picker of its own, which is a second way to start a conversation on
 // a page whose subject is a file - and the product already has one that is always to hand.
-import Loading from '@shell/components/Loading';
-import { Banner } from '@components/Banner';
-import { RcButton } from '@components/RcButton';
+import {
+  Box, Stack, Row, SplitLayout, PageHeader, UiLoading, UiBanner, UiButton, UiDialog, UiInput, UiField, UiTextarea, UiText, UiDot, UiBadge, UiChip, UiEmptyState, UiIcon
+} from '../ui';
 import NavRow from '../components/NavRow.vue';
 import NavHead from '../components/NavHead.vue';
 import HoverCard from '../components/HoverCard.vue';
 import hoverCard from '../components/hover-card';
-import DevDialog from '../components/DevDialog.vue';
-import PageHeader from '../design/PageHeader.vue';
 import ask from '../components/ask';
 import {
   listSkills, readSkill, saveSkill, resetSkill, seedRolledOut
@@ -46,7 +44,7 @@ export default {
   name: 'DevSkills',
 
   components: {
-    Loading, Banner, RcButton, NavRow, NavHead, HoverCard, DevDialog, PageHeader
+    Box, Stack, Row, SplitLayout, PageHeader, UiLoading, UiBanner, UiButton, UiDialog, UiInput, UiField, UiTextarea, UiText, UiDot, UiBadge, UiChip, UiEmptyState, UiIcon, NavRow, NavHead, HoverCard
   },
 
   mixins: [hoverCard, ask],
@@ -254,404 +252,221 @@ export default {
 </script>
 
 <template>
-  <Loading v-if="$fetchState.pending" />
-  <div
+  <UiLoading v-if="$fetchState.pending" />
+  <Box
     v-else
-    class="dev-skills"
+    inset
+    fill
   >
-    <Banner
-      v-if="error"
-      color="error"
-      :label="error"
-    />
-    <Banner
-      v-if="notice"
-      color="info"
-      :label="notice"
-    />
-    <div class="dev-skills__columns">
-      <aside class="dev-skills__side">
-        <NavHead
-          label="Skills"
-          icon="icon-file"
-        />
-        <!--
-          The filter sits above the scrolling list rather than inside it: it is how you find a
-          skill in a list of sixty, and it used to scroll away the moment you started looking.
-        -->
-        <div class="dev-skills__side-head">
-          <input
-            v-model="filter"
-            type="text"
-            class="dev-skills__filter"
-            placeholder="Filter skills"
-          >
-          <p class="dev-skills__count">
-            {{ shown.length }} of {{ skills.length }}<template v-if="edited"> &middot; {{ edited }} edited here</template>
-          </p>
-        </div>
-
-        <div class="dev-skills__list">
-          <NavRow
-            v-for="s in shown"
-            :key="s.name"
-            tag="button"
-            tall
-            :current="s.name === selected"
-            class="dev-skills__item"
-            :class="{ 'dev-skills__item--current': s.name === selected }"
-            @click="open(s.name)"
-            @mouseenter="showSkill(s, $event)"
-            @mouseleave="hideCard"
-          >
-            <template #glyph>
-              <i
-                class="dev-skills__dot"
-                :class="{ 'dev-skills__dot--edited': s.overridden }"
-              />
-            </template>
-            <template #name>
-              {{ s.name }}
-            </template>
-            <template #detail>
-              <span class="dev-skills__item-desc">{{ s.description }}</span>
-              <span
-                v-if="s.files"
-                class="dev-skills__files"
-                :title="`${ s.files } file${ s.files === 1 ? '' : 's' } beside SKILL.md`"
-              >+{{ s.files }}</span>
-            </template>
-          </NavRow>
-          <p
-            v-if="!shown.length"
-            class="dev-skills__count"
-          >
-            Nothing matches that.
-          </p>
-        </div>
-      </aside>
-
-      <section
-        v-if="skill"
-        class="dev-skills__editor"
+    <Stack
+      gap="3"
+      fill
+    >
+      <UiBanner
+        v-if="error"
+        color="error"
+        :label="error"
+      />
+      <UiBanner
+        v-if="notice"
+        color="info"
+        :label="notice"
+      />
+      <SplitLayout
+        side-width="280px"
+        gap="5"
+        fill
       >
-        <PageHeader :title="skill.name">
-          <template #lede>
-            {{ file && file.overridden ? 'Edited here - every workspace has this version.' : 'As shipped.' }}
-            <span
-              v-if="dirty"
-              class="dev-skills__dirty"
-            >Unsaved changes</span>
-          </template>
-          <template #actions>
-            <RcButton
-              v-if="file && file.overridden"
-              variant="tertiary"
-              :disabled="!!busy"
-              @click="reset"
-            >
-              Back to shipped
-            </RcButton>
-            <RcButton
-              variant="secondary"
-              :disabled="!!busy || !dirty"
-              @click="save(false)"
-            >
-              <i
-                v-if="busy === 'save'"
-                class="icon icon-spinner icon-spin"
+        <template #side>
+          <Stack
+            gap="2"
+            fill
+          >
+            <NavHead
+              label="Skills"
+              icon="icon-file"
+            />
+            <Stack gap="1">
+              <UiInput
+                v-model="filter"
+                placeholder="Filter skills"
+                icon="icon-search"
+                clearable
               />
-              Save to all workspaces
-            </RcButton>
-            <RcButton
-              variant="primary"
-              :disabled="!!busy || (!dirty && !(file && file.overridden))"
-              @click="save(true)"
-            >
-              <i
-                v-if="busy === 'commit'"
-                class="icon icon-spinner icon-spin"
-              />
-              Save and commit
-            </RcButton>
-          </template>
-        </PageHeader>
+              <UiText
+                as="p"
+                size="xs"
+                tone="muted"
+              >
+                {{ shown.length }} of {{ skills.length }}<template v-if="edited"> · {{ edited }} edited here</template>
+              </UiText>
+            </Stack>
 
-        <!--
-          The skill's directory. One file always - its prose - and for the skills that carry a
-          script or a manifest, that too: the SKILL.md tells the agent to run it, so it is part
-          of the skill and belongs where the skill is edited.
-        -->
-        <div
-          v-if="files.length > 1"
-          class="dev-skills__files-row"
+            <Box
+              fill
+              scroll="y"
+            >
+              <Stack gap="1">
+                <NavRow
+                  v-for="s in shown"
+                  :key="s.name"
+                  tag="button"
+                  tall
+                  :current="s.name === selected"
+                  @click="open(s.name)"
+                  @mouseenter="showSkill(s, $event)"
+                  @mouseleave="hideCard"
+                >
+                  <template #glyph>
+                    <UiDot
+                      size="sm"
+                      :tone="s.overridden ? 'attention' : 'muted'"
+                    />
+                  </template>
+                  <template #name>
+                    {{ s.name }}
+                  </template>
+                  <template #detail>
+                    <UiText
+                      size="xs"
+                      tone="muted"
+                      truncate
+                    >
+                      {{ s.description }}
+                    </UiText>
+                    <UiBadge
+                      v-if="s.files"
+                      size="xs"
+                      tone="muted"
+                      :title="`${ s.files } file${ s.files === 1 ? '' : 's' } beside SKILL.md`"
+                    >
+                      +{{ s.files }}
+                    </UiBadge>
+                  </template>
+                </NavRow>
+                <UiText
+                  v-if="!shown.length"
+                  as="p"
+                  size="xs"
+                  tone="muted"
+                >
+                  Nothing matches that.
+                </UiText>
+              </Stack>
+            </Box>
+          </Stack>
+        </template>
+
+        <Stack
+          v-if="skill"
+          gap="3"
+          fill
         >
-          <button
-            v-for="f in files"
-            :key="f.path"
-            type="button"
-            class="dev-skills__file"
-            :class="{ 'dev-skills__file--current': f.path === path, 'dev-skills__file--edited': f.overridden }"
-            :title="f.overridden ? `${ f.path } - edited here` : f.path"
-            @click="show(f.path)"
-          >{{ f.path }}</button>
-        </div>
+          <PageHeader :title="skill.name">
+            <template #lede>
+              <Row gap="2">
+                <UiText
+                  size="sm"
+                  tone="muted"
+                >
+                  {{ file && file.overridden ? 'Edited here - every workspace has this version.' : 'As shipped.' }}
+                </UiText>
+                <UiBadge
+                  v-if="dirty"
+                  tone="attention"
+                  size="xs"
+                >
+                  Unsaved changes
+                </UiBadge>
+              </Row>
+            </template>
+            <template #actions>
+              <UiButton
+                v-if="file && file.overridden"
+                variant="tertiary"
+                :disabled="!!busy"
+                @click="reset"
+              >
+                Back to shipped
+              </UiButton>
+              <UiButton
+                variant="secondary"
+                :disabled="!!busy || !dirty"
+                @click="save(false)"
+              >
+                <UiIcon
+                  v-if="busy === 'save'"
+                  name="icon-spinner"
+                  size="sm"
+                  spin
+                />
+                Save to all workspaces
+              </UiButton>
+              <UiButton
+                variant="primary"
+                :disabled="!!busy || (!dirty && !(file && file.overridden))"
+                @click="save(true)"
+              >
+                <UiIcon
+                  v-if="busy === 'commit'"
+                  name="icon-spinner"
+                  size="sm"
+                  spin
+                />
+                Save and commit
+              </UiButton>
+            </template>
+          </PageHeader>
 
-        <!-- Labelled, because an unlabelled box above a file is read as part of the file. -->
-        <label class="dev-skills__field">
-          <span class="dev-skills__field-label">Commit message</span>
-          <input
-            v-model="commitMessage"
-            type="text"
-            class="dev-skills__filter"
+          <Row
+            v-if="files.length > 1"
+            gap="2"
+            wrap
           >
-        </label>
+            <UiChip
+              v-for="f in files"
+              :key="f.path"
+              :selected="f.path === path"
+              :tone="f.overridden ? 'attention' : 'default'"
+              :title="f.overridden ? `${ f.path } - edited here` : f.path"
+              @click="show(f.path)"
+            >
+              {{ f.path }}
+            </UiChip>
+          </Row>
 
-        <textarea
-          v-model="draft"
-          class="dev-skills__text"
-          spellcheck="false"
+          <UiField label="Commit message">
+            <UiInput v-model="commitMessage" />
+          </UiField>
+
+          <UiTextarea
+            v-model="draft"
+            mono
+            fill
+            :spellcheck="false"
+            aria-label="Skill content"
+          />
+        </Stack>
+        <UiEmptyState
+          v-else
+          :title="loadingSkill ? 'Reading…' : 'Pick a skill.'"
         />
-      </section>
-      <section
-        v-else
-        class="dev-skills__editor dev-skills__empty"
-      >
-        {{ loadingSkill ? 'Reading…' : 'Pick a skill.' }}
-      </section>
-    </div>
+      </SplitLayout>
 
-    <HoverCard
-      v-if="card"
-      :card="card"
-      @keep="keepCard"
-      @hide="hideCard"
-      @drop="dropCard"
-    />
-    <DevDialog
-      v-if="asking"
-      v-bind="asking.question"
-      @confirm="asking.answer(true, $event)"
-      @cancel="asking.answer(false)"
-    />
-  </div>
+      <HoverCard
+        v-if="card"
+        :card="card"
+        @keep="keepCard"
+        @hide="hideCard"
+        @drop="dropCard"
+      />
+      <UiDialog
+        v-if="asking"
+        v-bind="asking.question"
+        @confirm="asking.answer(true, $event)"
+        @cancel="asking.answer(false)"
+      />
+    </Stack>
+  </Box>
 </template>
 
-<style lang="scss" scoped>
-.dev-skills {
-  display:        flex;
-  flex-direction: column;
-  height:         100%;
-  min-height:     0;
-  padding:        var(--dev-inset);
-  gap:            var(--dev-space-3);
-
-  &__columns {
-    display:               grid;
-    grid-template-columns: 280px minmax(0, 1fr);
-    gap:                   var(--dev-space-5);
-    flex:                  1 1 auto;
-    min-height:            0;
-  }
-
-  // ── The list ──────────────────────────────────────────────────────────────────────────────
-  //
-  // The rows are the navigation's rows (NavRow) and the card is the navigation's card
-  // (HoverCard): same height, same rail, same dot slot, same delay. `min-width: 0` all the way
-  // down is what keeps the column 280px wide - a grid item's automatic minimum is its content,
-  // and the content here is sixty one-line descriptions.
-  &__side {
-    display:        flex;
-    flex-direction: column;
-    gap:            var(--dev-space-2);
-    min-width:      0;
-    min-height:     0;
-  }
-
-  &__side-head {
-    display:        flex;
-    flex-direction: column;
-    gap:            var(--dev-space-1);
-    min-width:      0;
-    padding:        0 var(--dev-space-3) 0 var(--dev-inset);
-  }
-
-  &__list {
-    display:        flex;
-    flex-direction: column;
-    min-width:      0;
-    min-height:     0;
-    overflow-x:     hidden;
-    overflow-y:     auto;
-  }
-
-  &__count {
-    margin:    0;
-    color:     var(--muted);
-    font-size: 11px;
-  }
-
-  &__filter {
-    box-sizing:    border-box;
-    width:         100%;
-    height:        32px;
-    padding:       0 var(--dev-space-3);
-    border:        1px solid var(--border);
-    border-radius: var(--dev-r-ctl);
-    background:    var(--input-bg);
-    color:         var(--body-text);
-    font:          inherit;
-  }
-
-  &__item {
-    cursor: pointer;
-
-    &:hover { background: var(--nav-hover, var(--accent-btn)); }
-    &--current { background: var(--nav-hover, var(--accent-btn)); }
-  }
-
-  // A skill's dot says one thing - whether it still matches what shipped - so it is drawn
-  // rather than coloured by a state it does not have.
-  &__dot {
-    display:       inline-block;
-    width:         7px;
-    height:        7px;
-    border-radius: 50%;
-    background:    var(--border);
-
-    &--edited { background: var(--warning); }
-  }
-
-  &__item-desc {
-    min-width:     0;
-    overflow:      hidden;
-    white-space:   nowrap;
-    text-overflow: ellipsis;
-  }
-
-  // How many files the skill carries beside its prose, which is what makes it more than a
-  // document: it tells the agent to run them.
-  &__files {
-    flex:          0 0 auto;
-    padding:       0 5px;
-    border-radius: var(--r-sm);
-    background:    var(--box-bg);
-    color:         var(--muted);
-    font-size:     10px;
-    font-weight:   600;
-  }
-
-  // ── The editor ────────────────────────────────────────────────────────────────────────────
-  &__editor {
-    display:        flex;
-    flex-direction: column;
-    gap:            var(--dev-space-3);
-    min-width:      0;
-    min-height:     0;
-  }
-
-  // Nothing picked, or still reading: centred in the space the file would have filled, rather
-  // than one line of grey text in the top-left corner of an empty panel.
-  &__empty {
-    display:         flex;
-    align-items:     center;
-    justify-content: center;
-    border:          1px dashed var(--border);
-    border-radius:   var(--r-sm);
-    color:           var(--muted);
-  }
-
-  &__dirty {
-    margin-left:   var(--dev-space-2);
-    padding:       0 6px;
-    border-radius: var(--r-sm);
-    background:    rgba(255, 228, 122, .18);
-    color:         var(--warning);
-    font-size:     10px;
-    font-weight:   700;
-  }
-
-  // The skill's files, as a strip of tabs over the box they open into.
-  &__files-row {
-    display:   flex;
-    flex-wrap: wrap;
-    gap:       var(--dev-space-2);
-  }
-
-  &__file {
-    min-height:    0;
-    padding:       3px var(--dev-space-3);
-    border:        1px solid var(--border);
-    border-radius: var(--r-sm);
-    background:    transparent;
-    color:         var(--muted);
-    font-family:   ui-monospace, 'SFMono-Regular', Menlo, monospace;
-    font-size:     11px;
-    cursor:        pointer;
-
-    &:hover { color: var(--body-text); }
-
-    &--current {
-      border-color: var(--dev-accent);
-      color:        var(--body-text);
-    }
-
-    // Edited here, the same amber the list's dot uses for the same fact.
-    &--edited { color: var(--warning); }
-  }
-
-  &__field {
-    display:        flex;
-    flex-direction: column;
-    gap:            var(--dev-space-1);
-    min-width:      0;
-  }
-
-  &__field-label {
-    color:          var(--muted);
-    font-size:      11px;
-    font-weight:    600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-  }
-
-  // The file. It takes what is left of the column rather than a minimum of 420px: with a
-  // minimum it pushed itself past the bottom of a short window, and the page scrolled.
-  &__text {
-    flex:          1 1 auto;
-    width:         100%;
-    min-height:    0;
-    box-sizing:    border-box;
-    padding:       var(--dev-space-3) var(--dev-space-4);
-    border:        1px solid var(--border);
-    border-radius: var(--r-sm);
-    background:    var(--input-bg);
-    color:         var(--body-text);
-    font-family:   ui-monospace, 'SFMono-Regular', Menlo, monospace;
-    font-size:     12.5px;
-    line-height:   1.5;
-    resize:        none;
-  }
-}
-
-@media (max-width: 760px) {
-  .dev-skills {
-    height: auto;
-
-    &__columns {
-      grid-template-columns: minmax(0, 1fr);
-      gap:                   var(--dev-space-4);
-    }
-
-    &__side-head { padding: 0; }
-
-    &__list {
-      max-height:     260px;
-      padding-bottom: var(--dev-space-2);
-      border-bottom:  1px solid var(--border);
-    }
-
-    &__text { min-height: 280px; }
-  }
-}
-</style>

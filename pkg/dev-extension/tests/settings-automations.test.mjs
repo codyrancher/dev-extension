@@ -33,8 +33,8 @@ test('Automations: no Start from or Team rows; a banner in place of the list unt
   const tab = source('components/automations/AutomationsTab.vue');
 
   assert.doesNotMatch(tab, /Start from|automation-template|autos__templates/);
-  assert.match(tab, /<Banner\n\s*v-if="teamUnset"/);
-  assert.match(tab, /<DevTable\n\s*v-if="!teamUnset"/);
+  assert.match(tab, /<UiBanner\n\s*v-if="teamUnset"/);
+  assert.match(tab, /<UiTable\n\s*v-if="!teamUnset"/);
   assert.match(tab, /teamUnset\(\) \{\n\s*return Array\.isArray\(this\.status\?\.team\) && !this\.status\.team\.length;/, 'not before dev-api has answered');
 });
 

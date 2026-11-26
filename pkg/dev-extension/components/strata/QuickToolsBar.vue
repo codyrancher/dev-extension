@@ -8,6 +8,9 @@
  * letting the buttons take focus; with the keyboard down, the note's.
  */
 import { S } from '../../strata/editor/icons';
+import {
+  Divider, Row, Stack, UiChip, UiText
+} from '../../ui';
 
 defineProps<{
   isMobile: boolean;
@@ -40,173 +43,170 @@ const uncheckSvg = S('<rect x=\'3\' y=\'3\' width=\'18\' height=\'18\' rx=\'2\' 
 </script>
 
 <template>
-  <div
-    class="strata-quick"
-    data-testid="strata-quick-tools"
-  >
-    <template v-if="isMobile && keyboardOpen">
-      <button
-        type="button"
-        class="strata-quick__btn strata-quick__btn--danger"
-        title="Delete line"
-        aria-label="Delete line"
-        data-testid="strata-quick-delete-line"
-        @pointerdown.prevent
-        @mousedown.prevent
-        @click="emit('delete-line')"
-        v-html="deleteLineSvg"
-      />
-      <button
-        type="button"
-        class="strata-quick__btn"
-        title="Copy line"
-        aria-label="Copy line"
-        data-testid="strata-quick-copy-line"
-        @pointerdown.prevent
-        @mousedown.prevent
-        @click="emit('copy-line')"
-        v-html="copySvg"
-      />
-      <button
-        type="button"
-        class="strata-quick__btn"
-        title="Label this line"
-        aria-label="Label this line"
-        data-testid="strata-quick-label-line"
-        @click="emit('label-line', $event.currentTarget as HTMLElement)"
-        v-html="labelLineSvg"
-      />
-      <button
-        type="button"
-        class="strata-quick__btn"
-        title="Outdent"
-        aria-label="Outdent"
-        data-testid="strata-quick-outdent"
-        @pointerdown.prevent
-        @mousedown.prevent
-        @click="emit('outdent')"
-        v-html="outdentSvg"
-      />
-      <button
-        type="button"
-        class="strata-quick__btn"
-        title="Indent"
-        aria-label="Indent"
-        data-testid="strata-quick-indent"
-        @pointerdown.prevent
-        @mousedown.prevent
-        @click="emit('indent')"
-        v-html="indentSvg"
-      />
-    </template>
-    <template v-else>
-      <button
-        v-if="hasCurrentLine && !isMobile"
-        type="button"
-        class="strata-quick__btn strata-quick__btn--danger"
-        title="Delete line"
-        aria-label="Delete line"
-        data-testid="strata-quick-delete-line"
-        @mousedown.prevent
-        @click="emit('delete-line')"
-        v-html="deleteLineSvg"
-      />
-      <button
-        v-if="checkedItems > 0"
-        type="button"
-        class="strata-quick__btn strata-quick__btn--danger"
-        :class="{ 'strata-quick__btn--busy': clearing }"
-        :disabled="clearing"
-        title="Clear checked items"
-        aria-label="Clear checked items"
-        data-testid="strata-quick-clear-checked"
-        @click="emit('clear-checked')"
-        v-html="clearSvg"
-      />
-      <button
-        v-if="checkedItems > 0"
-        type="button"
-        class="strata-quick__btn"
-        title="Uncheck all"
-        aria-label="Uncheck all"
-        data-testid="strata-quick-uncheck-all"
-        @click="emit('uncheck-all')"
-        v-html="uncheckSvg"
-      />
-      <button
-        type="button"
-        class="strata-quick__btn"
-        title="Copy note as Markdown"
-        aria-label="Copy note as Markdown"
-        data-testid="strata-quick-copy-note"
-        @mousedown.prevent
-        @click="emit('copy-note')"
-        v-html="copySvg"
-      />
-      <button
-        type="button"
-        class="strata-quick__btn"
-        title="Download note as Markdown"
-        aria-label="Download note as Markdown"
-        data-testid="strata-quick-download"
-        @mousedown.prevent
-        @click="emit('download-note')"
-        v-html="downloadSvg"
-      />
-      <button
-        v-if="hasCurrentLine || isMobile"
-        type="button"
-        class="strata-quick__btn"
-        title="Label this line"
-        aria-label="Label this line"
-        data-testid="strata-quick-label-line"
-        @mousedown.prevent
-        @click="emit('label-line', $event.currentTarget as HTMLElement)"
-        v-html="labelLineSvg"
-      />
-    </template>
-  </div>
+  <Stack gap="3">
+    <Divider />
+    <Row
+      gap="3"
+      align="center"
+      justify="end"
+      data-testid="strata-quick-tools"
+    >
+      <template v-if="isMobile && keyboardOpen">
+        <UiChip
+          size="xs"
+          tone="error"
+          title="Delete line"
+          aria-label="Delete line"
+          data-testid="strata-quick-delete-line"
+          @pointerdown.prevent
+          @mousedown.prevent
+          @click="emit('delete-line')"
+        >
+          <UiText
+            as="span"
+            v-html="deleteLineSvg"
+          />
+        </UiChip>
+        <UiChip
+          size="xs"
+          title="Copy line"
+          aria-label="Copy line"
+          data-testid="strata-quick-copy-line"
+          @pointerdown.prevent
+          @mousedown.prevent
+          @click="emit('copy-line')"
+        >
+          <UiText
+            as="span"
+            v-html="copySvg"
+          />
+        </UiChip>
+        <UiChip
+          size="xs"
+          title="Label this line"
+          aria-label="Label this line"
+          data-testid="strata-quick-label-line"
+          @click="emit('label-line', $event.currentTarget as HTMLElement)"
+        >
+          <UiText
+            as="span"
+            v-html="labelLineSvg"
+          />
+        </UiChip>
+        <UiChip
+          size="xs"
+          title="Outdent"
+          aria-label="Outdent"
+          data-testid="strata-quick-outdent"
+          @pointerdown.prevent
+          @mousedown.prevent
+          @click="emit('outdent')"
+        >
+          <UiText
+            as="span"
+            v-html="outdentSvg"
+          />
+        </UiChip>
+        <UiChip
+          size="xs"
+          title="Indent"
+          aria-label="Indent"
+          data-testid="strata-quick-indent"
+          @pointerdown.prevent
+          @mousedown.prevent
+          @click="emit('indent')"
+        >
+          <UiText
+            as="span"
+            v-html="indentSvg"
+          />
+        </UiChip>
+      </template>
+      <template v-else>
+        <UiChip
+          v-if="hasCurrentLine && !isMobile"
+          size="xs"
+          tone="error"
+          title="Delete line"
+          aria-label="Delete line"
+          data-testid="strata-quick-delete-line"
+          @mousedown.prevent
+          @click="emit('delete-line')"
+        >
+          <UiText
+            as="span"
+            v-html="deleteLineSvg"
+          />
+        </UiChip>
+        <UiChip
+          v-if="checkedItems > 0"
+          size="xs"
+          tone="error"
+          :disabled="clearing"
+          title="Clear checked items"
+          aria-label="Clear checked items"
+          data-testid="strata-quick-clear-checked"
+          @click="emit('clear-checked')"
+        >
+          <UiText
+            as="span"
+            v-html="clearSvg"
+          />
+        </UiChip>
+        <UiChip
+          v-if="checkedItems > 0"
+          size="xs"
+          title="Uncheck all"
+          aria-label="Uncheck all"
+          data-testid="strata-quick-uncheck-all"
+          @click="emit('uncheck-all')"
+        >
+          <UiText
+            as="span"
+            v-html="uncheckSvg"
+          />
+        </UiChip>
+        <UiChip
+          size="xs"
+          title="Copy note as Markdown"
+          aria-label="Copy note as Markdown"
+          data-testid="strata-quick-copy-note"
+          @mousedown.prevent
+          @click="emit('copy-note')"
+        >
+          <UiText
+            as="span"
+            v-html="copySvg"
+          />
+        </UiChip>
+        <UiChip
+          size="xs"
+          title="Download note as Markdown"
+          aria-label="Download note as Markdown"
+          data-testid="strata-quick-download"
+          @mousedown.prevent
+          @click="emit('download-note')"
+        >
+          <UiText
+            as="span"
+            v-html="downloadSvg"
+          />
+        </UiChip>
+        <UiChip
+          v-if="hasCurrentLine || isMobile"
+          size="xs"
+          title="Label this line"
+          aria-label="Label this line"
+          data-testid="strata-quick-label-line"
+          @mousedown.prevent
+          @click="emit('label-line', $event.currentTarget as HTMLElement)"
+        >
+          <UiText
+            as="span"
+            v-html="labelLineSvg"
+          />
+        </UiChip>
+      </template>
+    </Row>
+  </Stack>
 </template>
-
-<style lang="scss" scoped>
-.strata-quick {
-  display:         flex;
-  flex-shrink:     0;
-  align-items:     center;
-  justify-content: flex-end;
-  gap:             var(--dev-space-3);
-  min-height:      calc(var(--dev-control) + var(--dev-space-4) * 2);
-  padding:         var(--dev-space-4) 0;
-  border-top:      1px solid var(--border);
-
-  &__btn {
-    display:         inline-flex;
-    flex-shrink:     0;
-    align-items:     center;
-    justify-content: center;
-    width:           var(--dev-control);
-    height:          var(--dev-control);
-    min-height:      0;
-    padding:         0;
-    border:          1px solid var(--border);
-    border-radius:   var(--r-sm);
-    background:      var(--body-bg);
-    color:           var(--body-text);
-    line-height:     1;
-    cursor:          pointer;
-
-    :deep(svg) { width: 14px; height: 14px; }
-
-    &:hover { border-color: var(--dev-accent); }
-
-    &--danger {
-      border-color: color-mix(in srgb, var(--error) 60%, transparent);
-      color:        var(--error);
-
-      &:hover { border-color: var(--error); background: color-mix(in srgb, var(--error) 12%, transparent); }
-    }
-
-    &--busy { opacity: 0.5; }
-  }
-}
-</style>

@@ -14,10 +14,10 @@
 // through `/options`. A free-text box that 400s on submit is not a choice.
 import { RcButton } from '@components/RcButton';
 import AsyncButton from '@shell/components/AsyncButton';
-import Banner from '@components/Banner/Banner.vue';
-import Stack from '../design/Stack.vue';
-import Row from '../design/Row.vue';
-import Section from '../design/Section.vue';
+import LabeledSelect from '@shell/components/form/LabeledSelect';
+import {
+  Box, Grid, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiField, UiInput, UiLink, UiSpinner, UiText, UiTextarea
+} from '../ui';
 import Facts from './ui/Facts.vue';
 import {
   jiraOptions, jiraProposal, jiraApply, dismissJiraRecommendation, amendJiraRecommendation, jiraEmbed, JIRA_BASE
@@ -49,7 +49,7 @@ export default {
   name: 'JiraTriage',
 
   components: {
-    RcButton, AsyncButton, Banner, Stack, Row, Section, Facts, CommentDiscussion, PrButton, CommentAttachments, ArtifactThumb,
+    RcButton, AsyncButton, LabeledSelect, Box, Grid, Stack, Row, Section, Facts, CommentDiscussion, PrButton, CommentAttachments, ArtifactThumb, UiBadge, UiBanner, UiButton, UiField, UiInput, UiLink, UiSpinner, UiText, UiTextarea,
   },
 
   props: {
@@ -666,19 +666,19 @@ export default {
 </script>
 
 <template>
-  <Stack
-    gap="5"
-    class="jira-triage"
-  >
-    <div
+  <Stack gap="5">
+    <Row
       v-if="loading"
-      class="jira-triage__loading"
+      gap="2"
+      align="center"
     >
-      <i class="icon icon-spinner icon-spin" />
-      <span>Reading {{ bug }} from Jira&hellip;</span>
-    </div>
+      <UiSpinner size="sm" />
+      <UiText tone="muted">
+        Reading {{ bug }} from Jira&hellip;
+      </UiText>
+    </Row>
 
-    <Banner
+    <UiBanner
       v-if="error"
       color="error"
       :label="error"
@@ -686,194 +686,208 @@ export default {
     />
 
     <template v-if="proposal">
-      <!--
-        What the ticket says now. First, because every decision below is a change to one of
-        these, and a panel that offers "move to In Triage" without saying where it is now is
-        asking somebody to remember.
-      -->
-      <Stack
-        gap="2"
-        class="jira-triage__now"
-      >
+      <Stack gap="2">
         <Row
           gap="4"
           align="center"
+          wrap
         >
-          <a
+          <UiLink
             :href="jiraUrl"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="jira-triage__key"
-          >{{ bug }}</a>
-          <span
-            class="jira-triage__status"
+            external
+          >
+            {{ bug }}
+          </UiLink>
+          <UiBadge
+            tone="accent"
             data-testid="jira-triage-status"
-          >{{ status || 'unknown' }}</span>
-          <span class="text-muted">{{ proposal.current.assignee || 'nobody' }}</span>
-          <span
+          >
+            {{ status || 'unknown' }}
+          </UiBadge>
+          <UiText tone="muted">
+            {{ proposal.current.assignee || 'nobody' }}
+          </UiText>
+          <UiText
             v-if="proposal.current.team"
-            class="text-muted"
-          >team {{ proposal.current.team }}</span>
-          <span
+            tone="muted"
+          >
+            team {{ proposal.current.team }}
+          </UiText>
+          <UiText
             v-else
-            class="jira-triage__gap"
-          >no team</span>
-          <span
+            tone="attention"
+          >
+            no team
+          </UiText>
+          <UiText
             v-if="proposal.current.affectsVersions.length"
-            class="text-muted"
-          >affects {{ proposal.current.affectsVersions.join(', ') }}</span>
-          <span
+            tone="muted"
+          >
+            affects {{ proposal.current.affectsVersions.join(', ') }}
+          </UiText>
+          <UiText
             v-else
-            class="jira-triage__gap"
-          >no affects version</span>
+            tone="attention"
+          >
+            no affects version
+          </UiText>
         </Row>
       </Stack>
 
-      <!--
-        The agent's own conclusion, where one is waiting. Offered as a preset rather than applied
-        for you: the step before Apply is the one the process requires, and a panel that filled
-        the form in and pressed the button would be the crossover it forbids.
-      -->
-      <Stack
+      <Box
         v-if="recommendation"
-        gap="3"
-        class="jira-triage__rec"
+        pad="4"
+        tone="raised"
+        bordered
+        radius="card"
       >
-        <Row
-          gap="4"
-          align="center"
-        >
-          <strong>The agent's conclusion</strong>
-          <span class="text-muted">{{ recommendation.action }}</span>
-          <span
-            v-if="conclusion"
-            class="text-muted jira-triage__note"
-          >the comment the reporter reads</span>
-          <span
-            v-if="recommendation.editedAt"
-            class="text-muted jira-triage__note"
-          >edited</span>
-        </Row>
-        <p
-          v-if="recommendation.reason && !editing"
-          class="jira-triage__why"
-        >{{ recommendation.reason }}</p>
-        <!--
-          What can be done about the conclusion, under it - the row a finding has. It is prose
-          somebody disagrees with, so it can be fixed by hand (Edit), or talked through with the
-          agent (Discuss), which often knows what the person does not: which version it reproduced
-          on, what the reporter's log said. Putting it aside throws away the evidence with it.
-        -->
-        <div
-          v-if="!editing"
-          class="jira-triage__actions"
-        >
-          <PrButton
-            size="sm"
-            @click="startEdit"
+        <Stack gap="3">
+          <Row
+            gap="4"
+            align="center"
+            wrap
           >
-            Edit
-          </PrButton>
-          <PrButton
-            v-if="workspace"
-            size="sm"
-            :variant="talking ? 'accent' : 'default'"
-            data-testid="jira-conclusion-discuss"
-            @click="toggleDiscuss"
+            <UiText weight="bold">
+              The agent's conclusion
+            </UiText>
+            <UiText tone="muted">
+              {{ recommendation.action }}
+            </UiText>
+            <UiText
+              v-if="conclusion"
+              size="sm"
+              tone="muted"
+            >
+              the comment the reporter reads
+            </UiText>
+            <UiText
+              v-if="recommendation.editedAt"
+              size="sm"
+              tone="muted"
+            >
+              edited
+            </UiText>
+          </Row>
+          <UiText
+            v-if="recommendation.reason && !editing"
+            as="p"
           >
-            {{ talking ? 'Discussing' : 'Discuss' }}
-          </PrButton>
-        </div>
-        <template v-if="editing">
-          <textarea
-            v-model="edit.reason"
-            class="jira-triage__editor"
-            rows="8"
-            aria-label="The agent's conclusion"
-          />
+            {{ recommendation.reason }}
+          </UiText>
+          <Row
+            v-if="!editing"
+            gap="2"
+            align="center"
+          >
+            <PrButton
+              size="sm"
+              @click="startEdit"
+            >
+              Edit
+            </PrButton>
+            <PrButton
+              v-if="workspace"
+              size="sm"
+              :variant="talking ? 'accent' : 'default'"
+              data-testid="jira-conclusion-discuss"
+              @click="toggleDiscuss"
+            >
+              {{ talking ? 'Discussing' : 'Discuss' }}
+            </PrButton>
+          </Row>
+          <template v-if="editing">
+            <UiTextarea
+              v-model="edit.reason"
+              :rows="8"
+              aria-label="The agent's conclusion"
+            />
+            <Row
+              gap="3"
+              align="center"
+              wrap
+            >
+              <AsyncButton
+                mode="apply"
+                action-label="Save the correction"
+                waiting-label="Saving"
+                success-label="Saved"
+                size="sm"
+                @click="(done) => saveEdit(done)"
+              />
+              <RcButton
+                small
+                @click="editing = false"
+              >
+                Cancel
+              </RcButton>
+              <UiText
+                size="sm"
+                tone="muted"
+              >
+                Saved against the proposal, not the ticket. Nothing reaches the reporter until Apply.
+              </UiText>
+            </Row>
+          </template>
+
+          <CommentDiscussion
+            v-if="talking && workspace"
+            :workspace="workspace"
+            :conclusion="{ bug, recommendation }"
+            :session="session"
+            @session="session = $event"
+            @close="talking = false"
+          >
+            <template #actions>
+              <PrButton
+                size="mini"
+                variant="ghost"
+                :disabled="rereading"
+                title="Read the conclusion again, with whatever the discussion corrected"
+                @click="reread()"
+              >
+                {{ rereading ? 'Reading…' : 'Re-read it' }}
+              </PrButton>
+            </template>
+          </CommentDiscussion>
+
           <Row
             gap="3"
             align="center"
+            wrap
           >
-            <AsyncButton
-              mode="apply"
-              action-label="Save the correction"
-              waiting-label="Saving"
-              success-label="Saved"
-              size="sm"
-              @click="(done) => saveEdit(done)"
-            />
             <RcButton
               small
-              @click="editing = false"
-            >Cancel</RcButton>
-            <span class="text-muted jira-triage__note">Saved against the proposal, not the ticket. Nothing reaches the reporter until Apply.</span>
-          </Row>
-        </template>
-
-        <!--
-          The discussion, under the conclusion it is about: the one discussion panel, the same as a
-          finding's. It stays while the form below is filled in, because the point of it is to
-          settle the wording before Apply. The agent amends the proposal over the API, so Re-read
-          is how this panel picks that up - see `reread`. Closing it leaves the conversation running.
-        -->
-        <CommentDiscussion
-          v-if="talking && workspace"
-          :workspace="workspace"
-          :conclusion="{ bug, recommendation }"
-          :session="session"
-          @session="session = $event"
-          @close="talking = false"
-        >
-          <template #actions>
-            <PrButton
-              size="mini"
-              variant="ghost"
-              :disabled="rereading"
-              title="Read the conclusion again, with whatever the discussion corrected"
-              @click="reread()"
+              :primary="preset === 'recommendation'"
+              @click="choose('recommendation')"
             >
-              {{ rereading ? 'Reading…' : 'Re-read it' }}
-            </PrButton>
-          </template>
-        </CommentDiscussion>
+              {{ preset === 'recommendation' ? 'Filled in below' : 'Fill the form in with it' }}
+            </RcButton>
+            <UiLink
+              v-if="recommendation.github && recommendation.github.url"
+              :href="recommendation.github.url"
+              external
+            >
+              File the GitHub issue it drafted
+            </UiLink>
+            <UiLink
+              v-else-if="recommendation.github && recommendation.github.existingUrl"
+              :href="recommendation.github.existingUrl"
+              external
+            >
+              The issue that already covers it
+            </UiLink>
+            <AsyncButton
+              mode="apply"
+              action-label="Put it aside"
+              waiting-label="Dismissing"
+              success-label="Aside"
+              size="sm"
+              @click="(done) => dismiss(done)"
+            />
+          </Row>
+        </Stack>
+      </Box>
 
-        <Row
-          gap="3"
-          align="center"
-        >
-          <RcButton
-            small
-            :primary="preset === 'recommendation'"
-            @click="choose('recommendation')"
-          >{{ preset === 'recommendation' ? 'Filled in below' : 'Fill the form in with it' }}</RcButton>
-          <a
-            v-if="recommendation.github && recommendation.github.url"
-            :href="recommendation.github.url"
-            target="_blank"
-            rel="noopener noreferrer"
-          >File the GitHub issue it drafted</a>
-          <a
-            v-else-if="recommendation.github && recommendation.github.existingUrl"
-            :href="recommendation.github.existingUrl"
-            target="_blank"
-            rel="noopener noreferrer"
-          >The issue that already covers it</a>
-          <AsyncButton
-            mode="apply"
-            action-label="Put it aside"
-            waiting-label="Dismissing"
-            success-label="Aside"
-            size="sm"
-            @click="(done) => dismiss(done)"
-          />
-        </Row>
-      </Stack>
-
-      <!--
-        The runbook's moves. Each fills the form in rather than sending anything, so what goes to
-        the customer is read before it goes.
-      -->
       <Section
         v-if="presets.length && !focused"
         variant="label"
@@ -883,7 +897,7 @@ export default {
       >
         <Row
           gap="3"
-          class="jira-triage__presets"
+          wrap
         >
           <RcButton
             v-for="p in presets"
@@ -892,28 +906,34 @@ export default {
             :primary="preset === p.id"
             :title="p.about"
             @click="choose(p.id)"
-          >{{ p.label }}</RcButton>
+          >
+            {{ p.label }}
+          </RcButton>
         </Row>
-        <p
+        <UiText
           v-if="preset && preset !== 'recommendation'"
-          class="jira-triage__about"
-        >{{ (presets.find((p) => p.id === preset) || {}).about }}</p>
+          as="p"
+          size="sm"
+          tone="muted"
+        >
+          {{ (presets.find((p) => p.id === preset) || {}).about }}
+        </UiText>
       </Section>
 
-      <!-- And the form itself, which is what any of them is. -->
       <Section
         variant="label"
         level="4"
         :title="focused ? focused.label : 'The change'"
         gap="4"
       >
-        <!--
-          Opened on one move, the dialog is about that move: what it does by itself is said here
-          rather than left as a row of selects whose answers are already decided, and only the
-          fields it has to ask for are below. See `settled` and `needs`.
-        -->
         <template v-if="focused">
-          <p class="jira-triage__about">{{ focused.about }}</p>
+          <UiText
+            as="p"
+            size="sm"
+            tone="muted"
+          >
+            {{ focused.about }}
+          </UiText>
           <Facts
             v-if="settled.length"
             :rows="settled"
@@ -924,156 +944,122 @@ export default {
           v-if="shows('toStatus') || shows('assignee')"
           gap="4"
           align="center"
+          wrap
         >
-          <label v-if="shows('toStatus')">Move to</label>
-          <select
+          <LabeledSelect
             v-if="shows('toStatus')"
-            v-model="form.toStatus"
-          >
-            <option value="">leave where it is</option>
-            <option
-              v-for="t in proposal.transitions"
-              :key="t.id"
-              :value="t.name"
-            >{{ t.name }}</option>
-          </select>
+            v-model:value="form.toStatus"
+            label="Move to"
+            :options="[{ label: 'leave where it is', value: '' }, ...proposal.transitions.map((t) => ({ label: t.name, value: t.name }))]"
+            :clearable="false"
+          />
 
-          <label v-if="shows('assignee')">Assign to</label>
-          <select
+          <LabeledSelect
             v-if="shows('assignee')"
-            v-model="form.assignee"
-          >
-            <option :value="null">leave as it is</option>
-            <option value="">nobody</option>
-            <option
-              v-for="u in options.assignees"
-              :key="u.name"
-              :value="u.name"
-            >{{ u.label }}</option>
-          </select>
+            v-model:value="form.assignee"
+            label="Assign to"
+            :options="[{ label: 'leave as it is', value: null }, { label: 'nobody', value: '' }, ...options.assignees.map((u) => ({ label: u.label, value: u.name }))]"
+            :clearable="false"
+          />
           <RcButton
             v-if="shows('assignee')"
             small
             @click="assignToMe"
-          >{{ options.defaults.assigneeLabel }}</RcButton>
+          >
+            {{ options.defaults.assigneeLabel }}
+          </RcButton>
         </Row>
 
         <Row
           v-if="shows('team') || shows('resolution')"
           gap="4"
           align="center"
+          wrap
         >
-          <label v-if="shows('team')">Rancher Team</label>
-          <select
+          <LabeledSelect
             v-if="shows('team')"
-            v-model="form.team"
-          >
-            <option value="">leave as it is</option>
-            <option
-              v-for="team in teams"
-              :key="team"
-              :value="team"
-            >{{ team }}{{ team === form.team && teamUnlisted ? ' — not one Jira listed' : '' }}</option>
-          </select>
-          <span
+            v-model:value="form.team"
+            label="Rancher Team"
+            :options="[{ label: 'leave as it is', value: '' }, ...teams.map((team) => ({ label: `${ team }${ team === form.team && teamUnlisted ? ' — not one Jira listed' : '' }`, value: team }))]"
+            :clearable="false"
+          />
+          <UiText
             v-if="shows('team') && teamUnlisted"
-            class="text-muted jira-triage__note"
-          >Jira did not list that team for this ticket. Apply will send it and say what Jira answers.</span>
-
-          <label v-if="shows('resolution')">Resolution</label>
-          <select
-            v-if="shows('resolution')"
-            v-model="form.resolution"
+            size="sm"
+            tone="muted"
           >
-            <option value="">none</option>
-            <option
-              v-for="r in options.resolutions"
-              :key="r"
-              :value="r"
-            >{{ r }}</option>
-          </select>
+            Jira did not list that team for this ticket. Apply will send it and say what Jira answers.
+          </UiText>
+
+          <LabeledSelect
+            v-if="shows('resolution')"
+            v-model:value="form.resolution"
+            label="Resolution"
+            :options="[{ label: 'none', value: '' }, ...options.resolutions.map((r) => ({ label: r, value: r }))]"
+            :clearable="false"
+          />
         </Row>
 
         <Row
           v-if="shows('affectsVersions') || shows('fixVersions')"
           gap="4"
           align="center"
+          wrap
         >
-          <label v-if="shows('affectsVersions')">Affects version</label>
-          <select
+          <LabeledSelect
             v-if="shows('affectsVersions')"
-            v-model="form.affectsVersions"
-            multiple
-            size="3"
-          >
-            <option
-              v-for="v in options.affectsVersions"
-              :key="v"
-              :value="v"
-            >{{ v }}</option>
-          </select>
+            v-model:value="form.affectsVersions"
+            label="Affects version"
+            :options="options.affectsVersions"
+            :multiple="true"
+          />
 
-          <label v-if="shows('fixVersions')">Fix version</label>
-          <select
+          <LabeledSelect
             v-if="shows('fixVersions')"
-            v-model="form.fixVersions"
-            multiple
-            size="3"
-          >
-            <option
-              v-for="v in options.fixVersions"
-              :key="v"
-              :value="v"
-            >{{ v }}</option>
-          </select>
+            v-model:value="form.fixVersions"
+            label="Fix version"
+            :options="options.fixVersions"
+            :multiple="true"
+          />
         </Row>
 
-        <Row
+        <UiField
           v-if="shows('duplicate')"
-          gap="4"
-          align="center"
+          label="Duplicate of"
         >
-          <label>Duplicate of</label>
-          <input
+          <UiInput
             v-model="form.duplicate"
             type="text"
             placeholder="SURE-11000"
-          >
-        </Row>
+          />
+        </UiField>
 
-        <!-- Only without a conclusion: with one, the conclusion is the comment. See `outgoing`. -->
-        <Stack
+        <UiField
           v-if="!conclusion && shows('comment')"
-          gap="2"
+          label="Comment - the reporter reads this"
         >
-          <label>Comment - the reporter reads this</label>
-          <textarea
+          <UiTextarea
             v-model="form.comment"
-            rows="6"
+            :rows="6"
             placeholder="Nothing is commented unless this has something in it."
           />
-        </Stack>
+        </UiField>
 
-        <!--
-          The evidence, under the comment it is named in.
-
-          What the agent gathered is already on the list - that is what it gathered it for - and
-          the rest of the workspace's recordings are a press away. Nothing is uploaded until
-          Apply: see `stage`, which is also where the ordering is explained.
-        -->
         <Section
           v-if="workspace && shows('comment')"
           variant="label"
           level="4"
           title="Attach to the ticket"
           gap="3"
-          class="jira-triage__attach"
         >
           <template #badges>
-            <span
+            <UiText
               v-if="staged.length"
-              class="text-muted jira-triage__note"
-            >{{ staged.length }} going on with Apply</span>
+              size="sm"
+              tone="muted"
+            >
+              {{ staged.length }} going on with Apply
+            </UiText>
           </template>
 
           <CommentAttachments
@@ -1087,45 +1073,46 @@ export default {
           <Row
             gap="3"
             align="center"
+            wrap
           >
             <RcButton
               small
               :disabled="!!busy"
-              @click="$refs.file.click()"
+              @click="$refs.file?.$el?.querySelector('input')?.click()"
             >
-              <i
+              <UiSpinner
                 v-if="busy"
-                class="icon icon-spinner icon-spin"
+                size="sm"
               />
               From this machine&hellip;
             </RcButton>
-            <input
+            <UiInput
               ref="file"
               type="file"
               accept="image/*,video/*,.txt,.log,.har,.json,.yaml,.yml"
-              class="jira-triage__file"
               @change="stageUpload"
+            />
+            <UiText
+              size="sm"
+              tone="muted"
             >
-            <span class="text-muted jira-triage__note">The reporter sees everything attached here. A recording of your own cluster is the thing to think twice about.</span>
+              The reporter sees everything attached here. A recording of your own cluster is the thing to think twice about.
+            </UiText>
           </Row>
 
-          <!--
-            What else the workspace holds, drawn the way its artifacts column draws them
-            (ArtifactThumb): a screenshot is the screenshot and a script is its first lines, so
-            choosing what goes on a customer's ticket is done by looking rather than by path.
-            Pressing one stages it; nothing is uploaded until Apply.
-          -->
-          <ul
+          <Grid
             v-if="unstaged.length"
-            class="jira-triage__media"
+            min-col-width="140px"
+            gap="3"
           >
-            <li
+            <Stack
               v-for="f in unstaged"
               :key="f.path"
+              gap="1"
             >
-              <button
-                type="button"
-                class="jira-triage__tile"
+              <UiButton
+                variant="tertiary"
+                size="small"
                 :title="`Attach ${ f.path }`"
                 @click="stage(f)"
               >
@@ -1136,204 +1123,32 @@ export default {
                   :size="f.size || 0"
                   :stamp="f.at"
                 />
-                <span
-                  class="jira-triage__tile-add"
+                <UiText
+                  size="xs"
                   aria-hidden="true"
-                >+ Attach</span>
-              </button>
-              <span
-                class="jira-triage__tile-name"
+                >
+                  + Attach
+                </UiText>
+              </UiButton>
+              <UiText
+                size="xs"
+                tone="muted"
+                truncate
                 :title="f.path"
-              >{{ f.path }}</span>
-            </li>
-          </ul>
+              >
+                {{ f.path }}
+              </UiText>
+            </Stack>
+          </Grid>
         </Section>
       </Section>
 
-      <Banner
+      <UiBanner
         v-if="done"
         color="success"
         :label="`${ bug }: ${ done }`"
       />
-
     </template>
   </Stack>
 </template>
 
-<style lang="scss" scoped>
-.jira-triage {
-  font-size: 13px;
-
-  label {
-    color: var(--muted);
-    font-size: 12px;
-    margin: 0;
-    white-space: nowrap;
-  }
-
-  select, input[type='text'], textarea {
-    background: var(--input-bg);
-    color: var(--input-text);
-    border: 1px solid var(--border);
-    border-radius: var(--r-md);
-    padding: 2px var(--dev-space-3);
-    font-size: 13px;
-  }
-
-  textarea { width: 100%; font-family: inherit; }
-
-  input[type='text'] { width: 20ch; }
-
-  &__loading { display: flex; gap: var(--dev-space-3); align-items: center; color: var(--muted); }
-
-  &__now {
-    padding: var(--dev-space-3) var(--dev-space-4);
-    border: 1px solid var(--border);
-    border-radius: var(--r-md);
-    background: var(--tabbed-container-bg);
-  }
-
-  &__key { font-weight: 600; }
-
-  &__status { color: var(--status-waiting); font-weight: 600; }
-
-  /* What the process says should be set and is not: the same red the queue's overdue ages use. */
-  &__gap { color: var(--error); }
-
-  &__rec {
-    padding: var(--dev-space-4);
-    border: 1px solid var(--border);
-    border-left: 2px solid var(--dev-accent);
-    border-radius: var(--r-md);
-  }
-
-  &__why { margin: 0; white-space: pre-wrap; }
-
-  /* Pushed to the end of the heading row, so "Edit it" is not a third word in the title. */
-
-  /*
-   * The conclusion under correction. Monospace is wrong here - this is a sentence somebody
-   * reads, not a prompt - but it keeps the body font and the panel's own measure.
-   */
-  &__editor {
-    width:         100%;
-    box-sizing:    border-box;
-    min-height:    90px;
-    padding:       var(--dev-space-4);
-    border:        1px solid var(--border);
-    border-radius: var(--dev-r-ctl);
-    background:    var(--input-bg);
-    color:         var(--body-text);
-    font:          inherit;
-    line-height:   1.5;
-    resize:        vertical;
-  }
-
-  &__presets { flex-wrap: wrap; }
-
-  &__about { margin: 0; color: var(--muted); max-width: 80ch; }
-
-  /*
-   * What a focused move does by itself, read rather than chosen: one line per field, the name
-   * quiet and the value not, so the row that matters - "Moves it to  In Triage" - carries.
-   */
-  &__note { font-size: 11px; }
-
-  /*
-   * The evidence, set off from the fields above it the way the discussion is from the panel.
-   *
-   * The `--pr-*` declarations are not decoration. CommentAttachments draws its rows from that
-   * palette, which panel.scss declares on `.pr-tokens` / `.pr-review` - and this panel is inside
-   * a DevModal, which teleports to `<body>`, so it has neither ancestor and every one of those
-   * vars would resolve to nothing: no frame on the thumbnail, no fill behind it. The same trap
-   * panel.scss's own note is about. Declared here, on this section, because a custom property
-   * inherits into a child component where a scoped rule does not reach it.
-   */
-  &__attach {
-    --pr-bg:     var(--body-bg);
-    --pr-bg-2:   var(--sortable-table-header-bg);
-    --pr-border: var(--border);
-    --pr-text:   var(--body-text);
-    --pr-muted:  var(--muted);
-    --pr-accent: var(--dev-accent);
-    --pr-error:  var(--status-error);
-
-    padding-top: var(--dev-space-4);
-    border-top:  1px solid var(--border);
-  }
-
-  // The real control is the button beside it; a file input draws a second one nobody styled.
-  &__file { display: none; }
-
-  /*
-   * The workspace's files as tiles, the shape WorkspaceArtifacts gives them. Scrolls on its own
-   * past two rows, so twenty recordings do not push Apply's footer note out of reach.
-   */
-  &__media {
-    display:               grid;
-    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-    gap:                   var(--dev-space-4) var(--dev-space-3);
-    max-height:            264px;
-    margin:                0;
-    padding:               0 var(--dev-space-1) 0 0;
-    list-style:            none;
-    overflow-y:            auto;
-
-    li {
-      display:        flex;
-      flex-direction: column;
-      gap:            var(--dev-space-1);
-      min-width:      0;
-    }
-  }
-
-  &__tile {
-    position:      relative;
-    display:       block;
-    width:         100%;
-    aspect-ratio:  148 / 96;
-    min-height:    0;
-    margin:        0;
-    padding:       0;
-    border:        1px solid var(--border);
-    border-radius: var(--r-sm);
-    background:    var(--box-bg);
-    line-height:   normal;
-    overflow:      hidden;
-    cursor:        copy;
-
-    &:hover, &:focus-visible { border-color: var(--link); }
-    &:hover .jira-triage__tile-add, &:focus-visible .jira-triage__tile-add { opacity: 1; }
-  }
-
-  /* Said on hover rather than printed on every tile, which would cover the picture it is about. */
-  &__tile-add {
-    position:        absolute;
-    inset:           0;
-    display:         flex;
-    align-items:     center;
-    justify-content: center;
-    background:      rgba(0, 0, 0, .45);
-    color:           #fff;
-    font-size:       12px;
-    font-weight:     600;
-    opacity:         0;
-    transition:      opacity .12s;
-  }
-
-  &__tile-name {
-    overflow:      hidden;
-    color:         var(--muted);
-    font-size:     11px;
-    text-overflow: ellipsis;
-    white-space:   nowrap;
-  }
-
-  /* Under the conclusion: Edit and Discuss, the row a finding's actions sit in. */
-  &__actions {
-    display:   flex;
-    flex-wrap: wrap;
-    gap:       var(--dev-space-2, 8px);
-  }
-}
-</style>

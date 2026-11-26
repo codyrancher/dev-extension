@@ -917,7 +917,7 @@ test('the page: a terminal that is not there yet is asked for again for two minu
 
   assert.match(reconnect, /if \(!this\.retrying\) \{\n\s+this\.retrySince = 0;\n\s+this\.retries = 0;\n\s+this\.notice = '';\n\s+\}/);
   assert.match(reconnect, /leaving\.devLeaving = true;\n\s+\}\n\s+await leaving\?\.disconnect\(\);/);
-  assert.match(terminalVue, /<span>\{\{ error \|\| notice \|\| statusText \}\}<\/span>/);
+  assert.match(terminalVue, /<UiText[\s\S]{0,80}>[\s\n]*\{\{ error \|\| notice \|\| statusText \}\}[\s\n]*<\/UiText>/);
   // The resize on connect and on every fit is what it was: channel 4, the grid as JSON.
   assert.match(methodOf(terminalVue, '    sendResize() {'), /this\.send\(RESIZE \+ base64Encode\(JSON\.stringify\(\{ Width: Math\.floor\(cols\), Height: Math\.floor\(rows\) \}\)\)\);/);
 });

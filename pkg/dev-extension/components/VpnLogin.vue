@@ -9,9 +9,10 @@
  * Shown over every Dev page when something asked for the VPN while it was down (DevShell), and from the
  * Tools page's VPN card.
  */
-import DevModal from './DevModal.vue';
 import { LabeledInput } from '@components/Form/LabeledInput';
-import { Banner } from '@components/Banner';
+import {
+  Box, Stack, UiBanner, UiButton, UiIcon, UiLink, UiModal, UiText,
+} from '../ui';
 import { vpnLogin, vpnDismiss } from '../vpn';
 import { stamp } from '../automations';
 import { DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE } from '../config/constants';
@@ -19,7 +20,9 @@ import { DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE } from '../config/constants'
 export default {
   name: 'VpnLogin',
 
-  components: { DevModal, LabeledInput, Banner },
+  components: {
+    Box, LabeledInput, Stack, UiBanner, UiButton, UiIcon, UiLink, UiModal, UiText,
+  },
 
   props: {
     /** dev-api's /vpn answer. */
@@ -97,51 +100,57 @@ export default {
 </script>
 
 <template>
-  <DevModal
+  <UiModal
     title="Log in to the ECM VPN"
     size="medium"
     data-testid="vpn-login"
     @close="notNow"
   >
-    <div class="vpn-login">
-      <p
+    <Stack gap="4">
+      <Stack
         v-if="asks.length"
-        class="vpn-login__asks"
+        gap="1"
       >
-        Waiting for it:
-        <span
+        <UiText as="p">
+          Waiting for it:
+        </UiText>
+        <UiText
           v-for="ask in asks"
           :key="ask.who"
-          class="vpn-login__ask"
+          as="div"
         >
-          <strong>{{ ask.who }}</strong> <span class="text-muted">{{ stamp(ask.at) }}</span><template v-if="ask.reason"> - {{ ask.reason }}</template>
-        </span>
-      </p>
-      <p class="text-muted">
+          <UiText weight="bold">{{ ask.who }}</UiText>
+          <UiText tone="muted"> {{ stamp(ask.at) }}</UiText><template v-if="ask.reason"> - {{ ask.reason }}</template>
+        </UiText>
+      </Stack>
+      <UiText
+        as="p"
+        tone="muted"
+      >
         The lab's VPN ends every session after a day; one login reconnects every workspace.
         <template v-if="status.note && status.phase !== 'off'">
           Last: {{ status.note }}
         </template>
-      </p>
+      </UiText>
       <!--
         What the last read of the store said, beside the form rather than instead of it: that read can be
         older than the store, and a login reads the store again and answers with what it really lacks.
       -->
-      <Banner
+      <UiBanner
         v-if="missing.length"
         color="warning"
         data-testid="vpn-login-missing"
       >
-        <span>
+        <UiText>
           A login needs {{ missing.join(', ') }} in your secret store.
-          <router-link
+          <UiLink
             :to="settingsTo"
             @click="$emit('close')"
-          >Open Settings</router-link>
-        </span>
-      </Banner>
-      <form
-        class="vpn-login__form"
+          >Open Settings</UiLink>
+        </UiText>
+      </UiBanner>
+      <Box
+        as="form"
         @submit.prevent="submit"
       >
         <LabeledInput
@@ -153,52 +162,36 @@ export default {
           autocomplete="one-time-code"
           inputmode="numeric"
         />
-      </form>
-      <Banner
+      </Box>
+      <UiBanner
         v-if="error"
         color="error"
         :label="error"
       />
-    </div>
+    </Stack>
     <template #footer>
-      <button
-        type="button"
-        class="btn role-primary"
+      <UiButton
+        variant="primary"
         :disabled="busy || !otp.trim()"
         data-testid="vpn-login-submit"
         @click="submit"
       >
-        <i
+        <UiIcon
           v-if="busy"
-          class="icon icon-spinner icon-spin"
+          name="icon-spinner"
+          spin
+          size="sm"
         />
         {{ busy ? 'Connecting…' : 'Log in' }}
-      </button>
-      <button
-        type="button"
-        class="btn role-secondary"
+      </UiButton>
+      <UiButton
+        variant="secondary"
         :disabled="busy"
         data-testid="vpn-login-later"
         @click="notNow"
       >
         Not now
-      </button>
+      </UiButton>
     </template>
-  </DevModal>
+  </UiModal>
 </template>
-
-<style lang="scss" scoped>
-.vpn-login {
-  display:        flex;
-  flex-direction: column;
-  gap:            var(--dev-space-4, 12px);
-
-  p { margin: 0; }
-
-  &__asks {
-    display:        flex;
-    flex-direction: column;
-    gap:            2px;
-  }
-}
-</style>

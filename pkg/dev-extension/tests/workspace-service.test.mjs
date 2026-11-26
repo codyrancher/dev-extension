@@ -800,9 +800,11 @@ test('the routes are there, and the setups are pushed and swept', () => {
 
 test('the rail does not stretch an empty strip over its "No conversation" message', () => {
   const rail = read('components/WorkspaceRail.vue');
+  const tabsStart = rail.indexOf('<ConversationTabbed');
+  const tabsTag = rail.slice(tabsStart, rail.indexOf('>', tabsStart) + 1);
 
-  assert.match(rail, /class="workspace-rail__live-tabs"\s*\n\s*:class="\{ 'workspace-rail__live-tabs--empty': !railConversations\.length \}"/);
-  assert.match(rail, /&__live-tabs--empty \{\s*flex: 0 0 auto;\s*\}/);
+  assert.doesNotMatch(tabsTag, /\bfill\b/, 'ConversationTabbed does not flex-stretch over the empty state');
+  assert.match(rail, /<UiEmptyState\n\s+v-if="!railConversations\.length"\n\s+description="No conversation has been started in this workspace yet\."/);
 });
 
 /* ── What the review of this found ──────────────────────────────────────────────────────────── */

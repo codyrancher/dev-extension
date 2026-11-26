@@ -264,13 +264,15 @@ export function ensureImageFont() {
  * must agree about every pixel of type.
  */
 export function useImageFont(el) {
-  if (!el || typeof getComputedStyle !== 'function') {
+  const node = el?.$el || el;
+
+  if (!node || typeof getComputedStyle !== 'function') {
     return;
   }
   ensureImageFont();
-  const family = getComputedStyle(el).fontFamily || '';
+  const family = getComputedStyle(node).fontFamily || '';
 
   if (!family.includes(IMAGE_FONT)) {
-    el.style.fontFamily = `'${ IMAGE_FONT }', ${ family || 'sans-serif' }`;
+    node.style.fontFamily = `'${ IMAGE_FONT }', ${ family || 'sans-serif' }`;
   }
 }

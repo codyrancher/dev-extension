@@ -14,11 +14,9 @@ import {
   workspaceTools, startTool, stopTool, renewTool, toolHref, toolState, TOOLS, TOOLS_SHOWN
 } from '../tools';
 import { DEFAULT_LEASE_MINUTES } from '../config/constants';
-import DevModal from './DevModal';
-import Facts from './ui/Facts.vue';
-import Section from '../design/Section.vue';
-import Card from '../design/Card.vue';
-import Stack from '../design/Stack.vue';
+import {
+  Card, Row, Section, Stack, UiBadge, UiButton, UiChip, UiFacts, UiIcon, UiLink, UiModal, UiText,
+} from '../ui';
 import {
   previewState, shareWorkspace, rebuildPreview, removePreview, retargetPreview, preferredShareHost, agentShares,
 } from '../previews';
@@ -35,7 +33,7 @@ export default {
   name: 'WorkspaceTools',
 
   components: {
-    DevModal, Facts, Section, Card, Stack
+    Card, Row, Section, Stack, UiBadge, UiButton, UiChip, UiFacts, UiIcon, UiLink, UiModal, UiText,
   },
 
   props: {
@@ -613,6 +611,54 @@ export default {
         console.debug(`[tools] releasing the dev server: ${ e?.message || e }`); // eslint-disable-line no-console
       }
     },
+
+    siteTone(status) {
+      return status === 'serving' ? 'done' : status === 'building' ? 'attention' : status === 'failed' ? 'error' : 'muted';
+    },
+
+    siteFacts(site) {
+      const rows = [];
+
+      if (site.href) {
+        rows.push({ k: 'Address', v: site.href });
+      }
+      rows.push({ k: 'Talks to', v: site.whereName || site.where || 'nothing yet' });
+      if (site.status === 'failed' && site.state?.detail) {
+        rows.push({ k: 'Why', v: site.state.detail });
+      }
+
+      return rows;
+    },
+
+    liveFacts(live) {
+      const rows = [{ k: 'State', v: this.opened?.state || '' }];
+
+      if (live.build.build) {
+        rows.push({
+          k: 'Newest build',
+          v: `#${ live.build.build } ${ live.build.state }${ live.build.ms ? ` in ${ (live.build.ms / 1000).toFixed(1) } s` : '' }`,
+        });
+      }
+      if ((live.build.errors || []).length) {
+        const err = live.build.errors[0];
+
+        rows.push({
+          k: 'First error', slot: 'firstError', v: `${ err.file ? `${ err.file }: ` : '' }${ err.message }`
+        });
+      }
+
+      return rows;
+    },
+
+    toolFacts(toolRow) {
+      const rows = [{ k: 'State', v: toolRow.state }];
+
+      if (toolRow.href && toolRow.tool.ready) {
+        rows.push({ k: 'Address', v: toolRow.href });
+      }
+
+      return rows;
+    },
   },
 };
 </script>
@@ -625,58 +671,79 @@ export default {
     variant="label"
     tone="raised"
     title="Tools"
-    class="workspace-tools"
   >
     <!--
       One chip per thing: what it is, and whether it is up. Everything that can be DONE to one
       is behind the chip, in its own view - see `open`.
     -->
-    <div class="workspace-tools__rows">
-      <button
+    <Row
+      gap="2"
+      wrap
+    >
+      <UiChip
         v-for="entry in entries"
         :key="entry.id"
-        type="button"
-        class="workspace-tools__chip"
-        :class="{ 'workspace-tools__chip--up': entry.up }"
+        subtle
+        :selected="entry.up"
         :title="entry.what"
         @click="openEntry(entry)"
       >
-        <i
-          class="icon workspace-tools__icon"
-          :class="entry.icon"
+        <UiIcon
+          :name="entry.icon"
+          size="sm"
         />
-        <span class="workspace-tools__name">{{ entry.label }}</span>
-        <span class="workspace-tools__state">{{ entry.state }}</span>
-        <i
+        <UiText
+          size="sm"
+          :weight="entry.up ? 'semibold' : 'normal'"
+        >
+          {{ entry.label }}
+        </UiText>
+        <UiText
+          size="xs"
+          tone="muted"
+        >
+          {{ entry.state }}
+        </UiText>
+        <UiIcon
           v-if="busy === entry.kind || (entry.shares ? !!shareBusy : shareBusy === entry.kind)"
-          class="icon icon-spinner icon-spin"
+          name="icon-spinner"
+          spin
+          size="xs"
         />
-      </button>
-    </div>
+      </UiChip>
+    </Row>
 
     <!--
       One thing, and what can be done to it. The actions are full buttons here rather than the
       bar's small links: there is room for them, and a Release that takes a public address down
       should not be the same weight as a label.
     -->
-    <DevModal
+    <UiModal
       v-if="opened"
       :title="opened.label"
       @close="closeEntry"
     >
       <!-- Picking the Rancher is a step inside this view, not a second window over it. -->
-      <div
+      <Stack
         v-if="picking"
-        class="workspace-tools__panel"
+        gap="4"
       >
-        <p class="workspace-tools__what">Which Rancher should this build talk to?</p>
-        <p
+        <UiText
+          as="p"
+          size="sm"
+          tone="muted"
+        >
+          Which Rancher should this build talk to?
+        </UiText>
+        <UiText
           v-if="!ranchers.length"
-          class="workspace-tools__empty"
+          as="p"
+          size="sm"
+          tone="muted"
         >
           No Rancher is ready to point at. This Rancher is always an option once the page has
           read it; an instance appears here when it is up.
-        </p>
+        </UiText>
         <Stack
           v-else
           gap="3"
@@ -692,20 +759,31 @@ export default {
             :disabled="!!shareBusy"
             @click="chose(r.url)"
           >
-            <span class="workspace-tools__choice-name">{{ r.name }}</span>
-            <span class="workspace-tools__choice-url">{{ r.url }}</span>
+            <UiText weight="semibold">
+              {{ r.name }}
+            </UiText>
+            <UiText
+              size="sm"
+              tone="muted"
+              mono
+            >
+              {{ r.url }}
+            </UiText>
           </Card>
         </Stack>
-        <div class="workspace-tools__actions">
-          <button
-            type="button"
-            class="btn role-secondary btn-sm"
+        <Row
+          gap="2"
+          wrap
+        >
+          <UiButton
+            variant="secondary"
+            size="small"
             @click="picking = ''"
           >
             Cancel
-          </button>
-        </div>
-      </div>
+          </UiButton>
+        </Row>
+      </Stack>
 
       <!--
         Every static site this workspace shares, one row each: what it is, whether it is up, where
@@ -713,11 +791,17 @@ export default {
         built, rebuilt, pointed at another Rancher and released here; an agent's is listed with
         its address and managed where it was made.
       -->
-      <div
+      <Stack
         v-else-if="opened.shares"
-        class="workspace-tools__panel"
+        gap="4"
       >
-        <p class="workspace-tools__what">{{ opened.what }}</p>
+        <UiText
+          as="p"
+          size="sm"
+          tone="muted"
+        >
+          {{ opened.what }}
+        </UiText>
         <Stack gap="4">
           <Section
             v-for="site in shareRows"
@@ -729,84 +813,91 @@ export default {
             :data-testid="`static-site-${ site.kind }`"
           >
             <template #actions>
-              <span
-                class="workspace-tools__site-state"
-                :class="`workspace-tools__site-state--${ site.status }`"
-              >{{ site.statusText }}</span>
+              <UiBadge
+                :tone="siteTone(site.status)"
+                size="xs"
+              >
+                {{ site.statusText }}
+              </UiBadge>
             </template>
-            <Facts
-              v-if="site.up"
-            >
-              <template v-if="site.href">
-                <dt>Address</dt>
-                <dd>
-                  <a
+            <Stack gap="3">
+              <UiFacts
+                v-if="site.up"
+                :rows="siteFacts(site)"
+              >
+                <template #[`value:Address`]="{ row }">
+                  <UiLink
+                    :href="row.v"
+                    external
+                  >
+                    {{ row.v }}
+                  </UiLink>
+                </template>
+              </UiFacts>
+              <UiText
+                v-else
+                as="p"
+                size="sm"
+                tone="muted"
+              >
+                {{ site.what }}.
+              </UiText>
+              <Row
+                gap="2"
+                wrap
+              >
+                <template v-if="site.up">
+                  <UiLink
+                    v-if="site.href"
                     :href="site.href"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >{{ site.href }}</a>
-                </dd>
-              </template>
-              <dt>Talks to</dt>
-              <dd>{{ site.whereName || site.where || 'nothing yet' }}</dd>
-              <template v-if="site.status === 'failed' && site.state?.detail">
-                <dt>Why</dt>
-                <dd>{{ site.state.detail }}</dd>
-              </template>
-            </Facts>
-            <p
-              v-else
-              class="workspace-tools__what"
-            >
-              {{ site.what }}.
-            </p>
-            <div class="workspace-tools__actions">
-              <template v-if="site.up">
-                <a
-                  v-if="site.href"
-                  :href="site.href"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="btn role-primary btn-sm"
-                >Open</a>
-                <button
-                  type="button"
-                  class="btn role-secondary btn-sm"
+                    external
+                  >
+                    <UiButton
+                      variant="primary"
+                      size="small"
+                    >
+                      Open
+                    </UiButton>
+                  </UiLink>
+                  <UiButton
+                    variant="secondary"
+                    size="small"
+                    :disabled="!!shareBusy"
+                    title="Build it again from the branch as it is now."
+                    @click="rebuild(site.kind)"
+                  >
+                    {{ shareBusy === site.kind ? 'Working…' : 'Rebuild' }}
+                  </UiButton>
+                  <UiButton
+                    variant="secondary"
+                    size="small"
+                    :disabled="!!shareBusy"
+                    title="Point it at another Rancher. A build is routed for its target, so this rebuilds it."
+                    @click="picking = site.kind"
+                  >
+                    Point at another Rancher
+                  </UiButton>
+                  <UiButton
+                    variant="secondary"
+                    size="small"
+                    :disabled="!!shareBusy"
+                    title="Take this site down."
+                    @click="unshare(site.kind)"
+                  >
+                    Release
+                  </UiButton>
+                </template>
+                <UiButton
+                  v-else
+                  variant="primary"
+                  size="small"
                   :disabled="!!shareBusy"
-                  title="Build it again from the branch as it is now."
-                  @click="rebuild(site.kind)"
-                >
-                  {{ shareBusy === site.kind ? 'Working…' : 'Rebuild' }}
-                </button>
-                <button
-                  type="button"
-                  class="btn role-secondary btn-sm"
-                  :disabled="!!shareBusy"
-                  title="Point it at another Rancher. A build is routed for its target, so this rebuilds it."
                   @click="picking = site.kind"
                 >
-                  Point at another Rancher
-                </button>
-                <button
-                  type="button"
-                  class="btn role-secondary btn-sm workspace-tools__danger"
-                  :disabled="!!shareBusy"
-                  title="Take this site down."
-                  @click="unshare(site.kind)"
-                >
-                  Release
-                </button>
-              </template>
-              <button
-                v-else
-                type="button"
-                class="btn role-primary btn-sm"
-                :disabled="!!shareBusy"
-                @click="picking = site.kind"
-              >
-                {{ shareBusy === site.kind ? 'Building…' : 'Build and share' }}
-              </button>
-            </div>
+                  {{ shareBusy === site.kind ? 'Building…' : 'Build and share' }}
+                </UiButton>
+              </Row>
+            </Stack>
           </Section>
           <Section
             v-for="a in agentMade"
@@ -818,54 +909,81 @@ export default {
             data-testid="static-site-agent"
           >
             <template #actions>
-              <span class="workspace-tools__site-state">made by the agent</span>
+              <UiBadge
+                tone="muted"
+                size="xs"
+              >
+                made by the agent
+              </UiBadge>
             </template>
-            <Facts>
-              <dt>Address</dt>
-              <dd>
-                <a
-                  v-if="a.url"
+            <Stack gap="3">
+              <UiFacts :rows="[{ k: 'Address', v: a.url || '' }]">
+                <template #[`value:Address`]="{ row }">
+                  <UiLink
+                    v-if="row.v"
+                    :href="row.v"
+                    external
+                  >
+                    {{ row.v }}
+                  </UiLink>
+                  <UiText
+                    v-else
+                    tone="muted"
+                  >
+                    no public name yet
+                  </UiText>
+                </template>
+              </UiFacts>
+              <UiText
+                as="p"
+                size="sm"
+                tone="muted"
+              >
+                Built with the rancher-share skill and managed where it was made: ask the agent to
+                rebuild it or take it down.
+              </UiText>
+              <Row
+                v-if="a.url"
+                gap="2"
+                wrap
+              >
+                <UiLink
                   :href="a.url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >{{ a.url }}</a>
-                <span v-else>no public name yet</span>
-              </dd>
-            </Facts>
-            <p class="workspace-tools__what">
-              Built with the rancher-share skill and managed where it was made: ask the agent to
-              rebuild it or take it down.
-            </p>
-            <div
-              v-if="a.url"
-              class="workspace-tools__actions"
-            >
-              <a
-                :href="a.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="btn role-primary btn-sm"
-              >Open</a>
-            </div>
+                  external
+                >
+                  <UiButton
+                    variant="primary"
+                    size="small"
+                  >
+                    Open
+                  </UiButton>
+                </UiLink>
+              </Row>
+            </Stack>
           </Section>
         </Stack>
-      </div>
+      </Stack>
 
       <!-- The workspace's own dev server: the one thing that can be done to it. -->
-      <div
+      <Stack
         v-else-if="opened.self"
-        class="workspace-tools__panel"
+        gap="4"
       >
-        <p class="workspace-tools__what">{{ opened.what }}</p>
-        <Facts>
-          <dt>State</dt>
-          <dd>{{ opened.state }}</dd>
-        </Facts>
-        <div class="workspace-tools__actions">
-          <button
-            type="button"
-            class="btn btn-sm"
-            :class="opened.up ? 'role-secondary workspace-tools__danger' : 'role-primary'"
+        <UiText
+          as="p"
+          size="sm"
+          tone="muted"
+        >
+          {{ opened.what }}
+        </UiText>
+        <UiFacts :rows="[{ k: 'State', v: opened.state }]" />
+        <Row
+          gap="2"
+          wrap
+        >
+          <UiButton
+            :variant="opened.up ? 'secondary' : 'primary'"
+            size="small"
             :disabled="busy === 'self'"
             :title="opened.up
               ? 'Stop this workspace\'s dev server and keep it stopped, freeing about 2 GB.'
@@ -873,266 +991,130 @@ export default {
             @click="toggleSelf"
           >
             {{ busy === 'self' ? 'Working…' : opened.up ? 'Stop the dev server' : 'Start the dev server' }}
-          </button>
-        </div>
-      </div>
+          </UiButton>
+        </Row>
+      </Stack>
 
       <!--
         The live build, on the workspace it runs on: what it is doing, and Open live tab. It is always on, so there is
         nothing to start, stop or renew.
       -->
-      <div
+      <Stack
         v-else-if="opened.live"
-        class="workspace-tools__panel"
+        gap="4"
         data-testid="live-slot"
       >
-        <p class="workspace-tools__what">{{ opened.what }}</p>
-        <Facts>
-          <dt>State</dt>
-          <dd data-testid="live-slot-state">{{ opened.state }}</dd>
-          <template v-if="opened.live.build.build">
-            <dt>Newest build</dt>
-            <dd>#{{ opened.live.build.build }} {{ opened.live.build.state }}<template v-if="opened.live.build.ms"> in {{ (opened.live.build.ms / 1000).toFixed(1) }} s</template></dd>
+        <UiText
+          as="p"
+          size="sm"
+          tone="muted"
+        >
+          {{ opened.what }}
+        </UiText>
+        <UiFacts :rows="liveFacts(opened.live)">
+          <template #[`value:State`]="{ row }">
+            <UiText data-testid="live-slot-state">
+              {{ row.v }}
+            </UiText>
           </template>
-          <template v-if="(opened.live.build.errors || []).length">
-            <dt>First error</dt>
-            <dd class="workspace-tools__live-error">{{ opened.live.build.errors[0].file ? `${ opened.live.build.errors[0].file }: ` : '' }}{{ opened.live.build.errors[0].message }}</dd>
+          <template #value:firstError="{ row }">
+            <UiText
+              size="sm"
+              mono
+            >
+              {{ row.v }}
+            </UiText>
           </template>
-        </Facts>
-        <div class="workspace-tools__actions">
-          <button
+        </UiFacts>
+        <Row
+          gap="2"
+          wrap
+        >
+          <UiButton
             v-if="opened.live.build.serving"
-            type="button"
-            class="btn role-primary btn-sm"
+            variant="primary"
+            size="small"
             data-testid="live-slot-open"
             @click="openLiveTab"
           >
             Open live tab
-          </button>
-        </div>
-      </div>
+          </UiButton>
+        </Row>
+      </Stack>
 
       <!-- A leased tool: whether it is attached, and the lease. -->
-      <div
+      <Stack
         v-else-if="opened.tool"
-        class="workspace-tools__panel"
+        gap="4"
       >
-        <p class="workspace-tools__what">{{ opened.what }}</p>
-        <Facts>
-          <dt>State</dt>
-          <dd>{{ opened.tool.state }}</dd>
-          <template v-if="opened.tool.href && opened.tool.tool.ready">
-            <dt>Address</dt>
-            <dd>
-              <a
-                :href="opened.tool.href"
-                target="_blank"
-                rel="noopener noreferrer"
-              >{{ opened.tool.href }}</a>
-            </dd>
+        <UiText
+          as="p"
+          size="sm"
+          tone="muted"
+        >
+          {{ opened.what }}
+        </UiText>
+        <UiFacts :rows="toolFacts(opened.tool)">
+          <template #[`value:Address`]="{ row }">
+            <UiLink
+              :href="row.v"
+              external
+            >
+              {{ row.v }}
+            </UiLink>
           </template>
-        </Facts>
-        <div class="workspace-tools__actions">
-          <a
+        </UiFacts>
+        <Row
+          gap="2"
+          wrap
+        >
+          <UiLink
             v-if="opened.tool.href && opened.tool.tool.ready"
             :href="opened.tool.href"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="btn role-primary btn-sm"
-          >Open</a>
+            external
+          >
+            <UiButton
+              variant="primary"
+              size="small"
+            >
+              Open
+            </UiButton>
+          </UiLink>
           <!--
             The shared browser has nothing to attach or release: it is one Chromium for every
             workspace, and it costs nothing when nobody is driving it.
           -->
           <template v-if="opened.tool.tool.running && !opened.tool.tool.shared">
-            <button
-              type="button"
-              class="btn role-secondary btn-sm"
+            <UiButton
+              variant="secondary"
+              size="small"
               :disabled="!!busy"
               :title="`Another ${ leaseMinutes() } minutes, for work that is not finished.`"
               @click="extend(opened.kind)"
             >
               Renew the lease
-            </button>
-            <button
-              type="button"
-              class="btn role-secondary btn-sm workspace-tools__danger"
+            </UiButton>
+            <UiButton
+              variant="secondary"
+              size="small"
               :disabled="!!busy"
               title="Give it back now. Everything it was holding goes with it."
               @click="release(opened.kind)"
             >
               Release
-            </button>
+            </UiButton>
           </template>
-          <button
+          <UiButton
             v-else-if="!opened.tool.tool.running"
-            type="button"
-            class="btn role-primary btn-sm"
+            variant="primary"
+            size="small"
             :disabled="!!busy"
             @click="attach(opened.kind)"
           >
             {{ busy === opened.kind ? 'Attaching…' : 'Attach' }}
-          </button>
-        </div>
-      </div>
-    </DevModal>
+          </UiButton>
+        </Row>
+      </Stack>
+    </UiModal>
   </Section>
 </template>
-
-<style lang="scss" scoped>
-/*
- * Everything in the dialogs is styled at the TOP LEVEL rather than inside `.workspace-tools`.
- *
- * DevModal teleports its content to <body>, so the dialog is not a descendant of this
- * component's root element: a selector nested under `.workspace-tools` compiles to
- * `.workspace-tools .workspace-tools__choice-name` and matches nothing once the node has moved.
- * Scoping still works - Vue puts the scope attribute on the teleported nodes too - it is only
- * the ancestor that is gone.
- *
- * This was unstyled on first ship, and what that looks like is the name and the address run
- * together into "This Rancherhttps://rancher.ourhome.dev" with a list bullet beside it.
- */
-.workspace-tools__choice-name {
-  font-weight: 600;
-  font-size:   14px;
-}
-
-.workspace-tools__choice-url {
-  color:       var(--muted);
-  font-size:   12px;
-  font-family: monospace;
-  word-break:  break-all;
-}
-
-.workspace-tools__empty {
-  margin:    0;
-  color:     var(--muted);
-  font-size: 13px;
-}
-
-.workspace-tools {
-  // The things, beside the caption: they wrap rather than scroll, so a narrow window gets two
-  // lines and not a clipped fourth tool.
-  &__rows {
-    display:   flex;
-    flex-wrap: wrap;
-    gap:       4px 8px;
-    min-width: 0;
-  }
-
-  /*
-   * One thing, as a chip you can press.
-   *
-   * It is a button because the whole of it is: the bar says what there is and the press says
-   * "tell me about this one". The row it replaces carried its own actions as small links - up
-   * to five on a share - so pressing anywhere between them did nothing and a bar of four things
-   * was seventeen controls wrapping onto a second line.
-   */
-  &__chip {
-    display:       flex;
-    align-items:   center;
-    gap:           8px;
-    min-height:    0;
-    padding:       4px 10px;
-    border:        1px solid transparent;
-    border-radius: var(--r-sm);
-    background:    transparent;
-    color:         var(--input-label);
-    font-size:     12px;
-    // Its own, not Rancher's 40px button line-height, which made each chip a 50px slab.
-    line-height:   1.3;
-    text-align:    left;
-    cursor:        pointer;
-
-    &:hover,
-    &:focus-visible {
-      border-color: var(--border);
-      background:   var(--box-bg);
-      color:        var(--body-text);
-    }
-
-    // Up is the state worth reading off the bar at a glance, because it is the one that is
-    // costing something - a node's cores, or a public address.
-    &--up {
-      color: var(--body-text);
-
-      .workspace-tools__name { font-weight: 600; }
-    }
-  }
-
-  &__icon {
-    font-size:  14px;
-    width:      16px;
-    text-align: center;
-  }
-
-  &__state {
-    overflow:      hidden;
-    text-overflow: ellipsis;
-    white-space:   nowrap;
-    opacity:       .8;
-  }
-}
-
-/*
- * One entry's view. At the TOP LEVEL for the reason the chooser above is - DevModal teleports
- * to <body>, so a selector nested under `.workspace-tools` compiles to
- * `.workspace-tools .workspace-tools__panel` and matches nothing once the node has moved.
- */
-.workspace-tools__panel {
-  display:        flex;
-  flex-direction: column;
-  gap:            16px;
-  min-width:      min(460px, 80vw);
-}
-
-.workspace-tools__what {
-  margin:    0;
-  color:     var(--muted);
-  font-size: 13px;
-}
-
-.workspace-tools__actions {
-  display:   flex;
-  flex-wrap: wrap;
-  gap:       8px;
-}
-
-/* A static site's state, at the end of its title row. Top level, as above. */
-.workspace-tools__site-state {
-  padding:       1px 8px;
-  border-radius: 10px;
-  font-size:     11px;
-  color:         var(--muted);
-  border:        1px solid var(--border);
-
-  &--serving {
-    color:        var(--success);
-    border-color: var(--success);
-  }
-
-  &--building {
-    color:        var(--warning);
-    border-color: var(--warning);
-  }
-
-  &--failed {
-    color:        var(--error);
-    border-color: var(--error);
-  }
-}
-
-/* The build's first error: a compiler's message, kept to its lines. Top level, as above. */
-.workspace-tools__live-error {
-  font-family: monospace;
-  font-size:   12px;
-  white-space: pre-wrap;
-  word-break:  break-word;
-}
-
-/* Taking a public address down is not the same weight as opening it. */
-.workspace-tools__danger {
-  color:        var(--error);
-  border-color: var(--error);
-}
-</style>

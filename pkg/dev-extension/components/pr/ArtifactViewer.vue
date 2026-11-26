@@ -11,14 +11,30 @@
 // numbered, and a file that is none of those named and sized with a way to take it away. Text
 // can also be edited here, when the caller says how it is saved.
 import CodeMirror from '@shell/components/CodeMirror';
-import DevDialog from '../DevDialog.vue';
-import DevModal from '../DevModal.vue';
 import VideoPlayer from '../VideoPlayer.vue';
 import ZoomStage from '../ZoomStage.vue';
 import ask from '../ask';
 import { artifactKind, artifactLanguage, editorMode, isTextKind, looksBinary, sizeDisplay } from '../../artifact-kind';
 import { highlight } from '../../highlight';
 import { renderMarkdown } from '../../chat';
+import {
+  Box,
+  Row,
+  UiBanner,
+  UiButton,
+  UiCode,
+  UiDialog,
+  UiEmptyState,
+  UiFrame,
+  UiIcon,
+  UiImage,
+  UiLink,
+  UiLoading,
+  UiMedia,
+  UiModal,
+  UiRichText,
+  UiText,
+} from '../../ui';
 
 /** How much text is drawn. More than this is shown in part, and is not offered for editing. */
 const TEXT_MAX = 400_000;
@@ -40,7 +56,25 @@ export default {
   name: 'ArtifactViewer',
 
   components: {
-    CodeMirror, DevDialog, DevModal, VideoPlayer, ZoomStage
+    Box,
+    CodeMirror,
+    Row,
+    UiBanner,
+    UiButton,
+    UiCode,
+    UiDialog,
+    UiEmptyState,
+    UiFrame,
+    UiIcon,
+    UiImage,
+    UiLink,
+    UiLoading,
+    UiMedia,
+    UiModal,
+    UiRichText,
+    UiText,
+    VideoPlayer,
+    ZoomStage,
   },
 
   mixins: [ask],
@@ -313,189 +347,225 @@ export default {
 </script>
 
 <template>
-  <DevModal
+  <UiModal
     size="large"
     :title="name"
     @close="close"
   >
     <template #title>
-      <span class="artifact-viewer__name">{{ name }}</span>
-      <span
-        v-if="caption"
-        class="artifact-viewer__caption"
-      >{{ caption }}</span>
+      <Row
+        :gap="2"
+        align="center"
+      >
+        <UiText
+          mono
+          weight="semibold"
+          truncate
+        >
+          {{ name }}
+        </UiText>
+        <UiText
+          v-if="caption"
+          size="sm"
+          tone="muted"
+          truncate
+        >
+          {{ caption }}
+        </UiText>
+      </Row>
     </template>
     <template #head>
-      <span
-        v-if="sizeDisplay"
-        class="artifact-viewer__size"
-      >{{ sizeDisplay }}</span>
-      <template v-if="editing">
-        <span
-          v-if="saving"
-          class="artifact-viewer__note"
-        >Saving…</span>
-        <span
-          v-else-if="savedAt && !dirty"
-          class="artifact-viewer__note artifact-viewer__note--ok"
-        >Saved</span>
-        <button
-          type="button"
-          class="artifact-viewer__btn artifact-viewer__btn--primary"
-          :disabled="!dirty || saving"
-          title="Save (Ctrl+S)"
-          @click="commit()"
+      <Row
+        :gap="2"
+        align="center"
+      >
+        <UiText
+          v-if="sizeDisplay"
+          size="xs"
+          tone="muted"
         >
-          Save
-        </button>
-        <button
-          type="button"
-          class="artifact-viewer__btn"
-          :disabled="saving"
-          @click="stopEditing"
-        >
-          {{ dirty ? 'Discard' : 'Done' }}
-        </button>
-      </template>
-      <template v-else>
-        <span
-          v-if="renderable && !loading && !error"
-          class="artifact-viewer__modes"
-          role="group"
-          aria-label="How to show the file"
-        >
-          <button
-            v-for="m in ['rendered', 'source']"
-            :key="m"
-            type="button"
-            class="artifact-viewer__btn"
-            :class="{ 'artifact-viewer__btn--on': mode === m }"
-            :aria-pressed="mode === m"
-            @click="mode = m"
+          {{ sizeDisplay }}
+        </UiText>
+        <template v-if="editing">
+          <UiText
+            v-if="saving"
+            size="xs"
+            tone="muted"
           >
-            {{ m === 'rendered' ? 'Rendered' : 'Source' }}
-          </button>
-        </span>
-        <button
-          v-if="isImage && scale !== 1"
-          type="button"
-          class="artifact-viewer__btn"
-          @click="resetZoom"
-        >
-          Reset zoom
-        </button>
-        <button
-          v-if="canEdit"
-          type="button"
-          class="artifact-viewer__btn"
-          @click="edit"
-        >
-          <i
-            class="icon icon-edit"
-            aria-hidden="true"
-          /> Edit
-        </button>
-        <a
-          v-if="!error"
-          :href="src"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="artifact-viewer__btn"
-        >Open in a tab</a>
-      </template>
-  </template>
-    <div
+            Saving…
+          </UiText>
+          <UiText
+            v-else-if="savedAt && !dirty"
+            size="xs"
+            tone="success"
+          >
+            Saved
+          </UiText>
+          <UiButton
+            variant="primary"
+            size="sm"
+            :disabled="!dirty || saving"
+            title="Save (Ctrl+S)"
+            @click="commit()"
+          >
+            Save
+          </UiButton>
+          <UiButton
+            variant="secondary"
+            size="sm"
+            :disabled="saving"
+            @click="stopEditing"
+          >
+            {{ dirty ? 'Discard' : 'Done' }}
+          </UiButton>
+        </template>
+        <template v-else>
+          <Row
+            v-if="renderable && !loading && !error"
+            :gap="1"
+            role="group"
+            aria-label="How to show the file"
+          >
+            <UiButton
+              v-for="m in ['rendered', 'source']"
+              :key="m"
+              :variant="mode === m ? 'primary' : 'secondary'"
+              size="sm"
+              :aria-pressed="mode === m"
+              @click="mode = m"
+            >
+              {{ m === 'rendered' ? 'Rendered' : 'Source' }}
+            </UiButton>
+          </Row>
+          <UiButton
+            v-if="isImage && scale !== 1"
+            variant="secondary"
+            size="sm"
+            @click="resetZoom"
+          >
+            Reset zoom
+          </UiButton>
+          <UiButton
+            v-if="canEdit"
+            variant="secondary"
+            size="sm"
+            @click="edit"
+          >
+            <UiIcon
+              name="edit"
+              size="xs"
+            />
+            Edit
+          </UiButton>
+          <UiLink
+            v-if="!error"
+            :href="src"
+            external
+          >
+            Open in a tab
+          </UiLink>
+        </template>
+      </Row>
+    </template>
+
+    <UiBanner
       v-if="editing && (conflict || saveError)"
-      class="artifact-viewer__bar"
-      role="alert"
+      tone="error"
     >
-      <template v-if="conflict">
-        <span>This file changed in the workspace after you opened it. Saving would replace what is there now.</span>
-        <button
-          type="button"
-          class="artifact-viewer__btn"
+      <Row
+        v-if="conflict"
+        :gap="2"
+        align="center"
+        wrap
+      >
+        <UiText size="sm">
+          This file changed in the workspace after you opened it. Saving would replace what is there now.
+        </UiText>
+        <UiButton
+          variant="secondary"
+          size="sm"
           :disabled="saving"
           @click="commit(true)"
         >
           Save over it
-        </button>
-        <button
-          type="button"
-          class="artifact-viewer__btn"
+        </UiButton>
+        <UiButton
+          variant="secondary"
+          size="sm"
           :disabled="saving"
           @click="reload"
         >
           Drop my changes and reload
-        </button>
-      </template>
-      <span v-else>{{ saveError }}</span>
-    </div>
-    <div
-      class="artifact-viewer__body artifact-code"
-      :class="{
-        'artifact-viewer__body--text': !loading && !error && !isMedia,
-      }"
+        </UiButton>
+      </Row>
+      <UiText
+        v-else
+        size="sm"
+      >
+        {{ saveError }}
+      </UiText>
+    </UiBanner>
+
+    <Box
+      fill
+      scroll="both"
+      :tone="!loading && !error && !isMedia ? 'surface' : 'sunk'"
     >
-      <div
+      <UiLoading
         v-if="loading"
-        class="artifact-viewer__state"
-      >
-        <i class="icon icon-spinner icon-spin" /> Loading
-      </div>
-      <div
+        label="Loading"
+      />
+      <UiEmptyState
         v-else-if="error"
-        class="artifact-viewer__state artifact-viewer__state--error"
-      >
-        {{ error }}
-      </div>
+        :title="error"
+      />
       <!-- A screenshot of a whole dashboard is opened to read one corner of it. See ZoomStage. -->
       <ZoomStage
         v-else-if="isImage"
         ref="zoom"
         @zoom="scale = $event"
       >
-        <img
+        <UiImage
           :src="objectUrl"
           :alt="name"
-          draggable="false"
-        >
+          fit="contain"
+          radius="none"
+          :draggable="false"
+        />
       </ZoomStage>
       <!-- The one player, as everywhere a recording plays. See VideoPlayer. -->
       <VideoPlayer
         v-else-if="isVideo"
         :src="objectUrl"
-        class="artifact-viewer__video"
         autoplay
       />
-      <audio
+      <UiMedia
         v-else-if="isAudio"
+        kind="audio"
         :src="objectUrl"
         controls
       />
-      <iframe
+      <UiFrame
         v-else-if="isPdf"
         :src="objectUrl"
-        class="artifact-viewer__pdf"
         title="PDF"
+        fill
       />
-      <div
+      <UiEmptyState
         v-else-if="binary"
-        class="artifact-viewer__state artifact-viewer__nopreview"
+        icon="file"
+        :title="`${ baseName } is not something that can be shown here${ sizeDisplay ? ' (' + sizeDisplay + ')' : '' }.`"
       >
-        <i
-          class="icon icon-file"
-          aria-hidden="true"
-        />
-        <span>{{ baseName }} is not something that can be shown here{{ sizeDisplay ? ` (${ sizeDisplay })` : '' }}.</span>
-        <a
+        <UiLink
           :href="src"
           :download="baseName"
-          class="artifact-viewer__btn"
-        >Download</a>
-      </div>
-      <div
+        >
+          Download
+        </UiLink>
+      </UiEmptyState>
+      <Box
         v-else-if="editing"
-        class="artifact-viewer__editor"
+        fill
       >
         <CodeMirror
           :value="draft"
@@ -503,242 +573,51 @@ export default {
           @onInput="draft = $event"
           @onReady="$event.focus()"
         />
-      </div>
-      <div
+      </Box>
+      <Box
         v-else-if="showPage && kind === 'markdown'"
-        class="artifact-viewer__md"
-        v-html="markdown"
-      />
+        pad="4"
+        scroll="y"
+        fill
+      >
+        <UiRichText :html="markdown" />
+      </Box>
       <!--
         An agent's HTML, drawn but not run: the empty `sandbox` gives the frame an origin of
         its own with no scripts, no forms and no way to navigate this page.
       -->
-      <iframe
+      <UiFrame
         v-else-if="showPage"
         :srcdoc="text"
         sandbox=""
-        class="artifact-viewer__html"
         :title="name"
+        fill
       />
-      <div
+      <Box
         v-else
-        class="artifact-viewer__source"
+        pad="3"
+        scroll="both"
+        fill
       >
-        <pre
-          class="artifact-viewer__gutter"
-          aria-hidden="true"
-        >{{ lineNumbers }}</pre>
-        <pre class="artifact-viewer__text"><code
-          class="hljs"
-          v-html="code"
-        /></pre>
-      </div>
-    </div>
-    <DevDialog
+        <Row
+          :gap="3"
+          align="start"
+        >
+          <UiCode block>
+            {{ lineNumbers }}
+          </UiCode>
+          <UiRichText
+            :html="code"
+            mono
+          />
+        </Row>
+      </Box>
+    </Box>
+    <UiDialog
       v-if="asking"
       v-bind="asking.question"
       @confirm="asking.answer(true, $event)"
       @cancel="asking.answer(false)"
     />
-  </DevModal>
+  </UiModal>
 </template>
-
-<style lang="scss" src="../hljs-theme.scss"></style>
-
-<style lang="scss" scoped>
-.artifact-viewer {
-  &__name { font-family: monospace; font-size: 13px; font-weight: 600; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  &__caption { color: var(--muted); font-size: 12px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  &__size { color: var(--muted); font-size: 12px; white-space: nowrap; }
-
-  // A phone has room for the name and the controls; what the file is called by the agent waits.
-  @media (max-width: 760px) {
-    &__caption, &__size { display: none; }
-  }
-
-  &__btn {
-    min-height:      0;
-    height:          26px;
-    padding:         0 10px;
-    border-radius: var(--r-sm);
-    border:          1px solid var(--border);
-    background:      transparent;
-    color:           var(--body-text);
-    font-size:       12px;
-    line-height:     24px;
-    text-decoration: none;
-    cursor:          pointer;
-
-    &:hover { border-color: var(--link); color: var(--link); }
-  }
-
-
-  &__body {
-    flex:            1 1 auto;
-    min-height:      0;
-    overflow:        auto;
-    display:         flex;
-    align-items:     center;
-    justify-content: center;
-    background:      #111;
-  }
-
-  &__video { max-width: 100%; max-height: 100%; }
-  &__pdf { width: 100%; height: 100%; border: 0; background: #fff; }
-
-  /* Text of any kind fills the panel from its top-left, on the page's own background. */
-  &__body--text {
-    align-items:     stretch;
-    justify-content: flex-start;
-    background:      var(--body-bg);
-  }
-
-  /* Source: the gutter and the code scroll together, so a number stays beside its line. */
-  &__source {
-    display:     flex;
-    align-items: flex-start;
-    flex:        1 1 auto;
-    min-width:   0;
-    overflow:    auto;
-    font-family: var(--font-family-mono, monospace);
-    font-size:   12px;
-    line-height: 1.5;
-  }
-
-  &__gutter,
-  &__text {
-    margin:      0;
-    padding:     14px 0;
-    border:      0;
-    background:  transparent;
-    font:        inherit;
-    white-space: pre;
-  }
-
-  &__gutter {
-    position:    sticky;
-    left:        0;
-    flex:        0 0 auto;
-    padding:     14px 10px 14px 14px;
-    border-right: 1px solid var(--border);
-    background:  var(--body-bg);
-    color:       var(--muted);
-    text-align:  right;
-    user-select: none;
-  }
-
-  &__text {
-    flex:    1 0 auto;
-    padding: 14px 18px;
-    color:   var(--body-text);
-
-    code {
-      padding:    0;
-      border:     0;
-      background: transparent;
-      font:       inherit;
-    }
-  }
-
-  &__md {
-    flex:        1 1 auto;
-    min-width:   0;
-    padding:     18px 28px 28px;
-    overflow:    auto;
-    font-size:   14px;
-    line-height: 1.55;
-
-    :deep(*) { max-width: 900px; }
-    :deep(h1), :deep(h2), :deep(h3), :deep(h4), :deep(h5), :deep(h6) { margin: 18px 0 8px; line-height: 1.25; font-weight: 600; }
-    :deep(h1) { font-size: 22px; } :deep(h2) { font-size: 19px; } :deep(h3) { font-size: 16px; } :deep(h4), :deep(h5), :deep(h6) { font-size: 14px; }
-    :deep(h1:first-child), :deep(h2:first-child), :deep(h3:first-child) { margin-top: 0; }
-    :deep(p) { margin: 0 0 10px; }
-    :deep(ul), :deep(ol) { margin: 0 0 10px; padding-left: 22px; }
-    :deep(li) { margin: 2px 0; }
-    :deep(code) { font-size: 12px; background: var(--box-bg); padding: 1px 4px; border-radius: var(--dev-r-xs); }
-    :deep(pre) { background: var(--box-bg); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 8px 10px; overflow-x: auto; }
-    :deep(pre code) { display: block; background: transparent; padding: 0; border: 0; }
-    :deep(table) { border-collapse: collapse; margin: 0 0 10px; }
-    :deep(th), :deep(td) { border: 1px solid var(--border); padding: 4px 8px; }
-    :deep(blockquote) { margin: 0 0 10px; padding-left: 10px; border-left: 3px solid var(--border); color: var(--muted); }
-    :deep(hr) { border: 0; border-top: 1px solid var(--border); margin: 12px 0; }
-  }
-
-  &__html { flex: 1 1 auto; width: 100%; border: 0; background: #fff; }
-
-  /*
-   * The dashboard's own editor, made to fill the panel: it is built to sit in a form at the
-   * height of its content, with a margin under it for a hint this has no room for.
-   */
-  &__editor {
-    flex:      1 1 auto;
-    min-width: 0;
-    min-height: 0;
-
-    :deep(.code-mirror) { height: 100%; margin: 0; }
-    :deep(.code-mirror > div) { height: 100%; }
-    :deep(.codemirror-container) { height: 100%; }
-    :deep(.code-mirror .codemirror-container .CodeMirror) { height: 100%; font-size: 12px; }
-    :deep(.escape-text) { display: none; }
-  }
-
-  &__modes {
-    display: inline-flex;
-
-    .artifact-viewer__btn { border-radius: 0; margin-left: -1px; }
-    .artifact-viewer__btn:first-child { border-radius: var(--r-sm) 0 0 var(--r-sm); margin-left: 0; }
-    .artifact-viewer__btn:last-child { border-radius: 0 var(--r-sm) var(--r-sm) 0; }
-  }
-
-  &__btn--on { border-color: var(--link); color: var(--link); background: var(--box-bg); position: relative; }
-
-  &__btn--primary {
-    border-color: var(--primary);
-    background:   var(--primary);
-    color:        var(--primary-text);
-
-    &:hover:not(:disabled) { border-color: var(--primary-hover-bg, var(--primary)); background: var(--primary-hover-bg, var(--primary)); color: var(--primary-text); }
-  }
-
-  &__btn:disabled { opacity: .5; cursor: default; }
-  &__btn .icon { margin-right: 4px; font-size: 12px; }
-
-  &__note {
-    color: var(--muted);
-
-    &--ok { color: var(--success); }
-  }
-
-  /* What went wrong with a save, between the head and the editor, with what can be done about it. */
-  &__bar {
-    display:       flex;
-    align-items:   center;
-    flex-wrap:     wrap;
-    gap:           10px;
-    padding:       8px 12px;
-    border-bottom: 1px solid var(--border);
-    background:    var(--box-bg);
-    color:         var(--error);
-    font-size:     12px;
-
-    span { flex: 1 1 320px; }
-  }
-
-  &__nopreview {
-    display:        flex;
-    flex-direction: column;
-    align-items:    center;
-    gap:            12px;
-    margin:         auto;
-
-    > .icon { font-size: 40px; }
-  }
-
-  &__state {
-    color:     var(--muted);
-    font-size: 13px;
-
-    &--error { color: var(--error); }
-  }
-}
-</style>

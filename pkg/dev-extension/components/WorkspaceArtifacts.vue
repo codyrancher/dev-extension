@@ -9,6 +9,9 @@
 import ArtifactThumb from './pr/ArtifactThumb.vue';
 import { artifactsIn, ago } from '../workspace-rail';
 import { sizeDisplay } from '../artifact-kind';
+import {
+  Card, Grid, Row, Stack, UiBanner, UiButton, UiCode, UiIcon, UiText,
+} from '../ui';
 
 /** How many files a group opens with: the directories this stage's work wrote, and the others. */
 const LEAD = 12;
@@ -19,7 +22,9 @@ const PAGE = 48;
 export default {
   name: 'WorkspaceArtifacts',
 
-  components: { ArtifactThumb },
+  components: {
+    ArtifactThumb, Card, Grid, Row, Stack, UiBanner, UiButton, UiCode, UiIcon, UiText,
+  },
 
   props: {
     workspace: { type: String, required: true },
@@ -133,50 +138,70 @@ export default {
 </script>
 
 <template>
-  <div class="workspace-artifacts">
-    <p
+  <Stack gap="4">
+    <UiText
       v-if="truncated"
-      class="workspace-artifacts__note"
+      as="p"
+      size="sm"
+      tone="muted"
     >
       There are more files here than are counted; the directories below show the newest of what was.
-    </p>
-    <p
+    </UiText>
+    <UiBanner
       v-if="error"
-      class="workspace-artifacts__note workspace-artifacts__note--error"
-      role="alert"
-    >
-      {{ error }}
-    </p>
-    <section
+      color="error"
+      :label="error"
+    />
+    <Stack
       v-for="group in groups"
       :key="group.dir"
-      class="workspace-artifacts__group"
+      gap="2"
     >
-      <h5 class="workspace-artifacts__head">
-        <button
-          type="button"
-          class="workspace-artifacts__fold"
+      <Row
+        gap="2"
+        align="center"
+        wrap
+      >
+        <UiButton
+          variant="link"
+          size="small"
           :aria-expanded="!shut[group.dir]"
           :title="shut[group.dir] ? 'Show this directory' : 'Fold this directory away'"
           @click="toggle(group)"
         >
-          <i
-            class="icon"
-            :class="shut[group.dir] ? 'icon-chevron-right' : 'icon-chevron-down'"
-            aria-hidden="true"
-          /><i
-            class="icon icon-folder"
-            aria-hidden="true"
-          /><code>{{ title(group) }}</code>
-        </button>
-        <span class="workspace-artifacts__meta">{{ count(group) }} file{{ count(group) === 1 ? '' : 's' }}<template v-if="group.size"> · {{ sizeDisplay(group.size) }}</template> · {{ ago(group.at) }}</span>
-      </h5>
+          <Row
+            gap="1"
+            align="center"
+          >
+            <UiIcon
+              :name="shut[group.dir] ? 'icon-chevron-right' : 'icon-chevron-down'"
+              size="xs"
+              tone="muted"
+            />
+            <UiIcon
+              name="icon-folder"
+              size="sm"
+              tone="muted"
+            />
+            <UiCode>{{ title(group) }}</UiCode>
+          </Row>
+        </UiButton>
+        <UiText
+          size="sm"
+          tone="muted"
+        >
+          {{ count(group) }} file{{ count(group) === 1 ? '' : 's' }}<template v-if="group.size"> · {{ sizeDisplay(group.size) }}</template> · {{ ago(group.at) }}
+        </UiText>
+      </Row>
       <template v-if="!shut[group.dir]">
-        <ul class="workspace-artifacts__grid">
-          <li
+        <Grid
+          min-col-width="148px"
+          gap="3"
+        >
+          <Stack
             v-for="file in files(group)"
             :key="file.path"
-            class="workspace-artifacts__item"
+            gap="1"
           >
             <!--
               Thumbnails, not the files themselves. A report with eight screenshots in it is a
@@ -184,9 +209,10 @@ export default {
               legible at a glance and any one of them opens in the viewer, which is where a
               screenshot is read, a recording played and a script edited.
             -->
-            <button
+            <Card
+              as="button"
               type="button"
-              class="workspace-artifacts__thumb"
+              interactive
               :title="`${ file.path }${ file.size ? ` · ${ sizeDisplay(file.size) }` : '' } · open`"
               @click="open(file)"
             >
@@ -197,172 +223,45 @@ export default {
                 :size="file.size"
                 :stamp="file.at"
               />
-            </button>
-            <span
-              class="workspace-artifacts__name"
+            </Card>
+            <UiText
+              size="sm"
+              truncate
               :title="file.label"
-            >{{ file.label }}</span>
-            <span class="workspace-artifacts__when">{{ ago(file.at) }}</span>
-          </li>
-        </ul>
-        <div
+            >
+              {{ file.label }}
+            </UiText>
+            <UiText
+              size="xs"
+              tone="muted"
+            >
+              {{ ago(file.at) }}
+            </UiText>
+          </Stack>
+        </Grid>
+        <Row
           v-if="rest(group) || more[group.dir]"
-          class="workspace-artifacts__pages"
+          gap="2"
         >
-          <button
+          <UiButton
             v-if="rest(group)"
-            type="button"
-            class="workspace-artifacts__page"
+            variant="secondary"
+            size="small"
             :disabled="busy === (group.dir || '/')"
             @click="showMore(group)"
           >
             {{ busy === (group.dir || '/') ? 'Reading…' : rest(group) > 48 ? `Show 48 more of ${ rest(group) }` : `Show the other ${ rest(group) }` }}
-          </button>
-          <button
+          </UiButton>
+          <UiButton
             v-if="more[group.dir]"
-            type="button"
-            class="workspace-artifacts__page"
+            variant="secondary"
+            size="small"
             @click="showFewer(group)"
           >
             Show fewer
-          </button>
-        </div>
+          </UiButton>
+        </Row>
       </template>
-    </section>
-  </div>
+    </Stack>
+  </Stack>
 </template>
-
-<style lang="scss" scoped>
-.workspace-artifacts {
-  display:        flex;
-  flex-direction: column;
-  gap:            14px;
-
-  &__note {
-    margin:    0;
-    color:     var(--muted);
-    font-size: 12px;
-
-    &--error { color: var(--error); }
-  }
-
-  &__head {
-    display:     flex;
-    align-items: baseline;
-    flex-wrap:   wrap;
-    gap:         4px 10px;
-    margin:      0 0 8px;
-    font-size:   13px;
-    font-weight: 400;
-  }
-
-  &__fold {
-    display:     inline-flex;
-    align-items: center;
-    gap:         6px;
-    min-height:  0;
-    padding:     0;
-    border:      0;
-    background:  transparent;
-    color:       inherit;
-    font:        inherit;
-    line-height: 1.4;
-    cursor:      pointer;
-
-    .icon {
-      font-size: 10px;
-      color:     var(--muted);
-    }
-
-    .icon-folder { font-size: 13px; }
-
-    code {
-      padding:     0;
-      border:      0;
-      background:  transparent;
-      color:       inherit;
-      font-size:   12px;
-      font-weight: 600;
-    }
-
-    &:hover .icon { color: var(--link); }
-  }
-
-  &__meta {
-    color:     var(--muted);
-    font-size: 12px;
-  }
-
-  /* As many across as fit, each a fixed shape, so a set of screenshots is rows rather than a column. */
-  &__grid {
-    display:               grid;
-    grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
-    gap:                   12px 10px;
-    margin:                0;
-    padding:               0;
-    list-style:            none;
-  }
-
-  &__item {
-    display:        flex;
-    flex-direction: column;
-    min-width:      0;
-    font-size:      12px;
-    line-height:    1.35;
-  }
-
-  &__thumb {
-    display:       block;
-    width:         100%;
-    aspect-ratio:  148 / 96;
-    min-height:    0;
-    margin:        0 0 4px;
-    padding:       0;
-    border:        1px solid var(--border);
-    border-radius: var(--r-sm);
-    background:    var(--box-bg);
-    overflow:      hidden;
-    cursor:        zoom-in;
-
-    &:hover { border-color: var(--link); }
-    &:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
-  }
-
-  /*
-   * A name is one unbroken token - `0004-checks-after-the-fix.png` - so it breaks wherever it
-   * has to, and gets a second line before it is cut: the end of a name is the half that says
-   * which shot it is.
-   */
-  &__name {
-    display:            -webkit-box;
-    overflow:           hidden;
-    overflow-wrap:      anywhere;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-  }
-
-  &__when { color: var(--muted); }
-
-  &__pages {
-    display:    flex;
-    gap:        8px;
-    margin-top: 8px;
-  }
-
-  &__page {
-    min-height:    0;
-    height:        26px;
-    padding:       0 10px;
-    border:        1px solid var(--border);
-    border-radius: var(--r-sm);
-    background:    transparent;
-    color:         var(--body-text);
-    font-size:     12px;
-    line-height:   24px;
-    cursor:        pointer;
-
-    &:hover:not(:disabled) { border-color: var(--link); color: var(--link); }
-    &:disabled { opacity: .6; cursor: default; }
-  }
-}
-</style>

@@ -10,9 +10,9 @@
 import AsyncButton from '@shell/components/AsyncButton';
 import LabeledSelect from '@shell/components/form/LabeledSelect';
 import { LabeledInput } from '@components/Form/LabeledInput';
-import { Banner } from '@components/Banner';
-import { RcButton } from '@components/RcButton';
-import DevModal from './DevModal.vue';
+import {
+  Row, Stack, UiBanner, UiButton, UiLink, UiModal, UiText,
+} from '../ui';
 import {
   createWorkspace, workspaceNameError, workspaceNamespace, listClusters, readableBytes
 } from '../api';
@@ -45,7 +45,7 @@ export default {
   name: 'CreateWorkspaceModal',
 
   components: {
-    AsyncButton, DevModal, LabeledSelect, LabeledInput, Banner, RcButton
+    AsyncButton, LabeledSelect, LabeledInput, Row, Stack, UiBanner, UiButton, UiLink, UiModal, UiText,
   },
 
   props: {
@@ -259,144 +259,138 @@ export default {
 </script>
 
 <template>
-  <DevModal
+  <UiModal
     title="Create workspace"
     size="medium"
     :dismissible="false"
     @close="$emit('close')"
   >
-    <p class="dev-create__intro">
-      A workspace is an installation of an Apps Plus app. The app says what runs;
-      <router-link
-        :to="appsTo"
-        @click="$emit('close')"
+    <Stack gap="4">
+      <UiText
+        as="p"
+        tone="muted"
       >
-        Apps Plus
-      </router-link>
-      is where one is made or changed.
-    </p>
-
-    <Banner
-      v-if="made"
-      color="success"
-      :closable="true"
-      @close="made = ''"
-    >
-      <div class="dev-create__made">
-        <span>{{ made }} is starting. It is in the sidebar; this stayed open so you can make another.</span>
-        <RcButton
-          variant="secondary"
-          size="small"
-          @click="$router.push(madeTo); $emit('close')"
+        A workspace is an installation of an Apps Plus app. The app says what runs;
+        <UiLink
+          :to="appsTo"
+          @click="$emit('close')"
         >
-          Open it
-        </RcButton>
-      </div>
-    </Banner>
-    <Banner
-      v-if="error"
-      color="error"
-      :label="error"
-    />
+          Apps Plus
+        </UiLink>
+        is where one is made or changed.
+      </UiText>
 
-    <Banner
-      v-if="!appsPlus"
-      color="warning"
-      label="Apps Plus is not installed in this Rancher, and it is what holds workspace templates. Install the apps-plus extension and reload."
-    />
-    <Banner
-      v-else-if="appsError"
-      color="error"
-      :label="`Could not read the apps: ${ appsError }`"
-    />
-    <Banner
-      v-else-if="!loading && !apps.length"
-      color="info"
-    >
-      There are no Apps Plus apps yet, so there is nothing to make a workspace from.
-      <router-link
-        :to="appsTo"
-        @click="$emit('close')"
+      <UiBanner
+        v-if="made"
+        color="success"
+        :closable="true"
+        @close="made = ''"
       >
-        Make one in Apps Plus
-      </router-link>.
-    </Banner>
-
-    <div class="dev-create__form">
-      <LabeledInput
-        v-model:value="name"
-        label="Workspace name"
-        :required="true"
-        placeholder="my-workspace"
-        @blur="touched = true"
+        <Row
+          justify="between"
+          align="center"
+          gap="3"
+          wrap
+        >
+          <UiText>{{ made }} is starting. It is in the sidebar; this stayed open so you can make another.</UiText>
+          <UiButton
+            variant="secondary"
+            size="small"
+            @click="$router.push(madeTo); $emit('close')"
+          >
+            Open it
+          </UiButton>
+        </Row>
+      </UiBanner>
+      <UiBanner
+        v-if="error"
+        color="error"
+        :label="error"
       />
 
-      <LabeledSelect
-        v-model:value="app"
-        label="Kind of workspace"
-        :options="appOptions"
-        option-label="label"
-        option-key="value"
-        :reduce="(entry) => entry.value"
-        :clearable="false"
-        :disabled="!apps.length"
+      <UiBanner
+        v-if="!appsPlus"
+        color="warning"
+        label="Apps Plus is not installed in this Rancher, and it is what holds workspace templates. Install the apps-plus extension and reload."
       />
-
-      <!--
-        Which part you play in it, and so which section of the nav it is in: what the name says
-        until something else is picked. Developer draws it as work with stages (fix, PR, review);
-        Other is the same page without them.
-      -->
-      <LabeledSelect
-        :value="chosenRole"
-        label="Role"
-        :options="roleOptions"
-        option-label="label"
-        option-key="value"
-        :reduce="(entry) => entry.value"
-        :clearable="false"
-        data-testid="dev-create-role"
-        @update:value="role = $event"
+      <UiBanner
+        v-else-if="appsError"
+        color="error"
+        :label="`Could not read the apps: ${ appsError }`"
       />
+      <UiBanner
+        v-else-if="!loading && !apps.length"
+        color="info"
+      >
+        There are no Apps Plus apps yet, so there is nothing to make a workspace from.
+        <UiLink
+          :to="appsTo"
+          @click="$emit('close')"
+        >
+          Make one in Apps Plus
+        </UiLink>.
+      </UiBanner>
 
-      <!--
-        The Rancher the workspace's dev server talks to. Empty is the one this cluster belongs
-        to; a team's shared Rancher goes here when the infrastructure is kept apart from the
-        tools, which is the usual arrangement. Only the apps that declare a rancherUrl value use
-        it; the rest ignore it.
-      -->
-      <LabeledInput
-        v-model:value="rancherUrl"
-        label="Rancher URL (optional)"
-        placeholder="https://rancher.example.com - empty means the one this cluster belongs to"
+      <Stack gap="4">
+        <LabeledInput
+          v-model:value="name"
+          label="Workspace name"
+          :required="true"
+          placeholder="my-workspace"
+          @blur="touched = true"
+        />
+
+        <LabeledSelect
+          v-model:value="app"
+          label="Kind of workspace"
+          :options="appOptions"
+          option-label="label"
+          option-key="value"
+          :reduce="(entry) => entry.value"
+          :clearable="false"
+          :disabled="!apps.length"
+        />
+
+        <LabeledSelect
+          :value="chosenRole"
+          label="Role"
+          :options="roleOptions"
+          option-label="label"
+          option-key="value"
+          :reduce="(entry) => entry.value"
+          :clearable="false"
+          data-testid="dev-create-role"
+          @update:value="role = $event"
+        />
+
+        <LabeledInput
+          v-model:value="rancherUrl"
+          label="Rancher URL (optional)"
+          placeholder="https://rancher.example.com - empty means the one this cluster belongs to"
+        />
+
+        <LabeledSelect
+          v-model:value="cluster"
+          label="Cluster"
+          :options="clusterOptions"
+          option-label="label"
+          option-key="value"
+          :reduce="(entry) => entry.value"
+          :clearable="false"
+        />
+      </Stack>
+
+      <UiBanner
+        v-if="shownNameError"
+        color="error"
+        :label="shownNameError"
       />
-
-      <!--
-        Which cluster hosts it. The free memory and disk are beside each name because that is the
-        question somebody is actually answering: not which cluster, but which one has room for a
-        checkout, an install and a compile.
-      -->
-      <LabeledSelect
-        v-model:value="cluster"
-        label="Cluster"
-        :options="clusterOptions"
-        option-label="label"
-        option-key="value"
-        :reduce="(entry) => entry.value"
-        :clearable="false"
+      <UiBanner
+        v-else-if="namespace && selected && !error"
+        color="info"
+        :label="`Installs ${ selected.label } as ${ finalName } on ${ cluster }, in the namespace ${ namespace }, under ${ roleLabel } in the nav.`"
       />
-    </div>
-
-    <Banner
-      v-if="shownNameError"
-      color="error"
-      :label="shownNameError"
-    />
-    <Banner
-      v-else-if="namespace && selected && !error"
-      color="info"
-      :label="`Installs ${ selected.label } as ${ finalName } on ${ cluster }, in the namespace ${ namespace }, under ${ roleLabel } in the nav.`"
-    />
+    </Stack>
 
     <template #footer>
       <AsyncButton
@@ -404,39 +398,12 @@ export default {
         :disabled="!name || !app"
         @click="create"
       />
-      <RcButton
+      <UiButton
         variant="secondary"
         @click="$emit('close')"
       >
         {{ made ? 'Close' : 'Cancel' }}
-      </RcButton>
+      </UiButton>
     </template>
-  </DevModal>
+  </UiModal>
 </template>
-
-<style lang="scss" scoped>
-  .dev-create {
-    &__intro {
-      margin:     0 0 var(--dev-space-4);
-      color:      var(--muted);
-      line-height: 1.5;
-    }
-
-    // The banner's sentence and its button on one line, the button at the end: the sentence is
-    // what happened and the button is the only thing to do about it.
-    &__made {
-      display:         flex;
-      align-items:     center;
-      justify-content: space-between;
-      gap:             var(--dev-space-3);
-      flex-wrap:       wrap;
-    }
-
-    &__form {
-      display:        flex;
-      flex-direction: column;
-      gap:            var(--dev-space-4);
-      margin-bottom:  var(--dev-space-4);
-    }
-  }
-</style>

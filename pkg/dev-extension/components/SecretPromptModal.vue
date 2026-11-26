@@ -1,10 +1,10 @@
 <script>
 // On-demand credential modal: asks for just the token(s) a tool or tab needs right when it is used,
 // saving directly into the user's secret store so they never have to hunt through Settings.
-import { Banner } from '@components/Banner';
 import { LabeledInput } from '@components/Form/LabeledInput';
-import { RcButton } from '@components/RcButton';
-import DevModal from './DevModal.vue';
+import {
+  Stack, UiBanner, UiButton, UiIcon, UiLink, UiModal, UiText,
+} from '../ui';
 import { GLOBAL_SECRETS } from '../secrets';
 import { saveSecrets } from '../api';
 import { SECRET_SERVICES, closeSecretPrompt } from '../secret-prompt';
@@ -13,7 +13,7 @@ export default {
   name: 'SecretPromptModal',
 
   components: {
-    Banner, LabeledInput, RcButton, DevModal,
+    LabeledInput, Stack, UiBanner, UiButton, UiIcon, UiLink, UiModal, UiText,
   },
 
   props: {
@@ -88,31 +88,38 @@ export default {
 </script>
 
 <template>
-  <DevModal
+  <UiModal
     :title="spec.title"
     width="520px"
     @close="cancel"
   >
-    <div data-testid="secret-prompt-modal">
-      <p class="secret-prompt__desc">
+    <Stack
+      gap="3"
+      data-testid="secret-prompt-modal"
+    >
+      <UiText
+        as="p"
+        tone="muted"
+      >
         {{ reason || spec.description }}
-      </p>
-      <a
+      </UiText>
+      <UiLink
         v-if="spec.tokenUrl"
         :href="spec.tokenUrl"
-        target="_blank"
-        rel="noopener noreferrer"
-        class="secret-prompt__link"
+        external
         data-testid="secret-prompt-link"
       >
-        {{ spec.tokenLinkLabel || 'Create token' }} <i class="icon icon-external-link" />
-      </a>
-      <Banner
+        {{ spec.tokenLinkLabel || 'Create token' }} <UiIcon
+          name="icon-external-link"
+          size="xs"
+        />
+      </UiLink>
+      <UiBanner
         v-if="error"
         color="error"
         :label="error"
       />
-      <div class="secret-prompt__fields">
+      <Stack gap="3">
         <LabeledInput
           v-for="field in fields"
           :key="field.key"
@@ -123,13 +130,17 @@ export default {
           :data-testid="`secret-prompt-input-${ field.key }`"
           @update:value="(v) => updateField(field.key, v)"
         />
-      </div>
-      <p class="secret-prompt__note">
-        You can skip for now and connect anytime from this page or in <strong>Settings</strong>.
-      </p>
-    </div>
+      </Stack>
+      <UiText
+        as="p"
+        size="sm"
+        tone="muted"
+      >
+        You can skip for now and connect anytime from this page or in <UiText weight="bold">Settings</UiText>.
+      </UiText>
+    </Stack>
     <template #footer>
-      <RcButton
+      <UiButton
         variant="primary"
         size="small"
         :disabled="!canSave || saving"
@@ -137,49 +148,15 @@ export default {
         @click="save"
       >
         {{ saving ? 'Saving…' : 'Save & continue' }}
-      </RcButton>
-      <RcButton
+      </UiButton>
+      <UiButton
         variant="secondary"
         size="small"
         data-testid="secret-prompt-cancel"
         @click="cancel"
       >
         Not now
-      </RcButton>
+      </UiButton>
     </template>
-  </DevModal>
+  </UiModal>
 </template>
-
-<style lang="scss" scoped>
-.secret-prompt {
-  &__desc {
-    margin:      0 0 var(--dev-space-3);
-    font-size:   13px;
-    line-height: 1.45;
-    color:       var(--muted);
-  }
-
-  &__link {
-    display:         inline-block;
-    margin-bottom:   var(--dev-space-3);
-    font-size:       12px;
-    color:           var(--dev-accent);
-    text-decoration: none;
-
-    &:hover { text-decoration: underline; }
-  }
-
-  &__fields {
-    display:        flex;
-    flex-direction: column;
-    gap:            var(--dev-space-3);
-  }
-
-  &__note {
-    margin:      var(--dev-space-3) 0 0;
-    font-size:   12px;
-    line-height: 1.4;
-    color:       var(--muted);
-  }
-}
-</style>

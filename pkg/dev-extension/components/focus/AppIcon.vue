@@ -6,43 +6,64 @@
  * and a mockup should not load a webfont to draw a cog. `size` is a number, so a caller never
  * has to think in em.
  */
-import { filledIcons, iconPaths } from './icons';
+import { computed } from 'vue';
+import { UiIcon } from '../../ui';
 import type { IconName } from './icons';
 
 const props = withDefaults(defineProps<{ name: IconName; size?: number }>(), { size: 18 });
+
+const ICON_MAP: Record<IconName, string> = {
+  pin:             'icon-pin',
+  snooze:          'icon-history',
+  scales:          'icon-gear',
+  settings:        'icon-gear',
+  tasks:           'icon-list-flat',
+  send:            'icon-chevron-right',
+  'chevron-up':    'icon-chevron-up',
+  'chevron-down':  'icon-chevron-down',
+  check:           'icon-checkmark',
+  cross:           'icon-close',
+  spinner:         'icon-spinner',
+  play:            'icon-play',
+  sparkle:         'icon-star',
+  clock:           'icon-history',
+  'arrow-right':   'icon-arrow-right',
+  pencil:          'icon-edit',
+  expand:          'icon-external-link',
+  'chevron-left':  'icon-chevron-left',
+  'chevron-right': 'icon-chevron-right',
+  plus:            'icon-plus',
+  minus:           'icon-minus',
+  copy:            'icon-copy',
+  trash:           'icon-trash',
+  server:          'icon-host',
+  grid:            'icon-apps',
+  image:           'icon-picture',
+  document:        'icon-file',
+  comment:         'icon-comment',
+};
+
+const iconName = computed(() => ICON_MAP[props.name] || 'icon-dot');
+
+const iconSize = computed(() => {
+  if (props.size <= 11) {
+    return 'xs';
+  }
+  if (props.size <= 14) {
+    return 'sm';
+  }
+  if (props.size <= 17) {
+    return 'md';
+  }
+
+  return 'lg';
+});
 </script>
 
 <template>
-  <svg
-    class="icon"
-    :class="{ 'icon--spin': props.name === 'spinner' }"
-    :width="props.size"
-    :height="props.size"
-    viewBox="0 0 20 20"
-    :fill="filledIcons.includes(props.name) ? 'currentColor' : 'none'"
-    stroke="currentColor"
-    :stroke-width="filledIcons.includes(props.name) ? 0 : 1.7"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-    aria-hidden="true"
-    focusable="false"
-  >
-    <path :d="iconPaths[props.name]" />
-  </svg>
+  <UiIcon
+    :name="iconName"
+    :size="iconSize"
+    :spin="props.name === 'spinner'"
+  />
 </template>
-
-<style scoped>
-.icon {
-  display: block;
-  flex: none;
-}
-
-.icon--spin {
-  animation: icon-spin 900ms linear infinite;
-  transform-origin: 50% 50%;
-}
-
-@keyframes icon-spin {
-  to { transform: rotate(360deg); }
-}
-</style>

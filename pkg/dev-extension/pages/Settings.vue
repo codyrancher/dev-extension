@@ -20,11 +20,8 @@
 //
 // The claude login is on this page too, as an identity rather than a secret: who it is and
 // whether it is still valid, never the token.
-import Loading from '@shell/components/Loading';
 import AsyncButton from '@shell/components/AsyncButton';
-import { Banner } from '@components/Banner';
 import { LabeledInput } from '@components/Form/LabeledInput';
-import { RcButton } from '@components/RcButton';
 import LabeledSelect from '@shell/components/form/LabeledSelect';
 import {
   setSecretKeys, saveSecrets, secretValue,
@@ -42,16 +39,19 @@ import ArrayList from '@shell/components/form/ArrayList';
 import GithubLoginInput from '../components/GithubLoginInput.vue';
 import CloudCredentialInput from '../components/CloudCredentialInput.vue';
 import { DEV_PRODUCT, BLANK_CLUSTER, SKILLS_ROUTE } from '../config/constants';
-import DevModal from '../components/DevModal';
 import FileExplorer from '../components/FileExplorer';
-import Page from '../design/Page.vue';
-import Section from '../design/Section.vue';
+import {
+  Page, Section, Stack, Row, Grid, Box, Divider,
+  UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCode, UiCheckbox, UiRadioGroup, UiModal,
+} from '../ui';
 
 export default {
   name: 'DevSettings',
 
   components: {
-    Loading, AsyncButton, Banner, LabeledInput, LabeledSelect, RcButton, DevModal, FileExplorer, ArrayList, GithubLoginInput, CloudCredentialInput, Page, Section, LaunchFields
+    AsyncButton, LabeledInput, LabeledSelect, FileExplorer, ArrayList, GithubLoginInput, CloudCredentialInput, LaunchFields,
+    Page, Section, Stack, Row, Grid, Box, Divider,
+    UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCode, UiCheckbox, UiRadioGroup, UiModal,
   },
 
   async fetch() {
@@ -721,13 +721,13 @@ export default {
 </script>
 
 <template>
-  <Loading v-if="$fetchState.pending" />
+  <UiLoading v-if="$fetchState.pending" />
   <Page
     v-else
     title="Settings"
     lede="Integrations, credentials, team members, and workspace defaults."
   >
-    <div class="dev-settings">
+    <Stack gap="5">
       <!--
         What the install could not create.
 
@@ -737,63 +737,66 @@ export default {
         saying so, and the symptom is a workspace that waits forever on a service that was never
         created. This is where somebody looking for the reason would look.
       -->
-      <Banner
+      <UiBanner
         v-if="installTrouble.length"
         color="warning"
-        class="dev-settings__install"
       >
-        <!--
-          One child, because `.banner__content` is a flex ROW: a paragraph and a list handed to it
-          side by side are laid out as two columns, which is why the reason for each failure was
-          drawn to the right of the sentence introducing it instead of under it.
-        -->
-        <div class="dev-settings__install-body">
-          <p>
+        <Stack gap="2">
+          <UiText as="p">
             Some of what this extension installs could not be created on this cluster. Workspaces
             and the queue need these; the most likely reason is that your account cannot create
             them.
-          </p>
-          <ul>
-            <li
+          </UiText>
+          <Stack gap="1">
+            <Row
               v-for="problem in installTrouble"
               :key="problem.what"
+              gap="2"
+              align="baseline"
+              wrap
             >
-              <code>{{ problem.what }}</code> &mdash; {{ problem.why }}
-            </li>
-          </ul>
-        </div>
-      </Banner>
+              <UiCode>{{ problem.what }}</UiCode>
+              <UiText>&mdash; {{ problem.why }}</UiText>
+            </Row>
+          </Stack>
+        </Stack>
+      </UiBanner>
 
       <!--
         The release pin (live dev Phase 5a). While it names another release this tab's installers write nothing, and
         this is where the install step says so, beside what it could not create: a person who pinned a release, or
         who wonders why a release did not take, looks here.
       -->
-      <Banner
+      <UiBanner
         v-if="pinStops"
         color="warning"
-        class="dev-settings__install"
         data-testid="settings-pin-banner"
       >
-        <div class="dev-settings__install-body">
-          <p>{{ pinLine }}</p>
-          <ul v-if="pinSkipped.length">
-            <li
+        <Stack gap="2">
+          <UiText as="p">
+            {{ pinLine }}
+          </UiText>
+          <Stack
+            v-if="pinSkipped.length"
+            gap="1"
+          >
+            <Row
               v-for="what in pinSkipped"
               :key="what"
+              gap="2"
             >
-              <code>{{ what }}</code>
-            </li>
-          </ul>
-        </div>
-      </Banner>
+              <UiCode>{{ what }}</UiCode>
+            </Row>
+          </Stack>
+        </Stack>
+      </UiBanner>
 
-      <Banner
+      <UiBanner
         v-if="error"
         color="error"
         :label="error"
       />
-      <Banner
+      <UiBanner
         v-else-if="saved"
         color="success"
         label="Saved."
@@ -812,7 +815,7 @@ export default {
         boxed
         collapsible
         :open="section.id === 'tokens' ? showTokens : null"
-        :class="{ 'dev-settings--highlighted': highlighted === section.id }"
+        :tone="highlighted === section.id ? 'accent' : 'plain'"
         :title="section.title"
         icon="icon-gear"
         :meta="`${ configured(section) } of ${ section.secrets.length } keys configured`"
@@ -823,88 +826,104 @@ export default {
           reach a service as you, and the ones that get a share a certificate. One Save writes
           them all, so they are headings in this card rather than cards of their own.
         -->
-        <Section
-          v-for="group in section.groups"
+        <template
+          v-for="(group, gIdx) in section.groups"
           :key="group.id"
-          variant="label"
-          level="4"
-          :title="group.title"
-          :meta="group.help"
-          class="dev-settings__group"
         >
-          <div
-            v-for="secret in group.secrets"
-            :id="`setting-${ secret.storeKey }`"
-            :key="secret.storeKey"
-            class="dev-settings__field"
-            :class="{
-              'dev-settings__field--set': secret.set && !shown[secret.storeKey],
-              'dev-settings--highlighted': highlighted === secret.storeKey,
-            }"
+          <Divider v-if="gIdx > 0" />
+          <Section
+            variant="label"
+            level="4"
+            :title="group.title"
+            :meta="group.help"
           >
-            <!--
-              Bound through a handler rather than with v-model, so a key is in `edits` only
-              because something was typed into it. With v-model an input that emitted once on
-              mount would put every key in there as an empty string, and an empty string is a
-              deliberate clear.
-            -->
-            <LabeledInput
-              :type="secret.multiline ? (shown[secret.storeKey] ? 'multiline' : 'multiline-password') : (shown[secret.storeKey] ? 'text' : 'password')"
-              :value="fieldValue(secret)"
-              :label="secret.label"
-              :placeholder="placeholder(secret)"
-              @update:value="(value) => edit(secret, value)"
+            <Box
+              v-for="secret in group.secrets"
+              :id="`setting-${ secret.storeKey }`"
+              :key="secret.storeKey"
+              :pad="highlighted === secret.storeKey ? 3 : 0"
+              :tone="highlighted === secret.storeKey ? 'raised' : 'transparent'"
+              :bordered="highlighted === secret.storeKey"
+              radius="card"
             >
-              <!--
-                The eye, where Rancher's own Password component puts it: in the field's suffix,
-                flipping the input between password and text. A button rather than the link that
-                used to be here, so it keeps the suffix's width whatever state it is in and the
-                fields below it do not shift when one is opened.
-              -->
-              <template
-                v-if="canReveal(secret)"
-                #suffix
-              >
-                <button
-                  type="button"
-                  class="dev-settings__eye"
-                  :title="shown[secret.storeKey] ? 'Hide' : 'Show'"
-                  :aria-label="shown[secret.storeKey] ? `Hide ${ secret.label }` : `Show ${ secret.label }`"
-                  @click.prevent.stop="toggleShow(secret)"
+              <Stack gap="2">
+                <!--
+                  Bound through a handler rather than with v-model, so a key is in `edits` only
+                  because something was typed into it. With v-model an input that emitted once on
+                  mount would put every key in there as an empty string, and an empty string is a
+                  deliberate clear.
+                -->
+                <LabeledInput
+                  :type="secret.multiline ? (shown[secret.storeKey] ? 'multiline' : 'multiline-password') : (shown[secret.storeKey] ? 'text' : 'password')"
+                  :value="fieldValue(secret)"
+                  :label="secret.label"
+                  :placeholder="placeholder(secret)"
+                  @update:value="(value) => edit(secret, value)"
                 >
-                  <i
-                    class="icon"
-                    :class="shown[secret.storeKey] ? 'icon-hide' : 'icon-show'"
-                  />
-                </button>
-              </template>
-            </LabeledInput>
-            <div class="dev-settings__row">
-              <span class="dev-settings__key">{{ secret.storeKey }}</span>
-              <span
-                class="dev-settings__state"
-                :class="{ 'dev-settings__state--set': secret.set }"
-              >{{ secret.set ? 'Set' : 'Not set' }}</span>
-              <span
-                v-if="secret.required && !secret.set"
-                class="dev-settings__pending"
-              >Required</span>
-              <span
-                v-if="secret.generated"
-                class="dev-settings__state"
-              >Generated</span>
-            </div>
-          </div>
-        </Section>
+                  <!--
+                    The eye, where Rancher's own Password component puts it: in the field's suffix,
+                    flipping the input between password and text. A button rather than the link that
+                    used to be here, so it keeps the suffix's width whatever state it is in and the
+                    fields below it do not shift when one is opened.
+                  -->
+                  <template
+                    v-if="canReveal(secret)"
+                    #suffix
+                  >
+                    <UiIconButton
+                      :icon="shown[secret.storeKey] ? 'icon-hide' : 'icon-show'"
+                      :aria-label="shown[secret.storeKey] ? `Hide ${ secret.label }` : `Show ${ secret.label }`"
+                      size="lg"
+                      @click.prevent.stop="toggleShow(secret)"
+                    />
+                  </template>
+                </LabeledInput>
+                <Row
+                  gap="4"
+                  align="baseline"
+                  wrap
+                >
+                  <UiText
+                    size="sm"
+                    tone="muted"
+                    mono
+                  >
+                    {{ secret.storeKey }}
+                  </UiText>
+                  <UiText
+                    size="sm"
+                    :tone="secret.set ? 'done' : 'muted'"
+                  >
+                    {{ secret.set ? 'Set' : 'Not set' }}
+                  </UiText>
+                  <UiText
+                    v-if="secret.required && !secret.set"
+                    size="sm"
+                    tone="attention"
+                  >
+                    Required
+                  </UiText>
+                  <UiText
+                    v-if="secret.generated"
+                    size="sm"
+                    tone="muted"
+                  >
+                    Generated
+                  </UiText>
+                </Row>
+              </Stack>
+            </Box>
+          </Section>
+        </template>
 
-        <div class="dev-settings__actions">
+        <Row>
           <AsyncButton
             mode="apply"
             action-label="Save keys"
             :disabled="!changedIn(section)"
             @click="(done) => save(section, done)"
           />
-        </div>
+        </Row>
       </Section>
 
       <!--
@@ -916,7 +935,7 @@ export default {
         v-model:open="showCreds"
         boxed
         collapsible
-        :class="{ 'dev-settings--highlighted': highlighted === 'rancher' }"
+        :tone="highlighted === 'rancher' ? 'accent' : 'plain'"
         title="Rancher"
         icon="icon-globe"
         :meta="`${ credsSaved.filter((c) => c.propagate).length } of ${ credentials.length } cloud credentials copied by default`"
@@ -928,30 +947,29 @@ export default {
           level="4"
           title="Cloud credentials"
           meta="Select cloud credentials to copy into newly provisioned Rancher instances by default, or create a new one."
-          class="dev-settings__group"
-          :class="{ 'dev-settings--highlighted': highlighted === 'cloud-credentials' }"
         >
           <template #actions>
-            <a
-              href="/dashboard/c/_/manager/cloudCredential"
-              class="dev-settings__ext-link"
-            >Open in Rancher</a>
-            <RcButton
+            <UiLink href="/dashboard/c/_/manager/cloudCredential">
+              Open in Rancher
+            </UiLink>
+            <UiButton
               variant="secondary"
               size="small"
               data-testid="settings-add-cred-toggle"
               @click="resetNewCred(); addingCred = true"
             >
               Create cloud credential
-            </RcButton>
+            </UiButton>
           </template>
 
-          <p
+          <UiText
             v-if="!credentials.length"
-            class="dev-settings__help"
+            as="p"
+            size="sm"
+            tone="muted"
           >
-            No cloud credentials on this Rancher yet. Click <strong>Create cloud credential</strong> to define one.
-          </p>
+            No cloud credentials on this Rancher yet. Click <UiText weight="bold">Create cloud credential</UiText> to define one.
+          </UiText>
           <template v-else>
             <ArrayList
               v-model:value="propagatedCredRows"
@@ -969,14 +987,14 @@ export default {
                 />
               </template>
             </ArrayList>
-            <div class="dev-settings__actions">
+            <Row>
               <AsyncButton
                 mode="apply"
                 action-label="Save defaults"
                 :disabled="!credsChanged()"
                 @click="saveCreds"
               />
-            </div>
+            </Row>
           </template>
         </Section>
       </Section>
@@ -990,44 +1008,42 @@ export default {
         v-model:open="showCli"
         boxed
         collapsible
-        :class="{ 'dev-settings--highlighted': highlighted === 'cli' }"
+        :tone="highlighted === 'cli' ? 'accent' : 'plain'"
         title="Agent CLI"
         icon="icon-terminal"
         :meta="cliLabel"
         head-testid="settings-cli-toggle"
       >
-        <div class="dev-settings__choices">
-          <label
-            v-for="choice in CLI_CHOICES"
-            :key="choice.id"
-            class="dev-settings__app"
-          >
-            <input
-              type="radio"
-              name="dev-cli"
-              :checked="(cli || 'claude') === choice.id"
-              @change="setCli(choice.id)"
-            >
-            <span class="dev-settings__app-name">{{ choice.label }}</span>
-          </label>
-        </div>
+        <UiRadioGroup
+          :model-value="cli || 'claude'"
+          :options="CLI_CHOICES.map((c) => ({ value: c.id, label: c.label }))"
+          @update:model-value="setCli"
+        />
         <!--
           What each CLI starts with when whoever makes a conversation does not say: the + buttons'
           plain press, and a skill or script calling POST /conversations without `model`, `effort`
           or `mode`. Each is the CLI's own flag every time the pane starts (launch-options.mjs).
         -->
-        <div
+        <Stack
           v-for="choice in CLI_CHOICES"
           :key="`launch-${ choice.id }`"
-          class="dev-settings__launch"
+          gap="2"
         >
-          <p class="dev-settings__launch-head">
-            {{ choice.label }} starts with
-            <span
+          <Row
+            gap="2"
+            align="baseline"
+          >
+            <UiText weight="semibold">
+              {{ choice.label }} starts with
+            </UiText>
+            <UiText
               v-if="launchSaving === choice.id"
-              class="dev-settings__launch-note"
-            >Saving…</span>
-          </p>
+              size="sm"
+              tone="muted"
+            >
+              Saving…
+            </UiText>
+          </Row>
           <LaunchFields
             :cli="choice.id"
             :value="launch[choice.id]"
@@ -1035,7 +1051,7 @@ export default {
             :unset="launchUnset(choice.id)"
             @update:value="setLaunch(choice.id, $event)"
           />
-        </div>
+        </Stack>
       </Section>
 
       <!--
@@ -1047,7 +1063,7 @@ export default {
         v-model:open="showTeam"
         boxed
         collapsible
-        :class="{ 'dev-settings--highlighted': highlighted === 'team' }"
+        :tone="highlighted === 'team' ? 'accent' : 'plain'"
         title="Team"
         icon="icon-user"
         :meta="teamMeta"
@@ -1070,14 +1086,14 @@ export default {
             />
           </template>
         </ArrayList>
-        <div class="dev-settings__actions">
+        <Row>
           <AsyncButton
             mode="apply"
             action-label="Save team"
             :disabled="!teamChanged()"
             @click="saveTeam"
           />
-        </div>
+        </Row>
       </Section>
 
       <!-- Skills lives here rather than as a rail shortcut of its own: it is something you set up,
@@ -1088,7 +1104,7 @@ export default {
         icon="icon-file"
         :to="skillsTo"
         id="skills"
-        :class="{ 'dev-settings--highlighted': highlighted === 'skills' }"
+        :tone="highlighted === 'skills' ? 'accent' : 'plain'"
         data-testid="settings-skills"
       />
 
@@ -1109,7 +1125,7 @@ export default {
         title="Filesystem"
         icon="icon-folder"
         id="files"
-        :class="{ 'dev-settings--highlighted': highlighted === 'files' }"
+        :tone="highlighted === 'files' ? 'accent' : 'plain'"
         data-testid="settings-files"
         @go="showFiles = true"
       />
@@ -1123,50 +1139,62 @@ export default {
       <Section
         id="about"
         boxed
-        :class="{ 'dev-settings--highlighted': highlighted === 'about' }"
+        :tone="highlighted === 'about' ? 'accent' : 'plain'"
         title="About"
         icon="icon-info"
         data-testid="settings-about"
       >
-        <p class="dev-settings__help">
+        <UiText
+          as="p"
+          size="sm"
+          tone="muted"
+        >
           Dev extension {{ version }}
-        </p>
-        <p
-          class="dev-settings__help"
+        </UiText>
+        <UiText
+          as="p"
+          size="sm"
+          tone="muted"
           data-testid="settings-pin"
           :data-state="pin ? pin.state : 'loading'"
           :data-pin="pin ? pin.pin : ''"
         >
           {{ pinLine }}
-        </p>
-        <p
-          class="dev-settings__help"
+        </UiText>
+        <UiText
+          as="p"
+          size="sm"
+          tone="muted"
           data-testid="settings-whoami"
           :data-state="whoamiState"
           :data-username="whoami ? whoami.username : ''"
         >
           {{ whoamiText }}
-        </p>
+        </UiText>
       </Section>
-    </div>
+    </Stack>
 
-    <DevModal
+    <UiModal
       v-if="addingCred"
       title="Create cloud credential"
       width="560px"
       @close="addingCred = false; resetNewCred()"
     >
-      <div
-        class="dev-settings__new-cred"
+      <Stack
+        gap="3"
         data-testid="settings-new-cred-form"
       >
-        <Banner
+        <UiBanner
           v-if="newCredError"
           color="error"
           :label="newCredError"
         />
 
-        <div class="dev-settings__new-cred-grid">
+        <Grid
+          min-col-width="220px"
+          gap="3"
+          align="start"
+        >
           <LabeledSelect
             v-model:value="newCred.provider"
             label="Provider"
@@ -1180,10 +1208,14 @@ export default {
             required
             data-testid="settings-new-cred-name"
           />
-        </div>
+        </Grid>
 
         <template v-if="newCred.provider === 'aws'">
-          <div class="dev-settings__new-cred-grid">
+          <Grid
+            min-col-width="220px"
+            gap="3"
+            align="start"
+          >
             <LabeledInput
               v-model:value="newCred.accessKey"
               label="Access key"
@@ -1195,7 +1227,7 @@ export default {
               label="Secret key"
               required
             />
-          </div>
+          </Grid>
           <LabeledInput
             v-model:value="newCred.defaultRegion"
             label="Default region"
@@ -1213,7 +1245,11 @@ export default {
         </template>
 
         <template v-else-if="newCred.provider === 'azure'">
-          <div class="dev-settings__new-cred-grid">
+          <Grid
+            min-col-width="220px"
+            gap="3"
+            align="start"
+          >
             <LabeledInput
               v-model:value="newCred.clientId"
               label="Client ID"
@@ -1225,7 +1261,7 @@ export default {
               label="Client secret"
               required
             />
-          </div>
+          </Grid>
           <LabeledInput
             v-model:value="newCred.subscriptionId"
             label="Subscription ID"
@@ -1251,16 +1287,13 @@ export default {
           />
         </template>
 
-        <label class="dev-settings__app">
-          <input
-            v-model="newCred.propagate"
-            type="checkbox"
-          >
-          <span>Copy into new Rancher instances by default</span>
-        </label>
-      </div>
+        <UiCheckbox
+          v-model="newCred.propagate"
+          label="Copy into new Rancher instances by default"
+        />
+      </Stack>
       <template #footer>
-        <RcButton
+        <UiButton
           variant="primary"
           size="small"
           :disabled="!canCreateCred() || savingNewCred"
@@ -1268,278 +1301,25 @@ export default {
           @click="createCloudCred"
         >
           {{ savingNewCred ? 'Creating…' : 'Create credential' }}
-        </RcButton>
-        <RcButton
+        </UiButton>
+        <UiButton
           variant="secondary"
           size="small"
           :disabled="savingNewCred"
           @click="addingCred = false; resetNewCred()"
         >
           Cancel
-        </RcButton>
+        </UiButton>
       </template>
-    </DevModal>
+    </UiModal>
 
-    <DevModal
+    <UiModal
       v-if="showFiles"
       size="large"
       title="Filesystem"
       @close="showFiles = false"
     >
       <FileExplorer @close="showFiles = false" />
-    </DevModal>
+    </UiModal>
   </Page>
 </template>
-
-<style lang="scss" scoped>
-  // Prose measure: the card may be as wide as the window; a sentence may not.
-  $measure: 74ch;
-
-  // One card a row, every card the same width: a section is read on its own, and two side by side
-  // made rows of different heights with a gap under the shorter one.
-  .dev-settings {
-    display:               grid;
-    grid-template-columns: minmax(0, 1fr);
-    align-content:         start;
-    gap:                   var(--dev-space-5);
-
-    > * {
-      min-width: 0;
-    }
-  }
-
-  .dev-settings {
-    // The failures the install reports. A block, against `.banner__content`'s flex row.
-    &__install-body {
-      max-width: $measure;
-
-      p  { margin: 0; }
-      ul { margin: var(--dev-space-3) 0 0 0; padding-left: var(--dev-space-5); }
-    }
-
-    // ── A group of fields inside a card ───────────────────────────────────────────────────────
-    // The rule sits above the heading rather than below it, so a group is visibly a division of
-    // the card and not a label floating over the first field.
-    &__group + &__group {
-      padding-top: var(--dev-space-5);
-      border-top:  1px solid var(--border);
-    }
-
-    // A set key's placeholder is a row of dots standing in for its value, so it is drawn in
-    // the body colour rather than the muted one a hint would use. An unset one stays a hint.
-    &__field--set :deep(input::placeholder) {
-      color:   var(--body-text);
-      opacity: 1;
-    }
-
-    // The key and its state on one line under the field, so the field itself is just a field
-    // and everything about it is in one place. Baselines rather than centres: the key is
-    // monospace and the words beside it are not, and centring two different fonts on their
-    // boxes leaves them visibly off one another.
-    &__row {
-      display:         flex;
-      align-items:     baseline;
-      gap:             var(--dev-space-4);
-      margin-top:      var(--dev-space-2);
-      font-size:       12px;
-    }
-
-    &__help {
-      max-width: $measure;
-      margin:    0;
-      color:     var(--muted);
-      font-size: 12px;
-    }
-
-    &__key {
-      color:       var(--muted);
-      font-family: monospace;
-    }
-
-    &__state {
-      color: var(--muted);
-
-      &--set {
-        color: var(--status-done);
-      }
-    }
-
-    &__pending {
-      color: var(--status-input);
-    }
-
-    // The eye in a field's suffix. Rancher's suffix slot is a flex cell of the input's own
-    // frame, so this is a bare button that fills it and keeps the input's height.
-    &__eye {
-      display:         flex;
-      align-items:     center;
-      justify-content: center;
-      width:           34px;
-      align-self:      stretch;
-      padding:         0;
-      border:          none;
-      background:      transparent;
-      color:           var(--muted);
-      cursor:          pointer;
-
-      &:hover { color: var(--body-text); }
-
-      &:focus-visible {
-        outline:        2px solid var(--outline);
-        outline-offset: -2px;
-      }
-
-      .icon { font-size: 16px; }
-    }
-
-    // ── The checkbox lists ────────────────────────────────────────────────────────────────────
-    //
-    // One grid for the whole list, with each row `display: contents`, so the columns are worked
-    // out once over every row: a list whose second column starts in a different place on every
-    // line is the thing that reads as broken.
-    // Three columns because these rows have three cells - the box, the name and what it is; in a
-    // `display: contents` grid a row with the wrong number of cells does not wrap, it pushes the
-    // next row along by the difference.
-    &__list {
-      display:               grid;
-      // `minmax(0, 1fr)`: a bare 1fr still grows to its content's width.
-      grid-template-columns: max-content max-content minmax(0, 1fr);
-      align-items:           baseline;
-      gap:                   var(--dev-space-3) var(--dev-space-4);
-      margin-top:            0;
-    }
-
-    &__app {
-      display: contents;
-      cursor:  pointer;
-    }
-
-    &__launch {
-      margin-top: var(--dev-space-4, 16px);
-    }
-
-    &__launch-head {
-      margin:      0 0 var(--dev-space-2, 8px);
-      font-weight: 600;
-    }
-
-    &__launch-note {
-      margin-left: 8px;
-      font-weight: normal;
-      color:       var(--muted);
-    }
-
-    /*
-     * The CLI choices, which are a list of the same shape with one cell fewer.
-     *
-     * It was given `dev-settings__apps`, a class this stylesheet has never defined - so the
-     * rows had no grid to be cells of, and `display: contents` on each label dissolved it into
-     * nothing at all: the radio, the name and the sentence after it ran together as inline text
-     * with the second radio stranded at the right edge. Two columns because these rows have
-     * two cells; in a `display: contents` grid a row with the wrong number of cells does not
-     * wrap, it pushes the next row along by the difference.
-     */
-    &__choices {
-      display:               grid;
-      grid-template-columns: max-content minmax(0, 1fr);
-      align-items:           baseline;
-      gap:                   var(--dev-space-3) var(--dev-space-4);
-      margin-top:            0;
-    }
-
-    &__app-name { font-weight: 600; }
-
-    // The comment-style card: the two limits side by side, then a checkbox a rule.
-    &__style {
-      display:        flex;
-      flex-direction: column;
-      gap:            var(--dev-space-3);
-
-      label {
-        display:     flex;
-        align-items: baseline;
-        gap:         var(--dev-space-2);
-        margin:      0;
-      }
-    }
-
-    &__style-limits {
-      display:               grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap:                   var(--dev-space-3);
-    }
-
-    // Wrapped, not cut off: these lists are a few rows, and a sentence with its end missing reads
-    // as a mistake.
-    &__app-desc {
-      min-width: 0;
-      color:     var(--muted);
-    }
-
-    // A phone has no room for shared columns, so each row is a small grid of its own: the name and
-    // the rest stacked beside the checkbox. `!important` because design/mobile.css makes every
-    // label holding a checkbox an inline-flex row, for its touch target, and that outranks this.
-    @media (max-width: 760px) {
-      &__list,
-      &__choices {
-        display:        flex;
-        flex-direction: column;
-      }
-
-      &__app {
-        display:               grid !important;
-        grid-template-columns: max-content minmax(0, 1fr);
-        column-gap:            var(--dev-space-3);
-        align-items:           baseline;
-        width:                 100%;
-      }
-
-      &__app-desc {
-        grid-column: 2;
-      }
-    }
-
-    // Save, at its own width at the foot of the card rather than the card's.
-    &__actions {
-      display: flex;
-    }
-
-    &__ext-link {
-      color:           var(--dev-accent);
-      font-size:       12px;
-      text-decoration: none;
-      white-space:     nowrap;
-
-      &:hover { text-decoration: underline; }
-    }
-
-    &__new-cred {
-      display:        flex;
-      flex-direction: column;
-      gap:            var(--dev-space-3);
-    }
-
-    &__new-cred-grid {
-      display:               grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap:                   var(--dev-space-3);
-      align-items:           start;
-    }
-
-    &__field {
-      border-radius: var(--dev-card-radius);
-      transition:    background-color 0.35s ease, box-shadow 0.35s ease;
-    }
-
-    &--highlighted {
-      box-shadow:       0 0 0 2px var(--dev-accent) !important;
-      background-color: color-mix(in srgb, var(--dev-accent) 10%, transparent) !important;
-      border-radius:    var(--dev-card-radius);
-    }
-
-    &__field.dev-settings--highlighted {
-      padding: var(--dev-space-3);
-      margin:  calc(-1 * var(--dev-space-3));
-    }
-  }
-</style>

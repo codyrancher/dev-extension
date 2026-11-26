@@ -11,11 +11,12 @@
  */
 import CodeMirror from '@shell/components/CodeMirror';
 import { defineShellMode } from '../codemirror-shell-mode.mjs';
+import { Box } from '../ui';
 
 export default {
   name: 'ScriptEditor',
 
-  components: { CodeMirror },
+  components: { CodeMirror, Box },
 
   props: {
     value: {
@@ -75,9 +76,9 @@ export default {
 </script>
 
 <template>
-  <div
-    class="script-editor"
-    :class="{ 'script-editor--compact': compact, 'script-editor--invalid': invalid }"
+  <Box
+    bordered
+    radius="ctl"
     data-testid="script-editor"
   >
     <CodeMirror
@@ -86,32 +87,5 @@ export default {
       @onInput="$emit('update:value', $event)"
       @onReady="ready"
     />
-  </div>
+  </Box>
 </template>
-
-<style lang="scss" scoped>
-.script-editor {
-  border:        1px solid var(--input-border);
-  border-radius: var(--border-radius);
-  overflow:      hidden;
-
-  // Grows with the script from a dozen lines, then scrolls inside itself.
-  :deep(.CodeMirror) {
-    height:      auto;
-    font-size:   13px;
-    line-height: 1.5;
-  }
-
-  :deep(.CodeMirror-scroll) {
-    min-height: 240px;
-    max-height: 560px;
-  }
-
-  &--compact :deep(.CodeMirror-scroll) {
-    min-height: 84px;
-    max-height: 280px;
-  }
-
-  &--invalid { border-color: var(--error); }
-}
-</style>

@@ -8,11 +8,18 @@
  * login and leaving is as good, because a teammate does not have to be anybody's collaborator.
  */
 import { collaboratorIdentities, searchGithubUsers } from '../github';
+import {
+  Box, Card, Row, Spacer, Stack, UiBadge, UiIcon, UiInput, UiSpinner, UiText,
+} from '../ui';
 
 const SHOWN = 8;
 
 export default {
   name: 'GithubLoginInput',
+
+  components: {
+    Box, Card, Row, Spacer, Stack, UiBadge, UiIcon, UiInput, UiSpinner, UiText,
+  },
 
   props: {
     value: {
@@ -149,118 +156,80 @@ export default {
 </script>
 
 <template>
-  <div
-    class="gh-login"
+  <Stack
+    gap="1"
     data-testid="github-login-input"
   >
-    <input
+    <UiInput
       ref="input"
-      :value="query"
-      type="text"
-      autocomplete="off"
-      spellcheck="false"
-      role="combobox"
+      :model-value="query"
       :aria-label="ariaLabel"
-      :aria-expanded="open && suggestions.length > 0"
-      aria-autocomplete="list"
       :placeholder="placeholder"
-      @input="onInput"
-      @focus="open = true"
-      @blur="open = false"
+      @update:model-value="onInput({ target: { value: $event } })"
+      @focusin="open = true"
+      @focusout="open = false"
       @keydown="onKey"
-    >
-    <ul
+    />
+    <Box
       v-if="open && (suggestions.length || searching)"
-      class="gh-login__menu"
+      tone="surface"
+      bordered
+      radius="ctl"
+      scroll="y"
       role="listbox"
     >
-      <li
-        v-for="(identity, i) in suggestions"
-        :key="identity.login"
-        class="gh-login__item"
-        :class="{ 'gh-login__item--active': i === active }"
-        role="option"
-        :aria-selected="i === active"
-        data-testid="github-login-option"
-        @mousedown.prevent="pick(identity)"
-        @mouseenter="active = i"
-      >
-        <img
-          v-if="identity.avatar"
-          class="gh-login__avatar"
-          :src="`${ identity.avatar }${ identity.avatar.includes('?') ? '&' : '?' }s=40`"
-          alt=""
-          @error="$event.target.style.visibility = 'hidden'"
+      <Stack gap="1">
+        <Card
+          v-for="(identity, i) in suggestions"
+          :key="identity.login"
+          as="div"
+          row
+          interactive
+          :selected="i === active"
+          pad="2"
+          gap="2"
+          role="option"
+          :aria-selected="i === active"
+          data-testid="github-login-option"
+          @mousedown.prevent="pick(identity)"
+          @mouseenter="active = i"
         >
-        <span class="gh-login__name">{{ identity.login }}</span>
-        <span
-          v-if="identity.from === 'collaborator'"
-          class="gh-login__note"
-        >collaborator</span>
-      </li>
-      <li
-        v-if="searching"
-        class="gh-login__item gh-login__item--note"
-      >
-        <i class="icon icon-spinner icon-spin" /> Looking on GitHub…
-      </li>
-    </ul>
-  </div>
+          <Row
+            gap="2"
+            align="center"
+            fill
+          >
+            <UiIcon
+              name="icon-user"
+              size="sm"
+              tone="muted"
+            />
+            <UiText
+              weight="medium"
+              truncate
+            >
+              {{ identity.login }}
+            </UiText>
+            <Spacer />
+            <UiBadge
+              v-if="identity.from === 'collaborator'"
+              tone="muted"
+              size="xs"
+            >
+              collaborator
+            </UiBadge>
+          </Row>
+        </Card>
+        <Box
+          v-if="searching"
+          pad="2"
+        >
+          <UiSpinner
+            size="sm"
+            label="Looking on GitHub…"
+          />
+        </Box>
+      </Stack>
+    </Box>
+  </Stack>
 </template>
-
-<style lang="scss" scoped>
-.gh-login {
-  position: relative;
-  width:    100%;
-
-  input { width: 100%; }
-
-  &__menu {
-    position:      absolute;
-    top:           calc(100% + 2px);
-    left:          0;
-    right:         0;
-    z-index:       30;
-    max-height:    280px;
-    margin:        0;
-    padding:       4px 0;
-    overflow-y:    auto;
-    list-style:    none;
-    border:        1px solid var(--dropdown-border);
-    border-radius: var(--border-radius);
-    background:    var(--dropdown-bg);
-    box-shadow:    0 6px 18px rgba(0, 0, 0, 0.18);
-  }
-
-  &__item {
-    display:     flex;
-    align-items: center;
-    gap:         8px;
-    padding:     6px 10px;
-    color:       var(--dropdown-text);
-    font-size:   13px;
-    cursor:      pointer;
-
-    &--active { background: var(--dropdown-hover-bg); }
-
-    &--note {
-      color:  var(--muted);
-      cursor: default;
-    }
-  }
-
-  &__avatar {
-    flex:          0 0 20px;
-    width:         20px;
-    height:        20px;
-    border-radius: 50%;
-  }
-
-  &__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-
-  &__note {
-    color:     var(--muted);
-    font-size: 11px;
-  }
-}
-</style>

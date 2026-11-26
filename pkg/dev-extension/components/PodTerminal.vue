@@ -47,6 +47,9 @@ import { uiAggStreamProbe } from '../ui-aggregator-stream.mjs';
 import { notePageStream } from '../page-calls';
 import { readPrefs } from '../prefs';
 import ChatPane from './ChatPane.vue';
+import {
+  Box, Row, UiButton, UiChip, UiText,
+} from '../ui';
 
 /** Which face of a pane somebody last chose, per conversation. */
 const VIEW_KEY = (session) => `agents.view.${ session }`;
@@ -184,7 +187,9 @@ function ctrlByteFor(key) {
 export default {
   name: 'PodTerminal',
 
-  components: { PodFileViewer, ChatPane },
+  components: {
+    Box, ChatPane, PodFileViewer, Row, UiButton, UiChip, UiText,
+  },
 
   props: {
     /** Handed to the chat: a name for a different look. See ChatPane's `skin`. */
@@ -386,14 +391,14 @@ export default {
     window.visualViewport?.addEventListener('scroll', this.onViewport);
     this.onViewportResize();
     mobileQuery?.addEventListener?.('change', this.onFontQuery);
-    this.$refs.xterm?.addEventListener('touchstart', this.onTouchStartBound = (e) => this.onTouchStart(e), { passive: true });
-    this.$refs.xterm?.addEventListener('touchmove', this.onTouchMoveBound = (e) => this.onTouchMove(e), { passive: false });
+    this.xtermEl()?.addEventListener('touchstart', this.onTouchStartBound = (e) => this.onTouchStart(e), { passive: true });
+    this.xtermEl()?.addEventListener('touchmove', this.onTouchMoveBound = (e) => this.onTouchMove(e), { passive: false });
     // The layout is not settled the moment this mounts: measure again once it is.
     this.settleFits();
     window.addEventListener('pagehide', this.detachClient);
     window.addEventListener('focus', this.onRefocus);
     document.addEventListener('visibilitychange', this.onRefocus);
-    this.$refs.xterm?.addEventListener('focusin', this.onRefocus);
+    this.xtermEl()?.addEventListener('focusin', this.onRefocus);
     // A conversation somebody just opened takes the cursor here when the terminal is its view (chat-focus.ts);
     // in the chat view the chat's box takes it (ChatPane).
     this.takeFocus();
@@ -412,11 +417,11 @@ export default {
     window.visualViewport?.removeEventListener('resize', this.onViewport);
     window.visualViewport?.removeEventListener('scroll', this.onViewport);
     mobileQuery?.removeEventListener?.('change', this.onFontQuery);
-    this.$refs.xterm?.removeEventListener('touchstart', this.onTouchStartBound);
-    this.$refs.xterm?.removeEventListener('touchmove', this.onTouchMoveBound);
+    this.xtermEl()?.removeEventListener('touchstart', this.onTouchStartBound);
+    this.xtermEl()?.removeEventListener('touchmove', this.onTouchMoveBound);
     window.removeEventListener('focus', this.onRefocus);
     document.removeEventListener('visibilitychange', this.onRefocus);
-    this.$refs.xterm?.removeEventListener('focusin', this.onRefocus);
+    this.xtermEl()?.removeEventListener('focusin', this.onRefocus);
     clearTimeout(this.podPollTimer);
     clearTimeout(this.retryTimer);
     clearInterval(this.dprTimer);
@@ -430,6 +435,10 @@ export default {
   },
 
   methods: {
+    xtermEl() {
+      return this.$refs.xterm?.$el || this.$refs.xterm;
+    },
+
     /** Terminal or chat: two faces of one tmux session; the choice is kept per conversation. */
     setView(view) {
       this.view = view;
@@ -455,7 +464,7 @@ export default {
     sendKeys(data) {
       this.send(STDIN + base64Encode(data));
       this.terminal?.scrollToBottom();
-      const textarea = this.$refs.xterm?.querySelector?.('textarea.xterm-helper-textarea');
+      const textarea = this.xtermEl()?.querySelector?.('textarea.xterm-helper-textarea');
 
       if (!textarea || document.activeElement !== textarea) {
         this.terminal?.focus();
@@ -475,7 +484,7 @@ export default {
     // whatever is typed next.
     armCtrl() {
       this.ctrlArmed = !this.ctrlArmed;
-      const textarea = this.$refs.xterm?.querySelector?.('textarea.xterm-helper-textarea');
+      const textarea = this.xtermEl()?.querySelector?.('textarea.xterm-helper-textarea');
 
       if (!textarea || document.activeElement !== textarea) {
         this.terminal?.focus();
@@ -488,7 +497,7 @@ export default {
      * browser rescaling a bitmap, which is what soft glyphs actually are.
      */
     canvasScaleWrong() {
-      const canvas = this.$refs.xterm?.querySelector('canvas.xterm-text-layer');
+      const canvas = this.xtermEl()?.querySelector('canvas.xterm-text-layer');
 
       if (!canvas) {
         return false;
@@ -553,7 +562,7 @@ export default {
         return true;
       });
 
-      terminal.open(this.$refs.xterm);
+      terminal.open(this.xtermEl());
       terminal.onData((input) => {
         // Mobile soft keyboards (Android IME / iOS) often emit keydown with key='Unidentified',
         // bypassing attachCustomKeyEventHandler; apply an armed Ctrl here as well so Ctrl+<key>
@@ -634,7 +643,7 @@ export default {
       // typed at the prompt. That is the whole trick: claude reads an image from a path, so
       // handing it one is the same thing as attaching it. xterm's own paste handling only ever
       // sees text, which is why this listens on the element rather than through the terminal.
-      const pane = this.$refs.xterm;
+      const pane = this.xtermEl();
 
       // Capture, not bubble. xterm's paste handler lives on the textarea inside this element and
       // calls stopPropagation, so a listener here never sees a real Ctrl+V - only the synthetic
@@ -656,7 +665,7 @@ export default {
       // The pane is resizable (the editor's divider) and the window is too, so
       // the size is watched rather than taken once.
       this.resizeObserver = new ResizeObserver(() => this.scheduleFit());
-      this.resizeObserver.observe(this.$refs.xterm);
+      this.resizeObserver.observe(this.xtermEl());
       this.fit();
     },
 
@@ -1268,7 +1277,7 @@ export default {
       // Measuring a box that is not laid out yet is how the grid ends up a sliver and stays
       // there: fit() commits an 11x5 grid quite happily, and nothing measures again until
       // something forces a resize. Skip until there is a real box.
-      const box = this.$refs.xterm?.getBoundingClientRect();
+      const box = this.xtermEl()?.getBoundingClientRect();
 
       if (!this.fitAddon || !box || box.width < 40 || box.height < 20) {
         return;
@@ -1319,7 +1328,7 @@ export default {
         this.terminal._core?._charSizeService?.measure?.();
       } catch { /* private, and allowed to move */ }
 
-      const box = this.$refs.xterm?.getBoundingClientRect();
+      const box = this.xtermEl()?.getBoundingClientRect();
       const dims = box && box.width >= 40 && box.height >= 20 ? this.fitAddon?.proposeDimensions() : null;
 
       if (dims && Number.isFinite(dims.cols) && Number.isFinite(dims.rows) && dims.cols >= MIN_COLS && dims.rows >= MIN_ROWS) {
@@ -1390,7 +1399,7 @@ export default {
 
       this.kbInset = covered;
       root.style.setProperty('--kb-inset', `${ covered }px`);
-      this.$refs.xterm?.style?.setProperty('--kb-inset', `${ covered }px`);
+      this.xtermEl()?.style?.setProperty('--kb-inset', `${ covered }px`);
       this.scheduleFit();
       requestAnimationFrame(() => {
         this.terminal?.scrollToBottom();
@@ -1442,39 +1451,42 @@ export default {
 </script>
 
 <template>
-  <div
-    class="mc-terminal"
-    :class="{ 'mc-terminal--chat': view === 'chat' }"
+  <Box
+    fill
+    position="relative"
+    tone="terminal"
   >
     <!--
       Terminal or chat, on hover at the top right. Both are the same tmux session: the chat
       reads the transcript claude writes and the pane's own prompts, and types into the pane.
     -->
-    <div class="mc-terminal__tools">
-      <button
-        type="button"
-        class="mc-terminal__tool"
-        :class="{ 'mc-terminal__tool--on': view === 'terminal' }"
-        title="Terminal"
-        @click="setView('terminal')"
-      >
-        &gt;_
-      </button>
-      <button
-        type="button"
-        class="mc-terminal__tool"
-        :class="{ 'mc-terminal__tool--on': view === 'chat' }"
-        title="Chat"
-        @click="setView('chat')"
-      >
-        &#9776; Chat
-      </button>
-    </div>
+    <Box
+      anchor="top-right"
+      hover-reveal
+    >
+      <Row gap="1">
+        <UiChip
+          size="xs"
+          :selected="view === 'terminal'"
+          title="Terminal"
+          @click="setView('terminal')"
+        >
+          &gt;_
+        </UiChip>
+        <UiChip
+          size="xs"
+          :selected="view === 'chat'"
+          title="Chat"
+          @click="setView('chat')"
+        >
+          &#9776; Chat
+        </UiChip>
+      </Row>
+    </Box>
     <ChatPane
+      v-if="view === 'chat'"
       ref="chat"
       :skin="skin"
-      v-if="view === 'chat'"
-      class="mc-terminal__chat"
       :session="session"
       :mode="runs"
       :command="command"
@@ -1486,10 +1498,11 @@ export default {
       :label="label"
       @view="setView"
     />
-    <div
+    <Box
       v-show="view === 'terminal'"
       ref="xterm"
-      class="mc-terminal__xterm"
+      fill
+      layer
     />
     <!--
       Touch only, and terminal only: the keys a phone keyboard does not have, which are most of
@@ -1498,44 +1511,58 @@ export default {
       a text box does want on a phone is a way to move the caret, and ChatPane draws that above
       its own box, where it is next to the thing it acts on.
     -->
-    <div
+    <Box
       v-if="showKeyBar && view === 'terminal'"
-      class="mc-terminal__keys"
-      :class="{ 'mc-terminal__keys--kb': kbInset > 0 }"
+      pad="2"
+      tone="surface"
+      bordered
+      compact
     >
-      <button
-        type="button"
-        class="mc-terminal__key"
-        :class="{ 'mc-terminal__key--armed': ctrlArmed }"
-        title="Ctrl - applies to the next key you type"
-        @mousedown.prevent
-        @click="armCtrl"
+      <Row
+        gap="1"
+        align="center"
+        wrap
       >
-        Ctrl
-      </button>
-      <button
-        v-for="key in KEY_BAR"
-        :key="key.label"
-        type="button"
-        class="mc-terminal__key"
-        :title="key.title || key.label"
-        @mousedown.prevent
-        @click="tapKey(key)"
-      >
-        {{ key.label }}
-      </button>
-    </div>
+        <UiChip
+          size="sm"
+          :selected="ctrlArmed"
+          title="Ctrl - applies to the next key you type"
+          @mousedown.prevent
+          @click="armCtrl"
+        >
+          Ctrl
+        </UiChip>
+        <UiChip
+          v-for="key in KEY_BAR"
+          :key="key.label"
+          size="sm"
+          :title="key.title || key.label"
+          @mousedown.prevent
+          @click="tapKey(key)"
+        >
+          {{ key.label }}
+        </UiChip>
+      </Row>
+    </Box>
     <!--
       A pasted image takes a second or two to get into the pod, and until the path appears at
       the prompt nothing else says anything happened.
     -->
-    <div
+    <Box
       v-if="pasting || imageError"
-      class="mc-terminal__paste"
-      :class="{ 'mc-terminal__paste--error': imageError }"
+      anchor="bottom-right"
+      pad="1"
+      :tone="imageError ? 'warning' : 'raised'"
+      bordered
+      radius="ctl"
     >
-      {{ imageError || 'Putting the image in the pod' }}
-    </div>
+      <UiText
+        size="xs"
+        :tone="imageError ? 'error' : 'default'"
+      >
+        {{ imageError || 'Putting the image in the pod' }}
+      </UiText>
+    </Box>
     <!-- A DevModal, which takes itself to the body: the panel this terminal sits in is animated
          with a transform, and a fixed child of a transform opens against the panel. -->
     <PodFileViewer
@@ -1547,208 +1574,33 @@ export default {
       :home="home"
       @close="viewerPath = ''"
     />
-    <div
+    <Box
       v-if="state !== 'open'"
-      class="mc-terminal__status"
+      anchor="bottom-right"
+      pad="2"
+      tone="surface"
+      bordered
+      radius="ctl"
     >
-      <span>{{ error || notice || statusText }}</span>
-      <button
-        v-if="state === 'closed'"
-        type="button"
-        class="mc-terminal__retry"
-        @click="reconnect"
+      <Row
+        gap="2"
+        align="center"
       >
-        Reconnect
-      </button>
-    </div>
-  </div>
+        <UiText
+          size="xs"
+          tone="muted"
+        >
+          {{ error || notice || statusText }}
+        </UiText>
+        <UiButton
+          v-if="state === 'closed'"
+          variant="link"
+          size="small"
+          @click="reconnect"
+        >
+          Reconnect
+        </UiButton>
+      </Row>
+    </Box>
+  </Box>
 </template>
-
-<style lang="scss">
-.mc-terminal__keys {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 0 0 auto;
-  padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid var(--border);
-  background: var(--nav-bg, var(--body-bg));
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.mc-terminal__keys--kb {
-  padding-bottom: 6px;
-}
-
-.mc-terminal__keys::-webkit-scrollbar {
-  display: none;
-}
-
-.mc-terminal__key {
-  flex: none;
-  min-width: 40px;
-  height: 36px;
-  padding: 0 8px;
-  background: var(--body-bg);
-  border: 1px solid var(--border);
-  border-radius: var(--dev-r-ctl);
-  color: var(--body-text);
-  font-family: monospace;
-  font-size: 13px;
-  line-height: 1;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-
-/* An armed Ctrl reads as held: the next key typed is the one it applies to. */
-.mc-terminal__key--armed {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: var(--primary-text);
-}
-// Not scoped: @font-face is document-level, and the font has to be declared
-// before xterm measures a character or it measures the fallback.
-//
-// Inlined into the bundle rather than emitted as a file - see the fonts rule in
-// pkg/barn/vue.config.js for why that matters for an extension.
-@font-face {
-  font-family: "Harness Terminal";
-  font-style: normal;
-  font-weight: 400;
-  font-display: block;
-  src: url("../assets/fonts/harness-terminal-400.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "Harness Terminal";
-  font-style: normal;
-  font-weight: 700;
-  font-display: block;
-  src: url("../assets/fonts/harness-terminal-700.woff2") format("woff2");
-}
-</style>
-
-<style lang="scss" scoped>
-.mc-terminal {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-  height: 100%;
-  min-width: 0;
-  padding: 4px 0 var(--kb-inset, 0px) 6px;
-  background: var(--terminal-bg, var(--body-bg));
-
-  &--chat { padding: 0 0 var(--kb-inset, 0px) 0; }
-
-  &__chat {
-    flex:       1 1 auto;
-    min-height: 0;
-  }
-
-  /*
-   * The view toggle, over the top-right of the pane.
-   *
-   * It has a ground of its own now. On a touch screen there is no hover to reveal it, so it
-   * is simply always there - on top of the first line of whatever is being read, with the
-   * text showing through it. The chat's log clears it from below (see ChatPane's __log); this
-   * is the other half, so that anything which does end up behind it is still legible.
-   */
-  &__tools {
-    position:      absolute;
-    top:           4px;
-    right:         14px;
-    z-index:       6;
-    display:       flex;
-    gap:           4px;
-    padding:       2px;
-    border-radius: var(--r-sm);
-    background:    color-mix(in srgb, var(--terminal-bg, var(--body-bg)) 88%, transparent);
-    backdrop-filter: blur(3px);
-    opacity:    0;
-    transition: opacity 0.15s ease;
-    pointer-events: none;
-  }
-
-  &:hover &__tools, &__tools:focus-within {
-    opacity:        1;
-    pointer-events: auto;
-  }
-
-  &__tool {
-    min-height:    0;
-    height:        22px;
-    padding:       0 8px;
-    font-size:     11px;
-    font-family:   monospace;
-    border-radius: var(--dev-r-ctl);
-    border:        1px solid var(--border);
-    background:    var(--body-bg);
-    color:         var(--muted);
-    cursor:        pointer;
-
-    &:hover { color: var(--link); border-color: var(--link); }
-    &--on { color: var(--link); border-color: var(--link); }
-  }
-
-  &__paste {
-    position:      absolute;
-    right:         10px;
-    bottom:        10px;
-    z-index:       2;
-    padding:       4px 8px;
-    border-radius: var(--dev-r-ctl);
-    background:    var(--default);
-    color:         var(--body-text);
-    font-size:     11px;
-
-    &--error {
-      background: var(--error);
-      color:      var(--error-text, #fff);
-    }
-  }
-
-  &__xterm {
-    flex: 1 1 auto;
-    min-height: 0;
-    // A stacking context of its own, so xterm's canvas layers are ordered
-    // inside it rather than against their neighbours. They carry z-index up to
-    // 3, and nothing between them and this pane used to establish a context, so
-    // they beat the status overlay below on the only comparison that decides a
-    // click. Containing them here means the two siblings are ordered by their
-    // own z-index and xterm's internal count stops being this component's
-    // business.
-    position: relative;
-    z-index: 0;
-  }
-
-  &__status {
-    position: absolute;
-    // Above xterm's canvas layers, which are positioned too. Without this the
-    // overlay draws on top but the canvas still wins the hit test, so the
-    // Reconnect button below cannot be clicked and a disconnected pane is dead
-    // until the page is reloaded.
-    z-index: 1;
-    right: 10px;
-    bottom: 8px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 4px 10px;
-    border: 1px solid var(--border);
-    border-radius: var(--dev-r-ctl);
-    background: var(--body-bg);
-    color: var(--muted);
-    font-size: 12px;
-  }
-
-  &__retry {
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--link);
-    cursor: pointer;
-  }
-}
-</style>

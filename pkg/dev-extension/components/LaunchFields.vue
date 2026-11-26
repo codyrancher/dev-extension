@@ -9,11 +9,12 @@
  * default set before a CLI dropped a model still reads as what it is.
  */
 import LabeledSelect from '@shell/components/form/LabeledSelect';
+import { Grid } from '../ui';
 
 export default {
   name: 'LaunchFields',
 
-  components: { LabeledSelect },
+  components: { Grid, LabeledSelect },
 
   props: {
     /** `claude` or `agy`. */
@@ -89,7 +90,10 @@ export default {
 </script>
 
 <template>
-  <div class="dev-launch">
+  <Grid
+    min-col-width="180px"
+    gap="3"
+  >
     <LabeledSelect
       :value="value.model"
       label="Model"
@@ -127,17 +131,5 @@ export default {
       :data-testid="`launch-${ cli }-mode`"
       @update:value="set('mode', $event)"
     />
-  </div>
+  </Grid>
 </template>
-
-<style lang="scss" scoped>
-  .dev-launch {
-    display:               grid;
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
-    gap:                   var(--dev-space-3, 12px);
-
-    @media (max-width: 700px) {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-</style>

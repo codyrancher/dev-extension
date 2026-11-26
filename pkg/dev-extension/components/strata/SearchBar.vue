@@ -20,6 +20,9 @@ import LabelChip from './LabelChip.vue';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, STRATA_LABEL_ROUTE, STRATA_NOTE_ROUTE
 } from '../../config/constants';
+import {
+  Row, Stack, UiButton, UiChip, UiIconButton, UiInput, UiText
+} from '../../ui';
 
 const router = useHostRouter();
 const notesStore = useNotesStore();
@@ -103,33 +106,34 @@ async function makeLabel() {
 </script>
 
 <template>
-  <div class="strata-search">
-    <div class="strata-search__box">
-      <i class="icon icon-search strata-search__icon" />
-      <input
+  <Stack gap="4">
+    <Row
+      gap="2"
+      align="center"
+    >
+      <UiInput
         v-model="notesStore.searchQuery"
         type="search"
+        icon="icon-search"
         placeholder="Search notes and labels..."
         aria-label="Search notes and labels"
-        class="strata-search__input"
         data-testid="strata-search"
-      >
-      <button
+      />
+      <UiIconButton
         v-if="notesStore.searchQuery || notesStore.searchLabels"
-        type="button"
-        class="strata-search__clear"
-        title="Clear search"
+        icon="icon-close"
+        size="sm"
         aria-label="Clear search"
         data-testid="strata-search-clear"
         @click="notesStore.clearFilters()"
-      >
-        <i class="icon icon-close" />
-      </button>
-    </div>
+      />
+    </Row>
 
-    <div
+    <Row
       v-if="matchingLabels.length > 0 || showUnlabeledOption"
-      class="strata-search__row"
+      gap="3"
+      align="center"
+      wrap
       data-testid="strata-search-labels"
     >
       <LabelChip
@@ -148,10 +152,10 @@ async function makeLabel() {
         @click="openLabel(label.id)"
       >
         <template #after>
-          <span
-            class="strata-search__toggle"
-            :class="`strata-search__toggle--${ state(label.name) }`"
-            role="button"
+          <UiChip
+            size="xs"
+            :selected="state(label.name) !== 'none'"
+            :tone="state(label.name) === 'include' ? 'done' : state(label.name) === 'exclude' ? 'error' : 'default'"
             :title="state(label.name) === 'include' ? 'Exclude it' : state(label.name) === 'exclude' ? 'Stop filtering on it' : 'Only notes with it'"
             data-testid="strata-filter-toggle"
             @click.stop="notesStore.toggleLabelFilter(label.name)"
@@ -159,44 +163,55 @@ async function makeLabel() {
             <template v-if="state(label.name) === 'include'">&#10003;</template>
             <template v-else-if="state(label.name) === 'exclude'">&minus;</template>
             <template v-else>&#9679;</template>
-          </span>
+          </UiChip>
         </template>
       </LabelChip>
-    </div>
+    </Row>
 
-    <div
+    <Row
       v-if="canMakeNote || canMakeLabel"
-      class="strata-search__row"
+      gap="3"
+      align="center"
+      wrap
       data-testid="strata-search-make"
     >
-      <button
+      <UiButton
         v-if="canMakeNote"
-        type="button"
-        class="btn btn-sm role-secondary strata-search__make"
+        variant="secondary"
+        size="small"
+        left-icon="icon-plus"
         :disabled="making"
         data-testid="strata-make-note"
         @click="makeNote"
       >
-        <i class="icon icon-plus" /> New note “{{ asName }}”
-      </button>
-      <button
+        New note “{{ asName }}”
+      </UiButton>
+      <UiButton
         v-if="canMakeLabel"
-        type="button"
-        class="btn btn-sm role-secondary strata-search__make"
+        variant="secondary"
+        size="small"
+        left-icon="icon-plus"
         :disabled="making"
         data-testid="strata-make-label"
         @click="makeLabel"
       >
-        <i class="icon icon-plus" /> New label “{{ asName }}”
-      </button>
-    </div>
+        New label “{{ asName }}”
+      </UiButton>
+    </Row>
 
-    <div
+    <Row
       v-if="hasActiveFilters"
-      class="strata-search__row"
+      gap="3"
+      align="center"
+      wrap
       data-testid="strata-active-filters"
     >
-      <span class="strata-search__caption">Filtering:</span>
+      <UiText
+        size="sm"
+        tone="muted"
+      >
+        Filtering:
+      </UiText>
       <LabelChip
         v-if="notesStore.filterUnlabeled"
         name="Unlabeled"
@@ -220,86 +235,6 @@ async function makeLabel() {
         removable
         @remove="notesStore.removeLabelFilter(name)"
       />
-    </div>
-  </div>
+    </Row>
+  </Stack>
 </template>
-
-<style lang="scss" scoped>
-.strata-search {
-  display:        flex;
-  flex-direction: column;
-  gap:            var(--dev-space-4);
-
-  &__box {
-    position:    relative;
-    display:     flex;
-    align-items: center;
-  }
-
-  &__icon {
-    position:       absolute;
-    left:           12px;
-    color:          var(--muted);
-    pointer-events: none;
-  }
-
-  &__input {
-    width:        100%;
-    height:       40px;
-    padding-left: 36px;
-    padding-right: 36px;
-
-    &::-webkit-search-cancel-button { display: none; }
-  }
-
-  &__clear {
-    position:    absolute;
-    right:       6px;
-    min-height:  0;
-    padding:     6px;
-    border:      0;
-    background:  none;
-    color:       var(--muted);
-    line-height: 1;
-    cursor:      pointer;
-
-    &:hover { color: var(--body-text); }
-  }
-
-  &__row {
-    display:     flex;
-    flex-wrap:   wrap;
-    align-items: center;
-    gap:         var(--dev-space-3);
-  }
-
-  &__caption { color: var(--muted); font-size: 12px; }
-
-  &__make {
-    display:     inline-flex;
-    align-items: center;
-    gap:         var(--dev-space-2);
-    max-width:   100%;
-    overflow:    hidden;
-    line-height: 1.4;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-
-  &__toggle {
-    display:         inline-flex;
-    align-items:     center;
-    justify-content: center;
-    width:           18px;
-    height:          18px;
-    margin-right:    -4px;
-    border-radius:   var(--dev-space-2);
-    font-size:       10px;
-    opacity:         0.55;
-    cursor:          pointer;
-
-    &:hover { opacity: 1; background: color-mix(in srgb, var(--body-text) 12%, transparent); }
-    &--include, &--exclude { opacity: 1; }
-  }
-}
-</style>

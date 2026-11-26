@@ -1,16 +1,12 @@
 <script setup lang="ts">
 /**
  * Strata: notes, the labels on them, and the lines labelled within them.
- *
- * The notes list - Strata's NotesView - in this product's page frame: pinned notes and labels at
- * the top, search and its label filters, then the notes as cards. Strata's sync, offline store,
- * sign-in and app install are not here; dev-api keeps the notes (strata-store.mjs).
  */
 import { computed, onMounted, ref } from 'vue';
 import { useHostRoute, useHostRouter } from '../strata/router';
-import { RcButton } from '@components/RcButton';
-import Page from '../design/Page.vue';
-import DevModal from '../components/DevModal.vue';
+import {
+  Page, Stack, Row, Grid, UiButton, UiBanner, UiEmptyState, UiText, UiModal, UiRadioGroup, UiCombobox, UiInput, UiSpinner
+} from '../ui';
 import PinnedBar from '../components/strata/PinnedBar.vue';
 import SearchBar from '../components/strata/SearchBar.vue';
 import NoteCard from '../components/strata/NoteCard.vue';
@@ -39,58 +35,14 @@ const backupLogin = ref('');
 const backupRepos = ref<string[]>([]);
 const backupMode = ref<'existing' | 'create'>('create');
 const selectedRepo = ref('');
-const repoMenuOpen = ref(false);
-const repoActiveIdx = ref(-1);
 const newRepoName = ref('notes');
 const backupError = ref('');
 const backupKey = ref(0);
 
-const filteredBackupRepos = computed(() => {
-  const q = selectedRepo.value.trim().toLowerCase();
-
-  if (!q) {
-    return backupRepos.value;
-  }
-
-  return backupRepos.value.filter((r) => r.toLowerCase().includes(q));
-});
-
-function pickExistingRepo(repo: string) {
-  selectedRepo.value = repo;
-  repoMenuOpen.value = false;
-  repoActiveIdx.value = -1;
-}
-
-function onRepoKeydown(e: KeyboardEvent) {
-  const list = filteredBackupRepos.value;
-
-  if (e.key === 'Escape') {
-    repoMenuOpen.value = false;
-
-    return;
-  }
-  if (!list.length) {
-    return;
-  }
-  if (e.key === 'ArrowDown') {
-    e.preventDefault();
-    repoMenuOpen.value = true;
-    repoActiveIdx.value = (repoActiveIdx.value + 1) % list.length;
-  } else if (e.key === 'ArrowUp') {
-    e.preventDefault();
-    repoMenuOpen.value = true;
-    repoActiveIdx.value = repoActiveIdx.value <= 0 ? list.length - 1 : repoActiveIdx.value - 1;
-  } else if (e.key === 'Enter' && repoMenuOpen.value && repoActiveIdx.value >= 0) {
-    e.preventDefault();
-    pickExistingRepo(list[repoActiveIdx.value]);
-  }
-}
-
-function closeRepoMenuLater() {
-  setTimeout(() => {
-    repoMenuOpen.value = false;
-  }, 150);
-}
+const backupModeOptions = [
+  { value: 'existing', label: 'Use an existing private repository' },
+  { value: 'create', label: 'Create a new private repository' },
+];
 
 const chosenBackupRepo = computed(() => {
   if (backupMode.value === 'existing') {
@@ -132,7 +84,6 @@ async function openBackupPrompt() {
 
 onMounted(async() => {
   await loadStrata(true);
-  // Back from a note with a search still up: run it again, so an edit there shows here.
   if (filtering.value) {
     notesStore.search();
   }
@@ -190,68 +141,59 @@ function handleLabelClick(labelId: string) {
   <Page
     :title="STRATA_STORE ? `Notes (${ STRATA_STORE } store)` : 'Notes'"
     lede="Rich notes with note-level and line-level labels."
-    class="strata-page"
+    fill
   >
     <template #actions>
-      <RcButton
+      <UiButton
         variant="primary"
         size="small"
         data-testid="strata-new"
         @click="newNote"
       >
         New note
-      </RcButton>
+      </UiButton>
     </template>
 
-    <div class="strata-page__body">
-      <p
+    <Stack gap="5">
+      <UiBanner
         v-if="strataProblem"
-        class="strata-page__problem"
-        role="alert"
-      >
-        {{ strataProblem }}
-      </p>
+        color="error"
+        :label="strataProblem"
+      />
       <PinnedBar />
       <SearchBar />
-      <p
+
+      <UiSpinner
         v-if="empty && (notesStore.loading || notesStore.searchPending)"
-        class="text-muted strata-page__empty"
-      >
-        Loading…
-      </p>
-      <div
+        label="Loading…"
+      />
+      <UiEmptyState
         v-else-if="empty && !notesStore.loaded"
-        class="strata-page__empty"
+        title="The notes could not be read."
         data-testid="strata-unreadable"
       >
-        <p>The notes could not be read.</p>
-        <button
-          type="button"
-          class="btn role-secondary btn-sm"
-          @click="loadStrata(true)"
-        >
-          Try again
-        </button>
-      </div>
-      <div
+        <template #actions>
+          <UiButton
+            variant="secondary"
+            size="small"
+            @click="loadStrata(true)"
+          >
+            Try again
+          </UiButton>
+        </template>
+      </UiEmptyState>
+      <UiEmptyState
         v-else-if="empty"
-        class="strata-page__empty"
+        :title="filtering ? 'Nothing matches.' : 'No notes yet.'"
+        :description="filtering ? '' : 'New note makes one.'"
         data-testid="strata-empty"
-      >
-        <template v-if="filtering">
-          <p>Nothing matches.</p>
-        </template>
-        <template v-else>
-          <p>No notes yet.</p>
-          <p class="text-muted">
-            New note makes one.
-          </p>
-        </template>
-      </div>
-      <div
+      />
+      <Grid
         v-else
-        class="strata-page__grid"
-        :class="{ 'strata-page__grid--stale': notesStore.searchPending }"
+        min-col-width="300px"
+        gap="4"
+        align="start"
+        :dimmed="notesStore.searchPending"
         data-testid="strata-notes"
       >
         <NoteCard
@@ -261,125 +203,93 @@ function handleLabelClick(labelId: string) {
           @open="openNote(note.id)"
           @label-click="handleLabelClick"
         />
-      </div>
+      </Grid>
       <StrataBackup
         v-if="!STRATA_STORE"
         :key="backupKey"
         @configure="openBackupPrompt"
       />
-    </div>
+    </Stack>
+
     <UndoToast />
-    <DevModal
+
+    <UiModal
       v-if="showBackupPrompt"
       title="Back up your notes?"
       width="500px"
       @close="chooseNotesBackup(false)"
     >
-      <div
-        class="strata-page__backup-copy"
+      <Stack
+        gap="3"
         data-testid="notes-backup-prompt"
       >
-        <p>
+        <UiText as="p">
           Your notes are stored on this Rancher cluster and stay private here by default.
           To also back them up daily to GitHub, select an existing private repository or create a new one.
-        </p>
+        </UiText>
 
         <template v-if="backupLogin">
-          <div class="strata-page__backup-modes">
-            <label class="strata-page__backup-mode">
-              <input
-                v-model="backupMode"
-                type="radio"
-                value="existing"
-              >
-              <span>Use an existing private repository</span>
-            </label>
-            <label class="strata-page__backup-mode">
-              <input
-                v-model="backupMode"
-                type="radio"
-                value="create"
-              >
-              <span>Create a new private repository</span>
-            </label>
-          </div>
+          <UiRadioGroup
+            v-model="backupMode"
+            :options="backupModeOptions"
+          />
 
-          <div
+          <UiCombobox
             v-if="backupMode === 'existing'"
-            class="strata-page__backup-field strata-page__backup-combo"
-          >
-            <input
-              v-model="selectedRepo"
-              type="text"
-              class="strata-page__backup-input"
-              placeholder="Search private repositories or enter owner/repo…"
-              autocomplete="off"
-              role="combobox"
-              :aria-expanded="repoMenuOpen && filteredBackupRepos.length > 0"
-              aria-autocomplete="list"
-              aria-label="Existing private repository"
-              data-testid="notes-backup-select"
-              @focus="repoMenuOpen = true"
-              @input="repoMenuOpen = true; repoActiveIdx = -1"
-              @blur="closeRepoMenuLater"
-              @keydown="onRepoKeydown"
-            >
-            <ul
-              v-if="repoMenuOpen && filteredBackupRepos.length"
-              class="strata-page__backup-dropdown"
-              role="listbox"
-              data-testid="notes-backup-options"
-            >
-              <li
-                v-for="(r, idx) in filteredBackupRepos"
-                :key="r"
-                role="option"
-                :aria-selected="r === selectedRepo"
-                class="strata-page__backup-option"
-                :class="{ 'strata-page__backup-option--active': idx === repoActiveIdx || r === selectedRepo }"
-                @mousedown.prevent="pickExistingRepo(r)"
-              >
-                {{ r }}
-              </li>
-            </ul>
-          </div>
+            v-model="selectedRepo"
+            :options="backupRepos"
+            placeholder="Search private repositories or enter owner/repo…"
+            aria-label="Existing private repository"
+            input-test-id="notes-backup-select"
+            list-test-id="notes-backup-options"
+          />
 
-          <div
+          <Row
             v-else
-            class="strata-page__backup-field strata-page__backup-create"
+            gap="2"
+            align="center"
           >
-            <span class="strata-page__backup-owner">{{ backupLogin }} /</span>
-            <input
+            <UiText tone="muted">
+              {{ backupLogin }} /
+            </UiText>
+            <UiInput
               v-model="newRepoName"
-              type="text"
-              class="strata-page__backup-input"
               placeholder="notes"
               aria-label="New repository name"
               data-testid="notes-backup-new-repo"
-            >
-          </div>
+            />
+          </Row>
 
-          <p class="strata-page__backup-note">
+          <UiText
+            as="p"
+            size="sm"
+            tone="muted"
+          >
             Notes are only ever written to a private repository. You can change this or back up manually anytime at the bottom of Notes.
-          </p>
+          </UiText>
         </template>
-        <p
+        <UiText
           v-else
-          class="strata-page__backup-note"
+          as="p"
+          size="sm"
+          tone="muted"
         >
-          Connect GitHub in <strong>Settings</strong> first to choose or create a private backup repository.
-        </p>
+          Connect GitHub in Settings first to choose or create a private backup repository.
+        </UiText>
 
-        <p
+        <UiText
           v-if="backupError"
-          class="strata-page__backup-error"
+          as="p"
+          size="sm"
+          tone="error"
           role="alert"
         >
           {{ backupError }}
-        </p>
-      </div>
+        </UiText>
+      </Stack>
+
       <template #footer>
-        <RcButton
+        <UiButton
           variant="primary"
           size="small"
           :disabled="backupBusy || !repoValid"
@@ -387,8 +297,8 @@ function handleLabelClick(labelId: string) {
           @click="chooseNotesBackup(true)"
         >
           {{ backupBusy ? 'Saving…' : (backupMode === 'create' ? 'Create & enable backup' : 'Enable daily backup') }}
-        </RcButton>
-        <RcButton
+        </UiButton>
+        <UiButton
           variant="secondary"
           size="small"
           :disabled="backupBusy"
@@ -396,151 +306,8 @@ function handleLabelClick(labelId: string) {
           @click="chooseNotesBackup(false)"
         >
           Keep on cluster only
-        </RcButton>
+        </UiButton>
       </template>
-    </DevModal>
+    </UiModal>
   </Page>
 </template>
-
-<style lang="scss" scoped>
-.strata-page {
-  height:     100%;
-  min-height: 0;
-
-  &__body {
-    display:        flex;
-    flex-direction: column;
-    gap:            var(--dev-space-5);
-    margin-top:     var(--dev-space-5);
-  }
-
-  .btn { line-height: 1.4; }
-
-  &__problem {
-    margin:        0;
-    padding:       var(--dev-space-3) var(--dev-space-4);
-    border-radius: var(--r-sm);
-    background:    var(--error-banner-bg);
-    color:         var(--error);
-    font-size:     13px;
-  }
-
-  &__empty {
-    padding:    60px var(--dev-space-5);
-    text-align: center;
-
-    p { margin: 0 0 var(--dev-space-2); }
-  }
-
-  &__grid {
-    display:               grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-    align-items:           start;
-    gap:                   var(--dev-space-4);
-    transition:            opacity 0.15s ease;
-
-    &--stale { opacity: 0.6; }
-  }
-
-  &__backup-copy {
-    display:        flex;
-    flex-direction: column;
-    gap:            var(--dev-space-3);
-    font-size:      13px;
-    line-height:    1.45;
-
-    p { margin: 0; }
-  }
-
-  &__backup-note {
-    font-size: 12px;
-    color:     var(--muted);
-  }
-
-  &__backup-modes {
-    display:        flex;
-    flex-direction: column;
-    gap:            var(--dev-space-2);
-  }
-
-  &__backup-mode {
-    display:     inline-flex;
-    align-items: center;
-    gap:         var(--dev-space-2);
-    font-size:   13px;
-    cursor:      pointer;
-  }
-
-  &__backup-field {
-    display:     flex;
-    align-items: center;
-    gap:         var(--dev-space-2);
-  }
-
-  &__backup-combo {
-    display:        flex;
-    flex-direction: column;
-    gap:            4px;
-    align-items:    stretch;
-  }
-
-  &__backup-dropdown {
-    max-height:    180px;
-    overflow-y:    auto;
-    margin:        0;
-    padding:       4px 0;
-    list-style:    none;
-    background:    var(--dropdown-bg, var(--box-bg));
-    border:        1px solid var(--border);
-    border-radius: var(--dev-r-ctl);
-  }
-
-  &__backup-option {
-    padding:     6px 10px;
-    font-size:   13px;
-    font-family: monospace;
-    color:       var(--body-text);
-    cursor:      pointer;
-
-    &:hover,
-    &--active {
-      background: color-mix(in srgb, var(--dev-accent) 16%, transparent);
-      color:      var(--dev-accent);
-    }
-  }
-
-  &__backup-owner {
-    color:       var(--muted);
-    font-family: monospace;
-    font-size:   13px;
-    white-space: nowrap;
-  }
-
-  &__backup-input {
-    flex:          1 1 auto;
-    min-width:     0;
-    padding:       6px 10px;
-    border:        1px solid var(--border);
-    border-radius: var(--dev-r-ctl);
-    background:    var(--input-bg);
-    color:         var(--input-text);
-    font-size:     13px;
-  }
-
-  &__backup-error {
-    margin:    0;
-    color:     var(--error);
-    font-size: 12px;
-  }
-
-  &__code {
-    padding:       1px 5px;
-    border-radius: 3px;
-    font-size:     12px;
-  }
-}
-
-@media (max-width: 760px) {
-  .strata-page__grid { grid-template-columns: minmax(0, 1fr); }
-}
-</style>

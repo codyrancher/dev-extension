@@ -6,12 +6,9 @@
 // workspace (it is a namespace joined to a Deployment) and nothing for ResourceTable's
 // schema-driven columns to read. Everything else about the table is the shell's, including the
 // state badge and the live age.
-import Loading from '@shell/components/Loading';
-import { Banner } from '@components/Banner';
-import { RcButton } from '@components/RcButton';
-import DevTable from '../components/ui/DevTable.vue';
-import DevDialog from '../components/DevDialog.vue';
-import Page from '../design/Page.vue';
+import {
+  Page, Row, UiLoading, UiBanner, UiButton, UiTable, UiDialog, UiLink
+} from '../ui';
 import ask from '../components/ask';
 import { deleteWorkspace, listAllWorkspaces, takeRegistrar, setWorkspaceRunning } from '../api';
 import { watch } from '../events';
@@ -32,7 +29,7 @@ export default {
   name: 'DevWorkspaces',
 
   components: {
-    DevTable, Loading, Banner, RcButton, DevDialog, Page
+    UiTable, UiLoading, UiBanner, UiButton, UiDialog, UiLink, Page, Row
   },
 
   mixins: [ask],
@@ -199,34 +196,33 @@ export default {
 </script>
 
 <template>
-  <Loading v-if="$fetchState.pending" />
+  <UiLoading v-if="$fetchState.pending" />
   <Page
     v-else
     title="Workspaces"
     lede="Development environments for issues, pull requests, and reviews."
-    class="dev-workspaces"
   >
     <template #actions>
-      <RcButton
+      <UiButton
         variant="primary"
         @click="openCreate"
       >
         Create
-      </RcButton>
+      </UiButton>
     </template>
 
-    <Banner
+    <UiBanner
       v-if="$fetchState.error"
       color="error"
       :label="`Could not list workspaces: ${ $fetchState.error }`"
     />
-    <Banner
+    <UiBanner
       v-else-if="error"
       color="error"
       :label="error"
     />
 
-    <DevTable
+    <UiTable
       :headers="headers"
       :rows="rows"
       key-field="name"
@@ -236,14 +232,17 @@ export default {
       empty="There are no workspaces yet. Create one to get started."
     >
       <template #cell:name="{ row }">
-        <router-link :to="workspaceTo(row)">
+        <UiLink :to="workspaceTo(row)">
           {{ row.name }}
-        </router-link>
+        </UiLink>
       </template>
 
       <template #cell:actions="{ row }">
-        <div class="dev-workspaces__actions">
-          <RcButton
+        <Row
+          gap="3"
+          justify="end"
+        >
+          <UiButton
             v-if="row.state === 'stopped'"
             variant="tertiary"
             size="small"
@@ -252,8 +251,8 @@ export default {
             @click="start(row)"
           >
             Start
-          </RcButton>
-          <RcButton
+          </UiButton>
+          <UiButton
             v-else
             variant="tertiary"
             size="small"
@@ -262,16 +261,16 @@ export default {
             @click="stop(row)"
           >
             Stop
-          </RcButton>
-          <RcButton
+          </UiButton>
+          <UiButton
             variant="tertiary"
             size="small"
             left-icon="terminal"
             @click="$router.push(workspaceTo(row))"
           >
             Open
-          </RcButton>
-          <RcButton
+          </UiButton>
+          <UiButton
             variant="tertiary"
             size="small"
             left-icon="trash"
@@ -279,12 +278,12 @@ export default {
             @click="confirmDelete(row)"
           >
             Delete
-          </RcButton>
-        </div>
+          </UiButton>
+        </Row>
       </template>
-    </DevTable>
+    </UiTable>
 
-    <DevDialog
+    <UiDialog
       v-if="asking"
       v-bind="asking.question"
       @confirm="asking.answer(true, $event)"
@@ -292,13 +291,3 @@ export default {
     />
   </Page>
 </template>
-
-<style lang="scss" scoped>
-  .dev-workspaces {
-    &__actions {
-      display:         flex;
-      gap:             var(--dev-space-3);
-      justify-content: flex-end;
-    }
-  }
-</style>

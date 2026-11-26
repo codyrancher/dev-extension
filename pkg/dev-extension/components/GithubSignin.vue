@@ -14,9 +14,9 @@
  * this goes from every page; the shared browser stays the way round for an account only a security key
  * signs in.
  */
-import DevModal from './DevModal.vue';
-import { LabeledInput } from '@components/Form/LabeledInput';
-import { Banner } from '@components/Banner';
+import {
+  Box, Row, Stack, UiBanner, UiButton, UiField, UiHeading, UiInput, UiModal, UiSpinner, UiText,
+} from '../ui';
 import {
   githubSigninDismiss, githubSigninLogin, githubSigninOtp, githubSigninCancel, notifyGithubSigninDone, notifyGithubSigninCancelled
 } from '../github-signin';
@@ -36,7 +36,7 @@ export default {
   name: 'GithubSignin',
 
   components: {
-    DevModal, LabeledInput, Banner
+    Box, Row, Stack, UiBanner, UiButton, UiField, UiHeading, UiInput, UiModal, UiSpinner, UiText,
   },
 
   props: {
@@ -98,7 +98,7 @@ export default {
 
     /** The form's first field. Through a ref: the modal is teleported, so this component's own element holds none of it. */
     focusFirst() {
-      this.$nextTick(() => this.$refs.form?.querySelector?.('input:not([disabled])')?.focus?.());
+      this.$nextTick(() => (this.$refs.form?.$el || this.$refs.form)?.querySelector?.('input:not([disabled])')?.focus?.());
     },
 
     /** The shared browser, for a sign-in this cannot make (a security key); this stays up until it is signed in. */
@@ -196,223 +196,165 @@ export default {
 </script>
 
 <template>
-  <DevModal
+  <UiModal
     title="Sign in to GitHub"
     size="medium"
     data-testid="github-signin"
     @close="notNow"
   >
-    <div class="github-signin">
-      <p
+    <Stack gap="4">
+      <Stack
         v-if="asks.length"
-        class="github-signin__asks"
+        gap="1"
       >
-        Waiting for it:
-        <span
+        <UiText size="sm">
+          Waiting for it:
+        </UiText>
+        <Row
           v-for="ask in asks"
           :key="ask.who"
-          class="github-signin__ask"
+          gap="2"
+          wrap
         >
-          <strong>{{ ask.who }}</strong> <span class="text-muted">{{ stamp(ask.at) }}</span><template v-if="ask.reason"> - {{ ask.reason }}</template>
-        </span>
-      </p>
-      <p class="text-muted">
+          <UiText weight="bold">
+            {{ ask.who }}
+          </UiText>
+          <UiText tone="muted">
+            {{ stamp(ask.at) }}
+          </UiText>
+          <UiText v-if="ask.reason">
+            - {{ ask.reason }}
+          </UiText>
+        </Row>
+      </Stack>
+      <UiText
+        as="p"
+        tone="muted"
+      >
         The shared browser is signed out of GitHub, so the screenshots and recordings agents put on pull
         requests cannot be uploaded. Sign in here and it is signed in for every workspace. Your password is
         typed into GitHub's sign-in form and not kept.
-      </p>
+      </UiText>
 
-      <!--
-        Named for what they are, so a password manager offers the GitHub login it holds: LabeledInput turns its
-        own input's autocomplete off, so each field is an input of ours in its `field` slot, with the label and
-        frame still LabeledInput's (its label points at the id given).
-      -->
-      <form
+      <Box
         ref="form"
+        as="form"
         name="github-signin"
         autocomplete="on"
-        class="github-signin__form"
         @submit.prevent="submit"
         @keydown.enter.prevent="submit"
       >
-        <template v-if="step === 'credentials'">
-          <LabeledInput
-            id="github-username"
-            :value="login"
-            label="GitHub username or email"
-            :disabled="busy"
-          >
-            <template #field>
-              <input
-                id="github-username"
+        <Stack gap="3">
+          <template v-if="step === 'credentials'">
+            <UiField label="GitHub username or email">
+              <UiInput
                 v-model="login"
                 name="github-username"
                 type="text"
                 autocomplete="username"
-                autocapitalize="off"
-                spellcheck="false"
                 :disabled="busy"
                 data-testid="github-signin-login"
-              >
-            </template>
-          </LabeledInput>
-          <LabeledInput
-            id="github-password"
-            :value="password"
-            label="GitHub password"
-            :disabled="busy"
-          >
-            <template #field>
-              <input
-                id="github-password"
+              />
+            </UiField>
+            <UiField label="GitHub password">
+              <UiInput
                 v-model="password"
                 name="github-password"
                 type="password"
                 autocomplete="current-password"
                 :disabled="busy"
                 data-testid="github-signin-password"
-              >
-            </template>
-          </LabeledInput>
-        </template>
-        <template v-else-if="step === 'code'">
-          <p>
-            GitHub wants a second step for <strong>{{ login }}</strong>.
-            <template v-if="attempt && attempt.kind === 'device'">
-              It does not know this browser, so it emailed you a verification code.
-            </template>
-          </p>
-          <LabeledInput
-            id="github-otp"
-            :value="code"
-            :label="codeLabel"
-            :disabled="busy"
-          >
-            <template #field>
-              <input
-                id="github-otp"
+              />
+            </UiField>
+          </template>
+          <template v-else-if="step === 'code'">
+            <UiText as="p">
+              GitHub wants a second step for <UiText weight="bold">{{ login }}</UiText>.
+              <template v-if="attempt && attempt.kind === 'device'">
+                It does not know this browser, so it emailed you a verification code.
+              </template>
+            </UiText>
+            <UiField :label="codeLabel">
+              <UiInput
                 v-model="code"
                 name="github-otp"
                 type="text"
-                inputmode="numeric"
                 autocomplete="one-time-code"
                 placeholder="123456"
                 :disabled="busy"
                 data-testid="github-signin-code"
-              >
-            </template>
-          </LabeledInput>
-        </template>
-        <div
-          v-else-if="step === 'mobile'"
-          class="github-signin__mobile"
-          data-testid="github-signin-mobile"
-        >
-          <p>Open GitHub Mobile and approve the sign-in for <strong>{{ login }}</strong>.</p>
-          <p
-            v-if="attempt && attempt.number"
-            class="github-signin__number"
+              />
+            </UiField>
+          </template>
+          <Stack
+            v-else-if="step === 'mobile'"
+            gap="3"
+            data-testid="github-signin-mobile"
           >
-            {{ attempt.number }}
-          </p>
-          <p class="text-muted">
-            <i class="icon icon-spinner icon-spin" /> Waiting for the approval…
-          </p>
-        </div>
-      </form>
+            <UiText as="p">
+              Open GitHub Mobile and approve the sign-in for <UiText weight="bold">{{ login }}</UiText>.
+            </UiText>
+            <UiHeading
+              v-if="attempt && attempt.number"
+              :level="2"
+            >
+              {{ attempt.number }}
+            </UiHeading>
+            <UiSpinner
+              size="sm"
+              label="Waiting for the approval…"
+            />
+          </Stack>
+        </Stack>
+      </Box>
 
-      <Banner
+      <UiBanner
         v-if="error"
         color="error"
         :label="error"
         data-testid="github-signin-error"
       />
-    </div>
+    </Stack>
     <template #footer>
-      <button
+      <UiButton
         v-if="step !== 'mobile'"
-        type="button"
-        class="btn role-primary"
+        variant="primary"
         :disabled="!canSubmit"
         data-testid="github-signin-submit"
         @click="submit"
       >
-        <i
+        <UiSpinner
           v-if="busy"
-          class="icon icon-spinner icon-spin"
+          size="sm"
         />
         {{ busy ? (step === 'code' ? 'Checking…' : 'Signing in…') : (step === 'code' ? 'Verify' : 'Sign in') }}
-      </button>
-      <button
+      </UiButton>
+      <UiButton
         v-if="step !== 'credentials'"
-        type="button"
-        class="btn role-secondary"
+        variant="secondary"
         :disabled="busy && step !== 'mobile'"
         data-testid="github-signin-over"
         @click="startOver"
       >
         Start over
-      </button>
-      <button
+      </UiButton>
+      <UiButton
         v-else
-        type="button"
-        class="btn role-secondary github-signin__open"
+        variant="secondary"
         :disabled="busy"
         data-testid="github-signin-open"
         @click="openBrowser"
       >
         Open the GitHub browser
-      </button>
-      <button
-        type="button"
-        class="btn role-secondary"
+      </UiButton>
+      <UiButton
+        variant="secondary"
         :disabled="busy && step !== 'mobile'"
         data-testid="github-signin-later"
         @click="notNow"
       >
         Not now
-      </button>
+      </UiButton>
     </template>
-  </DevModal>
+  </UiModal>
 </template>
-
-<style lang="scss" scoped>
-.github-signin {
-  display:        flex;
-  flex-direction: column;
-  gap:            var(--dev-space-4, 12px);
-
-  p { margin: 0; }
-
-  &__asks {
-    display:        flex;
-    flex-direction: column;
-    gap:            2px;
-  }
-
-  &__form {
-    display:        flex;
-    flex-direction: column;
-    gap:            var(--dev-space-3, 8px);
-
-    // LabeledInput lights its frame from its own input's focus; these inputs are ours.
-    :deep(.labeled-input:focus-within) { border-color: var(--outline); }
-  }
-
-  &__mobile {
-    display:        flex;
-    flex-direction: column;
-    gap:            var(--dev-space-3, 8px);
-  }
-
-  &__number {
-    font-size:   32px;
-    font-weight: 600;
-    line-height: 1.2;
-  }
-}
-
-@media (max-width: 760px) {
-  .github-signin__open { display: none !important; }
-}
-</style>

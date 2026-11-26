@@ -19,10 +19,11 @@
  *     back at the start.
  */
 import { onBeforeUnmount, ref, watch } from 'vue';
+import { UiMedia } from '../ui';
 
 const props = withDefaults(defineProps<{ src: string; autoplay?: boolean; loop?: boolean }>(), { autoplay: false, loop: false });
 
-const el = ref<HTMLVideoElement | null>(null);
+const el = ref<{ $el?: HTMLVideoElement } | HTMLVideoElement | null>(null);
 /** What the element plays: the source, or a copy of it in the page (see above). */
 const playing = ref(props.src);
 /** An object URL this made, to give back. */
@@ -106,7 +107,8 @@ async function copyIfUnseekable(video: HTMLVideoElement): Promise<void> {
 }
 
 async function onMetadata(): Promise<void> {
-  const video = el.value;
+  const raw = el.value;
+  const video = raw instanceof HTMLVideoElement ? raw : raw?.$el;
 
   if (!video) {
     return;
@@ -117,9 +119,9 @@ async function onMetadata(): Promise<void> {
 </script>
 
 <template>
-  <video
+  <UiMedia
     ref="el"
-    class="video-player"
+    kind="video"
     :src="playing"
     controls
     preload="metadata"
@@ -129,11 +131,3 @@ async function onMetadata(): Promise<void> {
     @loadedmetadata="onMetadata"
   />
 </template>
-
-<style scoped>
-.video-player {
-  display: block;
-  max-width: 100%;
-  background: #000;
-}
-</style>

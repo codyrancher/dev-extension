@@ -1,0 +1,21 @@
+{
+  "description": "Unmigrated legacy .vue files outside ui/. New .vue files must NEVER be added here; remove entries as each file is migrated to pure ui/ composition.",
+  "files": [
+    "components/ChatMark.vue",
+    "components/ClaudeLogo.vue",
+    "components/CliMark.vue",
+    "components/DevDialog.vue",
+    "components/DevModal.vue",
+    "components/DevPopover.vue",
+    "components/FocusMark.vue",
+    "components/SplitButton.vue",
+    "components/StrataMark.vue",
+    "components/ToolMark.vue",
+    "components/tabbed/ConversationTabbed.vue",
+    "components/ui/DevTable.vue",
+    "components/ui/Facts.vue",
+    "components/ui/Pager.vue",
+    "components/ui/SIcon.vue",
+    "components/ui/SMenu.vue"
+  ]
+}

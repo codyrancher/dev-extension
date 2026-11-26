@@ -10,12 +10,14 @@ import type { Directive } from 'vue';
 import { common, createLowlight } from 'lowlight';
 import { toHtml } from 'hast-util-to-html';
 import LabelChip from './LabelChip.vue';
-import Card from '../../design/Card.vue';
 import { useLabelsStore } from '../../strata/stores';
 import { IMAGE_PATH, imageSrc } from '../../strata/api';
 import type { Note } from '../../strata/api';
 import { relativeStamp } from '../../strata/dates';
 import { parseNoteHtml } from '../../strata/parseHtml';
+import {
+  Card, Row, Spacer, UiHeading, UiRichText, UiText
+} from '../../ui';
 
 const lowlight = createLowlight(common);
 
@@ -78,7 +80,6 @@ const labels = computed(() => props.note.label_ids.map((id) => labelsStore.getLa
     interactive
     tone="raised"
     gap="3"
-    class="strata-card"
     role="link"
     tabindex="0"
     :aria-label="note.title || 'Untitled note'"
@@ -86,28 +87,36 @@ const labels = computed(() => props.note.label_ids.map((id) => labelsStore.getLa
     @click="emit('open')"
     @keydown.enter="emit('open')"
   >
-    <!-- A div, not a <header>: Rancher styles every header as a 48px grid. -->
-    <div class="strata-card__head">
-      <h3
+    <Row
+      gap="4"
+      align="baseline"
+    >
+      <UiHeading
         v-if="note.title"
-        class="strata-card__title"
+        :level="3"
       >
         {{ note.title }}
-      </h3>
-      <span
-        class="strata-card__date"
+      </UiHeading>
+      <Spacer />
+      <UiText
+        size="sm"
+        tone="muted"
         :title="note.updated_at + ' UTC'"
-      >{{ relativeStamp(note.updated_at) }}</span>
-    </div>
-    <div
+      >
+        {{ relativeStamp(note.updated_at) }}
+      </UiText>
+    </Row>
+    <UiRichText
       v-if="note.content"
       v-overflow
-      class="strata-card__preview strata-rich strata-rich--preview"
-      v-html="preview"
+      :html="preview"
+      max-height="115px"
+      fade
     />
-    <div
+    <Row
       v-if="labels.length"
-      class="strata-card__labels"
+      gap="3"
+      wrap
     >
       <LabelChip
         v-for="label in labels"
@@ -116,61 +125,6 @@ const labels = computed(() => props.note.label_ids.map((id) => labelsStore.getLa
         :color="label!.color"
         @click="emit('label-click', label!.id)"
       />
-    </div>
+    </Row>
   </Card>
 </template>
-
-<style lang="scss" scoped>
-// The box, its hover and its focus ring are Card's; this is what is in it.
-.strata-card {
-  &__head {
-    display:     flex;
-    align-items: baseline;
-    gap:         var(--dev-space-4);
-  }
-
-  &__title {
-    flex:          1;
-    min-width:     0;
-    margin:        0;
-    overflow:      hidden;
-    font-size:     15px;
-    font-weight:   600;
-    line-height:   1.3;
-    text-overflow: ellipsis;
-    white-space:   nowrap;
-  }
-
-  &__date {
-    flex-shrink: 0;
-    margin-left: auto;
-    color:       var(--muted);
-    font-size:   12px;
-    white-space: nowrap;
-  }
-
-  &__preview {
-    position:       relative;
-    max-height:     calc(1.45em * 5);
-    overflow:       hidden;
-    color:          color-mix(in srgb, var(--body-text) 80%, var(--muted));
-    pointer-events: none;
-
-    &--cut::after {
-      content:    '';
-      position:   absolute;
-      left:       0;
-      right:      0;
-      bottom:     0;
-      height:     1.45em;
-      background: linear-gradient(transparent, var(--box-bg));
-    }
-  }
-
-  &__labels {
-    display:   flex;
-    flex-wrap: wrap;
-    gap:       var(--dev-space-3);
-  }
-}
-</style>

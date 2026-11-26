@@ -290,8 +290,7 @@ test('the rail says why and as of when, in a muted line under the stage', () => 
   assert.match(note, /if \(derived && \(statusDoc\.failed \|\| statusDoc\.error\)\) \{\s+return \{ error: statusDoc\.error \|\| 'dev-api is not answering', asOf: statusDoc\.checkedAt \|\| statusDoc\.at \};/);
   assert.match(note, /if \(status\?\.error\) \{\s+return \{ error: status\.error, asOf: status\.readAt \?/);
   assert.match(rail, /staleLine\(\) \{\s+const \{ error, asOf \} = statusNote\(this\.status\);/);
-  assert.match(rail, /v-if="steps\.length && staleLine"\s+class="workspace-rail__stale"\s+data-testid="dev-status-stale"/);
-  assert.match(rail, /&__stale \{\s+margin-top: 6px;\s+color: {6}var\(--muted\);/);
+  assert.match(rail, /v-if="steps\.length && staleLine"[\s\S]{0,120}tone="muted"[\s\S]{0,120}data-testid="dev-status-stale"/);
 });
 
 test('setups: requests, the list and one setup\'s push all go through one versioned store', () => {

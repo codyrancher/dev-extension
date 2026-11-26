@@ -7,10 +7,9 @@
 // null when the person closes it, which the caller turns into a quiet abort.
 //
 // A DevModal at its `auto` size: as tall as the list of Ranchers, and the whole screen on a phone.
-import { RcButton } from '@components/RcButton';
-import DevModal from './DevModal.vue';
-import Card from '../design/Card.vue';
-import Stack from '../design/Stack.vue';
+import {
+  Card, Row, Stack, UiBadge, UiButton, UiIcon, UiModal, UiText,
+} from '../ui';
 import {
   listRanchers, registerRancherPicker, RANCHER_STEPS
 } from '../ranchers';
@@ -19,7 +18,7 @@ export default {
   name: 'RancherPicker',
 
   components: {
-    DevModal, RcButton, Card, Stack
+    Card, Row, Stack, UiBadge, UiButton, UiIcon, UiModal, UiText,
   },
 
   data() {
@@ -115,116 +114,86 @@ export default {
 </script>
 
 <template>
-  <DevModal
+  <UiModal
     v-if="open"
     title="Where should this workspace run?"
     @close="cancel"
   >
-    <p class="rancher-picker__lead">New work runs on the Rancher you pick. This defaults to your last choice.</p>
-
-    <div
-      v-if="loading && !rows.length"
-      class="rancher-picker__loading"
-    >Loading Ranchers…</div>
-
     <Stack gap="3">
-      <Card
-        v-for="row in rows"
-        :key="row.value + row.name"
-        as="button"
-        type="button"
-        row
-        interactive
-        tone="raised"
-        :selected="row.ready && row.value === selected"
-        :disabled="!row.ready"
-        @click="choose(row)"
+      <UiText
+        as="p"
+        tone="muted"
       >
-        <span class="rancher-picker__radio">
-          <i
-            v-if="row.ready && row.value === selected"
-            class="icon icon-checkmark"
+        New work runs on the Rancher you pick. This defaults to your last choice.
+      </UiText>
+
+      <UiText
+        v-if="loading && !rows.length"
+        as="div"
+        tone="muted"
+      >
+        Loading Ranchers…
+      </UiText>
+
+      <Stack gap="3">
+        <Card
+          v-for="row in rows"
+          :key="row.value + row.name"
+          as="button"
+          type="button"
+          row
+          interactive
+          tone="raised"
+          :selected="row.ready && row.value === selected"
+          :disabled="!row.ready"
+          @click="choose(row)"
+        >
+          <UiIcon
+            :name="row.ready && row.value === selected ? 'icon-checkmark' : 'icon-dot'"
+            size="xs"
+            :tone="row.ready && row.value === selected ? 'accent' : 'muted'"
           />
-        </span>
-        <span class="rancher-picker__body">
-          <span class="rancher-picker__name">
-            {{ row.name }}
-            <span
-              v-if="row.kind === 'host'"
-              class="rancher-picker__tag"
-            >this Rancher</span>
-          </span>
-          <span class="rancher-picker__where">{{ row.ready ? row.host : row.detail }}</span>
-        </span>
-      </Card>
+          <Stack gap="1">
+            <Row
+              gap="2"
+              align="center"
+            >
+              <UiText weight="semibold">
+                {{ row.name }}
+              </UiText>
+              <UiBadge
+                v-if="row.kind === 'host'"
+                size="xs"
+                tone="muted"
+              >
+                this Rancher
+              </UiBadge>
+            </Row>
+            <UiText
+              size="sm"
+              tone="muted"
+            >
+              {{ row.ready ? row.host : row.detail }}
+            </UiText>
+          </Stack>
+        </Card>
+      </Stack>
     </Stack>
 
     <template #footer>
-      <RcButton
+      <UiButton
         variant="primary"
         :disabled="!canConfirm"
         @click="confirm"
-      >Start here</RcButton>
-      <RcButton
+      >
+        Start here
+      </UiButton>
+      <UiButton
         variant="secondary"
         @click="cancel"
-      >Cancel</RcButton>
+      >
+        Cancel
+      </UiButton>
     </template>
-  </DevModal>
+  </UiModal>
 </template>
-
-<style lang="scss" scoped>
-.rancher-picker {
-  &__lead {
-    margin: 0;
-    color:  var(--muted);
-  }
-
-  &__loading {
-    color:      var(--muted);
-    font-style: italic;
-  }
-
-  // An option card each (design/Card): the mark, then the Rancher's name and where it is.
-  &__radio {
-    display:         inline-flex;
-    align-items:     center;
-    justify-content: center;
-    width:           18px;
-    height:          18px;
-    flex:            0 0 18px;
-    border:          1px solid var(--border);
-    border-radius:   50%;
-    color:           var(--dev-accent);
-    font-size:       11px;
-  }
-
-  &__body {
-    display:        flex;
-    flex-direction: column;
-    gap:            2px;
-    min-width:      0;
-  }
-
-  &__name {
-    font-weight: 600;
-  }
-
-  &__tag {
-    margin-left:    6px;
-    padding:        1px 6px;
-    border-radius: var(--r-md);
-    background:     var(--tag-bg, var(--border));
-    color:          var(--muted);
-    font-size:      10px;
-    font-weight:    700;
-    letter-spacing: .04em;
-    text-transform: uppercase;
-  }
-
-  &__where {
-    color:     var(--muted);
-    font-size: 12px;
-  }
-}
-</style>

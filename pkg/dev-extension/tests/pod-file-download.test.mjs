@@ -21,6 +21,6 @@ test('the bytes read are kept, and Download saves them under the file\'s name', 
 });
 
 test('the button is in the header for a file that has loaded, and only then', () => {
-  assert.match(viewer, /v-if="kind === 'file' && base64 && !loading"\n\s+type="button"\n\s+class="btn btn-sm role-tertiary pfv__download"\n\s+data-testid="pod-file-download"/);
+  assert.match(viewer, /<UiButton\n\s+v-if="kind === 'file' && base64 && !loading"[\s\S]{0,200}data-testid="pod-file-download"/);
   assert.match(viewer, /:aria-label="`Download \$\{ baseName \}`"/);
 });

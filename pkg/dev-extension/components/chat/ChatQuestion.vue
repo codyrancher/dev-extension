@@ -13,6 +13,9 @@
  * transcript was a conversation that looked idle while it was blocked.
  */
 import { ref } from 'vue';
+import {
+  Card, Row, Stack, UiButton, UiChip, UiCode, UiInput, UiLink, UiText,
+} from '../../ui';
 import type { ConversationDialog } from '../../chat-conversation';
 
 defineProps<{
@@ -38,196 +41,68 @@ function sendCode(): void {
 </script>
 
 <template>
-  <section class="ask" :class="`ask--${ dialog.kind }`">
-    <p v-if="dialog.header || dialog.step" class="ask__head">
-      <span v-if="dialog.step" class="ask__step">{{ dialog.kind === 'review' ? `All ${ dialog.step.of } answered` : `Question ${ dialog.step.at } of ${ dialog.step.of }` }}</span>
-      {{ dialog.header }}
-    </p>
-    <pre v-if="dialog.prompt" class="ask__prompt">{{ dialog.prompt }}</pre>
+  <Card as="section" tone="accent" pad="3" gap="2">
+    <Row v-if="dialog.header || dialog.step" gap="2" align="baseline" wrap>
+      <UiText v-if="dialog.step" size="sm" tone="muted">
+        {{ dialog.kind === 'review' ? `All ${ dialog.step.of } answered` : `Question ${ dialog.step.at } of ${ dialog.step.of }` }}
+      </UiText>
+      <UiText v-if="dialog.header" size="sm" weight="semibold">{{ dialog.header }}</UiText>
+    </Row>
+    <UiCode v-if="dialog.prompt" block>{{ dialog.prompt }}</UiCode>
 
     <!-- The review screen after the last of several questions: what goes back, then Submit. -->
-    <ul v-if="dialog.kind === 'review'" class="ask__answers">
-      <li v-for="(a, i) in dialog.answers" :key="i">
-        <span class="ask__q">{{ a.question }}</span>
-        <span class="ask__a">{{ a.answer || 'answered in the terminal' }}</span>
-      </li>
-    </ul>
+    <Stack v-if="dialog.kind === 'review'" gap="2">
+      <Stack v-for="(a, i) in dialog.answers" :key="i" gap="1">
+        <UiText size="sm" tone="muted">{{ a.question }}</UiText>
+        <UiText size="sm" weight="semibold">{{ a.answer || 'answered in the terminal' }}</UiText>
+      </Stack>
+    </Stack>
 
-    <div v-if="dialog.options.length || dialog.next" class="ask__options">
-      <button
+    <Row v-if="dialog.options.length || dialog.next" gap="2" wrap>
+      <UiChip
         v-for="option in dialog.options"
         :key="option.key"
-        type="button"
-        class="ask__option"
-        :class="{ 'ask__option--on': option.selected }"
+        size="md"
+        :selected="!!option.selected"
         :title="option.description || ''"
         :aria-pressed="dialog.press === 'toggle' ? String(option.selected) : undefined"
         @click="emit('choose', option)"
       >
-        <span v-if="dialog.kind !== 'review'" class="ask__key">{{ dialog.press === 'toggle' ? (option.selected ? '☑' : '☐') : option.key }}</span>
-        <span class="ask__label">{{ option.label }}</span>
-        <span v-if="option.description" class="ask__desc">{{ option.description }}</span>
-      </button>
-      <button v-if="dialog.next" type="button" class="ask__option ask__option--next" @click="emit('next')">{{ dialog.next }} →</button>
-    </div>
-    <p v-else-if="dialog.kind === 'options'" class="ask__hint">The choices are in the terminal; they show here once they are on its screen.</p>
+        <UiText v-if="dialog.kind !== 'review'" size="xs" tone="muted" mono>
+          {{ dialog.press === 'toggle' ? (option.selected ? '☑' : '☐') : option.key }}
+        </UiText>
+        <UiText size="sm">{{ option.label }}</UiText>
+        <UiText v-if="option.description" size="xs" tone="muted">{{ option.description }}</UiText>
+      </UiChip>
+      <UiChip v-if="dialog.next" size="md" tone="accent" @click="emit('next')">
+        {{ dialog.next }} →
+      </UiChip>
+    </Row>
+    <UiText v-else-if="dialog.kind === 'options'" as="p" size="xs" tone="muted">
+      The choices are in the terminal; they show here once they are on its screen.
+    </UiText>
 
-    <p v-if="dialog.reply" class="ask__hint">
+    <UiText v-if="dialog.reply" as="p" size="xs" tone="muted">
       {{ dialog.reply === 'feedback' ? 'Or type what should change and send it.' : 'Or type to answer in your own words: the agent is told you want to talk it over, and gets your message.' }}
-    </p>
+    </UiText>
 
-    <div v-if="dialog.kind === 'login' || dialog.kind === 'code'" class="ask__login">
-      <a
+    <Row v-if="dialog.kind === 'login' || dialog.kind === 'code'" gap="2" align="center" wrap>
+      <UiLink
         v-if="dialog.url"
         :href="dialog.url"
-        target="_blank"
-        rel="noopener noreferrer"
-        class="ask__option"
-      >Open the sign-in page</a>
-      <div class="ask__code">
-        <input
+        external
+      >
+        Open the sign-in page
+      </UiLink>
+      <Row gap="2" align="center">
+        <UiInput
           v-model="code"
           type="text"
-          class="ask__field"
           placeholder="Paste the code here"
           @keydown.enter.prevent="sendCode"
-        >
-        <button type="button" class="ask__option" @click="sendCode">Send</button>
-      </div>
-    </div>
-  </section>
+        />
+        <UiButton variant="secondary" size="small" @click="sendCode">Send</UiButton>
+      </Row>
+    </Row>
+  </Card>
 </template>
-
-<style scoped>
-.ask {
-  display: flex;
-  flex-direction: column;
-  /* `0 0 auto`: it sits between a scroller and a composer, and both of those will squeeze it. */
-  flex: 0 0 auto;
-  gap: var(--s2);
-  min-width: 0;
-  margin: 0 var(--s3) var(--s2);
-  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
-  border-radius: var(--r-md);
-  padding: var(--s3);
-  background: var(--accent-wash);
-}
-
-.ask__head {
-  margin: 0;
-  color: var(--text);
-  font-size: var(--t-sm);
-  font-weight: 650;
-}
-
-.ask__prompt {
-  max-height: 180px;
-  margin: 0;
-  overflow: auto;
-  color: var(--text-dim);
-  font-family: var(--font);
-  font-size: var(--t-sm);
-  line-height: 1.5;
-  white-space: pre-wrap;
-}
-
-.ask__options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s2);
-}
-
-.ask__option {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s2);
-  /* `--control-h` is 32px; the floor under anything pressable in this view is 30. */
-  min-height: var(--control-h);
-  padding: 0 var(--s3);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-pill);
-  background: var(--surface-raised);
-  color: var(--text);
-  font-size: var(--t-sm);
-  cursor: pointer;
-  text-decoration: none;
-}
-
-.ask__option:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.ask__option--on {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--ink-on-kind);
-}
-
-.ask__key {
-  color: var(--text-faint);
-  font-family: var(--mono);
-  font-size: var(--t-xs);
-}
-
-.ask__option--on .ask__key { color: var(--ink-on-kind); }
-
-.ask__label { min-width: 0; }
-
-.ask__option--next {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.ask__step {
-  margin-right: var(--s2);
-  color: var(--text-faint);
-  font-weight: 400;
-}
-
-.ask__answers {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: var(--t-sm);
-}
-
-.ask__q { display: block; color: var(--text-muted); }
-.ask__a { display: block; color: var(--text); font-weight: 600; }
-
-.ask__hint {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--t-xs);
-}
-
-.ask__desc {
-  color: var(--text-muted);
-  font-size: var(--t-xs);
-}
-
-.ask__login {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s2);
-}
-
-.ask__code {
-  display: flex;
-  gap: var(--s2);
-}
-
-.ask__field {
-  min-height: var(--control-h);
-  padding: 0 var(--s3);
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
-  background: var(--surface-sunk);
-  color: var(--text);
-  font-size: var(--t-sm);
-}
-</style>

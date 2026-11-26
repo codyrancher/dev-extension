@@ -15,9 +15,9 @@
 //
 // The conversations are the drawer's own (panelSessions), in the order the drawer last had them,
 // so the same three show up in the same order on both.
-import { RcButton } from '@components/RcButton';
-import DevModal from './DevModal.vue';
-import SplitButton from './SplitButton.vue';
+import {
+  Box, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSpinner, UiSplitButton, UiText,
+} from '../ui';
 import PodTerminal from './PodTerminal';
 import { CLI_CHOICES, NEW_CONVERSATION_CHOICES } from '../agent-clis.mjs';
 import NewConversationModal from './NewConversationModal.vue';
@@ -41,7 +41,7 @@ export default {
   name: 'GlobalConversations',
 
   components: {
-    DevModal, PodTerminal, RcButton, SplitButton, NewConversationModal
+    Box, NewConversationModal, PodTerminal, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSpinner, UiSplitButton, UiText,
   },
 
   emits: ['close'],
@@ -291,6 +291,20 @@ export default {
       }
     },
 
+    stateTone(state) {
+      if (state === 'working') {
+        return 'working';
+      }
+      if (state === 'input') {
+        return 'asking';
+      }
+      if (state === 'finished') {
+        return 'done';
+      }
+
+      return 'muted';
+    },
+
     async saveRename(session) {
       const title = this.draft.trim();
 
@@ -310,90 +324,105 @@ export default {
 </script>
 
 <template>
-  <!--
-    `large`, not `full`: both are the whole screen on a phone, but `full` is the gallery's, with
-    no panel and a veil the page shows through, and a list wants a surface of its own.
-  -->
-  <DevModal
+  <UiModal
     size="large"
+    :padded="true"
     title="Conversations"
     @close="back"
   >
-    <div class="global-convs">
-      <p
-        v-if="error"
-        class="global-convs__error"
-      >
-        {{ error }}
-      </p>
-      <p
-        v-if="loading && !sessions.length"
-        class="global-convs__note"
-      >
-        <i class="icon icon-spinner icon-spin" /> Reading the agent pod
-      </p>
-      <p
-        v-else-if="!sessions.length"
-        class="global-convs__note"
-      >
-        No conversations yet. Start one below.
-      </p>
-      <div
-        v-for="s in sessions"
-        :key="s.id"
-        class="global-convs__row"
-      >
-        <template v-if="renaming === s.id">
-          <input
-            ref="renameInput"
-            v-model="draft"
-            class="global-convs__input"
-            type="text"
-            :aria-label="`Rename ${ s.title || 'conversation' }`"
-            @keyup.enter="saveRename(s)"
-            @keydown.esc.stop="renaming = ''"
-          >
-          <RcButton
-            variant="secondary"
-            class="global-convs__ok"
-            @click="saveRename(s)"
-          >
-            Save
-          </RcButton>
-        </template>
-        <SplitButton
-          v-else
-          class="global-convs__chat"
-          :label="s.title || 'Conversation'"
-          :options="ACTIONS"
-          :disabled="forking === s.id"
-          value="open"
-          @pick="(what) => act(s, what)"
+    <Stack gap="3">
+        <UiText
+          v-if="error"
+          as="p"
+          size="sm"
+          tone="error"
         >
-          <span
-            class="global-convs__dot"
-            :class="`global-convs__dot--${ s.state || 'none' }`"
-          />
-          <span class="global-convs__name">{{ s.title || 'Conversation' }}</span>
-          <i
-            class="icon global-convs__go"
-            :class="forking === s.id ? 'icon-spinner icon-spin' : 'icon-chevron-right'"
-          />
-        </SplitButton>
-      </div>
-      <SplitButton
-        class="global-convs__new"
-        label="New conversation"
-        :value="defaultCli"
-        :options="NEW_CONVERSATION_CHOICES"
-        :disabled="starting"
-        @pick="startNew"
-      >
-        <i :class="starting ? 'icon icon-spinner icon-spin' : 'icon icon-plus'" />
-        New conversation
-      </SplitButton>
-    </div>
-  </DevModal>
+          {{ error }}
+        </UiText>
+        <UiSpinner
+          v-if="loading && !sessions.length"
+          size="sm"
+          label="Reading the agent pod"
+        />
+        <UiText
+          v-else-if="!sessions.length"
+          as="p"
+          size="sm"
+          tone="muted"
+        >
+          No conversations yet. Start one below.
+        </UiText>
+        <Row
+          v-for="s in sessions"
+          :key="s.id"
+          gap="2"
+          align="center"
+        >
+          <template v-if="renaming === s.id">
+            <UiInput
+              ref="renameInput"
+              v-model="draft"
+              :aria-label="`Rename ${ s.title || 'conversation' }`"
+              @keyup.enter="saveRename(s)"
+              @keydown.esc.stop="renaming = ''"
+            />
+            <UiButton
+              variant="secondary"
+              @click="saveRename(s)"
+            >
+              Save
+            </UiButton>
+          </template>
+          <UiSplitButton
+            v-else
+            variant="secondary"
+            :label="s.title || 'Conversation'"
+            :options="ACTIONS"
+            :disabled="forking === s.id"
+            value="open"
+            @pick="(what) => act(s, what)"
+          >
+            <Row
+              gap="2"
+              align="center"
+              fill
+            >
+              <UiDot :tone="stateTone(s.state)" />
+              <UiText truncate>
+                {{ s.title || 'Conversation' }}
+              </UiText>
+              <Spacer />
+              <UiIcon
+                :name="forking === s.id ? 'icon-spinner' : 'icon-chevron-right'"
+                :spin="forking === s.id"
+                size="sm"
+                tone="muted"
+              />
+            </Row>
+          </UiSplitButton>
+        </Row>
+        <UiSplitButton
+          variant="secondary"
+          label="New conversation"
+          :value="defaultCli"
+          :options="NEW_CONVERSATION_CHOICES"
+          :disabled="starting"
+          @pick="startNew"
+        >
+          <Row
+            gap="2"
+            align="center"
+          >
+            <UiIcon
+              :name="starting ? 'icon-spinner' : 'icon-plus'"
+              :spin="starting"
+              size="sm"
+            />
+            <UiText>New conversation</UiText>
+          </Row>
+      </UiSplitButton>
+    </Stack>
+  </UiModal>
   <NewConversationModal
     v-if="choosing"
     :initial-cli="defaultCli"
@@ -401,12 +430,7 @@ export default {
     @start="(asked) => startNew(asked.cli, asked)"
     @close="choosing = false"
   />
-  <!--
-    The conversation, over the list rather than instead of it, so closing it lands back on the
-    list. DevModal stacks it one above the list (see its `layer`), and an image or a file opened
-    from inside the conversation goes one above that.
-  -->
-  <DevModal
+  <UiModal
     v-if="chatSession"
     size="large"
     :title="chatSession.title || 'Conversation'"
@@ -414,113 +438,8 @@ export default {
   >
     <PodTerminal
       :key="chatSession.id"
-      class="global-convs__terminal"
       :session="chatSession.id"
       :mode="chatSession.cli || ''"
     />
-  </DevModal>
+  </UiModal>
 </template>
-
-<style lang="scss" scoped>
-.global-convs {
-  display:        flex;
-  flex-direction: column;
-  gap:            8px;
-  padding:        12px 16px calc(16px + env(safe-area-inset-bottom, 0px));
-  overflow-y:     auto;
-  flex:           1 1 auto;
-  min-height:     0;
-}
-
-.global-convs__note,
-.global-convs__error {
-  margin:    0 0 4px;
-  color:     var(--muted);
-  font-size: 13px;
-}
-
-.global-convs__error { color: var(--error); }
-
-.global-convs__row {
-  display: flex;
-  gap:     6px;
-  width:   100%;
-}
-
-.global-convs__input {
-  flex:          1 1 auto;
-  min-width:     0;
-  min-height:    44px;
-  padding:       0 10px;
-  border:        1px solid var(--primary);
-  border-radius: var(--border-radius, 4px);
-  background:    var(--input-bg);
-  color:         var(--body-text);
-  font:          inherit;
-}
-
-.global-convs__ok { flex: 0 0 auto; }
-
-.global-convs__chat,
-.global-convs__new { width: 100%; }
-
-// The main half carries the row; the caret is an affordance beside it. As the workspace card.
-.global-convs__chat.split-btn :deep(.split-btn__main) {
-  flex:            1 1 auto;
-  display:         flex;
-  align-items:     center;
-  gap:             10px;
-  justify-content: flex-start;
-  text-align:      left;
-  min-height:      44px;
-  // The dot as far in from the left edge as the chevron's stroke is from the right. The
-  // chevron's glyph carries about 10px of empty box past its stroke, so the same 4px on both
-  // sides put the dot against the border and the chevron well clear of it.
-  padding:         0 4px 0 14px;
-}
-
-.global-convs__chat :deep(.split-btn__more),
-.global-convs__new :deep(.split-btn__more) {
-  flex:       0 0 48px;
-  min-height: 44px;
-}
-
-.global-convs__new :deep(.split-btn__main) {
-  flex:       1 1 auto;
-  min-height: 44px;
-}
-
-.global-convs__name {
-  flex:          1 1 auto;
-  min-width:     0;
-  text-align:    left;
-  overflow:      hidden;
-  text-overflow: ellipsis;
-  white-space:   nowrap;
-}
-
-.global-convs__go {
-  flex:        0 0 auto;
-  margin-left: auto;
-  opacity:     .7;
-}
-
-/* The dot the drawer's tabs and the workspace card use, so "working" means one thing. */
-.global-convs__dot {
-  flex:          0 0 8px;
-  width:         8px;
-  height:        8px;
-  border-radius: 50%;
-  background:    var(--muted);
-}
-
-.global-convs__dot--working  { background: var(--status-running, var(--primary)); }
-.global-convs__dot--input    { background: var(--status-asking, var(--warning)); }
-.global-convs__dot--finished { background: var(--status-done, var(--success)); }
-
-/* Everything the dialog's header does not take, so the transcript scrolls inside it. */
-.global-convs__terminal {
-  flex:       1 1 auto;
-  min-height: 0;
-}
-</style>

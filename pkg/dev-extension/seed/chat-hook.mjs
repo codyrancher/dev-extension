@@ -146,6 +146,22 @@ const event = {
   pid:        process.ppid,
 };
 
+// Antigravity runs subagents inside the same pane (inheriting MC_SESSION) and fires hooks for
+// them too, with the subagent's own conversationId. Only top-level interactive conversations
+// take a `presence/<id>.lock`; subagents never do. Ignoring hooks whose conversation has no
+// presence lock (when the presence directory exists) keeps a subagent's SessionStart, Stop, and
+// cost from overwriting the pane's `<session>.id`, state, or cost files.
+if (isAgyHook && event.sessionId) {
+  const presenceDir = path.join(HOME, '.gemini', 'antigravity-cli', 'presence');
+
+  if (fs.existsSync(presenceDir) && !fs.existsSync(path.join(presenceDir, `${ event.sessionId }.lock`))) {
+    try {
+      fs.writeSync(1, '{}');
+    } catch { /* best-effort */ }
+    process.exit(0);
+  }
+}
+
 // The parts of each payload the chat reads. Kept short on purpose: the transcript has the
 // content, this has the moment.
 const promptText = payload.prompt !== undefined ? payload.prompt : payload.lastUserInput;

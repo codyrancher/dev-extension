@@ -29,7 +29,7 @@ test('the views take it: the chat\'s box (not on a touch screen) and the termina
   const chat = read('components/ChatPane.vue');
   const term = read('components/PodTerminal.vue');
 
-  assert.match(chat, /if \(takeConversationFocus\(this\.paneId\) && !this\.coarse\) \{\n\s+this\.\$nextTick\(\(\) => focusUnlessBusy\(this\.\$refs\.box\)\);/);
+  assert.match(chat, /if \(takeConversationFocus\(this\.paneId\) && !this\.coarse\) \{\n\s+this\.\$nextTick\(\(\) => focusUnlessBusy\(this\.boxEl\(\)\)\);/);
   assert.match(chat, /this\.stopFocus = onConversationFocus\(\(id\) => \{\n\s+if \(id === this\.paneId\) \{/);
   assert.match(term, /if \(this\.view === 'terminal' && takeConversationFocus\(this\.agentConversation\(\)\)\) \{/);
 });

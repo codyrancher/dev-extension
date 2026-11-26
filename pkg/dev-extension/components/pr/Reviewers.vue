@@ -13,7 +13,21 @@
 // through `changed` rather than re-reading the pull request itself: the page that owns the detail
 // decides when to read GitHub again.
 import { requestReviewers, removeReviewers, reviewerPool, topReviewers } from '../../github';
-import DevPopover from '../DevPopover.vue';
+import {
+  Box,
+  Card,
+  Row,
+  Spacer,
+  Stack,
+  UiBadge,
+  UiIcon,
+  UiIconButton,
+  UiInput,
+  UiLink,
+  UiPopover,
+  UiSpinner,
+  UiText,
+} from '../../ui';
 
 /** GitHub's own ceiling on one pull request, and what its panel says. */
 const MAX = 15;
@@ -21,7 +35,21 @@ const MAX = 15;
 export default {
   name: 'Reviewers',
 
-  components: { DevPopover },
+  components: {
+    Box,
+    Card,
+    Row,
+    Spacer,
+    Stack,
+    UiBadge,
+    UiIcon,
+    UiIconButton,
+    UiInput,
+    UiLink,
+    UiPopover,
+    UiSpinner,
+    UiText,
+  },
 
   props: {
     repo: {
@@ -189,7 +217,7 @@ export default {
      * width follows the block rather than the gear, so the logins have room.
      */
     show() {
-      const anchor = this.$refs.block?.getBoundingClientRect();
+      const anchor = (this.$refs.block?.$el || this.$refs.block)?.getBoundingClientRect?.();
 
       if (!anchor) {
         return;
@@ -206,7 +234,7 @@ export default {
     close(why) {
       this.open = false;
       if (why === 'escape') {
-        this.$refs.trigger?.focus?.();
+        (this.$refs.trigger?.$el || this.$refs.trigger)?.focus?.();
       }
     },
 
@@ -220,7 +248,7 @@ export default {
           return;
         }
         this.active = Math.min(last, Math.max(0, this.active + (e.key === 'ArrowDown' ? 1 : -1)));
-        this.$nextTick(() => this.$refs.choices?.querySelector('.reviewers__choice--active')?.scrollIntoView({ block: 'nearest' }));
+        this.$nextTick(() => (this.$refs.choices?.$el || this.$refs.choices)?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' }));
 
         return;
       }
@@ -296,581 +324,335 @@ export default {
 </script>
 
 <template>
-  <div
+  <Stack
     ref="block"
-    class="reviewers"
-    :class="{ 'reviewers--inline': inline }"
+    :gap="inline ? 3 : 2"
   >
     <!-- The heading and the one control, as GitHub has them: the gear is the way in. -->
-    <div
+    <Row
       v-if="!inline"
-      class="reviewers__head"
+      justify="between"
+      align="center"
+      gap="2"
     >
-      <span class="reviewers__label">Reviewers</span>
-      <button
+      <UiText
+        size="xs"
+        weight="semibold"
+        tone="muted"
+      >
+        Reviewers
+      </UiText>
+      <UiIconButton
         ref="trigger"
-        type="button"
-        class="reviewers__gear"
-        :class="{ 'reviewers__gear--on': open }"
+        icon="icon-gear"
+        size="sm"
+        :tone="open ? 'accent' : 'muted'"
         :aria-label="open ? 'Close the reviewer picker' : 'Request reviewers'"
         :aria-expanded="open ? 'true' : 'false'"
         aria-haspopup="listbox"
         @click.stop="togglePanel"
-      >
-        <i class="icon icon-gear" />
-      </button>
-    </div>
+      />
+    </Row>
 
-    <ul
-      v-if="rows.length"
-      class="reviewers__list"
-      :class="{ 'reviewers__list--chips': inline }"
+    <Row
+      v-if="rows.length && inline"
+      gap="2"
+      wrap
     >
-      <li
+      <Card
         v-for="row in rows"
         :key="row.who"
-        class="reviewers__row"
+        row
+        pad="1"
+        gap="2"
+        tone="raised"
       >
-        <span class="reviewers__avatar">{{ initial(row.who) }}</span>
-        <a
-          class="reviewers__who"
-          :href="`https://github.com/${ row.who }`"
-          target="_blank"
-          rel="noopener noreferrer"
-        >{{ row.who }}</a>
-        <span
-          class="reviewers__state"
-          :class="`reviewers__state--${ row.state }`"
-          :title="row.state === 'approved' ? 'Approved these changes' : 'Has not reviewed yet'"
+        <UiBadge
+          size="xs"
+          tone="muted"
         >
-          <i :class="row.state === 'approved' ? 'icon icon-checkmark' : 'icon icon-dot-open'" />
-        </span>
+          {{ initial(row.who) }}
+        </UiBadge>
+        <UiLink
+          :href="`https://github.com/${ row.who }`"
+          external
+          tone="default"
+        >
+          <UiText size="xs">
+            {{ row.who }}
+          </UiText>
+        </UiLink>
+        <UiIcon
+          :name="row.state === 'approved' ? 'icon-checkmark' : 'icon-dot-open'"
+          size="xs"
+          :tone="row.state === 'approved' ? 'done' : 'muted'"
+          :title="row.state === 'approved' ? 'Approved these changes' : 'Has not reviewed yet'"
+        />
+        <UiIconButton
+          v-if="asked.includes(row.who)"
+          :icon="busy === row.who ? 'icon-spinner' : 'icon-close'"
+          size="sm"
+          tone="muted"
+          :disabled="!!busy"
+          :aria-label="`Stop asking ${ row.who }`"
+          @click="toggle(row.who)"
+        />
+      </Card>
+    </Row>
+    <Stack
+      v-else-if="rows.length"
+      gap="1"
+    >
+      <Row
+        v-for="row in rows"
+        :key="row.who"
+        gap="2"
+        align="center"
+      >
+        <UiBadge
+          size="xs"
+          tone="muted"
+        >
+          {{ initial(row.who) }}
+        </UiBadge>
+        <UiLink
+          :href="`https://github.com/${ row.who }`"
+          external
+          tone="default"
+        >
+          <UiText
+            size="sm"
+            truncate
+          >
+            {{ row.who }}
+          </UiText>
+        </UiLink>
+        <Spacer />
+        <UiIcon
+          :name="row.state === 'approved' ? 'icon-checkmark' : 'icon-dot-open'"
+          size="xs"
+          :tone="row.state === 'approved' ? 'done' : 'muted'"
+          :title="row.state === 'approved' ? 'Approved these changes' : 'Has not reviewed yet'"
+        />
         <!--
           Taking a request back, on the row. Only for a request that is outstanding: an approval
           is not a request any more, and GitHub has nothing to remove.
         -->
-        <button
+        <UiIconButton
           v-if="asked.includes(row.who)"
-          type="button"
-          class="reviewers__drop"
+          :icon="busy === row.who ? 'icon-spinner' : 'icon-close'"
+          size="sm"
+          tone="muted"
           :disabled="!!busy"
           :aria-label="`Stop asking ${ row.who }`"
-          :title="`Stop asking ${ row.who }`"
           @click="toggle(row.who)"
-        >
-          <i :class="busy === row.who ? 'icon icon-spinner icon-spin' : 'icon icon-close'" />
-        </button>
-      </li>
-    </ul>
-    <p
+        />
+      </Row>
+    </Stack>
+    <UiText
       v-else
-      class="reviewers__none"
+      as="p"
+      size="sm"
+      tone="muted"
     >
       {{ inline ? `No reviewers assigned yet — pick up to ${ max } below.` : 'No reviewers assigned yet' }}
-    </p>
+    </UiText>
 
-    <div
+    <Stack
       v-if="inline"
-      class="reviewers__inline-picker"
+      gap="3"
       @keydown="onKey"
     >
-      <div class="reviewers__search-wrap">
-        <i class="icon icon-search reviewers__search-icon" />
-        <input
-          ref="search"
-          v-model="filter"
-          class="reviewers__search reviewers__search--inline"
-          type="text"
-          placeholder="Search collaborators or type a GitHub handle…"
-          aria-label="Filter users"
-        >
-      </div>
-      <div
-        class="reviewers__panel reviewers__panel--inline"
+      <UiInput
+        ref="search"
+        v-model="filter"
+        icon="icon-search"
+        placeholder="Search collaborators or type a GitHub handle…"
+        aria-label="Filter users"
+      />
+      <Box
+        bordered
+        radius="ctl"
+        tone="surface"
+        pad="2"
+        scroll="y"
         role="listbox"
         aria-label="Request reviewers"
       >
-        <div
+        <Box
           v-if="loading && !pool.length"
-          class="reviewers__loading"
+          pad="3"
         >
-          <i class="icon icon-spinner icon-spin" /> Reading the collaborators…
-        </div>
-        <ul
+          <UiSpinner label="Reading the collaborators…" />
+        </Box>
+        <Stack
           ref="choices"
-          class="reviewers__choices"
+          gap="1"
         >
-          <li
+          <Card
             v-for="(choice, i) in choices"
             :key="choice.who"
+            as="button"
+            type="button"
+            row
+            interactive
+            :selected="i === active || on.has(choice.who)"
+            pad="2"
+            gap="2"
+            role="option"
+            :data-active="i === active ? 'true' : undefined"
+            :aria-selected="on.has(choice.who) ? 'true' : 'false'"
+            :disabled="!!busy"
+            @mouseenter="active = i"
+            @click="toggle(choice.who)"
           >
-            <button
-              type="button"
-              class="reviewers__choice"
-              :class="{
-                'reviewers__choice--active': i === active,
-                'reviewers__choice--on': on.has(choice.who),
-              }"
-              role="option"
-              :aria-selected="on.has(choice.who) ? 'true' : 'false'"
-              :disabled="!!busy"
-              @mouseenter="active = i"
-              @click="toggle(choice.who)"
+            <UiIcon
+              v-if="busy === choice.who"
+              name="icon-spinner"
+              size="xs"
+              spin
+            />
+            <UiIcon
+              v-else-if="on.has(choice.who)"
+              name="icon-checkmark"
+              size="xs"
+              tone="done"
+            />
+            <UiBadge
+              size="xs"
+              tone="muted"
             >
-              <span class="reviewers__tick">
-                <i
-                  v-if="busy === choice.who"
-                  class="icon icon-spinner icon-spin"
-                />
-                <i
-                  v-else-if="on.has(choice.who)"
-                  class="icon icon-checkmark"
-                />
-              </span>
-              <span class="reviewers__avatar">{{ initial(choice.who) }}</span>
-              <span class="reviewers__choice-who">{{ choice.who }}</span>
-              <span
-                v-if="choice.why"
-                class="reviewers__why"
-              >{{ choice.why }}</span>
-            </button>
-          </li>
-          <li
+              {{ initial(choice.who) }}
+            </UiBadge>
+            <UiText
+              size="sm"
+              :weight="on.has(choice.who) ? 'semibold' : 'normal'"
+              truncate
+            >
+              {{ choice.who }}
+            </UiText>
+            <Spacer />
+            <UiText
+              v-if="choice.why"
+              size="xs"
+              tone="muted"
+              truncate
+            >
+              {{ choice.why }}
+            </UiText>
+          </Card>
+          <Box
             v-if="!choices.length && !loading"
-            class="reviewers__empty"
+            pad="3"
           >
-            Nobody here matches “{{ filter }}”.
-          </li>
-        </ul>
-      </div>
-    </div>
+            <UiText
+              size="sm"
+              tone="muted"
+            >
+              Nobody here matches “{{ filter }}”.
+            </UiText>
+          </Box>
+        </Stack>
+      </Box>
+    </Stack>
 
-    <DevPopover
+    <UiPopover
       v-else
       :open="open"
-      :anchor="$refs.block"
+      :anchor="$refs.block?.$el || $refs.block"
       role="listbox"
       aria-label="Request reviewers"
       @close="close"
     >
-      <div
-        class="reviewers__panel"
-        :style="{ width: `${ width }px` }"
+      <Box
+        pad="2"
+        max-width="360px"
+        scroll="y"
         @keydown="onKey"
       >
-        <div class="reviewers__panel-head">Request up to {{ max }} reviewers</div>
-        <input
-          ref="search"
-          v-model="filter"
-          class="reviewers__search"
-          type="text"
-          placeholder="Type or choose a user"
-          aria-label="Filter users"
-        >
-        <div
-          v-if="loading && !pool.length"
-          class="reviewers__loading"
-        >
-          <i class="icon icon-spinner icon-spin" /> Reading the collaborators…
-        </div>
-        <ul
-          ref="choices"
-          class="reviewers__choices"
-        >
-          <li
-            v-for="(choice, i) in choices"
-            :key="choice.who"
+        <Stack gap="2">
+          <UiText
+            size="xs"
+            tone="muted"
           >
-            <button
+            Request up to {{ max }} reviewers
+          </UiText>
+          <UiInput
+            ref="search"
+            v-model="filter"
+            placeholder="Type or choose a user"
+            aria-label="Filter users"
+          />
+          <Box
+            v-if="loading && !pool.length"
+            pad="2"
+          >
+            <UiSpinner label="Reading the collaborators…" />
+          </Box>
+          <Stack
+            ref="choices"
+            gap="1"
+          >
+            <Card
+              v-for="(choice, i) in choices"
+              :key="choice.who"
+              as="button"
               type="button"
-              class="reviewers__choice"
-              :class="{
-                'reviewers__choice--active': i === active,
-                'reviewers__choice--on': on.has(choice.who),
-              }"
+              row
+              interactive
+              :selected="i === active || on.has(choice.who)"
+              pad="2"
+              gap="2"
               role="option"
+              :data-active="i === active ? 'true' : undefined"
               :aria-selected="on.has(choice.who) ? 'true' : 'false'"
               :disabled="!!busy"
               @mouseenter="active = i"
               @click="toggle(choice.who)"
             >
-              <span class="reviewers__tick">
-                <i
-                  v-if="busy === choice.who"
-                  class="icon icon-spinner icon-spin"
-                />
-                <i
-                  v-else-if="on.has(choice.who)"
-                  class="icon icon-checkmark"
-                />
-              </span>
-              <span class="reviewers__choice-who">{{ choice.who }}</span>
-              <span
+              <UiIcon
+                v-if="busy === choice.who"
+                name="icon-spinner"
+                size="xs"
+                spin
+              />
+              <UiIcon
+                v-else-if="on.has(choice.who)"
+                name="icon-checkmark"
+                size="xs"
+                tone="done"
+              />
+              <UiText
+                size="sm"
+                :weight="on.has(choice.who) ? 'semibold' : 'normal'"
+                truncate
+              >
+                {{ choice.who }}
+              </UiText>
+              <Spacer />
+              <UiText
                 v-if="choice.why"
-                class="reviewers__why"
-              >{{ choice.why }}</span>
-            </button>
-          </li>
-          <li
-            v-if="!choices.length && !loading"
-            class="reviewers__empty"
-          >
-            Nobody here matches “{{ filter }}”.
-          </li>
-        </ul>
-      </div>
-    </DevPopover>
-  </div>
+                size="xs"
+                tone="muted"
+                truncate
+              >
+                {{ choice.why }}
+              </UiText>
+            </Card>
+            <Box
+              v-if="!choices.length && !loading"
+              pad="2"
+            >
+              <UiText
+                size="xs"
+                tone="muted"
+              >
+                Nobody here matches “{{ filter }}”.
+              </UiText>
+            </Box>
+          </Stack>
+        </Stack>
+      </Box>
+    </UiPopover>
+  </Stack>
 </template>
-
-<style lang="scss" scoped>
-.reviewers {
-  display:        flex;
-  flex-direction: column;
-  gap:            6px;
-
-  &__head {
-    display:         flex;
-    align-items:     center;
-    justify-content: space-between;
-    gap:             8px;
-  }
-
-  &__label {
-    color:          var(--pr-muted);
-    font-size:      12px;
-    font-weight:    600;
-    letter-spacing: .04em;
-    text-transform: uppercase;
-  }
-
-  &__gear {
-    display:       inline-flex;
-    align-items:   center;
-    padding:       2px 4px;
-    min-height:    0;
-    border:        none;
-    border-radius: var(--r-sm);
-    background:    transparent;
-    color:         var(--pr-muted);
-    cursor:        pointer;
-
-    &:hover,
-    &:focus-visible,
-    &--on { color: var(--pr-accent); }
-
-    .icon { font-size: 14px; }
-  }
-
-  &__list {
-    display:        flex;
-    flex-direction: column;
-    gap:            2px;
-    margin:         0;
-    padding:        0;
-    list-style:     none;
-  }
-
-  &__row {
-    display:     flex;
-    align-items: center;
-    gap:         8px;
-    min-width:   0;
-  }
-
-  // The same initial-in-a-circle the comment threads use, so a person reads the same here.
-  &__avatar {
-    display:         inline-flex;
-    align-items:     center;
-    justify-content: center;
-    flex:            0 0 auto;
-    width:           18px;
-    height:          18px;
-    border-radius:   50%;
-    background:      var(--pr-el);
-    color:           var(--pr-muted);
-    font-size:       10px;
-    font-weight:     700;
-  }
-
-  &__who {
-    overflow:      hidden;
-    text-overflow: ellipsis;
-    white-space:   nowrap;
-    min-width:     0;
-    flex:          1 1 auto;
-    color:         var(--pr-text);
-    font-size:     13px;
-
-    &:hover { color: var(--pr-accent); }
-  }
-
-  &__state {
-    flex: 0 0 auto;
-
-    .icon { font-size: 12px; }
-
-    &--approved { color: var(--pr-success); }
-    &--awaiting { color: var(--pr-muted); }
-  }
-
-  // Out of the way until the row is under the pointer: a list of reviewers is read far more
-  // often than it is edited, and four crosses down the side read as four things to undo.
-  &__drop {
-    flex:       0 0 auto;
-    padding:    0 2px;
-    min-height: 0;
-    border:     none;
-    background: transparent;
-    color:      var(--pr-muted);
-    cursor:     pointer;
-    opacity:    0;
-
-    .icon { font-size: 11px; }
-
-    &:hover,
-    &:focus-visible { color: var(--pr-error); }
-  }
-
-  &__row:hover &__drop,
-  &__row:focus-within &__drop { opacity: 1; }
-
-  &__none {
-    margin:    0;
-    color:     var(--pr-muted);
-    font-size: 13px;
-  }
-
-  // ── The picker ────────────────────────────────────────────────────────────────────────────
-
-  /*
-   * In a DevPopover, which is on the body - so the `--pr-*` palette does not come along: it is
-   * declared on `.pr-review`/`.pr-tokens` (panel.scss), and out at `<body>` there is no such
-   * ancestor, so every colour here resolved to nothing. The ones this panel uses are declared
-   * on it, with panel.scss's values.
-   */
-  &__panel {
-    --pr-bg:       var(--body-bg);
-    --pr-bg-2:     var(--sortable-table-header-bg);
-    --pr-el-hover: var(--dropdown-bg);
-    --pr-border:   var(--border);
-    --pr-text:     var(--body-text);
-    --pr-muted:    var(--muted);
-    --pr-success:  var(--status-done);
-
-    color:          var(--pr-text);
-    display:        flex;
-    flex-direction: column;
-    max-height:     min(60vh, 420px);
-    max-width:      100%;
-    border-radius:  inherit;
-    overflow:       hidden;
-
-    &--inline {
-      border:        1px solid var(--pr-border);
-      border-radius: var(--dev-r-ctl, 4px);
-      background:    var(--pr-bg);
-      max-height:    min(48vh, 340px);
-    }
-  }
-
-  &__inline-picker {
-    display:        flex;
-    flex-direction: column;
-    gap:            12px;
-  }
-
-  &__search-wrap {
-    position:    relative;
-    display:     flex;
-    align-items: center;
-  }
-
-  &__search-icon {
-    position:       absolute;
-    left:           12px;
-    color:          var(--pr-muted);
-    font-size:      14px;
-    pointer-events: none;
-  }
-
-  &__list--chips {
-    flex-direction: row;
-    flex-wrap:      wrap;
-    gap:            8px;
-
-    .reviewers__row {
-      padding:       5px 8px 5px 6px;
-      border:        1px solid var(--pr-border);
-      border-radius: 999px;
-      background:    var(--pr-el);
-      gap:           6px;
-    }
-
-    .reviewers__who {
-      flex:      0 1 auto;
-      font-size: 12px;
-    }
-  }
-
-  &--inline {
-    --pr-bg:      var(--body-bg);
-    --pr-el:      var(--sortable-table-header-bg);
-    --pr-border:  var(--border);
-    --pr-text:    var(--body-text);
-    --pr-muted:   var(--muted);
-    --pr-accent:  var(--link);
-    --pr-success: var(--status-done);
-    --pr-error:   var(--status-error);
-
-    gap: 14px;
-
-    .reviewers__drop { opacity: 1; }
-
-    .reviewers__choices {
-      padding: 6px;
-      display: flex;
-      flex-direction: column;
-      gap:     2px;
-    }
-
-    .reviewers__choice {
-      align-items:   center;
-      gap:           10px;
-      padding:       8px 10px;
-      border-radius: var(--dev-r-xs, 4px);
-      font-size:     13px;
-
-      &--on {
-        background: color-mix(in srgb, var(--pr-accent) 10%, transparent);
-      }
-
-      &--active {
-        background: var(--pr-el-hover);
-      }
-    }
-
-    .reviewers__avatar {
-      width:     22px;
-      height:    22px;
-      font-size: 11px;
-    }
-
-    .reviewers__why {
-      text-align: right;
-      font-size:  12px;
-    }
-
-    .reviewers__loading,
-    .reviewers__empty {
-      padding: 16px 12px;
-      text-align: center;
-      font-size: 13px;
-    }
-  }
-
-  &__panel-head {
-    padding:       8px 10px;
-    border-bottom: 1px solid var(--pr-border);
-    background:    var(--pr-bg-2);
-    color:         var(--pr-muted);
-    font-size:     12px;
-  }
-
-  &__search {
-    width:         100%;
-    min-height:    0;
-    padding:       7px 10px;
-    border:        none;
-    border-bottom: 1px solid var(--pr-border);
-    border-radius: 0;
-    background:    var(--pr-bg);
-    color:         var(--pr-text);
-    font-size:     13px;
-
-    &:focus { outline: none; }
-
-    &--inline {
-      height:        40px;
-      line-height:   40px;
-      padding:       0 12px 0 36px;
-      border:        1px solid var(--pr-border);
-      border-radius: var(--dev-r-ctl, 4px);
-      background:    var(--input-bg, var(--pr-bg));
-      font-size:     13px;
-      box-sizing:    border-box;
-
-      &:focus {
-        border-color: var(--pr-accent);
-        outline:      none;
-      }
-    }
-  }
-
-  &__loading,
-  &__empty {
-    padding:   10px;
-    color:     var(--pr-muted);
-    font-size: 12px;
-  }
-
-  &__choices {
-    margin:     0;
-    padding:    4px 0;
-    list-style: none;
-    overflow-y: auto;
-  }
-
-  &__choice {
-    display:     flex;
-    align-items: baseline;
-    gap:         8px;
-    width:       100%;
-    min-height:  0;
-    padding:     5px 10px;
-    border:      none;
-    background:  transparent;
-    color:       var(--pr-text);
-    font-size:   13px;
-    // Rancher sets every `button` to a 40px line; teleported to <body> nothing put it back, and
-    // each login was a 51px row - six people to a screen.
-    line-height: 1.4;
-    text-align:  left;
-    cursor:      pointer;
-
-    &--active { background: var(--pr-el-hover); }
-
-    &--on { font-weight: 600; }
-  }
-
-  // A fixed column for the tick, so the logins line up whether or not one is on the list.
-  &__tick {
-    flex:       0 0 14px;
-    width:      14px;
-    color:      var(--pr-success);
-    text-align: left;
-
-    .icon { font-size: 12px; }
-  }
-
-  &__choice-who {
-    overflow:      hidden;
-    text-overflow: ellipsis;
-    white-space:   nowrap;
-    min-width:     0;
-    flex:          0 1 auto;
-  }
-
-  // Why they are suggested, after the name and giving way before it.
-  &__why {
-    overflow:      hidden;
-    text-overflow: ellipsis;
-    white-space:   nowrap;
-    min-width:     0;
-    flex:          1 1 auto;
-    color:         var(--pr-muted);
-    font-size:     11px;
-    font-weight:   400;
-  }
-}
-</style>

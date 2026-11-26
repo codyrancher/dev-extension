@@ -1155,7 +1155,7 @@ test('the pages: a queue that cannot be had is a reason over what was drawn, nev
   const take = page.slice(page.indexOf('    takeQueue(queue) {'), page.indexOf('\n    },\n', page.indexOf('    takeQueue(queue) {')));
 
   assert.match(take, /this\.queueStanding = queue\.standing;[\s\S]*if \(!queue\.work\) \{\n\s+return;\n\s+\}/);
-  assert.match(page, /<Banner\n\s+v-if="queueNote"\n\s+color="warning"\n\s+data-testid="my-work-queue-standing"/);
+  assert.match(page, /<UiBanner\n\s+v-if="queueNote"\n\s+color="warning"\n\s+data-testid="my-work-queue-standing"/);
   assert.match(page, /:empty="queueMissing \? '[^']*could not be read[^']*' : 'Nothing is waiting on you\.'"/);
   assert.match(page, /this\.unwatchQueue = watchMyWorkQueue\(\(queue\) => this\.takeQueue\(queue\)\);/);
   assert.doesNotMatch(page, /import \{[^}]*\bmyWork\b[^}]*\} from '\.\.\/github'/, 'the page\'s own searches are not read');
@@ -1163,7 +1163,7 @@ test('the pages: a queue that cannot be had is a reason over what was drawn, nev
   assert.match(focus, /setupNeeded\.value = queue\.standing\.state === 'setup' \? queue\.standing\.note : '';\n\s+queueUnavailable\.value = queue\.standing\.state === 'unavailable' \? queue\.standing\.note : '';/);
   assert.match(focus, /:unavailable="queueUnavailable"/);
   assert.match(focus, /unwatchQueue = watchMyWorkQueue\(\(queue\) => queuePushed\?\.\(queue\)\);/);
-  assert.match(deck, /<div v-else-if="setup"[\s\S]*<div v-else-if="unavailable" :key="'unavailable'"[^>]*data-testid="focus-queue-unavailable">/);
+  assert.match(deck, /<UiEmptyState\n\s+v-else-if="setup"[\s\S]*<UiEmptyState\n\s+v-else-if="unavailable"\n\s+:key="'unavailable'"\n\s+data-testid="focus-queue-unavailable"/);
   // The Jira tab: a dev-api older than its route still has one, assembled by the page as before.
   const jira = read('jira.ts');
 

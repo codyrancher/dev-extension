@@ -10,15 +10,28 @@
  * dev-api's, watched (`/automations/status`), so a run an event, a schedule or another dashboard
  * starts shows up here as it happens.
  */
-import { Banner } from '@components/Banner';
-import { RcButton } from '@components/RcButton';
-import DevDialog from '../DevDialog.vue';
-import DevModal from '../DevModal.vue';
+import {
+  Box,
+  Divider,
+  Row,
+  Section,
+  Spacer,
+  Stack,
+  UiBadge,
+  UiBanner,
+  UiButton,
+  UiCode,
+  UiDialog,
+  UiDot,
+  UiIcon,
+  UiLink,
+  UiMenu,
+  UiModal,
+  UiTable,
+  UiText,
+} from '../../ui';
 import RunLog from './RunLog.vue';
 import EventOutcomes from './EventOutcomes.vue';
-import DevTable from '../ui/DevTable.vue';
-import SMenu from '../ui/SMenu.vue';
-import Section from '../../design/Section.vue';
 import '../../design/studio';
 import { NarrowMixin } from '../../design/narrow';
 import { narrowed } from '../../issue-table';
@@ -84,7 +97,26 @@ export default {
   name: 'AutomationsTab',
 
   components: {
-    DevTable, Banner, RcButton, DevDialog, DevModal, EventOutcomes, RunLog, SMenu, Section
+    Box,
+    Divider,
+    Row,
+    Section,
+    Spacer,
+    Stack,
+    UiBadge,
+    UiBanner,
+    UiButton,
+    UiCode,
+    UiDialog,
+    UiDot,
+    UiIcon,
+    UiLink,
+    UiMenu,
+    UiModal,
+    UiTable,
+    UiText,
+    EventOutcomes,
+    RunLog,
   },
 
   mixins: [NarrowMixin],
@@ -376,16 +408,33 @@ export default {
     lastNote(run) {
       return run ? (run.result || run.note || '') : '';
     },
+
+    runStateTone(state) {
+      if (state === 'done') {
+        return 'done';
+      }
+      if (state === 'failed') {
+        return 'error';
+      }
+      if (state === 'running' || state === 'starting') {
+        return 'accent';
+      }
+      if (state === 'waiting' || state === 'requested') {
+        return 'attention';
+      }
+
+      return 'muted';
+    },
   },
 };
 </script>
 
 <template>
-  <div
-    class="autos"
+  <Stack
+    gap="3"
     data-testid="automations-list"
   >
-    <Banner
+    <UiBanner
       v-if="error"
       color="error"
       :label="error"
@@ -397,21 +446,23 @@ export default {
       Automations start agents for your team's work ($TEAM to a script), so until there is a team
       there is nothing here to run: the banner says what to do, in place of the list.
     -->
-    <Banner
+    <UiBanner
       v-if="teamUnset"
       color="info"
       data-testid="automation-team"
     >
-      <span>
+      <UiText size="sm">
         Set your team before using automations: they start an agent for the work of the people on it.
-        <router-link
+        <UiLink
           :to="teamTo()"
           data-testid="automation-team-edit"
-        >Set your team in Settings</router-link>
-      </span>
-    </Banner>
+        >
+          Set your team in Settings
+        </UiLink>
+      </UiText>
+    </UiBanner>
 
-    <DevTable
+    <UiTable
       v-if="!teamUnset"
       :headers="headers"
       :rows="rows"
@@ -422,197 +473,290 @@ export default {
       empty="No automations yet. A review that starts when you are asked for one, a script that posts somewhere when a workspace reaches Merged, a check every morning: each is one automation."
     >
       <template #cell:state="{ row }">
-        <span
-          class="autos__state"
-          :class="`autos__state--${ row.stateWord }`"
+        <Row
+          gap="2"
+          align="center"
         >
-          <span class="autos__dot" />
-          {{ row.stateWord === 'running' ? `${ row.live } running` : row.stateWord }}
-        </span>
+          <UiDot
+            :tone="row.stateWord === 'running' ? 'accent' : row.stateWord === 'on' ? 'done' : 'muted'"
+            :pulse="row.stateWord === 'running'"
+          />
+          <UiText
+            size="xs"
+            :tone="row.stateWord === 'running' ? 'accent' : row.stateWord === 'on' ? 'done' : 'muted'"
+          >
+            {{ row.stateWord === 'running' ? `${ row.live } running` : row.stateWord }}
+          </UiText>
+        </Row>
       </template>
       <template #cell:name="{ row }">
-        <a
-          href="#"
-          class="autos__name"
-          :data-testid="`agent-card-${ row.name }`"
-          @click.prevent="show(row)"
-        >{{ row.name }}</a>
-        <span
-          class="autos__kind"
-          :class="`autos__kind--${ row.kind }`"
-        >{{ KIND_WORDS[row.kind] }}</span>
+        <Row
+          gap="2"
+          align="center"
+          wrap
+        >
+          <UiLink
+            href="#"
+            :data-testid="`agent-card-${ row.name }`"
+            @click.prevent="show(row)"
+          >
+            <UiText
+              mono
+              weight="semibold"
+            >
+              {{ row.name }}
+            </UiText>
+          </UiLink>
+          <UiBadge
+            :tone="row.kind === 'script' ? 'muted' : 'accent'"
+            size="xs"
+          >
+            {{ KIND_WORDS[row.kind] }}
+          </UiBadge>
+        </Row>
       </template>
       <template #cell:what="{ row }">
-        <div class="autos__what">
-          <span
+        <Stack gap="1">
+          <UiText
             v-if="row.def.description"
-            class="autos__summary"
-          >{{ row.def.description }}</span>
-          <span
+            size="sm"
+          >
+            {{ row.def.description }}
+          </UiText>
+          <UiText
             v-else
-            class="autos__does"
-          >{{ row.does }}</span>
-          <span
+            mono
+            size="xs"
+          >
+            {{ row.does }}
+          </UiText>
+          <UiText
             v-for="w in row.triggers"
             :key="w"
-            class="autos__when"
-          >{{ w }}</span>
-        </div>
+            size="xs"
+            tone="muted"
+          >
+            {{ w }}
+          </UiText>
+        </Stack>
       </template>
       <template #cell:last="{ row }">
-        <a
+        <UiLink
           v-if="row.last"
           href="#"
-          class="autos__last"
-          :class="`autos__last--${ row.last.state }`"
+          tone="default"
           :title="lastNote(row.last)"
           @click.prevent="runId = row.last.id"
         >
-          <span class="autos__last-top">
-            <span class="autos__last-state">{{ row.last.state === 'requested' ? 'queued' : row.last.state }}</span>
-            <span class="autos__last-time">{{ lastStamp(row.last) }}</span>
-          </span>
-          <span
-            v-if="lastNote(row.last)"
-            class="autos__last-note"
-          >{{ lastNote(row.last) }}</span>
-        </a>
-        <span
+          <Stack gap="1">
+            <Row
+              gap="2"
+              align="baseline"
+            >
+              <UiText
+                size="xs"
+                weight="semibold"
+                :tone="runStateTone(row.last.state)"
+              >
+                {{ row.last.state === 'requested' ? 'queued' : row.last.state }}
+              </UiText>
+              <UiText
+                size="xs"
+                tone="muted"
+              >
+                {{ lastStamp(row.last) }}
+              </UiText>
+            </Row>
+            <UiText
+              v-if="lastNote(row.last)"
+              size="xs"
+              truncate
+            >
+              {{ lastNote(row.last) }}
+            </UiText>
+          </Stack>
+        </UiLink>
+        <UiText
           v-else
-          class="text-muted"
-        >Never run</span>
+          size="sm"
+          tone="muted"
+        >
+          Never run
+        </UiText>
       </template>
       <template #cell:actions="{ row }">
-        <div class="autos__actions">
-          <SMenu
+        <Row justify="end">
+          <UiMenu
             :items="rowMenu(row)"
             :aria-label="`Actions for ${ row.name }`"
             data-testid="automation-actions"
             @select="onRowMenu(row, $event)"
           >
             <template #trigger>
-              <i class="icon icon-actions" />
+              <UiIcon
+                name="icon-actions"
+                size="sm"
+              />
             </template>
-          </SMenu>
-        </div>
+          </UiMenu>
+        </Row>
       </template>
-    </DevTable>
+    </UiTable>
 
-    <DevModal
+    <UiModal
       v-if="open"
       size="wide"
       :title="open.def.name"
       :subtitle="`${ KIND_WORDS[open.kind] } · ${ open.triggers.join(' · ') }`"
       @close="open = null"
     >
-      <div
-        class="autos__detail"
+      <Box
+        pad="4"
+        scroll="both"
         data-testid="agent-history-modal"
       >
-        <p
-          v-if="open.def.description"
-          class="autos__desc"
-        >
-          {{ open.def.description }}
-        </p>
-        <p
-          v-if="hasApiTrigger(open.def)"
-          class="text-muted autos__api"
-        >
-          From inside the cluster: <code>POST {{ apiUrl(open.def) }}</code>
-        </p>
-
-        <Section
-          level="4"
-          title="Runs"
-          :count="open.runs ? open.runs.length : '…'"
-          gap="3"
-        >
-          <DevTable
-            :headers="runHeaders"
-            :rows="runRows"
-            :loading="!open.runs"
-            empty="Never run."
+        <Stack gap="3">
+          <UiText
+            v-if="open.def.description"
+            as="p"
+            size="sm"
           >
-            <template #cell:state="{ row }">
-              <span
-                class="autos__run"
-                :class="`autos__run--${ row.run.state }`"
-              >
-                <span class="autos__dot" />
-                {{ row.state }}
-              </span>
-            </template>
-            <template #cell:when="{ row }">
-              <span class="autos__run-when">{{ row.when }}</span>
-            </template>
-            <template #cell:trigger="{ row }">
-              <span
-                class="autos__run-trigger"
-                :title="row.run.event ? row.run.event.title : (row.run.context ? JSON.stringify(row.run.context) : '')"
-              >{{ row.trigger }}</span>
-            </template>
-            <template #cell:outcome="{ row }">
-              <span
-                :class="{ 'autos__run-failed': row.run.state === 'failed' }"
-                :title="row.outcome || row.run.note || ''"
-              >{{ row.outcome }}</span>
-            </template>
-            <template #cell:took="{ row }">
-              <span class="autos__run-when">{{ row.took }}</span>
-            </template>
-            <template #cell:log="{ row }">
-              <a
-                href="#"
-                data-testid="automation-run-row"
-                @click.prevent="runId = row.run.id"
-              >log</a>
-            </template>
-          </DevTable>
-        </Section>
-
-        <Section
-          level="4"
-          title="Did not run on"
-          :count="open.attempts.length"
-          gap="3"
-        >
-          <EventOutcomes
-            :rows="attemptRows"
-            empty="Every event it listens to has run it."
-          />
-        </Section>
-
-        <div class="autos__detail-actions">
-          <RcButton
-            variant="tertiary"
-            size="small"
-            @click="$router.push(editTo(open.def.name))"
+            {{ open.def.description }}
+          </UiText>
+          <UiText
+            v-if="hasApiTrigger(open.def)"
+            as="p"
+            size="sm"
+            tone="muted"
           >
-            Edit
-          </RcButton>
-          <RcButton
-            variant="tertiary"
-            size="small"
-            class="autos__delete"
-            @click="removing = open.def"
-          >
-            Delete
-          </RcButton>
-        </div>
-      </div>
-    </DevModal>
+            From inside the cluster: <UiCode>POST {{ apiUrl(open.def) }}</UiCode>
+          </UiText>
 
-    <DevModal
+          <Section
+            level="4"
+            title="Runs"
+            :count="open.runs ? open.runs.length : '…'"
+            gap="3"
+          >
+            <UiTable
+              :headers="runHeaders"
+              :rows="runRows"
+              :loading="!open.runs"
+              empty="Never run."
+            >
+              <template #cell:state="{ row }">
+                <Row
+                  gap="2"
+                  align="center"
+                >
+                  <UiDot
+                    :tone="runStateTone(row.run.state)"
+                    :pulse="row.run.state === 'running' || row.run.state === 'starting'"
+                  />
+                  <UiText
+                    size="xs"
+                    weight="semibold"
+                    :tone="runStateTone(row.run.state)"
+                  >
+                    {{ row.state }}
+                  </UiText>
+                </Row>
+              </template>
+              <template #cell:when="{ row }">
+                <UiText
+                  size="sm"
+                  tone="muted"
+                >
+                  {{ row.when }}
+                </UiText>
+              </template>
+              <template #cell:trigger="{ row }">
+                <UiText
+                  mono
+                  size="xs"
+                  tone="muted"
+                  :title="row.run.event ? row.run.event.title : (row.run.context ? JSON.stringify(row.run.context) : '')"
+                >
+                  {{ row.trigger }}
+                </UiText>
+              </template>
+              <template #cell:outcome="{ row }">
+                <UiText
+                  size="sm"
+                  :tone="row.run.state === 'failed' ? 'error' : 'default'"
+                  :title="row.outcome || row.run.note || ''"
+                >
+                  {{ row.outcome }}
+                </UiText>
+              </template>
+              <template #cell:took="{ row }">
+                <UiText
+                  size="sm"
+                  tone="muted"
+                >
+                  {{ row.took }}
+                </UiText>
+              </template>
+              <template #cell:log="{ row }">
+                <UiLink
+                  href="#"
+                  data-testid="automation-run-row"
+                  @click.prevent="runId = row.run.id"
+                >
+                  log
+                </UiLink>
+              </template>
+            </UiTable>
+          </Section>
+
+          <Section
+            level="4"
+            title="Did not run on"
+            :count="open.attempts.length"
+            gap="3"
+          >
+            <EventOutcomes
+              :rows="attemptRows"
+              empty="Every event it listens to has run it."
+            />
+          </Section>
+
+          <Divider />
+          <Row
+            gap="2"
+            align="center"
+            wrap
+          >
+            <UiButton
+              variant="tertiary"
+              size="small"
+              @click="$router.push(editTo(open.def.name))"
+            >
+              Edit
+            </UiButton>
+            <Spacer />
+            <UiButton
+              variant="tertiary"
+              size="small"
+              @click="removing = open.def"
+            >
+              Delete
+            </UiButton>
+          </Row>
+        </Stack>
+      </Box>
+    </UiModal>
+
+    <UiModal
       v-if="runId"
       size="wide"
       title="Run"
       @close="runId = ''"
     >
       <RunLog :run-id="runId" />
-    </DevModal>
+    </UiModal>
 
-    <DevDialog
+    <UiDialog
       v-if="removing"
       :title="`Delete the automation ${ removing.name }?`"
       message="Its definition, its run history and the output of its runs go; the conversations and workspaces it made stay."
@@ -621,255 +765,5 @@ export default {
       @confirm="reallyRemove"
       @cancel="removing = null"
     />
-  </div>
+  </Stack>
 </template>
-
-<style lang="scss" scoped>
-.autos {
-  display:        flex;
-  flex-direction: column;
-  gap:            var(--dev-space-3);
-
-
-  &__state {
-    display:        inline-flex;
-    align-items:    center;
-    gap:            var(--dev-space-2);
-    font-size:      12px;
-    text-transform: capitalize;
-    color:          var(--muted);
-
-    &--running { color: var(--dev-accent); }
-    &--on { color: var(--success); }
-  }
-
-  &__dot {
-    width:         8px;
-    height:        8px;
-    border-radius: 50%;
-    background:    currentColor;
-  }
-
-  &__state--running &__dot { animation: autos-pulse 1.4s infinite ease-in-out; }
-
-  &__name { font-family: monospace; font-weight: 600; margin-right: var(--dev-space-2); }
-
-  &__kind {
-    display:        inline-block;
-    padding:        0 6px;
-    border:         1px solid var(--border);
-    border-radius:  var(--r-sm, 4px);
-    font-size:      10px;
-    font-weight:    600;
-    line-height:    16px;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color:          var(--muted);
-
-    &--agent, &--review { color: var(--dev-accent); border-color: color-mix(in srgb, var(--dev-accent) 50%, var(--border)); }
-  }
-
-  &__what {
-    display:        flex;
-    flex-direction: column;
-    gap:            3px;
-    min-width:      0;
-  }
-
-  &__summary { line-height: 1.4; }
-  &__does { font-family: monospace; font-size: 12px; overflow-wrap: anywhere; }
-  &__when { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-
-  &__last {
-    display:         flex;
-    flex-direction:  column;
-    gap:             3px;
-    min-width:       0;
-    color:           var(--body-text);
-    text-decoration: none;
-
-    &:hover .autos__last-note,
-    &:hover .autos__last-time { text-decoration: underline; }
-  }
-
-  &__last-top {
-    display:     flex;
-    align-items: baseline;
-    gap:         var(--dev-space-2);
-    white-space: nowrap;
-  }
-
-  &__last-state {
-    font-size:      10px;
-    font-weight:    600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color:          var(--muted);
-  }
-
-  &__last-time {
-    font-size:            12px;
-    color:                var(--muted);
-    font-variant-numeric: tabular-nums;
-  }
-
-  &__last-note {
-    font-size:          12px;
-    line-height:        1.35;
-    color:              var(--body-text);
-    display:            -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow:           hidden;
-    overflow-wrap:      anywhere;
-  }
-
-  &__last--done &__last-state { color: var(--success); }
-  &__last--failed &__last-state { color: var(--error); }
-  &__last--running &__last-state, &__last--starting &__last-state { color: var(--dev-accent); }
-  &__last--waiting &__last-state, &__last--requested &__last-state { color: var(--warning); }
-
-  &__actions {
-    display:         flex;
-    justify-content: flex-end;
-
-    // Rancher's row action button: a bordered square holding the three dots.
-    :deep(.s-menu__trigger) {
-      justify-content: center;
-      width:           32px;
-      height:          32px;
-      padding:         0;
-      border:          1px solid var(--border);
-      border-radius:   var(--border-radius);
-      color:           var(--body-text);
-
-      &:hover, &.s-menu__trigger--open { border-color: var(--primary); color: var(--primary); }
-    }
-  }
-
-  &__detail {
-    display:        flex;
-    flex-direction: column;
-    gap:            var(--dev-space-3);
-    padding:        var(--dev-space-4);
-    overflow:       auto;
-  }
-
-  &__desc, &__api { margin: 0; }
-  &__api code { border: 0; padding: 0; }
-
-  // A run's state, in the same dot-and-word the automation's own State column uses.
-  &__run {
-    display:        inline-flex;
-    align-items:    center;
-    gap:            var(--dev-space-2);
-    font-size:      10px;
-    font-weight:    600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color:          var(--status-idle);
-
-    &--running, &--starting { color: var(--status-working); }
-    &--waiting, &--requested { color: var(--status-input); }
-    &--done { color: var(--status-done); }
-    &--failed { color: var(--status-error); }
-  }
-
-  &__run--running &__dot, &__run--starting &__dot { animation: autos-pulse 1.4s infinite ease-in-out; }
-
-  &__run-when { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  &__run-trigger { color: var(--muted); font-family: monospace; font-size: 11px; overflow-wrap: anywhere; }
-  &__run-failed { color: var(--error); }
-
-  &__detail-actions {
-    display:     flex;
-    gap:         var(--dev-space-2);
-    padding-top: var(--dev-space-3);
-    border-top:  1px solid var(--border);
-  }
-
-  &__delete { margin-left: auto; color: var(--error); }
-}
-
-@keyframes autos-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
-}
-
-@media (max-width: 760px) {
-  .autos :deep(table.sortable-table tbody tr) {
-    position:    relative;
-    align-items: center;
-    gap:         4px 8px;
-  }
-
-  .autos :deep(table.sortable-table tbody td:nth-child(1)) {
-    padding: 0 !important;
-  }
-
-  .autos :deep(table.sortable-table tbody td:nth-child(2)) {
-    flex:        1 1 0 !important;
-    min-width:   0;
-    flex-wrap:   wrap;
-    align-items: center;
-    gap:         4px 6px;
-    padding:     0 44px 0 0 !important;
-  }
-
-  .autos :deep(table.sortable-table tbody td:nth-child(2) a.autos__name) {
-    min-height:   32px !important;
-    margin-right: 0;
-  }
-
-  .autos :deep(table.sortable-table tbody td:nth-child(3)) {
-    padding: 2px 0 !important;
-  }
-
-  .autos__what { width: 100%; }
-
-  .autos :deep(table.sortable-table tbody td:nth-child(4)) {
-    flex:        1 1 100% !important;
-    align-items: baseline;
-    margin-top:  4px;
-    padding:     6px 0 0 !important;
-    border-top:  1px solid var(--border) !important;
-  }
-
-  .autos :deep(table.sortable-table tbody td:nth-child(4) a.autos__last) {
-    flex:           1 1 0;
-    min-width:      0;
-    display:        flex !important;
-    flex-direction: column;
-    align-items:    flex-start;
-    min-height:     0 !important;
-    padding:        2px 0;
-  }
-
-  /* Place the single overflow menu trigger in the card's top-right corner instead of a full-width footer row. */
-  .autos :deep(table.sortable-table tbody td:nth-child(5)) {
-    position:   absolute;
-    top:        10px;
-    right:      10px;
-    flex:       0 0 auto !important;
-    width:      auto !important;
-    margin:     0 !important;
-    padding:    0 !important;
-    border-top: 0 !important;
-  }
-
-  .autos :deep(table.sortable-table tbody td:nth-child(5) .autos__actions) {
-    width:           auto !important;
-    justify-content: flex-end !important;
-  }
-
-  .autos :deep(table.sortable-table tbody td:nth-child(5) .s-menu__trigger) {
-    width:      36px !important;
-    height:     36px !important;
-    min-width:  36px !important;
-    min-height: 36px !important;
-  }
-
-  .autos__detail-actions { flex-wrap: wrap; }
-  .autos__delete { margin-left: 0; }
-}
-</style>

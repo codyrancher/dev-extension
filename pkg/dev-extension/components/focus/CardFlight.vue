@@ -21,6 +21,7 @@
  * property stayed set, and the next unpin had nowhere to start from.
  */
 import { onMounted, ref } from 'vue';
+import { Box as UiBox } from '../../ui';
 import FocusCard from './FocusCard.vue';
 import type { FocusTask } from '../../focus';
 
@@ -41,14 +42,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{ (e: 'done'): void }>();
 
-const el = ref<HTMLElement | null>(null);
+const el = ref<HTMLElement | { $el?: HTMLElement } | null>(null);
 
-/*
- * Drawn at the larger box and scaled down to the smaller, never the other way round: a card laid
- * out at 164px and magnified is a card whose text was wrapped for 164px. At the deck's size it is
- * laid out once, as the card it really is, and the rail end is that card made small - which is
- * also exactly what the pinned miniature is, so the two match when they hand over.
- */
 const big = props.from.width >= props.to.width ? props.from : props.to;
 
 const at = (box: Box, scale = 1) => `translate3d(${
@@ -60,7 +55,8 @@ const PLACE = 'cubic-bezier(0.16, 0.84, 0.28, 1)';
 const AWAY = 'cubic-bezier(0.4, 0.02, 0.22, 1)';
 
 onMounted(() => {
-  const node = el.value;
+  const raw = el.value;
+  const node = raw && '$el' in raw ? raw.$el : (raw as HTMLElement | null);
 
   if (!node || typeof node.animate !== 'function') {
     emit('done');
@@ -68,8 +64,18 @@ onMounted(() => {
     return;
   }
 
-  // The settle: a drop overshoots its size by a hair and comes back, which is what makes it land
-  // rather than arrive. A dock has nothing to settle into - it is leaving - so it just goes.
+  Object.assign(node.style, {
+    position:        'fixed',
+    top:             `${ big.top }px`,
+    left:            `${ big.left }px`,
+    width:           `${ big.width }px`,
+    height:          `${ big.height }px`,
+    transformOrigin: '0 0',
+    willChange:      'transform, opacity',
+    zIndex:          '55',
+    pointerEvents:   'none',
+  });
+
   const frames = props.mode === 'drop' ? [
     { transform: at(props.from), opacity: 1 },
     { transform: at(props.to, 1.035), opacity: 1, offset: 0.74 },
@@ -93,39 +99,14 @@ onMounted(() => {
 <template>
   <!-- Over the deck, the rail and the chat bar: this is the only card on the screen right now. -->
   <Teleport to="body">
-    <div class="dev-focus flight-layer">
-      <div
+    <UiBox>
+      <UiBox
         ref="el"
-        class="flight"
-        :class="`flight--${ task.card.kind }`"
-        :style="{
-          top: `${ big.top }px`,
-          left: `${ big.left }px`,
-          width: `${ big.width }px`,
-          height: `${ big.height }px`,
-        }"
         inert
         aria-hidden="true"
       >
         <FocusCard :task="task" />
-      </div>
-    </div>
+      </UiBox>
+    </UiBox>
   </Teleport>
 </template>
-
-<style scoped>
-/* A box of nothing that carries the view's tokens to a teleported child. See FocusModal. */
-.flight-layer {
-  position: fixed;
-  inset: 0;
-  z-index: 55;
-  pointer-events: none;
-}
-
-.flight {
-  position: fixed;
-  /* The animation is written against this corner, so the card scales into its own top left. */
-  transform-origin: 0 0;
-  will-change: transform, opacity;
-}
-</style>

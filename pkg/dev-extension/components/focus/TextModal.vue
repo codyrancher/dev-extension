@@ -16,6 +16,7 @@
  */
 import DevModal from '../DevModal.vue';
 import Markdown from './Markdown.vue';
+import { Box } from '../../ui';
 
 const props = withDefaults(defineProps<{
   title: string;
@@ -48,26 +49,10 @@ const emit = defineEmits<{ (e: 'close'): void }>();
       Prose by default, through the one component that draws prose, and whatever the caller
       gives instead: the prompt editor puts a form here.
     -->
-    <div
-      class="said"
-      :class="{ 'said--fit': fit }"
-    >
+    <Box :fill="!fit">
       <slot>
         <Markdown :text="props.text" />
       </slot>
-    </div>
+    </Box>
   </DevModal>
 </template>
-
-<style scoped>
-/*
- * Prose is read at a fixed height, so a dialog does not change size with what is in it; a form
- * has an end, and takes its height from that.
- */
-.said { min-height: min(560px, 70vh); }
-.said--fit { min-height: 0; }
-
-@media (max-width: 760px) {
-  .said { min-height: 0; }
-}
-</style>

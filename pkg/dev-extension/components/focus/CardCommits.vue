@@ -8,6 +8,9 @@
  * branch an agent wrote and a branch you wrote want different things from you next.
  */
 import { computed } from 'vue';
+import {
+  Box, Card, Row, Stack, UiCode, UiText,
+} from '../../ui';
 import SectionHead from './SectionHead.vue';
 import type { CardCommit } from '../../focus-artifacts';
 
@@ -47,11 +50,7 @@ const when = (at: string) => {
 </script>
 
 <template>
-  <section class="cm">
-    <!--
-      No count where the lede is the count: `On the branch · 20 commits` sat 16px under a 36px
-      `20 commits`, which is the same sentence twice in one glance.
-    -->
+  <Stack gap="2" fill>
     <SectionHead
       :label="since ? 'Since your review' : 'On the branch'"
       :count="claimed === 'commits' || claimed === 'fresh'
@@ -59,92 +58,24 @@ const when = (at: string) => {
         : `${ commits.length } commit${ commits.length === 1 ? '' : 's' }`"
     />
 
-    <ol class="cm__list u-fade-y">
-      <li
-        v-for="commit in [...commits].reverse()"
-        :key="commit.sha"
-        class="cm__row"
-        :class="{ 'cm__row--new': since && isNew(commit) }"
-      >
-        <code class="cm__sha">{{ commit.sha }}</code>
-        <span class="cm__msg">{{ commit.message }}</span>
-        <span class="cm__who">{{ commit.author }}</span>
-        <span class="cm__when">{{ when(commit.at) }}</span>
-      </li>
-    </ol>
-  </section>
+    <Box fill scroll="y">
+      <Stack gap="1">
+        <Card
+          v-for="commit in [...commits].reverse()"
+          :key="commit.sha"
+          pad="2"
+          :tone="since && isNew(commit) ? 'accent' : 'plain'"
+        >
+          <Row gap="2" align="center">
+            <UiCode>{{ commit.sha }}</UiCode>
+            <Row fill>
+              <UiText size="sm" :tone="since && isNew(commit) ? 'default' : 'muted'" truncate>{{ commit.message }}</UiText>
+            </Row>
+            <UiText size="xs" tone="muted">{{ commit.author }}</UiText>
+            <UiText size="xs" tone="muted">{{ when(commit.at) }}</UiText>
+          </Row>
+        </Card>
+      </Stack>
+    </Box>
+  </Stack>
 </template>
-
-<style scoped>
-/*
- * The surface, and it says so.
- *
- * It was drawn as a band above whatever surface the card had, and as a flex child of the card's
- * body with no floor it was the thing that gave: measured on the open-pr card, `.cm` was 0px tall
- * against a scrollHeight of 26 and `.cm__list` 589, so a heading announcing twenty commits sat
- * directly on top of the next heading with nothing between them. It is a rung of the surface
- * ladder now rather than a band - see `surface` in FocusCard - so it is either the whole surface
- * or it is not drawn, and a heading over nothing is no longer one of the outcomes.
- */
-.cm {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-  flex: 1 1 auto;
-  min-height: 0;
-  min-width: 0;
-}
-
-
-
-.cm__list {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  flex: 1 1 auto;
-  /* Two rows is the least worth drawing a list for; below that the card would rather scroll. */
-  min-height: 53px;
-  margin: 0;
-  /* The fade's own room; see `.u-fade-y` in design/focus.css. */
-  padding: 0 var(--s2) var(--s5) 0;
-  list-style: none;
-  overflow-y: auto;
-}
-
-/*
- * Never squeezed.
- *
- * A flex item shrinks by default, and a scrolling column of forty of them hands each one less
- * height than its content needs - so the rows collapse into each other and their text draws over
- * the row below, which is what the file tree was doing. Pinning the row is what makes the column
- * scroll instead of compressing. The same mistake, and the same fix, as the card's own header.
- */
-.cm__row {
-  flex: 0 0 auto;
-  display: grid;
-  grid-template-columns: 62px minmax(0, 1fr) auto 34px;
-  align-items: center;
-  gap: var(--s2);
-  min-height: 26px;
-  padding: 0 var(--s2);
-  border-radius: var(--r-sm);
-  font-size: var(--t-sm);
-}
-
-.cm__row:hover { background: var(--surface-raised); }
-
-/*
- * What arrived after your review, marked down its edge the way a selection is - the same treatment
- * `.cv__row--picked` gives the lines a comment points at, because it is the same claim.
- */
-.cm__row--new {
-  background: color-mix(in srgb, var(--kind) 10%, transparent);
-  box-shadow: inset 3px 0 0 var(--kind);
-}
-
-.cm__row--new .cm__msg { color: var(--text); }
-.cm__sha { color: var(--text-faint); font-family: var(--mono); font-size: var(--t-xs); }
-.cm__msg { min-width: 0; overflow: hidden; color: var(--text-dim); text-overflow: ellipsis; white-space: nowrap; }
-.cm__who { color: var(--text-faint); font-size: var(--t-xs); }
-.cm__when { color: var(--text-faint); font-size: var(--t-xs); text-align: right; }
-</style>

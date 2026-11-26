@@ -9,7 +9,9 @@ import { computed, nextTick, ref } from 'vue';
 import { useLabelsStore } from '../../strata/stores';
 import { randomLabelColor } from '../../strata/colors';
 import LabelChip from './LabelChip.vue';
-import ColorDot from './ColorDot.vue';
+import {
+  Box, Row, Spacer, Stack, UiDot, UiIcon, UiIconButton, UiInput, UiText
+} from '../../ui';
 
 const props = defineProps<{
   selectedIds: string[];
@@ -26,16 +28,16 @@ const labelsStore = useLabelsStore();
 const query = ref('');
 const focused = ref(false);
 const showInput = ref(!!props.autofocus);
-const inputEl = ref<HTMLInputElement | null>(null);
+const inputEl = ref<{ focus?: () => void } | null>(null);
 const active = ref(-1);
 
 if (props.autofocus) {
-  nextTick(() => inputEl.value?.focus());
+  nextTick(() => inputEl.value?.focus?.());
 }
 
 function openInput() {
   showInput.value = true;
-  nextTick(() => inputEl.value?.focus());
+  nextTick(() => inputEl.value?.focus?.());
 }
 
 const filteredLabels = computed(() => {
@@ -102,9 +104,10 @@ function handleBlur() {
 </script>
 
 <template>
-  <div
-    class="strata-labels"
-    :class="{ 'strata-labels--inline': direction === 'inline' }"
+  <Row
+    gap="3"
+    align="center"
+    wrap
     data-testid="strata-label-search"
   >
     <LabelChip
@@ -115,167 +118,111 @@ function handleBlur() {
       removable
       @remove="emit('toggle', id)"
     />
-    <button
+    <UiIconButton
       v-if="!showInput"
-      type="button"
-      class="strata-labels__add"
+      icon="icon-plus"
+      size="sm"
       :aria-label="placeholder || 'Add label'"
-      :title="placeholder || 'Add label'"
       data-testid="strata-label-add"
       @click="openInput"
-    >
-      +
-    </button>
-    <div
+    />
+    <Stack
       v-else
-      class="strata-labels__box"
+      gap="2"
+      fill
     >
-      <input
+      <UiInput
         ref="inputEl"
         v-model="query"
         type="text"
         :placeholder="placeholder || 'Add label...'"
-        class="strata-labels__input"
         data-testid="strata-label-input"
-        @focus="focused = true"
-        @blur="handleBlur"
-        @input="active = -1"
+        @focusin="focused = true"
+        @focusout="handleBlur"
+        @update:model-value="active = -1"
         @keydown.enter.prevent="handleEnter"
         @keydown.down.prevent="move(1)"
         @keydown.up.prevent="move(-1)"
-        @keydown.escape="showInput = !!autofocus; ($event.target as HTMLInputElement).blur()"
-      >
-      <div
+        @keydown.escape="showInput = !!autofocus; ($event.target as HTMLInputElement)?.blur?.()"
+      />
+      <Box
         v-if="focused && (filteredLabels.length > 0 || !exactMatch)"
-        class="strata-labels__menu"
-        :class="{ 'strata-labels__menu--up': direction === 'up', 'strata-labels__menu--inline': direction === 'inline' }"
+        bordered
+        radius="ctl"
+        tone="surface"
+        pad="1"
+        scroll="y"
         role="listbox"
         data-testid="strata-label-menu"
       >
-        <div
-          v-if="!exactMatch && query.trim()"
-          class="strata-labels__item strata-labels__item--create"
-          role="option"
-          data-testid="strata-label-create"
-          @mousedown.prevent="handleEnter"
-        >
-          Create "<strong>{{ query.trim() }}</strong>"
-        </div>
-        <div
-          v-for="(label, i) in filteredLabels"
-          :key="label.id"
-          class="strata-labels__item"
-          :class="{ 'strata-labels__item--active': i === active }"
-          role="option"
-          :aria-selected="selectedIds.includes(label.id)"
-          data-testid="strata-label-option"
-          @mousedown.prevent="selectLabel(label.id)"
-        >
-          <ColorDot :color="label.color" />
-          <span class="strata-labels__name">{{ label.name }}</span>
-          <i
-            v-if="selectedIds.includes(label.id)"
-            class="icon icon-checkmark strata-labels__check"
-          />
-        </div>
-      </div>
-    </div>
-  </div>
+        <Stack gap="1">
+          <Box
+            v-if="!exactMatch && query.trim()"
+            pad="2"
+            radius="xs"
+            role="option"
+            data-testid="strata-label-create"
+            @mousedown.prevent="handleEnter"
+          >
+            <Row
+              gap="1"
+              align="center"
+            >
+              <UiText
+                size="sm"
+                tone="accent"
+              >
+                Create "
+              </UiText>
+              <UiText
+                as="strong"
+                size="sm"
+                weight="bold"
+                tone="accent"
+              >
+                {{ query.trim() }}
+              </UiText>
+              <UiText
+                size="sm"
+                tone="accent"
+              >
+                "
+              </UiText>
+            </Row>
+          </Box>
+          <Box
+            v-for="(label, i) in filteredLabels"
+            :key="label.id"
+            pad="2"
+            radius="xs"
+            :tone="i === active ? 'sunk' : 'transparent'"
+            role="option"
+            :aria-selected="selectedIds.includes(label.id)"
+            data-testid="strata-label-option"
+            @mousedown.prevent="selectLabel(label.id)"
+          >
+            <Row
+              gap="3"
+              align="center"
+            >
+              <UiDot :color="label.color" />
+              <UiText
+                size="md"
+                truncate
+              >
+                {{ label.name }}
+              </UiText>
+              <Spacer />
+              <UiIcon
+                v-if="selectedIds.includes(label.id)"
+                name="icon-checkmark"
+                size="sm"
+                tone="accent"
+              />
+            </Row>
+          </Box>
+        </Stack>
+      </Box>
+    </Stack>
+  </Row>
 </template>
-
-<style lang="scss" scoped>
-.strata-labels {
-  display:     flex;
-  flex-wrap:   wrap;
-  align-items: center;
-  gap:         var(--dev-space-3);
-  min-height:  28px;
-
-  &__add {
-    display:         inline-flex;
-    align-items:     center;
-    justify-content: center;
-    width:           28px;
-    height:          28px;
-    min-height:      0;
-    padding:         0;
-    border:          1px dashed var(--border);
-    border-radius:   var(--r-sm);
-    background:      none;
-    color:           var(--muted);
-    font-size:       16px;
-    font-weight:     600;
-    line-height:     1;
-    cursor:          pointer;
-
-    &:hover {
-      border-color: var(--dev-accent);
-      color:        var(--dev-accent);
-    }
-  }
-
-  &__box {
-    position:  relative;
-    flex:      1;
-    min-width: 140px;
-    max-width: 320px;
-  }
-
-  /* In a sheet the menu is in the box's flow: the chips get a row of their own above it. */
-  &--inline &__box {
-    flex-basis: 100%;
-    max-width:  none;
-  }
-
-  &__input {
-    width:     100%;
-    height:    28px;
-    padding:   0 var(--dev-space-4);
-    font-size: 13px;
-  }
-
-  &__menu {
-    position:      absolute;
-    top:           100%;
-    left:          0;
-    right:         0;
-    z-index:       30;
-    max-height:    220px;
-    margin-top:    var(--dev-space-2);
-    overflow-y:    auto;
-    border:        1px solid var(--dropdown-border);
-    border-radius: var(--r-sm);
-    background:    var(--dropdown-bg);
-    box-shadow:    0 6px 18px rgba(0, 0, 0, 0.18);
-
-    &--up {
-      top:           auto;
-      bottom:        100%;
-      margin-top:    0;
-      margin-bottom: var(--dev-space-2);
-    }
-
-    &--inline {
-      position:   static;
-      box-shadow: none;
-    }
-  }
-
-  &__item {
-    display:     flex;
-    align-items: center;
-    gap:         var(--dev-space-4);
-    padding:     8px 12px;
-    color:       var(--dropdown-text);
-    font-size:   13px;
-    cursor:      pointer;
-
-    &:hover, &--active { background: var(--dropdown-hover-bg); }
-
-    &--create { color: var(--dev-accent); }
-  }
-
-  &__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  &__check { color: var(--dev-accent); }
-}
-</style>

@@ -3,8 +3,16 @@
  * One Rancher cloud credential picker for Settings' ArrayList: typeahead input with a filtered
  * dropdown of cloud credentials already defined on the system.
  */
+import {
+  Box, Card, Row, Stack, UiBadge, UiInput, UiText,
+} from '../ui';
+
 export default {
   name: 'CloudCredentialInput',
+
+  components: {
+    Box, Card, Row, Stack, UiBadge, UiInput, UiText,
+  },
 
   props: {
     /** Selected credential id (e.g. `cc-abc12`). */
@@ -130,124 +138,75 @@ export default {
 </script>
 
 <template>
-  <div
-    class="cred-pick"
+  <Stack
+    gap="1"
     data-testid="cloud-credential-input"
   >
-    <div class="cred-pick__wrap">
-      <input
+    <Row
+      gap="2"
+      align="center"
+    >
+      <UiInput
         ref="input"
-        :value="query"
-        type="text"
-        autocomplete="off"
-        spellcheck="false"
-        role="combobox"
-        :aria-expanded="open && suggestions.length > 0"
-        aria-autocomplete="list"
+        :model-value="query"
         :placeholder="placeholder"
         :aria-label="ariaLabel"
-        class="cred-pick__input"
-        @focus="open = true"
-        @blur="onBlur"
-        @input="onInput"
+        @update:model-value="onInput({ target: { value: $event } })"
+        @focusin="open = true"
+        @focusout="onBlur"
         @keydown="onKey"
-      >
-      <span
+      />
+      <UiBadge
         v-if="selectedDriver && !open"
-        class="cred-pick__badge"
-      >{{ selectedDriver }}</span>
-    </div>
-    <ul
+        tone="muted"
+        size="xs"
+      >
+        {{ selectedDriver }}
+      </UiBadge>
+    </Row>
+    <Box
       v-if="open && suggestions.length"
-      class="cred-pick__list"
+      tone="surface"
+      bordered
+      radius="ctl"
+      scroll="y"
       role="listbox"
     >
-      <li
-        v-for="(cred, idx) in suggestions"
-        :key="cred.id"
-        role="option"
-        :aria-selected="cred.id === value"
-        class="cred-pick__item"
-        :class="{ 'cred-pick__item--active': idx === active || cred.id === value }"
-        @mousedown.prevent="pick(cred)"
-      >
-        <span class="cred-pick__name">{{ cred.name }}</span>
-        <span class="cred-pick__driver">{{ cred.driver }}</span>
-      </li>
-    </ul>
-  </div>
+      <Stack gap="1">
+        <Card
+          v-for="(cred, idx) in suggestions"
+          :key="cred.id"
+          as="div"
+          row
+          interactive
+          :selected="idx === active || cred.id === value"
+          pad="2"
+          gap="2"
+          role="option"
+          :aria-selected="cred.id === value"
+          @mousedown.prevent="pick(cred)"
+        >
+          <Row
+            justify="between"
+            align="center"
+            gap="2"
+            fill
+          >
+            <UiText
+              weight="medium"
+              truncate
+            >
+              {{ cred.name }}
+            </UiText>
+            <UiText
+              size="xs"
+              tone="muted"
+            >
+              {{ cred.driver }}
+            </UiText>
+          </Row>
+        </Card>
+      </Stack>
+    </Box>
+  </Stack>
 </template>
-
-<style lang="scss" scoped>
-.cred-pick {
-  position: relative;
-  width:    100%;
-
-  &__wrap {
-    position:    relative;
-    display:     flex;
-    align-items: center;
-  }
-
-  &__input {
-    width:         100%;
-    padding-right: 96px;
-  }
-
-  &__badge {
-    position:       absolute;
-    right:          10px;
-    font-size:      11px;
-    color:          var(--muted);
-    pointer-events: none;
-  }
-
-  &__list {
-    position:      absolute;
-    top:           calc(100% + 4px);
-    left:          0;
-    right:         0;
-    z-index:       var(--dev-z-popover, 1400);
-    max-height:    220px;
-    overflow-y:    auto;
-    margin:        0;
-    padding:       4px 0;
-    list-style:    none;
-    background:    var(--dropdown-bg, var(--box-bg));
-    border:        1px solid var(--border);
-    border-radius: var(--dev-r-ctl);
-    box-shadow:    0 8px 24px rgba(0, 0, 0, 0.28);
-  }
-
-  &__item {
-    display:         flex;
-    align-items:     center;
-    justify-content: space-between;
-    gap:             var(--dev-space-3);
-    padding:         7px 10px;
-    font-size:       13px;
-    color:           var(--body-text);
-    cursor:          pointer;
-
-    &:hover,
-    &--active {
-      background: color-mix(in srgb, var(--dev-accent) 16%, transparent);
-      color:      var(--dev-accent);
-    }
-  }
-
-  &__name {
-    font-weight: 500;
-    min-width:   0;
-    overflow:    hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  &__driver {
-    flex:      0 0 auto;
-    font-size: 11px;
-    color:     var(--muted);
-  }
-}
-</style>

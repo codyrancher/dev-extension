@@ -11,12 +11,12 @@ import { useHostRouter } from '../../strata/router';
 import { useLabelsStore, loadStrata, strataProblem } from '../../strata/stores';
 import LabelSearchInput from './LabelSearchInput.vue';
 import ColorPicker from './ColorPicker.vue';
-import ColorDot from './ColorDot.vue';
 import TitleBar from './TitleBar.vue';
-import Section from '../../design/Section.vue';
 import LabelContentsTree from './LabelContentsTree.vue';
-import DevDialog from '../DevDialog.vue';
 import { DEV_PRODUCT, BLANK_CLUSTER, STRATA_ROUTE } from '../../config/constants';
+import {
+  Section, Stack, UiBanner, UiButton, UiDialog, UiDot, UiInput, UiText
+} from '../../ui';
 
 const props = defineProps<{ labelId: string }>();
 const router = useHostRouter();
@@ -25,7 +25,7 @@ const labelsStore = useLabelsStore();
 const editName = ref('');
 const loaded = ref(false);
 const confirmDelete = ref(false);
-const nameEl = ref<HTMLInputElement | null>(null);
+const nameEl = ref<{ $el?: HTMLElement } | null>(null);
 
 const label = computed(() => labelsStore.getLabelById(props.labelId));
 const parentLabelIds = computed(() => (label.value?.parent_id ? [label.value.parent_id] : []));
@@ -38,7 +38,9 @@ onMounted(async() => {
 
 // A rename from elsewhere shows here, unless this box is being typed in.
 watch(() => label.value?.name, (name) => {
-  if (name !== undefined && document.activeElement !== nameEl.value) {
+  const inputDom = nameEl.value?.$el?.querySelector('input') ?? nameEl.value;
+
+  if (name !== undefined && document.activeElement !== inputDom) {
     editName.value = name;
   }
 });
@@ -77,38 +79,42 @@ async function deleteLabel() {
 </script>
 
 <template>
-  <p
+  <UiText
     v-if="!loaded"
-    class="text-muted"
+    as="p"
+    tone="muted"
   >
     Opening the label…
-  </p>
-  <div
+  </UiText>
+  <Stack
     v-else-if="!labelsStore.loaded"
-    class="strata-label__unreadable"
+    gap="3"
+    align="start"
     data-testid="strata-label-unreadable"
   >
-    <p>The labels could not be read.</p>
-    <button
-      type="button"
-      class="btn role-secondary btn-sm"
+    <UiText as="p">
+      The labels could not be read.
+    </UiText>
+    <UiButton
+      variant="secondary"
+      size="small"
       @click="loadStrata(true)"
     >
       Try again
-    </button>
-  </div>
-  <p
+    </UiButton>
+  </Stack>
+  <UiText
     v-else-if="!label"
-    class="text-muted"
+    as="p"
+    tone="muted"
     data-testid="strata-label-missing"
   >
     There is no such label. It may have been deleted.
-  </p>
-  <div
+  </UiText>
+  <Stack
     v-else
-    class="strata-label"
+    gap="5"
     data-testid="strata-label"
-    :style="{ '--label': label.color }"
   >
     <TitleBar
       :pinned="!!label.pinned"
@@ -117,30 +123,28 @@ async function deleteLabel() {
       @delete="confirmDelete = true"
     >
       <template #leading>
-        <ColorDot
+        <UiDot
           :color="label.color"
           size="lg"
         />
       </template>
-      <input
+      <UiInput
         ref="nameEl"
         v-model="editName"
         type="text"
-        class="strata-label__name"
         aria-label="Label name"
         data-testid="strata-label-name"
-        @blur="saveName"
-        @keydown.enter="($event.target as HTMLInputElement).blur()"
-      >
+        @focusout="saveName"
+        @keydown.enter="($event.target as HTMLInputElement)?.blur?.()"
+      />
     </TitleBar>
 
-    <p
+    <UiBanner
       v-if="strataProblem"
-      class="strata-label__problem"
+      color="error"
+      :label="strataProblem"
       role="alert"
-    >
-      {{ strataProblem }}
-    </p>
+    />
 
     <Section
       variant="label"
@@ -173,7 +177,7 @@ async function deleteLabel() {
       <LabelContentsTree :label-id="labelId" />
     </Section>
 
-    <DevDialog
+    <UiDialog
       v-if="confirmDelete"
       :title="`Delete ${ label.name }?`"
       message="It comes off every note and every line it is on. This cannot be undone."
@@ -182,42 +186,5 @@ async function deleteLabel() {
       @confirm="deleteLabel"
       @cancel="confirmDelete = false"
     />
-  </div>
+  </Stack>
 </template>
-
-<style lang="scss" scoped>
-.strata-label__unreadable .btn { line-height: 1.4; }
-
-.strata-label {
-  display:        flex;
-  flex-direction: column;
-  gap:            var(--dev-space-5);
-
-  &__name {
-    flex:          1;
-    min-width:     0;
-    height:        auto;
-    padding:       2px 0;
-    border:        0;
-    border-bottom: 1px solid transparent;
-    border-radius: 0;
-    background:    none;
-    box-shadow:    none;
-    color:         color-mix(in srgb, var(--label) 70%, var(--body-text));
-    font-size:     20px;
-    font-weight:   600;
-    line-height:   1.3;
-
-    &:focus { border-bottom-color: var(--dev-accent); outline: none; }
-  }
-
-  &__problem {
-    margin:        0;
-    padding:       var(--dev-space-3) var(--dev-space-4);
-    border-radius: var(--r-sm);
-    background:    var(--error-banner-bg);
-    color:         var(--error);
-    font-size:     13px;
-  }
-}
-</style>

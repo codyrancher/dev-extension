@@ -1,8 +1,8 @@
 <script>
 import LabeledSelect from '@shell/components/form/LabeledSelect';
-import { Banner } from '@components/Banner';
-import { RcButton } from '@components/RcButton';
-import DevModal from './DevModal.vue';
+import {
+  Row, Stack, UiBanner, UiButton, UiModal, UiText,
+} from '../ui';
 import { importResource } from '../import-resource';
 import { PROVISIONING_CLUSTER } from '../config/types';
 
@@ -28,7 +28,7 @@ export default {
   name: 'ImportResourceModal',
 
   components: {
-    DevModal, LabeledSelect, Banner, RcButton
+    LabeledSelect, Row, Stack, UiBanner, UiButton, UiModal, UiText,
   },
 
   props: {
@@ -203,78 +203,89 @@ export default {
 </script>
 
 <template>
-  <DevModal
+  <UiModal
     size="medium"
     :title="t('appsPlus.import.title')"
     @close="$emit('close')"
   >
-    <Banner
-      color="info"
-      :label="t('appsPlus.import.hint')"
-    />
+    <Stack gap="3">
+      <UiBanner
+        color="info"
+        :label="t('appsPlus.import.hint')"
+      />
 
-    <LabeledSelect
-      v-model:value="cluster"
-      class="mb-10"
-      :options="clusters"
-      :label="t('appsPlus.import.cluster')"
-    />
+      <LabeledSelect
+        v-model:value="cluster"
+        :options="clusters"
+        :label="t('appsPlus.import.cluster')"
+      />
 
-    <LabeledSelect
-      v-model:value="type"
-      class="mb-10"
-      :options="types"
-      :searchable="true"
-      :disabled="!types.length"
-      :label="t('appsPlus.import.type')"
-    >
-      <template #option="opt">
-        {{ opt.kind }} <span class="import__type-id">{{ opt.id }}</span>
-      </template>
-      <template #selected-option="opt">
-        {{ opt.kind }} <span class="import__type-id">{{ opt.id }}</span>
-      </template>
-    </LabeledSelect>
+      <LabeledSelect
+        v-model:value="type"
+        :options="types"
+        :searchable="true"
+        :disabled="!types.length"
+        :label="t('appsPlus.import.type')"
+      >
+        <template #option="opt">
+          <Row
+            gap="2"
+            align="baseline"
+          >
+            <UiText>{{ opt.kind }}</UiText>
+            <UiText
+              size="sm"
+              tone="muted"
+            >
+              {{ opt.id }}
+            </UiText>
+          </Row>
+        </template>
+        <template #selected-option="opt">
+          <Row
+            gap="2"
+            align="baseline"
+          >
+            <UiText>{{ opt.kind }}</UiText>
+            <UiText
+              size="sm"
+              tone="muted"
+            >
+              {{ opt.id }}
+            </UiText>
+          </Row>
+        </template>
+      </LabeledSelect>
 
-    <LabeledSelect
-      v-model:value="resource"
-      class="mb-10"
-      :options="resources"
-      :searchable="true"
-      :disabled="!resources.length"
-      :label="t('appsPlus.import.resource')"
-    />
+      <LabeledSelect
+        v-model:value="resource"
+        :options="resources"
+        :searchable="true"
+        :disabled="!resources.length"
+        :label="t('appsPlus.import.resource')"
+      />
 
-    <Banner
-      v-if="error"
-      color="error"
-      :label="error"
-    />
+      <UiBanner
+        v-if="error"
+        color="error"
+        :label="error"
+      />
+    </Stack>
 
     <template #footer>
-      <RcButton
+      <UiButton
         variant="primary"
         :disabled="!canImport"
         @click="importSelected"
       >
         {{ t('appsPlus.import.action') }}
-      </RcButton>
-      <RcButton
+      </UiButton>
+      <UiButton
         variant="secondary"
         @click="$emit('close')"
       >
         {{ t('generic.cancel') }}
-      </RcButton>
+      </UiButton>
     </template>
-  </DevModal>
+  </UiModal>
 </template>
-
-<style lang="scss" scoped>
-// Not nested under .import: the dropdown these render in is appended to <body>, outside it.
-// The scoped attribute still travels with the slot content, so this stays this component's.
-.import__type-id {
-  color:       var(--muted);
-  font-size:   12px;
-  margin-left: 6px;
-}
-</style>

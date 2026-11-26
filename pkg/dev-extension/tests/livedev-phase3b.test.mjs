@@ -65,6 +65,7 @@ const STUBS = {
   // and the Live section's pin line and Clear (always on: the Ship view's, until the Live tab went).
   'stub-release-install.mjs': 'export function releaseHandOff() {} export async function readReleaseRecord() { return { configMap: null, record: null, pin: \'\', reason: \'\', at: \'\' }; } export async function clearReleasePin() { return \'\'; }',
   'stub-constants.mjs': 'export const DEFAULT_LEASE_MINUTES = 90; export const DEV_PRODUCT = \'dev\'; export const BLANK_CLUSTER = \'_\'; export const WORKSPACE_ROUTE = \'dev-c-cluster-workspaces-workspace\';',
+  'stub-ui.mjs':        'export const Box = {}; export const Divider = {}; export const Row = {}; export const Stack = {}; export const UiButton = {}; export const UiDot = {}; export const UiIcon = {}; export const UiLink = {}; export const UiMenuItem = {}; export const UiText = {};',
   // Phase 5a: the release pin as api.ts's one read a load answers it, null (nothing drawn) unless a test sets one.
   'stub-api.mjs':       'export const OUR_VERSION = \'0.3.809\'; export function releasePin() { return Promise.resolve(globalThis.__3b.pin || null); }',
   // api.ts's two the feed uses, around a devFetch that records what goes on the wire.
@@ -79,7 +80,7 @@ fs.writeFileSync(path.join(scratch, 'feed.ts.mjs'), rewire(stripTypeScriptTypes(
   '@shell/store/type-map': './stub-admin.mjs', './channel': './channel.mjs', './events': './stub-events.mjs', './api': './api-real.mjs', './dashboard-app': './stub-dashboard.mjs', './release-install': './stub-release-install.mjs', './live-reload': './live-reload.ts.mjs',
 }));
 fs.writeFileSync(path.join(scratch, 'menu.vue.mjs'), rewire(scriptOf(read('components/LiveMenu.vue')), {
-  '@shell/store/type-map': './stub-admin.mjs', '../events': './stub-events.mjs', '../api': './stub-api.mjs', '../channel': './channel.mjs', '../live-menu.mjs': './live-menu.mjs', '../live-feed.mjs': './live-feed.mjs', '../config/constants': './stub-constants.mjs', '../live-release.mjs': './live-release.mjs', '../release-install': './stub-release-install.mjs',
+  '@shell/store/type-map': './stub-admin.mjs', '../events': './stub-events.mjs', '../api': './stub-api.mjs', '../channel': './channel.mjs', '../live-menu.mjs': './live-menu.mjs', '../live-feed.mjs': './live-feed.mjs', '../config/constants': './stub-constants.mjs', '../live-release.mjs': './live-release.mjs', '../release-install': './stub-release-install.mjs', '../ui': './stub-ui.mjs',
 }));
 
 let copies = 0;
@@ -359,7 +360,7 @@ test('the section follows /live, and the feed alone makes the UIPlugin, once, wh
 
     assert.equal(menuWatch.path, '/live', 'the section follows /live');
     // Phase 5c's pin read and the owner's Clear (the Ship view's until the Live tab went) are the only others.
-    assert.deepEqual(Object.keys(options.methods).sort(), ['has', 'openTab', 'readPin', 'reload', 'switchHere', 'toStable', 'unpin'], 'nothing to start, stop or make');
+    assert.deepEqual(Object.keys(options.methods).sort(), ['has', 'liveDotTone', 'openTab', 'readPin', 'reload', 'switchHere', 'toStable', 'unpin'], 'nothing to start, stop or make');
     menuWatch.fn(OFF);
     assert.equal(vm.view.kind, 'starting');
     // The feed follows the build in an admin's stable tab (live-feed.ts's followSlot): the UIPlugin is its to create.
@@ -501,7 +502,7 @@ test('window[id] named access: the menu reads the tab from __devChannel, and the
 
 test('the section is in the Dev dropdown, drawn by LiveMenu for an admin; no page code starts or stops the build', () => {
   const shellVue = read('pages/DevShell.vue');
-  const popover = shellVue.slice(shellVue.indexOf('<DevPopover'), shellVue.indexOf('</DevPopover>'));
+  const popover = shellVue.slice(shellVue.indexOf('<UiPopover'), shellVue.indexOf('</UiPopover>'));
 
   assert.match(popover, /<LiveMenu @close="menu = false" \/>/);
   assert.ok(popover.indexOf('<LiveMenu') > popover.indexOf('Focus') && popover.indexOf('<LiveMenu') < popover.indexOf('Back to Rancher'), 'after Focus, before the way back to Rancher');

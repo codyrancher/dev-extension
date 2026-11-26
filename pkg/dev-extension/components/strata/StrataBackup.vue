@@ -6,6 +6,9 @@
 import { computed, onMounted, ref } from 'vue';
 import { api } from '../../strata/api';
 import type { BackupState } from '../../strata/api';
+import {
+  Row, UiButton, UiCode, UiIcon, UiLink, UiText
+} from '../../ui';
 
 const emit = defineEmits<{ (e: 'configure'): void }>();
 
@@ -62,98 +65,92 @@ const commitUrl = computed(() => (repoUrl.value && state.value?.commit ? `${ rep
 </script>
 
 <template>
-  <div
+  <Row
     v-if="state || failed"
-    class="strata-backup"
+    gap="3"
+    align="baseline"
+    wrap
     data-testid="strata-backup"
   >
-    <i class="icon icon-backup strata-backup__icon" />
-    <span v-if="busy || state?.running">Backing up…</span>
-    <span
+    <UiIcon
+      name="icon-backup"
+      size="sm"
+      tone="muted"
+    />
+    <UiText
+      v-if="busy || state?.running"
+      size="sm"
+      tone="muted"
+    >
+      Backing up…
+    </UiText>
+    <UiText
       v-else-if="failed"
-      class="strata-backup__error"
-    >The backup could not be reached: {{ failed }}</span>
-    <span
+      size="sm"
+      tone="error"
+    >
+      The backup could not be reached: {{ failed }}
+    </UiText>
+    <UiText
       v-else-if="state?.result === 'failed'"
-      class="strata-backup__error"
+      size="sm"
+      tone="error"
       data-testid="strata-backup-error"
-    >The last backup, {{ ago(state.checkedAt) }}, failed: {{ state.error }}</span>
-    <span v-else-if="state?.backedUpAt">
+    >
+      The last backup, {{ ago(state.checkedAt) }}, failed: {{ state.error }}
+    </UiText>
+    <UiText
+      v-else-if="state?.backedUpAt"
+      size="sm"
+      tone="muted"
+    >
       Backed up daily, when anything changed, to
-      <a
+      <UiLink
         :href="repoUrl"
-        target="_blank"
-        rel="noopener noreferrer"
-      >{{ state.repo }}</a>.
-      Last <a
+        external
+      >
+        {{ state.repo }}
+      </UiLink>.
+      Last <UiLink
         v-if="commitUrl"
         :href="commitUrl"
-        target="_blank"
-        rel="noopener noreferrer"
+        external
         :title="state.commit"
-      >backup {{ ago(state.backedUpAt) }}</a><template v-else>backup {{ ago(state.backedUpAt) }}</template><template v-if="state.result === 'unchanged'">; checked {{ ago(state.checkedAt) }}, nothing new</template>.
-    </span>
-    <span v-else-if="state?.result === 'empty'">
-      Backed up daily to <code>{{ state.repo || 'your-login/strata' }}</code>, a private GitHub repository, once there is a note.
-    </span>
-    <span v-else>
-      Backed up daily to <code>{{ state?.repo || 'your-login/strata' }}</code>, a private GitHub repository. Not yet backed up.
-    </span>
-    <button
-      type="button"
-      class="strata-backup__now"
+      >
+        backup {{ ago(state.backedUpAt) }}
+      </UiLink><template v-else>backup {{ ago(state.backedUpAt) }}</template><template v-if="state.result === 'unchanged'">; checked {{ ago(state.checkedAt) }}, nothing new</template>.
+    </UiText>
+    <UiText
+      v-else-if="state?.result === 'empty'"
+      size="sm"
+      tone="muted"
+    >
+      Backed up daily to <UiCode>{{ state.repo || 'your-login/strata' }}</UiCode>, a private GitHub repository, once there is a note.
+    </UiText>
+    <UiText
+      v-else
+      size="sm"
+      tone="muted"
+    >
+      Backed up daily to <UiCode>{{ state?.repo || 'your-login/strata' }}</UiCode>, a private GitHub repository. Not yet backed up.
+    </UiText>
+    <UiButton
+      variant="link"
+      size="small"
       :disabled="busy || state?.running"
       data-testid="strata-backup-now"
       @click="backUp"
     >
       Back up now
-    </button>
-    <button
-      type="button"
-      class="strata-backup__now"
+    </UiButton>
+    <UiButton
+      variant="link"
+      size="small"
       :disabled="busy || state?.running"
       data-testid="strata-backup-configure"
       @click="emit('configure')"
     >
       Change repo
-    </button>
-  </div>
+    </UiButton>
+  </Row>
 </template>
-
-<style lang="scss" scoped>
-.strata-backup {
-  display:     flex;
-  flex-wrap:   wrap;
-  align-items: baseline;
-  gap:         var(--dev-space-2) var(--dev-space-4);
-  color:       var(--muted);
-  font-size:   12px;
-  line-height: 1.5;
-
-  &__icon { position: relative; top: 1px; }
-
-  &__error { color: var(--error); overflow-wrap: anywhere; }
-
-  code {
-    padding:    0;
-    border:     0;
-    background: none;
-    color:      var(--body-text);
-    font-size:  12px;
-  }
-
-  &__now {
-    min-height:  0;
-    padding:     0;
-    border:      0;
-    background:  none;
-    color:       var(--link);
-    font-size:   12px;
-    line-height: 1.5;
-    cursor:      pointer;
-
-    &:hover:not(:disabled) { text-decoration: underline; }
-    &:disabled { color: var(--muted); cursor: default; }
-  }
-}
-</style>

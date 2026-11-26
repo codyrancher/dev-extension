@@ -50,7 +50,7 @@ export default {
       <dt>{{ row.k }}</dt>
       <dd :class="row.tone ? `dev-facts__tone--${ row.tone }` : ''">
         <slot
-          :name="`value:${ row.k }`"
+          :name="`value:${ row.slot || row.k }`"
           :row="row"
         >
           {{ row.v }}

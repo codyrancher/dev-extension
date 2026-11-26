@@ -13,13 +13,10 @@
  * editor: the templates are the tool, and two places to change them is the one arrangement
  * guaranteed to disagree.
  */
-import { Banner } from '@components/Banner';
-import Page from '../design/Page.vue';
-import Section from '../design/Section.vue';
-import Stack from '../design/Stack.vue';
-import DevTable from '../components/ui/DevTable.vue';
-import Facts from '../components/ui/Facts.vue';
-import { RcButton } from '@components/RcButton';
+import LabeledSelect from '@shell/components/form/LabeledSelect';
+import {
+  Box, Page, Row, Section, Spacer, Stack, UiBadge, UiBanner, UiButton, UiCode, UiDot, UiFacts, UiIconButton, UiLink, UiSpinner, UiTable, UiText
+} from '../ui';
 import { inject } from 'vue';
 import {
   TOOLS, TOOL_ORDER, WORKSPACE_TOOL, toolHref
@@ -67,7 +64,7 @@ export default {
   name: 'DevTools',
 
   components: {
-    Banner, RcButton, Page, Section, Stack, DevTable, Facts, VpnLogin
+    Box, LabeledSelect, Page, Row, Section, Spacer, Stack, UiBadge, UiBanner, UiButton, UiCode, UiDot, UiFacts, UiIconButton, UiLink, UiSpinner, UiTable, UiText, VpnLogin
   },
 
   /**
@@ -477,30 +474,29 @@ export default {
     lede="Shared services and on-demand tools available to workspaces."
   >
     <template #actions>
-      <RcButton
+      <UiButton
         variant="link"
         size="small"
         :disabled="loading"
         @click="refresh"
       >
         Refresh
-      </RcButton>
+      </UiButton>
     </template>
 
-    <Banner
+    <UiBanner
       v-if="error"
       color="warning"
     >
       {{ error }}
-    </Banner>
+    </UiBanner>
 
-    <div
+    <Box
       v-if="loading && !running.length"
-      class="dev-tools__loading"
+      pad="5"
     >
-      <i class="icon icon-spinner icon-spin" />
-      <span>Reading what is running&hellip;</span>
-    </div>
+      <UiSpinner label="Reading what is running…" />
+    </Box>
 
     <!--
       The shared VPN into the ECM lab. Not one of the leased tools: one connection for everybody,
@@ -514,27 +510,34 @@ export default {
         data-testid="tools-vpn"
       >
         <template #badges>
-          <span
-            class="dev-tools__tenancy"
+          <UiBadge
+            tone="muted"
             title="One connection, and one login a day, for every workspace"
-          >shared</span>
-          <span
+          >
+            shared
+          </UiBadge>
+          <UiBadge
             v-if="vpn"
-            class="dev-tools__state"
-            :class="{ 'dev-tools__state--ok': vpn.phase === 'connected', 'dev-tools__state--held': vpn.phase !== 'connected' && (vpn.asks || []).length }"
+            :tone="vpn.phase === 'connected' ? 'done' : ((vpn.asks || []).length ? 'attention' : 'muted')"
             data-testid="tools-vpn-state"
-          >{{ vpnPhaseWord(vpn.phase) }}</span>
+          >
+            <UiDot
+              :tone="vpn.phase === 'connected' ? 'done' : ((vpn.asks || []).length ? 'attention' : 'muted')"
+              size="sm"
+            />
+            {{ vpnPhaseWord(vpn.phase) }}
+          </UiBadge>
         </template>
         <template #actions>
-          <RcButton
+          <UiButton
             v-if="vpn && vpn.phase === 'connected'"
             variant="link"
             size="small"
             @click="logoutVpn"
           >
             Log out
-          </RcButton>
-          <RcButton
+          </UiButton>
+          <UiButton
             v-else
             variant="link"
             size="small"
@@ -542,17 +545,21 @@ export default {
             @click="vpnLoginOpen = true"
           >
             Log in
-          </RcButton>
+          </UiButton>
         </template>
-        <p class="dev-tools__what">
-          SUSE's InfraVPN on the node's network: its routes (10.0.0.0/8, the ECM lab's Harvesters among them) are every pod's, so workspaces, the browsers and dev servers reach them with nothing to set up. It ends a session after a day; something asking for it while it is down puts a login prompt on every page. From a workspace: <code>tools vpn</code>.
-        </p>
-        <p
-          class="dev-tools__what"
+        <UiText
+          as="p"
+          tone="muted"
+        >
+          SUSE's InfraVPN on the node's network: its routes (10.0.0.0/8, the ECM lab's Harvesters among them) are every pod's, so workspaces, the browsers and dev servers reach them with nothing to set up. It ends a session after a day; something asking for it while it is down puts a login prompt on every page. From a workspace: <UiCode>tools vpn</UiCode>.
+        </UiText>
+        <UiText
+          as="p"
+          tone="muted"
           data-testid="tools-vpn-facts"
         >
           {{ vpnFacts() }}
-        </p>
+        </UiText>
       </Section>
       <VpnLogin
         v-if="vpnLoginOpen"
@@ -573,138 +580,179 @@ export default {
         :icon="tool.icon"
       >
         <template #badges>
-          <span
+          <UiBadge
             v-if="!tool.multitenant"
-            class="dev-tools__tenancy"
+            tone="muted"
             :title="tool.sharing"
-          >shared</span>
-          <span
+          >
+            shared
+          </UiBadge>
+          <UiBadge
             v-if="tool.limit"
-            class="dev-tools__tenancy dev-tools__limit"
-            :class="{ 'dev-tools__limit--full': tool.inUse >= tool.limit }"
+            :tone="tool.inUse >= tool.limit ? 'attention' : 'muted'"
             :title="`At most ${ tool.limit } workspaces can hold one at a time. Another start is refused until one is stopped or its lease ends.`"
             data-testid="dev-tools-limit"
-          >{{ tool.inUse }} of {{ tool.limit }} in use</span>
-          <span
+          >
+            {{ tool.inUse }} of {{ tool.limit }} in use
+          </UiBadge>
+          <UiBadge
             v-if="tool.kind === 'rancher-master' && masterState.label"
-            class="dev-tools__state"
-            :class="`dev-tools__state--${ masterState.tone }`"
-          >{{ masterState.label }}</span>
+            :tone="masterState.tone === 'ok' ? 'done' : masterState.tone === 'held' ? 'attention' : 'muted'"
+          >
+            <UiDot
+              :tone="masterState.tone === 'ok' ? 'done' : masterState.tone === 'held' ? 'attention' : 'muted'"
+              size="sm"
+            />
+            {{ masterState.label }}
+          </UiBadge>
         </template>
         <template #actions>
-          <RcButton
+          <UiButton
             v-if="tool.openapi"
             variant="link"
             size="small"
             @click="spec = spec === tool.kind ? '' : tool.kind"
           >
             {{ spec === tool.kind ? 'Hide the API' : 'API' }}
-          </RcButton>
-          <a
+          </UiButton>
+          <UiLink
             v-if="tool.app"
             :href="appHref(tool.app)"
-            class="dev-tools__app"
             :title="`Edit ${ tool.app } - the templates are the tool`"
-          >{{ tool.app }}</a>
+          >
+            <UiText
+              size="sm"
+              mono
+            >
+              {{ tool.app }}
+            </UiText>
+          </UiLink>
         </template>
 
-        <p class="dev-tools__what">{{ tool.what }}</p>
+        <UiText
+          as="p"
+          tone="muted"
+        >
+          {{ tool.what }}
+        </UiText>
 
         <!--
           The one thing a person does to the shared browser. It holds the github.com session evidence
           is uploaded through, so a review that will not submit because GitHub's uploader never
           appeared is where this is needed. On Settings until 0.3.710; a tool's card is where it is.
         -->
-        <div
+        <Stack
           v-if="tool.kind === 'browser'"
-          class="dev-tools__browser"
+          gap="3"
         >
-          <p class="dev-tools__what">
-            Signed in to GitHub as you: evidence attached to a review - a screenshot, a recording - is uploaded through its session. When an agent finds it signed out, every Dev page asks you for your GitHub sign-in and makes it for you; open it here only for a sign-in that needs a security key.
-          </p>
-          <RcButton
-            variant="secondary"
-            size="small"
-            data-testid="tools-open-github-browser"
-            @click="openGithubBrowser"
+          <UiText
+            as="p"
+            tone="muted"
           >
-            Open the GitHub browser
-          </RcButton>
+            Signed in to GitHub as you: evidence attached to a review - a screenshot, a recording - is uploaded through its session. When an agent finds it signed out, every Dev page asks you for your GitHub sign-in and makes it for you; open it here only for a sign-in that needs a security key.
+          </UiText>
+          <Row gap="2">
+            <UiButton
+              variant="secondary"
+              size="small"
+              data-testid="tools-open-github-browser"
+              @click="openGithubBrowser"
+            >
+              Open the GitHub browser
+            </UiButton>
+          </Row>
           <!--
             A context per workspace (2026-11-19): every workspace drives its own, so its tabs are its own and
             closing the context closes them all. Idle ones close by themselves; these are the hands-on way.
           -->
-          <p class="dev-tools__what">
+          <UiText
+            as="p"
+            tone="muted"
+          >
             A workspace's context holds its own tabs and Rancher logins. One nothing has used for {{ Math.round((browserContexts && browserContexts.idleMs || 7200000) / 3600000) }} hours closes by itself, tabs and all.
-          </p>
-          <Banner
+          </UiText>
+          <UiBanner
             v-if="browserContexts && !browserContexts.reachable"
             color="warning"
           >
             {{ browserContexts.detail }}
-          </Banner>
-          <DevTable
-            class="dev-tools__contexts"
+          </UiBanner>
+          <UiTable
             :headers="contextHeaders"
             :rows="contextRows()"
             :empty="browserContexts ? 'No workspace is using the browser.' : 'Reading the browser…'"
             data-testid="tools-browser-contexts"
           >
             <template #cell:workspace="{ row }">
-              <span
+              <UiText
                 v-if="row.workspace"
-                class="dev-tools__ws"
-              >{{ row.workspace }}<span
-                v-if="row.agent"
-                class="text-muted"
-              > · {{ row.agent }}</span></span>
-              <span
+                weight="semibold"
+              >
+                {{ row.workspace }}<UiText
+                  v-if="row.agent"
+                  tone="muted"
+                  weight="normal"
+                >
+                  &nbsp;&middot;&nbsp;{{ row.agent }}
+                </UiText>
+              </UiText>
+              <UiText
                 v-else
-                class="text-muted"
-              >{{ row.label }}</span>
+                tone="muted"
+              >
+                {{ row.label }}
+              </UiText>
             </template>
             <template #cell:tabs="{ row }">
-              <span
+              <UiText
                 v-if="!row.tabs.length"
-                class="text-muted"
-              >none open</span>
-              <ul
-                v-else
-                class="dev-tools__tabs"
+                tone="muted"
               >
-                <li
+                none open
+              </UiText>
+              <Stack
+                v-else
+                gap="1"
+              >
+                <Row
                   v-for="tab in row.tabs"
                   :key="tab.id"
+                  gap="2"
+                  align="center"
                 >
-                  <span
-                    class="dev-tools__tab"
+                  <UiText
+                    truncate
                     :title="tab.url"
-                  >{{ tab.title || tab.url || 'a blank tab' }}</span>
-                  <button
+                  >
+                    {{ tab.title || tab.url || 'a blank tab' }}
+                  </UiText>
+                  <UiIconButton
                     v-if="!row.keepOne || row.tabs.length > 1"
-                    type="button"
-                    class="dev-tools__tab-close"
+                    icon="icon-close"
+                    size="sm"
                     :aria-label="`Close ${ tab.title || 'the tab' }`"
                     :disabled="busy === `tab/${ tab.id }`"
                     @click="closeTab(tab)"
-                  >
-                    <i class="icon icon-close" />
-                  </button>
-                </li>
-              </ul>
+                  />
+                </Row>
+              </Stack>
             </template>
             <template #cell:used="{ row }">
-              <span
+              <UiText
                 v-if="row.used"
                 :title="closesAt(row)"
-              >{{ ago(row.used) }}</span>
-              <span
+              >
+                {{ ago(row.used) }}
+              </UiText>
+              <UiText
                 v-else
-                class="text-muted"
-              >&mdash;</span>
+                tone="muted"
+              >
+                &mdash;
+              </UiText>
             </template>
             <template #cell:actions="{ row }">
-              <RcButton
+              <UiButton
                 v-if="row.workspace"
                 variant="link"
                 size="small"
@@ -712,31 +760,33 @@ export default {
                 @click="closeContext(row)"
               >
                 Close
-              </RcButton>
+              </UiButton>
             </template>
-          </DevTable>
-        </div>
+          </UiTable>
+        </Stack>
 
         <!-- The OpenAPI, as written on the App. See toolMeta in lte.ts. -->
-        <pre
+        <UiCode
           v-if="spec === tool.kind"
-          class="dev-tools__spec"
-        >{{ tool.openapi }}</pre>
+          block
+        >
+          {{ tool.openapi }}
+        </UiCode>
 
         <!--
           rancher-master: one for everybody, so not a table of workspaces. What it serves, and the
           three things a person does to it - hold it, move it back, let it follow master again.
         -->
-        <div
+        <Stack
           v-if="tool.kind === 'rancher-master'"
-          class="dev-tools__master"
+          gap="4"
         >
-          <Banner
+          <UiBanner
             v-if="masterError"
             color="error"
           >
             {{ masterError }}
-          </Banner>
+          </UiBanner>
 
           <template v-if="master && master.installed">
             <!--
@@ -744,133 +794,176 @@ export default {
               of. master's own head is only news when it is ahead of what is served, so it is a
               clause on Serving rather than a row of its own.
             -->
-            <Facts
+            <UiFacts
               boxed
-              class="dev-tools__master-facts"
+              :rows="[{ k: 'Link' }, { k: 'Serving' }, { k: 'Backend' }]"
             >
-              <dt>Link</dt>
-              <dd>
-                <a
+              <template #value:Link>
+                <UiLink
                   :href="master.url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="dev-tools__master-url"
-                >{{ master.url }}</a>
-              </dd>
-
-              <dt>Serving</dt>
-              <dd v-if="!master.status">
-                <span class="text-muted">{{ master.detail }}</span>
-              </dd>
-              <dd v-else-if="!master.status.current">
-                <span class="text-muted">nothing yet: the first build is being fetched</span>
-              </dd>
-              <dd v-else>
-                <a
-                  :href="masterCommitUrl(master.status.current)"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="dev-tools__sha"
-                >{{ master.status.current }}</a>
-                <span class="dev-tools__msg">{{ masterServing ? masterServing.message : '' }}</span>
-                <span
-                  v-if="masterBehind"
-                  class="text-muted"
-                >· master is at
-                  <a
-                    :href="masterCommitUrl(master.status.head)"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="dev-tools__sha"
-                  >{{ master.status.head.slice(0, 7) }}</a>{{ master.status.paused || master.status.pin ? '' : ', its build lands about 15 minutes after the push' }}</span>
-              </dd>
-
-              <dt>Backend</dt>
-              <dd v-if="!moving">
-                <a
-                  v-if="master.rancherUrl"
-                  :href="master.rancherUrl"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >{{ master.rancher }}</a>
-                <span v-else>{{ master.rancher }}</span>
-                <RcButton
-                  variant="link"
-                  size="small"
-                  :disabled="!!busy"
-                  @click="startMove"
+                  external
                 >
-                  Change
-                </RcButton>
-              </dd>
-              <dd
-                v-else
-                class="dev-tools__move"
-              >
-                <template v-if="moveChoices.length">
-                  <select
-                    v-model="moveTo"
-                    aria-label="The Rancher to put master in front of instead"
-                    :disabled="!!busy"
-                  >
-                    <option
-                      v-for="r in moveChoices"
-                      :key="r.name"
-                      :value="r.name"
-                    >{{ r.name }}</option>
-                  </select>
-                  <RcButton
-                    size="small"
-                    variant="primary"
-                    :disabled="!!busy || !moveTo"
-                    @click="moveMaster"
-                  >
-                    <i
-                      v-if="busy === 'master/move'"
-                      class="icon icon-spinner icon-spin"
-                    />
-                    Move it there
-                  </RcButton>
-                </template>
-                <span
+                  {{ master.url }}
+                </UiLink>
+              </template>
+
+              <template #value:Serving>
+                <UiText
+                  v-if="!master.status"
+                  tone="muted"
+                >
+                  {{ master.detail }}
+                </UiText>
+                <UiText
+                  v-else-if="!master.status.current"
+                  tone="muted"
+                >
+                  nothing yet: the first build is being fetched
+                </UiText>
+                <Row
                   v-else
-                  class="text-muted"
-                >No other Rancher in the sidebar is up with a public node.</span>
-                <RcButton
-                  variant="link"
-                  size="small"
-                  :disabled="!!busy"
-                  @click="moving = false"
+                  gap="2"
+                  wrap
+                  align="center"
                 >
-                  Cancel
-                </RcButton>
-                <span
-                  v-if="moveChoices.length"
-                  class="dev-tools__move-note text-muted"
-                >It is reinstalled on that Rancher's cluster, so the link changes, kept builds stay behind and it goes back to following master.</span>
-              </dd>
-            </Facts>
+                  <UiLink
+                    :href="masterCommitUrl(master.status.current)"
+                    external
+                  >
+                    <UiText
+                      size="sm"
+                      mono
+                    >
+                      {{ master.status.current }}
+                    </UiText>
+                  </UiLink>
+                  <UiText>{{ masterServing ? masterServing.message : '' }}</UiText>
+                  <UiText
+                    v-if="masterBehind"
+                    tone="muted"
+                  >
+                    &middot; master is at
+                    <UiLink
+                      :href="masterCommitUrl(master.status.head)"
+                      external
+                    >
+                      <UiText
+                        size="sm"
+                        mono
+                      >
+                        {{ master.status.head.slice(0, 7) }}
+                      </UiText>
+                    </UiLink>{{ master.status.paused || master.status.pin ? '' : ', its build lands about 15 minutes after the push' }}
+                  </UiText>
+                </Row>
+              </template>
 
-            <p
+              <template #value:Backend>
+                <Row
+                  v-if="!moving"
+                  gap="2"
+                  wrap
+                  align="center"
+                >
+                  <UiLink
+                    v-if="master.rancherUrl"
+                    :href="master.rancherUrl"
+                    external
+                  >
+                    {{ master.rancher }}
+                  </UiLink>
+                  <UiText v-else>
+                    {{ master.rancher }}
+                  </UiText>
+                  <UiButton
+                    variant="link"
+                    size="small"
+                    :disabled="!!busy"
+                    @click="startMove"
+                  >
+                    Change
+                  </UiButton>
+                </Row>
+                <Stack
+                  v-else
+                  gap="2"
+                >
+                  <Row
+                    gap="2"
+                    wrap
+                    align="center"
+                  >
+                    <template v-if="moveChoices.length">
+                      <LabeledSelect
+                        v-model:value="moveTo"
+                        label="The Rancher to put master in front of instead"
+                        :options="moveChoices.map((r) => r.name)"
+                        :clearable="false"
+                        :disabled="!!busy"
+                      />
+                      <UiButton
+                        size="small"
+                        variant="primary"
+                        :disabled="!!busy || !moveTo"
+                        @click="moveMaster"
+                      >
+                        <UiSpinner
+                          v-if="busy === 'master/move'"
+                          size="sm"
+                        />
+                        Move it there
+                      </UiButton>
+                    </template>
+                    <UiText
+                      v-else
+                      tone="muted"
+                    >
+                      No other Rancher in the sidebar is up with a public node.
+                    </UiText>
+                    <UiButton
+                      variant="link"
+                      size="small"
+                      :disabled="!!busy"
+                      @click="moving = false"
+                    >
+                      Cancel
+                    </UiButton>
+                  </Row>
+                  <UiText
+                    v-if="moveChoices.length"
+                    size="sm"
+                    tone="muted"
+                  >
+                    It is reinstalled on that Rancher's cluster, so the link changes, kept builds stay behind and it goes back to following master.
+                  </UiText>
+                </Stack>
+              </template>
+            </UiFacts>
+
+            <UiText
               v-if="master.status && master.status.error"
-              class="dev-tools__master-error"
-            >{{ master.status.error }}</p>
+              as="p"
+              tone="error"
+            >
+              {{ master.status.error }}
+            </UiText>
 
             <!--
               The one thing the old banner was for, said when it is true: a hold is everybody's.
             -->
-            <p
+            <UiBanner
               v-if="master.status && (master.status.paused || master.status.pin)"
-              class="dev-tools__held"
-            >
-              Held for every workspace. Put it back to following master when you are done.
-            </p>
+              color="warning"
+              label="Held for every workspace. Put it back to following master when you are done."
+            />
 
-            <div
+            <Row
               v-if="master.status"
-              class="dev-tools__master-actions"
+              gap="2"
+              wrap
+              align="center"
             >
-              <RcButton
+              <UiButton
                 v-if="master.status.paused || master.status.pin"
                 size="small"
                 variant="secondary"
@@ -878,8 +971,8 @@ export default {
                 @click="followMaster"
               >
                 {{ master.status.pin ? 'Follow master again' : 'Resume updates' }}
-              </RcButton>
-              <RcButton
+              </UiButton>
+              <UiButton
                 v-if="!master.status.paused"
                 size="small"
                 variant="secondary"
@@ -887,159 +980,196 @@ export default {
                 @click="pauseMaster"
               >
                 Pause updates
-              </RcButton>
+              </UiButton>
 
               <!-- Only once there is something to go back to: one kept build is the one served. -->
-              <span
+              <Row
                 v-if="(master.status.builds || []).length > 1"
-                class="dev-tools__master-back"
+                gap="2"
+                wrap
+                align="center"
               >
-                <select
-                  v-model="back"
-                  aria-label="An earlier build to serve"
-                  title="Only builds this tool has fetched: master's build is published at one address and replaced by each push, so the history starts when it was installed."
+                <LabeledSelect
+                  v-model:value="back"
+                  label="An earlier build to serve"
+                  :options="(master.status.builds || []).map((b) => ({ value: b.sha, label: `${ buildLabel(b) }${ b.sha === master.status.current ? ' · serving' : '' }` }))"
+                  option-label="label"
+                  option-key="value"
+                  :reduce="(entry) => entry.value"
+                  :clearable="false"
                   :disabled="!!busy"
-                >
-                  <option
-                    v-for="b in master.status.builds"
-                    :key="b.sha"
-                    :value="b.sha"
-                  >{{ buildLabel(b) }}{{ b.sha === master.status.current ? ' · serving' : '' }}</option>
-                </select>
-                <RcButton
+                />
+                <UiButton
                   size="small"
                   variant="secondary"
                   :disabled="!!busy || !back || back === master.status.current"
                   @click="serveBuild"
                 >
                   Serve this build
-                </RcButton>
-              </span>
+                </UiButton>
+              </Row>
 
-              <span class="dev-tools__checked text-muted">
-                Checked {{ master.status.checked ? ago(master.status.checked) : '' }} · {{ (master.status.builds || []).length }} {{ (master.status.builds || []).length === 1 ? 'build' : 'builds' }} kept
-              </span>
+              <UiText
+                size="sm"
+                tone="muted"
+              >
+                Checked {{ master.status.checked ? ago(master.status.checked) : '' }} &middot; {{ (master.status.builds || []).length }} {{ (master.status.builds || []).length === 1 ? 'build' : 'builds' }} kept
+              </UiText>
 
-              <RcButton
+              <Spacer />
+
+              <UiButton
                 variant="link"
                 size="small"
-                class="dev-tools__master-remove"
                 :disabled="!!busy"
                 @click="removeMaster"
               >
                 Remove
-              </RcButton>
-            </div>
+              </UiButton>
+            </Row>
           </template>
 
           <template v-else-if="master">
-            <p class="text-muted dev-tools__none">
-              Not installed. It goes in front of a Rancher of the sidebar's, which needs a public node for the link to open from anywhere.
-            </p>
-            <div
-              v-if="ranchers.length"
-              class="dev-tools__master-actions"
+            <UiText
+              as="p"
+              size="sm"
+              tone="muted"
             >
-              <select
-                v-model="pick"
-                aria-label="The Rancher to put master in front of"
-              >
-                <option
-                  v-for="r in ranchers"
-                  :key="r.name"
-                  :value="r.name"
-                >{{ r.name }}</option>
-              </select>
-              <RcButton
+              Not installed. It goes in front of a Rancher of the sidebar's, which needs a public node for the link to open from anywhere.
+            </UiText>
+            <Row
+              v-if="ranchers.length"
+              gap="2"
+              wrap
+              align="center"
+            >
+              <LabeledSelect
+                v-model:value="pick"
+                label="The Rancher to put master in front of"
+                :options="ranchers.map((r) => r.name)"
+                :clearable="false"
+              />
+              <UiButton
                 size="small"
+                variant="primary"
                 :disabled="!!busy || !pick"
                 @click="installMaster"
               >
                 Install
-              </RcButton>
-            </div>
-            <p
+              </UiButton>
+            </Row>
+            <UiText
               v-else
-              class="text-muted dev-tools__none"
-            >No Rancher in the sidebar is up with a public node. Make one there first.</p>
+              as="p"
+              size="sm"
+              tone="muted"
+            >
+              No Rancher in the sidebar is up with a public node. Make one there first.
+            </UiText>
           </template>
 
-          <p
+          <UiText
             v-if="masterNote"
-            class="text-muted dev-tools__none"
-          >{{ masterNote }}</p>
-        </div>
+            as="p"
+            size="sm"
+            tone="muted"
+          >
+            {{ masterNote }}
+          </UiText>
+        </Stack>
 
         <!-- The shared Chromium is always up and has no rows to show; saying "none running" of it is wrong. -->
-        <p
+        <UiText
           v-else-if="!tool.instances.length && tool.multitenant"
-          class="dev-tools__none"
-        >None running &middot; <code>tools start {{ tool.kind }}</code></p>
+          as="p"
+          size="sm"
+          tone="muted"
+        >
+          None running &middot; <UiCode>tools start {{ tool.kind }}</UiCode>
+        </UiText>
 
-        <DevTable
+        <UiTable
           v-else-if="tool.instances.length"
-          class="dev-tools__leases"
           :headers="tool.headers"
           :rows="tool.instances"
         >
           <template #cell:workspace="{ row }">
-            <span class="dev-tools__ws">{{ row.workspace }}</span>
+            <UiText weight="semibold">
+              {{ row.workspace }}
+            </UiText>
           </template>
           <template #cell:where="{ row }">
-            <a
-              v-if="toolHref(row)"
-              :href="toolHref(row)"
-              target="_blank"
-              rel="noopener noreferrer"
-            >open</a>
-            <code
-              v-if="row.namespace"
-              class="dev-tools__ns"
-            >{{ row.namespace }}</code>
+            <Row
+              gap="2"
+              align="center"
+              wrap
+            >
+              <UiLink
+                v-if="toolHref(row)"
+                :href="toolHref(row)"
+                external
+              >
+                open
+              </UiLink>
+              <UiCode v-if="row.namespace">
+                {{ row.namespace }}
+              </UiCode>
+            </Row>
           </template>
           <template #cell:lease="{ row }">
-            <span
+            <UiText
               v-if="row.expires"
               :title="row.expires"
-            >{{ ago(row.expires) }}</span>
-            <span
+            >
+              {{ ago(row.expires) }}
+            </UiText>
+            <UiText
               v-else
-              class="text-muted"
-            >&mdash;</span>
+              tone="muted"
+            >
+              &mdash;
+            </UiText>
           </template>
           <template #cell:state="{ row }">
-            <span v-if="row.removing">removing</span>
-            <span v-else-if="row.ready">ready</span>
-            <span v-else>{{ row.detail || 'starting' }}</span>
+            <UiText v-if="row.removing">
+              removing
+            </UiText>
+            <UiText v-else-if="row.ready">
+              ready
+            </UiText>
+            <UiText v-else>
+              {{ row.detail || 'starting' }}
+            </UiText>
           </template>
           <!--
             A shared tool has no lease of its own and nothing to stop: a shared instance gets no
             buttons, and a tool that is only ever shared gets no column (see `headers`).
           -->
           <template #cell:actions="{ row }">
-            <div
+            <Row
               v-if="!row.shared"
-              class="dev-tools__row-actions"
+              gap="2"
+              justify="end"
             >
-              <RcButton
+              <UiButton
                 variant="link"
                 size="small"
                 :disabled="busy === row.workspace + '/' + row.kind"
                 @click="renew(row)"
               >
                 Renew
-              </RcButton>
-              <RcButton
+              </UiButton>
+              <UiButton
                 variant="link"
                 size="small"
                 :disabled="busy === row.workspace + '/' + row.kind"
                 @click="stop(row)"
               >
                 Stop
-              </RcButton>
-            </div>
+              </UiButton>
+            </Row>
           </template>
-        </DevTable>
+        </UiTable>
       </Section>
 
       <!--
@@ -1054,321 +1184,29 @@ export default {
         icon="icon-folder"
       >
         <template #actions>
-          <RcButton
+          <UiButton
             variant="link"
             size="small"
             @click="spec = spec === 'workspace' ? '' : 'workspace'"
           >
             {{ spec === 'workspace' ? 'Hide the API' : 'API' }}
-          </RcButton>
+          </UiButton>
         </template>
 
-        <p class="dev-tools__what">{{ WORKSPACE_TOOL.what }}</p>
+        <UiText
+          as="p"
+          tone="muted"
+        >
+          {{ WORKSPACE_TOOL.what }}
+        </UiText>
 
-        <pre
+        <UiCode
           v-if="spec === 'workspace'"
-          class="dev-tools__spec"
-        >{{ WORKSPACE_TOOL.openapi }}</pre>
+          block
+        >
+          {{ WORKSPACE_TOOL.openapi }}
+        </UiCode>
       </Section>
     </Stack>
   </Page>
 </template>
-
-<style lang="scss" scoped>
-.dev-tools__loading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 24px 0;
-  color: var(--muted);
-}
-
-/* A fact about the tool, not a warning: amber is kept for a shared tool somebody is holding
-   (rancher-master's state pill), which is the moment sharing costs anybody anything. */
-.dev-tools__tenancy {
-  padding:       0 8px;
-  border:        1px solid var(--border);
-  border-radius: var(--r-md);
-  color:         var(--muted);
-  font-size:     11px;
-  line-height:   18px;
-  cursor:        help;
-}
-
-.dev-tools__limit--full {
-  border-color: var(--warning);
-  color:        var(--warning);
-}
-
-.dev-tools__app { font-family: monospace; font-size: 12px; }
-
-.dev-tools__what { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
-
-.dev-tools__none { margin: 0; color: var(--muted); font-size: 12px; }
-
-.dev-tools__spec {
-  margin: 0;
-  padding: 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--dev-r-ctl);
-  background: var(--default);
-  font-size: 11px;
-  overflow: auto;
-  max-height: 260px;
-}
-
-.dev-tools__ws { font-weight: 600; }
-
-.dev-tools__ns { margin-left: 8px; color: var(--muted); }
-
-.dev-tools__master {
-  display:        flex;
-  flex-direction: column;
-  gap:            var(--dev-space-4);
-  font-size:      13px;
-
-  > * { margin: 0; }
-}
-
-/* Where it stands, as a pill: green while it follows master, amber while somebody holds it. */
-.dev-tools__browser {
-  display:        flex;
-  flex-direction: column;
-  align-items:    flex-start;
-  gap:            var(--dev-space-3);
-}
-
-.dev-tools__contexts { align-self: stretch; }
-
-.dev-tools__tabs {
-  display:        flex;
-  flex-direction: column;
-  gap:            2px;
-  margin:         0;
-  padding:        0;
-  list-style:     none;
-
-  li {
-    display:     flex;
-    align-items: center;
-    gap:         6px;
-    min-width:   0;
-  }
-}
-
-.dev-tools__tab {
-  overflow:      hidden;
-  text-overflow: ellipsis;
-  white-space:   nowrap;
-  max-width:     420px;
-}
-
-.dev-tools__tab-close {
-  display:         inline-flex;
-  align-items:     center;
-  justify-content: center;
-  flex:            0 0 auto;
-  width:           20px;
-  height:          20px;
-  padding:         0;
-  border:          0;
-  border-radius:   var(--r-sm);
-  background:      transparent;
-  color:           var(--muted);
-  cursor:          pointer;
-
-  &:hover, &:focus-visible { color: var(--body-text); background: var(--default); }
-  &:disabled { opacity: 0.5; cursor: default; }
-  .icon { font-size: 12px; }
-}
-
-.dev-tools__state {
-  display:       inline-flex;
-  align-items:   center;
-  gap:           6px;
-  padding:       0 8px;
-  border-radius: var(--r-md);
-  font-size:     11px;
-  line-height:   18px;
-  background:    var(--default);
-  color:         var(--muted);
-
-  &::before {
-    content:       '';
-    width:         6px;
-    height:        6px;
-    border-radius: 50%;
-    background:    currentColor;
-  }
-}
-
-.dev-tools__state--ok   { background: var(--success-banner-bg); color: var(--success); }
-.dev-tools__state--held { background: var(--warning-banner-bg); color: var(--warning); }
-
-/* A value here is a link with a button or a clause beside it, so each one lays out as a row. */
-.dev-tools__master-facts dd {
-  display:     flex;
-  flex-wrap:   wrap;
-  gap:         4px 8px;
-  align-items: center;
-}
-
-.dev-tools__master-url { overflow-wrap: anywhere; }
-
-.dev-tools__sha {
-  font-family: monospace;
-  font-size:   12px;
-}
-
-.dev-tools__msg { min-width: 0; }
-
-.dev-tools__move {
-  select { min-width: 0; max-width: 240px; }
-}
-
-.dev-tools__move-note { flex-basis: 100%; font-size: 12px; }
-
-.dev-tools__master-error { color: var(--error); }
-
-.dev-tools__held {
-  padding:       6px 10px;
-  border-left:   3px solid var(--warning);
-  border-radius: var(--dev-r-ctl);
-  background:    var(--warning-banner-bg);
-  color:         var(--body-text);
-}
-
-.dev-tools__master-actions {
-  display:     flex;
-  flex-wrap:   wrap;
-  gap:         8px;
-  align-items: center;
-
-  select { max-width: 100%; }
-}
-
-.dev-tools__master-back {
-  display:     inline-flex;
-  flex-wrap:   wrap;
-  gap:         6px;
-  align-items: center;
-  min-width:   0;
-
-  select { min-width: 0; max-width: 360px; }
-}
-
-.dev-tools__checked { font-size: 12px; }
-
-.dev-tools__master-remove { margin-left: auto; }
-
-.dev-tools__row-actions {
-  display: flex;
-  gap: 6px;
-  justify-content: flex-end;
-}
-
-@media (max-width: 760px) {
-  .dev-tools__tab {
-    flex:      1 1 auto;
-    min-width: 0;
-    max-width: none;
-  }
-
-  /* Browser contexts table: td:nth-child(2) holds tabs with inline close buttons, not a row actions bar. */
-  .dev-tools__contexts :deep(table.sortable-table tbody td:nth-child(1)) {
-    flex:    1 1 100%;
-    padding: 0 0 2px !important;
-  }
-
-  .dev-tools__contexts :deep(table.sortable-table tbody td:nth-child(2)) {
-    flex:           1 1 100% !important;
-    flex-direction: column;
-    align-items:    stretch;
-    gap:            4px;
-    margin-top:     0;
-    padding:        4px 0 !important;
-    border-top:     0 !important;
-  }
-
-  .dev-tools__contexts :deep(table.sortable-table tbody td:nth-child(2))::before {
-    content: attr(data-title) !important;
-    flex:    0 0 auto !important;
-  }
-
-  .dev-tools__contexts :deep(table.sortable-table tbody td:nth-child(2) > .dev-tools__tabs) {
-    display:        flex;
-    flex-direction: column;
-    flex-wrap:      nowrap;
-    gap:            4px;
-    width:          100%;
-  }
-
-  .dev-tools__contexts :deep(table.sortable-table tbody td:nth-child(2) .dev-tools__tab-close) {
-    flex:       0 0 auto !important;
-    width:      32px !important;
-    height:     32px !important;
-    min-width:  32px !important;
-    min-height: 32px !important;
-  }
-
-  .dev-tools__contexts :deep(table.sortable-table tbody td:nth-child(3)) {
-    flex: 1 1 100%;
-  }
-
-  .dev-tools__contexts :deep(table.sortable-table tbody td:nth-child(3))::before {
-    content: attr(data-title) !important;
-    flex:    0 0 auto !important;
-  }
-
-  /* Running tool leases table: keep Workspace on top, Where compact, and restore the Lease label. */
-  .dev-tools__leases :deep(table.sortable-table tbody td:nth-child(1)) {
-    flex:    1 1 100%;
-    padding: 0 0 2px !important;
-  }
-
-  .dev-tools__leases :deep(table.sortable-table tbody td:nth-child(2)) {
-    flex:        1 1 100%;
-    flex-wrap:   wrap;
-    align-items: center;
-  }
-
-  .dev-tools__leases :deep(table.sortable-table tbody td:nth-child(2) a) {
-    min-height: 0 !important;
-  }
-
-  .dev-tools__leases :deep(table.sortable-table tbody td:nth-child(3)) {
-    flex: 0 1 auto;
-  }
-
-  .dev-tools__leases :deep(table.sortable-table tbody td:nth-child(3))::before {
-    content: attr(data-title) !important;
-    flex:    0 0 auto !important;
-  }
-
-  .dev-tools__ns {
-    margin-left:   0;
-    overflow-wrap: anywhere;
-  }
-
-  .dev-tools__move select,
-  .dev-tools__master-back select,
-  .dev-tools__master-actions select {
-    width:     100%;
-    max-width: 100%;
-  }
-
-  .dev-tools__master-back {
-    display: flex;
-    width:   100%;
-  }
-
-  .dev-tools__master-remove {
-    margin-left: 0;
-  }
-
-  .dev-tools__row-actions {
-    justify-content: flex-start;
-    flex-wrap:       wrap;
-  }
-}
-</style>

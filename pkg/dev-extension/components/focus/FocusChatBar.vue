@@ -27,6 +27,9 @@
 import {
   computed, nextTick, onBeforeUnmount, onMounted, ref, watch,
 } from 'vue';
+import {
+  Box, Card, Row, Spacer, Stack, UiBadge, UiButton, UiChip, UiCode, UiDot, UiText,
+} from '../../ui';
 import AppIcon from './AppIcon.vue';
 import ChatTurns from '../chat/ChatTurns.vue';
 import ChatComposer from '../chat/ChatComposer.vue';
@@ -336,7 +339,8 @@ let lastKbInset = 0;
 
 function onViewport(): void {
   const vv = window.visualViewport;
-  const el = barEl.value;
+  const raw = barEl.value as unknown as { $el?: HTMLElement } | HTMLElement | null;
+  const el = raw && '$el' in raw ? raw.$el : raw;
 
   if (!vv || !el) {
     return;
@@ -366,56 +370,50 @@ defineExpose({ ask, focus: focusBox });
 </script>
 
 <template>
-  <!-- The dim behind an open bar: the deck is still there, just not what you are reading. -->
   <Transition name="veil">
-    <div v-if="open" class="veil" @click="setOpen(false)" />
+    <Box v-if="open" backdrop @click="setOpen(false)" />
   </Transition>
 
-  <section ref="barEl" class="bar" :class="{ 'bar--open': open }" aria-label="The conversation">
-    <div class="bar__middle">
+  <Box ref="barEl" as="section" :elevated="open" aria-label="The conversation">
+    <Card pad="2" gap="2" tone="raised">
       <Transition name="history">
-        <div v-if="open" class="bar__history">
-          <div class="bar__subject">
-            <AppIcon name="sparkle" :size="14" class="bar__mark" />
-            <span v-if="about" class="u-pill bar__about" :title="about">about {{ about }}</span>
-            <button
+        <Stack v-if="open" gap="2">
+          <Row gap="2" align="center">
+            <AppIcon name="sparkle" :size="14" />
+            <UiBadge v-if="about" size="sm" tone="muted" :title="about">about {{ about }}</UiBadge>
+            <UiChip
               v-if="context"
-              type="button"
-              class="bar__context"
+              size="xs"
               title="Put this card's details into the message"
               @click="addContext"
             >
               <AppIcon name="plus" :size="12" />
               Add this card
-            </button>
-            <span class="bar__spacer" />
-            <!--
-              No collapse button. Clicking anywhere off the panel closes it, which is where a
-              hand goes anyway, and the chevron was a second way to do the same thing occupying
-              the one corner the subject line wanted.
-            -->
-          </div>
+            </UiChip>
+            <Spacer />
+          </Row>
 
-          <ChatTurns
-            ref="turnsView"
-            :turns="turns"
-            :working="working"
-            :status="pane.status"
-            :empty="nothing"
-            :times="look.times"
-            :tool-io="look.toolIo"
-            :thoughts="look.thoughts"
-            :commands="look.commands"
-            :grew="grew"
-            :restarted="restarted"
-            @resend="chat.resend($event)"
-            @discard="chat.discard($event)"
-            :thumb="chat.thumbFor"
-            @path="onPath"
-            @stop="chat.stop()"
-          />
+          <Box fill scroll="y" max-height="min(52dvh, 460px)">
+            <ChatTurns
+              ref="turnsView"
+              :turns="turns"
+              :working="working"
+              :status="pane.status"
+              :empty="nothing"
+              :times="look.times"
+              :tool-io="look.toolIo"
+              :thoughts="look.thoughts"
+              :commands="look.commands"
+              :grew="grew"
+              :restarted="restarted"
+              :thumb="chat.thumbFor"
+              @resend="chat.resend($event)"
+              @discard="chat.discard($event)"
+              @path="onPath"
+              @stop="chat.stop()"
+            />
+          </Box>
 
-          <!-- The conversation waiting on you, above the composer so it cannot scroll away. -->
           <ChatQuestion
             v-if="pane.dialog"
             :dialog="pane.dialog"
@@ -424,400 +422,78 @@ defineExpose({ ask, focus: focusBox });
             @code="onCode"
           />
 
-          <!--
-            A pane the bar cannot draw, and the one way out of it that always exists. See the
-            note on `takenOver` above; without this a typed `/mcp` was a conversation that
-            silently stopped accepting messages.
-          -->
-          <div v-if="takenOver" class="bar__takeover">
-            <span class="bar__takeover-text">Claude Code is showing something here the chat cannot draw.</span>
-            <button type="button" class="bar__out" title="Send Escape to close it" @click="chat.escapePane()">Escape</button>
-          </div>
+          <Card v-if="takenOver" pad="2" tone="warning">
+            <Row gap="2" align="center">
+              <Row fill>
+                <UiText size="xs" truncate>Claude Code is showing something here the chat cannot draw.</UiText>
+              </Row>
+              <UiButton variant="secondary" size="small" title="Send Escape to close it" @click="chat.escapePane()">Escape</UiButton>
+            </Row>
+          </Card>
 
-          <!-- What the terminal printed for a command that answers only there. -->
-          <div v-if="panel" class="bar__panel">
-            <span class="bar__panel-title">{{ panel.title }}</span>
-            <button type="button" class="bar__out" title="Close" aria-label="Close" @click="closePanel">Close</button>
-            <pre class="bar__panel-text">{{ panel.text }}</pre>
-          </div>
+          <Card v-if="panel" pad="2" gap="2">
+            <Row gap="2" align="center">
+              <Row fill>
+                <UiText size="xs" weight="semibold" mono truncate>{{ panel.title }}</UiText>
+              </Row>
+              <UiButton variant="secondary" size="small" title="Close" aria-label="Close" @click="closePanel">Close</UiButton>
+            </Row>
+            <UiCode block>{{ panel.text }}</UiCode>
+          </Card>
 
-          <p v-if="noted || doing" class="bar__status" :class="doing ? `bar__status--${ doing.kind }` : ''">
+          <UiText
+            v-if="noted || doing"
+            as="p"
+            size="xs"
+            :tone="doing?.kind === 'error' ? 'error' : (doing?.kind === 'ask' ? 'attention' : 'muted')"
+            truncate
+          >
             {{ noted || doing?.text }}
-          </p>
-          <p v-if="modelInfo.spelled" class="bar__model" role="note" :title="modelInfo.title">
+          </UiText>
+          <UiText v-if="modelInfo.spelled" as="p" size="xs" tone="muted" role="note" :title="modelInfo.title" truncate>
             {{ modelInfo.spelled }}
-          </p>
-        </div>
+          </UiText>
+        </Stack>
       </Transition>
 
-      <div class="bar__line">
-        <!--
-          Shut, the mark says what this is; working, it says so where the sentence was, which is
-          the one place on the page with room for it.
-        -->
-        <button
+      <Row gap="2" align="center">
+        <UiChip
           v-if="!open && doing"
-          type="button"
-          class="bar__doing"
-          :class="`bar__doing--${ doing.kind }`"
+          size="xs"
+          :tone="doing.kind === 'error' ? 'error' : (doing.kind === 'ask' ? 'attention' : 'accent')"
           :title="doing.text"
           @click="setOpen(true)"
         >
-          <span class="bar__pip" />
-          <span class="bar__doing-text">{{ doing.text }}</span>
-        </button>
-        <AppIcon v-else-if="!open" name="sparkle" :size="15" class="bar__mark" />
+          <UiDot
+            size="sm"
+            :tone="doing.kind === 'error' ? 'error' : (doing.kind === 'ask' ? 'attention' : 'accent')"
+            :pulse="doing.kind === 'busy'"
+          />
+          <UiText size="xs" truncate>{{ doing.text }}</UiText>
+        </UiChip>
+        <AppIcon v-else-if="!open" name="sparkle" :size="15" />
 
-        <!--
-          The one box. Shut it is one line and the chevron beside it opens the conversation;
-          open it is the same component with room to write in. Nothing here keeps a draft of
-          its own - see chat-conversation.ts - so what is typed shut is still there open.
-        -->
-        <ChatComposer
-          ref="composer"
-          :model-value="draft"
-          :images="draftImages"
-          :single="!open"
-          :placeholder="open ? undefined : hint"
-          :busy="working"
-          :sending="sending"
-          :can-send="canSend"
-          :matches="slashMatches"
-          :typing="!!slashSpot"
-          class="bar__box"
-          @update:model-value="onDraft"
-          @caret="caret = $event"
-          @pick="chat.pickCommand($event)"
-          @paste="onPaste"
-          @send="onSend"
-          @expand="setOpen(true)"
-        />
-      </div>
-    </div>
-
-  </section>
+        <Row fill>
+          <ChatComposer
+            ref="composer"
+            :model-value="draft"
+            :images="draftImages"
+            :single="!open"
+            :placeholder="open ? undefined : hint"
+            :busy="working"
+            :sending="sending"
+            :can-send="canSend"
+            :matches="slashMatches"
+            :typing="!!slashSpot"
+            @update:model-value="onDraft"
+            @caret="caret = $event"
+            @pick="chat.pickCommand($event)"
+            @paste="onPaste"
+            @send="onSend"
+            @expand="setOpen(true)"
+          />
+        </Row>
+      </Row>
+    </Card>
+  </Box>
 </template>
-
-<style scoped>
-/*
- * Dimmed and frosted. Tried without the blur, and the conversation was hard to read against a
- * diff showing through it - legibility of the thing with the cursor in it wins over seeing the
- * card behind, which is still there, just quiet.
- */
-.veil {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  background: rgba(6, 8, 14, 0.5);
-  backdrop-filter: blur(3px);
-}
-
-.veil-enter-active,
-.veil-leave-active { transition: opacity var(--base) var(--ease-out); }
-.veil-enter-from,
-.veil-leave-to { opacity: 0; }
-
-/*
- * Over the card, and the width of the card.
- *
- * It was `left: 50%` with `width: min(980px, …)` and a `translateX(-50%)`, so it was centred on the
- * window: measured at 1024px that put its left edge at x=22, underneath the 196px pins column, and
- * made it 234px wider than the 746px card whose title it prints. The sentence `Ask about "<this
- * card's title>"` was centred on the window rather than on the thing it is about.
- *
- * The page publishes the two numbers that place the card - the pins column's width and the deck's
- * own left and right padding - as tokens on `.dev-focus`, so the bar is inset by exactly those and
- * then centred inside what is left, which is how `.deck__top` places the card. Same box, one
- * spine. See `--pins-w` in pages/Focus.vue.
- *
- * And at least `--bar-side` in from both edges, which is what the corners need: the status badge
- * on the left and the queue's button on the right sit on this line. Equal on both sides, so where
- * the corners are what holds it in, it is still centred under the card - narrower than the card
- * on a window too small for both, as wide as it once the card has stopped growing.
- */
-.bar {
-  position: fixed;
-  z-index: 50;
-  left: max(calc(var(--pins-w, 0px) + var(--deck-pad-l, var(--s4))), var(--bar-side, 0px));
-  right: max(var(--deck-pad-r, var(--s4)), var(--bar-side, 0px));
-  bottom: calc(var(--bar-bottom, clamp(var(--s3), 2.4vh, var(--s5))) + var(--kb-inset, 0px));
-  display: flex;
-  /*
-   * Shut, the three pieces are one row and they line up on their middles. Open, the middle one
-   * grows upward into a panel, and the two ends stay down with the composer rather than
-   * floating half way up it.
-   */
-  align-items: center;
-  gap: var(--s3);
-  /*
-   * The card's own box, which is `min(1600px, 100%)` - not 1680. The eighty pixels of
-   * difference put the bar's right-hand button past the right edge of every card above it.
-   */
-  width: auto;
-  max-width: min(1600px, 100%);
-  margin-inline: auto;
-}
-
-.bar__end { flex: none; box-shadow: var(--shadow-2); }
-
-.bar__middle {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  /*
-   * The panel frosts what is behind it; the veil does not.
-   *
-   * Taking the blur off both made the conversation hard to read: this is 86% of a surface
-   * colour, so a diff showed through the text sitting on it. The two layers want opposite
-   * things and are not the same decision - the veil is there to say which layer has the cursor,
-   * and the card should stay legible through it, while this is a sheet of text and wants a
-   * quiet ground under it.
-   */
-  backdrop-filter: blur(14px) saturate(1.2);
-  box-shadow: var(--shadow-2);
-  overflow: hidden;
-  transition: border-color var(--base) var(--ease-out), box-shadow var(--base) var(--ease-out);
-}
-
-.bar--open { align-items: flex-end; }
-
-.bar--open .bar__middle {
-  border-color: var(--border-strong);
-  box-shadow: var(--shadow-3);
-}
-
-/* ── Shut: one line you can type into ─────────────────────────────────────── */
-/*
- * `--s1` vertically rather than `--s2`.
- *
- * The line used to hold a 36px button under 8px of padding either side and measured 54px, and
- * `--bar-h` - the room the deck holds back for this - is 56px. The composer's one-line shape is
- * a 30px field in 8px of its own, so the same `--s2` here would have made the bar 60px and the
- * deck would have been measured against a number that was no longer true.
- */
-.bar__line {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  padding: var(--s1) var(--s2);
-  min-height: 40px;
-}
-
-.bar__mark { color: var(--accent); flex: none; }
-.bar__box { flex: 1 1 auto; min-width: 0; }
-
-/*
- * What it is doing, shut: a pip and a few words where the sentence used to be.
- *
- * Shut, this bar had no way at all to say that claude was mid-turn or - worse - that it was
- * blocked on a question, because it was a button whose only job was to open something else. A
- * conversation you cannot see is the one that most needs to be able to say so.
- */
-.bar__doing {
-  display: flex;
-  align-items: center;
-  flex: 0 1 auto;
-  gap: var(--s2);
-  min-height: 30px;
-  min-width: 0;
-  max-width: 45%;
-  padding: 0 var(--s2);
-  border-radius: var(--r-pill);
-  color: var(--text-muted);
-  font-size: var(--t-xs);
-  cursor: pointer;
-}
-
-.bar__doing:hover { background: rgba(255, 255, 255, 0.04); color: var(--text-dim); }
-
-.bar__doing-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.bar__pip {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: var(--r-pill);
-  background: currentColor;
-}
-
-.bar__doing--busy { color: var(--accent); }
-.bar__doing--busy .bar__pip { animation: bar-pulse 1.4s infinite ease-in-out; }
-.bar__doing--ask { color: var(--warning); }
-.bar__doing--error { color: var(--danger); }
-
-@keyframes bar-pulse {
-  0%, 100% { opacity: 0.3; }
-  50% { opacity: 1; }
-}
-
-/* ── Open: the conversation, and what it is about ─────────────────────────── */
-.bar__history {
-  display: flex;
-  flex-direction: column;
-  /* The scrollbar comes in to the same line the subject row and the composer sit on. */
-  --turns-gutter: var(--s3);
-  /*
-   * A height rather than a maximum: the panel should not resize itself as the conversation
-   * grows, which it would do on every poll. `min-height: 0` so the scroller inside it is the
-   * thing that scrolls - without it a flex column hands its child the child's content height
-   * and the whole panel grows instead.
-   */
-  height: min(52dvh, 460px);
-  max-height: calc(var(--vv-height, 100dvh) - 140px);
-  min-height: 0;
-  overflow: hidden;
-}
-
-.history-enter-active { transition: height var(--slow) var(--ease-out), opacity var(--base) var(--ease-out); }
-.history-leave-active { transition: height var(--base) var(--ease-in-out), opacity var(--fast) linear; }
-.history-enter-from,
-.history-leave-to { height: 0; opacity: 0; }
-
-.bar__subject {
-  display: flex;
-  align-items: center;
-  /* `0 0 auto`, or this row is squeezed to nothing by the scroller under it. */
-  flex: 0 0 auto;
-  gap: var(--s2);
-  min-width: 0;
-  padding: var(--s2) var(--s3) 0;
-}
-
-.bar__spacer { flex: 1 1 auto; }
-
-/* `.u-pill` carries the box; the bar's subject tag is a sunk surface and a quiet colour. */
-.bar__about {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  background: var(--surface-sunk);
-  color: var(--text-muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-
-/* One line under the conversation: what it is doing, or what it just said about a file. */
-.bar__status {
-  flex: 0 0 auto;
-  min-width: 0;
-  overflow: hidden;
-  margin: 0;
-  padding: 0 var(--s4) var(--s1);
-  color: var(--text-muted);
-  font-size: var(--t-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.bar__model {
-  flex: 0 0 auto;
-  min-width: 0;
-  overflow: hidden;
-  margin: 0;
-  padding: 0 var(--s4) var(--s1);
-  color: var(--text-muted);
-  font-size: var(--t-xs);
-  text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.bar__status--error { color: var(--danger); }
-.bar__status--ask { color: var(--warning); }
-
-/*
- * The two notices, which are a row rather than a modal: a dialog over a dialog over the deck is
- * three layers for one sentence. `flex: 0 0 auto` on both, because the scroller above them will
- * take every pixel it is allowed to.
- */
-.bar__takeover,
-.bar__panel {
-  display: flex;
-  align-items: center;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  gap: var(--s2);
-  min-width: 0;
-  margin: 0 var(--s3) var(--s2);
-  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
-  border-radius: var(--r-md);
-  padding: var(--s2) var(--s3);
-  background: var(--warning-wash);
-  color: var(--text-dim);
-  font-size: var(--t-xs);
-}
-
-.bar__takeover-text,
-.bar__panel-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.bar__panel-title { font-family: var(--mono); font-weight: 650; }
-
-.bar__panel {
-  border-color: var(--border-strong);
-  background: var(--surface-sunk);
-}
-
-.bar__panel-text {
-  flex: 1 1 100%;
-  max-height: 140px;
-  margin: 0;
-  overflow: auto;
-  color: var(--text-muted);
-  font-family: var(--mono);
-  font-size: var(--t-xs);
-  line-height: 1.45;
-  white-space: pre-wrap;
-}
-
-.bar__out {
-  flex: none;
-  min-height: 30px;
-  padding: 0 var(--s3);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-pill);
-  color: var(--text);
-  font-size: var(--t-xs);
-  cursor: pointer;
-}
-
-.bar__out:hover { border-color: var(--accent); color: var(--accent); }
-
-.bar--open .bar__line { padding: 0 var(--s3) var(--s3); min-height: 0; }
-
-/* "Add this card": quiet beside the subject line, and the same height as the pill next to it. */
-.bar__context {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: 6px;
-  padding: 2px 8px;
-  border: 1px solid var(--dev-line, #2b3240);
-  border-radius: var(--r-pill);
-  background: transparent;
-  color: var(--dev-muted, #9aa3b2);
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.bar__context:hover {
-  color: var(--dev-text, #e6e9ef);
-  border-color: var(--dev-accent, #4f8cff);
-}
-</style>

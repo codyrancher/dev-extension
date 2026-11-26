@@ -1220,11 +1220,13 @@ test('the Live section draws each state after ready, the install, the checks, th
   fs.writeFileSync(path.join(dir, 'api.mjs'), 'export const OUR_VERSION = \'0.3.899\'; export function releasePin() { return Promise.resolve(null); }');
   fs.writeFileSync(path.join(dir, 'channel.mjs'), 'export function switchToLive() {} export function backToStable() {} export function openLiveTab() {} export function reloadPage() {}');
   fs.writeFileSync(path.join(dir, 'constants.mjs'), 'export const DEV_PRODUCT = \'dev\'; export const BLANK_CLUSTER = \'_\'; export const WORKSPACE_ROUTE = \'w\';');
+  fs.writeFileSync(path.join(dir, 'ui.mjs'), 'export const Box = {}; export const Divider = {}; export const Row = {}; export const Stack = {}; export const UiButton = {}; export const UiDot = {}; export const UiIcon = {}; export const UiLink = {}; export const UiMenuItem = {}; export const UiText = {};');
   fs.writeFileSync(path.join(dir, 'install.mjs'), 'export async function readReleaseRecord() { globalThis.__p5cPanel.calls.push(\'read\'); return { pin: globalThis.__p5cPanel.pin, reason: \'r\', at: \'t\' }; } export async function clearReleasePin() { globalThis.__p5cPanel.calls.push(\'clear\'); globalThis.__p5cPanel.pin = \'\'; await new Promise((resolve) => setTimeout(resolve, 5)); return \'cleared\'; }');
   fs.writeFileSync(path.join(dir, 'menu.mjs'), scriptOf(vue)
     .replace('from \'@shell/store/type-map\';', 'from \'./admin.mjs\';').replace('from \'../events\';', 'from \'./events.mjs\';').replace('from \'../api\';', 'from \'./api.mjs\';')
     .replace('from \'../channel\';', 'from \'./channel.mjs\';').replace('from \'../live-menu.mjs\';', 'from \'./live-menu.mjs\';').replace('from \'../live-release.mjs\';', 'from \'./live-release.mjs\';')
-    .replace('from \'../release-install\';', 'from \'./install.mjs\';').replace('from \'../live-feed.mjs\';', 'from \'./live-feed.mjs\';').replace('from \'../config/constants\';', 'from \'./constants.mjs\';'));
+    .replace('from \'../release-install\';', 'from \'./install.mjs\';').replace('from \'../live-feed.mjs\';', 'from \'./live-feed.mjs\';').replace('from \'../config/constants\';', 'from \'./constants.mjs\';')
+    .replace('from \'../ui\';', 'from \'./ui.mjs\';'));
   globalThis.window = { location: { pathname: '/dashboard/x', search: '' } };
   try {
     const options = (await import(pathToFileURL(path.join(dir, 'menu.mjs')).href)).default;

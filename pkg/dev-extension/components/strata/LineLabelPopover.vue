@@ -6,8 +6,10 @@
  * else - and that press is not spent closing it: it was an invisible veil over the page that ate
  * the click on whatever was wanted next.
  */
-import DevPopover from '../DevPopover.vue';
 import LabelSearchInput from './LabelSearchInput.vue';
+import {
+  Box, Row, Stack, UiIconButton, UiPopover, UiText
+} from '../../ui';
 
 defineProps<{
   open: boolean;
@@ -20,7 +22,7 @@ const emit = defineEmits<{ (e: 'toggle', labelId: string): void; (e: 'close'): v
 </script>
 
 <template>
-  <DevPopover
+  <UiPopover
     align="start"
     role="dialog"
     aria-label="Label this line"
@@ -30,62 +32,37 @@ const emit = defineEmits<{ (e: 'toggle', labelId: string): void; (e: 'close'): v
     :sheet="isMobile"
     @close="emit('close')"
   >
-    <div
-      class="strata-line-pop"
-      :class="{ 'strata-line-pop--sheet': isMobile }"
+    <Box
+      :pad="isMobile ? 5 : 4"
+      :max-width="isMobile ? '' : '270px'"
     >
-      <div class="strata-line-pop__head">
-        <span>Label this line</span>
-        <button
-          type="button"
-          class="strata-line-pop__close"
-          aria-label="Close"
-          @click="emit('close')"
+      <Stack gap="4">
+        <Row
+          align="center"
+          justify="between"
         >
-          <i class="icon icon-close" />
-        </button>
-      </div>
-      <LabelSearchInput
-        :selected-ids="selectedIds"
-        placeholder="Search or create label..."
-        :direction="isMobile ? 'inline' : 'down'"
-        autofocus
-        @toggle="emit('toggle', $event)"
-      />
-    </div>
-  </DevPopover>
+          <UiText
+            size="sm"
+            weight="semibold"
+            tone="muted"
+          >
+            Label this line
+          </UiText>
+          <UiIconButton
+            icon="icon-close"
+            size="sm"
+            aria-label="Close"
+            @click="emit('close')"
+          />
+        </Row>
+        <LabelSearchInput
+          :selected-ids="selectedIds"
+          placeholder="Search or create label..."
+          :direction="isMobile ? 'inline' : 'down'"
+          autofocus
+          @toggle="emit('toggle', $event)"
+        />
+      </Stack>
+    </Box>
+  </UiPopover>
 </template>
-
-<style lang="scss" scoped>
-.strata-line-pop {
-  width:   270px;
-  padding: var(--dev-space-4);
-
-  &--sheet {
-    width:   auto;
-    padding: var(--dev-space-5);
-  }
-
-  &__head {
-    display:         flex;
-    align-items:     center;
-    justify-content: space-between;
-    margin-bottom:   var(--dev-space-4);
-    color:           var(--muted);
-    font-size:       12px;
-    font-weight:     600;
-  }
-
-  &__close {
-    min-height:  0;
-    padding:     2px;
-    border:      0;
-    background:  none;
-    color:       var(--muted);
-    line-height: 1;
-    cursor:      pointer;
-
-    &:hover { color: var(--body-text); }
-  }
-}
-</style>

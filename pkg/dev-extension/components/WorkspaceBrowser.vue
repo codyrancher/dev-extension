@@ -20,9 +20,12 @@
 import {
   workspaceProxyUrl, workspaceNamespace, devFetch, clusterBase
 } from '../api';
+import { Box, UiFrame } from '../ui';
 
 export default {
   name: 'WorkspaceBrowser',
+
+  components: { Box, UiFrame },
 
   props: {
     workspace: {
@@ -65,22 +68,14 @@ export default {
 </script>
 
 <template>
-  <iframe
+  <UiFrame
     v-if="src"
-    class="workspace-browser"
     :src="src"
     title="What this workspace serves"
+    fill
   />
-  <div
+  <Box
     v-else
-    class="workspace-browser"
+    fill
   />
 </template>
-
-<style lang="scss" scoped>
-  .workspace-browser {
-    flex:       1 1 auto;
-    min-height: 0;
-    border:     0;
-  }
-</style>

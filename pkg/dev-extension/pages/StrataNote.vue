@@ -2,6 +2,7 @@
 /** One Strata note. The view is keyed by the id, so another note is a fresh editor. */
 import { computed } from 'vue';
 import { useHostRoute } from '../strata/router';
+import { Box, Stack, Row, UiLink, UiIcon, UiText } from '../ui';
 import NoteView from '../components/strata/NoteView.vue';
 import { DEV_PRODUCT, BLANK_CLUSTER, STRATA_ROUTE } from '../config/constants';
 
@@ -11,38 +12,34 @@ const listTo = { name: STRATA_ROUTE, params: { product: DEV_PRODUCT, cluster: BL
 </script>
 
 <template>
-  <div class="strata-detail">
-    <router-link
-      :to="listTo"
-      class="strata-detail__back"
-      data-testid="strata-back"
+  <Box
+    inset
+    fill
+    max-width="780px"
+    center
+  >
+    <Stack
+      gap="4"
+      fill
     >
-      <i class="icon icon-chevron-left" /> Notes
-    </router-link>
-    <NoteView
-      :key="noteId"
-      :note-id="noteId"
-    />
-  </div>
+      <UiLink
+        :to="listTo"
+        data-testid="strata-back"
+      >
+        <Row gap="2">
+          <UiIcon
+            name="icon-chevron-left"
+            size="sm"
+          />
+          <UiText tone="accent">
+            Notes
+          </UiText>
+        </Row>
+      </UiLink>
+      <NoteView
+        :key="noteId"
+        :note-id="noteId"
+      />
+    </Stack>
+  </Box>
 </template>
-
-<style lang="scss" scoped>
-.strata-detail {
-  display:        flex;
-  flex-direction: column;
-  gap:            var(--dev-space-4);
-  height:         100%;
-  min-height:     0;
-  // The page's whole width (the owner's word, 2026-11-18): a note with a table in it wants the room.
-  padding:        var(--dev-inset);
-
-  &__back {
-    display:     inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap:         var(--dev-space-2);
-    align-self:  flex-start;
-    font-size:   13px;
-  }
-}
-</style>

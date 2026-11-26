@@ -10,7 +10,9 @@
  * Rows are `{ key, at, name, subject, outcome, condition?, reason? }`, in the order given: newest
  * first is the caller's to decide, and no column re-sorts it.
  */
-import DevTable from '../ui/DevTable.vue';
+import {
+  Row, UiCode, UiTable, UiText
+} from '../../ui';
 import { OUTCOME_WORDS, stamp } from '../../automations';
 
 const HEADERS = [
@@ -24,7 +26,9 @@ const HEADERS = [
 export default {
   name: 'EventOutcomes',
 
-  components: { DevTable },
+  components: {
+    Row, UiCode, UiTable, UiText
+  },
 
   props: {
     rows: {
@@ -42,56 +46,80 @@ export default {
     return { HEADERS, OUTCOME_WORDS };
   },
 
-  methods: { stamp },
+  methods: {
+    stamp,
+
+    outcomeTone(outcome) {
+      if (outcome === 'run') {
+        return 'done';
+      }
+      if (outcome === 'blocked' || outcome === 'throttled') {
+        return 'attention';
+      }
+      if (outcome === 'error') {
+        return 'error';
+      }
+
+      return 'muted';
+    },
+  },
 };
 </script>
 
 <template>
-  <DevTable
-    class="event-outcomes"
+  <UiTable
     :headers="HEADERS"
     :rows="rows"
     :empty="empty"
   >
     <template #cell:at="{ row }">
-      <span class="event-outcomes__when">{{ stamp(row.at) }}</span>
+      <UiText
+        size="sm"
+        tone="muted"
+      >
+        {{ stamp(row.at) }}
+      </UiText>
     </template>
     <template #cell:event="{ row }">
-      <code>{{ row.name }}</code>
-      <span class="event-outcomes__subject">{{ row.subject }}</span>
+      <Row
+        gap="2"
+        align="center"
+        wrap
+      >
+        <UiCode>{{ row.name }}</UiCode>
+        <UiText
+          mono
+          size="xs"
+          tone="muted"
+        >
+          {{ row.subject }}
+        </UiText>
+      </Row>
     </template>
     <template #cell:outcome="{ row }">
-      <span
-        class="event-outcomes__why"
-        :class="`event-outcomes__why--${ row.outcome }`"
+      <Row
+        gap="1"
+        align="center"
+        wrap
       >
-        <strong>{{ OUTCOME_WORDS[row.outcome] || row.outcome }}</strong>
-        <code v-if="row.condition">{{ row.condition }}</code>
-        <template v-else-if="row.outcome !== 'run'">{{ row.reason }}</template>
-      </span>
+        <UiText
+          size="xs"
+          weight="semibold"
+          :tone="outcomeTone(row.outcome)"
+        >
+          {{ OUTCOME_WORDS[row.outcome] || row.outcome }}
+        </UiText>
+        <UiCode v-if="row.condition">
+          {{ row.condition }}
+        </UiCode>
+        <UiText
+          v-else-if="row.outcome !== 'run'"
+          size="sm"
+          tone="muted"
+        >
+          {{ row.reason }}
+        </UiText>
+      </Row>
     </template>
-  </DevTable>
+  </UiTable>
 </template>
-
-<style lang="scss" scoped>
-.event-outcomes__when { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-
-.event-outcomes__subject {
-  margin-left: var(--dev-space-2);
-  color:       var(--muted);
-  font-family: monospace;
-  font-size:   11px;
-}
-
-.event-outcomes__why {
-  color:         var(--muted);
-  overflow-wrap: anywhere;
-
-  strong { margin-right: var(--dev-space-1); font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; }
-  code { border: 0; padding: 0 2px; color: var(--body-text); }
-
-  &--run strong { color: var(--success); }
-  &--blocked strong, &--throttled strong { color: var(--warning); }
-  &--error strong { color: var(--error); }
-}
-</style>

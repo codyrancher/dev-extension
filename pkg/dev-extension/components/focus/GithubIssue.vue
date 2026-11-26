@@ -14,6 +14,9 @@ import MediaViewer from './MediaViewer.vue';
 import { ghAssetUrl } from '../../reviews';
 import type { NoteMedia } from '../../focus-review';
 import { ref } from 'vue';
+import {
+  Box, Divider, Row, Stack, UiCode, UiHeading, UiText,
+} from '../../ui';
 
 defineProps<{ issue: PoolIssue }>();
 
@@ -22,8 +25,8 @@ const viewer = ref<{ items: NoteMedia[]; at: number } | null>(null);
 </script>
 
 <template>
-  <article class="gh">
-    <header class="gh__head">
+  <Box as="article" fill>
+    <Stack gap="2" fill>
       <!--
         No state badge.
 
@@ -32,93 +35,39 @@ const viewer = ref<{ items: NoteMedia[]; at: number } | null>(null);
         the issue. Saying "Open" on every one of them would be a pill that is never anything
         else, which is a pill nobody reads.
       -->
-      <h3 class="gh__title">{{ issue.title }}</h3>
-    </header>
+      <UiHeading :level="3">{{ issue.title }}</UiHeading>
 
-    <p class="gh__line">
-      <code class="gh__num">#{{ issue.number }}</code>
-      <span class="gh__repo">{{ issue.repo }}</span>
-    </p>
+      <Row gap="3" align="center">
+        <UiCode>#{{ issue.number }}</UiCode>
+        <UiText size="sm" tone="muted">{{ issue.repo }}</UiText>
+      </Row>
 
-    <!-- The area labels, the age, how much was said, and whether somebody else has it. -->
-    <IssueMarks :issue="issue" />
+      <!-- The area labels, the age, how much was said, and whether somebody else has it. -->
+      <IssueMarks :issue="issue" />
 
-    <!--
-      The body through CommentBody, not Markdown.
-      
-      An issue is written with its evidence in it - a screenshot of the bug, a recording of the
-      thing not working - and GitHub writes a recording as a bare `user-attachments` URL on a
-      line of its own, which is a player there and was a line of blue text here. CommentBody
-      already knows that shape, and knows the `[[attach:]]` marker the agents write, so this is
-      the one component in the view that draws a body with what is in it.
-    -->
-    <div v-if="issue.body" class="gh__body">
-      <CommentBody :body="issue.body" :asset-url="ghAssetUrl" @open="viewer = $event" />
-    </div>
-    <p v-else class="gh__none">No description on the issue.</p>
+      <Divider />
 
-    <!-- Over the page, opened on the thumbnail that was clicked. MediaViewer is a DevModal. -->
-    <MediaViewer
-      v-if="viewer"
-      :items="viewer.items"
-      :start="viewer.at"
-      @close="viewer = null"
-    />
-  </article>
+      <!--
+        The body through CommentBody, not Markdown.
+
+        An issue is written with its evidence in it - a screenshot of the bug, a recording of the
+        thing not working - and GitHub writes a recording as a bare `user-attachments` URL on a
+        line of its own, which is a player there and was a line of blue text here. CommentBody
+        already knows that shape, and knows the `[[attach:]]` marker the agents write, so this is
+        the one component in the view that draws a body with what is in it.
+      -->
+      <Box v-if="issue.body" fill scroll="both">
+        <CommentBody :body="issue.body" :asset-url="ghAssetUrl" @open="viewer = $event" />
+      </Box>
+      <UiText v-else as="p" size="sm" tone="muted">No description on the issue.</UiText>
+
+      <!-- Over the page, opened on the thumbnail that was clicked. MediaViewer is a DevModal. -->
+      <MediaViewer
+        v-if="viewer"
+        :items="viewer.items"
+        :start="viewer.at"
+        @close="viewer = null"
+      />
+    </Stack>
+  </Box>
 </template>
-
-<style scoped>
-.gh {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-  flex: 1 1 auto;
-  min-height: 0;
-  min-width: 0;
-}
-
-.gh__head { flex: 0 0 auto; min-width: 0; }
-
-.gh__title {
-  margin: 0;
-  color: var(--text);
-  font-size: var(--t-md);
-  font-weight: 600;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-}
-
-.gh__line {
-  display: flex;
-  align-items: center;
-  gap: var(--s3);
-  margin: 0;
-  color: var(--text-faint);
-  font-size: var(--t-sm);
-}
-
-.gh__num {
-  font-family: var(--mono);
-  font-size: 11px;
-}
-
-.gh__repo { color: var(--text-faint); }
-
-.gh__body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
-  padding-top: var(--s2);
-  border-top: 1px solid var(--border);
-}
-
-.gh__none {
-  margin: 0;
-  padding-top: var(--s2);
-  border-top: 1px solid var(--border);
-  color: var(--text-faint);
-  font-size: var(--t-sm);
-}
-</style>

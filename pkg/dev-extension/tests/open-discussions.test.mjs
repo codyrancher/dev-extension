@@ -53,13 +53,11 @@ test('the rail and the PR panel both keep them there, and follow another device\
   assert.match(panel, /stopShared\(\);/);
 });
 
-test('on a phone a discussion is a sheet: up when Discuss was pressed, a row when it opened by itself', () => {
+test('on a phone a discussion is a modal: up when Discuss was pressed, a row when it opened by itself', () => {
   const cd = read('components/pr/CommentDiscussion.vue');
 
   assert.match(cd, /if \(this\.narrow && Date\.now\(\) - lastPress < 1500\) \{\n\s+this\.openSheet\(\);/);
-  assert.match(cd, /:class="\{ 'cd--sheet': narrow && sheet, 'cd--row': narrow && !sheet \}"/);
-  assert.match(cd, /v-show="!narrow \|\| sheet"/, 'hidden rather than removed, so the conversation is not remounted');
+  assert.match(cd, /<UiModal\n\s+v-if="narrow && sheet"/);
   assert.match(cd, /history\.pushState\(\{ \.\.\.\(history\.state \|\| \{\}\), devDiscussionSheet: true \}, ''\);/);
-  assert.match(cd, /&--sheet \{\n\s+position: {7}fixed;\n\s+inset: {10}0;/);
-  assert.match(cd, /v-if="current && !narrow"\n\s+class="cd__session"/, 'the conversation id is a desk\'s detail');
+  assert.match(cd, /v-if="current && !narrow"[\s\S]{0,120}\{\{ current \}\}/, 'the conversation id is a desk\'s detail');
 });

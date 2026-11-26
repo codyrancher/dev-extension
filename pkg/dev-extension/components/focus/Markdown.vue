@@ -19,6 +19,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { renderMd } from '../pr/diff';
 import { watchPopouts } from '../../md-popout.mjs';
+import { Box } from '../../ui';
 
 withDefaults(defineProps<{
   text: string;
@@ -127,131 +128,19 @@ const drawn = (text: string) => alerted(renderMd(embedded(text)));
  * at the top of this file - and the scan re-runs when the body changes, so text replaced after
  * mount is covered too. md-popout.mjs says why it is DOM rather than a component.
  */
-const body = ref<HTMLElement | null>(null);
+const body = ref<HTMLElement | { $el?: HTMLElement } | null>(null);
 let stopPopouts = () => {};
 
 onMounted(() => {
-  stopPopouts = watchPopouts(body.value);
+  const v = body.value;
+  const el = v && '$el' in v ? (v.$el ?? null) : (v as HTMLElement | null);
+
+  stopPopouts = watchPopouts(el);
 });
 onBeforeUnmount(() => stopPopouts());
 </script>
 
 <template>
   <!-- eslint-disable-next-line vue/no-v-html -- renderMd escapes authored HTML before marking up. -->
-  <div ref="body" class="md-body" :class="{ 'md-body--dense': dense, 'md-body--card': card }" v-html="drawn(text)" />
+  <Box ref="body" v-html="drawn(text)" />
 </template>
-
-<style scoped>
-.md-body {
-  min-width: 0;
-  color: var(--text-dim);
-  font-size: var(--t-sm);
-  line-height: 1.65;
-  overflow-wrap: anywhere;
-}
-
-.md-body--dense { line-height: 1.55; }
-
-/* ── Blocks ───────────────────────────────────────────────────────────────────────────────── */
-.md-body :deep(h1),
-.md-body :deep(h2),
-.md-body :deep(h3),
-.md-body :deep(h4) {
-  margin: var(--s4) 0 var(--s2);
-  color: var(--text);
-  font-size: var(--t-md);
-  font-weight: 650;
-  line-height: 1.3;
-}
-
-.md-body :deep(h1:first-child),
-.md-body :deep(h2:first-child),
-.md-body :deep(h3:first-child),
-.md-body :deep(h4:first-child) { margin-top: 0; }
-
-.md-body :deep(p) { margin: 0 0 var(--s3); max-width: 78ch; }
-.md-body :deep(p:last-child) { margin-bottom: 0; }
-.md-body--dense :deep(p) { margin-bottom: var(--s2); }
-
-.md-body :deep(ul),
-.md-body :deep(ol) { margin: 0 0 var(--s3); padding-left: var(--s5); max-width: 78ch; }
-.md-body :deep(li) { margin: 3px 0; }
-.md-body :deep(li > p) { margin-bottom: 2px; }
-
-.md-body :deep(blockquote) {
-  margin: 0 0 var(--s3);
-  padding-left: var(--s3);
-  border-left: 2px solid var(--border-strong);
-  color: var(--text-muted);
-}
-
-.md-body :deep(hr) { margin: var(--s4) 0; border: 0; border-top: 1px solid var(--border); }
-
-/* ── Inline ───────────────────────────────────────────────────────────────────────────────── */
-.md-body :deep(strong) { color: var(--text); font-weight: 650; }
-.md-body :deep(a) { color: var(--accent); text-decoration: none; }
-.md-body :deep(a:hover) { text-decoration: underline; }
-
-.md-body :deep(code) {
-  padding: 1px 5px;
-  border-radius: var(--r-sm);
-  background: var(--surface-raised);
-  color: var(--text);
-  font-family: var(--mono);
-  font-size: 0.92em;
-}
-
-.md-body :deep(pre) {
-  /*
-   * A block, said here because something else says otherwise.
-   *
-   * `design/focus.css` resets `.dev-focus pre` to `display: inline` - it is answering
-   * `@rancher/shell`, which styles bare `pre` and `code` for its own pages. The rule below
-   * out-specifies that reset for everything it names, and `display` was not among them: so a
-   * code block kept its border, radius, padding and background *and* stayed inline, which
-   * paints all four on every line fragment instead of once on the box. Each line came out in
-   * its own rounded rectangle, overlapping its neighbours by the padding.
-   *
-   * That is the overlapping code block in review comments. It was not the markdown - `marked`
-   * emits one `<pre><code>` for a fenced block, checked against the real comment - and it was
-   * not flex-shrink either.
-   */
-  display: block;
-  margin: 0 0 var(--s3);
-  padding: var(--s3);
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--surface-sunk);
-  /* The one thing allowed to scroll sideways: a code block has no sensible wrap. */
-  overflow-x: auto;
-}
-
-.md-body :deep(pre code) { padding: 0; background: none; font-size: var(--t-xs); }
-
-/* A test matrix is the most useful thing in these bodies and the least readable unrendered. */
-.md-body :deep(table) {
-  display: block;
-  width: max-content;
-  max-width: 100%;
-  margin: 0 0 var(--s3);
-  border-collapse: collapse;
-  overflow-x: auto;
-  font-size: var(--t-xs);
-}
-
-.md-body :deep(th),
-.md-body :deep(td) { padding: 4px 10px; border: 1px solid var(--border); text-align: left; }
-.md-body :deep(th) { background: var(--surface-raised); color: var(--text); font-weight: 650; }
-
-/* A screenshot is evidence, so it is given the room; `display: block` because an image on its own
-   line is a block in every reader's head and `vertical-align` baseline leaves a gap under it. */
-.md-body :deep(img) {
-  display: block;
-  max-width: 100%;
-  max-height: 60vh;
-  border-radius: var(--r-sm);
-}
-
-/* An image wrapped in a link to itself - see `embedded` - should not be underlined on hover. */
-.md-body :deep(a:has(> img):hover) { text-decoration: none; }
-</style>

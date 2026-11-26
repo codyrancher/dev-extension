@@ -3,7 +3,9 @@ import { statPodPath, listPodDir, readPodFileBase64 } from '../pod';
 import { renderMarkdown } from '../chat';
 import { highlight, languageFor, looksLikeDiff } from '../highlight';
 import { readLook, writeLook } from '../look';
-import DevModal from './DevModal.vue';
+import {
+  Box, Row, Stack, UiButton, UiCode, UiFrame, UiImage, UiMedia, UiModal, UiRichText, UiText,
+} from '../ui';
 import ZoomStage from './ZoomStage.vue';
 import VideoPlayer from './VideoPlayer.vue';
 
@@ -28,7 +30,9 @@ const MIME = {
 export default {
   name: 'PodFileViewer',
 
-  components: { DevModal, VideoPlayer, ZoomStage },
+  components: {
+    Box, Row, Stack, UiButton, UiCode, UiFrame, UiImage, UiMedia, UiModal, UiRichText, UiText, VideoPlayer, ZoomStage,
+  },
 
   props: {
     pod:  { type: String, required: true },
@@ -201,273 +205,168 @@ export default {
 </script>
 
 <template>
-  <DevModal
+  <UiModal
     size="large"
     :title="current"
     @close="$emit('close')"
   >
     <template #title>
-      <button
-        v-if="parent"
-        class="btn role-tertiary btn-sm"
-        @click="current = parent"
+      <Row
+        gap="2"
+        align="center"
       >
-        <i class="icon icon-chevron-left" /> Up
-      </button>
-      <code
-        class="pfv__path"
-        :title="current"
-      ><span class="pfv__path-full">{{ current }}</span><span class="pfv__path-short">{{ baseName }}</span></code>
+        <UiButton
+          v-if="parent"
+          variant="tertiary"
+          size="small"
+          left-icon="icon-chevron-left"
+          @click="current = parent"
+        >
+          Up
+        </UiButton>
+        <UiCode :title="current">{{ current }}</UiCode>
+      </Row>
     </template>
     <template #head>
-      <!--
-        The mouse instructions and the zoom, split, because only one of them survives a
-        phone: "scroll to zoom, drag to pan, double-click to reset" is advice for a pointer
-        nobody holding a phone has, and at 390px it was pushing the close button off the
-        header and the path down to a single "/".
-      -->
-      <span
-        v-if="isImage"
-        class="text-muted pfv__hint"
-      >scroll to zoom &middot; drag to pan &middot; double-click to zoom or fit</span>
-      <span
-        v-if="isImage"
-        class="text-muted pfv__zoom"
-      >{{ Math.round(scale * 100) }}%</span>
-      <span
-        v-if="kind === 'file' && text && renderable"
-        class="pfv__modes"
-        role="group"
-        aria-label="How to show the file"
+      <Row
+        gap="2"
+        align="center"
       >
-        <button
-          v-for="m in ['rendered', 'raw']"
-          :key="m"
-          type="button"
-          class="btn btn-sm"
-          :class="mode === m ? 'role-primary' : 'role-tertiary'"
-          @click="setMode(m)"
+        <UiText
+          v-if="isImage"
+          size="xs"
+          tone="muted"
         >
-          {{ m }}
-        </button>
-      </span>
-      <button
-        v-if="kind === 'file' && base64 && !loading"
-        type="button"
-        class="btn btn-sm role-tertiary pfv__download"
-        data-testid="pod-file-download"
-        :title="`Download ${ baseName }`"
-        :aria-label="`Download ${ baseName }`"
-        @click="download"
-      >
-        <i class="icon icon-download" /> Download
-      </button>
+          scroll to zoom &middot; drag to pan &middot; double-click to zoom or fit
+        </UiText>
+        <UiText
+          v-if="isImage"
+          size="xs"
+          tone="muted"
+        >
+          {{ Math.round(scale * 100) }}%
+        </UiText>
+        <Row
+          v-if="kind === 'file' && text && renderable"
+          gap="1"
+          role="group"
+          aria-label="How to show the file"
+        >
+          <UiButton
+            v-for="m in ['rendered', 'raw']"
+            :key="m"
+            size="small"
+            :variant="mode === m ? 'primary' : 'tertiary'"
+            @click="setMode(m)"
+          >
+            {{ m }}
+          </UiButton>
+        </Row>
+        <UiButton
+          v-if="kind === 'file' && base64 && !loading"
+          size="small"
+          variant="tertiary"
+          left-icon="icon-download"
+          data-testid="pod-file-download"
+          :title="`Download ${ baseName }`"
+          :aria-label="`Download ${ baseName }`"
+          @click="download"
+        >
+          Download
+        </UiButton>
+      </Row>
     </template>
 
-    <div class="pfv__body">
-      <div v-if="loading">
+    <Box
+      pad="3"
+      fill
+      scroll="both"
+    >
+      <UiText
+        v-if="loading"
+        as="div"
+        tone="muted"
+      >
         Loading&hellip;
-      </div>
-      <div
+      </UiText>
+      <UiText
         v-else-if="error"
-        class="text-error"
+        as="div"
+        tone="error"
       >
         {{ error }}
-      </div>
+      </UiText>
 
-      <ul
+      <Stack
         v-else-if="kind === 'dir'"
-        class="pfv__list"
+        gap="1"
       >
-        <li
+        <Row
           v-for="entry in entries"
           :key="entry.name"
+          align="center"
         >
-          <button
-            class="pfv__entry"
+          <UiButton
+            variant="link"
+            size="small"
+            :left-icon="entry.dir ? 'icon-folder' : 'icon-file'"
             @click="open(entry)"
           >
-            <i :class="entry.dir ? 'icon icon-folder' : 'icon icon-file'" />
             {{ entry.name }}
-          </button>
-        </li>
-        <li v-if="!entries.length">
-          <span class="text-muted">empty</span>
-        </li>
-      </ul>
+          </UiButton>
+        </Row>
+        <UiText
+          v-if="!entries.length"
+          tone="muted"
+        >
+          empty
+        </UiText>
+      </Stack>
 
       <!-- Keyed by the file, so each one opens fitted. See ZoomStage. -->
       <ZoomStage
         v-else-if="isImage"
         :key="current"
-        class="pfv__stage"
         @zoom="scale = $event"
       >
-        <img
+        <UiImage
           :src="dataUrl"
+          :alt="baseName"
           draggable="false"
-        >
+        />
       </ZoomStage>
       <!-- The one player, as everywhere a recording plays. See VideoPlayer. -->
       <VideoPlayer
         v-else-if="isVideo"
         :src="dataUrl"
-        class="pfv__media"
       />
-      <audio
+      <UiMedia
         v-else-if="isAudio"
+        kind="audio"
         :src="dataUrl"
         controls
-        class="pfv__media"
       />
-      <iframe
+      <UiFrame
         v-else-if="isPdf"
         :src="dataUrl"
-        class="pfv__pdf"
+        :title="baseName"
+        fill
       />
-      <div
+      <UiRichText
         v-else-if="mode === 'rendered' && isMarkdown"
-        class="pfv__md"
-        v-html="rendered"
+        :html="rendered"
       />
-      <pre
+      <UiRichText
         v-else-if="mode === 'rendered' && language"
-        class="pfv__text"
-      ><code
-        class="hljs"
-        v-html="rendered"
-      /></pre>
-      <pre
+        :html="rendered"
+        mono
+      />
+      <UiCode
         v-else
-        class="pfv__text"
-      >{{ text }}</pre>
-    </div>
-  </DevModal>
+        block
+      >
+        {{ text }}
+      </UiCode>
+    </Box>
+  </UiModal>
 </template>
-
-<style lang="scss" scoped>
-.pfv__path {
-  flex: 1 1 auto;
-  font-size: 13px;
-  font-weight: 600;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pfv__hint,
-.pfv__zoom {
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
-
-.pfv__path-short { display: none; }
-
-@media (max-width: 760px) {
-  // Advice for a pointer, on a device that has none.
-  .pfv__hint { display: none; }
-
-  /*
-   * The name rather than the path.
-   *
-   * The first version of this truncated the front with `direction: rtl`, which is bidi working
-   * correctly and not as wanted: the leading "/" is a neutral character, so it was reordered to
-   * the visual end and the header read "…pad/conv-closed.png/". The name is the part that
-   * identifies the file anyway, and the whole path is on the title.
-   */
-  .pfv__path-full { display: none; }
-  .pfv__path-short { display: inline; }
-}
-
-// The panel's height, whatever is in it: a stage or a PDF fills what is left under the header.
-.pfv__body {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 12px;
-  overflow: auto;
-}
-
-.pfv__body > .pfv__stage,
-.pfv__body > .pfv__pdf {
-  flex: 1 1 auto;
-  min-height: 0;
-  height: auto;
-}
-
-.pfv__list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.pfv__entry {
-  background: none;
-  border: none;
-  color: var(--link);
-  cursor: pointer;
-  padding: 4px 0;
-  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
-}
-
-// The picture's room in the panel.
-.pfv__stage { height: 72vh; }
-
-.pfv__hint {
-  font-size: 11px;
-  white-space: nowrap;
-}
-
-.pfv__media {
-  width: 100%;
-}
-
-.pfv__pdf {
-  width: 100%;
-  height: 72vh;
-  border: none;
-}
-
-.pfv__modes {
-  display: inline-flex;
-  gap:     4px;
-  flex:    0 0 auto;
-}
-
-/* Beside the modes, the last thing before the close: an action on the file, not a way of showing it. */
-.pfv__download {
-  display:     inline-flex;
-  flex:        0 0 auto;
-  align-items: center;
-  gap:         4px;
-  white-space: nowrap;
-}
-
-.pfv__md {
-  padding:     4px 8px;
-  line-height: 1.5;
-  max-width:   900px;
-
-  :deep(h1), :deep(h2), :deep(h3), :deep(h4), :deep(h5), :deep(h6) { margin: 16px 0 8px; line-height: 1.25; }
-  :deep(h1) { font-size: 22px; } :deep(h2) { font-size: 19px; } :deep(h3) { font-size: 16px; } :deep(h4), :deep(h5), :deep(h6) { font-size: 14px; }
-  :deep(p) { margin: 0 0 10px; }
-  :deep(ul), :deep(ol) { margin: 0 0 10px; padding-left: 22px; }
-  :deep(li) { margin: 2px 0; }
-  :deep(code) { font-size: 12px; background: var(--box-bg); padding: 1px 4px; border-radius: var(--dev-r-xs); }
-  :deep(pre) { background: var(--box-bg); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 8px 10px; overflow-x: auto; }
-  :deep(pre code) { background: transparent; padding: 0; }
-  :deep(table) { border-collapse: collapse; margin: 0 0 10px; }
-  :deep(th), :deep(td) { border: 1px solid var(--border); padding: 4px 8px; }
-  :deep(blockquote) { margin: 0 0 10px; padding-left: 10px; border-left: 3px solid var(--border); color: var(--muted); }
-  :deep(hr) { border: 0; border-top: 1px solid var(--border); margin: 12px 0; }
-}
-
-.pfv__text {
-  margin: 0;
-  white-space: pre;
-  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
-  font-size: 12px;
-}
-</style>

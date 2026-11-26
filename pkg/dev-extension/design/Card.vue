@@ -72,6 +72,12 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /** Stretch to fill parent vertical height with internal flex layout. */
+    fill: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   computed: {
@@ -89,7 +95,7 @@ export default {
   <component
     :is="as"
     class="dev-card"
-    :class="[`dev-card--${ tone }`, { 'dev-card--row': row, 'dev-card--interactive': interactive, 'dev-card--selected': selected }]"
+    :class="[`dev-card--${ tone }`, { 'dev-card--row': row, 'dev-card--interactive': interactive, 'dev-card--selected': selected, 'dev-card--fill': fill }]"
     :style="style"
   >
     <slot />
@@ -100,6 +106,7 @@ export default {
 .dev-card {
   display:        flex;
   flex-direction: column;
+  flex-shrink:    0;
   min-width:      0;
   border:         1px solid var(--dev-card-border);
   border-radius:  var(--dev-card-radius);
@@ -108,13 +115,23 @@ export default {
   text-align:     left;
 }
 
+.dev-card--fill {
+  flex:       1 1 0%;
+  height:     100%;
+  min-height: 0;
+  overflow:   hidden;
+}
+
 // A button as a card keeps none of the button: Rancher gives every button a 40px floor and
 // centres its text, and a card is as tall as what is in it.
 button.dev-card {
-  width:       100%;
-  min-height:  0;
-  font:        inherit;
-  line-height: inherit;
+  width:         100%;
+  min-height:    0;
+  align-items:   stretch;
+  white-space:   normal;
+  overflow-wrap: anywhere;
+  font:          inherit;
+  line-height:   inherit;
 }
 
 .dev-card--row {

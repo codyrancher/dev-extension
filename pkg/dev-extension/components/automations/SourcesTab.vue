@@ -8,10 +8,20 @@
  * does and draws the half about the sources. Muting is here too: it is a setting on where events
  * come from, not a filter on a list.
  */
-import { Banner } from '@components/Banner';
-import { RcButton } from '@components/RcButton';
-import Facts from '../ui/Facts.vue';
-import Section from '../../design/Section.vue';
+import {
+  Row,
+  Section,
+  Stack,
+  UiBadge,
+  UiBanner,
+  UiButton,
+  UiCombobox,
+  UiDot,
+  UiFacts,
+  UiIconButton,
+  UiLink,
+  UiText,
+} from '../../ui';
 import { watch } from '../../events';
 import { DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE } from '../../config/constants';
 import {
@@ -22,7 +32,18 @@ export default {
   name: 'SourcesTab',
 
   components: {
-    Banner, RcButton, Facts, Section
+    Row,
+    Section,
+    Stack,
+    UiBadge,
+    UiBanner,
+    UiButton,
+    UiCombobox,
+    UiDot,
+    UiFacts,
+    UiIconButton,
+    UiLink,
+    UiText,
   },
 
   data() {
@@ -112,6 +133,38 @@ export default {
 
       return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([name, n]) => ({ name, n }));
     },
+
+    githubFacts() {
+      return [
+        { k: 'Status', v: this.githubStatus, tone: this.github.ok === false ? 'bad' : '' },
+        { k: 'Last update', v: this.github.at ? `${ stamp(this.github.at) } (${ near(this.github.at, this.now) })` : 'Not yet' },
+        { k: 'Next update', v: this.github.next ? near(this.github.next, this.now) : '—' },
+      ];
+    },
+
+    stagesFacts() {
+      return [
+        { k: 'Status', v: this.stagesStatus, tone: !this.stages.live && this.stages.error ? 'bad' : '' },
+        { k: 'Last update', v: this.stages.at ? near(this.stages.at, this.now) : (this.stages.since ? stamp(this.stages.since) : '—') },
+        { k: 'Next update', v: this.stages.live ? 'Real-time' : 'Every minute' },
+      ];
+    },
+
+    k8sFacts() {
+      return [
+        { k: 'Status', v: this.k8sStatus, tone: (this.kubernetes.unresolved || []).length ? 'bad' : '' },
+        { k: 'Last update', v: this.kubernetes.watches.length ? 'Live watch' : '—' },
+        { k: 'Next update', v: this.kubernetes.watches.length ? 'Real-time' : '—' },
+      ];
+    },
+
+    workspaceOptions() {
+      return this.knownWorkspaces.map((w) => ({
+        value:  w.name,
+        label:  w.name,
+        detail: `${ w.n } event${ w.n === 1 ? '' : 's' }`,
+      }));
+    },
   },
 
   mounted() {
@@ -173,11 +226,11 @@ export default {
 </script>
 
 <template>
-  <div
-    class="sources"
+  <Stack
+    gap="4"
     data-testid="automation-sources"
   >
-    <Banner
+    <UiBanner
       v-if="error"
       color="error"
       :label="error"
@@ -187,21 +240,27 @@ export default {
 
     <Section
       boxed
-      :class="{ 'source--bad': github.ok === false }"
       data-testid="source-github"
     >
       <template #title>
-        <span class="source__dot" />GitHub
+        <Row
+          gap="2"
+          align="center"
+        >
+          <UiDot :tone="github.ok === false ? 'error' : 'done'" />
+          <UiText weight="semibold">
+            GitHub
+          </UiText>
+        </Row>
       </template>
       <template #actions>
-        <router-link
+        <UiLink
           :to="githubTokenTo"
-          class="source__cfg"
           data-testid="source-github-settings"
         >
           Configure token
-        </router-link>
-        <RcButton
+        </UiLink>
+        <UiButton
           variant="tertiary"
           size="small"
           :left-icon="reading ? 'spinner' : 'refresh'"
@@ -210,70 +269,60 @@ export default {
           @click="readNow"
         >
           {{ reading ? 'Updating' : 'Update now' }}
-        </RcButton>
+        </UiButton>
       </template>
-      <Facts layout="tiles">
-        <div>
-          <dt>Status</dt>
-          <dd :class="{ 'source__err': github.ok === false }">{{ githubStatus }}</dd>
-        </div>
-        <div>
-          <dt>Last update</dt>
-          <dd>{{ github.at ? `${ stamp(github.at) } (${ near(github.at, now) })` : 'Not yet' }}</dd>
-        </div>
-        <div>
-          <dt>Next update</dt>
-          <dd>{{ github.next ? near(github.next, now) : '—' }}</dd>
-        </div>
-      </Facts>
+      <UiFacts
+        layout="tiles"
+        :rows="githubFacts"
+      />
     </Section>
 
     <Section
       boxed
-      :class="{ 'source--live': stages.live, 'source--bad': !stages.live && stages.error }"
       data-testid="source-stages"
     >
       <template #title>
-        <span class="source__dot" />Workspace stages
+        <Row
+          gap="2"
+          align="center"
+        >
+          <UiDot
+            :tone="!stages.live && stages.error ? 'error' : 'done'"
+            :pulse="!!stages.live"
+          />
+          <UiText weight="semibold">
+            Workspace stages
+          </UiText>
+        </Row>
       </template>
-      <Facts layout="tiles">
-        <div>
-          <dt>Status</dt>
-          <dd :class="{ 'source__err': !stages.live && stages.error }">{{ stagesStatus }}</dd>
-        </div>
-        <div>
-          <dt>Last update</dt>
-          <dd>{{ stages.at ? near(stages.at, now) : (stages.since ? stamp(stages.since) : '—') }}</dd>
-        </div>
-        <div>
-          <dt>Next update</dt>
-          <dd>{{ stages.live ? 'Real-time' : 'Every minute' }}</dd>
-        </div>
-      </Facts>
+      <UiFacts
+        layout="tiles"
+        :rows="stagesFacts"
+      />
     </Section>
 
     <Section
       boxed
-      :class="{ 'source--live': kubernetes.watches.length && kubernetes.watches.every((w) => w.live), 'source--bad': (kubernetes.unresolved || []).length }"
       data-testid="source-kubernetes"
     >
       <template #title>
-        <span class="source__dot" />Kubernetes
+        <Row
+          gap="2"
+          align="center"
+        >
+          <UiDot
+            :tone="(kubernetes.unresolved || []).length ? 'error' : 'done'"
+            :pulse="!!(kubernetes.watches.length && kubernetes.watches.every((w) => w.live))"
+          />
+          <UiText weight="semibold">
+            Kubernetes
+          </UiText>
+        </Row>
       </template>
-      <Facts layout="tiles">
-        <div>
-          <dt>Status</dt>
-          <dd :class="{ 'source__err': (kubernetes.unresolved || []).length }">{{ k8sStatus }}</dd>
-        </div>
-        <div>
-          <dt>Last update</dt>
-          <dd>{{ kubernetes.watches.length ? 'Live watch' : '—' }}</dd>
-        </div>
-        <div>
-          <dt>Next update</dt>
-          <dd>{{ kubernetes.watches.length ? 'Real-time' : '—' }}</dd>
-        </div>
-      </Facts>
+      <UiFacts
+        layout="tiles"
+        :rows="k8sFacts"
+      />
     </Section>
 
     <Section
@@ -281,137 +330,57 @@ export default {
       title="Muted workspaces"
       data-testid="source-mutes"
     >
-      <p class="source__what">
+      <UiText
+        as="p"
+        size="sm"
+        tone="muted"
+      >
         Muted workspaces still record events, but stay hidden on Events and do not trigger automations.
-      </p>
-      <div class="source__mutes">
-        <span
+      </UiText>
+      <Row
+        gap="2"
+        align="center"
+        wrap
+      >
+        <UiText
           v-if="!mutes.length"
-          class="text-muted"
-        >None muted.</span>
-        <span
+          size="sm"
+          tone="muted"
+        >
+          None muted.
+        </UiText>
+        <Row
           v-for="m in mutes"
           :key="m"
-          class="source__muted"
+          gap="1"
+          align="center"
         >
-          {{ m }}
-          <a
-            href="#"
-            class="source__unmute"
+          <UiBadge tone="muted">
+            <UiText
+              mono
+              size="xs"
+            >
+              {{ m }}
+            </UiText>
+          </UiBadge>
+          <UiIconButton
+            icon="icon-close"
+            size="sm"
+            tone="muted"
             :aria-label="`Unmute ${ m }`"
-            title="Unmute"
-            @click.prevent="unmute(m)"
-          >&times;</a>
-        </span>
-        <select
+            @click="unmute(m)"
+          />
+        </Row>
+        <UiCombobox
           v-if="knownWorkspaces.length"
           v-model="muteDraft"
-          class="source__select"
+          :options="workspaceOptions"
+          placeholder="Mute a workspace…"
           aria-label="Mute a workspace"
-          data-testid="automation-mute-pick"
-          @change="mute(muteDraft)"
-        >
-          <option value="">
-            Mute a workspace&hellip;
-          </option>
-          <option
-            v-for="w in knownWorkspaces"
-            :key="w.name"
-            :value="w.name"
-          >
-            {{ w.name }} ({{ w.n }} event{{ w.n === 1 ? '' : 's' }})
-          </option>
-        </select>
-      </div>
+          input-test-id="automation-mute-pick"
+          @select="mute($event)"
+        />
+      </Row>
     </Section>
-  </div>
+  </Stack>
 </template>
-
-<style lang="scss" scoped>
-.sources {
-  display:        flex;
-  flex-direction: column;
-  gap:            var(--dev-space-4);
-}
-
-/* One boxed Section per source: its name, whether it is live, and what it read. */
-.source {
-  // Inside the title, before the name: green, with a ring while it is watched live, red when
-  // the last read failed.
-  &__dot {
-    display:        inline-block;
-    width:          8px;
-    height:         8px;
-    margin-right:   var(--dev-space-3);
-    border-radius:  50%;
-    background:     var(--success);
-    vertical-align: middle;
-  }
-
-  &--live &__dot { box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 25%, transparent); }
-  &--bad &__dot { background: var(--error); }
-
-  &__who { color: var(--muted); font-size: 13px; }
-
-  &__cfg {
-    color:           var(--dev-accent);
-    font-size:       12px;
-    font-weight:     500;
-    text-decoration: none;
-    white-space:     nowrap;
-
-    &:hover { text-decoration: underline; }
-  }
-
-  &__what { margin: 0; color: var(--muted); font-size: 13px; max-width: 900px; }
-
-  &__sets, &__watches {
-    list-style:     none;
-    margin:         0;
-    padding:        0;
-    display:        flex;
-    flex-direction: column;
-    gap:            var(--dev-space-1);
-    font-size:      13px;
-
-    code { border: 0; padding: 0; overflow-wrap: anywhere; }
-  }
-
-  &__watches li { display: flex; flex-wrap: wrap; gap: 0 var(--dev-space-3); }
-
-  &__ok { color: var(--success); }
-  &__err { color: var(--error); }
-
-  &__mutes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dev-space-2); font-size: 13px; }
-
-  &__muted {
-    display:       inline-flex;
-    align-items:   center;
-    gap:           var(--dev-space-1);
-    padding:       0 var(--dev-space-1) 0 var(--dev-space-2);
-    border:        1px solid var(--border);
-    border-radius: var(--r-md, 12px);
-    font-family:   monospace;
-    font-size:     12px;
-  }
-
-  &__unmute { padding: 0 4px; color: var(--muted); text-decoration: none; &:hover { color: var(--error); } }
-
-  &__select {
-    width:         auto;
-    max-width:     100%;
-    min-height:    0;
-    padding:       4px 8px;
-    font-size:     13px;
-    color:         var(--input-text);
-    background:    var(--input-bg);
-    border:        1px solid var(--border);
-    border-radius: var(--dev-r-ctl, 4px);
-  }
-}
-
-@media (max-width: 760px) {
-  .source__select { width: 100%; }
-  .source__watches li { gap: 2px var(--dev-space-2); }
-}
-</style>

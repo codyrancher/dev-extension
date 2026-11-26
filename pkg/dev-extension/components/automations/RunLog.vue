@@ -12,8 +12,18 @@ import { watch } from '../../events';
 import { runPath, stopRun, duration, stamp } from '../../automations';
 import type { RunAnswer } from '../../automations';
 import InlineChat from '../focus/InlineChat.vue';
-import Facts from '../ui/Facts.vue';
-import Section from '../../design/Section.vue';
+import {
+  Box,
+  Card,
+  Row,
+  Section,
+  Stack,
+  UiButton,
+  UiCode,
+  UiFacts,
+  UiLink,
+  UiText,
+} from '../../ui';
 import { exitNote } from '../../dev-api/automation-rules.mjs';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE
@@ -41,11 +51,15 @@ function subscribe(id: string) {
 
       return;
     }
-    pinned = !pre.value || pre.value.scrollHeight - pre.value.scrollTop - pre.value.clientHeight < 24;
+    const el = (pre.value as any)?.$el || pre.value; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+    pinned = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 24;
     answer.value = value;
     nextTick(() => {
-      if (pinned && pre.value) {
-        pre.value.scrollTop = pre.value.scrollHeight;
+      const target = (pre.value as any)?.$el || pre.value; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+      if (pinned && target) {
+        target.scrollTop = target.scrollHeight;
       }
     });
   }, { every: 2000 });
@@ -94,301 +108,280 @@ async function stopIt() {
     stopping.value = false;
   }
 }
+
+function stateTone(state: string) {
+  if (state === 'done') {
+    return 'done';
+  }
+  if (state === 'failed') {
+    return 'error';
+  }
+  if (state === 'running' || state === 'starting') {
+    return 'accent';
+  }
+  if (state === 'waiting') {
+    return 'attention';
+  }
+
+  return 'muted';
+}
+
+const factRows = computed(() => {
+  const r = run.value;
+
+  if (!r) {
+    return [];
+  }
+  const rows: Array<{ k: string; v: string }> = [
+    { k: 'State', v: r.state },
+    { k: 'Started', v: `${ stamp(r.startedAt) } · ${ took.value }${ live.value ? ' so far' : '' }` },
+    { k: 'By', v: r.trigger || '' },
+  ];
+
+  if (r.kind === 'agent') {
+    rows.push({ k: 'Conversation', v: r.conversation || '…' });
+  }
+  if (r.kind === 'review' && r.pr) {
+    rows.push({ k: 'Pull request', v: `${ r.pr.repo }#${ r.pr.number }` });
+  }
+  if (r.kind === 'review') {
+    rows.push({ k: 'Workspace', v: r.workspace || '' });
+  }
+
+  return rows;
+});
 </script>
 
 <template>
-  <div
-    class="run-log"
+  <Box
+    pad="4"
+    scroll="both"
+    fill
     data-testid="automation-run-log"
   >
-    <p
-      v-if="error"
-      class="run-log__error"
-    >
-      {{ error }}
-    </p>
-    <p
-      v-else-if="!run"
-      class="text-muted run-log__wait"
-    >
-      Reading the run…
-    </p>
-    <template v-else>
-      <Facts layout="tiles">
-        <div>
-          <dt>State</dt>
-          <dd>
-            <span
-              class="run-log__state"
-              :class="`run-log__state--${ run.state }`"
-            >{{ run.state }}</span>
-            <span
-              v-if="verdict"
-              class="run-log__verdict"
-            >{{ verdict }}</span>
-          </dd>
-        </div>
-        <div>
-          <dt>Started</dt>
-          <dd>{{ stamp(run.startedAt) }} · {{ took }}{{ live ? ' so far' : '' }}</dd>
-        </div>
-        <div>
-          <dt>By</dt>
-          <dd>
-            <template v-if="run.event">
-              <button
-                type="button"
-                class="run-log__link"
-                :title="run.event.title"
-                @click="emit('event', run.event.id)"
+    <Stack gap="3">
+      <UiText
+        v-if="error"
+        as="p"
+        tone="error"
+      >
+        {{ error }}
+      </UiText>
+      <UiText
+        v-else-if="!run"
+        as="p"
+        tone="muted"
+      >
+        Reading the run…
+      </UiText>
+      <template v-else>
+        <UiFacts
+          layout="tiles"
+          :rows="factRows"
+        >
+          <template #value:State>
+            <Row
+              gap="2"
+              align="baseline"
+              wrap
+            >
+              <UiText
+                size="xs"
+                weight="semibold"
+                :tone="stateTone(run.state)"
               >
-                {{ run.event.name }} · {{ run.event.subject }}
-              </button>
-            </template>
-            <template v-else>
+                {{ run.state }}
+              </UiText>
+              <UiText
+                v-if="verdict"
+                size="xs"
+                tone="muted"
+              >
+                {{ verdict }}
+              </UiText>
+            </Row>
+          </template>
+          <template #value:By>
+            <UiButton
+              v-if="run.event"
+              variant="link"
+              size="small"
+              :title="run.event.title"
+              @click="emit('event', run.event.id)"
+            >
+              {{ run.event.name }} · {{ run.event.subject }}
+            </UiButton>
+            <UiText
+              v-else
+              size="sm"
+            >
               {{ run.trigger }}<template v-if="run.context && run.context.name">
                 · {{ run.context.event || 'changed' }} {{ run.context.name }}
               </template>
-            </template>
-          </dd>
-        </div>
-        <div v-if="run.kind === 'agent'">
-          <dt>Conversation</dt>
-          <dd><code>{{ run.conversation || '…' }}</code></dd>
-        </div>
-        <div v-if="run.kind === 'review' && run.pr">
-          <dt>Pull request</dt>
-          <dd>
-            <a
+            </UiText>
+          </template>
+          <template #value:Conversation>
+            <UiCode>{{ run.conversation || '…' }}</UiCode>
+          </template>
+          <template #value:Pull request>
+            <UiLink
+              v-if="run.pr"
               :href="`https://github.com/${ run.pr.repo }/pull/${ run.pr.number }`"
-              target="_blank"
-              rel="noopener noreferrer"
-            >{{ run.pr.repo }}#{{ run.pr.number }}</a>
-          </dd>
-        </div>
-        <div v-if="run.kind === 'review'">
-          <dt>Workspace</dt>
-          <dd>
-            <router-link
+              external
+            >
+              {{ run.pr.repo }}#{{ run.pr.number }}
+            </UiLink>
+          </template>
+          <template #value:Workspace>
+            <UiLink
               v-if="workspaceTo"
               :to="workspaceTo"
             >
               {{ run.workspace }}
-            </router-link>
-            <span v-else>{{ run.state === 'requested' ? 'waiting to start' : '…' }}</span>
-          </dd>
-        </div>
-      </Facts>
+            </UiLink>
+            <UiText
+              v-else
+              size="sm"
+              tone="muted"
+            >
+              {{ run.state === 'requested' ? 'waiting to start' : '…' }}
+            </UiText>
+          </template>
+        </UiFacts>
 
-      <Section
-        v-if="run.result"
-        variant="label"
-        level="4"
-        title="Result"
-        gap="1"
-        class="run-log__result"
-      >
-        <p>{{ run.result }}</p>
-      </Section>
-
-      <Section
-        v-if="run.kind === 'script'"
-        variant="label"
-        level="4"
-        title="Output"
-        gap="3"
-      >
-        <template #badges>
-          <span class="text-muted run-log__size">{{ answer.size ? `${ Math.round(answer.size / 1024 * 10) / 10 } KB` : 'nothing yet' }}{{ answer.truncated ? ' · the last 256 KB' : '' }}</span>
-        </template>
-        <template #actions>
-          <button
-            v-if="live"
-            type="button"
-            class="btn role-secondary btn-sm run-log__stop"
-            :disabled="stopping"
-            data-testid="automation-run-stop"
-            @click="stopIt"
+        <Card
+          v-if="run.result"
+          tone="accent"
+          pad="3"
+        >
+          <Section
+            variant="label"
+            level="4"
+            title="Result"
+            gap="1"
           >
-            {{ stopping ? 'Stopping' : 'Stop' }}
-          </button>
-        </template>
-        <pre
-          ref="pre"
-          class="run-log__output"
-          data-testid="automation-run-output"
-        >{{ answer.output || (live ? 'Waiting for output…' : 'It printed nothing.') }}</pre>
-        <button
-          type="button"
-          class="run-log__toggle"
-          @click="show.script = !show.script"
-        >
-          {{ show.script ? '▾' : '▸' }} The script it ran
-        </button>
-        <pre
-          v-if="show.script"
-          class="run-log__code"
-        >{{ answer.script }}</pre>
-      </Section>
+            <UiText
+              as="p"
+              size="sm"
+            >
+              {{ run.result }}
+            </UiText>
+          </Section>
+        </Card>
 
-      <p
-        v-else-if="run.kind === 'review'"
-        class="text-muted run-log__review"
-      >
-        What My Work's Review button does, started by the in-cluster API: the <code>pr-{{ run.pr ? run.pr.number : '' }}</code> workspace, and the my-pr-full-review skill in a conversation there.
-        <template v-if="workspaceTo">
-          The review's own panel and its conversation are in
-          <router-link :to="workspaceTo">
-            {{ run.workspace }}
-          </router-link>.
-        </template>
-      </p>
+        <Section
+          v-if="run.kind === 'script'"
+          variant="label"
+          level="4"
+          title="Output"
+          gap="3"
+        >
+          <template #badges>
+            <UiText
+              size="xs"
+              tone="muted"
+            >
+              {{ answer.size ? `${ Math.round(answer.size / 1024 * 10) / 10 } KB` : 'nothing yet' }}{{ answer.truncated ? ' · the last 256 KB' : '' }}
+            </UiText>
+          </template>
+          <template #actions>
+            <UiButton
+              v-if="live"
+              variant="secondary"
+              size="small"
+              :disabled="stopping"
+              data-testid="automation-run-stop"
+              @click="stopIt"
+            >
+              {{ stopping ? 'Stopping' : 'Stop' }}
+            </UiButton>
+          </template>
+          <UiCode
+            ref="pre"
+            block
+            data-testid="automation-run-output"
+          >
+            {{ answer.output || (live ? 'Waiting for output…' : 'It printed nothing.') }}
+          </UiCode>
+          <UiButton
+            variant="link"
+            size="small"
+            @click="show.script = !show.script"
+          >
+            {{ show.script ? '▾' : '▸' }} The script it ran
+          </UiButton>
+          <UiCode
+            v-if="show.script"
+            block
+          >
+            {{ answer.script }}
+          </UiCode>
+        </Section>
 
-      <template v-else>
-        <button
-          type="button"
-          class="run-log__toggle"
-          @click="show.prompt = !show.prompt"
+        <UiText
+          v-else-if="run.kind === 'review'"
+          as="p"
+          size="sm"
+          tone="muted"
         >
-          {{ show.prompt ? '▾' : '▸' }} The prompt it opened with
-        </button>
-        <pre
-          v-if="show.prompt"
-          class="run-log__code"
-        >{{ answer.prompt }}</pre>
-        <div
-          v-if="run.conversation"
-          class="run-log__chat"
+          What My Work's Review button does, started by the in-cluster API: the <UiCode>pr-{{ run.pr ? run.pr.number : '' }}</UiCode> workspace, and the my-pr-full-review skill in a conversation there.
+          <template v-if="workspaceTo">
+            The review's own panel and its conversation are in
+            <UiLink :to="workspaceTo">
+              {{ run.workspace }}
+            </UiLink>.
+          </template>
+        </UiText>
+
+        <template v-else>
+          <UiButton
+            variant="link"
+            size="small"
+            @click="show.prompt = !show.prompt"
+          >
+            {{ show.prompt ? '▾' : '▸' }} The prompt it opened with
+          </UiButton>
+          <UiCode
+            v-if="show.prompt"
+            block
+          >
+            {{ answer.prompt }}
+          </UiCode>
+          <Box
+            v-if="run.conversation"
+            bordered
+            radius="ctl"
+            fill
+          >
+            <InlineChat
+              :session="run.conversation"
+              :title="run.conversation"
+            />
+          </Box>
+          <UiText
+            v-else
+            as="p"
+            size="sm"
+            tone="muted"
+          >
+            {{ run.state === 'failed' ? 'No conversation was made.' : 'Opening the conversation…' }}
+          </UiText>
+        </template>
+
+        <UiButton
+          variant="link"
+          size="small"
+          @click="show.event = !show.event"
         >
-          <InlineChat
-            :session="run.conversation"
-            :title="run.conversation"
-          />
-        </div>
-        <p
-          v-else
-          class="text-muted"
+          {{ show.event ? '▾' : '▸' }} The event it was given
+        </UiButton>
+        <UiCode
+          v-if="show.event"
+          block
         >
-          {{ run.state === 'failed' ? 'No conversation was made.' : 'Opening the conversation…' }}
-        </p>
+          {{ eventJson }}
+        </UiCode>
       </template>
-
-      <button
-        type="button"
-        class="run-log__toggle"
-        @click="show.event = !show.event"
-      >
-        {{ show.event ? '▾' : '▸' }} The event it was given
-      </button>
-      <pre
-        v-if="show.event"
-        class="run-log__code"
-      >{{ eventJson }}</pre>
-    </template>
-  </div>
+    </Stack>
+  </Box>
 </template>
-
-<style lang="scss" scoped>
-.run-log {
-  display:        flex;
-  flex-direction: column;
-  gap:            var(--dev-space-3);
-  padding:        var(--dev-space-4);
-  min-height:     0;
-  overflow:       auto;
-
-  &__error { color: var(--error); margin: 0; }
-  &__wait { margin: 0; }
-  &__review { margin: 0; code { border: 0; padding: 0 2px; } }
-
-  &__state {
-    font-weight:    600;
-    text-transform: uppercase;
-    font-size:      11px;
-    letter-spacing: 0.04em;
-
-    &--done { color: var(--success); }
-    &--failed { color: var(--error); }
-    &--running, &--starting { color: var(--dev-accent); }
-    &--waiting { color: var(--warning); }
-  }
-
-  &__verdict { margin-left: 6px; color: var(--muted); }
-
-  &__link {
-    min-height: 0;
-    padding:    0;
-    border:     0;
-    background: none;
-    color:      var(--link);
-    font-size:  12px;
-    line-height: 1.4;
-    text-align: left;
-    cursor:     pointer;
-
-    &:hover { text-decoration: underline; }
-  }
-
-  &__result {
-    padding:       var(--dev-space-3);
-    border-left:   3px solid var(--dev-accent);
-    background:    color-mix(in srgb, var(--dev-accent) 6%, transparent);
-    border-radius: var(--r-sm);
-
-    p { margin: 0; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  }
-
-  &__size { font-size: 12px; }
-  &__stop { line-height: 1.4; }
-
-  &__output {
-    flex:          0 0 auto;
-    min-height:    80px;
-    max-height:    min(52vh, 460px);
-    margin:        0;
-    padding:       var(--dev-space-3);
-    overflow:      auto;
-    font-size:     12px;
-    line-height:   1.45;
-    white-space:   pre-wrap;
-    overflow-wrap: anywhere;
-    color:         #d8dee9;
-    background:    #14171c;
-    border-radius: var(--r-sm);
-  }
-
-  &__toggle {
-    align-self: flex-start;
-    min-height: 0;
-    padding:    0;
-    border:     0;
-    background: none;
-    color:      var(--link);
-    font-size:  12px;
-    line-height: 1.4;
-    cursor:     pointer;
-  }
-
-  &__code {
-    margin:        0;
-    padding:       var(--dev-space-3);
-    max-height:    300px;
-    overflow:      auto;
-    font-size:     12px;
-    white-space:   pre-wrap;
-    overflow-wrap: anywhere;
-    background:    color-mix(in srgb, var(--body-text) 5%, transparent);
-    border-radius: var(--r-sm);
-  }
-
-  &__chat {
-    display:        flex;
-    flex-direction: column;
-    height:         min(56vh, 520px);
-    min-height:     0;
-    border:         1px solid var(--border);
-    border-radius:  var(--r-sm);
-    overflow:       hidden;
-  }
-}
-</style>

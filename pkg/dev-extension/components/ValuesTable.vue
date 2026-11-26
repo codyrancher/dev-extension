@@ -4,12 +4,12 @@
  * override made there. One component for the app's detail page and the installation's, which
  * drew the same table twice and differed only by that last column.
  */
-import DevTable from './ui/DevTable.vue';
+import { UiTable, UiText, UiCode } from '../ui';
 
 export default {
   name: 'ValuesTable',
 
-  components: { DevTable },
+  components: { UiTable, UiText, UiCode },
 
   props: {
     /** `{ name, label, default, override? }` per value. */
@@ -52,40 +52,35 @@ export default {
 </script>
 
 <template>
-  <DevTable
+  <UiTable
     :headers="headers"
     :rows="rows"
     key-field="name"
     default-sort-by="key"
   >
     <template #cell:key="{ row }">
-      <div
+      <UiText
         v-if="row.label"
-        class="values-table__label"
+        as="div"
+        weight="semibold"
       >
         {{ row.label }}
-      </div>
-      <code>{{ row.name }}</code>
+      </UiText>
+      <UiCode>{{ row.name }}</UiCode>
     </template>
     <template #cell:default="{ row }">
-      <span v-if="!blank(row.default)">{{ row.default }}</span>
-      <span
+      <UiText v-if="!blank(row.default)">{{ row.default }}</UiText>
+      <UiText
         v-else
-        class="text-muted"
-      >{{ noDefault }}</span>
+        tone="muted"
+      >{{ noDefault }}</UiText>
     </template>
     <template #cell:override="{ row }">
-      <span v-if="!blank(row.override)">{{ row.override }}</span>
-      <span
+      <UiText v-if="!blank(row.override)">{{ row.override }}</UiText>
+      <UiText
         v-else
-        class="text-muted"
-      >—</span>
+        tone="muted"
+      >—</UiText>
     </template>
-  </DevTable>
+  </UiTable>
 </template>
-
-<style lang="scss" scoped>
-.values-table__label {
-  font-weight: 600;
-}
-</style>

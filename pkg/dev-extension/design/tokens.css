@@ -40,6 +40,8 @@
    * phone - design/mobile.css moves it down a step, which is the only place it changes.
    */
   --dev-inset:       var(--dev-space-5);
+  --dev-page-top:    var(--dev-space-2);
+  --dev-gutter-wide: 18px;
   --dev-card-pad:    16px;
   --dev-card-gap:    var(--dev-space-4);
   --dev-card-radius: var(--r-md);
@@ -188,6 +190,7 @@ body {
    */
   --status-working: color-mix(in srgb, var(--dev-accent), var(--body-text) 45%);
   --status-input:   color-mix(in srgb, var(--warning), var(--body-text) 45%);
+  --status-attention: var(--status-input);
   --status-info:    color-mix(in srgb, var(--info),    var(--body-text) 45%);
   --status-done:    color-mix(in srgb, var(--success), var(--body-text) 45%);
   --status-idle:    color-mix(in srgb, var(--muted),   var(--body-text) 45%);

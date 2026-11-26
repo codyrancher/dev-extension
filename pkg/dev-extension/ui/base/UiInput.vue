@@ -1,0 +1,257 @@
+<script>
+// Single-line text or search input on the token height and border scale.
+export default {
+  name: 'UiInput',
+
+  props: {
+    modelValue: {
+      type:    String,
+      default: '',
+    },
+
+    type: {
+      type:    String,
+      default: 'text',
+    },
+
+    placeholder: {
+      type:    String,
+      default: '',
+    },
+
+    icon: {
+      type:    String,
+      default: '',
+    },
+
+    clearable: {
+      type:    Boolean,
+      default: false,
+    },
+
+    disabled: {
+      type:    Boolean,
+      default: false,
+    },
+
+    ariaLabel: {
+      type:    String,
+      default: '',
+    },
+
+    name: {
+      type:    String,
+      default: '',
+    },
+
+    autocomplete: {
+      type:    String,
+      default: '',
+    },
+
+    hidden: {
+      type:    Boolean,
+      default: false,
+    },
+
+    multiple: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Visual style: `default` bordered form input, `title` heading-scale input, or `flush` edge-to-edge filter bar. */
+    variant: {
+      type:      String,
+      default:   'default',
+      validator: (v) => ['default', 'title', 'flush'].includes(v),
+    },
+  },
+
+  emits: ['update:modelValue'],
+
+  methods: {
+    focus() {
+      this.$refs.input?.focus?.();
+    },
+
+    click() {
+      this.$refs.input?.click?.();
+    },
+  },
+};
+</script>
+
+<template>
+  <div
+    class="ui-input"
+    :class="[
+      `ui-input--variant-${ variant }`,
+      { 'ui-input--with-icon': !!icon, 'ui-input--clearable': clearable && !!modelValue, 'ui-input--hidden': hidden },
+    ]"
+  >
+    <i
+      v-if="icon && variant !== 'flush'"
+      :class="`icon ${ icon } ui-input__icon`"
+      aria-hidden="true"
+    />
+    <input
+      ref="input"
+      class="ui-input__control"
+      :type="type"
+      :name="name || undefined"
+      :autocomplete="autocomplete || undefined"
+      :value="modelValue"
+      :placeholder="placeholder"
+      :disabled="disabled"
+      :multiple="multiple || undefined"
+      :aria-label="ariaLabel || placeholder || undefined"
+      @input="$emit('update:modelValue', $event.target.value)"
+    >
+    <button
+      v-if="clearable && modelValue && !disabled"
+      type="button"
+      class="ui-input__clear"
+      aria-label="Clear"
+      @click="$emit('update:modelValue', '')"
+    >
+      <i class="icon icon-close" />
+    </button>
+    <i
+      v-else-if="icon && variant === 'flush'"
+      :class="`icon ${ icon } ui-input__trailing-icon`"
+      aria-hidden="true"
+    />
+  </div>
+</template>
+
+<style lang="scss" scoped>
+.ui-input {
+  position:    relative;
+  display:     flex;
+  align-items: center;
+  width:       100%;
+  min-width:   0;
+
+  &__icon {
+    position:       absolute;
+    left:           12px;
+    color:          var(--muted);
+    font-size:      14px;
+    pointer-events: none;
+  }
+
+  &__control {
+    width:         100%;
+    height:        var(--dev-ctl-md, 38px);
+    padding:       0 12px;
+    border:        1px solid var(--border);
+    border-radius: var(--dev-r-ctl);
+    background:    var(--input-bg, var(--body-bg));
+    color:         var(--body-text);
+    font-size:     13px;
+    box-sizing:    border-box;
+
+    &:focus {
+      outline:      none;
+      border-color: var(--dev-accent);
+    }
+
+    &:disabled {
+      opacity: 0.55;
+      cursor:  not-allowed;
+    }
+  }
+
+  &--with-icon &__control { padding-left: 34px; }
+  &--clearable &__control { padding-right: 32px; }
+  &--hidden { display: none; }
+
+  &--variant-flush {
+    flex:          0 0 auto;
+    gap:           var(--dev-nav-gap, var(--dev-space-3));
+    min-height:    var(--dev-row, 33px);
+    padding:       0 var(--dev-nav-pad-r, 10px) 0 var(--dev-nav-pad-l, 20px);
+    border-bottom: 1px solid var(--border);
+    box-sizing:    border-box;
+
+    &:focus-within {
+      background: var(--default-hover-bg, transparent);
+
+      .ui-input__trailing-icon { color: var(--dev-accent); }
+    }
+
+    .ui-input__control {
+      height:        var(--dev-row, 33px);
+      min-height:    0;
+      margin:        0;
+      padding:       0;
+      border:        none;
+      border-radius: 0;
+      background:    transparent;
+      box-shadow:    none;
+
+      &::-webkit-search-cancel-button { appearance: none; }
+    }
+
+    .ui-input__clear {
+      position: static;
+      flex:     0 0 var(--dev-nav-action, 20px);
+      width:    var(--dev-nav-action, 20px);
+      height:   var(--dev-nav-action, 20px);
+    }
+  }
+
+  &__trailing-icon {
+    display:         inline-flex;
+    align-items:     center;
+    justify-content: center;
+    flex:            0 0 var(--dev-nav-action, 20px);
+    width:           var(--dev-nav-action, 20px);
+    height:          var(--dev-nav-action, 20px);
+    color:           var(--muted);
+    font-size:       12px;
+    pointer-events:  none;
+  }
+
+  &--variant-title &__control {
+    height:        auto;
+    padding:       2px 0;
+    border:        0;
+    border-bottom: 1px solid transparent;
+    border-radius: 0;
+    background:    transparent;
+    box-shadow:    none;
+    font-size:     24px;
+    font-weight:   600;
+    line-height:   1.3;
+
+    &:focus {
+      border-bottom-color: var(--dev-accent);
+    }
+
+    &::placeholder {
+      color: var(--muted);
+    }
+  }
+
+  &__clear {
+    position:        absolute;
+    right:           6px;
+    display:         inline-flex;
+    align-items:     center;
+    justify-content: center;
+    width:           22px;
+    height:          22px;
+    min-height:      0;
+    padding:         0;
+    border:          none;
+    border-radius:   var(--dev-r-xs);
+    background:      transparent;
+    color:           var(--muted);
+    cursor:          pointer;
+
+    .icon { margin: 0; font-size: 11px; }
+    &:hover { color: var(--body-text); }
+  }
+}
+</style>

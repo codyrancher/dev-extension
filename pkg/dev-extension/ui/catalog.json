@@ -1,0 +1,341 @@
+{
+  "layout": {
+    "Stack": {
+      "source": "design/Stack.vue",
+      "purpose": "Vertical flex column on the spacing token scale",
+      "props": ["gap", "align", "justify", "fill"],
+      "replaces": ["div (flex-direction: column)"]
+    },
+    "Row": {
+      "source": "design/Row.vue",
+      "purpose": "Horizontal flex row on the spacing token scale",
+      "props": ["gap", "align", "justify", "wrap", "fill"],
+      "replaces": ["div (display: flex)"]
+    },
+    "Grid": {
+      "source": "ui/layout/Grid.vue",
+      "purpose": "Responsive CSS grid on the spacing token scale",
+      "props": ["cols", "minColWidth", "gap", "align"],
+      "replaces": ["div (display: grid)"]
+    },
+    "Box": {
+      "source": "ui/layout/Box.vue",
+      "purpose": "Generic padded, bordered, surfaced, or scrollable container",
+      "props": ["as", "pad", "flushTop", "gutter", "clearance", "tone", "bordered", "radius", "fill", "scroll", "inset", "maxWidth", "maxHeight", "sheet", "center", "viewport", "backdrop", "elevated"],
+      "replaces": ["div", "section", "article", "aside", "main", "nav", "form"]
+    },
+    "Spacer": {
+      "source": "ui/layout/Spacer.vue",
+      "purpose": "Flexible or token-sized spacer inside a Row or Stack",
+      "props": ["size"],
+      "replaces": ["div (flex: 1)"]
+    },
+    "Divider": {
+      "source": "ui/layout/Divider.vue",
+      "purpose": "Horizontal or vertical hairline rule",
+      "props": ["orientation", "space"],
+      "replaces": ["hr"]
+    },
+    "SplitLayout": {
+      "source": "ui/layout/SplitLayout.vue",
+      "purpose": "Two-column master/detail split layout with fixed sidebar width",
+      "props": ["sideWidth", "gap", "fill"],
+      "slots": ["side", "default"],
+      "replaces": ["div (2-col master/detail grid)"]
+    },
+    "AppShell": {
+      "source": "ui/layout/AppShell.vue",
+      "purpose": "Viewport-locked application shell with header, collapsible sidebar, and full-height main area",
+      "props": ["bare", "drawerOpen"],
+      "slots": ["mobile-toggle", "header", "nav", "default", "overlays"],
+      "replaces": ["div.dashboard-root", "header", "main.main-layout"]
+    },
+    "DockPanel": {
+      "source": "ui/layout/DockPanel.vue",
+      "purpose": "Fixed, edge-docked, resizable panel container (bottom, left, or right edge)",
+      "props": ["placement", "size", "dragging"],
+      "replaces": ["div.mc-agent", "div (fixed drawer)"]
+    },
+    "Page": {
+      "source": "ui/layout/Page.vue",
+      "purpose": "Standard page frame with PageHeader, inset padding, and optional full-height fill",
+      "props": ["title", "lede", "fill"],
+      "slots": ["default", "lede", "actions"],
+      "replaces": ["main", "div.page"]
+    },
+    "PageHeader": {
+      "source": "design/PageHeader.vue",
+      "purpose": "Page title, lede, and trailing actions bar",
+      "props": ["title", "lede"],
+      "slots": ["lede", "actions"],
+      "replaces": ["header"]
+    },
+    "Section": {
+      "source": "design/Section.vue",
+      "purpose": "Heading paired with content (boxed, collapsible, inline, strip)",
+      "props": ["title", "variant", "boxed", "collapsible", "open", "inline", "tone", "icon", "meta"],
+      "replaces": ["section"]
+    },
+    "Card": {
+      "source": "design/Card.vue",
+      "purpose": "Bordered surface card with optional interactive and selected states",
+      "props": ["as", "row", "interactive", "selected", "pad", "gap", "tone", "fill"],
+      "replaces": ["article", "div.card"]
+    }
+  },
+  "base": {
+    "UiText": {
+      "source": "ui/base/UiText.vue",
+      "purpose": "Body, caption, or monospace text on shared size and tone tokens",
+      "props": ["as", "size", "weight", "tone", "mono", "truncate", "nowrap", "uppercase"],
+      "replaces": ["span", "p", "small", "strong", "em"]
+    },
+    "UiHeading": {
+      "source": "ui/base/UiHeading.vue",
+      "purpose": "Semantic heading h1-h6 on the type scale",
+      "props": ["level", "tone"],
+      "replaces": ["h1", "h2", "h3", "h4", "h5", "h6"]
+    },
+    "UiLink": {
+      "source": "ui/base/UiLink.vue",
+      "purpose": "Router link or external anchor",
+      "props": ["to", "href", "external", "tone"],
+      "replaces": ["a", "router-link"]
+    },
+    "UiButton": {
+      "source": "ui/base/UiButton.vue",
+      "purpose": "Standard action button wrapping Rancher's RcButton",
+      "props": ["variant", "size", "leftIcon", "rightIcon", "disabled"],
+      "replaces": ["button"]
+    },
+    "UiIconButton": {
+      "source": "ui/base/UiIconButton.vue",
+      "purpose": "Accessible square icon-only button or router-link",
+      "props": ["icon", "ariaLabel", "to", "size", "tone", "active", "disabled"],
+      "slots": ["default"],
+      "replaces": ["button (icon-only)"]
+    },
+    "UiBadge": {
+      "source": "ui/base/UiBadge.vue",
+      "purpose": "Status or count pill using canonical status tokens",
+      "props": ["tone", "size"],
+      "replaces": ["span.badge"]
+    },
+    "UiDot": {
+      "source": "ui/base/UiDot.vue",
+      "purpose": "Status or custom-color indicator dot with optional pulse",
+      "props": ["tone", "size", "pulse", "color"],
+      "replaces": ["i.dot", "span.dot"]
+    },
+    "UiIcon": {
+      "source": "ui/base/UiIcon.vue",
+      "purpose": "Uniform icon glyph wrapper",
+      "props": ["name", "size", "tone", "spin"],
+      "replaces": ["i"]
+    },
+    "UiSpinner": {
+      "source": "ui/base/UiSpinner.vue",
+      "purpose": "Inline loading spinner with optional caption",
+      "props": ["size", "label"],
+      "replaces": ["i.icon-spinner"]
+    },
+    "UiLoading": {
+      "source": "ui/base/UiLoading.vue",
+      "purpose": "Full-area loading indicator wrapping @shell/components/Loading",
+      "props": ["label"],
+      "replaces": ["Loading"]
+    },
+    "UiBanner": {
+      "source": "ui/base/UiBanner.vue",
+      "purpose": "Alert banner wrapping @components/Banner",
+      "props": ["color", "label", "closable"],
+      "replaces": ["Banner"]
+    },
+    "UiEmptyState": {
+      "source": "ui/base/UiEmptyState.vue",
+      "purpose": "Centered empty state with optional icon, description, and actions",
+      "props": ["icon", "title", "description"],
+      "slots": ["actions"],
+      "replaces": ["div.empty"]
+    },
+    "UiCode": {
+      "source": "ui/base/UiCode.vue",
+      "purpose": "Inline code span or scrollable code block",
+      "props": ["block"],
+      "replaces": ["code", "pre"]
+    },
+    "UiField": {
+      "source": "ui/base/UiField.vue",
+      "purpose": "Form field wrapper with label, hint, and error",
+      "props": ["label", "hint", "error", "required"],
+      "replaces": ["label", "div.field"]
+    },
+    "UiInput": {
+      "source": "ui/base/UiInput.vue",
+      "purpose": "Single-line text, search, or borderless title input",
+      "props": ["modelValue", "type", "name", "autocomplete", "placeholder", "icon", "clearable", "disabled", "ariaLabel", "variant"],
+      "replaces": ["input"]
+    },
+    "UiTextarea": {
+      "source": "ui/base/UiTextarea.vue",
+      "purpose": "Multi-line text input",
+      "props": ["modelValue", "placeholder", "rows", "disabled", "ariaLabel"],
+      "replaces": ["textarea"]
+    },
+    "UiCheckbox": {
+      "source": "ui/base/UiCheckbox.vue",
+      "purpose": "Accessible checkbox with label",
+      "props": ["modelValue", "label", "disabled"],
+      "replaces": ["input[type=checkbox]"]
+    },
+    "UiTabs": {
+      "source": "ui/base/UiTabs.vue",
+      "purpose": "Tab strip wrapping @shell/components/Tabbed",
+      "props": ["defaultTab", "responsiveTables"],
+      "replaces": ["Tabbed"]
+    },
+    "UiTab": {
+      "source": "ui/base/UiTab.vue",
+      "purpose": "Individual tab panel wrapping @shell/components/Tabbed/Tab",
+      "props": ["name", "label", "weight"],
+      "replaces": ["Tab"]
+    },
+    "UiChip": {
+      "source": "ui/base/UiChip.vue",
+      "purpose": "Selectable chip, icon button, or color swatch",
+      "props": ["selected", "tone", "size", "disabled", "title", "color", "subtle", "swatch", "iconOnly"],
+      "replaces": ["button.chip", "button.pill"]
+    },
+    "UiRadioGroup": {
+      "source": "ui/base/UiRadioGroup.vue",
+      "purpose": "Accessible radio button group",
+      "props": ["modelValue", "options", "direction"],
+      "replaces": ["input[type=radio]"]
+    },
+    "UiCombobox": {
+      "source": "ui/base/UiCombobox.vue",
+      "purpose": "Filterable typeahead combobox with in-flow scrollable list",
+      "props": ["modelValue", "options", "placeholder", "ariaLabel", "inputTestId", "listTestId", "disabled"],
+      "replaces": ["input[role=combobox]"]
+    },
+    "UiImage": {
+      "source": "ui/base/UiImage.vue",
+      "purpose": "Image with object-fit, sizing, and token radius",
+      "props": ["src", "alt", "fit", "width", "height", "radius"],
+      "replaces": ["img"]
+    },
+    "UiMedia": {
+      "source": "ui/base/UiMedia.vue",
+      "purpose": "HTML5 video or audio player",
+      "props": ["kind", "src", "controls", "muted", "playsinline", "preload"],
+      "replaces": ["video", "audio"]
+    },
+    "UiFrame": {
+      "source": "ui/base/UiFrame.vue",
+      "purpose": "Embedded iframe for sandboxed HTML, PDFs, or previews",
+      "props": ["src", "srcdoc", "title", "sandbox", "fill"],
+      "replaces": ["iframe"]
+    },
+    "UiProgressBar": {
+      "source": "ui/base/UiProgressBar.vue",
+      "purpose": "Linear progress bar or labeled compact resource meter on accent/status tokens",
+      "props": ["value", "max", "tone", "label", "valueText", "compact"],
+      "replaces": ["progress", "div.progress", "div.meter"]
+    },
+    "UiRichText": {
+      "source": "ui/base/UiRichText.vue",
+      "purpose": "Trusted HTML / rendered markdown container",
+      "props": ["html", "mono"],
+      "replaces": ["div[v-html]"]
+    },
+    "UiTable": {
+      "source": "components/ui/DevTable.vue",
+      "purpose": "General data table wrapping SortableTable",
+      "props": ["headers", "rows", "keyField", "defaultSortBy", "search", "paging", "empty"],
+      "replaces": ["table"]
+    },
+    "UiPager": {
+      "source": "components/ui/Pager.vue",
+      "purpose": "Pagination bar",
+      "props": ["total", "page", "pageSize"],
+      "replaces": ["nav.pager"]
+    },
+    "UiFacts": {
+      "source": "components/ui/Facts.vue",
+      "purpose": "Key-value summary strip",
+      "props": ["items"],
+      "replaces": ["dl"]
+    },
+    "UiMenu": {
+      "source": "components/ui/SMenu.vue",
+      "purpose": "Context or dropdown menu",
+      "props": ["items"],
+      "replaces": ["ul.menu"]
+    },
+    "UiModal": {
+      "source": "components/DevModal.vue",
+      "purpose": "Modal dialog with header, body, and footer slots",
+      "props": ["title", "size"],
+      "replaces": ["dialog"]
+    },
+    "UiDialog": {
+      "source": "components/DevDialog.vue",
+      "purpose": "Confirmation dialog",
+      "props": ["title", "message", "confirmLabel", "danger", "work"],
+      "replaces": ["dialog"]
+    },
+    "UiPopover": {
+      "source": "components/DevPopover.vue",
+      "purpose": "Anchored floating popover",
+      "props": ["open", "anchor"],
+      "replaces": ["div.popover"]
+    },
+    "UiSplitButton": {
+      "source": "components/SplitButton.vue",
+      "purpose": "Primary action with secondary dropdown menu",
+      "props": ["label", "items", "disabled"],
+      "replaces": ["div.split-btn"]
+    },
+    "UiNavItem": {
+      "source": "ui/base/UiNavItem.vue",
+      "purpose": "Borderless navigation or list row with glyph, name, optional detail line, and trailing slot",
+      "props": ["as", "to", "tall", "current"],
+      "slots": ["glyph", "name", "detail", "trail"],
+      "replaces": ["a.nav-row", "button.nav-row", "div.nav-row"]
+    },
+    "UiStepper": {
+      "source": "ui/base/UiStepper.vue",
+      "purpose": "Horizontal progress stepper with numbered/checked circular nodes, connecting lines, and per-step action slot",
+      "props": ["steps", "interactive", "tight"],
+      "slots": ["after"],
+      "replaces": ["ol.stepper"]
+    },
+    "UiToast": {
+      "source": "ui/base/UiToast.vue",
+      "purpose": "Fixed bottom-center floating toast notification container",
+      "props": ["tone", "offset"],
+      "replaces": ["div.toast"]
+    },
+    "UiDisclosure": {
+      "source": "ui/base/UiDisclosure.vue",
+      "purpose": "Compact, left-aligned disclosure row with chevron toggle and optional indented body",
+      "props": ["open", "bordered", "indented", "tone"],
+      "slots": ["summary", "default"],
+      "replaces": ["details", "button.disclosure"]
+    },
+    "UiMenuItem": {
+      "source": "ui/base/UiMenuItem.vue",
+      "purpose": "Compact, full-width, left-aligned menu or picker row (button or router-link) for floating popovers and command lists",
+      "props": ["to", "selected", "disabled"],
+      "slots": ["icon", "default"],
+      "replaces": ["button.menu-item"]
+    },
+    "UiBrandButton": {
+      "source": "ui/base/UiBrandButton.vue",
+      "purpose": "Top-bar product or brand switcher trigger with a 24px icon slot, semibold label, and optional chevron",
+      "props": ["label", "open", "showChevron"],
+      "slots": ["icon", "default"],
+      "replaces": ["button.brand", "button.wordmark"]
+    }
+  }
+}

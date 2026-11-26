@@ -276,6 +276,8 @@ export default {
  * come apart into two boxes that happen to touch.
  */
 .split-btn .split-btn__main {
+  flex:               1 1 auto;
+  min-width:          0;
   border-radius:      var(--split-btn-r, var(--dev-r-ctl)) 0 0 var(--split-btn-r, var(--dev-r-ctl));
   border-right-width: 0;
 
@@ -286,8 +288,33 @@ export default {
   }
 }
 
+.split-btn :deep(.s-menu) {
+  display: inline-flex;
+  flex:    0 0 auto;
+}
+
 .split-btn .split-btn__more {
+  flex:          0 0 auto;
   border-radius: 0 var(--split-btn-r, var(--dev-r-ctl)) var(--split-btn-r, var(--dev-r-ctl)) 0;
+}
+
+@media (max-width: 760px) {
+  .split-btn {
+    width: 100%;
+  }
+
+  .split-btn .split-btn__main {
+    min-height: 44px;
+    padding:    0 12px;
+    font-size:  14px;
+  }
+
+  .split-btn .split-btn__more {
+    flex:       0 0 44px;
+    min-width:  44px;
+    min-height: 44px;
+    font-size:  14px;
+  }
 }
 
 </style>

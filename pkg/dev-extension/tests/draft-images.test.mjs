@@ -106,12 +106,13 @@ test('the boxes: both take the picture face and draw the thumbnails on a layer o
   const pane = read('components/ChatPane.vue');
 
   assert.match(pane, /useImageFont\(this\.\$refs\.box\);\n\s+useImageFont\(this\.\$refs\.ghost\);/);
-  assert.match(pane, /:deep\(\.mc-chat__draft-img\) \{/);
+  assert.match(pane, /<UiRichText\n\s+ref="ghost"[\s\S]{0,80}:html="draftMarked"/);
+  assert.match(read('ui/base/UiRichText.vue'), /:deep\(\.mc-chat__draft-img\) \{/);
 
   const composer = read('components/chat/ChatComposer.vue');
 
-  assert.match(composer, /onMounted\(\(\) => useImageFont\(box\.value\)\);/);
-  assert.match(composer, /v-if="pictured"\n\s+ref="layer"\n\s+class="box__field box__pictures"/);
+  assert.match(composer, /onMounted\(\(\) => useImageFont\(elOf\(box\.value\)\)\);/);
+  assert.match(composer, /v-if="pictured"\n\s+ref="layer"\n\s+aria-hidden="true"\n\s+v-html="pictured"/);
   for (const host of ['components/focus/FocusChatBar.vue', 'components/focus/InlineChat.vue']) {
     assert.match(read(host), /:images="draftImages"/, host);
   }

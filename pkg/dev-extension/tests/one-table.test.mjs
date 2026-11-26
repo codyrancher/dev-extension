@@ -51,7 +51,7 @@ test('the pages that drew their own tables and fact lists use DevTable and Facts
   }
   for (const file of facts) {
     assert.doesNotMatch(source(file), /<dl\b/, `${ file } draws a <dl> of its own`);
-    assert.match(source(file), /<Facts\b/, file);
+    assert.match(source(file), /<(?:Ui)?Facts\b/, file);
   }
 });
 

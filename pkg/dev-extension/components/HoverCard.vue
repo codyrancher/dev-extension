@@ -14,12 +14,16 @@
 // the pointer is on the row is a control you have to chase.
 //
 // When it comes and goes is hover-card.js, which the lists mix in.
-import DevPopover from './DevPopover.vue';
+import {
+  Box, Divider, Row, Stack, UiIcon, UiLink, UiPopover, UiText,
+} from '../ui';
 
 export default {
   name: 'HoverCard',
 
-  components: { DevPopover },
+  components: {
+    Box, Divider, Row, Stack, UiIcon, UiLink, UiPopover, UiText,
+  },
 
   props: {
     /** What it says and what it hangs from: { anchor, title, lines, links }. See hover-card.js. */
@@ -40,7 +44,7 @@ export default {
    */
   mounted() {
     this.dropOnScroll = (event) => {
-      const panel = this.$refs.card?.closest('.dev-popover');
+      const panel = (this.$refs.card?.$el || this.$refs.card)?.closest?.('.dev-popover');
 
       if (panel && event.target instanceof Node && panel.contains(event.target)) {
         return;
@@ -57,7 +61,7 @@ export default {
 </script>
 
 <template>
-  <DevPopover
+  <UiPopover
     open
     side="right"
     role="dialog"
@@ -68,89 +72,66 @@ export default {
     @mouseenter="$emit('keep')"
     @mouseleave="$emit('hide')"
   >
-    <div
+    <Box
       ref="card"
-      class="dev-card"
+      pad="3"
+      max-width="340px"
     >
-      <div
-        v-if="card.title"
-        class="dev-card__title"
-      >
-        {{ card.title }}
-      </div>
-      <!-- Whatever this row has that is not a line of text: the meters on a Rancher's card. -->
-      <slot name="body" />
-      <div
-        v-for="(line, i) in card.lines || []"
-        :key="i"
-        class="dev-card__line"
-      >
-        {{ line }}
-      </div>
-      <div
-        v-if="(card.links || []).length"
-        class="dev-card__links"
-      >
-        <a
-          v-for="link in card.links"
-          :key="link.url"
-          :href="link.url"
-          target="_blank"
-          rel="noopener noreferrer"
-        ><i class="icon icon-external-link" /><span>{{ link.label }}</span></a>
-      </div>
-      <div
-        v-if="$slots.actions"
-        class="dev-card__actions"
-      >
-        <slot name="actions" />
-      </div>
-    </div>
-  </DevPopover>
+      <Stack gap="2">
+        <UiText
+          v-if="card.title"
+          size="sm"
+          weight="semibold"
+        >
+          {{ card.title }}
+        </UiText>
+        <slot name="body" />
+        <UiText
+          v-for="(line, i) in card.lines || []"
+          :key="i"
+          size="sm"
+          tone="muted"
+        >
+          {{ line }}
+        </UiText>
+        <Row
+          v-if="(card.links || []).length"
+          gap="3"
+          wrap
+        >
+          <UiLink
+            v-for="link in card.links"
+            :key="link.url"
+            :href="link.url"
+            external
+          >
+            <Row
+              gap="1"
+              align="center"
+            >
+              <UiIcon
+                name="icon-external-link"
+                size="xs"
+              />
+              <UiText
+                size="sm"
+                tone="accent"
+              >
+                {{ link.label }}
+              </UiText>
+            </Row>
+          </UiLink>
+        </Row>
+        <template v-if="$slots.actions">
+          <Divider />
+          <Row
+            gap="2"
+            align="center"
+          >
+            <slot name="actions" />
+          </Row>
+        </template>
+      </Stack>
+    </Box>
+  </UiPopover>
 </template>
-
-<style lang="scss" scoped>
-  .dev-card {
-    max-width:     340px;
-    padding:       10px 12px;
-    font-size:     12px;
-    line-height:   1.4;
-    color:         var(--body-text);
-
-    &__title {
-      font-weight:   600;
-      margin-bottom: 4px;
-      word-break:    break-word;
-    }
-
-    &__line { color: var(--muted); }
-
-    &__links {
-      display:    flex;
-      gap:        12px;
-      margin-top: 8px;
-
-      // The underline is on the words, not on the anchor: an inline-flex anchor underlines its
-      // icon and the gap beside it too, which draws a rule with a notch in it.
-      a {
-        display:         inline-flex;
-        align-items:     center;
-        gap:             4px;
-        text-decoration: none;
-
-        span { text-decoration: underline; }
-      }
-    }
-
-    // The row's own controls, under a rule: they are part of the card rather than floating in
-    // it, and they are the last thing in it because they are the one part that does something.
-    &__actions {
-      display:     flex;
-      align-items: center;
-      gap:         var(--dev-space-2);
-      margin-top:  8px;
-      padding-top: 8px;
-      border-top:  1px solid var(--border);
-    }
-  }
-</style>

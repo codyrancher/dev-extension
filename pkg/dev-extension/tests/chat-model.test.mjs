@@ -347,7 +347,8 @@ test('read-only surfaces say in words what a ~ would mean', () => {
 
 test('the pill draws modelInfo, not settings, which is the bug this exists for', () => {
   const source = readFileSync(new URL('../components/ChatPane.vue', import.meta.url), 'utf8');
-  const pill = source.slice(source.indexOf('mc-chat__pill mc-chat__pill--model'), source.indexOf('class="mc-chat__chev"'));
+  const pillStart = source.indexOf('v-if="options.read || modelInfo.known"');
+  const pill = source.slice(pillStart, source.indexOf('</UiChip>', pillStart));
 
   assert.match(pill, /modelInfo\.modelText/);
   assert.match(pill, /modelInfo\.effortText/);

@@ -430,7 +430,9 @@ export default {
     :class="{
       'side-tabs': !!sideTabs,
       'tabs-only': tabsOnly,
-      'remove-borders': removeBorders
+      'remove-borders': removeBorders,
+      'tabbed-container--filled': flat && !!tabs.length,
+      'tabbed-container--flat-empty': flat && !tabs.length,
     }"
     :data-testid="componentTestid"
   >
@@ -572,6 +574,59 @@ export default {
 <style lang="scss" scoped>
 .tabbed-container {
   min-width: fit-content;
+
+  &--filled {
+    display:        flex;
+    flex-direction: column;
+    flex:           1 1 0%;
+    min-height:     0;
+    min-width:      0;
+    max-width:      100%;
+
+    .tabs.horizontal {
+      border:        none;
+      border-bottom: 1px solid var(--border);
+      gap:           0;
+    }
+
+    .tab-container--flat {
+      display:        flex;
+      flex-direction: column;
+      flex:           1 1 0%;
+      min-height:     0;
+      min-width:      0;
+      max-width:      100%;
+      overflow:       hidden;
+      border:         none;
+      padding:        0;
+
+      :deep([role='tabpanel']) {
+        display:        flex;
+        flex-direction: column;
+        flex:           1 1 0%;
+        min-height:     0;
+        min-width:      0;
+        max-width:      100%;
+        overflow:       hidden;
+      }
+    }
+  }
+
+  &--flat-empty {
+    flex:      0 0 auto;
+    min-width: 0;
+    max-width: 100%;
+
+    .tabs.horizontal {
+      border:        none;
+      border-bottom: 1px solid var(--border);
+      gap:           0;
+    }
+
+    .tab-container--flat {
+      display: none;
+    }
+  }
 }
 
 /* Reorderable: the tab in hand fades, and a bar on the side of the tab it would land beside. */
@@ -827,6 +882,48 @@ export default {
     width: calc(100% - #{$sideways-tabs-width});
     flex-grow: 1;
     background-color: var(--body-bg);
+  }
+}
+
+.tabs.horizontal {
+  align-items: center;
+
+  :deep(.s-menu__trigger) {
+    width:           20px;
+    height:          20px;
+    min-height:      0;
+    padding:         0;
+    justify-content: center;
+    border-radius:   var(--dev-r-xs);
+  }
+
+  :deep(.split-btn) {
+    align-self:  center;
+    margin-left: var(--dev-space-1);
+  }
+
+  :deep(.split-btn__main),
+  :deep(.split-btn__more) {
+    height:        24px;
+    min-height:    0;
+    border:        none;
+    background:    none;
+    border-radius: var(--dev-r-xs);
+    color:         var(--body-text);
+    opacity:       0.7;
+
+    &:hover:not(:disabled) {
+      opacity:    1;
+      background: var(--default-hover-bg, var(--body-bg));
+    }
+  }
+
+  :deep(.split-btn__main) { width: 22px; }
+
+  :deep(.split-btn__more) {
+    width:     14px;
+    padding:   0;
+    font-size: 9px;
   }
 }
 </style>

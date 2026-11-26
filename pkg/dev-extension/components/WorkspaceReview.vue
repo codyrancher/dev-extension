@@ -10,11 +10,14 @@
 import {
   computed, onBeforeUnmount, onMounted, reactive, ref, watch
 } from 'vue';
-import { Banner } from '@components/Banner';
+import LabeledSelect from '@shell/components/form/LabeledSelect';
 import StudioTerminal from './StudioTerminal.vue';
 import { vGrow } from './pr/grow';
 import PrButton from './pr/PrButton.vue';
 import PrBadge from './pr/PrBadge.vue';
+import {
+  Box, Card, Row, Spacer, SplitLayout, Stack, UiBanner, UiIcon, UiText, UiTextarea,
+} from '../ui';
 import {
   parseHunks, highlightRows, hl
 } from './pr/diff';
@@ -345,6 +348,21 @@ function shortSha(sha: string): string {
   return (sha || '').slice(0, 7);
 }
 
+const baseOptions = computed(() => [
+  { label: 'master (branch start)', value: '' },
+  ...commits.value.map((c) => ({ label: `${ shortSha(c.sha) } · ${ c.subject }`, value: c.sha })),
+]);
+
+const headOptions = computed(() => [
+  { label: 'working tree (all changes)', value: '' },
+  ...commits.value.map((c) => ({ label: `${ shortSha(c.sha) } · ${ c.subject }`, value: c.sha })),
+]);
+
+const targetOptions = computed(() => [
+  { label: 'A new conversation', value: 'new' },
+  ...conversations.value.map((c) => ({ label: c.title, value: c.id })),
+]);
+
 // Re-read the diff the moment the base or compare point changes, rather than waiting for the poll.
 watch([selectedBase, selectedHead], () => {
   loading.value = true;
@@ -365,324 +383,408 @@ defineExpose({ refresh });
 </script>
 
 <template>
-  <div class="pr-review workspace-review">
-    <header class="prm-header">
-      <div class="prm-header-row">
-        <div class="prm-title">
-          <PrBadge :tone="files.length ? 'accent' : 'neutral'">
-            {{ branch || 'no branch' }}
-          </PrBadge>
-          <span class="prm-title-text">{{ repo }}</span>
-          <span
-            v-if="files.length"
-            class="muted prm-title-sub"
-          >{{ files.length }} file{{ files.length === 1 ? '' : 's' }} changed · <span class="add-count">+{{ totals.additions }}</span> <span class="del-count">−{{ totals.deletions }}</span></span>
-        </div>
-        <div class="prm-actions">
-          <PrButton
-            v-if="session"
-            size="sm"
-            :variant="showPane ? 'accent' : 'default'"
-            @click="showPane = !showPane"
-          >
-            {{ showPane ? 'Hide agent' : 'Show agent' }}
-          </PrButton>
-          <PrButton
-            size="sm"
-            @click="refresh"
-          >
-            Refresh
-          </PrButton>
-        </div>
-      </div>
-      <div class="prm-meta">
-        <label class="prm-compare">
-          <span class="muted">Diff</span>
-          <select
-            v-model="selectedBase"
-            title="What to diff from"
-          >
-            <option value="">
-              master (branch start)
-            </option>
-            <option
-              v-for="c in commits"
-              :key="`b-${ c.sha }`"
-              :value="c.sha"
-            >
-              {{ shortSha(c.sha) }} · {{ c.subject }}
-            </option>
-          </select>
-          <span class="muted">→</span>
-          <select
-            v-model="selectedHead"
-            title="What to compare"
-          >
-            <option value="">
-              working tree (all changes)
-            </option>
-            <option
-              v-for="c in commits"
-              :key="`h-${ c.sha }`"
-              :value="c.sha"
-            >
-              {{ shortSha(c.sha) }} · {{ c.subject }}
-            </option>
-          </select>
-        </label>
-        <span class="muted prm-meta-note">Read from the agent's checkout in {{ dir }}. Comments are not kept: they are the next thing said to the agent.</span>
-      </div>
-    </header>
-
-    <div
-      v-if="showPane && session"
-      class="prm-review-panel"
+  <Stack
+    gap="3"
+    fill
+  >
+    <Box
+      pad="3"
+      bordered
+      tone="raised"
+      radius="card"
     >
-      <div class="review-panel-header">
-        <span class="review-panel-title">Agent</span>
-        <span class="review-panel-sub">conversation {{ session }} in {{ workspace.name }}</span>
-        <PrButton
-          variant="ghost"
-          size="mini"
-          class="prm-close"
-          @click="showPane = false"
+      <Stack gap="2">
+        <Row
+          gap="3"
+          align="center"
+          wrap
         >
-          &times;
-        </PrButton>
-      </div>
-      <StudioTerminal
-        :key="session"
-        :session="session"
-        :command="paneCommand(workspace.name, session)"
-        class="review-term"
-      />
-    </div>
+          <Row
+            gap="2"
+            align="center"
+            wrap
+          >
+            <PrBadge :tone="files.length ? 'accent' : 'neutral'">
+              {{ branch || 'no branch' }}
+            </PrBadge>
+            <UiText weight="semibold">
+              {{ repo }}
+            </UiText>
+            <UiText
+              v-if="files.length"
+              size="sm"
+              tone="muted"
+            >
+              {{ files.length }} file{{ files.length === 1 ? '' : 's' }} changed ·
+              <UiText
+                size="sm"
+                tone="done"
+              >+{{ totals.additions }}</UiText>
+              <UiText
+                size="sm"
+                tone="error"
+              > −{{ totals.deletions }}</UiText>
+            </UiText>
+          </Row>
+          <Spacer />
+          <Row gap="2">
+            <PrButton
+              v-if="session"
+              size="sm"
+              :variant="showPane ? 'accent' : 'default'"
+              @click="showPane = !showPane"
+            >
+              {{ showPane ? 'Hide agent' : 'Show agent' }}
+            </PrButton>
+            <PrButton
+              size="sm"
+              @click="refresh"
+            >
+              Refresh
+            </PrButton>
+          </Row>
+        </Row>
+        <Row
+          gap="2"
+          align="center"
+          wrap
+        >
+          <UiText
+            size="sm"
+            tone="muted"
+          >
+            Diff
+          </UiText>
+          <LabeledSelect
+            :value="selectedBase"
+            :options="baseOptions"
+            label="From"
+            @update:value="(v: string) => (selectedBase = v)"
+          />
+          <UiText
+            size="sm"
+            tone="muted"
+          >
+            →
+          </UiText>
+          <LabeledSelect
+            :value="selectedHead"
+            :options="headOptions"
+            label="Compare"
+            @update:value="(v: string) => (selectedHead = v)"
+          />
+          <UiText
+            size="sm"
+            tone="muted"
+          >
+            Read from the agent's checkout in {{ dir }}. Comments are not kept: they are the next thing said to the agent.
+          </UiText>
+        </Row>
+      </Stack>
+    </Box>
 
-    <Banner
+    <Box
+      v-if="showPane && session"
+      bordered
+      radius="card"
+      tone="surface"
+    >
+      <Stack gap="0">
+        <Box
+          pad="2"
+          tone="raised"
+        >
+          <Row
+            gap="2"
+            align="center"
+          >
+            <UiText weight="semibold">
+              Agent
+            </UiText>
+            <UiText
+              size="sm"
+              tone="muted"
+            >
+              conversation {{ session }} in {{ workspace.name }}
+            </UiText>
+            <Spacer />
+            <PrButton
+              variant="ghost"
+              size="mini"
+              @click="showPane = false"
+            >
+              &times;
+            </PrButton>
+          </Row>
+        </Box>
+        <StudioTerminal
+          :key="session"
+          :session="session"
+          :command="paneCommand(workspace.name, session)"
+        />
+      </Stack>
+    </Box>
+
+    <UiBanner
       v-if="error"
       color="error"
       :label="error"
-      class="prm-banner"
     />
-    <Banner
+    <UiBanner
       v-else-if="missing"
       color="info"
       :label="missing"
-      class="prm-banner"
     />
-    <div
+    <Box
       v-else-if="loading"
-      class="prm-loading"
+      pad="4"
     >
-      Reading the checkout…
-    </div>
-    <div
+      <UiText tone="muted">
+        Reading the checkout…
+      </UiText>
+    </Box>
+    <Box
       v-else-if="!files.length"
-      class="prm-loading"
+      pad="4"
     >
-      Nothing has changed on {{ branch || 'this branch' }} yet.
-    </div>
+      <UiText tone="muted">
+        Nothing has changed on {{ branch || 'this branch' }} yet.
+      </UiText>
+    </Box>
 
-    <div
+    <SplitLayout
       v-if="files.length"
-      class="prm-main"
+      side-width="260px"
+      gap="4"
+      fill
     >
-      <aside class="prm-filenav">
-        <div
-          v-for="fv in fileViews"
-          :key="fv.file.path"
-          class="filenav-item"
-          :title="fv.file.path"
-          @click="scrollToFile(fv.file.path)"
+      <template #side>
+        <Box
+          scroll="y"
+          fill
         >
-          <span class="filenav-name">{{ fv.file.path }}</span>
-          <span class="filenav-icons">
-            <span class="add-count">+{{ fv.file.additions }}</span>
-            <span class="del-count">−{{ fv.file.deletions }}</span>
-          </span>
-        </div>
-      </aside>
-
-      <div class="prm-body">
-        <!-- A question, or a remark about the whole change. -->
-        <section class="prm-prlevel">
-          <div class="prlevel-head">
-            <PrBadge tone="accent">
-              To the agent
-            </PrBadge>
-            <span class="muted">A question about the change, or a note that is not about one line.</span>
-          </div>
-          <div class="prlevel-compose">
-            <textarea
-              v-model="general"
-              v-grow
-              class="edit-textarea"
-              rows="2"
-              placeholder="Why did you change the validator this way? / Please also cover the IPv6 zone-id case."
-              @keydown.enter.ctrl.prevent="sendGeneral"
-            />
-            <div class="wr-send-row">
-              <select
-                v-model="target"
-                class="review-target"
-                title="Which conversation this goes to"
-              >
-                <option value="new">
-                  A new conversation
-                </option>
-                <option
-                  v-for="c in conversations"
-                  :key="c.id"
-                  :value="c.id"
-                >
-                  {{ c.title }}
-                </option>
-              </select>
-              <PrButton
+          <Stack gap="1">
+            <Card
+              v-for="fv in fileViews"
+              :key="fv.file.path"
+              as="button"
+              type="button"
+              row
+              interactive
+              :title="fv.file.path"
+              @click="scrollToFile(fv.file.path)"
+            >
+              <UiText
                 size="sm"
-                variant="primary"
-                :disabled="!general.trim() || sending"
-                @click="sendGeneral"
+                truncate
               >
-                {{ sending ? 'Sending…' : 'Send to the agent' }}
-              </PrButton>
-            </div>
-          </div>
-        </section>
+                {{ fv.file.path }}
+              </UiText>
+              <Spacer />
+              <Row gap="1">
+                <UiText
+                  size="xs"
+                  tone="done"
+                >
+                  +{{ fv.file.additions }}
+                </UiText>
+                <UiText
+                  size="xs"
+                  tone="error"
+                >
+                  −{{ fv.file.deletions }}
+                </UiText>
+              </Row>
+            </Card>
+          </Stack>
+        </Box>
+      </template>
 
-        <div
-          v-for="fv in fileViews"
-          :key="fv.file.path"
-          :ref="(el) => setFileEl(fv.file.path, el)"
-          class="prm-file"
-        >
-          <div
-            class="file-header clickable"
-            @click="collapsed.has(fv.file.path) ? collapsed.delete(fv.file.path) : collapsed.add(fv.file.path)"
+      <Box
+        scroll="y"
+        fill
+      >
+        <Stack gap="4">
+          <!-- A question, or a remark about the whole change. -->
+          <Box
+            pad="3"
+            bordered
+            tone="raised"
+            radius="card"
           >
-            <span
-              class="collapse-chevron"
-              :class="{ collapsed: collapsed.has(fv.file.path) }"
-            >▾</span>
-            <span class="file-path">{{ fv.file.path }}</span>
-            <span class="file-stats">
-              <PrBadge :tone="fileTone(fv.file)">
-                {{ fv.file.status }}
-              </PrBadge>
-              <span class="add-count">+{{ fv.file.additions }}</span>
-              <span class="del-count">−{{ fv.file.deletions }}</span>
-            </span>
-          </div>
-          <CodeView
-            v-if="fv.file.patch && !collapsed.has(fv.file.path)"
-            :rows="fv.code"
-            selectable
-            @pick="(range) => lineClick(fv.file.path, fv.code[range[0]].meta as DiffRow)"
-          >
-            <!-- The composer, under the line it is about: what the table's `comment-row` was. -->
-            <template #after="{ row }">
-              <div
-                v-if="composerMatches(fv.file.path, row.meta as DiffRow)"
-                class="wr-anchored"
+            <Stack gap="2">
+              <Row
+                gap="2"
+                align="center"
               >
-                <div class="comment composer-card">
-                <div class="comment-head">
-                  <span class="comment-author">To the agent — L{{ composer!.line }}</span>
-                </div>
-                <textarea
-                  v-model="composerDraft"
-                  v-grow
-                  class="edit-textarea"
-                  placeholder="What should change here, or what do you want to know about it?"
-                  @keydown.esc.prevent="composer = null"
-                  @keydown.enter.ctrl.prevent="sendComposer"
+                <PrBadge tone="accent">
+                  To the agent
+                </PrBadge>
+                <UiText
+                  size="sm"
+                  tone="muted"
+                >
+                  A question about the change, or a note that is not about one line.
+                </UiText>
+              </Row>
+              <UiTextarea
+                v-model="general"
+                v-grow
+                :rows="2"
+                placeholder="Why did you change the validator this way? / Please also cover the IPv6 zone-id case."
+                @keydown.enter.ctrl.prevent="sendGeneral"
+              />
+              <Row
+                gap="2"
+                align="center"
+                wrap
+              >
+                <LabeledSelect
+                  :value="target"
+                  :options="targetOptions"
+                  label="Conversation"
+                  @update:value="(v: string) => (target = v)"
                 />
-                <div class="edit-btns wr-send-row">
-                  <select
-                    v-model="target"
-                    class="review-target"
-                    title="Which conversation this goes to"
-                  >
-                    <option value="new">
-                      A new conversation
-                    </option>
-                    <option
-                      v-for="c in conversations"
-                      :key="c.id"
-                      :value="c.id"
-                    >
-                      {{ c.title }}
-                    </option>
-                  </select>
-                  <PrButton
-                    size="mini"
-                    class="approve"
-                    :disabled="!composerDraft.trim() || sending"
-                    @click="sendComposer"
-                  >
-                    {{ sending ? 'Sending…' : 'Send to the agent' }}
-                  </PrButton>
-                  <PrButton
-                    size="mini"
-                    @click="composer = null"
-                  >
-                    Cancel
-                  </PrButton>
-                  </div>
-                </div>
-              </div>
-            </template>
-          </CodeView>
-          <div
-            v-else-if="!collapsed.has(fv.file.path)"
-            class="muted no-patch"
+                <PrButton
+                  size="sm"
+                  variant="primary"
+                  :disabled="!general.trim() || sending"
+                  @click="sendGeneral"
+                >
+                  {{ sending ? 'Sending…' : 'Send to the agent' }}
+                </PrButton>
+              </Row>
+            </Stack>
+          </Box>
+
+          <Box
+            v-for="fv in fileViews"
+            :key="fv.file.path"
+            :ref="(el: unknown) => setFileEl(fv.file.path, (el as any)?.$el || el)"
+            bordered
+            radius="card"
           >
-            {{ fv.file.binary ? 'Binary file.' : 'No diff to show.' }}
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
+            <Stack gap="0">
+              <Card
+                as="button"
+                type="button"
+                row
+                interactive
+                @click="collapsed.has(fv.file.path) ? collapsed.delete(fv.file.path) : collapsed.add(fv.file.path)"
+              >
+                <UiIcon
+                  :name="collapsed.has(fv.file.path) ? 'icon-chevron-right' : 'icon-chevron-down'"
+                  size="xs"
+                  tone="muted"
+                />
+                <UiText
+                  size="sm"
+                  weight="semibold"
+                  mono
+                  truncate
+                >
+                  {{ fv.file.path }}
+                </UiText>
+                <Spacer />
+                <Row
+                  gap="2"
+                  align="center"
+                >
+                  <PrBadge :tone="fileTone(fv.file)">
+                    {{ fv.file.status }}
+                  </PrBadge>
+                  <UiText
+                    size="xs"
+                    tone="done"
+                  >
+                    +{{ fv.file.additions }}
+                  </UiText>
+                  <UiText
+                    size="xs"
+                    tone="error"
+                  >
+                    −{{ fv.file.deletions }}
+                  </UiText>
+                </Row>
+              </Card>
+              <CodeView
+                v-if="fv.file.patch && !collapsed.has(fv.file.path)"
+                :rows="fv.code"
+                selectable
+                @pick="(range) => lineClick(fv.file.path, fv.code[range[0]].meta as DiffRow)"
+              >
+                <!-- The composer, under the line it is about: what the table's `comment-row` was. -->
+                <template #after="{ row }">
+                  <Box
+                    v-if="composerMatches(fv.file.path, row.meta as DiffRow)"
+                    pad="3"
+                  >
+                    <Box
+                      pad="3"
+                      bordered
+                      tone="raised"
+                      radius="card"
+                    >
+                      <Stack gap="2">
+                        <UiText
+                          size="sm"
+                          weight="semibold"
+                        >
+                          To the agent — L{{ composer!.line }}
+                        </UiText>
+                        <UiTextarea
+                          v-model="composerDraft"
+                          v-grow
+                          placeholder="What should change here, or what do you want to know about it?"
+                          @keydown.esc.prevent="composer = null"
+                          @keydown.enter.ctrl.prevent="sendComposer"
+                        />
+                        <Row
+                          gap="2"
+                          align="center"
+                          wrap
+                        >
+                          <LabeledSelect
+                            :value="target"
+                            :options="targetOptions"
+                            label="Conversation"
+                            @update:value="(v: string) => (target = v)"
+                          />
+                          <PrButton
+                            size="mini"
+                            variant="primary"
+                            :disabled="!composerDraft.trim() || sending"
+                            @click="sendComposer"
+                          >
+                            {{ sending ? 'Sending…' : 'Send to the agent' }}
+                          </PrButton>
+                          <PrButton
+                            size="mini"
+                            @click="composer = null"
+                          >
+                            Cancel
+                          </PrButton>
+                        </Row>
+                      </Stack>
+                    </Box>
+                  </Box>
+                </template>
+              </CodeView>
+              <Box
+                v-else-if="!collapsed.has(fv.file.path)"
+                pad="3"
+              >
+                <UiText
+                  size="sm"
+                  tone="muted"
+                >
+                  {{ fv.file.binary ? 'Binary file.' : 'No diff to show.' }}
+                </UiText>
+              </Box>
+            </Stack>
+          </Box>
+        </Stack>
+      </Box>
+    </SplitLayout>
+  </Stack>
 </template>
-
-<style lang="scss" scoped src="./pr/panel.scss"></style>
-<style lang="scss" scoped>
-// What `.comment-row td` used to give the composer, now that it hangs under the line rather than
-// inside a table cell. See components/code/CodeView.vue and its `after` slot.
-.wr-anchored { padding: var(--dev-space-2) var(--dev-space-5); }
-
-.review-target {
-  height:    28px;
-  padding:   0 var(--dev-space-3);
-  font-size: 12px;
-  max-width: 220px;
-}
-
-// Where a comment chooses its conversation and is sent - in the dialog itself, not at the top.
-.wr-send-row {
-  display:     flex;
-  align-items: center;
-  gap:         var(--dev-space-3, 8px);
-  flex-wrap:   wrap;
-}
-
-// The base -> compare pickers on the meta row.
-.prm-compare {
-  display:      inline-flex;
-  align-items:  center;
-  gap:          6px;
-  margin-right: var(--dev-space-4, 12px);
-
-  select {
-    height:    24px;
-    max-width: 280px;
-    font-size: 12px;
-  }
-}
-
-.prm-meta-note {
-  font-size: 12px;
-}
-
-.prm-title-sub { font-weight: 400; font-size: 12px; white-space: nowrap; }
-</style>

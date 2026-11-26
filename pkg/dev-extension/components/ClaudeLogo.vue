@@ -11,7 +11,7 @@ export default {
 <template>
   <svg
     class="claude-logo"
-    viewBox="0 0 64 64"
+    viewBox="8 13 48 48"
     aria-hidden="true"
     focusable="false"
   >
@@ -25,9 +25,9 @@ export default {
 
 <style scoped>
   .claude-logo {
-    width:  1.15em;
-    height: 1.15em;
-    display: inline-block;
-    vertical-align: -0.2em;
+    width:          1em;
+    height:         1em;
+    display:        inline-block;
+    vertical-align: middle;
   }
 </style>

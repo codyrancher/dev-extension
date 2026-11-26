@@ -21,6 +21,7 @@ import {
 } from 'vue';
 import CodeView from './CodeView.vue';
 import DevModal from '../DevModal.vue';
+import { Box, UiCode, UiText } from '../../ui';
 import { fromText, fromFileWithPatch } from './rows';
 import type { CodeRow } from './rows';
 
@@ -80,13 +81,14 @@ async function read() {
  * only below it.
  */
 function show() {
-  const box = scroller.value;
+  const raw = scroller.value as unknown as { $el?: HTMLElement } | HTMLElement | null;
+  const box = raw && '$el' in raw ? (raw.$el ?? null) : raw;
   const line = props.mark?.[0];
 
   if (!box || !line) {
     return;
   }
-  const row = box.querySelector(`.cv__row--first`) as HTMLElement | null;
+  const row = box.querySelector('[data-cv-first]') as HTMLElement | null;
 
   if (row) {
     box.scrollTop = Math.max(0, row.offsetTop - box.clientHeight / 3);
@@ -109,50 +111,26 @@ watch(() => [props.path, props.mark?.[0]], read);
     @close="emit('close')"
   >
     <template #title>
-      <code class="file__path">{{ path }}</code>
+      <UiCode>{{ path }}</UiCode>
     </template>
     <template
       v-if="mark"
       #head
     >
-      <span class="file__mark">
+      <UiText size="xs" tone="accent">
         {{ mark[0] === mark[1] ? `line ${ mark[0] }` : `lines ${ mark[0] }–${ mark[1] }` }}
-      </span>
+      </UiText>
     </template>
 
-    <div ref="scroller" class="file__body">
-      <p v-if="busy" class="file__note">Reading {{ path }}…</p>
-      <p v-else-if="error" class="file__note file__note--bad">{{ error }}</p>
+    <Box ref="scroller" pad="3" fill scroll="both">
+      <UiText v-if="busy" as="p" size="sm" tone="muted">Reading {{ path }}…</UiText>
+      <UiText v-else-if="error" as="p" size="sm" tone="error">{{ error }}</UiText>
       <CodeView
         v-else
         :rows="rows"
         :mark-lines="mark || null"
         :label="''"
       />
-    </div>
+    </Box>
   </DevModal>
 </template>
-
-<style scoped>
-.file__path {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text);
-  font-family: var(--mono);
-  font-size: var(--t-sm);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.file__mark { flex: 0 0 auto; color: var(--accent); font-size: var(--t-xs); font-weight: 400; white-space: nowrap; }
-
-.file__body {
-  flex: 1 1 auto;
-  min-height: 0;
-  padding: var(--s3);
-  overflow: auto;
-}
-
-.file__note { margin: 0; padding: var(--s5); color: var(--text-muted); font-size: var(--t-sm); }
-.file__note--bad { color: var(--danger); }
-</style>

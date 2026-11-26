@@ -7,6 +7,17 @@
 import { artifactKind, artifactLanguage, artifactBadge, isTextKind, looksBinary, sizeDisplay } from '../../artifact-kind';
 import { highlight } from '../../highlight';
 import { renderMarkdown } from '../../chat';
+import {
+  Box,
+  Row,
+  Stack,
+  UiBadge,
+  UiIcon,
+  UiImage,
+  UiMedia,
+  UiRichText,
+  UiText,
+} from '../../ui';
 
 /** How much of a text file a thumbnail reads: more than it can show, and no more than that. */
 const HEAD_BYTES = 2048;
@@ -22,6 +33,18 @@ const escape = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').repla
 
 export default {
   name: 'ArtifactThumb',
+
+  components: {
+    Box,
+    Row,
+    Stack,
+    UiBadge,
+    UiIcon,
+    UiImage,
+    UiMedia,
+    UiRichText,
+    UiText,
+  },
 
   props: {
     url:  { type: String, required: true },
@@ -196,191 +219,96 @@ export default {
 </script>
 
 <template>
-  <span
-    class="artifact-thumb artifact-code"
-    :class="`artifact-thumb--${ kind }`"
+  <Box
+    fill
+    tone="sunk"
+    radius="xs"
   >
-    <img
+    <UiImage
       v-if="kind === 'image' && !broken"
       :src="src"
       :alt="name"
+      fit="cover"
+      width="100%"
+      height="100%"
+      radius="none"
       loading="lazy"
       @error="failed()"
-    >
-    <video
+    />
+    <UiMedia
       v-else-if="kind === 'video' && seen && !broken"
+      kind="video"
       :src="frame"
-      preload="metadata"
+      :controls="false"
       muted
       playsinline
+      preload="metadata"
       @loadedmetadata="still"
       @error="failed()"
     />
-    <span
+    <Box
       v-else-if="isText && head"
-      class="artifact-thumb__page"
+      pad="2"
+      tone="surface"
+      fill
     >
-      <span
-        v-if="kind === 'markdown'"
-        class="artifact-thumb__md"
-        v-html="page"
+      <UiRichText
+        :html="page"
+        :mono="kind !== 'markdown'"
       />
-      <code
-        v-else
-        class="artifact-thumb__code hljs"
-        v-html="page"
-      />
-    </span>
-    <span
+    </Box>
+    <Stack
       v-else-if="kind === 'audio'"
-      class="artifact-thumb__glyph"
+      :gap="2"
+      align="center"
+      justify="center"
     >
-      <span
-        class="artifact-thumb__wave"
-        aria-hidden="true"
-      ><i
-        v-for="n in 13"
-        :key="n"
-        :style="{ height: `${ 20 + ((n * 37) % 61) }%` }"
-      /></span>
-    </span>
-    <span
-      v-else
-      class="artifact-thumb__glyph"
-    >
-      <i
-        class="icon icon-file artifact-thumb__icon"
-        aria-hidden="true"
+      <UiIcon
+        name="volume"
+        size="lg"
       />
-      <span
+      <UiText
         v-if="sizeText"
-        class="artifact-thumb__size"
-      >{{ sizeText }}</span>
-    </span>
-    <span
-      v-if="kind === 'video'"
-      class="artifact-thumb__badge artifact-thumb__badge--play"
-      aria-hidden="true"
-    >▶</span>
-    <span
-      v-else-if="kind !== 'image' || broken"
-      class="artifact-thumb__badge"
-    >{{ badge }}</span>
-  </span>
+        size="xs"
+        tone="muted"
+      >
+        {{ sizeText }}
+      </UiText>
+    </Stack>
+    <Stack
+      v-else
+      :gap="1"
+      align="center"
+      justify="center"
+    >
+      <UiIcon
+        name="file"
+        size="lg"
+      />
+      <UiText
+        v-if="sizeText"
+        size="xs"
+        tone="muted"
+      >
+        {{ sizeText }}
+      </UiText>
+    </Stack>
+    <Row
+      v-if="kind === 'video' || kind !== 'image' || broken"
+      justify="end"
+    >
+      <UiBadge
+        v-if="kind === 'video'"
+        tone="neutral"
+      >
+        ▶
+      </UiBadge>
+      <UiBadge
+        v-else-if="kind !== 'image' || broken"
+        tone="neutral"
+      >
+        {{ badge }}
+      </UiBadge>
+    </Row>
+  </Box>
 </template>
-
-<style lang="scss" src="../hljs-theme.scss"></style>
-
-<style lang="scss" scoped>
-/*
- * Spans throughout, and `display` set on each: this is drawn inside the button that opens the
- * file, and a button holds phrasing content only.
- */
-.artifact-thumb {
-  position:   relative;
-  display:    block;
-  width:      100%;
-  height:     100%;
-  overflow:   hidden;
-  background: var(--box-bg);
-  color:      var(--body-text);
-  text-align: left;
-
-  img,
-  video {
-    display:    block;
-    width:      100%;
-    height:     100%;
-    object-fit: cover;
-    background: #000;
-  }
-
-  /*
-   * A page, at half size: laid out at twice the tile and scaled down, so the type keeps its
-   * proportions and a line of source is still a line rather than a ragged wrap of six words.
-   */
-  &__page {
-    position:         absolute;
-    inset:            0 auto auto 0;
-    display:          block;
-    width:            200%;
-    height:           200%;
-    padding:          10px 12px;
-    overflow:         hidden;
-    transform:        scale(.5);
-    transform-origin: 0 0;
-    background:       var(--body-bg);
-    pointer-events:   none;
-  }
-
-  &__code {
-    display:     block;
-    padding:     0;
-    border:      0;
-    background:  transparent;
-    font-family: var(--font-family-mono, monospace);
-    font-size:   11px;
-    line-height: 1.45;
-    white-space: pre;
-  }
-
-  &__md {
-    display:     block;
-    font-size:   12px;
-    line-height: 1.4;
-
-    :deep(h1), :deep(h2), :deep(h3), :deep(h4) { margin: 0 0 6px; font-size: 17px; line-height: 1.2; font-weight: 600; }
-    :deep(h2) { font-size: 15px; }
-    :deep(h3), :deep(h4) { font-size: 13px; }
-    :deep(p) { margin: 0 0 6px; }
-    :deep(ul), :deep(ol) { margin: 0 0 6px; padding-left: 18px; }
-    :deep(pre) { margin: 0 0 6px; padding: 4px 6px; background: var(--box-bg); border-radius: var(--dev-r-xs); overflow: hidden; }
-    :deep(code) { font-size: 11px; }
-    :deep(table) { border-collapse: collapse; margin: 0 0 6px; }
-    :deep(th), :deep(td) { border: 1px solid var(--border); padding: 1px 5px; }
-    :deep(img) { display: none; }
-  }
-
-  &__glyph {
-    display:         flex;
-    flex-direction:  column;
-    align-items:     center;
-    justify-content: center;
-    gap:             4px;
-    width:           100%;
-    height:          100%;
-    color:           var(--muted);
-  }
-
-  &__icon { font-size: 30px; }
-  &__size { font-size: 11px; }
-
-  &__wave {
-    display:     flex;
-    align-items: center;
-    gap:         3px;
-    height:      46%;
-
-    i {
-      display:       block;
-      width:         3px;
-      border-radius: var(--dev-r-xs);
-      background:    var(--link);
-      opacity:       .75;
-    }
-  }
-
-  &__badge {
-    position:       absolute;
-    inset:          auto 4px 4px auto;
-    padding:        0 5px;
-    border-radius: var(--dev-r-xs);
-    background:     rgba(0, 0, 0, .6);
-    color:          #fff;
-    font-family:    var(--font-family-mono, monospace);
-    font-size:      10px;
-    line-height:    16px;
-    letter-spacing: .03em;
-  }
-}
-</style>

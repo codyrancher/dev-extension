@@ -17,12 +17,14 @@
 // `<li>`, so a row that needs a dot before the link and a delete after it ends up with an `<li>`
 // inside an `<li>`; Group renders its children through Type with no slot between them, so
 // neither a dot nor a delete can reach a row at all.
-import BrandImage from '@shell/components/BrandImage';
 import NavHead from './NavHead.vue';
 import { colorForState, stateDisplay } from '@shell/plugins/dashboard-store/resource-class';
 import HoverCard from './HoverCard.vue';
 import CliMark from './CliMark.vue';
 import hoverCard from './hover-card';
+import {
+  Box, Row, Stack, UiBadge, UiButton, UiDot, UiIcon, UiIconButton, UiInput, UiNavItem, UiSpinner, UiText,
+} from '../ui';
 
 // A status tone to the dot colour that matches its status text. The same palette the detail line
 // uses (see the `&__detail--<tone>` and `&__dot--<tone>` rules, and workspace-status Tone), so a
@@ -40,7 +42,7 @@ export default {
   name: 'DevList',
 
   components: {
-    BrandImage, HoverCard, NavHead, CliMark
+    Box, CliMark, HoverCard, NavHead, Row, Stack, UiBadge, UiButton, UiDot, UiIcon, UiIconButton, UiInput, UiNavItem, UiSpinner, UiText,
   },
 
   mixins: [hoverCard],
@@ -317,12 +319,53 @@ export default {
     isDeleting(row) {
       return !!this.deleting[row.key];
     },
+
+    dotTone(row) {
+      if (this.isDeleting(row)) {
+        return 'error';
+      }
+      const map = {
+        green: 'done', asking: 'asking', attention: 'attention', waiting: 'waiting', working: 'working', muted: 'muted',
+      };
+
+      if (row.state && row.state !== 'running') {
+        if (row.state === 'stopped') {
+          return 'muted';
+        }
+        const cls = colorForState(row.state);
+
+        if (cls.includes('success')) {
+          return 'done';
+        }
+        if (cls.includes('warning')) {
+          return 'attention';
+        }
+        if (cls.includes('error')) {
+          return 'error';
+        }
+        if (cls.includes('info')) {
+          return 'accent';
+        }
+
+        return 'muted';
+      }
+
+      return map[row.tone] || 'muted';
+    },
+
+    detailTone(row) {
+      const map = {
+        green: 'done', asking: 'asking', attention: 'attention', waiting: 'waiting', working: 'working', muted: 'muted',
+      };
+
+      return map[row.tone] || 'muted';
+    },
   },
 };
 </script>
 
 <template>
-  <section class="dev-list">
+  <Box as="section">
     <NavHead
       v-if="!headless"
       :label="label"
@@ -336,146 +379,139 @@ export default {
       @create="$emit('create', $event)"
     />
 
-    <ul>
-      <!--
-        The rows, under their group headings where the list has groups: the sidebar splits a
-        workspace app by the part you play in each of its workspaces. Without groups this is
-        one nameless block and the list draws exactly as it did.
-      -->
+    <Stack gap="1">
       <template
         v-for="block in blocks"
         :key="block.id || 'all'"
       >
-        <li
+        <UiNavItem
           v-if="block.label"
-          class="dev-list__subhead"
+          as="div"
         >
-          <i
+          <template
             v-if="block.icon"
-            class="dev-list__subhead-glyph icon"
-            :class="block.icon"
-          />
-          <span
-            v-else
-            class="dev-list__subhead-glyph"
-            aria-hidden="true"
-          />
-          <span class="dev-list__subhead-label">{{ block.label }}</span>
-        </li>
-        <li
+            #glyph
+          >
+            <UiIcon
+              :name="block.icon"
+              size="xs"
+              tone="muted"
+            />
+          </template>
+          <template #name>
+            <UiText
+              size="xs"
+              weight="semibold"
+              tone="muted"
+              uppercase
+            >
+              {{ block.label }}
+            </UiText>
+          </template>
+        </UiNavItem>
+        <UiNavItem
           v-for="row in block.rows"
           :key="row.key"
-          :class="{ 'dev-list__row--current': row.key === current, 'dev-list__row--tall': row.detail || row.reserveDetail, 'dev-list__row--grouped': !!block.label, 'dev-list__row--unread': row.unread }"
-          class="dev-list__row"
+          :as="renaming === row.key ? 'div' : (row.to ? 'router-link' : 'button')"
+          :to="renaming === row.key ? null : row.to"
+          :tall="!!(row.detail || row.reserveDetail)"
+          :current="row.key === current"
+          @click="renaming !== row.key && !row.to && $emit('select', row.key)"
           @mouseenter="showCard(row, $event)"
           @mouseleave="hideCard"
         >
-          <!--
-            The state class goes on the wrapper and the glyph reads it back through currentColor,
-            which is what lets the stylesheet adjust it for the theme without knowing which state
-            it is. See the __dot rule.
-          -->
-          <component
-            :is="row.to ? 'router-link' : 'button'"
-            v-if="renaming !== row.key"
-            class="dev-list__link"
-            :class="{ 'dev-list__link--deleting': isDeleting(row) }"
-            :to="row.to"
-            :type="row.to ? null : 'button'"
-            @click="row.to ? null : $emit('select', row.key)"
-          >
-            <span
+          <template #glyph>
+            <UiDot
               v-clean-tooltip="stateLabel(row)"
-              class="dev-list__glyph dev-list__dot"
-              :class="dotClass(row)"
-            ><i class="icon icon-dot" /></span>
-            <span
-              v-if="renaming !== row.key"
-              class="dev-list__text"
+              size="md"
+              :tone="dotTone(row)"
+              :pulse="isDeleting(row)"
+            />
+          </template>
+          <template #name>
+            <UiInput
+              v-if="renaming === row.key"
+              :ref="`rename-${ row.key }`"
+              v-model="draft"
+              :aria-label="`Rename ${ row.label }`"
+              @keydown.enter.prevent="commitRename(row)"
+              @keydown.esc.prevent="renaming = ''"
+              @focusout="commitRename(row)"
+              @click.stop
+            />
+            <Row
+              v-else
+              gap="1"
+              align="center"
             >
-              <!--
-                A mark the row brings with it, before its name: what this row IS, as against the
-                dot beside it, which is what it is doing. Conversations use it for the provider
-                holding them. A row that brings none is drawn exactly as it was.
-              -->
               <CliMark
                 v-if="row.mark"
-                class="dev-list__row-icon"
                 :mark="row.mark"
                 :size="12"
               />
-              <span
-                class="dev-list__name"
+              <UiText
+                :weight="row.unread ? 'bold' : (row.key === current ? 'semibold' : 'normal')"
+                truncate
                 :title="row.card ? null : (row.title || row.label)"
                 @dblclick.prevent="renamable && !row.fixed && startRename(row)"
-              >{{ row.label }}</span>
-              <!--
-                What the work needs and what the agent is doing, under the name, in the colour of
-                how much it needs the person. See workspace-status.ts.
-              -->
-              <span
-                v-if="row.detail || row.reserveDetail"
-                class="dev-list__detail"
-                :class="detailClass(row)"
               >
-                <span class="dev-list__detail-text">{{ row.detail }}</span>
-                <span
-                  v-if="row.unread"
-                  class="dev-list__new"
-                  title="Something happened on the pull request since you last spoke on it or opened it"
-                >new</span>
-              </span>
-            </span>
-            <!--
-              Said in words as well as in colour: a dot going red is not a message somebody reads,
-              and a spinner beside it shows the delete is doing work rather than stuck. Both go
-              when the row does.
-            -->
-            <span
+                {{ row.label }}
+              </UiText>
+            </Row>
+          </template>
+          <template
+            v-if="row.detail || row.unread"
+            #detail
+          >
+            <UiText
+              size="xs"
+              :tone="detailTone(row)"
+              truncate
+            >
+              {{ row.detail }}
+            </UiText>
+            <UiBadge
+              v-if="row.unread"
+              tone="accent"
+              size="xs"
+              title="Something happened on the pull request since you last spoke on it or opened it"
+            >
+              new
+            </UiBadge>
+          </template>
+          <template
+            v-if="isDeleting(row) || (renamable && !row.fixed && renaming !== row.key)"
+            #trail
+          >
+            <UiSpinner
               v-if="isDeleting(row)"
-              class="dev-list__deleting"
-            ><i class="icon icon-spinner icon-spin" /> Deleting</span>
-          </component>
-          <input
-            v-if="renaming === row.key"
-            :ref="`rename-${ row.key }`"
-            v-model="draft"
-            class="dev-list__rename"
-            type="text"
-            :aria-label="`Rename ${ row.label }`"
-            @keydown.enter.prevent="commitRename(row)"
-            @keydown.esc.prevent="renaming = ''"
-            @blur="commitRename(row)"
-            @click.stop
-          >
-          <button
-            v-if="renamable && !row.fixed && renaming !== row.key"
-            v-clean-tooltip="`Rename ${ row.label }`"
-            type="button"
-            class="dev-list__control dev-list__reveal dev-list__rename-btn"
-            :aria-label="`Rename ${ row.label }`"
-            @click.stop="startRename(row)"
-          >
-            <i class="icon icon-edit" />
-          </button>
-        </li>
+              size="sm"
+              label="Deleting"
+            />
+            <UiIconButton
+              v-if="renamable && !row.fixed && renaming !== row.key"
+              v-clean-tooltip="`Rename ${ row.label }`"
+              icon="icon-edit"
+              size="sm"
+              :aria-label="`Rename ${ row.label }`"
+              @click.stop="startRename(row)"
+            />
+          </template>
+        </UiNavItem>
       </template>
 
-      <li
+      <Box
         v-if="!anyRows"
-        class="dev-list__empty"
+        pad="2"
       >
-        {{ empty }}
-      </li>
-    </ul>
-    <!--
-      The row the pointer is on, in the card every list in this product uses (HoverCard).
-
-      The delete is in here rather than on the row, and there is still no confirm step: the
-      moment it is pressed the row goes red and says it is deleting (see isDeleting and the row
-      classes above), which is both the acknowledgement and the progress. A delete that has
-      visibly started and is visibly working does not need to have been confirmed first.
-    -->
+        <UiText
+          size="sm"
+          tone="muted"
+        >
+          {{ empty }}
+        </UiText>
+      </Box>
+    </Stack>
     <HoverCard
       v-if="card"
       :card="card"
@@ -487,410 +523,17 @@ export default {
         v-if="canDelete(card.item)"
         #actions
       >
-        <button
-          type="button"
-          class="dev-list__control dev-list__delete"
+        <UiButton
+          variant="tertiary"
+          size="small"
+          left-icon="icon-trash"
           :aria-label="`Delete ${ card.item.label }`"
           @click="removeFromCard(card.item)"
         >
-          <i class="icon icon-trash" /> Delete
-        </button>
+          Delete
+        </UiButton>
       </template>
     </HoverCard>
-  </section>
+  </Box>
 </template>
-
-<style lang="scss" scoped>
-  $row-height: var(--dev-row);
-  $pad-l:      var(--dev-nav-pad-l);
-  $pad-r:      var(--dev-nav-pad-r);
-  $glyph:      var(--dev-row-glyph);
-  $gap:        var(--dev-nav-gap);
-  $control:    var(--dev-nav-action);
-
-  .dev-list {
-    // The rule between two stacked lists, and only between them. It used to be a border on every
-    // heading, which is the same thing as long as a list is one of several in a column: on its
-    // own, under something that already draws a line (a tab strip, a page header), it is a second
-    // line a pixel below the first.
-    & + & {
-      border-top: 1px solid var(--nav-border, var(--border));
-    }
-
-    ul {
-      margin:     0;
-      padding:    0;
-      list-style: none;
-    }
-
-    // The heading is NavHead's now (same box, same insets, same three columns); what is left
-    // here is the row, on the exact same three-column grid.
-    &__row {
-      display:       flex;
-      align-items:   center;
-      box-sizing:    border-box;
-      width:         100%;
-      height:        $row-height;
-      margin:        0;
-      padding:       0 $pad-r 0 $pad-l;
-    }
-
-    // Centered in the shared leading glyph rail so every status dot shares one vertical centerline
-    // across Workspaces, Ranchers and section headings.
-    &__glyph {
-      display:         inline-flex;
-      align-items:     center;
-      justify-content: center;
-      flex:            0 0 $glyph;
-      width:           $glyph;
-      margin-right:    $gap;
-    }
-
-    // One colour for every name, whatever state it is in: a stopped workspace is still one whose
-    // name you are trying to read. State is the dot's job and only the dot's.
-    //
-    // The reset is here rather than only on the link, because a row without a route is a BUTTON
-    // and the shell gives every one of those a border, a background and a 40px minimum height.
-    &__link {
-      display:         flex;
-      align-items:     center;
-      flex:            1 1 auto;
-      min-width:       0;
-      height:          100%;
-      min-height:      0;
-      margin:          0;
-      padding:         0;
-      border:          none;
-      background:      transparent;
-      color:           var(--body-text);
-      font-family:     inherit;
-      font-size:       14px;
-      line-height:     16px;
-      text-align:      left;
-      text-decoration: none;
-      appearance:      none;
-      cursor:          pointer;
-
-      &:hover,
-      &:focus {
-        text-decoration: none;
-      }
-    }
-
-    &__row {
-      .icon-dot {
-        font-size:   8px;
-        line-height: 1;
-      }
-
-      &:hover {
-        background: var(--nav-hover, var(--accent-btn));
-      }
-
-      // Selected is a background and a weight, not a colour. Rancher's own nav pairs
-      // --active-nav with --on-active, but only the second is defined in every theme here, and
-      // taking one without the other is how a selected row ends up white on white.
-      &--current {
-        background: var(--nav-hover, var(--accent-btn));
-
-        .dev-list__link {
-          font-weight: 600;
-        }
-      }
-    }
-
-    // The state dot, pulled toward the body text until it is legible on the body background.
-    //
-    // Rancher's state colours are not theme-aware: --success is rgb(0, 112, 50) in both themes,
-    // and only the background moves, so on the dark nav it measures 2.36:1 where a graphical
-    // object needs 3:1. --error and --primary have the same problem. There is no token to switch
-    // to either: the click-badge family is white for error and info in both themes, and the gauge
-    // colours are a different vocabulary.
-    //
-    // So the state colour is kept and mixed toward --body-text, which is the one colour each
-    // theme guarantees against its own background. In dark that lightens it, in light it deepens
-    // it, and the direction is right in both without this file knowing which theme it is in or
-    // inventing a colour of its own. A browser without color-mix ignores the declaration and gets
-    // the state colour unchanged, which is where this started.
-    // currentColor in a `color` declaration is the inherited value, so this is the state colour
-    // the span carries (text-success and the rest) mixed toward the theme's body text, rather
-    // than a second copy of Rancher's palette written out here.
-  // A row on its way out: dimmed, pulsing, and plainly not a row to press again. The pulse is
-  // what says "working" rather than "stuck" - a static red row could be either.
-  &__link--deleting {
-    animation: dev-list-deleting 1.4s ease-in-out infinite;
-  }
-
-  &__deleting {
-    flex:           0 0 auto;
-    display:        inline-flex;
-    align-items:    center;
-    gap:            4px;
-    margin-left:    auto;
-    padding-right:  $gap;
-    color:          var(--error);
-    font-size:      11px;
-    letter-spacing: 0.02em;
-    white-space:    nowrap;
-  }
-
-  &__dot .icon-dot {
-      // The disc is the exact colour of its state or status - the same token the label beside it
-      // uses - so the two read as one status. It used to be softened 45% toward the body text,
-      // which left the disc a paler shade than its label; that gap is the mismatch this removes.
-      color: inherit;
-    }
-
-    // The dot coloured by a status tone, matched to the detail line beneath it. The canonical
-    // status palette (workspace-status Tone), so every status disk in the product reads the same.
-    &__dot--green     { color: var(--status-done); }
-    // The one dot that is allowed to be loud: see --status-asking.
-    &__dot--asking    { color: var(--status-asking); }
-    &__dot--attention { color: var(--status-input); }
-    &__dot--waiting   { color: var(--status-waiting); }
-    &__dot--working   { color: var(--status-working); }
-    &__dot--muted     { color: var(--status-idle); }
-
-    // The lifecycle discs come from Rancher's own state colours as text-* classes (a workspace
-    // with no status yet, stopped, error, a delete in progress). Soften those to the same palette
-    // so every disc in the list is drawn in the pastel, never the raw state colour.
-    &__dot.text-success .icon-dot { color: var(--status-done); }
-    &__dot.text-warning .icon-dot { color: var(--status-input); }
-    &__dot.text-info    .icon-dot { color: var(--status-info); }
-    &__dot.text-error   .icon-dot { color: var(--status-error); }
-    &__dot.text-muted   .icon-dot { color: var(--status-idle); }
-
-    // The name, truncated rather than wrapped: a row is one line and a workspace name can be
-    // forty characters. It shrinks before the control does, so a long name never runs under it.
-    &__text {
-      display:        flex;
-      flex-direction: column;
-      min-width:      0;
-      flex:           1 1 auto;
-      line-height:    1.25;
-    }
-
-    &__row-icon {
-      flex:         0 0 auto;
-      margin-right: 6px;
-      color:        var(--muted);
-      opacity:      .9;
-    }
-
-    &__name {
-      overflow:      hidden;
-      text-overflow: ellipsis;
-      white-space:   nowrap;
-    }
-
-    &__detail {
-      display:       flex;
-      align-items:   center;
-      gap:           5px;
-      overflow:      hidden;
-      text-overflow: ellipsis;
-      white-space:   nowrap;
-      font-size:     11px;
-      line-height:   1;
-      color:         var(--muted);
-      // Reserve the line even before the status has loaded, so the name above does not jump down
-      // when it arrives. A workspace row asks for this from the moment it appears (reserveDetail).
-      min-height:    13px;
-
-      .icon {
-        font-size:   10px;
-        // Centre the glyph on the text: align-items handles the box, line-height:1 drops the
-        // icon font's own vertical padding that made it sit high.
-        line-height: 1;
-      }
-
-      // The same colour as the dot above it, so a row reads as one status rather than as a
-      // coloured disc beside a grey sentence. These rules were written once under
-      // `&__detail-text`, which compiles to a class nothing sets (detailClass emits
-      // `dev-list__detail--<tone>`), so the line has been grey whatever the tone said since the
-      // day it was added. `muted` keeps the base colour and needs no rule of its own.
-      &--green     { color: var(--status-done); }
-      &--asking    { color: var(--status-asking); }
-      &--attention { color: var(--status-input); }
-      &--waiting   { color: var(--status-waiting); }
-      &--working   { color: var(--status-working); }
-    }
-
-    // The stage's own words, truncated rather than wrapped: a row is one line.
-    &__detail-text {
-      overflow:      hidden;
-      text-overflow: ellipsis;
-      white-space:   nowrap;
-      min-width:     0;
-    }
-
-    &__row--tall {
-      height:         auto;
-      min-height:     var(--dev-row-tall);
-      padding-top:    var(--dev-space-2);
-      padding-bottom: var(--dev-space-2);
-    }
-
-    // The right-hand control of either row: one box, one column, one place.
-    //
-    // `min-height` as well as `height`, because one of the shell's global BUTTON rules sets a
-    // 40px minimum and a minimum beats a height. Without it the row's delete is a 22x40 box
-    // against the section's 22x22 plus, and the two rails stop lining up.
-    &__control {
-      display:         flex;
-      align-items:     center;
-      justify-content: center;
-      flex:            0 0 $control;
-      width:           $control;
-      height:          $control;
-      min-height:      $control;
-      padding:         0;
-      border:          none;
-      border-radius:   var(--dev-r-ctl);
-      background:      transparent;
-      color:           var(--muted);
-      cursor:          pointer;
-
-      .icon {
-        font-size: 12px;
-      }
-    }
-
-    // The create control, outlined so it reads as a button rather than as another row icon.
-    //
-    // Both colours here are foreground tokens rather than --primary and --border, and that is
-    // the point: --primary on the nav background is 2.93:1 in dark, and --border is about 1.4:1
-    // in both themes, which is a control nobody can see with a glyph nobody can read. --muted
-    // and --body-text are the two colours this nav already uses for text, so they are legible on
-    // it by construction.
-    &__control--bordered {
-      border: 1px solid var(--muted);
-      color:  var(--body-text);
-
-      &:hover {
-        background: var(--nav-hover, var(--accent-btn));
-      }
-    }
-
-    // Quiet until you are on the thing it acts on, and always there for a keyboard. Opacity
-    // rather than display, so the row's layout is the same whether it is showing or not.
-    &__reveal {
-      opacity: 0;
-
-      &:focus-visible {
-        opacity: 1;
-      }
-    }
-
-    // On the row the control acts on, rather than anywhere in the list: in the sidebar a list
-    // is as tall as its rows, so "the list" and "this row" are nearly the same place, but in
-    // the conversations column it fills a 210px column and the control showed whenever the
-    // pointer was anywhere in it.
-    &__row:hover &__reveal {
-      opacity: 1;
-    }
-
-    // The name, as an input, in the room the name had.
-    &__rename {
-      flex:       1 1 auto;
-      min-width:  0;
-      height:     24px;
-      margin:     0 $gap 0 0;
-      padding:    0 6px;
-      font-size:  14px;
-    }
-
-    &__rename-btn {
-      &:hover,
-      &:focus-visible {
-        opacity: 1;
-        color:   var(--dev-accent);
-      }
-    }
-
-    // The delete, which lives in the row's card (see HoverCard): wide enough for the word
-    // beside the glyph, since in a card there is room to say what the button does.
-    &__delete {
-      width:       auto;
-      gap:         var(--dev-space-2);
-      padding:     0 var(--dev-space-2);
-      opacity:     1;
-      white-space: nowrap;
-
-      &:hover,
-      &:focus-visible {
-        opacity: 1;
-        color:   var(--error);
-      }
-    }
-
-    // The confirm step: a small destructive button that says the word rather than a glyph. It
-    // is always visible (no reveal-on-hover) because it only exists for the moment between the
-    // trash icon being pressed and the delete happening, and a confirm you have to hover to
-    // find is a confirm nobody completes.
-    /*
-     * A group heading inside the list, aligned on the exact same three-column grid as NavHead
-     * and the rows under it: subtle glyph in the leading rail, quiet uppercase label at the
-     * shared text edge.
-     */
-    &__subhead {
-      display:        flex;
-      align-items:    center;
-      gap:            $gap;
-      padding:        var(--dev-space-3) $pad-r var(--dev-space-1) $pad-l;
-      color:          var(--muted);
-      font-size:      10px;
-      font-weight:    600;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-
-      &:first-child { padding-top: var(--dev-space-2); }
-
-      // Clear air above subsequent groups so they read as distinct sections without needing
-      // extra indentation or guide lines.
-      .dev-list__row + & { padding-top: var(--dev-space-4); }
-    }
-
-    &__subhead-glyph {
-      display:         inline-flex;
-      align-items:     center;
-      justify-content: center;
-      flex:            0 0 $glyph;
-      width:           $glyph;
-      font-size:       11px;
-      opacity:         .75;
-    }
-
-    &__empty {
-      padding:   0 $pad-r var(--dev-space-2) calc(#{$pad-l} + #{$glyph} + #{$gap});
-      color:     var(--muted);
-      font-size: 12px;
-    }
-  }
-@keyframes dev-list-deleting {
-  0%, 100% { opacity: 0.85; }
-  50%      { opacity: 0.4; }
-}
-
-/*
- * Something you have not seen: the name in full weight and a word beside the stage, rather than
- * one more colour - the dot's colour already says whether the work is waiting on you, and this
- * says something different, that it moved while you were not looking.
- */
-.dev-list__row--unread .dev-list__name { font-weight: 700; color: var(--body-text); }
-
-.dev-list__new {
-  margin-left:    6px;
-  padding:        0 5px;
-  border-radius:  var(--dev-r-xs, 3px);
-  background:     var(--link);
-  color:          var(--body-bg, #fff);
-  font-size:      10px;
-  font-weight:    700;
-  line-height:    15px;
-  letter-spacing: .03em;
-  text-transform: uppercase;
-  vertical-align: 1px;
-}
-</style>
 

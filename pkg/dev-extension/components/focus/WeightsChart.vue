@@ -24,6 +24,9 @@ import { computed } from 'vue';
 import KindChip from './KindChip.vue';
 import type { WeightRow } from '../../focus';
 import type { FocusKind, CardDef } from '../../focus';
+import {
+  Box, Card, Divider, Row, Spacer, Stack, UiBadge, UiHeading, UiText,
+} from '../../ui';
 
 const props = defineProps<{
   rows: WeightRow[];
@@ -44,6 +47,14 @@ const BANDS = [
 
 /** Which card draws a rule, and therefore which hue the rule is drawn in. */
 const kindOf = (id: string): FocusKind => props.cards.find((card) => (card.rules || []).includes(id))?.kind || 'signal';
+
+const kindTone: Record<FocusKind, string> = {
+  review:   'accent',
+  issue:    'attention',
+  agent:    'working',
+  question: 'asking',
+  signal:   'waiting',
+};
 
 /**
  * The rules, in their bands.
@@ -93,237 +104,97 @@ function nudge(row: WeightRow, by: number) {
 </script>
 
 <template>
-  <div class="wc">
+  <Stack gap="5">
     <!--
       What the ranking is doing right now, at the top: the three things it has put first. Change
       a weight and this is where you see what it did - which is the only honest way to show the
       effect of a number nobody can feel.
     -->
-    <section v-if="top.length" class="wc__top">
-      <h3 class="wc__head">At the top right now</h3>
-      <ol class="wc__list">
-        <li v-for="(item, n) in top" :key="item.what" class="wc__item" :class="`wc__item--${ item.kind }`">
-          <span class="wc__rank">{{ n + 1 }}</span>
-          <span class="wc__item-text">
-            <span class="wc__item-title">{{ item.title || item.what }}</span>
-            <span class="wc__item-needs">{{ item.needs }}</span>
-          </span>
-          <span class="wc__item-score">{{ item.score }}</span>
-        </li>
-      </ol>
-    </section>
+    <Box v-if="top.length" as="section">
+      <Stack gap="2">
+        <UiHeading :level="5" tone="muted">At the top right now</UiHeading>
+        <Stack gap="1">
+          <Card v-for="(item, n) in top" :key="item.what" row pad="2" gap="3">
+            <UiText size="xs" tone="muted">{{ n + 1 }}</UiText>
+            <Stack gap="1" fill>
+              <UiText size="sm" truncate>{{ item.title || item.what }}</UiText>
+              <UiText size="xs" tone="muted" truncate>{{ item.needs }}</UiText>
+            </Stack>
+            <UiText size="sm" weight="semibold" :tone="kindTone[item.kind]">{{ item.score }}</UiText>
+          </Card>
+        </Stack>
+      </Stack>
+    </Box>
 
-    <p class="wc__note">
-      <strong>{{ holding }}</strong> waiting, ranked by <strong>{{ rows.length }}</strong> rules.
+    <UiText as="p" size="xs" tone="muted">
+      <UiText weight="bold">{{ holding }}</UiText> waiting, ranked by <UiText weight="bold">{{ rows.length }}</UiText> rules.
       <template v-if="changed">{{ changed }} changed from what shipped.</template>
       <template v-else>None of them changed from what shipped.</template>
-    </p>
+    </UiText>
 
-    <section v-for="band in banded" :key="band.id" class="wc__band">
-      <header class="wc__band-head">
-        <h3 class="wc__head">{{ band.label }}</h3>
-        <span class="wc__band-range">{{ band.from }}+</span>
-      </header>
-      <p class="wc__band-about">{{ band.about }}</p>
+    <Box v-for="band in banded" :key="band.id" as="section">
+      <Stack gap="2">
+        <Row gap="2" align="baseline">
+          <UiHeading :level="5" tone="muted">{{ band.label }}</UiHeading>
+          <Spacer />
+          <UiText size="xs" tone="muted">{{ band.from }}+</UiText>
+        </Row>
+        <UiText as="p" size="xs" tone="muted">{{ band.about }}</UiText>
 
-      <div
-        v-for="row in band.rows"
-        :key="row.id"
-        class="rule"
-        :class="[`rule--${ kindOf(row.id) }`, { 'rule--idle': !row.count }]"
-      >
-        <div class="rule__line">
-          <span class="rule__label">{{ row.label }}</span>
-          <span v-if="row.count" class="u-badge u-badge--kind">{{ row.count }} waiting</span>
-          <span class="rule__score" :class="{ 'rule__score--moved': row.score !== row.shipped }">{{ row.score }}</span>
-        </div>
+        <Stack gap="3">
+          <template v-for="row in band.rows" :key="row.id">
+            <Divider />
+            <Stack gap="1">
+              <Row gap="2" align="baseline">
+                <UiText size="sm" :tone="row.count ? 'default' : 'muted'">{{ row.label }}</UiText>
+                <UiBadge v-if="row.count" :tone="kindTone[kindOf(row.id)]" size="xs">{{ row.count }} waiting</UiBadge>
+                <Spacer />
+                <UiText size="sm" :tone="row.score !== row.shipped ? 'accent' : 'muted'">{{ row.score }}</UiText>
+              </Row>
 
-        <!--
-          The bar is the control: pressing anywhere on it sets the weight, and the arrow keys
-          move it by one. A notch marks what it shipped as, once the two differ.
-        -->
-        <div
-          class="rule__track"
-          role="slider"
-          tabindex="0"
-          :aria-label="`${ row.label }: ${ row.score }`"
-          :aria-valuenow="row.score"
-          aria-valuemin="0"
-          aria-valuemax="100"
-          @mousedown.prevent="drag(row, $event)"
-          @keydown.left.prevent="nudge(row, -1)"
-          @keydown.right.prevent="nudge(row, 1)"
-          @keydown.down.prevent="nudge(row, -5)"
-          @keydown.up.prevent="nudge(row, 5)"
-        >
-          <span class="rule__fill" :style="{ width: `${ row.score }%` }" />
-          <span
-            v-if="row.score !== row.shipped"
-            class="rule__shipped"
-            :style="{ left: `${ row.shipped }%` }"
-            :title="`Shipped at ${ row.shipped }`"
-          />
-          <span class="rule__knob" :style="{ left: `${ row.score }%` }" />
-        </div>
+              <!--
+                The bar is the control: pressing anywhere on it sets the weight, and the arrow keys
+                move it by one. A notch marks what it shipped as, once the two differ.
+              -->
+              <Box
+                pad="2"
+                tone="sunk"
+                bordered
+                radius="ctl"
+                role="slider"
+                tabindex="0"
+                :aria-label="`${ row.label }: ${ row.score }`"
+                :aria-valuenow="row.score"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                @mousedown.prevent="drag(row, $event)"
+                @keydown.left.prevent="nudge(row, -1)"
+                @keydown.right.prevent="nudge(row, 1)"
+                @keydown.down.prevent="nudge(row, -5)"
+                @keydown.up.prevent="nudge(row, 5)"
+              >
+                <Row gap="2" align="center">
+                  <UiBadge :tone="kindTone[kindOf(row.id)]" size="xs">{{ row.score }} / 100</UiBadge>
+                  <UiText
+                    v-if="row.score !== row.shipped"
+                    size="xs"
+                    tone="muted"
+                    :title="`Shipped at ${ row.shipped }`"
+                  >Shipped at {{ row.shipped }}</UiText>
+                </Row>
+              </Box>
 
-        <p class="rule__about">{{ row.about }}</p>
-      </div>
-    </section>
+              <UiText as="p" size="xs" tone="muted">{{ row.about }}</UiText>
+            </Stack>
+          </template>
+        </Stack>
+      </Stack>
+    </Box>
 
     <!-- The hues, once, so the bars above do not have to say what they mean one by one. -->
-    <footer class="wc__legend">
+    <Divider />
+    <Row gap="2" wrap>
       <KindChip v-for="kind in (['question', 'review', 'agent', 'issue', 'signal'] as FocusKind[])" :key="kind" :kind="kind" size="sm" />
-    </footer>
-  </div>
+    </Row>
+  </Stack>
 </template>
-
-<style scoped>
-.wc { display: flex; flex-direction: column; gap: var(--s5); }
-
-.wc__head {
-  color: var(--text-muted);
-  font-size: var(--t-xs);
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.wc__note { color: var(--text-muted); font-size: var(--t-xs); }
-.wc__note strong { color: var(--text); font-variant-numeric: tabular-nums; }
-
-/* ── The live top of the queue ─────────────────────────────────────────────────────────────── */
-.wc__top { display: flex; flex-direction: column; gap: var(--s2); }
-.wc__list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
-
-.wc__item {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: center;
-  gap: var(--s3);
-  padding: 6px var(--s3);
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--kind-c);
-  border-radius: var(--r-sm);
-  background: var(--surface-sunk);
-}
-
-.wc__rank { color: var(--text-faint); font-size: var(--t-xs); font-variant-numeric: tabular-nums; }
-.wc__item-text { display: flex; flex-direction: column; min-width: 0; }
-.wc__item-title { color: var(--text); font-size: var(--t-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wc__item-needs { color: var(--text-muted); font-size: var(--t-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wc__item-score { color: var(--kind-c); font-size: var(--t-sm); font-weight: 650; font-variant-numeric: tabular-nums; }
-
-.wc__item--review   { --kind-c: var(--kind-review); }
-.wc__item--issue    { --kind-c: var(--kind-issue); }
-.wc__item--agent    { --kind-c: var(--kind-agent); }
-.wc__item--question { --kind-c: var(--kind-question); }
-.wc__item--signal   { --kind-c: var(--kind-signal); }
-
-/* ── A band of rules ──────────────────────────────────────────────────────────────────────── */
-/* No gap: each rule carries its own space and its own rule-off, so every division between two
-   of them measures the same. With a gap as well, the first one after the band's heading sat
-   8px further down than the rest. */
-.wc__band { display: flex; flex-direction: column; }
-.wc__band-head { display: flex; align-items: baseline; gap: var(--s2); margin-bottom: 2px; }
-
-.wc__band-range {
-  margin-left: auto;
-  color: var(--text-faint);
-  font-size: var(--t-xs);
-  font-variant-numeric: tabular-nums;
-}
-
-.wc__band-about { margin: 0 0 var(--s2); color: var(--text-muted); font-size: var(--t-xs); }
-
-/* ── One rule ─────────────────────────────────────────────────────────────────────────────── */
-.rule {
-  padding: var(--s3) 0;
-  border-top: 1px solid var(--border);
-}
-
-/*
- * Idle, not invisible. At 0.45 the label and its description were below the point where the
- * text could be read at all, and "this rule is holding nothing right now" is worth saying
- * quietly rather than by making the row illegible.
- */
-.rule--idle { opacity: 0.7; }
-.rule__line { display: flex; align-items: baseline; gap: var(--s2); }
-.rule__label { color: var(--text); font-size: var(--t-sm); }
-
-
-.rule__score {
-  margin-left: auto;
-  color: var(--text-muted);
-  font-size: var(--t-sm);
-  font-variant-numeric: tabular-nums;
-}
-
-.rule__score--moved { color: var(--accent); }
-
-.rule__track {
-  position: relative;
-  display: flex;
-  align-items: center;
-  /* The row is the control, not the bar in it: 30px is the smallest thing this view asks
-     anybody to hit, and a 10px bar is a 10px target. */
-  height: 30px;
-  margin: 2px 0;
-  cursor: ew-resize;
-}
-
-.rule__track::before {
-  content: '';
-  position: absolute;
-  inset: 10px 0;
-  border-radius: var(--r-pill);
-  background: var(--surface-raised);
-}
-
-.rule__track:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }
-
-.rule__fill {
-  position: absolute;
-  inset: 10px auto 10px 0;
-  border-radius: var(--r-pill);
-  background: linear-gradient(90deg, color-mix(in srgb, var(--kind-c) 45%, transparent), var(--kind-c));
-}
-
-.rule__knob {
-  position: absolute;
-  top: 50%;
-  width: 14px;
-  height: 14px;
-  border: 2px solid var(--ground);
-  border-radius: var(--r-pill);
-  background: var(--kind-c);
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-}
-
-/* What it shipped as, left on the bar: the only place "what did I change" can be read. */
-.rule__shipped {
-  position: absolute;
-  top: 7px;
-  bottom: 7px;
-  width: 2px;
-  background: var(--text-faint);
-  transform: translateX(-50%);
-  pointer-events: none;
-}
-
-.rule__about { margin: 0; color: var(--text-muted); font-size: var(--t-xs); }
-
-.rule--review   { --kind-c: var(--kind-review); }
-.rule--issue    { --kind-c: var(--kind-issue); }
-.rule--agent    { --kind-c: var(--kind-agent); }
-.rule--question { --kind-c: var(--kind-question); }
-.rule--signal   { --kind-c: var(--kind-signal); }
-
-.wc__legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s2);
-  padding-top: var(--s3);
-  border-top: 1px solid var(--border);
-}
-</style>

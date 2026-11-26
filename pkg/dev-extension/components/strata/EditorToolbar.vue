@@ -2,6 +2,9 @@
 /** Strata's formatting row: marks, lists, quote, code and a picture. Kept from Strata as it was. */
 import type { Editor } from '@tiptap/core';
 import { S } from '../../strata/editor/icons';
+import {
+  Box, Divider, Row, UiChip, UiText
+} from '../../ui';
 
 const props = defineProps<{
   editor: Editor | undefined;
@@ -149,100 +152,67 @@ const tableTools: { id: string; svg: string; title: string; action: () => void }
 </script>
 
 <template>
-  <div
-    class="strata-toolbar"
+  <Box
+    scroll="x"
     role="toolbar"
     aria-label="Formatting"
     data-testid="strata-toolbar"
   >
-    <template
-      v-for="(tool, i) in tools"
-      :key="i"
+    <Row
+      gap="2"
+      align="center"
     >
-      <div
-        v-if="tool.sep"
-        class="strata-toolbar__sep"
-      />
-      <button
-        v-else
-        type="button"
-        class="strata-toolbar__btn"
-        :class="{ 'strata-toolbar__btn--on': tool.isActive?.() }"
-        :title="tool.title + (tool.shortcut ? ` (${ tool.shortcut })` : '')"
-        :aria-label="tool.title"
-        :aria-pressed="tool.isActive ? !!tool.isActive() : undefined"
-        :data-testid="`strata-tool-${ tool.title.toLowerCase().replace(/\s+/g, '-') }`"
-        @pointerdown.prevent
-        @mousedown.prevent
-        @click="tool.action"
-        v-html="tool.svg"
-      />
-    </template>
-    <template v-if="inTable()">
-      <div class="strata-toolbar__sep" />
-      <button
-        v-for="tool in tableTools"
-        :key="tool.id"
-        type="button"
-        class="strata-toolbar__btn"
-        :title="tool.title"
-        :aria-label="tool.title"
-        :data-testid="`strata-table-${ tool.id }`"
-        @pointerdown.prevent
-        @mousedown.prevent
-        @click="tool.action"
-        v-html="tool.svg"
-      />
-    </template>
-  </div>
+      <template
+        v-for="(tool, i) in tools"
+        :key="i"
+      >
+        <Divider
+          v-if="tool.sep"
+          orientation="vertical"
+          space="1"
+        />
+        <UiChip
+          v-else
+          size="xs"
+          icon-only
+          :selected="!!tool.isActive?.()"
+          :title="tool.title + (tool.shortcut ? ` (${ tool.shortcut })` : '')"
+          :aria-label="tool.title"
+          :aria-pressed="tool.isActive ? !!tool.isActive() : undefined"
+          :data-testid="`strata-tool-${ tool.title.toLowerCase().replace(/\s+/g, '-') }`"
+          @pointerdown.prevent
+          @mousedown.prevent
+          @click="tool.action"
+        >
+          <UiText
+            as="span"
+            v-html="tool.svg"
+          />
+        </UiChip>
+      </template>
+      <template v-if="inTable()">
+        <Divider
+          orientation="vertical"
+          space="1"
+        />
+        <UiChip
+          v-for="tool in tableTools"
+          :key="tool.id"
+          size="xs"
+          icon-only
+          :title="tool.title"
+          :aria-label="tool.title"
+          :data-testid="`strata-table-${ tool.id }`"
+          @pointerdown.prevent
+          @mousedown.prevent
+          @click="tool.action"
+        >
+          <UiText
+            as="span"
+            v-html="tool.svg"
+          />
+        </UiChip>
+      </template>
+    </Row>
+  </Box>
 </template>
-
-<style lang="scss" scoped>
-.strata-toolbar {
-  display:         flex;
-  align-items:     center;
-  gap:             var(--dev-space-3);
-  padding:         var(--dev-space-3) 0;
-  overflow-x:      auto;
-  overflow-y:      hidden;
-  flex-shrink:     0;
-  scrollbar-width: none;
-
-  &::-webkit-scrollbar { display: none; }
-
-  &__btn {
-    display:         inline-flex;
-    flex-shrink:     0;
-    align-items:     center;
-    justify-content: center;
-    width:           var(--dev-control);
-    height:          var(--dev-control);
-    min-height:      0;
-    padding:         0;
-    border:          1px solid var(--border);
-    border-radius:   var(--r-sm);
-    background:      var(--body-bg);
-    color:           var(--body-text);
-    line-height:     1;
-    cursor:          pointer;
-
-    :deep(svg) { width: 14px; height: 14px; }
-
-    &:hover { border-color: var(--dev-accent); }
-
-    &--on {
-      border-color: var(--dev-accent);
-      background:   color-mix(in srgb, var(--dev-accent) 14%, transparent);
-      color:        var(--dev-accent);
-    }
-  }
-
-  &__sep {
-    flex-shrink: 0;
-    width:       1px;
-    height:      18px;
-    margin:      0 var(--dev-space-1);
-    background:  var(--border);
-  }
-}
-</style>

@@ -11,11 +11,29 @@
 // So an attachment may carry its own `url`, and `pr` is only needed by the half that does not.
 import { artifactUrl, devApiUrl } from '../../reviews';
 import ArtifactViewer from './ArtifactViewer.vue';
+import {
+  Row,
+  Stack,
+  UiButton,
+  UiIcon,
+  UiIconButton,
+  UiImage,
+  UiText,
+} from '../../ui';
 
 export default {
   name: 'CommentAttachments',
 
-  components: { ArtifactViewer },
+  components: {
+    ArtifactViewer,
+    Row,
+    Stack,
+    UiButton,
+    UiIcon,
+    UiIconButton,
+    UiImage,
+    UiText,
+  },
 
   emits: ['remove'],
 
@@ -95,61 +113,84 @@ export default {
 </script>
 
 <template>
-  <div
+  <Stack
     v-if="attachments.length"
-    class="cattach"
+    :gap="2"
   >
-    <div
+    <Row
       v-for="a in attachments"
       :key="a.path"
-      class="cattach__row"
+      :gap="3"
+      align="center"
+      wrap
     >
-      <button
-        type="button"
-        class="cattach__thumb"
+      <UiButton
+        variant="tertiary"
+        size="small"
         :title="a.path"
         :disabled="!there(a)"
         @click="toggle(a.path)"
       >
-        <img
+        <UiImage
           v-if="a.kind === 'image' && there(a)"
           :src="url(a)"
           :alt="a.name"
+          fit="cover"
+          width="56px"
+          height="34px"
+          radius="xs"
           loading="lazy"
-        >
-        <span
+        />
+        <UiIcon
           v-else
-          class="cattach__icon"
-        >{{ a.kind === 'video' ? '▶' : '◧' }}</span>
-      </button>
-      <button
-        type="button"
-        class="cattach__meta"
+          :name="a.kind === 'video' ? 'icon-play' : 'icon-file'"
+          size="sm"
+        />
+      </UiButton>
+      <UiButton
+        variant="tertiary"
+        size="small"
         :disabled="!there(a)"
         @click="toggle(a.path)"
       >
-        <span class="cattach__name">{{ a.name }}</span>
-        <span
-          v-if="a.caption"
-          class="cattach__caption"
-        >{{ a.caption }}</span>
-        <span
-          v-if="!there(a)"
-          class="cattach__missing"
-        >not found in the workspace</span>
-      </button>
-      <span class="cattach__hint">{{ says(a) }}</span>
-      <button
-        v-if="removable"
-        type="button"
-        class="cattach__remove"
-        :title="`Remove this attachment (the file stays in the workspace)`"
-        aria-label="Remove attachment"
-        @click.stop="remove(a.path)"
+        <Stack :gap="1">
+          <UiText
+            mono
+            truncate
+          >
+            {{ a.name }}
+          </UiText>
+          <UiText
+            v-if="a.caption"
+            size="xs"
+            tone="muted"
+          >
+            {{ a.caption }}
+          </UiText>
+          <UiText
+            v-if="!there(a)"
+            size="xs"
+            tone="error"
+          >
+            not found in the workspace
+          </UiText>
+        </Stack>
+      </UiButton>
+      <UiText
+        size="xs"
+        tone="muted"
       >
-        ×
-      </button>
-    </div>
+        {{ says(a) }}
+      </UiText>
+      <UiIconButton
+        v-if="removable"
+        icon="icon-close"
+        size="sm"
+        aria-label="Remove attachment"
+        title="Remove this attachment (the file stays in the workspace)"
+        @click.stop="remove(a.path)"
+      />
+    </Row>
 
     <!-- Opened over the page, in the viewer the agents' terminals use for a clicked path. -->
     <ArtifactViewer
@@ -159,105 +200,5 @@ export default {
       :caption="opened.caption || ''"
       @close="open = null"
     />
-  </div>
+  </Stack>
 </template>
-
-<style lang="scss" scoped>
-  .cattach {
-    display:        flex;
-    flex-direction: column;
-    gap:            var(--dev-space-2);
-    margin-top:     var(--dev-space-3);
-
-    &__row {
-      display:     flex;
-      align-items: center;
-      gap:         var(--dev-space-3);
-      font-size:   12px;
-    }
-
-    &__thumb {
-      width:         56px;
-      height:        34px;
-      flex-shrink:   0;
-      padding:       0;
-      border:        1px solid var(--pr-border);
-      border-radius: var(--r-sm);
-      background:    var(--pr-bg);
-      color:         var(--pr-muted);
-      cursor:        pointer;
-      overflow:      hidden;
-
-      img { width: 100%; height: 100%; object-fit: cover; display: block; }
-      &:hover:not(:disabled) { border-color: var(--pr-accent); }
-      &:disabled { cursor: default; opacity: 0.5; }
-    }
-
-    &__icon { font-size: 12px; }
-
-    &__meta {
-      flex:           1;
-      min-width:      0;
-      display:        flex;
-      flex-direction: column;
-      align-items:    flex-start;
-      gap:            var(--dev-space-1);
-      padding:        0;
-      border:         none;
-      background:     none;
-      font-family:    inherit;
-      font-size:      inherit;
-      color:          inherit;
-      text-align:     left;
-      cursor:         pointer;
-
-      &:disabled { cursor: default; }
-    }
-
-    &__name {
-      color:         var(--pr-text);
-      font-family:   monospace;
-      overflow:      hidden;
-      text-overflow: ellipsis;
-      white-space:   nowrap;
-      max-width:     100%;
-    }
-
-    &__caption { color: var(--pr-muted); }
-    &__missing { color: var(--pr-error); }
-
-    &__hint {
-      flex-shrink: 0;
-      color:       var(--pr-muted);
-      font-size:   11px;
-    }
-
-    &__remove {
-      flex:          none;
-      width:         22px;
-      height:        22px;
-      padding:       0;
-      border:        1px solid transparent;
-      border-radius: var(--dev-r-ctl);
-      background:    transparent;
-      color:         var(--pr-muted);
-      font-size:     13px;
-      line-height:   1;
-      cursor:        pointer;
-
-      &:hover { border-color: var(--pr-error); color: var(--pr-error); background: var(--pr-bg-2); }
-    }
-
-    &__preview {
-      video, img, iframe {
-        max-width:     100%;
-        max-height:    360px;
-        border-radius: var(--r-sm);
-        border:        1px solid var(--pr-border);
-        background:    var(--pr-bg);
-      }
-
-      iframe { width: 100%; height: 240px; }
-    }
-  }
-</style>

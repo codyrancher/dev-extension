@@ -24,9 +24,23 @@ import { liveReleaseView } from '../live-release.mjs';
 import { readReleaseRecord, clearReleasePin } from '../release-install';
 import { LIVE_FEED_EVERY_MS } from '../live-feed.mjs';
 import { DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE } from '../config/constants';
+import {
+  Box, Divider, Row, Stack, UiButton, UiDot, UiIcon, UiMenuItem, UiText,
+} from '../ui';
+
+const LIVE_DOT_TONE = {
+  live:   'accent',
+  ok:     'done',
+  busy:   'attention',
+  failed: 'error',
+};
 
 export default {
   name: 'LiveMenu',
+
+  components: {
+    Box, Divider, Row, Stack, UiButton, UiDot, UiIcon, UiMenuItem, UiText,
+  },
 
   /** `close`: something here took the person elsewhere (the live workspace's page), so the menu goes. */
   emits: ['close'],
@@ -203,6 +217,10 @@ export default {
       }
     },
 
+    liveDotTone(tone) {
+      return LIVE_DOT_TONE[tone] || 'muted';
+    },
+
     /** The owner's Clear: the pin off, as the person, so installs follow the version order from the next page load. */
     async unpin() {
       if (this.unpinning) {
@@ -225,277 +243,234 @@ export default {
 </script>
 
 <template>
-  <div
+  <Box
     v-if="view.show"
-    class="live-menu"
     data-testid="dev-menu-live"
     :data-kind="view.kind"
   >
-    <span class="live-menu__head">Live dev</span>
-    <div
-      class="live-menu__state"
-      data-testid="dev-menu-live-state"
-    >
-      <i
-        class="live-menu__dot"
-        :class="`live-menu__dot--${ view.tone }`"
-      />
-      <span class="live-menu__title">{{ view.title }}</span>
-    </div>
-    <span
-      v-if="view.detail"
-      class="live-menu__detail"
-      data-testid="dev-menu-live-detail"
-    >{{ view.detail }}</span>
-    <span
-      v-if="view.pin"
-      class="live-menu__pin"
-      :class="{ 'live-menu__pin--stops': view.pinStops }"
-      data-testid="dev-menu-live-pin"
-      :data-stops="String(view.pinStops)"
-    >{{ view.pin }}</span>
-    <span
-      v-if="fallbackReason"
-      class="live-menu__pin live-menu__pin--stops"
-      data-testid="dev-menu-live-fallback"
-    >Fell back to stable: {{ fallbackReason }}</span>
-    <span
-      v-if="backendNote"
-      class="live-menu__pin"
-      data-testid="dev-menu-live-backends"
-    >{{ backendNote }}</span>
-    <span
-      v-if="pinLine"
-      class="live-menu__pin live-menu__pin--stops"
-      data-testid="dev-menu-live-pin-now"
-    >{{ pinLine }}</span>
+    <Stack gap="1">
+      <Divider />
+      <Box
+        gutter
+        pad="2"
+      >
+        <Stack gap="2">
+          <UiText
+            size="xs"
+            weight="semibold"
+            tone="muted"
+          >
+            Live dev
+          </UiText>
+          <Row
+            gap="2"
+            align="center"
+            data-testid="dev-menu-live-state"
+          >
+            <UiDot :tone="liveDotTone(view.tone)" />
+            <UiText
+              size="sm"
+              truncate
+            >
+              {{ view.title }}
+            </UiText>
+          </Row>
+          <UiText
+            v-if="view.detail"
+            size="xs"
+            tone="muted"
+            data-testid="dev-menu-live-detail"
+          >
+            {{ view.detail }}
+          </UiText>
+          <UiText
+            v-if="view.pin"
+            size="xs"
+            :tone="view.pinStops ? 'attention' : 'muted'"
+            data-testid="dev-menu-live-pin"
+            :data-stops="String(view.pinStops)"
+          >
+            {{ view.pin }}
+          </UiText>
+          <UiText
+            v-if="fallbackReason"
+            size="xs"
+            tone="attention"
+            data-testid="dev-menu-live-fallback"
+          >
+            Fell back to stable: {{ fallbackReason }}
+          </UiText>
+          <UiText
+            v-if="backendNote"
+            size="xs"
+            tone="muted"
+            data-testid="dev-menu-live-backends"
+          >
+            {{ backendNote }}
+          </UiText>
+          <UiText
+            v-if="pinLine"
+            size="xs"
+            tone="attention"
+            data-testid="dev-menu-live-pin-now"
+          >
+            {{ pinLine }}
+          </UiText>
 
-    <!-- The release the runner is on (Phases 5b and 5c), when there is one: one line, and what is wrong with it. -->
-    <div
-      v-if="release.state !== 'idle'"
-      class="live-menu__release"
-      data-testid="dev-menu-live-release"
-      :data-state="release.state"
-    >
-      <div class="live-menu__state">
-        <i
-          class="live-menu__dot"
-          :class="`live-menu__dot--${ release.tone }`"
-        />
-        <span
-          class="live-menu__title"
-          data-testid="dev-menu-live-release-title"
-          :title="release.title"
-        >{{ release.title }}</span>
-      </div>
-      <span
-        v-if="release.detail"
-        class="live-menu__detail"
-        data-testid="dev-menu-live-release-detail"
-      >{{ release.detail }}</span>
-      <span
-        v-if="release.install"
-        class="live-menu__detail"
-        data-testid="dev-menu-live-release-install"
-      >{{ release.install }}</span>
-      <span
-        v-for="check in failingChecks"
-        :key="check.name"
-        class="live-menu__detail"
-        data-testid="dev-menu-live-release-check"
-        :data-check="check.name"
-      >{{ check.label }}: not yet{{ check.said ? ` · ${ check.said }` : '' }}</span>
-    </div>
-    <button
-      v-if="pinNow"
-      type="button"
-      class="live-menu__item"
-      data-testid="dev-menu-live-unpin"
-      :disabled="unpinning"
-      title="Take the release pin off: installs follow the version order from the next page load"
-      @click="unpin"
-    >
-      <i class="icon icon-close" /> {{ unpinning ? 'Clearing the pin…' : 'Clear the pin' }}
-    </button>
-    <span
-      v-if="pinError"
-      class="live-menu__pin live-menu__pin--stops"
-      role="alert"
-      data-testid="dev-menu-live-pin-error"
-    >{{ pinError }}</span>
-    <span
-      v-else-if="pinNote"
-      class="live-menu__pin"
-      data-testid="dev-menu-live-pin-note"
-    >{{ pinNote }}</span>
+          <Stack
+            v-if="release.state !== 'idle'"
+            gap="1"
+            data-testid="dev-menu-live-release"
+            :data-state="release.state"
+          >
+            <Row
+              gap="2"
+              align="center"
+            >
+              <UiDot :tone="liveDotTone(release.tone)" />
+              <UiText
+                size="sm"
+                truncate
+                data-testid="dev-menu-live-release-title"
+                :title="release.title"
+              >
+                {{ release.title }}
+              </UiText>
+            </Row>
+            <UiText
+              v-if="release.detail"
+              size="xs"
+              tone="muted"
+              data-testid="dev-menu-live-release-detail"
+            >
+              {{ release.detail }}
+            </UiText>
+            <UiText
+              v-if="release.install"
+              size="xs"
+              tone="muted"
+              data-testid="dev-menu-live-release-install"
+            >
+              {{ release.install }}
+            </UiText>
+            <UiText
+              v-for="check in failingChecks"
+              :key="check.name"
+              size="xs"
+              tone="muted"
+              data-testid="dev-menu-live-release-check"
+              :data-check="check.name"
+            >
+              {{ check.label }}: not yet{{ check.said ? ` · ${ check.said }` : '' }}
+            </UiText>
+          </Stack>
+          <UiButton
+            v-if="pinNow"
+            variant="tertiary"
+            size="small"
+            left-icon="icon-close"
+            data-testid="dev-menu-live-unpin"
+            :disabled="unpinning"
+            title="Take the release pin off: installs follow the version order from the next page load"
+            @click="unpin"
+          >
+            {{ unpinning ? 'Clearing the pin…' : 'Clear the pin' }}
+          </UiButton>
+          <UiText
+            v-if="pinError"
+            size="xs"
+            tone="attention"
+            role="alert"
+            data-testid="dev-menu-live-pin-error"
+          >
+            {{ pinError }}
+          </UiText>
+          <UiText
+            v-else-if="pinNote"
+            size="xs"
+            tone="muted"
+            data-testid="dev-menu-live-pin-note"
+          >
+            {{ pinNote }}
+          </UiText>
+        </Stack>
+      </Box>
 
-    <button
-      v-if="has('switch')"
-      type="button"
-      class="live-menu__item"
-      data-testid="dev-menu-live-switch"
-      title="This tab runs the live build after one reload. Back to stable, here or on the Live badge, undoes it."
-      @click="switchHere"
-    >
-      <i class="icon icon-refresh" /> Switch this tab to live
-    </button>
-    <button
-      v-if="has('open')"
-      type="button"
-      class="live-menu__item"
-      data-testid="dev-menu-live-open"
-      @click="openTab"
-    >
-      <i class="icon icon-external-link" /> Open live tab
-    </button>
-    <button
-      v-if="has('reload')"
-      type="button"
-      class="live-menu__item"
-      data-testid="dev-menu-live-reload"
-      @click="reload"
-    >
-      <i class="icon icon-refresh" /> #{{ view.ready }} ready · reload
-    </button>
-    <button
-      v-if="has('stable')"
-      type="button"
-      class="live-menu__item"
-      data-testid="dev-menu-live-stable"
-      title="This tab goes back to the released build, with one reload"
-      @click="toStable"
-    >
-      <i class="icon icon-chevron-left" /> Back to stable
-    </button>
-    <router-link
-      v-if="has('workspace')"
-      :to="workspaceTo"
-      class="live-menu__item"
-      data-testid="dev-menu-live-workspace"
-      @click="$emit('close')"
-    >
-      <i class="icon icon-folder" /> <span class="live-menu__label">Open {{ view.workspace }}</span>
-    </router-link>
-  </div>
+      <UiMenuItem
+        v-if="has('switch')"
+        data-testid="dev-menu-live-switch"
+        title="This tab runs the live build after one reload. Back to stable, here or on the Live badge, undoes it."
+        @click="switchHere"
+      >
+        <template #icon>
+          <UiIcon
+            name="icon-refresh"
+            size="xs"
+            tone="muted"
+          />
+        </template>
+        Switch this tab to live
+      </UiMenuItem>
+      <UiMenuItem
+        v-if="has('open')"
+        data-testid="dev-menu-live-open"
+        @click="openTab"
+      >
+        <template #icon>
+          <UiIcon
+            name="icon-external-link"
+            size="xs"
+            tone="muted"
+          />
+        </template>
+        Open live tab
+      </UiMenuItem>
+      <UiMenuItem
+        v-if="has('reload')"
+        data-testid="dev-menu-live-reload"
+        @click="reload"
+      >
+        <template #icon>
+          <UiIcon
+            name="icon-refresh"
+            size="xs"
+            tone="muted"
+          />
+        </template>
+        #{{ view.ready }} ready · reload
+      </UiMenuItem>
+      <UiMenuItem
+        v-if="has('stable')"
+        data-testid="dev-menu-live-stable"
+        title="This tab goes back to the released build, with one reload"
+        @click="toStable"
+      >
+        <template #icon>
+          <UiIcon
+            name="icon-chevron-left"
+            size="xs"
+            tone="muted"
+          />
+        </template>
+        Back to stable
+      </UiMenuItem>
+      <UiMenuItem
+        v-if="has('workspace')"
+        :to="workspaceTo"
+        data-testid="dev-menu-live-workspace"
+        @click="$emit('close')"
+      >
+        <template #icon>
+          <UiIcon
+            name="icon-folder"
+            size="xs"
+            tone="muted"
+          />
+        </template>
+        <UiText truncate>
+          Open {{ view.workspace }}
+        </UiText>
+      </UiMenuItem>
+    </Stack>
+  </Box>
 </template>
-
-<style lang="scss" scoped>
-// The menu's own look (pages/DevShell.vue's `.dev-top__item`), restated: the popover is teleported to the body,
-// outside `.dev-root`, and a parent's scoped rules do not reach a child component's elements.
-.live-menu {
-  // A width of its own, whatever it says: the popover is placed (and kept inside the window) from the width it has
-  // when it opens, and this section's words change after that as /live is pushed. A section that grew with its
-  // words pushed the menu past a phone's right edge (the rig's menu-phone); a long first error wraps instead.
-  width:         280px;
-  max-width:     100%;
-  margin:        var(--dev-space-2) 0;
-  padding:       var(--dev-space-2) 0;
-  border-top:    1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-
-  &__head {
-    display:        block;
-    padding:        var(--dev-space-2) var(--dev-space-4) 0;
-    font-size:      11px;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color:          var(--muted);
-  }
-
-  &__state {
-    display:     flex;
-    align-items: center;
-    gap:         var(--dev-space-3);
-    padding:     var(--dev-space-2) var(--dev-space-4);
-    font-size:   13px;
-    color:       var(--body-text);
-    min-width:   0;
-  }
-
-  &__title {
-    min-width:     0;
-    overflow:      hidden;
-    text-overflow: ellipsis;
-    white-space:   nowrap;
-  }
-
-  // The width of the rows' icons, so the title starts where their labels do.
-  &__dot {
-    flex:          0 0 auto;
-    width:         8px;
-    height:        8px;
-    margin:        0 4px;
-    border-radius: 50%;
-    background:    var(--muted);
-
-    // The pill's own magenta: the same thing said in the same colour wherever it is said.
-    &--live { background: #b5179e; }
-    &--ok { background: var(--success); }
-    &--busy { background: var(--warning); }
-    &--failed { background: var(--error); }
-  }
-
-  &__detail {
-    display:       block;
-    padding:       0 var(--dev-space-4) var(--dev-space-2) calc(var(--dev-space-4) + 16px + var(--dev-space-3));
-    font-size:     12px;
-    line-height:   1.4;
-    color:         var(--muted);
-    overflow-wrap: anywhere;
-  }
-
-  // The release pin, under the slot's state: the same indent as the detail, in the warning colour while it keeps this
-  // tab from installing.
-  &__pin {
-    display:       block;
-    padding:       0 var(--dev-space-4) var(--dev-space-2) calc(var(--dev-space-4) + 16px + var(--dev-space-3));
-    font-size:     12px;
-    line-height:   1.4;
-    color:         var(--muted);
-    overflow-wrap: anywhere;
-
-    &--stops { color: var(--warning); }
-  }
-
-  &__item {
-    display:         flex;
-    align-items:     center;
-    gap:             var(--dev-space-3);
-    box-sizing:      border-box;
-    width:           100%;
-    padding:         var(--dev-space-3) var(--dev-space-4);
-    min-height:      0;
-    // Rancher's global button rule sets a 40px line-height, which would make these rows twice the height of the
-    // menu's links above them.
-    line-height:     1.4;
-    border:          0;
-    background:      transparent;
-    color:           var(--body-text);
-    font-size:       13px;
-    text-align:      left;
-    text-decoration: none;
-    cursor:          pointer;
-
-    .icon { width: 16px; flex: 0 0 16px; text-align: center; }
-
-    &:hover:not(:disabled) { background: var(--accent-btn); color: var(--link); }
-    &:disabled { opacity: 0.55; cursor: default; }
-  }
-
-  &__label {
-    min-width:     0;
-    overflow:      hidden;
-    text-overflow: ellipsis;
-    white-space:   nowrap;
-  }
-}
-
-// A phone: rows big enough for a thumb, and the section no wider than the window allows.
-@media (max-width: 760px) {
-  .live-menu {
-    width: min(280px, calc(100vw - 32px));
-
-    &__item { min-height: 44px; }
-  }
-}
-</style>

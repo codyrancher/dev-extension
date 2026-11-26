@@ -98,7 +98,9 @@ import { DEV_PRODUCT, BLANK_CLUSTER, WORKSPACES_ROUTE } from '../config/constant
 // `this.narrow`: on a phone the conversations are a card of buttons and the chat is a sheet,
 // which is not something a media query can express.
 import { NarrowMixin } from '../design/narrow';
-import Section from '../design/Section.vue';
+import {
+  Box, Card, Grid, Row, Section, Spacer, Stack, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea
+} from '../ui';
 
 const STATUS_MS = 15000;
 const EVIDENCE_MS = 60000;
@@ -161,7 +163,7 @@ export default {
   name: 'WorkspaceRail',
 
   components: {
-    ApprovalDetails, NewConversationModal, Banner, RcButton, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, PrButton, CommentDiscussion, CommentAttachments, Reviewers, ArtifactViewer, WorkspaceArtifacts, WorkspaceTools, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, Pager, Section,
+    Box, Card, Grid, Row, Section, Spacer, Stack, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, Banner, RcButton, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, PrButton, CommentDiscussion, CommentAttachments, Reviewers, ArtifactViewer, WorkspaceArtifacts, WorkspaceTools, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, Pager,
   },
 
   // Every question this rail asks goes through DevDialog (components/ask.ts). The browser's
@@ -4394,12 +4396,15 @@ export default {
 </script>
 
 <template>
-  <!--
-    `pr-review` is the PR panel's own class: it carries that panel's colour tokens and its diff,
-    file and comment rules (components/pr/panel.scss, imported below), so the code and the
-    comments here are drawn exactly as the PR page draws them.
-  -->
-  <div class="workspace-rail pr-review">
+  <Box
+    inset
+    :fill="!narrow"
+    :scroll="narrow ? 'none' : 'y'"
+  >
+    <Stack
+      gap="4"
+      :fill="!narrow"
+    >
     <Banner
       v-if="error"
       :color="errorTone"
@@ -4415,75 +4420,75 @@ export default {
       :color="setupBanner.color"
       data-testid="dev-setup-banner"
     >
-      <p>{{ setupBanner.text }}</p>
-      <button
-        v-if="setupBanner.retry"
-        type="button"
-        class="btn btn-sm role-secondary"
-        :disabled="retryingSetup"
-        @click="retrySetupNow"
+      <Row
+        gap="3"
+        align="center"
+        wrap
       >
-        {{ retryingSetup ? 'Retrying…' : 'Retry now' }}
-      </button>
+        <UiText as="p">
+          {{ setupBanner.text }}
+        </UiText>
+        <UiButton
+          v-if="setupBanner.retry"
+          variant="secondary"
+          size="small"
+          :disabled="retryingSetup"
+          @click="retrySetupNow"
+        >
+          {{ retryingSetup ? 'Retrying…' : 'Retry now' }}
+        </UiButton>
+      </Row>
     </Banner>
-    <div
+    <Row
       v-if="loading && !status"
-      class="workspace-rail__loading"
+      gap="2"
+      align="center"
     >
-      Reading where this workspace is…
-    </div>
-    <!--
-      Every workspace, staged or not. A workspace that is not named for an issue, a PR or a bug -
-      Other in the nav - is the same page with the stepper and the Actions row left out: its
-      title, its tools, what came back from it and its conversations. Those two are the parts
-      that are about a stage, and an Other workspace's work has no stages to be about.
-    -->
+      <UiSpinner size="sm" />
+      <UiText tone="muted">
+        Reading where this workspace is…
+      </UiText>
+    </Row>
+
     <template v-if="status">
-      <div class="workspace-rail__head">
-        <div class="workspace-rail__title">
-          <!--
-            The piece of work, named the way the list beside it names it - see workspaceTitle.
-            The pod's name, what the agent is doing and the subject on a second line were all
-            here and are not now: the row in the nav says the title, so a page that answered
-            with `lte-issue-7468` and put the title underneath read as a different workspace
-            from the one that was clicked. What the agent is doing is on its conversation's tab,
-            where the conversation is; the issue and the PR are on the row's hover card.
-          -->
-          <span class="workspace-rail__name">{{ title }}</span>
-          <!--
-            A question, at the top, where a page is read from. One link per conversation that
-            asked something and stopped; pressing it opens the box that conversation is drawn in
-            and lights it, rather than bringing the conversation up here - see goToAsk.
-          -->
-          <div
-            v-if="asks.length"
-            class="workspace-rail__asks"
+      <Row
+        gap="3"
+        align="center"
+        wrap
+      >
+        <UiHeading :level="1">
+          {{ title }}
+        </UiHeading>
+        <Row
+          v-if="asks.length"
+          gap="2"
+          align="center"
+          wrap
+        >
+          <UiChip
+            v-for="ask in asks"
+            :key="ask.id"
+            size="sm"
+            tone="attention"
+            @click="goToAsk(ask)"
           >
-            <button
-              v-for="ask in asks"
-              :key="ask.id"
-              type="button"
-              class="workspace-rail__ask"
-              @click="goToAsk(ask)"
+            <UiIcon
+              name="icon-chat"
+              size="xs"
+            />
+            <UiText weight="medium">
+              {{ ask.title }}
+            </UiText>
+            <UiText
+              size="xs"
+              tone="muted"
             >
-              <i class="icon icon-chat" />
-              <span class="workspace-rail__ask-text">{{ ask.title }}</span>
-              <span class="workspace-rail__ask-note">needs an answer</span>
-            </button>
-          </div>
-        </div>
-      </div>
+              needs an answer
+            </UiText>
+          </UiChip>
+        </Row>
+      </Row>
 
-      <!--
-        The rail. A passed step is a way back to what it left behind. The stage the work is at
-        carries a pencil on the corner of its number, there while the stage is under the pointer
-        or has the keyboard's focus, which sets the stage by hand.
-
-        The stepper itself is StageSteps, which is also what the Issue tracker draws. It was
-        lifted out of here for that reason and this half was never converted, so there were two
-        of them - which is the thing its own comment warns about. What is particular to this
-        page, the pencil, arrives through the slot the component leaves for it.
-      -->
       <StageSteps
         v-if="steps.length"
         :steps="steps"
@@ -4495,182 +4500,234 @@ export default {
         @look="look($event.step)"
       >
         <template #after="{ index }">
-          <button
+          <UiIconButton
             v-if="index === currentIndex && !lookingBack && !manual && holdable"
             v-clean-tooltip="'Set the stage by hand'"
-            type="button"
-            class="workspace-rail__stage-edit"
-            :class="{ 'workspace-rail__stage-edit--on': stagePicker }"
+            icon="icon-edit"
             aria-label="Set the stage by hand"
+            size="sm"
+            :tone="stagePicker ? 'accent' : 'muted'"
             :aria-expanded="stagePicker ? 'true' : 'false'"
             @click="stagePicker = !stagePicker"
-          >
-            <i class="icon icon-edit" />
-          </button>
+          />
         </template>
       </StageSteps>
 
-      <!--
-        Set the stage by hand when the heuristics get it wrong. A held stage stands against the
-        agent-state guesses; a hard GitHub fact (a merge, a real PR, a review) still moves it on.
-      -->
-      <div
+      <Row
         v-if="steps.length && holdable && !lookingBack && (manual || stagePicker)"
-        class="workspace-rail__manual"
+        gap="2"
+        align="center"
+        wrap
       >
         <template v-if="manual">
-          <span class="workspace-rail__manual-note">Stage set by hand.</span>
-          <button
-            type="button"
-            class="workspace-rail__manual-btn"
+          <UiText
+            size="xs"
+            tone="muted"
+          >
+            Stage set by hand.
+          </UiText>
+          <UiButton
+            variant="link"
+            size="small"
             @click="stageToAuto"
-          >Back to automatic</button>
+          >
+            Back to automatic
+          </UiButton>
         </template>
         <template v-else-if="stagePicker">
-          <span class="workspace-rail__manual-note">Set the stage to</span>
-          <button
+          <UiText
+            size="xs"
+            tone="muted"
+          >
+            Set the stage to
+          </UiText>
+          <UiChip
             v-for="s in steps"
             :key="s.key"
-            type="button"
-            class="workspace-rail__manual-chip"
-            :class="{ 'workspace-rail__manual-chip--on': s.key === current }"
+            size="xs"
+            :selected="s.key === current"
             @click="chooseStage(s.key)"
-          >{{ s.label }}</button>
-          <button
-            type="button"
-            class="workspace-rail__manual-btn"
+          >
+            {{ s.label }}
+          </UiChip>
+          <UiButton
+            variant="link"
+            size="small"
             @click="stagePicker = false"
-          >cancel</button>
+          >
+            cancel
+          </UiButton>
         </template>
-      </div>
-      <div
+      </Row>
+
+      <UiText
         v-if="steps.length && staleLine"
-        class="workspace-rail__stale"
+        as="p"
+        size="xs"
+        tone="muted"
         data-testid="dev-status-stale"
       >
         {{ staleLine }}
-      </div>
+      </UiText>
 
-      <!--
-        The one thing to press. Stays on the current stage while a past one is being read.
+      <Section
+        v-if="narrow"
+        boxed
+        inline
+        variant="label"
+        tone="raised"
+        title="Conversations"
+        data-ask="live"
+      >
+        <Stack gap="2">
+          <Row
+            v-for="c in railConversations"
+            :key="c.id"
+            gap="2"
+            align="center"
+          >
+            <template v-if="phoneRenaming === c.id">
+              <UiInput
+                ref="phoneRenameInput"
+                v-model="phoneRenameDraft"
+                type="text"
+                :aria-label="`Rename ${ c.title || 'conversation' }`"
+                @keyup.enter="savePhoneRename(c)"
+                @keyup.esc="phoneRenaming = ''"
+              />
+              <RcButton
+                variant="secondary"
+                @click="savePhoneRename(c)"
+              >
+                Save
+              </RcButton>
+            </template>
+            <SplitButton
+              v-else
+              :label="c.title || 'Conversation'"
+              :options="CONVERSATION_ACTIONS"
+              value="open"
+              @pick="(what) => conversationAction(c, what)"
+            >
+              <UiDot
+                size="xs"
+                :tone="c.state === 'working' ? 'working' : c.state === 'waiting' ? 'waiting' : c.state === 'error' ? 'error' : 'muted'"
+              />
+              <UiText truncate>
+                {{ c.title || 'Conversation' }}
+              </UiText>
+              <UiIcon
+                name="icon-chevron-right"
+                size="xs"
+              />
+            </SplitButton>
+          </Row>
+          <SplitButton
+            label="New conversation"
+            testid="dev-conversation-new-phone"
+            :value="defaultCli"
+            :options="NEW_CONVERSATION_CHOICES"
+            :disabled="starting"
+            @pick="newConversation"
+          >
+            <UiSpinner
+              v-if="starting"
+              size="sm"
+            />
+            <UiIcon
+              v-else
+              name="icon-plus"
+              size="sm"
+            />
+            New conversation
+          </SplitButton>
+        </Stack>
+      </Section>
 
-        No headline and no paragraph. Each stage used to introduce itself here - "A new pass over
-        what the agent found in the developer's changes", and under it a sentence saying where to
-        look - directly below a stepper that had already named the stage and above the buttons
-        that say what can be done about it. Three statements of the same fact, and the prose was
-        the one a person stops reading first.
-
-        The strings stay in `action` and are not dead: the box is labelled with the headline, so
-        what is being asked is still announced to a screen reader, which now has the stepper and
-        a group of buttons and would otherwise have nothing tying them together.
-      -->
-      <div
+      <Stack
         v-if="action && steps.length"
-        class="workspace-rail__action"
-        :class="`workspace-rail__action--${ displayTone(status) }`"
+        gap="2"
         role="group"
         :aria-label="action.headline"
       >
-        <div
+        <Row
           v-if="lookingBack"
-          class="workspace-rail__action-text"
+          gap="2"
+          align="center"
         >
-          <div class="workspace-rail__looking-back">Looking {{ lookingAhead ? 'ahead to' : 'back at' }} {{ shownLabel }} · <button
-            type="button"
-            class="workspace-rail__back"
-            @click="backToNow"
-          >back to now</button></div>
-        </div>
-        <div class="workspace-rail__buttons">
-          <!--
-            Everything there is to do here, on one row.
-
-            It was two: "Ask the agent" over "Your call". Nobody reads a stage asking which of
-            the two halves of their own page they are addressing - they read it asking what to
-            do next - and splitting the answer across two labelled strips made the reader sort
-            the buttons before choosing one. The mark on a button says which are the agent's,
-            which is the only part of that distinction worth keeping and is already on them.
-
-            Every button here is `secondary`, filled none of them. The stage's own answer used
-            to be a solid blue press beside outlined ones and read as a different kind of
-            control rather than as the first of these; it still LEADS the row, which is where
-            the row says which one it is, and the headline above says it in words. `isPrimary`
-            is what puts it first and no longer what paints it.
-
-            Starting and stopping the dev server used to be here too. They are tools, so they
-            are on the tools strip above, at every stage, with the rest of what this workspace
-            runs.
-          -->
-          <Section
-            v-if="actionRow.length"
-            boxed
-            inline
-            variant="label"
-            tone="raised"
-            title="Actions"
-            class="workspace-rail__group"
+          <UiText
+            size="sm"
+            tone="muted"
           >
-            <div class="workspace-rail__group-buttons">
-              <template
-                v-for="a in actionRow"
-                :key="a.key"
+            Looking {{ lookingAhead ? 'ahead to' : 'back at' }} {{ shownLabel }} ·
+          </UiText>
+          <UiButton
+            variant="link"
+            size="small"
+            @click="backToNow"
+          >
+            back to now
+          </UiButton>
+        </Row>
+        <Section
+          v-if="actionRow.length"
+          boxed
+          inline
+          variant="label"
+          tone="raised"
+          title="Actions"
+        >
+          <component
+            :is="narrow ? 'Stack' : 'Row'"
+            :gap="narrow ? 2 : 3"
+            :align="narrow ? 'stretch' : 'center'"
+            :wrap="!narrow"
+          >
+            <template
+              v-for="a in actionRow"
+              :key="a.key"
+            >
+              <SplitButton
+                v-if="a.split"
+                :options="a.options"
+                :value="a.value"
+                :label="a.chosen.label"
+                :disabled="!!busy"
+                :variant="a.variant || 'secondary'"
+                @pick="(id) => pickSplit(a, id)"
               >
-                <!--
-                  The verdicts, as one control: the stage's own answer on the press and the
-                  others behind the caret. See GITHUB_VERDICTS.
-                -->
-                <SplitButton
-                  v-if="a.split"
-                  :options="a.options"
-                  :value="a.value"
-                  :label="a.chosen.label"
-                  :disabled="!!busy"
-                  :variant="a.variant || 'secondary'"
-                  class="workspace-rail__verdict"
-                  @pick="(id) => pickSplit(a, id)"
-                >
-                  <i
-                    v-if="splitBusy(a)"
-                    class="icon icon-spinner icon-spin"
-                  />
-                  {{ a.chosen.label }}
-                </SplitButton>
-                <RcButton
-                  v-else
-                  variant="secondary"
-                  :disabled="!!busy"
-                  :title="a.title"
-                  @click="a.skill ? runSkill(a.button) : run(a)"
-                  @mousedown="a.ai ? onAux(a.button || a, $event) : undefined"
-                  @auxclick="a.ai ? onAux(a.button || a, $event) : undefined"
-                >
-                  <i
-                    v-if="busy === (a.skill || a.run)"
-                    class="icon icon-spinner icon-spin"
-                  />
-                  <i
-                    v-else-if="a.ai"
-                    class="icon icon-ai workspace-rail__group-ai"
-                  />
-                  {{ a.label }}
-                </RcButton>
-              </template>
-            </div>
-          </Section>
-        </div>
-      </div>
+                <UiSpinner
+                  v-if="splitBusy(a)"
+                  size="sm"
+                />
+                {{ a.chosen.label }}
+              </SplitButton>
+              <UiButton
+                v-else
+                variant="secondary"
+                min-width="150px"
+                :disabled="!!busy"
+                :title="a.title"
+                @click="a.skill ? runSkill(a.button) : run(a)"
+                @mousedown="a.ai ? onAux(a.button || a, $event) : undefined"
+                @auxclick="a.ai ? onAux(a.button || a, $event) : undefined"
+              >
+                <UiSpinner
+                  v-if="busy === (a.skill || a.run)"
+                  size="sm"
+                />
+                <UiIcon
+                  v-else-if="a.ai"
+                  name="icon-ai"
+                  size="sm"
+                />
+                {{ a.label }}
+              </UiButton>
+            </template>
+          </component>
+        </Section>
+      </Stack>
 
-      <!--
-        What this workspace has attached, and for how long: a row of its own, directly above the
-        conversation that uses them. It was a box among the stage's buttons, where it was the
-        widest thing in a panel about what to press next - and it went away with that panel on a
-        stage with nothing to press.
-      -->
-      <!--
-        What this workspace runs. A leased one lists what is attached to it; an all-in-one one
-        has nothing to attach and lists the one thing it is - its own dev server, which used to
-        be two buttons down in "Your call".
-      -->
       <WorkspaceTools
         v-if="!workspace.preview"
         :workspace="workspace.name"
@@ -4681,106 +4738,114 @@ export default {
         @error="noteError"
       />
 
-      <!--
-        What came back, above the conversation rather than in a column beside it.
-
-        It was a stack of folds down the left while the conversation sat in the other half of
-        the page, so the two things a person moves between - what the agent produced, and the
-        agent - each had half the width and neither had the height. The evidence is a read: you
-        open the pull request, or the change, or the artifacts, look, and close it. The
-        conversation is where you stay. So the evidence is a row of three buttons that take one
-        line, and the conversation underneath takes everything left (see `--live`).
-      -->
       <Section
         boxed
         inline
         variant="label"
         tone="raised"
         :title="lookingAhead ? `Ahead: ${ shownLabel }` : lookingBack ? `From ${ shownLabel }` : current || !steps.length ? 'For review' : 'Reading…'"
-        class="workspace-rail__came-back"
       >
-        <div
+        <UiText
           v-if="!forReviewEvidence.length && !linkedItems.length && !chatCostLabel && !ciChip && !approvalChip && !reviewersChip"
-          class="workspace-rail__came-back-empty"
+          size="sm"
+          tone="muted"
         >
           {{ reading ? 'Reading…' : steps.length ? 'Nothing to show for this stage yet.' : 'Nothing to show yet.' }}
-        </div>
-        <div
+        </UiText>
+        <Row
           v-else
-          class="workspace-rail__came-back-items"
+          gap="2"
+          align="center"
+          wrap
         >
-          <!-- `data-section` is the section's id: what a check finds the findings by (`findings`). -->
-          <button
+          <UiChip
             v-for="section in forReviewEvidence"
             :key="section.title"
-            type="button"
-            class="workspace-rail__came-back-item"
+            size="sm"
+            subtle
             :data-section="section.id"
             @click="openCameBack(section)"
           >
-            <span class="workspace-rail__came-back-name">
-              <!--
-                A title whose counts are worth reading at a glance comes in pieces, so the
-                numbers can carry a colour while the words around them stay the label. Anything
-                without pieces is drawn as the string it has always been.
-              -->
-              <template v-if="section.parts">
-                <span
-                  v-for="(part, p) in section.parts"
-                  :key="p"
-                  :class="part.tone ? `workspace-rail__count--${ part.tone }` : null"
-                >{{ part.text }}</span>
-              </template>
-              <template v-else>{{ section.title }}</template>
-            </span>
-            <i class="icon icon-chevron-right" />
-          </button>
-          <!--
-            The linked pull requests and issues, last: buttons like the rest, that open on GitHub.
-            See linkedItems.
-          -->
-          <a
+            <template v-if="section.parts">
+              <UiText
+                v-for="(part, p) in section.parts"
+                :key="p"
+                size="xs"
+                :tone="part.tone || 'default'"
+              >
+                {{ part.text }}
+              </UiText>
+            </template>
+            <UiText
+              v-else
+              size="xs"
+            >
+              {{ section.title }}
+            </UiText>
+            <UiIcon
+              name="icon-chevron-right"
+              size="xs"
+            />
+          </UiChip>
+          <UiChip
             v-for="link in linkedItems"
             :key="link.key"
+            size="sm"
+            subtle
             :href="link.url"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="workspace-rail__came-back-item"
+            external
             data-testid="dev-for-review-link"
             :title="`Open ${ link.label } on GitHub`"
           >
-            <span class="workspace-rail__came-back-name">{{ link.label }}</span>
-            <i class="icon icon-external-link" />
-          </a>
-          <!--
-            The pull request's CI and its approval: states to read at a glance, each a link to where
-            GitHub says more (the failing check, the checks tab, the approving review). See ciChip.
-          -->
-          <a
+            <UiText size="xs">
+              {{ link.label }}
+            </UiText>
+            <UiIcon
+              name="icon-external-link"
+              size="xs"
+            />
+          </UiChip>
+          <UiChip
             v-if="ciChip"
-            :href="ciChip.url || null"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="workspace-rail__came-back-item"
-            :class="`workspace-rail__state--${ ciChip.tone }`"
+            size="sm"
+            subtle
+            :tone="ciChip.tone || 'default'"
+            :href="ciChip.url || ''"
+            external
             data-testid="dev-for-review-ci"
             :title="ciChip.title"
           >
-            <span class="workspace-rail__came-back-name">{{ ciChip.label }}</span>
-            <i class="icon icon-external-link" />
-          </a>
-          <!-- Opens the approvals: what each approver said (or that they said nothing), and each one on GitHub. -->
-          <button
+            <UiText
+              size="xs"
+              :tone="ciChip.tone || 'default'"
+            >
+              {{ ciChip.label }}
+            </UiText>
+            <UiIcon
+              name="icon-external-link"
+              size="xs"
+            />
+          </UiChip>
+          <UiChip
             v-if="approvalChip"
-            type="button"
-            class="workspace-rail__came-back-item workspace-rail__state--done"
+            size="sm"
+            subtle
+            tone="done"
             data-testid="dev-for-review-approval"
             :title="approvalChip.title"
             @click="openApproval"
           >
-            <span class="workspace-rail__came-back-name">{{ approvalChip.label }}</span>
-            <i class="icon icon-chevron-right" />
-          </button>
+            <UiText
+              size="xs"
+              tone="done"
+            >
+              {{ approvalChip.label }}
+            </UiText>
+            <UiIcon
+              name="icon-chevron-right"
+              size="xs"
+            />
+          </UiChip>
           <ApprovalDetails
             v-if="approvalOpen"
             :approvals="approvalNotes && approvalNotes.key === `${ repo }#${ status && status.pr }` ? approvalNotes.notes : []"
@@ -4789,158 +4854,65 @@ export default {
             :pr-url="(prMeta && prMeta.url) || ''"
             @close="approvalOpen = null"
           />
-          <button
+          <UiChip
             v-if="reviewersChip"
-            type="button"
-            class="workspace-rail__came-back-item"
-            :class="reviewersChip.tone ? `workspace-rail__state--${ reviewersChip.tone }` : null"
+            size="sm"
+            subtle
+            :tone="reviewersChip.tone || 'default'"
             data-testid="dev-for-review-reviewers"
             :title="reviewersChip.title"
             @click="openAddReviewer"
           >
-            <span class="workspace-rail__came-back-name">{{ reviewersChip.label }}</span>
-            <i class="icon icon-chevron-right" />
-          </button>
-          <!-- What the workspace's conversations have cost, last: a figure to read, not a button. -->
-          <span
+            <UiText
+              size="xs"
+              :tone="reviewersChip.tone || 'default'"
+            >
+              {{ reviewersChip.label }}
+            </UiText>
+            <UiIcon
+              name="icon-chevron-right"
+              size="xs"
+            />
+          </UiChip>
+          <UiText
             v-if="chatCostLabel"
-            class="workspace-rail__came-back-cost"
+            size="xs"
+            tone="muted"
+            mono
             data-testid="dev-for-review-cost"
             :title="chatCostTitle"
-          >{{ chatCostLabel }}</span>
-        </div>
-        <button
+          >
+            {{ chatCostLabel }}
+          </UiText>
+        </Row>
+        <Spacer v-if="lookingBack || reading" />
+        <UiButton
           v-if="lookingBack"
-          type="button"
-          class="workspace-rail__back workspace-rail__came-back-now"
+          variant="link"
+          size="small"
           @click="backToNow"
         >
           Back to now
-        </button>
-        <i
+        </UiButton>
+        <UiSpinner
           v-else-if="reading"
-          class="icon icon-spinner icon-spin workspace-rail__reading workspace-rail__came-back-now"
+          size="sm"
         />
       </Section>
 
-      <!--
-        The running agent, under the button that started it.
-
-        A conversation used to be reachable only through a button that opened it over the page,
-        which meant the one thing actually happening was the one thing not on screen. While a
-        pane is up it belongs here, at every stage and for a fix and a review both.
-
-        ConversationTabbed is the product's own tab strip (a fork of the shell's), so more than
-        one running agent looks like every other set of tabs in Rancher. It hides an inactive tab
-        with v-show rather than unmounting it, so the terminal inside each one is mounted only
-        while that tab is the shown one: a terminal per conversation is not free, and two attached
-        to one session fight over it.
-
-        Each tab carries its own title, agent status and open-larger/close in its header (the
-        `tab-header` slot), so one running conversation still shows as a single tab rather than as
-        a bar of its own.
-
-        The strip is here whether or not there is a conversation yet: its + starts one, the way
-        the Agents drawer's does, so a workspace nobody has spoken to is not a dead end.
-      -->
-      <section
-        class="workspace-rail__live"
-        :class="{ 'workspace-rail__live--asked': flash === 'live' }"
+      <Box
+        v-if="!narrow"
+        as="section"
+        fill
+        bordered
+        radius="ctl"
+        tone="raised"
+        clip
+        min-height="320px"
         data-ask="live"
       >
-        <!--
-          On a phone, conversations are a card of buttons and the chat is full screen.
-
-          Inline, the transcript is a scroll region inside a page that also scrolls, and a drag
-          that starts anywhere in it moves the transcript rather than the page - so the page
-          below it could not be reached by thumb. A tab strip has the same problem in miniature:
-          it is a horizontal scroller inside a vertical one.
-
-          So the section keeps the shape every other card on this page has - a caption and
-          full-width buttons - and each conversation is one of those buttons. Pressing it gives
-          the chat the whole screen, which is what a chat wants anyway and what makes the page
-          behind it scroll like a page.
-        -->
-        <Section
-          v-if="narrow"
-          boxed
-          inline
-          variant="label"
-          tone="raised"
-          title="Conversations"
-          class="workspace-rail__group"
-        >
-          <div class="workspace-rail__group-buttons">
-            <!--
-              Renaming happens in the row, because there is nowhere else for it to go: a phone
-              has no hover, no double-click and no room for a dialog over a list of four things.
-            -->
-            <div
-              v-for="c in railConversations"
-              :key="c.id"
-              class="workspace-rail__phone-row"
-            >
-              <template v-if="phoneRenaming === c.id">
-                <input
-                  ref="phoneRenameInput"
-                  v-model="phoneRenameDraft"
-                  class="workspace-rail__phone-input"
-                  type="text"
-                  :aria-label="`Rename ${ c.title || 'conversation' }`"
-                  @keyup.enter="savePhoneRename(c)"
-                  @keyup.esc="phoneRenaming = ''"
-                >
-                <RcButton
-                  variant="secondary"
-                  class="workspace-rail__phone-ok"
-                  @click="savePhoneRename(c)"
-                >
-                  Save
-                </RcButton>
-              </template>
-              <!--
-                A split button, so the things the desktop tab carries - rename, fork, close -
-                exist here too. They did not cross when the phone stopped using the tab strip:
-                you could create a conversation and never rename or end one, with nothing
-                anywhere to say so.
-
-                The main press opens it, and keeps the `›` this page uses for "goes somewhere
-                else" (Pull request ›, Reviewers ›, two cards below). The caret is the rest.
-              -->
-              <SplitButton
-                v-else
-                class="workspace-rail__phone-chat"
-                main-class="workspace-rail__phone-main"
-                :label="c.title || 'Conversation'"
-                :options="CONVERSATION_ACTIONS"
-                value="open"
-                @pick="(what) => conversationAction(c, what)"
-              >
-                <span class="workspace-rail__phone-dot" :class="`workspace-rail__phone-dot--${ c.state || 'none' }`" />
-                <span class="workspace-rail__phone-name">{{ c.title || 'Conversation' }}</span>
-                <i class="icon icon-chevron-right workspace-rail__phone-go" />
-              </SplitButton>
-            </div>
-            <SplitButton
-              class="workspace-rail__phone-new"
-              label="New conversation"
-              testid="dev-conversation-new-phone"
-              :value="defaultCli"
-              :options="NEW_CONVERSATION_CHOICES"
-              :disabled="starting"
-              @pick="newConversation"
-            >
-              <i :class="starting ? 'icon icon-spinner icon-spin' : 'icon icon-plus'" />
-              New conversation
-            </SplitButton>
-          </div>
-        </Section>
-
         <ConversationTabbed
-          v-else
           ref="liveTabs"
-          class="workspace-rail__live-tabs"
-          :class="{ 'workspace-rail__live-tabs--empty': !railConversations.length }"
           flat
           :default-tab="shownConversation ? shownConversation.id : ''"
           reorderable
@@ -4961,16 +4933,8 @@ export default {
             />
           </template>
           <template #tab-row-extras>
-            <!--
-              The same split the drawer's strip has, and for the same reason: a pane runs its CLI
-              for as long as it lives, so which one is a decision made when the conversation is
-              made and never afterwards. A plain + here meant a workspace could only ever start
-              the default one, and the other CLI was reachable only from the drawer - which is
-              not where the work is.
-            -->
-            <li class="workspace-rail__new">
+            <Box>
               <SplitButton
-                class="workspace-rail__new-split"
                 label="New conversation"
                 testid="dev-conversation-new"
                 :value="defaultCli"
@@ -4978,9 +4942,17 @@ export default {
                 :disabled="starting"
                 @pick="newConversation"
               >
-                <i :class="starting ? 'icon icon-spinner icon-spin' : 'icon icon-plus'" />
+                <UiSpinner
+                  v-if="starting"
+                  size="sm"
+                />
+                <UiIcon
+                  v-else
+                  name="icon-plus"
+                  size="sm"
+                />
               </SplitButton>
-            </li>
+            </Box>
           </template>
           <Tab
             v-for="(c, i) in railConversations"
@@ -4992,222 +4964,286 @@ export default {
             <StudioTerminal
               v-if="shownConversation && shownConversation.id === c.id && c.alive && !popped"
               :key="c.id"
-              class="workspace-rail__live-terminal"
               :session="c.id"
               :command="c.attach.command"
             />
-            <div
+            <UiEmptyState
               v-else-if="shownConversation && shownConversation.id === c.id && !c.alive"
-              class="workspace-rail__resume"
+              description="This conversation is not running right now. Open it to start the agent here; anything already said in it is kept."
             >
-              <div class="workspace-rail__resume-text">
-                This conversation is not running right now. Open it to start the agent here; anything already said in it is kept.
-              </div>
-              <RcButton
-                primary
-                :disabled="resuming === c.id"
-                @click="resumeConversation(c)"
-              >
-                <i
-                  v-if="resuming === c.id"
-                  class="icon icon-spinner icon-spin"
-                />
-                {{ resuming === c.id ? 'Opening…' : 'Open conversation' }}
-              </RcButton>
-            </div>
+              <template #actions>
+                <RcButton
+                  primary
+                  :disabled="resuming === c.id"
+                  @click="resumeConversation(c)"
+                >
+                  <UiSpinner
+                    v-if="resuming === c.id"
+                    size="sm"
+                  />
+                  {{ resuming === c.id ? 'Opening…' : 'Open conversation' }}
+                </RcButton>
+              </template>
+            </UiEmptyState>
           </Tab>
         </ConversationTabbed>
-        <div
+        <UiEmptyState
           v-if="!railConversations.length"
-          class="workspace-rail__resume"
+          description="No conversation has been started in this workspace yet."
+          fill
         >
-          <div class="workspace-rail__resume-text">
-            No conversation has been started in this workspace yet.
-          </div>
-          <RcButton
-            primary
-            data-testid="dev-conversation-new-first"
-            :disabled="starting"
-            @click="newConversation"
-          >
-            {{ starting ? 'Starting…' : 'New conversation' }}
-          </RcButton>
-        </div>
-      </section>
+          <template #actions>
+            <RcButton
+              primary
+              data-testid="dev-conversation-new-first"
+              :disabled="starting"
+              @click="newConversation"
+            >
+              {{ starting ? 'Starting…' : 'New conversation' }}
+            </RcButton>
+          </template>
+        </UiEmptyState>
+      </Box>
 
-      <!--
-        One of those three, opened over the page. The same content the fold held, in the room it
-        needs: a diff, a description and a list of comments are each wider than half a column.
-      -->
       <DevModal
         v-if="shownSection"
         size="large"
+        :padded="true"
         :title="shownSection.title"
         @close="opened = ''"
       >
-        <!--
-          `pr-tokens`, and it is not decoration.
-          
-          DevModal teleports its panel to `<body>`. Scoped styles travel with the nodes - the
-          `data-v` attributes are on them - but an inherited custom property does not: out there
-          this section has no `.pr-review` ancestor, which is where panel.scss declares every
-          `--pr-*`, so `var(--pr-border)`, `var(--pr-bg-2)`, `var(--pr-warning)` and the rest
-          resolved to nothing. A finding opened into this modal had no box around its comment and
-          no colour on its state, while the same finding in the rail had both - and the diff
-          looked right throughout, because CodeView brings its own styles and asks for no token.
-          
-          `pr-tokens` rather than `pr-review`: the latter is also the panel's layout, and its
-          `overflow: hidden` would clip the thing that has to scroll. WorkspaceReview and
-          WorkspacePr carry `pr-review` on their own roots, which is why they kept their colours
-          inside the same modal and this section was the one view that did not.
-        -->
-        <div class="workspace-rail__section workspace-rail__section--opened pr-tokens">
-          <!--
-            The "as one diff" link, on its own row above the list it is about.
-          -->
-          <div
+        <Stack gap="3">
+          <Row
             v-if="combinedItem(shownSection)"
-            class="workspace-rail__section-head"
+            justify="end"
           >
-            <button
-              type="button"
-              class="workspace-rail__back"
+            <UiButton
+              variant="link"
+              size="small"
               @click="showCombined(combinedItem(shownSection))"
-            >{{ combinedFor(combinedItem(shownSection)) ? 'Hide the combined diff' : `All ${ combinedItem(shownSection).items.length } commits${ combinedItem(shownSection).since ? ` since ${ combinedItem(shownSection).since }` : '' } as one diff` }}</button>
-          </div>
+            >
+              {{ combinedFor(combinedItem(shownSection)) ? 'Hide the combined diff' : `All ${ combinedItem(shownSection).items.length } commits${ combinedItem(shownSection).since ? ` since ${ combinedItem(shownSection).since }` : '' } as one diff` }}
+            </UiButton>
+          </Row>
           <template
             v-for="(item, i) in shownSection.items"
             :key="i"
           >
-            <div
+            <Stack
               v-if="item.kind === 'text'"
-              class="workspace-rail__text"
+              gap="1"
             >
-              <span
+              <UiText
                 v-if="item.at"
-                class="workspace-rail__when"
-              >{{ ago(item.at) }}</span>
-              <div
+                size="xs"
+                tone="muted"
+              >
+                {{ ago(item.at) }}
+              </UiText>
+              <UiRichText
                 v-if="item.html"
-                class="md-body workspace-rail__md"
-                :class="{ 'workspace-rail__md--live': item.taskBody }"
+                :html="item.html"
                 @click="(event) => onBodyClick(event, item)"
                 @keydown.enter="openShot"
-                v-html="item.html"
               />
-              <template v-else>{{ item.text }}</template>
-            </div>
+              <UiText
+                v-else
+                as="p"
+              >
+                {{ item.text }}
+              </UiText>
+            </Stack>
             <Facts
               v-else-if="item.kind === 'kv'"
               :rows="item.rows"
             />
-            <!--
-              What was said since your review, a row per thread: who, where, the first words.
-              Pressing one opens that thread where it is in the threads section - the reply is
-              read with the code and the question it answers, not out here on its own.
-            -->
-            <ul
+            <Stack
               v-else-if="item.kind === 'replies'"
-              class="workspace-rail__replies"
+              gap="2"
             >
-              <li
+              <Card
                 v-for="(r, n) in item.items"
                 :key="`${ r.thread }-${ r.at }-${ n }`"
+                interactive
+                pad="2"
+                @click="openThreadById(r.thread)"
               >
-                <button
-                  type="button"
-                  class="workspace-rail__reply-row"
-                  @click="openThreadById(r.thread)"
-                >
-                  <span class="workspace-rail__reply-who">{{ r.who }} <span class="workspace-rail__reply-what">{{ r.what }}</span></span>
-                  <span class="workspace-rail__reply-where">{{ r.where }}</span>
-                  <span
-                    v-if="r.drafted"
-                    class="workspace-rail__reply-drafted"
-                  >reply drafted</span>
-                  <span class="workspace-rail__reply-when">{{ r.at ? ago(r.at) : '' }}</span>
-                  <span class="workspace-rail__reply-body">{{ r.body }}</span>
-                </button>
-              </li>
-            </ul>
+                <Stack gap="1">
+                  <Row
+                    gap="2"
+                    align="center"
+                    wrap
+                  >
+                    <UiText
+                      size="xs"
+                      weight="semibold"
+                    >
+                      {{ r.who }}
+                    </UiText>
+                    <UiText
+                      size="xs"
+                      tone="muted"
+                    >
+                      {{ r.what }}
+                    </UiText>
+                    <UiText
+                      size="xs"
+                      mono
+                      tone="muted"
+                    >
+                      {{ r.where }}
+                    </UiText>
+                    <UiBadge
+                      v-if="r.drafted"
+                      size="xs"
+                      tone="accent"
+                    >
+                      reply drafted
+                    </UiBadge>
+                    <Spacer />
+                    <UiText
+                      size="xs"
+                      tone="muted"
+                    >
+                      {{ r.at ? ago(r.at) : '' }}
+                    </UiText>
+                  </Row>
+                  <UiText
+                    size="sm"
+                    tone="muted"
+                  >
+                    {{ r.body }}
+                  </UiText>
+                </Stack>
+              </Card>
+            </Stack>
             <template v-else-if="item.kind === 'commits'">
-              <div
+              <UiText
                 v-if="combinedFor(item) === 'reading'"
-                class="workspace-rail__empty"
-              >Reading the combined diff…</div>
-              <div
-                v-else-if="combinedFor(item) === 'none'"
-                class="workspace-rail__empty"
-              >The combined diff could not be read.</div>
-              <div
-                v-else-if="combinedFor(item)"
-                class="workspace-rail__files"
+                size="sm"
+                tone="muted"
               >
-                <div
+                Reading the combined diff…
+              </UiText>
+              <UiText
+                v-else-if="combinedFor(item) === 'none'"
+                size="sm"
+                tone="muted"
+              >
+                The combined diff could not be read.
+              </UiText>
+              <Stack
+                v-else-if="combinedFor(item)"
+                gap="2"
+              >
+                <Box
                   v-for="f in combinedFor(item)"
                   :key="f.path"
-                  class="prm-file"
+                  pad="2"
+                  tone="raised"
+                  bordered
+                  radius="ctl"
                 >
-                  <div class="prm-file-head"><code>{{ f.path }}</code><span
-                    v-if="f.status"
-                    class="workspace-rail__tag"
-                  >{{ f.status }}</span></div>
-                  <CodeView :rows="fromRailRows(f.rows)" />
-                </div>
-              </div>
-              <ul class="workspace-rail__list workspace-rail__list--plain">
-              <li
-                v-for="c in item.items"
-                :key="c.sha"
-                class="workspace-rail__commit"
-              >
-                <button
-                  type="button"
-                  class="workspace-rail__row-btn"
-                  :title="openCommits[c.sha] ? 'Hide the change' : 'Show the change'"
-                  @click="toggleCommit(c, item)"
-                >
-                  <i
-                    class="icon"
-                    :class="openCommits[c.sha] ? 'icon-chevron-down' : 'icon-chevron-right'"
-                  /><code>{{ c.sha.slice(0, 7) }}</code> {{ c.message }} <span class="workspace-rail__when">{{ c.who }} · {{ ago(c.at) }}</span>
-                </button>
-                <div
-                  v-if="openCommits[c.sha]"
-                  class="workspace-rail__files"
-                >
-                  <p
-                    v-if="commitFiles[c.sha] === null"
-                    class="workspace-rail__empty"
-                  >Reading the change…</p>
-                  <p
-                    v-else-if="!(commitFiles[c.sha] || []).length"
-                    class="workspace-rail__empty"
-                  >The commit's diff could not be read.</p>
-                  <div
-                    v-for="f in commitFiles[c.sha] || []"
-                    :key="f.path"
-                    class="prm-file"
-                  >
-                    <div class="prm-file-head"><code>{{ f.path }}</code><span
-                      v-if="f.status"
-                      class="workspace-rail__tag"
-                    >{{ f.status }}</span></div>
+                  <Stack gap="1">
+                    <Row
+                      gap="2"
+                      align="center"
+                    >
+                      <UiCode>{{ f.path }}</UiCode>
+                      <UiBadge
+                        v-if="f.status"
+                        size="xs"
+                        tone="muted"
+                      >
+                        {{ f.status }}
+                      </UiBadge>
+                    </Row>
                     <CodeView :rows="fromRailRows(f.rows)" />
-                  </div>
-                </div>
-                </li>
-              </ul>
+                  </Stack>
+                </Box>
+              </Stack>
+              <Stack gap="2">
+                <Stack
+                  v-for="c in item.items"
+                  :key="c.sha"
+                  gap="1"
+                >
+                  <UiButton
+                    variant="tertiary"
+                    size="small"
+                    :title="openCommits[c.sha] ? 'Hide the change' : 'Show the change'"
+                    @click="toggleCommit(c, item)"
+                  >
+                    <Row
+                      gap="2"
+                      align="center"
+                    >
+                      <UiIcon
+                        :name="openCommits[c.sha] ? 'icon-chevron-down' : 'icon-chevron-right'"
+                        size="xs"
+                      />
+                      <UiCode>{{ c.sha.slice(0, 7) }}</UiCode>
+                      <UiText size="sm">
+                        {{ c.message }}
+                      </UiText>
+                      <UiText
+                        size="xs"
+                        tone="muted"
+                      >
+                        {{ c.who }} · {{ ago(c.at) }}
+                      </UiText>
+                    </Row>
+                  </UiButton>
+                  <Stack
+                    v-if="openCommits[c.sha]"
+                    gap="2"
+                  >
+                    <UiText
+                      v-if="commitFiles[c.sha] === null"
+                      as="p"
+                      size="sm"
+                      tone="muted"
+                    >
+                      Reading the change…
+                    </UiText>
+                    <UiText
+                      v-else-if="!(commitFiles[c.sha] || []).length"
+                      as="p"
+                      size="sm"
+                      tone="muted"
+                    >
+                      The commit's diff could not be read.
+                    </UiText>
+                    <Box
+                      v-for="f in commitFiles[c.sha] || []"
+                      :key="f.path"
+                      pad="2"
+                      tone="raised"
+                      bordered
+                      radius="ctl"
+                    >
+                      <Stack gap="1">
+                        <Row
+                          gap="2"
+                          align="center"
+                        >
+                          <UiCode>{{ f.path }}</UiCode>
+                          <UiBadge
+                            v-if="f.status"
+                            size="xs"
+                            tone="muted"
+                          >
+                            {{ f.status }}
+                          </UiBadge>
+                        </Row>
+                        <CodeView :rows="fromRailRows(f.rows)" />
+                      </Stack>
+                    </Box>
+                  </Stack>
+                </Stack>
+              </Stack>
             </template>
-            <!--
-              The change, read in the tool built for it: file tree, whole-file context, the
-              diff options, all of it over the page. The column used to list every path with
-              its own accordion, which was thirty-one rows of nothing much.
-            -->
-            <div
-              v-if="item.kind === 'review'"
-              class="workspace-rail__review-open"
-            >
+            <Row v-if="item.kind === 'review'">
               <PrButton
                 size="sm"
                 variant="primary"
@@ -5215,13 +5251,7 @@ export default {
               >
                 {{ item.label }}
               </PrButton>
-            </div>
-            <!--
-              The workspace's artifacts directory, all of it: a group per directory, a
-              thumbnail per file whatever kind of file it is. One opens in the viewer below,
-              which is kept at the page's root so that a refresh of this column cannot take an
-              editor with unsaved work in it away.
-            -->
+            </Row>
             <WorkspaceArtifacts
               v-if="item.kind === 'artifacts'"
               :workspace="workspace.name"
@@ -5230,30 +5260,22 @@ export default {
               :lead="item.lead"
               @open="shot = $event"
             />
-            <div
+            <Stack
               v-else-if="item.kind === 'comments'"
-              class="workspace-rail__comments"
+              gap="3"
             >
-              <!--
-                One thread at a time where there are many: the pager walks them in GitHub's
-                order, and a number jumps straight to one. A thread still waiting on an
-                answer is marked in the pager too, so it can be found without walking.
-              -->
-              <!--
-                What the pager walks, said above it. Opened over the page the threads came
-                straight after the reviewers with nothing between, so a row of numbered boxes
-                was the first thing that said a conversation had started.
-              -->
               <Section
                 v-if="shownSection.id === 'pull-request'"
                 level="4"
                 title="Conversation"
                 :count="threadSummary(item)"
-                class="workspace-rail__comments-head"
               />
-              <div
-                v-if="(item.paged && item.items.length > 1) || findingsToPost(shownSection, item) || repliesToSend(shownSection, item)"
-                class="workspace-rail__pager"
+              <Row
+                v-if="(item.paged && item.items.length > 1) || findingsToPost(shownSection, item)?.ready || repliesToSend(shownSection, item)?.ready"
+                gap="3"
+                align="center"
+                justify="between"
+                wrap
               >
                 <Pager
                   v-if="item.paged && item.items.length > 1"
@@ -5262,542 +5284,524 @@ export default {
                   :items="pagerItems(item)"
                   @page="(p, ev) => goTo(shownSection, p - 1, ev)"
                 />
-                <!--
-                  The findings, sent together: once every one is marked good, one review with all
-                  of them on it - Post, at the end of the pager, where going through them ends.
-                  Until then it says how far through they are, so the button's absence explains
-                  itself.
-                -->
-                <span
-                  v-if="findingsToPost(shownSection, item)"
-                  class="workspace-rail__post"
+                <Row
+                  v-if="findingsToPost(shownSection, item)?.ready"
+                  gap="2"
+                  align="center"
                   data-testid="dev-findings-post"
                 >
-                  <span class="workspace-rail__post-count">{{ findingsToPost(shownSection, item).good }} of {{ findingsToPost(shownSection, item).all }} marked good</span>
-                  <!--
-                    A review, so it goes with a verdict: the stage's own on the press, the others
-                    behind the caret - the Actions row's verdict control, with the findings.
-                  -->
                   <SplitButton
-                    v-if="findingsToPost(shownSection, item).ready"
                     :options="findingVerdicts"
                     :value="findingVerdict"
                     :label="findingVerdictLabel"
                     :disabled="!!postingFindings"
                     variant="primary"
-                    class="workspace-rail__post-verdict"
                     data-testid="dev-findings-verdict"
                     @pick="postAllFindings"
                   >
-                    <i
+                    <UiSpinner
                       v-if="postingFindings"
-                      class="icon icon-spinner icon-spin"
+                      size="sm"
                     />
                     {{ postingFindings ? 'Posting…' : findingVerdictLabel }}
                   </SplitButton>
-                </span>
-                <!--
-                  The drafted replies, sent together: once every one is marked good, one review
-                  with all of them in their threads, and or a review asked for again. Until then it
-                  says how far through they are, as the findings' does.
-                -->
-                <span
-                  v-if="repliesToSend(shownSection, item)"
-                  class="workspace-rail__post"
+                </Row>
+                <Row
+                  v-if="repliesToSend(shownSection, item)?.ready"
+                  gap="2"
+                  align="center"
                   data-testid="dev-replies-post"
                 >
-                  <span class="workspace-rail__post-count">{{ repliesToSend(shownSection, item).good }} of {{ repliesToSend(shownSection, item).all }} replies marked good</span>
                   <SplitButton
-                    v-if="repliesToSend(shownSection, item).ready"
                     :options="replySends"
                     value="send"
                     label="Send the replies"
                     :disabled="!!postingReplies"
                     variant="primary"
-                    class="workspace-rail__post-verdict"
                     data-testid="dev-replies-send"
                     @pick="sendReplies"
                   >
-                    <i
+                    <UiSpinner
                       v-if="postingReplies"
-                      class="icon icon-spinner icon-spin"
+                      size="sm"
                     />
                     {{ postingReplies ? 'Sending…' : 'Send the replies' }}
                   </SplitButton>
-                </span>
-              </div>
-              <!--
-                One card per thread, in GitHub's order (the file's place in the PR, then the
-                line). The code it is on is the hunk, numbered both sides, the commented line
-                marked; every message is rendered, the PR's author told apart from the rest.
-              -->
-              <article
+                </Row>
+              </Row>
+
+              <Card
                 v-for="(c, j) in shownThreads(shownSection, item)"
                 :key="c.id || j"
-                class="workspace-rail__thread-card"
-                :class="{ 'workspace-rail__thread-card--asked': flash === `finding-${ c.id }` }"
+                as="article"
+                pad="3"
+                :selected="flash === `finding-${ c.id }`"
                 :data-ask="`finding-${ c.id }`"
                 @touchstart.passive="onThreadTouchStart"
                 @touchmove.passive="(e) => onThreadTouchMove(shownSection, item, e)"
                 @touchend.passive="(e) => onThreadTouchEnd(shownSection, item, e)"
                 @touchcancel.passive="(e) => onThreadTouchEnd(shownSection, item, e)"
               >
-                <!--
-                  The name and the file are one box.
-                  
-                  They were two: a bordered pill holding the path, the card's 10px gap, then the
-                  bordered block of code - with a status label in the gap, so the one thing that
-                  says WHICH LINES these are floated above them unattached. Wrapped together
-                  here, the header is drawn as the block's own title bar and the gap belongs
-                  between the file and the comment under it, where there is a change of subject.
-                  
-                  No status in here at all now. "waiting on you" was on every finding that had
-                  not been dealt with, which at the top of a pass is all of them, and "approved"
-                  took its place in the same spot. A finding's state is its comment's left edge
-                  and its number in the pager; the header says where the code is.
-                -->
-                <div
-                  class="workspace-rail__finding"
-                  :class="{ 'workspace-rail__finding--open': openComments[c.id] ?? !c.answered }"
-                >
-                  <header class="workspace-rail__comment-head">
-                    <button
-                      type="button"
-                      class="workspace-rail__row-btn"
-                      :title="(openComments[c.id] ?? !c.answered) ? 'Hide the code' : 'Show the code it is on'"
-                      @click="toggleComment(c)"
-                    ><i
-                      class="icon"
-                      :class="(openComments[c.id] ?? !c.answered) ? 'icon-chevron-down' : 'icon-chevron-right'"
-                    /><code>{{ c.where }}</code></button>
-                    <span
-                      v-if="c.thread.length > 1"
-                      class="workspace-rail__tag"
-                    >{{ c.thread.length }} messages</span>
-                    <a
-                      v-if="c.url"
-                      :href="c.url"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="workspace-rail__when"
-                    >on GitHub</a>
-                  </header>
-                <div
-                  v-if="openComments[c.id] ?? !c.answered"
-                  class="prm-file"
-                >
-                  <template v-if="c.rows.length">
-                    <button
-                      v-if="c.path && c.headSha && status.pr"
-                      type="button"
-                      class="workspace-rail__expander"
-                      title="Show the lines above"
-                      @click="extend(c, 'up')"
-                    >↑ more above</button>
-                    <CodeView :rows="fromRailRows(rowsAround(c))" />
-                    <button
-                      v-if="c.path && c.headSha && status.pr"
-                      type="button"
-                      class="workspace-rail__expander"
-                      title="Show the lines below"
-                      @click="extend(c, 'down')"
-                    >↓ more below</button>
-                  </template>
-                  <p
-                    v-else
-                    class="workspace-rail__empty"
-                  >{{ c.noPatch ? 'The diff is too large for GitHub to send; open it there.' : c.path ? 'The line is not in the PR\'s diff any more.' : 'A comment on the PR as a whole.' }}</p>
-                </div>
-                </div>
-                <div class="workspace-rail__thread">
-                  <!--
-                    The highlight is on the comment, not the thread: a message that arrived
-                    since the last round, and the one still waiting for an answer - the last
-                    of an unanswered thread - carry the same yellow border.
-                  -->
-                  <!--
-                    The thread, then any reply an agent drafted into it (dev-api's reply-draft),
-                    drawn as one more message of the same kind: the same head, padding, inline
-                    Edit and Discuss as a pending reply of yours, because that is what it is -
-                    something of yours that nobody else can see yet. See threadOf.
-                  -->
-                  <div
-                    v-for="(t, k) in threadOf(c)"
-                    :key="t.id || `at${ k }`"
-                    class="comment"
-                    :class="[
-                      /*
-                       * A finding of yours wears its verdict on its left edge - green once it
-                       * is marked good, amber until then - which is the colour panel.scss has
-                       * carried as `.local-comment.pending|.approved` all along and nothing in
-                       * the rail ever asked for. It is what makes a pass of seven readable at
-                       * a glance, and it replaces the label that used to say it in words.
-                       */
-                      c.local ? ['local-comment', c.status === 'approved' ? 'approved' : 'pending'] : (t.author ? 'workspace-rail__msg--author' : 'gh-comment'),
-                      // A reply of yours that is drafted and not submitted. It sits in the
-                      // thread where you wrote it, dimmed and dashed, so it is plainly not the
-                      // same thing as a message the other person can see.
-                      { 'workspace-rail__msg--draft': t.pending || t.rd, 'workspace-rail__msg--good': t.rd && t.rd.status === 'approved' },
-                      // Not on a local finding: the edge above already says where it stands,
-                      // and two borders arguing about one comment is how neither gets read.
-                      { 'workspace-rail__msg--flag': !c.local && !t.pending && !t.rd && (t.isNew || (!c.answered && k === c.thread.length - 1)) },
-                    ]"
+                <Stack gap="3">
+                  <Box
+                    pad="2"
+                    tone="raised"
+                    bordered
+                    radius="ctl"
                   >
-                    <div class="comment-head">
-                      <span class="workspace-rail__avatar">{{ (t.who || '?').slice(0, 1).toUpperCase() }}</span>
-                      <span class="comment-author">{{ t.who }}</span>
-                      <span
-                        v-if="t.author"
-                        class="comment-age"
-                      >author</span>
-                      <span class="comment-age">{{ ago(t.at) }}</span>
-                      <span
-                        v-if="t.isNew && !t.pending"
-                        class="workspace-rail__tag workspace-rail__tag--new"
-                      >new</span>
-                      <span
-                        v-if="t.pending"
-                        class="workspace-rail__tag workspace-rail__tag--draft"
-                        title="Drafted in a review you have not submitted. Only you can see it."
-                      >pending</span>
-                      <span
-                        v-if="t.rd"
-                        class="workspace-rail__tag"
-                        :class="t.rd.status === 'approved' ? 'workspace-rail__tag--good' : 'workspace-rail__tag--draft'"
-                        title="Drafted for you to send. Nothing is on GitHub until every reply is marked good and they are sent together."
-                      >{{ t.rd.status === 'approved' ? 'draft · marked good' : 'draft · not posted' }}</span>
-                      <!--
-                        Quote this message into the reply box, GitHub's own Quote reply. On
-                        the message rather than on the thread, because which message is being
-                        answered is the whole of what a quote says. Not on a local finding:
-                        that is a draft of yours and has no thread on GitHub to answer in.
-                      -->
-                      <button
-                        v-if="!c.local && !t.pending && !t.rd && status.pr"
-                        type="button"
-                        class="workspace-rail__quote"
-                        :title="`Quote ${ t.who } in a reply`"
-                        :aria-label="`Quote ${ t.who } in a reply`"
-                        @click="quoteReply(c, t)"
+                    <Stack gap="2">
+                      <Row
+                        gap="2"
+                        align="center"
                       >
-                        <i class="icon icon-chat" /> Quote
-                      </button>
-                    </div>
-                    <div
-                      v-if="editingMsg === t.id"
-                      class="workspace-rail__edit"
+                        <UiButton
+                          variant="tertiary"
+                          size="small"
+                          :title="(openComments[c.id] ?? !c.answered) ? 'Hide the code' : 'Show the code it is on'"
+                          @click="toggleComment(c)"
+                        >
+                          <Row
+                            gap="1"
+                            align="center"
+                          >
+                            <UiIcon
+                              :name="(openComments[c.id] ?? !c.answered) ? 'icon-chevron-down' : 'icon-chevron-right'"
+                              size="xs"
+                            />
+                            <UiCode>{{ c.where }}</UiCode>
+                          </Row>
+                        </UiButton>
+                        <UiBadge
+                          v-if="c.thread.length > 1"
+                          size="xs"
+                          tone="muted"
+                        >
+                          {{ c.thread.length }} messages
+                        </UiBadge>
+                        <Spacer />
+                        <UiLink
+                          v-if="c.url"
+                          :href="c.url"
+                          external
+                          tone="muted"
+                        >
+                          on GitHub
+                        </UiLink>
+                      </Row>
+                      <Stack
+                        v-if="openComments[c.id] ?? !c.answered"
+                        gap="1"
+                      >
+                        <template v-if="c.rows.length">
+                          <UiButton
+                            v-if="c.path && c.headSha && status.pr"
+                            variant="tertiary"
+                            size="small"
+                            title="Show the lines above"
+                            @click="extend(c, 'up')"
+                          >
+                            ↑ more above
+                          </UiButton>
+                          <CodeView :rows="fromRailRows(rowsAround(c))" />
+                          <UiButton
+                            v-if="c.path && c.headSha && status.pr"
+                            variant="tertiary"
+                            size="small"
+                            title="Show the lines below"
+                            @click="extend(c, 'down')"
+                          >
+                            ↓ more below
+                          </UiButton>
+                        </template>
+                        <UiText
+                          v-else
+                          as="p"
+                          size="sm"
+                          tone="muted"
+                        >
+                          {{ c.noPatch ? 'The diff is too large for GitHub to send; open it there.' : c.path ? 'The line is not in the PR\'s diff any more.' : 'A comment on the PR as a whole.' }}
+                        </UiText>
+                      </Stack>
+                    </Stack>
+                  </Box>
+
+                  <Stack gap="2">
+                    <Box
+                      v-for="(t, k) in threadOf(c)"
+                      :key="t.id || `at${ k }`"
+                      pad="3"
+                      :tone="t.pending || t.rd ? 'sunk' : 'surface'"
+                      bordered
+                      radius="ctl"
                     >
-                      <textarea
-                        v-model="editMsgDraft"
-                        class="workspace-rail__edit-text"
-                        rows="6"
-                        @keydown.esc.prevent="cancelMsgEdit"
+                      <Stack gap="2">
+                        <Row
+                          gap="2"
+                          align="center"
+                          wrap
+                        >
+                          <UiBadge
+                            size="xs"
+                            tone="accent"
+                          >
+                            {{ (t.who || '?').slice(0, 1).toUpperCase() }}
+                          </UiBadge>
+                          <UiText
+                            size="xs"
+                            weight="semibold"
+                          >
+                            {{ t.who }}
+                          </UiText>
+                          <UiBadge
+                            v-if="t.author"
+                            size="xs"
+                            tone="muted"
+                          >
+                            author
+                          </UiBadge>
+                          <UiText
+                            size="xs"
+                            tone="muted"
+                          >
+                            {{ ago(t.at) }}
+                          </UiText>
+                          <UiBadge
+                            v-if="t.isNew && !t.pending"
+                            size="xs"
+                            tone="attention"
+                          >
+                            new
+                          </UiBadge>
+                          <UiBadge
+                            v-if="t.pending"
+                            size="xs"
+                            tone="attention"
+                            title="Drafted in a review you have not submitted. Only you can see it."
+                          >
+                            pending
+                          </UiBadge>
+                          <UiBadge
+                            v-if="t.rd"
+                            size="xs"
+                            :tone="t.rd.status === 'approved' ? 'done' : 'attention'"
+                            title="Drafted for you to send. Nothing is on GitHub until every reply is marked good and they are sent together."
+                          >
+                            {{ t.rd.status === 'approved' ? 'draft · marked good' : 'draft · not posted' }}
+                          </UiBadge>
+                          <Spacer />
+                          <UiButton
+                            v-if="!c.local && !t.pending && !t.rd && status.pr"
+                            variant="tertiary"
+                            size="small"
+                            :title="`Quote ${ t.who } in a reply`"
+                            :aria-label="`Quote ${ t.who } in a reply`"
+                            @click="quoteReply(c, t)"
+                          >
+                            <UiIcon
+                              name="icon-chat"
+                              size="xs"
+                            />
+                            Quote
+                          </UiButton>
+                        </Row>
+                        <Stack
+                          v-if="editingMsg === t.id"
+                          gap="2"
+                        >
+                          <UiTextarea
+                            v-model="editMsgDraft"
+                            :rows="6"
+                            @keydown.esc.prevent="cancelMsgEdit"
+                          />
+                          <Row gap="2">
+                            <PrButton
+                              size="sm"
+                              variant="primary"
+                              :disabled="!editMsgDraft.trim() || msgBusy === t.id"
+                              @click="t.rd ? saveDraftEdit(t) : saveMsgEdit(c, t)"
+                            >
+                              Save
+                            </PrButton>
+                            <PrButton
+                              size="sm"
+                              :disabled="msgBusy === t.id"
+                              @click="cancelMsgEdit"
+                            >
+                              Cancel
+                            </PrButton>
+                          </Row>
+                        </Stack>
+                        <UiRichText
+                          v-else
+                          :html="t.html"
+                          @click="openShot"
+                          @keydown.enter="openShot"
+                        />
+                        <Row
+                          v-if="editingMsg !== t.id && styleNotes(c, t).length"
+                          gap="1"
+                          align="center"
+                          data-testid="dev-comment-style"
+                        >
+                          <UiIcon
+                            name="icon-info"
+                            size="xs"
+                            tone="muted"
+                          />
+                          <UiText
+                            size="xs"
+                            tone="muted"
+                          >
+                            {{ styleNotes(c, t).join(' · ') }}
+                          </UiText>
+                        </Row>
+                        <Row
+                          v-if="t.rd && editingMsg !== t.id"
+                          gap="2"
+                          wrap
+                        >
+                          <PrButton
+                            size="sm"
+                            :variant="t.rd.status === 'approved' ? 'success' : 'primary'"
+                            data-testid="dev-draft-good"
+                            :disabled="msgBusy === t.id"
+                            @click="markDraft(t)"
+                          >
+                            {{ t.rd.status === 'approved' ? 'Marked good' : 'Mark good' }}
+                          </PrButton>
+                          <PrButton
+                            size="sm"
+                            :disabled="msgBusy === t.id"
+                            @click="startMsgEdit(t)"
+                          >
+                            Edit
+                          </PrButton>
+                          <PrButton
+                            size="sm"
+                            :variant="discussing[msgKey(t)] ? 'accent' : 'default'"
+                            @click="toggleDiscussMsg(c, t)"
+                          >
+                            {{ discussing[msgKey(t)] ? 'Discussing' : 'Discuss' }}
+                          </PrButton>
+                          <PrButton
+                            size="sm"
+                            variant="danger"
+                            :disabled="msgBusy === t.id"
+                            @click="dropDraft(c, t)"
+                          >
+                            Discard
+                          </PrButton>
+                        </Row>
+                        <Banner
+                          v-if="t.rd && draftErrors[t.id]"
+                          color="error"
+                          data-testid="dev-draft-error"
+                          :label="draftErrors[t.id]"
+                          :closable="true"
+                          @close="draftError(t, '')"
+                        />
+                        <Row
+                          v-if="t.pending && editingMsg !== t.id"
+                          gap="2"
+                          wrap
+                        >
+                          <PrButton
+                            size="sm"
+                            :disabled="msgBusy === t.id"
+                            @click="startMsgEdit(t)"
+                          >
+                            Edit
+                          </PrButton>
+                          <PrButton
+                            size="sm"
+                            :variant="discussing[msgKey(t)] ? 'accent' : 'default'"
+                            @click="toggleDiscussMsg(c, t)"
+                          >
+                            {{ discussing[msgKey(t)] ? 'Discussing' : 'Discuss' }}
+                          </PrButton>
+                          <PrButton
+                            size="sm"
+                            variant="danger"
+                            :disabled="msgBusy === t.id"
+                            @click="dropMsg(c, t)"
+                          >
+                            Delete
+                          </PrButton>
+                        </Row>
+                        <CommentDiscussion
+                          v-if="(t.pending || t.rd) && discussing[msgKey(t)]"
+                          :pr="status.pr"
+                          :repo="repo"
+                          :workspace="workspace.name"
+                          :comment="{ id: t.rd ? t.rd.id : t.id, body: t.body, path: c.path, line: c.line }"
+                          :lives="t.rd ? 'draft' : 'github'"
+                          :session="discussSession[msgKey(t)] || ''"
+                          @session="rememberMsgDiscussion(t, $event)"
+                          @close="toggleDiscussMsg(c, t)"
+                        />
+                      </Stack>
+                    </Box>
+                  </Stack>
+
+                  <CommentAttachments
+                    v-if="c.attachments && c.attachments.length"
+                    :pr="status.pr"
+                    :attachments="c.attachments"
+                  />
+
+                  <template v-if="!c.local && status.pr">
+                    <Row
+                      v-if="replyTo !== String(c.id)"
+                      gap="2"
+                      wrap
+                    >
+                      <PrButton
+                        size="sm"
+                        @click="toggleReply(c)"
+                      >
+                        {{ c.where === 'discussion' ? 'Comment' : 'Reply' }}
+                      </PrButton>
+                      <PrButton
+                        size="sm"
+                        :variant="discussing[threadKey(c)] ? 'accent' : 'default'"
+                        data-testid="dev-thread-discuss"
+                        @click="toggleDiscussThread(c)"
+                      >
+                        {{ discussing[threadKey(c)] ? 'Discussing' : 'Discuss' }}
+                      </PrButton>
+                    </Row>
+                    <Stack
+                      v-else
+                      gap="2"
+                      :data-reply="c.id"
+                    >
+                      <UiTextarea
+                        v-model="replyDraft"
+                        :rows="4"
+                        :placeholder="c.where === 'discussion' ? 'A comment on the pull request — it posts to GitHub straight away' : 'A reply in this thread — it posts to GitHub straight away'"
+                        @keydown.esc.prevent="toggleReply(c)"
                       />
-                      <div class="workspace-rail__comment-actions">
+                      <Row gap="2">
                         <PrButton
                           size="sm"
                           variant="primary"
-                          :disabled="!editMsgDraft.trim() || msgBusy === t.id"
-                          @click="t.rd ? saveDraftEdit(t) : saveMsgEdit(c, t)"
+                          :disabled="!replyDraft.trim() || replySending"
+                          @click="sendReply(c)"
                         >
-                          Save
+                          {{ replySending ? 'Posting…' : 'Post' }}
                         </PrButton>
                         <PrButton
                           size="sm"
-                          :disabled="msgBusy === t.id"
-                          @click="cancelMsgEdit"
+                          :disabled="replySending"
+                          @click="toggleReply(c)"
                         >
                           Cancel
                         </PrButton>
-                      </div>
-                    </div>
-                    <div
-                      v-else
-                      class="comment-body md-body"
-                      @click="openShot"
-                      @keydown.enter="openShot"
-                      v-html="t.html"
-                    />
-                    <!-- What the comment-style profile says of it, while it is still yours to change. -->
-                    <p
-                      v-if="editingMsg !== t.id && styleNotes(c, t).length"
-                      class="workspace-rail__style"
-                      data-testid="dev-comment-style"
-                    >
-                      <i class="icon icon-info" /> {{ styleNotes(c, t).join(' · ') }}
-                    </p>
-                    <!--
-                      The same three a finding of yours gets, on the one other thing in this
-                      column that is also yours and also unsent. A draft reply is something you
-                      are still writing: it can be fixed, thrown away, or talked over with the
-                      agent before it goes out with the review.
-                    -->
-                    <!--
-                      An agent's draft: marked good, as a finding is, and sent with every other
-                      once all are (the pager's Send the replies) - never on its own. Edit saves
-                      back into the draft; Discuss talks the wording over with the agent, which may
-                      rewrite the draft (making it unjudged again) but never send it.
-                    -->
-                    <div
-                      v-if="t.rd && editingMsg !== t.id"
-                      class="workspace-rail__comment-actions"
-                    >
-                      <PrButton
-                        size="sm"
-                        :variant="t.rd.status === 'approved' ? 'success' : 'primary'"
-                        data-testid="dev-draft-good"
-                        :disabled="msgBusy === t.id"
-                        @click="markDraft(t)"
-                      >
-                        {{ t.rd.status === 'approved' ? 'Marked good' : 'Mark good' }}
-                      </PrButton>
-                      <PrButton
-                        size="sm"
-                        :disabled="msgBusy === t.id"
-                        @click="startMsgEdit(t)"
-                      >
-                        Edit
-                      </PrButton>
-                      <PrButton
-                        size="sm"
-                        :variant="discussing[msgKey(t)] ? 'accent' : 'default'"
-                        @click="toggleDiscussMsg(c, t)"
-                      >
-                        {{ discussing[msgKey(t)] ? 'Discussing' : 'Discuss' }}
-                      </PrButton>
-                      <PrButton
-                        size="sm"
-                        variant="danger"
-                        :disabled="msgBusy === t.id"
-                        @click="dropDraft(c, t)"
-                      >
-                        Discard
-                      </PrButton>
-                    </div>
-                    <!-- Under the draft it is about, so the modal it was sent from says why. -->
-                    <Banner
-                      v-if="t.rd && draftErrors[t.id]"
-                      class="workspace-rail__draft-error"
-                      color="error"
-                      data-testid="dev-draft-error"
-                      :label="draftErrors[t.id]"
-                      :closable="true"
-                      @close="draftError(t, '')"
-                    />
-                    <div
-                      v-if="t.pending && editingMsg !== t.id"
-                      class="workspace-rail__comment-actions"
-                    >
-                      <PrButton
-                        size="sm"
-                        :disabled="msgBusy === t.id"
-                        @click="startMsgEdit(t)"
-                      >
-                        Edit
-                      </PrButton>
-                      <PrButton
-                        size="sm"
-                        :variant="discussing[msgKey(t)] ? 'accent' : 'default'"
-                        @click="toggleDiscussMsg(c, t)"
-                      >
-                        {{ discussing[msgKey(t)] ? 'Discussing' : 'Discuss' }}
-                      </PrButton>
-                      <PrButton
-                        size="sm"
-                        variant="danger"
-                        :disabled="msgBusy === t.id"
-                        @click="dropMsg(c, t)"
-                      >
-                        Delete
-                      </PrButton>
-                    </div>
-                    <CommentDiscussion
-                      v-if="(t.pending || t.rd) && discussing[msgKey(t)]"
-                      :pr="status.pr"
-                      :repo="repo"
-                      :workspace="workspace.name"
-                      :comment="{ id: t.rd ? t.rd.id : t.id, body: t.body, path: c.path, line: c.line }"
-                      :lives="t.rd ? 'draft' : 'github'"
-                      :session="discussSession[msgKey(t)] || ''"
-                      @session="rememberMsgDiscussion(t, $event)"
-                      @close="toggleDiscussMsg(c, t)"
-                    />
-                  </div>
-                </div>
-                <CommentAttachments
-                  v-if="c.attachments && c.attachments.length"
-                  :pr="status.pr"
-                  :attachments="c.attachments"
-                />
-                <!--
-                  Answering a thread by hand, which this column could only send you to GitHub
-                  for. The agent's way in is Discuss, on a finding of yours; this is the other
-                  half - saying something yourself, in the thread it belongs to, without
-                  leaving the stage you are reading it on.
-                -->
-                <template v-if="!c.local && status.pr">
-                  <div
-                    v-if="replyTo !== String(c.id)"
-                    class="workspace-rail__comment-actions"
+                      </Row>
+                    </Stack>
+                  </template>
+                  <CommentDiscussion
+                    v-if="!c.local && status.pr && discussing[threadKey(c)]"
+                    :pr="status.pr"
+                    :repo="repo"
+                    :workspace="workspace.name"
+                    :comment="threadComment(c)"
+                    lives="thread"
+                    :session="discussSession[threadKey(c)] || ''"
+                    @session="rememberThreadDiscussion(c, $event)"
+                    @close="toggleDiscussThread(c)"
+                  />
+
+                  <Stack
+                    v-if="c.local && editingId === c.id"
+                    gap="2"
                   >
-                    <PrButton
-                      size="sm"
-                      @click="toggleReply(c)"
-                    >
-                      {{ c.where === 'discussion' ? 'Comment' : 'Reply' }}
-                    </PrButton>
-                    <!--
-                      Talk it over with the agent before answering: the same Discuss, and the same
-                      panel under it, as a finding has. The agent may draft the answer; posting it
-                      stays the Reply beside this.
-                    -->
-                    <PrButton
-                      size="sm"
-                      :variant="discussing[threadKey(c)] ? 'accent' : 'default'"
-                      data-testid="dev-thread-discuss"
-                      @click="toggleDiscussThread(c)"
-                    >
-                      {{ discussing[threadKey(c)] ? 'Discussing' : 'Discuss' }}
-                    </PrButton>
-                  </div>
-                  <div
-                    v-else
-                    class="workspace-rail__edit"
-                    :data-reply="c.id"
-                  >
-                    <textarea
-                      v-model="replyDraft"
-                      class="workspace-rail__edit-text"
-                      rows="4"
-                      :placeholder="c.where === 'discussion' ? 'A comment on the pull request — it posts to GitHub straight away' : 'A reply in this thread — it posts to GitHub straight away'"
-                      @keydown.esc.prevent="toggleReply(c)"
+                    <UiTextarea
+                      v-model="editDraft"
+                      :rows="6"
                     />
-                    <div class="workspace-rail__comment-actions">
+                    <Row gap="2">
                       <PrButton
                         size="sm"
                         variant="primary"
-                        :disabled="!replyDraft.trim() || replySending"
-                        @click="sendReply(c)"
+                        :disabled="commentBusy === c.id"
+                        @click="saveEdit(c)"
                       >
-                        {{ replySending ? 'Posting…' : 'Post' }}
+                        Save
                       </PrButton>
                       <PrButton
                         size="sm"
-                        :disabled="replySending"
-                        @click="toggleReply(c)"
+                        @click="cancelEdit"
                       >
                         Cancel
                       </PrButton>
-                    </div>
-                  </div>
-                </template>
-                <CommentDiscussion
-                  v-if="!c.local && status.pr && discussing[threadKey(c)]"
-                  :pr="status.pr"
-                  :repo="repo"
-                  :workspace="workspace.name"
-                  :comment="threadComment(c)"
-                  lives="thread"
-                  :session="discussSession[threadKey(c)] || ''"
-                  @session="rememberThreadDiscussion(c, $event)"
-                  @close="toggleDiscussThread(c)"
-                />
-                <!--
-                  A finding of yours that has not gone to GitHub yet: the PR panel's own
-                  actions on it, here, because going through the findings is this stage and
-                  sending someone to another page to do it is what the rail is for.
-                -->
-                <div
-                  v-if="c.local && editingId === c.id"
-                  class="workspace-rail__edit"
-                >
-                  <textarea
-                    v-model="editDraft"
-                    class="workspace-rail__edit-text"
-                    rows="6"
-                  />
-                  <div class="workspace-rail__comment-actions">
+                    </Row>
+                  </Stack>
+                  <Row
+                    v-else-if="c.local"
+                    gap="2"
+                    wrap
+                  >
                     <PrButton
                       size="sm"
-                      variant="primary"
+                      :variant="c.status === 'approved' ? 'success' : 'primary'"
                       :disabled="commentBusy === c.id"
-                      @click="saveEdit(c)"
+                      @click="markGood(c)"
                     >
-                      Save
+                      {{ c.status === 'approved' ? 'Approved' : 'Mark good' }}
                     </PrButton>
                     <PrButton
                       size="sm"
-                      @click="cancelEdit"
+                      @click="startEdit(c)"
                     >
-                      Cancel
+                      Edit
                     </PrButton>
-                  </div>
-                </div>
-                <div
-                  v-else-if="c.local"
-                  class="workspace-rail__comment-actions"
-                >
-                  <PrButton
-                    size="sm"
-                    :variant="c.status === 'approved' ? 'success' : 'primary'"
-                    :disabled="commentBusy === c.id"
-                    @click="markGood(c)"
-                  >
-                    {{ c.status === 'approved' ? 'Approved' : 'Mark good' }}
-                  </PrButton>
-                  <PrButton
-                    size="sm"
-                    @click="startEdit(c)"
-                  >
-                    Edit
-                  </PrButton>
-                  <PrButton
-                    size="sm"
-                    :variant="discussing[c.id] ? 'accent' : 'default'"
-                    @click="toggleDiscuss(c)"
-                  >
-                    {{ discussing[c.id] ? 'Discussing' : 'Discuss' }}
-                  </PrButton>
-                  <PrButton
-                    size="sm"
-                    variant="danger"
-                    :disabled="commentBusy === c.id"
-                    @click="dropFinding(c)"
-                  >
-                    Delete
-                  </PrButton>
-                </div>
-                <CommentDiscussion
-                  v-if="c.local && discussing[c.id]"
-                  :pr="status.pr"
-                  :repo="repo"
-                  :workspace="workspace.name"
-                  :comment="c"
-                  :session="discussSession[c.id] || ''"
-                  @session="rememberDiscussion(c, $event)"
-                  @close="toggleDiscuss(c)"
-                />
-              </article>
-            </div>
-            <p
+                    <PrButton
+                      size="sm"
+                      :variant="discussing[c.id] ? 'accent' : 'default'"
+                      @click="toggleDiscuss(c)"
+                    >
+                      {{ discussing[c.id] ? 'Discussing' : 'Discuss' }}
+                    </PrButton>
+                    <PrButton
+                      size="sm"
+                      variant="danger"
+                      :disabled="commentBusy === c.id"
+                      @click="dropFinding(c)"
+                    >
+                      Delete
+                    </PrButton>
+                  </Row>
+                  <CommentDiscussion
+                    v-if="c.local && discussing[c.id]"
+                    :pr="status.pr"
+                    :repo="repo"
+                    :workspace="workspace.name"
+                    :comment="c"
+                    :session="discussSession[c.id] || ''"
+                    @session="rememberDiscussion(c, $event)"
+                    @close="toggleDiscuss(c)"
+                  />
+                </Stack>
+              </Card>
+            </Stack>
+            <Row
               v-else-if="item.kind === 'links'"
-              class="workspace-rail__links"
+              gap="3"
+              wrap
             >
-              <a
+              <UiLink
                 v-for="l in item.items"
                 :key="l.url"
                 :href="l.url"
-                target="_blank"
-                rel="noopener noreferrer"
-              >{{ l.label }}</a>
-            </p>
-            <!--
-              Who is looking at it, and who to ask - the thing a draft is usually waiting on,
-              and the one part of a pull request this column could only send you to GitHub for.
-            -->
-            <div
+                external
+              >
+                {{ l.label }}
+              </UiLink>
+            </Row>
+            <Stack
               v-else-if="item.kind === 'reviewers'"
-              class="workspace-rail__reviewers"
+              gap="3"
             >
               <Reviewers
                 :repo="item.repo"
@@ -5810,9 +5814,11 @@ export default {
                 @error="reviewerError = $event"
               />
 
-              <div
+              <Row
                 v-if="item.draft"
-                class="workspace-rail__ready"
+                gap="3"
+                align="center"
+                wrap
               >
                 <RcButton
                   variant="primary"
@@ -5822,25 +5828,34 @@ export default {
                 >
                   {{ readying ? 'Marking…' : 'Ready for review' }}
                 </RcButton>
-                <span class="workspace-rail__why">It is a draft, so nobody is being asked to look at it yet.</span>
-              </div>
-              <p
+                <UiText
+                  size="sm"
+                  tone="muted"
+                >
+                  It is a draft, so nobody is being asked to look at it yet.
+                </UiText>
+              </Row>
+              <UiText
                 v-if="reviewerError"
-                class="workspace-rail__empty workspace-rail__tone--error"
-              >{{ reviewerError }}</p>
-            </div>
-            <p
+                as="p"
+                size="sm"
+                tone="error"
+              >
+                {{ reviewerError }}
+              </UiText>
+            </Stack>
+            <UiText
               v-else-if="item.kind === 'empty'"
-              class="workspace-rail__empty"
-            >{{ item.text }}</p>
+              as="p"
+              size="sm"
+              tone="muted"
+            >
+              {{ item.text }}
+            </UiText>
           </template>
-        </div>
+        </Stack>
       </DevModal>
 
-      <!--
-        A screenshot, a recording, a script, a report: whatever it is, in the viewer that shows
-        it. One of the workspace's own files can be edited there and is saved back into it.
-      -->
       <ArtifactViewer
         v-if="shot"
         :key="shot.src"
@@ -5852,7 +5867,6 @@ export default {
         @close="shot = null"
       />
 
-      <!-- Fill screen: a comment's recordings over the whole window, side by side (openFill). -->
       <DevModal
         v-if="fill"
         size="full"
@@ -5876,50 +5890,43 @@ export default {
             Pause
           </RcButton>
         </template>
-        <div
+        <Grid
           ref="fillGrid"
-          class="workspace-rail__fill"
+          :cols="Math.min(fill.videos.length, 2)"
+          gap="3"
           data-testid="dev-fill"
-          :style="{ '--fill-cols': Math.min(fill.videos.length, 2) }"
         >
-          <figure
+          <Stack
             v-for="v in fill.videos"
             :key="v.src"
-            class="workspace-rail__fill-cell"
+            gap="1"
           >
-            <figcaption class="workspace-rail__fill-caption">
+            <UiText
+              size="xs"
+              tone="muted"
+            >
               {{ v.caption || v.name }}
-            </figcaption>
+            </UiText>
             <VideoPlayer
-              class="workspace-rail__fill-video"
               :src="v.src"
               autoplay
             />
-          </figure>
-        </div>
+          </Stack>
+        </Grid>
       </DevModal>
 
-      <!--
-        The approval and what it says. It had an Attach section (the workspace's recordings, or a file
-        from this machine, uploaded and embedded in the message); taken out 2026-11-20, unused.
-      -->
       <DevModal
         v-if="approving"
         size="medium"
         :title="`Approve PR #${ status.pr }`"
         @close="approving = null"
       >
-        <div class="workspace-rail__inspect">
+        <Stack gap="3">
           <Banner
             v-if="approving.error"
             color="error"
             :label="approving.error"
           />
-          <!--
-            Approving drops whatever findings have not been submitted: the point of this button
-            is "nothing to say", and a comment left behind in the workspace would never reach
-            anybody. Said here rather than discovered afterwards in the notice.
-          -->
           <Banner
             v-if="findingCount"
             color="warning"
@@ -5930,30 +5937,21 @@ export default {
             title="Your message"
             gap="3"
           >
-            <textarea
+            <UiTextarea
               v-model="approving.message"
-              class="workspace-rail__prompt-edit"
               placeholder="What convinced you. Markdown."
             />
           </Section>
-
-
-        </div>
-        <!--
-          Written answer-first, drawn answer-rightmost: the footer is `row-reverse`, so Approve
-          is the furthest right and Cancel sits to its left. This row used to be the last thing
-          inside the body - bottom-LEFT, under twenty rows of attachments, with Approve to the
-          left of Cancel - which is as far from where a dialog is answered as it could be.
-        -->
+        </Stack>
         <template #footer>
           <RcButton
             variant="primary"
             :disabled="!!approveBusy"
             @click="approve"
           >
-            <i
+            <UiSpinner
               v-if="approveBusy === 'approve'"
-              class="icon icon-spinner icon-spin"
+              size="sm"
             />
             Approve
           </RcButton>
@@ -5967,15 +5965,6 @@ export default {
         </template>
       </DevModal>
 
-      <!-- What a button sends, and the skill it runs, editable for every workspace. -->
-      <!--
-        The editor is `PromptEditor` now, not 120 lines of markup here.
-
-        Focus has these buttons too and had no way to see what they send; rather than write a
-        second editor that drifts from this one, this one moved out. What stayed behind is what
-        is actually the rail's: where a prompt is stored, how a variable is written in this
-        dialect (`{{ name }}`), and what the skill section saves to.
-      -->
       <DevModal
         v-if="inspecting"
         size="medium"
@@ -6000,10 +5989,6 @@ export default {
         />
       </DevModal>
 
-      <!--
-        The PR panel takes the status's pull request: a fix's is the one dev-api's status names (step
-        B4a), where the panel used to ask GitHub itself which pull request closes the issue.
-      -->
       <DevModal
         v-if="modal"
         size="large"
@@ -6031,12 +6016,6 @@ export default {
         />
       </DevModal>
 
-      <!--
-        The triage panel: the writes the team's runbook asks for on a customer's ticket. `medium`
-        rather than `large` - it is a form with a comment box, not a view - and `applied` re-reads
-        the status and the column, because everything either of them draws came off the ticket
-        that has just changed.
-      -->
       <DevModal
         v-if="triaging && bug"
         size="medium"
@@ -6052,11 +6031,6 @@ export default {
           @applied="bugChanged()"
           @close="triaging = false"
         />
-        <!--
-          The panel's own answer, which the panel used to draw at the end of its form. Its state
-          is told to us (`@state`) rather than read off the ref, because a `$refs` lookup is not
-          reactive and an Apply read that way never stops being disabled.
-        -->
         <template
           v-if="triageState.ready"
           #footer
@@ -6072,36 +6046,24 @@ export default {
           <RcButton
             variant="tertiary"
             @click="triaging = false"
-          >Close</RcButton>
-          <!--
-            What Apply is about to do, beside the button that does it. The attachment count is
-            named here as well as in its own section because that section is near the foot of a
-            body that scrolls, and a reporter seeing a recording of their own cluster is not
-            something to learn about afterwards.
-          -->
-          <span class="text-muted dev-modal__foot-aside">
-            <template v-if="triageState.attachments">{{ triageState.attachments }} file{{ triageState.attachments === 1 ? '' : 's' }} go onto the ticket first, then the comment, and the move last.</template>
-            <template v-else>The comment goes on first and the move last, so a move Jira refuses never leaves a comment behind it.</template>
-          </span>
+          >
+            Close
+          </RcButton>
+          <UiText
+            size="xs"
+            tone="muted"
+          >
+            <template v-if="triageState.attachments">
+              {{ triageState.attachments }} file{{ triageState.attachments === 1 ? '' : 's' }} go onto the ticket first, then the comment, and the move last.
+            </template>
+            <template v-else>
+              The comment goes on first and the move last, so a move Jira refuses never leaves a comment behind it.
+            </template>
+          </UiText>
         </template>
       </DevModal>
     </template>
-    <!--
-      Where the bigger view of a conversation is drawn.
 
-      An "Other views" row sat here - Review the branch, PR file by file, Browser, Share - four
-      buttons opening over the page what the page already holds: the branch and the PR are what
-      "What came back" is made of, the browser and the share are tools on the tools strip. Four
-      doors into rooms you are standing in. The modals they opened are still reachable from the
-      things that are actually about them.
-    -->
-    <!--
-      The bigger view of whichever conversation the panel above is showing.
-
-      Not in a card of its own. A modal draws nothing until it is opened, and the bordered box
-      it sat in was the "Other views" card - so with that gone the page ended on an empty
-      rectangle at every stage.
-    -->
     <DevModal
       v-if="reviewerModal && status && status.pr"
       size="medium"
@@ -6109,23 +6071,27 @@ export default {
       data-testid="dev-add-reviewer-modal"
       @close="reviewerModal = false"
     >
-      <Reviewers
-        inline
-        :repo="repo"
-        :pr="status.pr"
-        :asked="(prMeta && prMeta.reviewers) || []"
-        :approved="(prMeta && prMeta.approvedBy) || []"
-        :suggested="recommendedReviewers"
-        :author="(prMeta && prMeta.author) || ''"
-        @changed="modalReviewersChanged"
-        @error="reviewerError = $event"
-      />
-      <p
-        v-if="reviewerError"
-        class="workspace-rail__error"
-      >
-        {{ reviewerError }}
-      </p>
+      <Stack gap="2">
+        <Reviewers
+          inline
+          :repo="repo"
+          :pr="status.pr"
+          :asked="(prMeta && prMeta.reviewers) || []"
+          :approved="(prMeta && prMeta.approvedBy) || []"
+          :suggested="recommendedReviewers"
+          :author="(prMeta && prMeta.author) || ''"
+          @changed="modalReviewersChanged"
+          @error="reviewerError = $event"
+        />
+        <UiText
+          v-if="reviewerError"
+          as="p"
+          size="sm"
+          tone="error"
+        >
+          {{ reviewerError }}
+        </UiText>
+      </Stack>
       <template #footer>
         <RcButton
           variant="primary"
@@ -6136,1752 +6102,90 @@ export default {
         </RcButton>
       </template>
     </DevModal>
+
     <DevModal
       v-if="popped"
       size="large"
       :title="`${ workspace.name } · ${ (conversations.find((c) => c.id === currentConversation) || {}).title || 'conversation' }`"
       @close="popped = false"
     >
-      <div class="workspace-rail__popped">
+      <Box fill>
         <template
           v-for="c in conversations"
           :key="c.id"
         >
           <StudioTerminal
             v-if="c.id === currentConversation"
-            class="workspace-rail__terminal"
             :session="c.id"
             :command="c.attach.command"
           />
         </template>
-      </div>
+      </Box>
     </DevModal>
+
     <DevDialog
       v-if="asking"
       v-bind="asking.question"
       @confirm="asking.answer(true, $event)"
       @cancel="asking.answer(false)"
     />
-  </div>
-    <!--
-      The chat, with the whole screen.
+    </Stack>
+  </Box>
 
-      A plain fixed layer rather than DevModal: this holds a live terminal, and it must not be
-      torn down and rebuilt as a dialog's content would be - a conversation that remounts loses
-      its scroll position and its draft. It is a sheet over the page, with one way out.
-    -->
-    <div
-      v-if="narrow && phoneChat"
-      class="workspace-rail__sheet"
-      role="dialog"
-      aria-modal="true"
-      :aria-label="`Conversation: ${ phoneChatName }`"
+  <Box
+    v-if="narrow && phoneChat"
+    tone="surface"
+    fill
+    role="dialog"
+    aria-modal="true"
+    :aria-label="`Conversation: ${ phoneChatName }`"
+  >
+    <Stack
+      gap="2"
+      fill
     >
-      <header class="workspace-rail__sheet-head">
-        <button
-          type="button"
-          class="workspace-rail__sheet-close"
+      <Row
+        gap="2"
+        align="center"
+      >
+        <UiIconButton
+          icon="icon-chevron-left"
           aria-label="Close the conversation"
+          size="md"
           @click="closePhoneChat"
-        >
-          <i class="icon icon-chevron-left" />
-        </button>
-        <span class="workspace-rail__sheet-name">{{ phoneChatName }}</span>
-      </header>
+        />
+        <UiText weight="semibold">
+          {{ phoneChatName }}
+        </UiText>
+      </Row>
       <StudioTerminal
         v-if="phoneChatConversation && phoneChatConversation.alive"
         :key="phoneChat"
-        class="workspace-rail__sheet-terminal"
         :session="phoneChat"
         :command="phoneChatConversation.attach.command"
       />
-      <div
+      <UiEmptyState
         v-else-if="phoneChatConversation"
-        class="workspace-rail__resume"
+        description="This conversation is not running right now. Its history is kept — open it to read it and carry on."
       >
-        <div class="workspace-rail__resume-text">
-          This conversation is not running right now. Its history is kept — open it to read it and carry on.
-        </div>
-        <RcButton
-          primary
-          :disabled="resuming === phoneChat"
-          @click="resumeConversation(phoneChatConversation)"
-        >
-          {{ resuming === phoneChat ? 'Opening…' : 'Open conversation' }}
-        </RcButton>
-      </div>
-    </div>
-    <!-- At the root, not in a section: a choice of model and effort for a new conversation, from either + split. -->
-    <NewConversationModal
-      v-if="choosing"
-      :initial-cli="defaultCli"
-      :busy="starting"
-      @start="(asked) => newConversation(asked.cli, asked)"
-      @close="choosing = false"
-    />
+        <template #actions>
+          <RcButton
+            primary
+            :disabled="resuming === phoneChat"
+            @click="resumeConversation(phoneChatConversation)"
+          >
+            {{ resuming === phoneChat ? 'Opening…' : 'Open conversation' }}
+          </RcButton>
+        </template>
+      </UiEmptyState>
+    </Stack>
+  </Box>
+
+  <NewConversationModal
+    v-if="choosing"
+    :initial-cli="defaultCli"
+    :busy="starting"
+    @start="(asked) => newConversation(asked.cli, asked)"
+    @close="choosing = false"
+  />
 </template>
-
-<!-- The PR panel's stylesheet, so this page and that one are one vocabulary. -->
-<style lang="scss" scoped src="./pr/panel.scss"></style>
-
-<style lang="scss" scoped>
-.workspace-rail {
-  display:        flex;
-  flex-direction: column;
-  gap:            16px;
-  // The view switch sits in its own row above this now, so the top padding is a gap not a margin.
-  padding:        8px 24px 24px;
-  height:         100%;
-  min-height:     0;
-  // The conversation absorbs the slack (see `--live`), so in the ordinary case there is nothing
-  // to scroll here and the page holds still. `auto` rather than `hidden` is the safety valve for
-  // a viewport too short for the stage, the actions, the tools and the conversation's minimum
-  // all at once - then, and only then, the column scrolls.
-  overflow:       auto;
-  // A flex column's items are as wide as their content unless told otherwise, and one of them
-  // is a terminal full of file paths. Without this the whole page scrolled sideways.
-  min-width:      0;
-
-  &__head {
-    display:         flex;
-    align-items:     baseline;
-    justify-content: space-between;
-    gap:             24px;
-    flex-wrap:       wrap;
-  }
-
-  &__title {
-    display:        flex;
-    flex-direction: column;
-    gap:            2px;
-    min-width:      0;
-  }
-
-  &__name {
-    font-size:   20px;
-    font-weight: 700;
-  }
-
-  /*
-   * The question, under the subject: the loudest thing in the header and the only one that is a
-   * button. In the attention colour because that is what the dot on its tab and its row in the
-   * nav are drawn in - one question, one colour, wherever it is said.
-   */
-  &__asks {
-    display:   flex;
-    flex-wrap: wrap;
-    gap:       8px;
-    margin-top: 4px;
-  }
-
-  &__ask {
-    display:       inline-flex;
-    align-items:   center;
-    gap:           6px;
-    max-width:     100%;
-    min-height:    0;
-    padding:       3px 10px;
-    border:        1px solid var(--status-input);
-    border-radius: var(--r-sm);
-    background:    transparent;
-    color:         var(--status-input);
-    font-size:     13px;
-    cursor:        pointer;
-
-    &:hover,
-    &:focus-visible {
-      background: var(--status-input);
-      color:      var(--body-bg);
-    }
-
-    .icon { font-size: 13px; }
-  }
-
-  // The title gives way, not the words that say what it is: a conversation can be called
-  // anything and "needs an answer" is the half that has to stay readable.
-  &__ask-text {
-    overflow:      hidden;
-    text-overflow: ellipsis;
-    white-space:   nowrap;
-    min-width:     0;
-    font-weight:   600;
-  }
-
-  &__ask-note {
-    flex:        0 0 auto;
-    white-space: nowrap;
-    opacity:     .85;
-  }
-
-  /*
-   * The pencil that sets the stage by hand: a badge on the top-right corner of the current
-   * stage's number, centred on the corner so it reads as belonging to the dot. Out of sight
-   * until the stage is under the pointer or holds the keyboard's focus, and kept in sight while
-   * the picker it opened is up. Hidden by opacity, not removed, so it can still be tabbed to.
-   * `:focus-visible` and not `:focus-within`: a pencil that was clicked keeps the focus, and
-   * would stay on the dot after the pointer had left it.
-   */
-  &__stage-edit {
-    position:        absolute;
-    top:             -8px;
-    left:            calc(50% + 8px);
-    z-index:         2;
-    display:         inline-flex;
-    align-items:     center;
-    justify-content: center;
-    width:           20px;
-    height:          20px;
-    min-height:      0;
-    padding:         0;
-    border:          1px solid var(--border);
-    border-radius:   50%;
-    background:      var(--body-bg);
-    color:           var(--muted);
-    line-height:     1;
-    opacity:         0;
-    cursor:          pointer;
-    transition:      opacity .12s ease;
-
-    .icon { font-size: 11px; }
-
-    &:hover,
-    &:focus-visible,
-    &--on {
-      border-color: var(--link);
-      color:        var(--body-text);
-    }
-
-    &:focus-visible,
-    &--on { opacity: 1; }
-  }
-
-  /* Setting the stage by hand: a quiet row under the rail, out of the way until it is wanted. */
-  &__manual {
-    display:     flex;
-    flex-wrap:   wrap;
-    align-items: center;
-    gap:         6px;
-    margin-top:  8px;
-    font-size:   11px;
-  }
-
-  &__manual-note {
-    color: var(--muted);
-  }
-
-  /* The status may be behind: why, and as of when. As quiet as the manual row above it. */
-  &__stale {
-    margin-top: 6px;
-    color:      var(--muted);
-    font-size:  11px;
-  }
-
-  &__manual-btn {
-    padding:       0;
-    border:        0;
-    background:    transparent;
-    color:         var(--link);
-    font:          inherit;
-    text-decoration: underline;
-    cursor:        pointer;
-  }
-
-  &__manual-chip {
-    padding:       1px 8px;
-    border:        1px solid var(--border);
-    border-radius: var(--r-md);
-    background:    var(--box-bg);
-    color:        var(--body-text);
-    font:         inherit;
-    font-size:    11px;
-    cursor:       pointer;
-
-    &:hover { border-color: var(--link); }
-
-    &--on {
-      border-color: var(--primary);
-      color:        var(--primary);
-    }
-  }
-
-  /* A step this review has already been through once, waiting ahead of you again. */
-
-
-  // The one thing to press
-  // No box of its own: what it says and each group under it is a row on the page, the way the
-  // tools and the conversations below are. The tone that used to colour the box's border is a
-  // stripe beside the sentence it is about.
-  &__action {
-    display:        flex;
-    flex-direction: column;
-    gap:            16px;
-
-    &--attention .workspace-rail__action-text { border-left-color: var(--warning); }
-    &--green .workspace-rail__action-text { border-left-color: var(--success); }
-    &--working .workspace-rail__action-text { border-left-color: var(--primary); }
-  }
-
-  // Still the approve modal's, which has two paragraphs of its own - the stage's description is
-  // what went, not every muted line in the component.
-  &__detail {
-    color:     var(--muted);
-    font-size: 13px;
-    margin:    0;
-  }
-
-  &__action-text {
-    display:        flex;
-    flex-direction: column;
-    gap:            4px;
-    padding-left:   12px;
-    border-left:    3px solid var(--border);
-  }
-
-  &__looking-back {
-    font-size:      11px;
-    font-weight:    700;
-    letter-spacing: .06em;
-    text-transform: uppercase;
-    color:          var(--pr-muted);
-  }
-
-
-
-  &__buttons {
-    display:        flex;
-    flex-direction: column;
-    gap:            16px;
-  }
-
-  // The mark of a button that talks to the agent, with the gap a glyph needs before a label.
-  &__group-ai { margin-right: 6px; }
-
-  // Every button the same size, whatever it does - and its label in the middle of it: the
-  // shared button styles align text to the start, which reads as shifted once a minimum width
-  // makes the box wider than the words.
-  &__group :deep(button) {
-    display:         inline-flex;
-    align-items:     center;
-    justify-content: center;
-    text-align:      center;
-    height:          36px;
-    min-width:       150px;
-    white-space:     nowrap;
-  }
-
-  &__group-buttons {
-    display:   flex;
-    gap:       8px;
-    flex-wrap: wrap;
-  }
-
-  /*
-   * The verdict split button, drawn as the row's other buttons are.
-   *
-   * Styled from the wrapper rather than through `main-class` alone. That class and
-   * SplitButton's own `.split-btn__main` carry one class plus a scope attribute each, so which
-   * of them wins comes down to which stylesheet the build injected last - see `__new-split`
-   * above, where it lost and left a boxed plus beside a bare caret. Two classes to the
-   * component's one wins by specificity instead of by luck.
-   *
-   * The component's own sizing is a 22px control for a tab row's `+`; beside Rancher's 30px
-   * buttons that is a different control altogether.
-   */
-  &__verdict {
-    display:     inline-flex;
-    align-items: stretch;
-
-    /*
-     * Nothing here about the height any more. It said 30px, for "Rancher's 30px buttons" - a
-     * measurement of the older button language, and six short of what this row actually draws.
-     * The halves carry RcButton's own metrics now (SplitButton, `.split-btn__secondary`).
-     */
-
-    :deep(.split-btn__main) {
-      // Both halves take the same variant as the buttons beside them on this row, drawn from
-      // the design system's own tokens (see SplitButton's `variant`), so what is left here is
-      // the shape: the two inner corners, and the gap. They used to carry
-      // `.btn role-primary|role-secondary`, which is Rancher's older button language - one
-      // grey press next to three blue ones, saying the row's own answer was the dull one.
-      border-top-right-radius:    0;
-      border-bottom-right-radius: 0;
-      // The spinner that replaces nothing while a verdict is being filed sat against the first
-      // letter of the label. The same 8px the other buttons on this row put beside their mark.
-      gap:                        var(--dev-space-3);
-    }
-
-    /*
-     * The caret is a caret, not a second button.
-     *
-     * Rancher's buttons carry a `min-width`, and the pair came out as two equal halves reading
-     * "Ask for changes" and nothing - which says the choice is between the verdict and the
-     * caret. Width stated outright, because `padding: 0` alone leaves the minimum standing.
-     */
-    :deep(.split-btn__more) {
-      flex:                      0 0 auto;
-      width:                     26px;
-      min-width:                 0;
-      padding:                   0;
-      // Over the main half's right border, so the pair reads as one control with a divider
-      // rather than as two boxes that happen to touch. A 1px rule of the text's own colour
-      // stands in for the border that is now shared.
-      margin-left:               -1px;
-      box-shadow:                inset 1px 0 0 rgba(0, 0, 0, .18);
-      border-top-left-radius:    0;
-      border-bottom-left-radius: 0;
-      font-size:                 10px;
-    }
-  }
-
-  &__inspect {
-    display:        flex;
-    flex-direction: column;
-    gap:            18px;
-    padding:        16px 20px;
-    min-height:     0;
-  }
-
-  &__file { display: none; }
-
-  &__media-row {
-    display:       flex;
-    align-items:   center;
-    gap:           10px;
-    padding:       3px 0;
-    border-bottom: 1px solid var(--pr-border);
-
-    code { font-size: 11px; color: var(--pr-muted); }
-    &:last-child { border-bottom: 0; }
-  }
-
-  &__prompt-edit {
-    width:         100%;
-    box-sizing:    border-box;
-    min-height:    110px;
-    padding:       10px 12px;
-    border:        1px solid var(--pr-border);
-    border-radius: var(--r-sm);
-    background:    var(--input-bg);
-    color:         var(--pr-text);
-    font-family:   var(--pr-mono);
-    font-size:     12.5px;
-    line-height:   1.5;
-    resize:        vertical;
-  }
-
-  // A reference table, so the rows are tight and everything on one line sits on that line's
-  // middle: the chip is taller than the words beside it, and top-alignment left them floating.
-  &__vars {
-    width:           100%;
-    border-collapse: collapse;
-    font-size:       12px;
-
-    td {
-      padding:        3px 12px 3px 0;
-      vertical-align:  middle;
-      line-height:     1.35;
-      border-bottom:   1px solid var(--pr-border);
-    }
-
-    td:first-child { width: 1%; white-space: nowrap; }
-    td:last-child { padding-right: 0; }
-    tr:last-child td { border-bottom: 0; }
-  }
-
-  &__var {
-    display:       block;
-    border:        1px solid var(--pr-border);
-    border-radius: var(--r-sm);
-    background:    var(--pr-bg-2);
-    color:         var(--pr-accent);
-    font-family:   var(--pr-mono);
-    font-size:     11.5px;
-    line-height:   1.35;
-    padding:       1px 6px;
-    cursor:        pointer;
-    white-space:   nowrap;
-
-    &:hover { background: var(--pr-el-hover); }
-  }
-
-  &__var-value {
-    color:       var(--pr-text);
-    font-family: var(--pr-mono);
-    word-break:  break-word;
-  }
-
-  &__var-about { color: var(--pr-muted); }
-
-  &__prompt {
-    margin:        0;
-    padding:       10px 12px;
-    border:        1px solid var(--pr-border);
-    border-radius: var(--r-sm);
-    background:    var(--pr-bg-2);
-    font-family:   var(--pr-mono);
-    font-size:     12px;
-    line-height:   1.5;
-    white-space:   pre-wrap;
-    word-break:    break-word;
-  }
-
-  &__skill {
-    width:         100%;
-    box-sizing:    border-box;
-    min-height:    46vh;
-    padding:       10px 12px;
-    border:        1px solid var(--pr-border);
-    border-radius: var(--r-sm);
-    background:    var(--input-bg);
-    color:         var(--pr-text);
-    font-family:   var(--pr-mono);
-    font-size:     12.5px;
-    line-height:   1.5;
-    resize:        vertical;
-  }
-
-
-  // No box of its own: the tabbed strip below is the box. A bordered, padded wrapper around it
-  // made two boxes nested, which is what this drops.
-  /*
-   * The conversation sits in a box like everything else in this column.
-   *
-   * It was the one section without one: the rows above and below it - the agent's buttons, the
-   * tools strip, what came back - are each a bordered card, and the conversation ran edge to
-   * edge between them, which read as a gap in the column rather than as a choice. The tab strip
-   * inside it draws its own bottom border, so the frame has to clip to its corners or the strip
-   * cuts across them.
-   */
-  &__live {
-    display:        flex;
-    flex-direction: column;
-    border:         1px solid var(--border);
-    border-radius:  var(--r-sm);
-    background:     var(--box-bg);
-    overflow:       hidden;
-    /*
-     * It takes what is left of the page, and this block is why it can be seen at all.
-     *
-     * The rail is a flex column with `height: 100%` and `overflow: auto`, so every section in
-     * it is a flex item that SHRINKS once the column's content is taller than the viewport -
-     * which it always is, with a stage, an action box, a tools strip, a conversation and two
-     * columns of findings in it. That was survivable while this box had no `overflow`: the box
-     * was squeezed, its 360px terminal spilled out of it, and what a person saw was the
-     * conversation.
-     *
-     * Clipping it to its corners took the spill away and left the squeeze, so the box shrank to
-     * nothing and clipped the terminal out of existence - present in the DOM, in the right place
-     * in the DOM, and 0px tall. The symptom was a conversation that flashed on load and vanished,
-     * which reads like a data problem and is not one.
-     *
-     * `min-height` is the half that was missing. The box clips to its corners, so a flex child
-     * allowed to shrink with no floor shrank to nothing and clipped the terminal out of
-     * existence - present in the DOM, in the right place in it, and 0px tall.
-     *
-     * With a floor it can do what it should: GROW into whatever the stage, the actions, the
-     * tools and what-came-back leave over, and give room back when the window is short, so the
-     * conversation scrolls inside its own box instead of scrolling the page out from under the
-     * stage. `1 0 auto` was the first attempt at the growing half and it was the wrong half -
-     * a box that may not shrink pushes the page taller than the window every time.
-     */
-    flex:           1 1 auto;
-    min-height:     320px;
-    min-width:      0;
-
-    /*
-     * One border around this box, not three.
-     *
-     * The frame is this element's. Inside it the shell-fork draws two more at the same seam -
-     * `.tabs.horizontal` borders itself on three sides, and `.tabs.horizontal + .tab-container`
-     * borders the panel below it - so the top and sides carried 1px of this box, 1px of the
-     * strip and 1px of the panel stacked together, which is what reads as a double or a thicker
-     * edge beside the single-bordered boxes above it (the action groups and the tools strip).
-     *
-     * Removed here rather than in ConversationTabbed.vue: that file is a verbatim fork of the
-     * shell's Tabbed with one slot added and says to keep it that way, and this is a decision
-     * about this one box rather than about every strip in the product. The rule the strip keeps
-     * is the one that does work - the line under the tabs, which is what separates them from
-     * what they are showing.
-     */
-    :deep(.tabs.horizontal) {
-      border:        none !important;
-      border-bottom: 1px solid var(--border) !important;
-      gap:           0;
-    }
-
-    :deep(.tabs.horizontal li.tab a) {
-      border-radius: 0;
-    }
-
-    :deep(.tabs.horizontal + .tab-container) {
-      border:  none !important;
-      padding: 0 !important;
-    }
-
-    &--asked {
-      outline:        2px solid var(--status-input);
-      outline-offset: 2px;
-      animation:      workspace-rail-asked 2.4s ease-out forwards;
-    }
-  }
-
-  &__live-head {
-    display:     flex;
-    align-items: center;
-    gap:         10px;
-    flex-wrap:   wrap;
-  }
-
-  /*
-   * The chain from the box to the terminal.
-   *
-   * Four elements stand between them - this strip's own root, the shell fork's `.tab-container`,
-   * the Tab's `[role=tabpanel]`, and the terminal - and a flex box only hands its height down
-   * through children that are themselves flex and allowed to shrink below their content. Miss
-   * one and the terminal keeps the height it was given and the box grows empty underneath it.
-   *
-   * `v-show` hides an inactive panel with an inline `display: none`, which beats these rules, so
-   * making every panel a flex column does not unhide the ones behind it.
-   */
-  &__live-tabs {
-    display:        flex;
-    flex-direction: column;
-    flex:           1 1 auto;
-    min-height:     0;
-    /*
-     * And the width, which is the same fight on the other axis.
-     *
-     * The fork's own `.tabbed-container { min-width: fit-content }` makes the strip as wide as
-     * the widest thing in any pane - a terminal line, a tool row holding an absolute path - and
-     * takes the page sideways with it. The max is not enough on its own: a flex child's minimum
-     * is its content, so the strip stayed wider than the box and put a horizontal scrollbar
-     * under the whole page. Both, as WorkspaceDetail found for the tabs it draws.
-     */
-    min-width:      0;
-    max-width:      100%;
-
-    :deep(.tab-container) {
-      display:        flex;
-      flex-direction: column;
-      flex:           1 1 auto;
-      min-height:     0;
-      min-width:      0;
-      max-width:      100%;
-      overflow:       hidden;
-    }
-
-    :deep([role='tabpanel']) {
-      flex:       1 1 auto;
-      min-height: 0;
-      min-width:  0;
-      max-width:  100%;
-      overflow:   hidden;
-    }
-  }
-
-  /*
-   * No conversations: the strip is only its + row. Left growing, it filled the box with an empty
-   * panel and pushed "No conversation has been started" to the bottom edge, below the fold on a
-   * laptop - a workspace an automation made read as a page that had stalled (lte-pr-857).
-   */
-  &__live-tabs--empty {
-    flex: 0 0 auto;
-  }
-
-  &__live-terminal {
-    height:     100%;
-    min-height: 0;
-  }
-
-  // A conversation that is not running: shown in the terminal's place so the strip keeps its
-  // shape, with the one button that brings it back up. No box of its own - the tab panel around
-  // it is the only frame - just the text and the button, centred.
-  &__new {
-    display: flex;
-    align-items: center;
-    list-style: none;
-  }
-
-  /*
-   * Both halves of the +, drawn the way the strip's own controls are.
-   *
-   * SplitButton ships a bordered pair, which is right on a toolbar and wrong in a tab row. This
-   * used to strip the border off the plus through `main-class` - and that class and
-   * SplitButton's own `.split-btn__main` have the same specificity, one class plus a scope
-   * attribute each, so which of them won came down to which stylesheet the build happened to
-   * inject last. It lost: a boxed plus beside a bare caret, next to a drawer whose + is neither.
-   *
-   * Both halves are styled from the wrapper instead. `.workspace-rail__new-split[data-v] .split-btn__main`
-   * carries two classes to the component's one, so it wins by specificity rather than by luck.
-   */
-  &__new-split {
-    display:     inline-flex;
-    align-items: center;
-
-    :deep(.split-btn__main),
-    :deep(.split-btn__more) {
-      border:        0;
-      border-radius: var(--dev-r-xs);
-      background:    transparent;
-      color:         var(--body-text);
-      opacity:       .7;
-
-      &:hover:not(:disabled),
-      &:focus-visible {
-        opacity:    1;
-        color:      var(--link);
-        background: var(--default-hover-bg, var(--box-bg));
-      }
-
-      &:disabled { opacity: .4; }
-    }
-
-    :deep(.split-btn__main) {
-      min-width: 0;
-      padding:   4px 8px;
-      font-size: 14px;
-    }
-
-    :deep(.split-btn__more) {
-      width:     14px;
-      padding:   0;
-      font-size: 9px;
-    }
-  }
-
-  &__resume {
-    display:         flex;
-    flex-direction:  column;
-    align-items:     center;
-    gap:             12px;
-    padding:         24px 20px;
-    min-height:      120px;
-    justify-content: center;
-    text-align:      center;
-  }
-
-  &__resume-text {
-    color:     var(--muted);
-    font-size: 13px;
-    max-width: 52ch;
-  }
-
-  &__popped {
-    height:  calc(100vh - 140px);
-    padding: 0 4px 4px;
-  }
-
-
-  &__terminal {
-    height:     100%;
-    min-height: 0;
-  }
-
-
-
-  &__md {
-    overflow-wrap: anywhere;
-    white-space:   normal;
-
-    :deep(video) { max-width: 100%; border-radius: var(--r-sm); background: #000; }
-
-    :deep(p) { margin: 0 0 8px; }
-    :deep(p:last-child) { margin-bottom: 0; }
-    :deep(h1), :deep(h2), :deep(h3), :deep(h4) { margin: 10px 0 6px; font-size: 14px; }
-    :deep(h1) { font-size: 16px; }
-    :deep(ul), :deep(ol) { margin: 0 0 8px; padding-left: 20px; }
-    :deep(code) { font-size: 12px; background: var(--body-bg); padding: 1px 4px; border-radius: var(--dev-r-xs); }
-    :deep(pre) { background: var(--body-bg); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 8px 10px; overflow-x: auto; }
-    :deep(pre code) { background: transparent; padding: 0; }
-    :deep(img) { max-width: 100%; }
-    :deep(blockquote) { margin: 0 0 8px; padding-left: 10px; border-left: 3px solid var(--border); color: var(--muted); }
-    :deep(table) { border-collapse: collapse; }
-    :deep(td), :deep(th) { border: 1px solid var(--border); padding: 2px 6px; }
-  }
-
-  &__files {
-    display:        flex;
-    flex-direction: column;
-    gap:            8px;
-    margin:         6px 0 8px;
-  }
-
-  // The file box, the diff table, the comment card and the markdown body all come from
-  // panel.scss (`prm-file`, `diff-table`, `comment`, `md-body`). What is left here is this
-  // page's own: the thread card around a comment chain, and the two expanders.
-  /* The actions on one of your own findings, as the PR panel has them. */
-  &__comment-actions {
-    display:   flex;
-    flex-wrap: wrap;
-    gap:       6px;
-    padding:   8px 0 2px;
-  }
-
-  &__review-open {
-    display:     flex;
-    padding-top: 2px;
-  }
-
-  &__edit {
-    display:        flex;
-    flex-direction: column;
-    gap:            6px;
-    padding-top:    8px;
-  }
-
-  &__edit-text {
-    width:         100%;
-    min-height:    90px;
-    box-sizing:    border-box;
-    padding:       8px;
-    border:        1px solid var(--pr-border, var(--border));
-    border-radius: var(--r-sm);
-    background:    var(--pr-bg-2, var(--box-bg));
-    color:         var(--body-text);
-    font:          inherit;
-    font-size:     13px;
-    resize:        vertical;
-  }
-
-  &__thread-card {
-    border:        1px solid var(--pr-border);
-    border-radius: var(--r-sm);
-    background:    var(--pr-bg-2);
-    padding:       12px 14px;
-    display:       flex;
-    flex-direction: column;
-    gap:           10px;
-
-    &--asked {
-      outline:        2px solid var(--status-input);
-      outline-offset: 2px;
-      animation:      workspace-rail-asked 2.4s ease-out forwards;
-    }
-  }
-
-  &__msg--author { border-left: 3px solid var(--pr-accent); }
-
-  /*
-   * A reply of yours that is drafted and not submitted.
-   *
-   * Dashed rather than solid, and set back from the posted messages around it, because the one
-   * thing this has to say is that the other person cannot see it yet. It reads as part of the
-   * thread - it is an answer to the message above it - without reading as an answer that has
-   * been given.
-   */
-  /* A reply since your review: the pages a new round is read for. */
-  &__draft-error { margin: var(--dev-space-2) 0 0; }
-
-  // Fill screen: two to a row, each recording as large as its cell allows, none cropped.
-  &__fill {
-    display:               grid;
-    grid-template-columns: repeat(var(--fill-cols, 2), minmax(0, 1fr));
-    grid-auto-rows:        minmax(0, 1fr);
-    gap:                   12px;
-    height:                100%;
-    padding:               0 12px 12px;
-    box-sizing:            border-box;
-
-    @media (max-width: 760px) { grid-template-columns: minmax(0, 1fr); }
-  }
-
-  &__fill-cell {
-    display:        flex;
-    flex-direction: column;
-    gap:            6px;
-    min-height:     0;
-    margin:         0;
-  }
-
-  &__fill-caption {
-    flex:          0 0 auto;
-    overflow:      hidden;
-    color:         var(--muted);
-    font-size:     13px;
-    white-space:   nowrap;
-    text-overflow: ellipsis;
-  }
-
-  &__fill-video {
-    flex:       1 1 auto;
-    width:      100%;
-    height:     100%;
-    min-height: 0;
-    object-fit: contain;
-  }
-  &__page-num--new { box-shadow: inset 0 2px 0 var(--link); font-weight: 700; color: var(--link); }
-
-  // The comment-style profile's notes under an unsent finding or reply: muted, the warning colour on the icon.
-  &__style {
-    margin:    var(--dev-space-2) 0 0;
-    color:     var(--muted);
-    font-size: 12px;
-
-    .icon { color: var(--pr-warning); }
-  }
-
-  &__msg--draft {
-    border-left:   3px dashed var(--pr-warning);
-    background:    transparent;
-    opacity:       0.88;
-  }
-
-  // A drafted reply marked good: green on the left, as a finding marked good is.
-  &__msg--draft.workspace-rail__msg--good {
-    border-left-color: var(--pr-success);
-    opacity:           1;
-  }
-
-  // What the person still has to deal with: new since the last round, or unanswered.
-  &__msg--flag {
-    border-color: var(--pr-warning);
-    background:   var(--pr-warning-fill);
-  }
-
-  &__gone {
-    display:       inline-block;
-    padding:       2px 8px;
-    border:        1px dashed var(--pr-border);
-    border-radius: var(--r-sm);
-    color:         var(--pr-muted);
-    font-size:     12px;
-  }
-
-  &__expander {
-    display:     block;
-    width:       100%;
-    border:      0;
-    border-bottom: 1px solid var(--pr-border);
-    background:  var(--pr-bg-2);
-    color:       var(--pr-accent);
-    font:        inherit;
-    font-size:   11px;
-    padding:     2px 0;
-    cursor:      pointer;
-
-    &:hover { background: var(--pr-el-hover); }
-    &:last-child { border-bottom: 0; border-top: 1px solid var(--pr-border); }
-  }
-
-  &__avatar {
-    display:         inline-flex;
-    align-items:     center;
-    justify-content: center;
-    width:           20px;
-    height:          20px;
-    border-radius:   50%;
-    background:      var(--primary);
-    color:           var(--dev-on-accent);
-    font-size:       11px;
-    font-weight:     700;
-  }
-
-  &__list--plain {
-    list-style: none;
-    padding:    0;
-  }
-
-  &__row-btn {
-    display:     inline-flex;
-    align-items: center;
-    gap:         6px;
-    flex-wrap:   wrap;
-    width:       100%;
-    border:      0;
-    background:  transparent;
-    color:       var(--body-text);
-    font:        inherit;
-    text-align:  left;
-    padding:     2px 0;
-    cursor:      pointer;
-
-    .icon { font-size: 10px; color: var(--muted); }
-
-    /*
-     * The theme pads every `code` by 5px all round, which on a one-line row is most of the
-     * row's height spent on a seven-character sha.
-     */
-    code {
-      padding:     0 5px;
-      line-height: 1.5;
-    }
-
-    /* Who and when sit at the end of the row, so the messages read down the left. */
-    .workspace-rail__when { margin-left: auto; margin-right: 0; }
-  }
-
-  &__diff {
-    margin:        6px 0 8px;
-    padding:       8px 10px;
-    border:        1px solid var(--border);
-    border-radius: var(--r-sm);
-    background:    var(--body-bg);
-    font-size:     12px;
-    line-height:   1.45;
-    max-height:    420px;
-    overflow:      auto;
-    white-space:   pre;
-
-    &--add { color: #98c379; background: rgba(152, 195, 121, .12); display: inline-block; min-width: 100%; }
-    &--del { color: #e06c75; background: rgba(224, 108, 117, .12); display: inline-block; min-width: 100%; }
-    &--hunk { color: var(--link); }
-    &--file { color: var(--muted); font-weight: 700; }
-  }
-
-  &__comment-more {
-    margin-top: 8px;
-  }
-
-  &__thread {
-    display:        flex;
-    flex-direction: column;
-    gap:            6px;
-    margin-top:     6px;
-  }
-
-
-  /*
-   * For review: one of the page's strips - Actions, Tools, For review, and Conversations on a
-   * phone - which are all an inline Section (design/Section.vue), so they share the caption
-   * column and the inset to the pixel and read as one table rather than as boxes near each
-   * other. "What came back" was the heading; the caption column is 96px and that wrapped in it.
-   * It is what the row is FOR, said in two words.
-   */
-  &__came-back {
-    flex: 0 0 auto;
-  }
-
-  // The things, in the second column: one group, so the 20px gap after the label is the column
-  // and the 8px between the chips is theirs.
-  &__came-back-items {
-    display:   flex;
-    flex-wrap: wrap;
-    gap:       8px;
-    min-width: 0;
-  }
-
-  &__came-back-empty {
-    color:     var(--muted);
-    font-size: 12px;
-  }
-
-  // Sized like the chips beside it so the row keeps one baseline, but it is text: no border on
-  // hover, no pointer, and the muted color that says there is nothing to open.
-  &__came-back-cost {
-    display:              inline-flex;
-    align-items:          center;
-    padding:              4px 10px;
-    line-height:          1.3;
-    color:                var(--muted);
-    font-size:            12px;
-    font-weight:          600;
-    font-variant-numeric: tabular-nums;
-  }
-
-  // Pushed to the far end, where "Back to now" and the reading spinner were when the heading
-  // had a row to itself.
-  &__came-back-now {
-    margin-left: auto;
-  }
-
-  /*
-   * The counts inside a section's title.
-   *
-   * Only the number: the words beside it are the label and stay the colour the row is. Green
-   * for what is done, amber for what is waiting on somebody - the same two the rest of the
-   * product uses for the same two meanings.
-   */
-  &__count--good { color: var(--success); }
-  // The For review row's CI and approval chips, in the canonical status colors (design/tokens.css).
-  &__state--error .workspace-rail__came-back-name { color: var(--status-error); }
-  &__state--attention .workspace-rail__came-back-name { color: var(--status-attention); }
-  &__state--working .workspace-rail__came-back-name { color: var(--status-working); }
-  &__state--done .workspace-rail__came-back-name { color: var(--status-done); }
-  &__count--warn { color: var(--warning); }
-  &__count--new { color: var(--link); font-weight: 600; }
-
-  /* What was said since your review, a row per thread, under the commits. */
-  &__replies {
-    display:        flex;
-    flex-direction: column;
-    gap:            var(--dev-space-2);
-    margin:         var(--dev-space-3) 0 0;
-    padding:        0;
-    list-style:     none;
-  }
-
-  &__reply-row {
-    display:               grid;
-    grid-template-columns: auto auto auto 1fr;
-    gap:                   2px var(--dev-space-3);
-    align-items:           baseline;
-    width:                 100%;
-    min-height:            0;
-    padding:               var(--dev-space-2) var(--dev-space-3);
-    border:                1px solid var(--border);
-    border-left:           2px solid var(--link);
-    border-radius:         var(--r-sm);
-    background:            transparent;
-    color:                 var(--body-text);
-    font-size:             12px;
-    line-height:           1.4;
-    text-align:            left;
-    cursor:                pointer;
-
-    &:hover { border-color: var(--link); }
-  }
-
-  &__reply-who { font-weight: 600; }
-  &__reply-what { font-weight: 400; color: var(--muted); }
-  &__reply-where { font-family: var(--font-family-mono, monospace); color: var(--muted); }
-  &__reply-drafted { color: var(--warning); }
-  &__reply-when { color: var(--muted); justify-self: end; }
-  &__reply-body { grid-column: 1 / -1; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-
-  &__came-back-item {
-    display:         inline-flex;
-    align-items:     center;
-    // The linked pull requests and issues are links drawn as these buttons.
-    text-decoration: none;
-    gap:           6px;
-    min-height:    0;
-    padding:       4px 10px;
-    // Its own, not Rancher's: every <button> there has `line-height: 40px`, which made each of
-    // these a 50px slab in a strip meant to be one line of chips.
-    line-height:   1.3;
-    border:        1px solid transparent;
-    border-radius: var(--r-sm);
-    background:    transparent;
-    color:         var(--input-label);
-    font-size:     12px;
-    font-weight:   600;
-    cursor:        pointer;
-
-    .icon {
-      font-size: 10px;
-      opacity:   .6;
-    }
-
-    &:hover,
-    &:focus-visible {
-      border-color: var(--border);
-      color:        var(--body-text);
-    }
-  }
-
-
-  /*
-   * These read as links and text, not as buttons, but they are buttons - and the theme gives
-   * every button a 40px minimum height. Left alone, one "as one diff" link stood in more room
-   * than the two commits it offered to combine, and every commit row was a 40px band holding
-   * 15px of text. Height comes from the line here, as it does for text.
-   */
-  &__back,
-  &__row-btn,
-  &__expander,
-  &__page-step,
-  &__page-num {
-    min-height:  0;
-    line-height: 1.4;
-  }
-
-  &__back {
-    border:     0;
-    background: transparent;
-    color:      var(--link);
-    font:       inherit;
-    font-size:  13px;
-    cursor:     pointer;
-    padding:    0;
-  }
-
-  &__reading { color: var(--muted); font-size: 12px; }
-
-  &__section {
-    display:        flex;
-    flex-direction: column;
-    gap:            8px;
-    padding-bottom: 0;
-  }
-
-  /*
-   * The same section, opened over the page.
-   *
-   * The modal's body draws no padding of its own - a diff, a browser and a terminal each fill
-   * the panel and draw their own edges - so a section opened into it had its first character
-   * against the panel's border and its last against the other one. It gets the column's own
-   * inset on all four sides instead, and the gap between sections rather than the gap between
-   * rows: 8px reads as "these belong together" in a 400px column and as "nothing was spaced"
-   * in a 1500px one.
-   */
-  &__section--opened {
-    gap:     var(--dev-space-5);
-    padding: var(--dev-inset);
-
-    /*
-     * A file's header sticks to the top of whatever scrolls, and here that is the modal's body
-     * rather than the column: panel.scss offsets it by the column's own top padding, which in
-     * this panel would park it inside the inset above.
-     */
-    .file-header { top: 0; }
-  }
-
-  /* The section's title and whatever acts on the whole section, on one row. */
-  &__section-head {
-    display:         flex;
-    align-items:     baseline;
-    justify-content: space-between;
-    gap:             12px;
-    min-height:      0;
-  }
-
-  &__fold {
-    display:     inline-flex;
-    align-items: center;
-    gap:         6px;
-    min-height:  0;
-    padding:     0;
-    border:      0;
-    background:  transparent;
-    color:       inherit;
-    font:        inherit;
-    line-height: 1.4;
-    cursor:      pointer;
-
-    .icon {
-      font-size: 10px;
-      color:     var(--muted);
-    }
-
-    &:hover .icon { color: var(--link); }
-  }
-
-  &__text {
-    margin:      0;
-    white-space: pre-wrap;
-    line-height: 1.45;
-  }
-
-  &__when {
-    display:      inline-block;
-    margin-right: 8px;
-    color:        var(--muted);
-    font-size:    12px;
-  }
-
-  &__list {
-    margin:     0;
-    padding:    0 0 0 18px;
-    font-size:  13px;
-    line-height: 1.5;
-
-    code { font-size: 12px; }
-
-    &--files { column-gap: 24px; }
-  }
-
-  // The little status words - "4 messages", "no reply from the developer", "new". Room around
-  // the text on both axes, and a line of their own height, so they read as badges rather than
-  // as words with a tint behind them.
-  &__tag {
-    display:       inline-flex;
-    align-items:   center;
-    margin-left:   6px;
-    padding:       3px 10px;
-    border-radius: var(--r-md);
-    font-size:     11px;
-    line-height:   1.2;
-    font-weight:   600;
-    white-space:   nowrap;
-    background:    var(--disabled-bg);
-    color:         var(--body-text);
-
-    // Only `--new` now. `--open` went with "waiting on you" and `--approved` with the
-    // "approved" chip beside it: a finding's state is its comment's left edge and its number
-    // in the pager, neither of which is in the middle of the file it is about. The pager's own
-    // `--open`/`--approved` are different rules on a different element and stay.
-    &--new { background: var(--pr-accent-fill); color: var(--pr-accent); }
-
-    // Drafted, not submitted: the one state where the thing beside the tag is visible to
-    // nobody but the person reading it.
-    &--draft { background: var(--pr-warning-fill); color: var(--pr-warning); }
-    &--good { background: var(--pr-success-fill); color: var(--pr-success); }
-  }
-
-  /*
-   * A screenshot inside a report or a comment is the same size, and opens the same way. These
-   * are markdown images, so the rule reaches them by element rather than by class; `:deep`,
-   * because a scoped stylesheet does not stamp its attribute on v-html content.
-   */
-  :deep(.workspace-rail__md img),
-  :deep(.comment-body img) {
-    max-width:      148px;
-    max-height:     96px;
-    object-fit:     cover;
-    border:         1px solid var(--border);
-    border-radius:  var(--r-sm);
-    cursor:         zoom-in;
-    vertical-align: middle;
-  }
-
-  &__comments {
-    display:        flex;
-    flex-direction: column;
-    gap:            12px;
-  }
-
-  /*
-   * Pinned to the top of whatever scrolls, so the next thread is one press away from anywhere in a
-   * long one. Opaque, and over what scrolls under it (no sticky element in a thread card competes).
-   * One row: the numbers scroll sideways rather than wrap, so it never grows over the thread.
-   *
-   * `top: 0` is the scroller's top edge here: a section opens in DevModal's view mode, whose body
-   * has no padding. Chrome pins a sticky box inside its scroller's padding, so a scroller that had
-   * some would want `--pager-stick` set to minus it - the 20px that was assumed for this one put
-   * the pager half under the modal's header.
-   */
-  &__post {
-    display:     inline-flex;
-    align-items: center;
-    gap:         var(--dev-space-3, 12px);
-    margin-left: auto;
-  }
-
-  &__post-count {
-    font-size: 12px;
-    color:     var(--muted);
-  }
-
-  &__pager {
-    position:      sticky;
-    top:           var(--pager-stick, 0px);
-    z-index:       3;
-    display:       flex;
-    align-items:   center;
-    gap:           10px;
-    flex-wrap:     nowrap;
-    padding:       8px 0;
-    background:    var(--dm-bg, var(--body-bg));
-    border-bottom: 1px solid var(--pr-border);
-  }
-
-  &__page-step {
-    display:         inline-flex;
-    align-items:     center;
-    justify-content: center;
-    border:          1px solid var(--pr-border);
-    border-radius: var(--dev-r-ctl);
-    background:    var(--pr-bg);
-    color:         var(--pr-text);
-    font:          inherit;
-    font-size:     12px;
-    padding:       3px 10px;
-    cursor:        pointer;
-
-    &:disabled { opacity: .4; cursor: default; }
-    &:not(:disabled):hover { background: var(--pr-el-hover); }
-  }
-
-  &__page-nums {
-    display:         flex;
-    gap:             4px;
-    flex:            0 1 auto;
-    min-width:       0;
-    overflow-x:      auto;
-    scrollbar-width: thin;
-  }
-
-  &__page-step,
-  &__page-of { flex-shrink: 0; }
-
-  &__page-num {
-    display:         inline-flex;
-    align-items:     center;
-    justify-content: center;
-    min-width:       26px;
-    border:        1px solid transparent;
-    border-radius: var(--dev-r-ctl);
-    background:    var(--pr-bg);
-    color:         var(--pr-muted);
-    font:          inherit;
-    font-size:     12px;
-    padding:       2px 6px;
-    cursor:        pointer;
-
-    &:hover { color: var(--pr-text); }
-    &--pending { color: var(--pr-warning); border-color: var(--pr-warning); }
-    &--sent { color: var(--pr-success); border-color: var(--pr-success); }
-    &--on {
-      background:   var(--pr-accent);
-      border-color: var(--pr-accent);
-      color:        var(--pr-on-accent);
-      font-weight:  700;
-    }
-  }
-
-  &__page-of {
-    color:       var(--pr-muted);
-    font-size:   12px;
-  }
-
-  /*
-   * Quote, at the end of a message's head. Out of sight until the message is under the pointer:
-   * a thread of six messages with six Quote buttons down it reads as six things to do, and the
-   * one being answered is whichever one is being read. Kept in the flow, not absolute, so it
-   * cannot land on the timestamp when a head wraps.
-   */
-  &__quote {
-    margin-left: auto;
-    padding:     0 4px;
-    min-height:  0;
-    border:      none;
-    background:  transparent;
-    color:       var(--pr-muted);
-    font-size:   11px;
-    cursor:      pointer;
-    opacity:     0;
-
-    .icon { font-size: 11px; }
-
-    &:hover,
-    &:focus-visible { color: var(--pr-accent); }
-  }
-
-  .comment:hover &__quote,
-  .comment:focus-within &__quote { opacity: 1; }
-
-  &__comment-head {
-    display:     flex;
-    align-items: center;
-    gap:         10px;
-    font-size:   12px;
-    flex-wrap:   wrap;
-
-    code {
-      font-size:     11px;
-      color:         var(--pr-muted);
-      padding:       3px 8px;
-      border:        1px solid var(--pr-border);
-      border-radius: var(--dev-r-xs);
-      background:    var(--pr-bg);
-    }
-  }
-
-  /*
-   * A finding's name and the lines it is about, as one box.
-   *
-   * The wrapper exists for the gap: the card lays its rows out with one, which is right between
-   * the file and the comment about it and wrong between a file's name and the file. Inside this
-   * there is no gap at all, so the header sits on top of the block and the two borders meet.
-   */
-  &__finding {
-    display:        flex;
-    flex-direction: column;
-  }
-
-  /*
-   * Only while the code is showing. Collapsed, the header is a row on its own again and a bar
-   * with a flat bottom edge and nothing under it reads as something that failed to load.
-   */
-  &__finding--open {
-    .workspace-rail__comment-head {
-      padding:       var(--dev-space-2) var(--dev-space-4);
-      border:        1px solid var(--pr-border);
-      border-bottom: 0;
-      border-radius: var(--r-sm) var(--r-sm) 0 0;
-      background:    var(--pr-bg);
-
-      /*
-       * The path is the bar's title, so it stops being a pill of its own: a bordered chip
-       * inside a bordered bar is two boxes drawn around one string.
-       */
-      code {
-        padding:    0;
-        border:     0;
-        background: transparent;
-      }
-    }
-
-    .prm-file {
-      border-top:              0;
-      border-top-left-radius:  0;
-      border-top-right-radius: 0;
-    }
-  }
-
-  &__links { display: flex; gap: 12px; margin: 0; }
-
-  &__empty {
-    color:     var(--muted);
-    font-size: 13px;
-    margin:    0;
-  }
-
-  &__loading { color: var(--muted); padding: 24px; }
-
-  &__ask {
-    width:         100%;
-    box-sizing:    border-box;
-    padding:       8px 10px;
-    border:        1px solid var(--border);
-    border-radius: var(--dev-r-ctl);
-    background:    var(--input-bg);
-    color:         var(--body-text);
-    font:          inherit;
-    resize:        vertical;
-  }
-}
-
-/*
- * Who is looking at it, and who to ask - the block the Reviewers component fills.
- *
- * Ruled off from the description above it, and no wider than a column. Opened over the page the
- * section is 1,400px across, and the Reviewers row spread to fit it: the gear 1,400px from its
- * label and each reviewer's state 1,400px from their name - read as two unrelated things.
- */
-.workspace-rail__reviewers {
-  display:        flex;
-  flex-direction: column;
-  gap:            var(--dev-space-3);
-  margin-top:     var(--dev-space-3);
-  padding:        var(--dev-space-4) 0 0;
-  border-top:     1px solid var(--border);
-
-  > .reviewers { max-width: 440px; }
-}
-
-/* The Conversation heading over the threads, ruled off the same way as the reviewers. */
-.workspace-rail__comments-head {
-  margin-top:  var(--dev-space-3);
-  padding-top: var(--dev-space-4);
-  border-top:  1px solid var(--border);
-}
-
-/* The one sentence left in the block: why a draft is not being reviewed yet. */
-.workspace-rail__why {
-  flex:          1 1 auto;
-  min-width:     0;
-  overflow:      hidden;
-  text-overflow: ellipsis;
-  white-space:   nowrap;
-  color:         var(--muted);
-  font-size:     12px;
-}
-
-.workspace-rail__ready {
-  display:     flex;
-  align-items: center;
-  gap:         var(--dev-space-3);
-}
-
-/*
- * A description whose boxes can be pressed says so by letting the pointer change over them.
- *
- * `:deep`, because the boxes are the description's own HTML (v-html) and carry no scope attribute:
- * written plain, this was compiled to a selector that matched none of them.
- */
-.workspace-rail__md--live :deep(input[type="checkbox"]) {
-  cursor: pointer;
-}
-
-/* A box whose write is still on its way: drawn as pressed, a little faint until GitHub has it. */
-.workspace-rail__md--live :deep(input[type="checkbox"][aria-busy="true"]) {
-  opacity: 0.6;
-}
-
-/*
- * What a question's link opened, said for a moment.
- *
- * A ring in the attention colour that fades out, rather than one that stays: the box is not in
- * an attention state, it is the box that was just asked for, and a mark that outlives the
- * arrival stops meaning "here" and starts meaning "wrong". `outline` rather than `border`, so
- * nothing moves by a pixel when it appears.
- */
-@keyframes workspace-rail-asked {
-  from { outline-color: var(--status-input); }
-  to   { outline-color: transparent; }
-}
-/* ── The phone's conversations, and the sheet one opens into ─────────────────────────────── */
-
-.workspace-rail__phone-row {
-  display: flex;
-  gap:     6px;
-  width:   100%;
-}
-
-.workspace-rail__phone-input {
-  flex:          1 1 auto;
-  min-width:     0;
-  min-height:    44px;
-  padding:       0 10px;
-  border:        1px solid var(--primary);
-  border-radius: var(--border-radius, 4px);
-  background:    var(--input-bg);
-  color:         var(--body-text);
-  font:          inherit;
-}
-
-.workspace-rail__phone-ok { flex: 0 0 auto; }
-
-.workspace-rail__phone-chat { width: 100%; }
-
-// The main half carries the row; the caret is an affordance beside it, not half the control.
-.workspace-rail__phone-chat.split-btn :deep(.split-btn__main) {
-  flex:            1 1 auto;
-  display:         flex;
-  align-items:     center;
-  gap:             10px;
-  justify-content: flex-start;
-  text-align:      left;
-  min-height:      44px;
-  // The dot as far in from the left edge as the chevron's stroke is from the right. The
-  // chevron's glyph carries about 10px of empty box past its stroke, so the same 4px on both
-  // sides put the dot against the border and the chevron well clear of it.
-  padding:         0 4px 0 14px;
-}
-
-.workspace-rail__phone-chat :deep(.split-btn__more) {
-  flex:       0 0 48px;
-  min-height: 44px;
-}
-
-.workspace-rail__phone-name {
-  flex:          1 1 auto;
-  min-width:     0;
-  // Left, like every other row on this page. RcButton centres its label, which is right for
-  // "Ask the agent" and wrong for a name in a list between a dot and a chevron.
-  text-align:    left;
-  overflow:      hidden;
-  text-overflow: ellipsis;
-  white-space:   nowrap;
-}
-
-.workspace-rail__phone-go {
-  flex:      0 0 auto;
-  margin-left: auto;
-  opacity:   .7;
-}
-
-/* The same dot the drawer's rows use, so "this one is working" means one thing everywhere. */
-.workspace-rail__phone-dot {
-  flex:          0 0 8px;
-  width:         8px;
-  height:        8px;
-  border-radius: 50%;
-  background:    var(--muted);
-}
-
-.workspace-rail__phone-dot--working { background: var(--status-running, var(--primary)); }
-.workspace-rail__phone-dot--input   { background: var(--status-asking, var(--warning)); }
-.workspace-rail__phone-dot--finished { background: var(--status-done, var(--success)); }
-
-.workspace-rail__phone-new { width: 100%; }
-
-/*
- * A sheet, not a dialog.
- *
- * `position: fixed` over everything, its own column, and the terminal takes what is left. The
- * point of it is that there is exactly one scroller on screen while it is open - the
- * transcript - which is the whole reason the inline chat had to go on a phone.
- *
- * `100dvh` rather than `100vh`: with a browser chrome that grows and shrinks as you scroll,
- * `vh` is the tallest the viewport ever gets, and the composer spends its life under the
- * address bar.
- */
-.workspace-rail__sheet {
-  position:       fixed;
-  inset:          0;
-  z-index:        200;
-  display:        flex;
-  flex-direction: column;
-  height:         100dvh;
-  background:     var(--body-bg);
-}
-
-.workspace-rail__sheet-head {
-  display:       flex;
-  align-items:   center;
-  gap:           4px;
-  flex:          0 0 auto;
-  padding:       env(safe-area-inset-top, 0px) 12px 0 4px;
-  border-bottom: 1px solid var(--border);
-}
-
-.workspace-rail__sheet-close {
-  display:         inline-flex;
-  align-items:     center;
-  justify-content: center;
-  min-width:       44px;
-  min-height:      44px;
-  border:          0;
-  background:      none;
-  color:           var(--body-text);
-  cursor:          pointer;
-}
-
-.workspace-rail__sheet-name {
-  overflow:      hidden;
-  text-overflow: ellipsis;
-  white-space:   nowrap;
-  font-weight:   600;
-}
-
-/* Everything the header does not take, and no more - so the transcript scrolls inside it. */
-.workspace-rail__sheet-terminal {
-  flex:       1 1 auto;
-  min-height: 0;
-}
-
-/*
- * The findings' pager on a phone: the numbers and the two steps, filling the row. The numbers scroll
- * sideways when there are more than fit, with the page being read kept in the middle (centerPages), so
- * "1 of 4" says nothing they do not, and the steps are arrows big enough for a thumb. No "n of n" of any
- * kind (the owner's word, 2026-11-19): the count of findings marked good goes too, and Post, once they all
- * are, takes a line of its own under the numbers - a line that is not there until it is.
- */
-@media (max-width: 760px) {
-  .workspace-rail__page-word,
-  .workspace-rail__page-of,
-  .workspace-rail__post-count { display: none; }
-
-  .workspace-rail__post:not(:has(.workspace-rail__post-verdict)) { display: none; }
-
-  .workspace-rail__pager {
-    flex-wrap: wrap;
-    gap:       var(--dev-space-3) var(--dev-space-2);
-  }
-
-  .workspace-rail__page-step {
-    min-width:   40px;
-    height:      40px;
-    min-height:  40px;
-    padding:     0 10px;
-    font-size:   16px;
-    line-height: 1;
-  }
-
-  .workspace-rail__page-step--prev { order: 1; }
-
-  .workspace-rail__page-nums {
-    order:           2;
-    flex:            1 1 0;
-    gap:             var(--dev-space-2);
-    scroll-behavior: smooth;
-  }
-
-  .workspace-rail__page-num {
-    flex:       0 0 auto;
-    min-width:  36px;
-    min-height: 36px;
-  }
-
-  .workspace-rail__page-step--next { order: 3; }
-
-  .workspace-rail__post {
-    order:           4;
-    flex:            1 0 100%;
-    justify-content: flex-end;
-  }
-}
-</style>

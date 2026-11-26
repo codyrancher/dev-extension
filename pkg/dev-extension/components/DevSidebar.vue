@@ -47,10 +47,10 @@ import hoverCard from './hover-card';
 import RancherPicker from './RancherPicker.vue';
 import ClaudeLogo from './ClaudeLogo.vue';
 import { isAdminUser } from '@shell/store/type-map';
-import Stack from '../design/Stack.vue';
-// `this.narrow`: how long a row's label may be is a decision, not a style. See rowLabel.
 import { NarrowMixin } from '../design/narrow';
-import Row from '../design/Row.vue';
+import {
+  Box, Divider, Row, Stack, UiBanner, UiButton, UiChip, UiDot, UiField, UiIcon, UiIconButton, UiInput, UiLink, UiNavItem, UiProgressBar, UiRadioGroup, UiSpinner, UiText
+} from '../ui';
 import { note } from '../dev-log.mjs';
 import { watch } from '../events';
 import {
@@ -164,7 +164,7 @@ export default {
   name: 'DevSidebar',
 
   components: {
-    DevList, Stack, Row, ClaudeLogo, ToolMark, StrataMark, ChatMark, DevDialog, DevModal, RancherPicker, NavRow, NavHead, HoverCard
+    Box, Divider, DevList, Stack, Row, ClaudeLogo, ToolMark, StrataMark, ChatMark, DevDialog, DevModal, RancherPicker, NavRow, NavHead, HoverCard, UiBanner, UiButton, UiChip, UiDot, UiField, UiIcon, UiIconButton, UiInput, UiLink, UiNavItem, UiProgressBar, UiRadioGroup, UiSpinner, UiText
   },
 
   mixins: [hoverCard, NarrowMixin],
@@ -1111,121 +1111,137 @@ export default {
 </script>
 
 <template>
-  <nav class="dev-sidebar">
-    <!-- Mounted once here so a workspace started anywhere can ask which Rancher to run on. Teleports
-         to body, so its place in this tree does not matter. See ranchers.ts / RancherPicker. -->
+  <Box
+    as="nav"
+    :fill="!narrow"
+    :compact="narrow"
+  >
     <RancherPicker />
-    <!--
-      The workspaces: the find box and the heading (with its +) stay put above the rows, which
-      scroll on their own - so the scrollbar runs beside the rows and not beside the heading.
-    -->
-    <div class="dev-sidebar__workspaces">
-      <!--
-        Find one, by what the rows say or by the number you came from GitHub with.
-
-        At the top because that is where a list is searched, and it filters only the workspaces
-        - the Ranchers below are a handful of fixed things, not a list you lose something in.
-        Typed, not pressed: there is no button, because the list is already narrowing.
-      -->
-      <div class="dev-sidebar__find">
-        <input
-          v-model="search"
-          type="search"
-          class="dev-sidebar__find-input"
-          placeholder="Find a workspace"
-          aria-label="Find a workspace by title, issue or PR number"
-          @keydown.esc.prevent="search = ''"
+    <Stack
+      v-if="narrow"
+      gap="1"
+    >
+      <template
+        v-for="global in shownGlobals"
+        :key="`mob-${ global.label }`"
+      >
+        <UiNavItem
+          v-if="global.action"
+          as="button"
+          :data-testid="`dev-nav-${ global.action }`"
+          @click="$emit(global.action)"
         >
-        <!--
-          One trailing slot, and what is in it says what the box will do next: the magnifier
-          while it is empty, the × once there is something to clear. Two glyphs at the right
-          would be one more thing to aim at, and they would not both be true at once.
-        -->
-        <button
-          v-if="search"
-          type="button"
-          class="dev-sidebar__find-clear"
-          aria-label="Clear the search"
-          @click="search = ''"
-        >
-          <i class="icon icon-close" />
-        </button>
-        <i
+          <template #glyph>
+            <component
+              :is="global.mark"
+              v-if="global.mark"
+            />
+            <UiIcon
+              v-else
+              :name="global.icon"
+              size="md"
+            />
+          </template>
+          <template #name>
+            {{ global.label }}
+          </template>
+        </UiNavItem>
+        <UiNavItem
           v-else
-          class="icon icon-search dev-sidebar__find-icon"
-        />
-      </div>
+          :to="globalTo(global.route)"
+          :current="isGlobalActive(global.route)"
+        >
+          <template #glyph>
+            <ClaudeLogo v-if="global.logo" />
+            <component
+              :is="global.mark"
+              v-else-if="global.mark"
+            />
+            <UiIcon
+              v-else
+              :name="global.icon"
+              size="md"
+            />
+          </template>
+          <template #name>
+            {{ global.label }}
+          </template>
+        </UiNavItem>
+      </template>
+      <Divider />
+    </Stack>
+    <Stack
+      gap="1"
+      :fill="!narrow"
+    >
+      <UiInput
+        v-model="search"
+        variant="flush"
+        type="search"
+        icon="icon-search"
+        clearable
+        placeholder="Find a workspace"
+        aria-label="Find a workspace by title, issue or PR number"
+        @keydown.esc.prevent="search = ''"
+      />
       <NavHead
         label="Workspaces"
         icon="icon-folder"
         create-label="New workspace"
         @create="openCreateWorkspace()"
       />
-      <div
+      <Box
         ref="scroll"
-        class="dev-sidebar__scroll"
+        :scroll="narrow ? 'none' : 'y'"
+        :fill="!narrow"
       >
-        <div
+        <UiText
           v-if="noMatches"
-          class="dev-sidebar__find-none"
+          as="p"
+          size="sm"
+          tone="muted"
         >
           No workspace matches “{{ search.trim() }}”.
-        </div>
+        </UiText>
 
-      <!--
-        One list, with a heading for each part you play - Developer, Reviewer, Other - so the
-        work you own and the work you are judging are not in one heap. The + makes a workspace,
-        and which kind it is is chosen there rather than by which heading you pressed.
-      -->
         <DevList
-          class="dev-sidebar__app"
           headless
           :groups="roleGroups"
           :current="currentWorkspace"
           deletable
           @delete="remove"
         />
-      </div>
-    </div>
-  <!--
-    The clusters, once, with what is actually free on each right now: the question when making
-    a workspace. Pinned under the lists rather than scrolling with them, so it is where it was
-    the last time you looked however many workspaces there are.
-  -->
-    <!--
-      The Ranchers a workspace can be pointed at, and which one new ones are pointed at: the
-      starred one. This Rancher, then every Rancher this cluster runs (the rancher-ha App).
-    -->
-    <div
-      class="dev-sidebar__ranchers"
+      </Box>
+    </Stack>
+
+    <Divider />
+
+    <Stack
+      gap="1"
       data-testid="dev-ranchers"
     >
       <NavHead
-        class="dev-sidebar__ranchers-head"
         label="Ranchers"
         icon="icon-globe"
         create-label="A new Rancher: one EC2 node, GitHub login, an sslip address"
         @create="newRancher"
       />
-      <div class="dev-sidebar__ranchers-list">
+      <Box
+        :scroll="narrow ? 'none' : 'y'"
+        :max-height="narrow ? '' : '180px'"
+      >
+        <Stack gap="1">
         <NavRow
           v-for="rancher in rancherRows"
           :key="rancher.id"
           tall
-          class="dev-sidebar__rancher-row"
           @mouseenter="showRancher(rancher, $event)"
           @mouseleave="hideCard"
         >
-          <!--
-            The room on the cluster this Rancher runs on: one dot for the worse of memory and
-            disk. No title attribute - the card says it, and a native tooltip over a card is two
-            answers to one question.
-          -->
           <template #glyph>
-            <i
+            <UiDot
               v-if="rancher.room"
-              class="dev-sidebar__dot"
-              :class="`dev-sidebar__dot--${ rancher.room.health }`"
+              :tone="rancher.room.health === 'error' ? 'error' : rancher.room.health === 'warn' ? 'attention' : 'done'"
               data-testid="dev-rancher-room"
             />
           </template>
@@ -1233,55 +1249,64 @@ export default {
             {{ rancher.name }}
           </template>
           <template #detail>
-            <span
+            <UiText
               v-if="rancher.kind === 'host' || rancher.phase === 'ready'"
-              class="dev-sidebar__rancher-url"
-            >{{ rancher.where }}</span>
+              size="xs"
+              tone="muted"
+              truncate
+            >
+              {{ rancher.where }}
+            </UiText>
             <template v-else>
-              <span
-                class="dev-sidebar__rancher-progress"
-                :class="{ 'dev-sidebar__rancher-progress--error': rancher.phase === 'error' }"
+              <Row
+                gap="1"
+                align="center"
                 data-testid="dev-rancher-progress"
               >
-                <i
+                <UiSpinner
                   v-if="rancher.phase !== 'error'"
-                  class="icon icon-spinner icon-spin"
+                  size="sm"
                 />
-                <i
+                <UiIcon
                   v-else
-                  class="icon icon-warning"
+                  name="icon-warning"
+                  size="xs"
+                  tone="error"
                 />
-                <span class="dev-sidebar__rancher-detail">{{ rancher.detail }}</span>
-                <span
+                <UiText
+                  size="xs"
+                  :tone="rancher.phase === 'error' ? 'error' : 'muted'"
+                >
+                  {{ rancher.detail }}
+                </UiText>
+                <UiText
                   v-if="rancher.elapsed"
-                  class="dev-sidebar__rancher-elapsed"
-                >{{ rancher.elapsed }}</span>
-              </span>
-              <span
+                  size="xs"
+                  tone="muted"
+                >
+                  {{ rancher.elapsed }}
+                </UiText>
+              </Row>
+              <Row
                 v-if="rancher.phase !== 'removing'"
-                class="dev-sidebar__steps"
+                gap="1"
+                align="center"
               >
-                <i
+                <UiDot
                   v-for="n in 4"
                   :key="n"
-                  class="dev-sidebar__step"
-                  :class="{
-                    'dev-sidebar__step--done': n - 1 < rancher.step,
-                    'dev-sidebar__step--now': n - 1 === rancher.step && rancher.phase !== 'error',
-                    'dev-sidebar__step--error': n - 1 === rancher.step && rancher.phase === 'error',
-                  }"
+                  size="xs"
+                  :tone="n - 1 < rancher.step ? 'done' : n - 1 === rancher.step ? (rancher.phase === 'error' ? 'error' : 'working') : 'muted'"
+                  :pulse="n - 1 === rancher.step && rancher.phase !== 'error'"
                 />
-              </span>
+              </Row>
             </template>
           </template>
         </NavRow>
-      </div>
-    </div>
-    <!--
-      The card for whichever Rancher the pointer is on: the same card the workspace rows use
-      (HoverCard), so both read the same. The row's actions are in it rather than on the row -
-      a control that is only there while the pointer is on the row is a control you chase.
-    -->
+        </Stack>
+      </Box>
+    </Stack>
+
     <HoverCard
       v-if="card"
       :card="card"
@@ -1295,66 +1320,82 @@ export default {
       >
         <Stack gap="1">
           <Row
-            class="dev-sidebar__meter"
             gap="3"
+            align="center"
           >
-            <span class="dev-sidebar__meter-label">MEM</span>
-            <span class="dev-sidebar__meter-track"><span
-              class="dev-sidebar__meter-fill"
-              :style="{ width: bar(card.item.room.memoryFree, card.item.room.memoryTotal) }"
-            /></span>
-            <span class="dev-sidebar__meter-value">{{ amount(card.item.room.memoryFree, card.item.room.memoryTotal) }}</span>
+            <UiText
+              size="xs"
+              tone="muted"
+            >
+              MEM
+            </UiText>
+            <UiProgressBar
+              :value="Math.max(0, (card.item.room.memoryTotal || 0) - (card.item.room.memoryFree || 0))"
+              :max="card.item.room.memoryTotal || 100"
+            />
+            <UiText
+              size="xs"
+              mono
+            >
+              {{ amount(card.item.room.memoryFree, card.item.room.memoryTotal) }}
+            </UiText>
           </Row>
           <Row
-            class="dev-sidebar__meter"
             gap="3"
+            align="center"
           >
-            <span class="dev-sidebar__meter-label">DISK</span>
-            <span class="dev-sidebar__meter-track"><span
-              class="dev-sidebar__meter-fill"
-              :style="{ width: bar(card.item.room.diskFree, card.item.room.diskTotal) }"
-            /></span>
-            <span class="dev-sidebar__meter-value">{{ amount(card.item.room.diskFree, card.item.room.diskTotal) }}</span>
+            <UiText
+              size="xs"
+              tone="muted"
+            >
+              DISK
+            </UiText>
+            <UiProgressBar
+              :value="Math.max(0, (card.item.room.diskTotal || 0) - (card.item.room.diskFree || 0))"
+              :max="card.item.room.diskTotal || 100"
+            />
+            <UiText
+              size="xs"
+              mono
+            >
+              {{ amount(card.item.room.diskFree, card.item.room.diskTotal) }}
+            </UiText>
           </Row>
         </Stack>
       </template>
       <template #actions>
-        <button
+        <UiIconButton
           v-if="card.item.url"
-          type="button"
-          class="dev-sidebar__tool"
-          :class="{ 'dev-sidebar__tool--done': copied[card.item.id] }"
-          :title="copied[card.item.id] ? 'Copied' : 'Copy the address'"
+          :icon="copied[card.item.id] ? 'icon-checkmark' : 'icon-copy'"
+          :aria-label="copied[card.item.id] ? 'Copied' : 'Copy the address'"
+          :tone="copied[card.item.id] ? 'accent' : 'muted'"
+          size="sm"
           data-testid="dev-rancher-copy"
           @click="copyRancher(card.item)"
-        >
-          <i
-            class="icon"
-            :class="copied[card.item.id] ? 'icon-checkmark' : 'icon-copy'"
-          />
-        </button>
-        <a
+        />
+        <UiLink
           v-if="card.item.url && card.item.kind !== 'host'"
-          class="dev-sidebar__tool"
           :href="card.item.url"
-          target="_blank"
-          rel="noopener noreferrer"
+          external
           title="Open it"
         >
-          <i class="icon icon-external-link" />
-        </a>
-        <button
+          <UiIcon
+            name="icon-external-link"
+            size="sm"
+          />
+        </UiLink>
+        <UiIconButton
           v-if="card.item.kind !== 'host' && card.item.phase !== 'removing'"
-          type="button"
-          class="dev-sidebar__tool dev-sidebar__tool--danger"
-          title="Delete this Rancher, with its cluster and node"
+          icon="icon-delete"
+          aria-label="Delete this Rancher, with its cluster and node"
+          tone="error"
+          size="sm"
           data-testid="dev-rancher-delete"
           @click="askDeleteRancher(card.item)"
-        >
-          <i class="icon icon-delete" />
-        </button>
+        />
       </template>
     </HoverCard>
+
     <DevDialog
       v-if="deletingRancher"
       :title="`Delete the Rancher ${ deletingRancher.name }?`"
@@ -1364,950 +1405,176 @@ export default {
       @confirm="deleteRancher"
       @cancel="deletingRancher = null; deletingShares = []"
     />
-    <!--
-      Naming it was never the whole question. Which version it runs and whether it is Prime are
-      decided once, at create: the image is baked into the instance's values and changing it
-      afterwards is a re-provision, so a confirm dialog with nothing but Create was asking the
-      easy half and defaulting the rest.
-    -->
+
     <DevModal
       v-if="askingRancher"
       title="Create a Rancher"
       @close="askingRancher = false"
     >
-      <form
-        class="dev-sidebar__form"
+      <Box
+        as="form"
         @submit.prevent="makeRancher"
       >
-        <label class="dev-sidebar__field">
-          <span class="dev-sidebar__field-label">Name</span>
-          <input
-            v-model="proposedRancher"
-            class="dev-sidebar__input"
-            type="text"
-            autofocus
+        <Stack gap="4">
+          <UiField
+            label="Name"
+            :hint="rancherHint(proposedRancher)"
           >
-          <span class="dev-sidebar__field-help">{{ rancherHint(proposedRancher) }}</span>
-        </label>
+            <UiInput
+              v-model="proposedRancher"
+              type="text"
+              autofocus
+            />
+          </UiField>
 
-        <fieldset class="dev-sidebar__field">
-          <span class="dev-sidebar__field-label">Build</span>
-          <label
-            v-for="registry in registries()"
-            :key="registry.id"
-            class="dev-sidebar__radio"
-          >
-            <input
+          <UiField label="Build">
+            <UiRadioGroup
               v-model="rancherRegistry"
-              type="radio"
-              :value="registry.id"
-            >
-            <span>
-              <span class="dev-sidebar__radio-label">{{ registry.label }}</span>
-              <span class="dev-sidebar__field-help">{{ registry.help }}</span>
-            </span>
-          </label>
-        </fieldset>
+              :options="registries().map((r) => ({ value: r.id, label: r.help ? `${ r.label } — ${ r.help }` : r.label }))"
+            />
+          </UiField>
 
-        <div class="dev-sidebar__field">
-          <span class="dev-sidebar__field-label">Version</span>
-          <!--
-            A text field, because a floating tag and a build nobody released are all legitimate and
-            a select would make the list the limit rather than the convenience. The list is the
-            Build's own (see rancherVersionsFor), which is why Build comes first: Docker Hub's
-            `head` is not a tag on the SUSE registries, and offering it there made Ranchers that
-            never started. The list is DRAWN rather than hidden in a `<datalist>`: a datalist
-            shows nothing until you have typed a letter that happens to match, so a field
-            offering twenty-nine versions looked like a field offering one. The reviewers field
-            had the same fault and lost its datalist for the same reason.
-          -->
-          <input
-            v-model="rancherVersion"
-            class="dev-sidebar__input"
-            type="text"
-            :placeholder="rancherVersionList[0]?.tag || ''"
+          <UiField
+            label="Version"
+            :hint="readingReleases ? 'Reading the versions…' : 'Any tag of the Rancher server image from this build\'s registry; these are the ones there are.'"
           >
-          <span class="dev-sidebar__field-help">
-            {{ readingReleases ? 'Reading the versions…' : 'Any tag of the Rancher server image from this build\'s registry; these are the ones there are.' }}
-          </span>
-          <ul
-            v-if="rancherVersionList.length"
-            class="dev-sidebar__versions"
-          >
-            <li
-              v-for="v in rancherVersionList"
-              :key="v.tag"
-            >
-              <button
-                type="button"
-                class="dev-sidebar__version"
-                :class="{ 'dev-sidebar__version--on': v.tag === rancherVersion }"
-                @click="rancherVersion = v.tag"
+            <Stack gap="2">
+              <UiInput
+                v-model="rancherVersion"
+                type="text"
+                :placeholder="rancherVersionList[0]?.tag || ''"
+              />
+              <Row
+                v-if="rancherVersionList.length"
+                gap="1"
+                wrap
               >
-                <span class="dev-sidebar__version-tag">{{ v.tag }}</span>
-                <span
-                  v-if="v.note"
-                  class="dev-sidebar__version-note"
-                >{{ v.note }}</span>
-              </button>
-            </li>
-          </ul>
-        </div>
-
-
-      </form>
-      <!--
-        Answer first in the markup, rightmost on the screen - the footer is `row-reverse`.
-        Create is a `button` rather than the form's `submit` now that it sits outside the form,
-        and calls the same handler; Enter in a field still submits, which is what the form is
-        for.
-      -->
+                <UiChip
+                  v-for="v in rancherVersionList"
+                  :key="v.tag"
+                  size="xs"
+                  :selected="v.tag === rancherVersion"
+                  @click="rancherVersion = v.tag"
+                >
+                  {{ v.tag }}<template v-if="v.note"> · {{ v.note }}</template>
+                </UiChip>
+              </Row>
+            </Stack>
+          </UiField>
+        </Stack>
+      </Box>
       <template #footer>
-        <button
-          type="button"
-          class="btn role-primary btn-sm"
+        <UiButton
+          variant="primary"
+          size="small"
           :disabled="!proposedRancher.trim()"
           @click="makeRancher"
         >
           Create
-        </button>
-        <button
-          type="button"
-          class="btn role-secondary btn-sm"
+        </UiButton>
+        <UiButton
+          variant="secondary"
+          size="small"
           @click="askingRancher = false"
         >
           Cancel
-        </button>
+        </UiButton>
       </template>
     </DevModal>
-    <div
-      v-if="error"
-      class="dev-sidebar__error"
-    >
-      {{ error }}
-    </div>
 
-    <!-- The things that are not workspaces, out of the way of the things that are. -->
-    <div class="dev-sidebar__globals">
-      <template
-        v-for="global in shownGlobals"
-        :key="global.label"
-      >
-        <button
-          v-if="global.action"
-          type="button"
-          :aria-label="global.label"
-          :data-testid="`dev-nav-${ global.action }`"
-          @click="$emit(global.action)"
-        >
-          <component
-            :is="global.mark"
-            v-if="global.mark"
-            class="icon dev-sidebar__globals-mark"
-          />
-          <i
-            v-else
-            class="icon"
-            :class="global.icon"
-          />
-          <span class="dev-sidebar__globals-label">{{ global.label }}</span>
-        </button>
-        <router-link
-          v-else
-          v-clean-tooltip="global.label"
-          :to="globalTo(global.route)"
-          :aria-label="global.label"
-          :class="{ 'dev-sidebar__globals--current': isGlobalActive(global.route) }"
-        >
-          <ClaudeLogo
-            v-if="global.logo"
-            class="icon"
-          />
-          <!-- A drawing of this product's own, for the entries Rancher's icon font cannot name. -->
-          <component
-            :is="global.mark"
-            v-else-if="global.mark"
-            class="icon dev-sidebar__globals-mark"
-          />
-          <i
-            v-else
-            class="icon"
-            :class="global.icon"
-          />
-          <!-- The label is the icon's tooltip on a laptop, and there are no tooltips on a
-               phone: at drawer width these become a labelled list instead. -->
-          <span class="dev-sidebar__globals-label">{{ global.label }}</span>
-        </router-link>
-      </template>
-    </div>
-    <!--
-      What the machine has left.
-      The same two bars the harness at code.ourhome.dev carried, in the same place: the foot of
-      the column, where they are readable at a glance and in nobody's way. Hidden until the
-      first answer arrives rather than drawn empty, because an empty bar reads as "nothing left".
-    -->
-    <div
-      v-if="(stats && stats.ok) || usageBars.length"
-      class="dev-sidebar__stats"
+    <UiBanner
+      v-if="error"
+      color="error"
+      :label="error"
+    />
+
+    <Divider v-if="!narrow" />
+
+    <Box
+      v-if="!narrow"
+      pad="2"
+      :shrink="false"
     >
-      <!--
-        The plan's weekly allowance first, above what the machine has left: the other thing that
-        runs out. A percentage rather than bytes, and the reset in the hover. See usageBars.
-      -->
-      <div
-        v-for="bar in usageBars"
-        :key="bar.label"
-        class="dev-sidebar__stat"
-        :title="bar.title"
+      <Row
+        gap="2"
+        align="center"
+        justify="center"
       >
-        <span class="dev-sidebar__stat-label">{{ bar.label }}</span>
-        <span
-          class="dev-sidebar__stat-bar"
-          role="progressbar"
+        <template
+          v-for="global in shownGlobals"
+          :key="global.label"
+        >
+          <UiIconButton
+            v-if="global.action"
+            size="lg"
+            tone="default"
+            :icon="global.mark ? '' : global.icon"
+            :aria-label="global.label"
+            :data-testid="`dev-nav-${ global.action }`"
+            @click="$emit(global.action)"
+          >
+            <component
+              :is="global.mark"
+              v-if="global.mark"
+            />
+          </UiIconButton>
+          <UiIconButton
+            v-else
+            v-clean-tooltip="global.label"
+            size="lg"
+            :to="globalTo(global.route)"
+            :icon="global.logo || global.mark ? '' : global.icon"
+            :aria-label="global.label"
+            :tone="isGlobalActive(global.route) ? 'accent' : 'default'"
+            :active="isGlobalActive(global.route)"
+          >
+            <ClaudeLogo v-if="global.logo" />
+            <component
+              :is="global.mark"
+              v-else-if="global.mark"
+            />
+          </UiIconButton>
+        </template>
+      </Row>
+    </Box>
+
+    <Divider v-if="(stats && stats.ok) || usageBars.length" />
+
+    <Box
+      v-if="(stats && stats.ok) || usageBars.length"
+      gutter
+      pad="2"
+      :shrink="false"
+    >
+      <Stack gap="2">
+        <UiProgressBar
+          v-for="bar in usageBars"
+          :key="bar.label"
+          compact
+          :label="bar.label"
+          :value-text="bar.value"
+          :value="Math.min(100, bar.percent)"
+          :max="100"
+          :tone="bar.percent > 80 ? 'error' : 'accent'"
+          :title="bar.title"
           :aria-label="`${ bar.label } weekly usage`"
-          :aria-valuenow="bar.percent"
-          aria-valuemin="0"
-          aria-valuemax="100"
           :aria-valuetext="bar.title"
-        >
-          <span
-            class="dev-sidebar__stat-fill"
-            :class="{ 'dev-sidebar__stat-fill--warn': bar.percent > 80 }"
-            :style="{ width: `${ Math.min(100, bar.percent) }%` }"
-          />
-        </span>
-        <span class="dev-sidebar__stat-value">{{ bar.value }}</span>
-      </div>
-      <div
-        v-for="bar in (stats && stats.ok ? bars : [])"
-        :key="bar.label"
-        class="dev-sidebar__stat"
-        :title="`${ bar.label }: ${ bytes(bar.used) } of ${ bytes(bar.total) } used (${ bar.percent }%)`"
-      >
-        <span class="dev-sidebar__stat-label">{{ bar.label }}</span>
-        <span
-          class="dev-sidebar__stat-bar"
-          role="progressbar"
+        />
+        <UiProgressBar
+          v-for="bar in (stats && stats.ok ? bars : [])"
+          :key="bar.label"
+          compact
+          :label="bar.label"
+          :value-text="bytes(bar.used)"
+          :value="bar.percent"
+          :max="100"
+          :tone="bar.percent > 80 ? 'error' : 'accent'"
+          :title="`${ bar.label }: ${ bytes(bar.used) } of ${ bytes(bar.total) } used (${ bar.percent }%)`"
           :aria-label="`${ bar.label } used`"
-          :aria-valuenow="bar.percent"
-          aria-valuemin="0"
-          aria-valuemax="100"
           :aria-valuetext="`${ bytes(bar.used) } of ${ bytes(bar.total) }, ${ bar.percent }%`"
-        >
-          <span
-            class="dev-sidebar__stat-fill"
-            :class="{ 'dev-sidebar__stat-fill--warn': bar.percent > 80 }"
-            :style="{ width: `${ bar.percent }%` }"
-          />
-        </span>
-        <span class="dev-sidebar__stat-value">{{ bytes(bar.used) }}</span>
-      </div>
-    </div>
-  </nav>
+        />
+      </Stack>
+    </Box>
+  </Box>
 </template>
 
-<style lang="scss" scoped>
-  // The narrow scrollbar the Focus view uses (design/focus.css): a column 250px wide has no room
-  // for a full-width bar beside every row. Its color is design/scrollbars.css's: shown only while it scrolls.
-  @mixin thin-scroll {
-    scrollbar-width: thin;
-  }
-
-/*
- * The resource bars at the foot of the column.
- *
- * `margin-top: auto` is what pins them to the bottom however short the workspace list is. The
- * numbers are tabular so the two rows line up with each other instead of shuffling by a pixel
- * every time a digit changes - these update on a beat, and jitter at the edge of vision is the
- * whole reason a reading like this becomes annoying.
- */
-.dev-sidebar__stats {
-  margin-top:     auto;
-  display:        flex;
-  flex-direction: column;
-  gap:            6px;
-  padding:        var(--dev-space-4) var(--dev-nav-pad-r) var(--dev-space-4) var(--dev-nav-pad-l);
-  border-top:     1px solid var(--border);
-}
-
-.dev-sidebar__stat {
-  display:     flex;
-  align-items: center;
-  gap:         8px;
-}
-
-.dev-sidebar__stat-label {
-  font-size:      10px;
-  letter-spacing: 0.06em;
-  color:          var(--muted);
-  // Wide enough for CLD, AGY, MEM, DISK so all four bars start on the same vertical edge.
-  width:          30px;
-  flex-shrink:    0;
-}
-
-.dev-sidebar__stat-bar {
-  flex:          1;
-  height:        4px;
-  min-width:     0;
-  background:    var(--disabled-bg);
-  border-radius: 2px;
-  overflow:      hidden;
-}
-
-.dev-sidebar__stat-fill {
-  display:       block;
-  height:        100%;
-  /*
-   * The accent, which is what the meter in the hover card above already fills with.
-   *
-   * Not `--muted`: that is Rancher's `$disabled`, and the track behind it is `--disabled-bg`,
-   * the same colour ten percent darker. A fill has to be visible against its own track, and
-   * those two are the one pair in the palette that is not.
-   *
-   * It was `--muted-text`, which exists in neither Rancher's themes nor this extension's
-   * tokens. An undefined custom property makes the whole declaration invalid, so the fill had
-   * no background at all and the bar drew empty at every value - with the right number sitting
-   * beside it, which is what made it look like a data problem rather than a colour one.
-   */
-  background:    var(--dev-accent);
-  border-radius: 2px;
-  // A second, not instant: a bar that jumps reads as a glitch, and nothing here is urgent.
-  transition:    width 1s ease;
-}
-
-.dev-sidebar__stat-fill--warn { background: var(--error); }
-
-.dev-sidebar__stat-value {
-  font-size:            10px;
-  color:                var(--muted);
-  width:                52px;
-  text-align:           right;
-  flex-shrink:          0;
-  font-variant-numeric: tabular-nums;
-}
-
-  // Rancher's own step, the same one DevList's metrics come from.
-  // The product's left column, shared with the pages and the top bar. See DevList for why this
-  // is not a number of its own.
-  $rail: var(--dev-inset);
-  // The scale, not a number of this file's own: this was 8px and the list beside it was 8px
-  // for the same reason, which is what a scale is for.
-  $gap: var(--dev-space-3);
-
-  .dev-sidebar {
-    display:        flex;
-    flex-direction: column;
-    height:         100%;
-    min-height:     0;
-    overflow:       hidden;
-    border-right:   1px solid var(--nav-border, var(--border));
-    background:     var(--nav-bg, var(--body-bg));
-
-    // The find box and the heading on top, fixed; the rows under them scroll. See the template.
-    &__workspaces {
-      flex:           1 1 auto;
-      display:        flex;
-      flex-direction: column;
-      min-height:     0;
-    }
-
-    &__scroll {
-      flex:       1 1 auto;
-      min-height: 0;
-      overflow-y: auto;
-      // Nothing here is meant to be scrolled sideways: a name too long for the column is
-      // truncated, and a popover is sized to fit it.
-      overflow-x: hidden;
-      @include thin-scroll;
-    }
-
-    /*
-     * The find box: a row of this column, not a control dropped on top of one.
-     *
-     * It had a box of its own - a border and a radius, inset by numbers that were nobody
-     * else's - which made two frames inside one column and started the typing a few pixels
-     * right of every name under it. So it takes the column's own grammar instead, the one
-     * NavHead and NavRow are built on: the row height, the same left inset, and a leading
-     * glyph slot exactly one inset wide with the same gap after it, which is the rule that
-     * makes every name in the nav start at the same x. The search icon sits in that slot, so
-     * what you type lines up with what it is filtering.
-     *
-     * No border. The column has a hairline under this row already and one line is enough to
-     * say the box is not a workspace; the focus is said by the icon taking the accent and the
-     * row lifting a shade, the way a row under the pointer does.
-     */
-    /*
-     * The row is the field: edge to edge, with nothing beside it.
-     *
-     * The glyph used to hold a slot of its own on the LEFT, which cost the box the width of the
-     * inset and read as an icon next to an input rather than as one control. It is the suffix
-     * now - inside the box, at the far right - and the typing area is the whole column.
-     *
-     * Which leaves the inset to the input's own padding, so the placeholder and what is typed
-     * still start where the workspace names below start. That alignment is the reason the glyph
-     * was ever given a slot; moving it does not have to cost it.
-     */
-    &__find {
-      display:       flex;
-      align-items:   center;
-      flex:          0 0 auto;
-      gap:           var(--dev-nav-gap);
-      min-height:    var(--dev-row);
-      padding:       0 var(--dev-nav-pad-r) 0 var(--dev-nav-pad-l);
-      border-bottom: 1px solid var(--border);
-
-      &:focus-within {
-        background: var(--dev-row-hover, var(--default-hover-bg, transparent));
-
-        .dev-sidebar__find-icon { color: var(--dev-accent, var(--link)); }
-      }
-    }
-
-    &__find-input {
-      flex:        1 1 auto;
-      min-width:   0;
-      color:       var(--body-text);
-      font-size:   13px;
-      line-height: 16px;
-
-      &::placeholder { color: var(--muted); }
-      &:focus { outline: none; box-shadow: none; }
-
-      // The browser's own clear control, which is a second × beside ours and does not match it.
-      &::-webkit-search-cancel-button { appearance: none; }
-    }
-
-    /*
-     * Flat, and written from the nav down so it stays that way.
-     *
-     * Rancher's global `input:not([type='checkbox']):not([type='radio'])` rule sets min-height,
-     * padding, border, border-radius and background, which outranks a single class selector.
-     * Qualifying with the sidebar class wins without `!important` so the field keeps the exact
-     * row height and column inset of NavHead and NavRow below it.
-     */
-    & &__find-input {
-      height:        var(--dev-row);
-      min-height:    0;
-      margin:        0;
-      padding:       0;
-      border:        none;
-      border-radius: 0;
-      background:    transparent;
-      box-shadow:    none;
-      box-sizing:    border-box;
-    }
-
-    /*
-     * The trailing slot: 20px square at var(--dev-space-4) from the right edge so it lines up
-     * with NavHead's 20px + button directly below it, and stays the same box when the × replaces
-     * the magnifier.
-     */
-    &__find-icon,
-    &__find-clear {
-      display:         inline-flex;
-      align-items:     center;
-      justify-content: center;
-      flex:            0 0 var(--dev-nav-action);
-      width:           var(--dev-nav-action);
-      height:          var(--dev-nav-action);
-      min-height:      0;
-      margin:          0;
-      padding:         0;
-      border:          none;
-      background:      none;
-      color:           var(--muted);
-    }
-
-    &__find-icon { font-size: 12px; }
-
-    &__find-clear {
-      border-radius: var(--dev-r-xs);
-      cursor:        pointer;
-
-      .icon { margin: 0; font-size: 11px; }
-      &:hover { color: var(--body-text); background: var(--default-hover-bg, transparent); }
-    }
-
-    // Aligned with the shared text rail so empty/stale notices sit right under the section labels.
-    &__find-none {
-      padding:   var(--dev-space-2) var(--dev-nav-pad-r) var(--dev-space-2) calc(var(--dev-nav-pad-l) + var(--dev-row-glyph) + var(--dev-nav-gap));
-      color:     var(--muted);
-      font-size: 12px;
-    }
-
-    // The template, above the clusters its workspaces are on. Same metrics as a DevList heading,
-    // because it is the same kind of line one level up.
-    // The heading itself is NavHead's. The rule above it is not: it is about this section
-    // sitting under the list, which is something only this file knows.
-    &__ranchers-head {
-      border-top: 1px solid var(--nav-border, var(--border));
-    }
-
-    // The clusters under it, indented by one rail so the nesting is visible without a line.
-    &__cluster {
-      padding-left: $rail;
-    }
-
-    // The two bars in a Rancher's card: a label, a track, and the number, on one line each.
-    &__meter { min-width: 230px; }
-
-
-    /*
-     * The pinned block under the scrolling list.
-     *
-     * `0 1 auto` rather than `0 0 auto`, and able to scroll itself. The root is
-     * `overflow: hidden`, so a block that cannot shrink and does not fit is not scrolled to -
-     * it is cut off, and there is no way to reach it.
-     */
-    &__ranchers {
-      flex:           0 1 auto;
-      display:        flex;
-      flex-direction: column;
-      min-height:     0;
-      background:     var(--nav-bg, var(--body-bg));
-    }
-
-    // The rows under the Ranchers heading, which is fixed above them as the Workspaces one is.
-    &__ranchers-list {
-      flex:       0 1 auto;
-      min-height: 0;
-      overflow-y: auto;
-      overflow-x: hidden;
-      @include thin-scroll;
-    }
-
-    // The row's box, its insets and its two lines are NavRow's (see NavRow.vue and the
-    // --dev-row tokens): a Rancher row and a workspace row are the same row, which is the whole
-    // point of that component. What is left here is what is particular to a Rancher.
-    &__rancher-row {
-      &:hover { background: var(--nav-hover, var(--accent-btn)); }
-    }
-
-
-
-    &__tool {
-      display:         inline-flex;
-      align-items:     center;
-      justify-content: center;
-      width:           20px;
-      height:          20px;
-      min-height:      0;
-      padding:         0;
-      border:          0;
-      border-radius: var(--dev-r-ctl);
-      background:      none;
-      color:           var(--muted);
-      font-size:       12px;
-      line-height:     1;
-      cursor:          pointer;
-      text-decoration: none;
-
-      &:hover { color: var(--link); background: var(--accent-btn); }
-      &--danger:hover { color: var(--error); }
-      &--done, &--done:hover { color: var(--success); }
-    }
-
-    &__rancher-name {
-      font-size:      12px;
-      font-weight:    600;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-    }
-
-    &__rancher-progress {
-      display:     flex;
-      align-items: center;
-      gap:         4px;
-      min-width:   0;
-      font-size:   11px;
-      color:       var(--muted);
-
-      .icon { flex: 0 0 auto; font-size: 10px; }
-      &--error { color: var(--error); }
-    }
-
-    &__rancher-detail {
-      min-width:     0;
-      overflow:      hidden;
-      text-overflow: ellipsis;
-      white-space:   nowrap;
-    }
-
-    &__rancher-elapsed {
-      flex:        0 0 auto;
-      font-family: monospace;
-      opacity:     0.8;
-    }
-
-    &__steps {
-      display:    flex;
-      gap:        3px;
-      margin-top: 3px;
-    }
-
-    &__step {
-      display:       block;
-      width:         14px;
-      height:        3px;
-      border-radius: var(--dev-r-xs);
-      background:    var(--border);
-
-      &--done { background: var(--success); }
-      &--now { background: var(--primary); animation: dev-step-pulse 1.2s ease-in-out infinite; }
-      &--error { background: var(--error); }
-    }
-
-    &__rancher-url {
-      font-size:     11px;
-      color:         var(--muted);
-      font-family:   monospace;
-      white-space:   nowrap;
-      overflow:      hidden;
-      text-overflow: ellipsis;
-    }
-
-    &__dot {
-      display:       block;
-      width:         8px;
-      height:        8px;
-      border-radius: 50%;
-      background:    var(--status-done);
-
-      &--warn { background: var(--status-input); }
-      &--error { background: var(--status-error); }
-    }
-
-    &__cluster-issue {
-      font-size:     11px;
-      color:         var(--muted);
-      white-space:   nowrap;
-      overflow:      hidden;
-      text-overflow: ellipsis;
-      margin:        1px 0 3px;
-
-      &--warn { color: var(--status-input); }
-      &--error { color: var(--status-error); }
-    }
-
-    &__meter-label {
-      flex:        0 0 34px;
-      color:       var(--muted);
-      font-family: monospace;
-      font-size:   11px;
-    }
-
-    &__meter-track {
-      flex:          1 1 auto;
-      // A bar needs a length to mean anything: in the card the label and the figure took what
-      // they needed and left the bar a sliver, which reads as a bar at nearly nothing whatever
-      // the number beside it says.
-      min-width:     90px;
-      overflow:      hidden;
-      height:        6px;
-      border-radius: var(--dev-r-xs);
-      background:    var(--border);
-    }
-
-    &__meter-fill {
-      display:    block;
-      height:     100%;
-      background: var(--dev-accent);
-      transition: width 0.6s ease;
-    }
-
-    &__meter-value {
-      flex:        0 0 auto;
-      min-width:   88px;
-      text-align:  right;
-      font-size:   11px;
-      font-variant-numeric: tabular-nums;
-    }
-
-    /*
-     * Where a failure is said, which has to be somewhere it is read.
-     *
-     * It was a line near the bottom of a column that clips its overflow, so on a phone it was
-     * below the fold: `deleteWorkspace` refusing with "Nothing was deleted: this dashboard
-     * cannot find an Installation called ... any more" looked exactly like a delete that did
-     * nothing and said nothing. Sticky to the bottom of the sidebar so it is in view wherever
-     * the list is scrolled to, and coloured like the error it is.
-     */
-    &__error {
-      position:      sticky;
-      bottom:        0;
-      z-index:       2;
-      padding:       $gap $rail;
-      border-top:    1px solid var(--error);
-      background:    var(--error-banner-bg, var(--nav-bg, var(--body-bg)));
-      color:         var(--error);
-      font-size:     12px;
-    }
-
-    // The sparkle is a drawing rather than a glyph, so it takes its size from here rather than
-    // from the icon font.
-
-    &__globals-mark { font-size: 17px; }
-
-    &__globals-label { display: none; }
-
-    &__globals {
-      display:         flex;
-      align-items:     center;
-      justify-content: center;
-      gap:             $gap;
-      padding:         $gap;
-      border-top:      1px solid var(--nav-border, var(--border));
-
-      // One box for all four, so they read as a set: same size, same radius, same hover, and
-      // the button reset so it cannot inherit a different weight from the user agent. The
-      // min-height is part of that reset: a shell rule gives every BUTTON a 40px minimum, which
-      // beats a height and left the Terminal button 28x40 in a row of 28x28 links.
-      a,
-      button {
-        display:         flex;
-        align-items:     center;
-        justify-content: center;
-        width:           28px;
-        height:          28px;
-        min-height:      28px;
-        margin:          0;
-        padding:         0;
-        border:          none;
-        border-radius:   var(--dev-r-ctl);
-        background:      transparent;
-        color:           var(--body-text);
-        font:            inherit;
-        line-height:     1;
-        appearance:      none;
-        cursor:          pointer;
-        // These are icons, and the shell underlines every anchor on hover. An underline under a
-        // glyph is a line under a picture.
-        text-decoration: none;
-
-        &:hover,
-        &:focus {
-          text-decoration: none;
-        }
-
-        .icon {
-          font-size: 16px;
-        }
-
-        &:hover {
-          background: var(--nav-hover, var(--accent-btn));
-        }
-
-        // Here rather than as &--current beside the block: that compiles to one class and loses
-        // to `.dev-sidebar__globals a`'s transparent background, so no entry ever looked current.
-        &.dev-sidebar__globals--current {
-          background:  var(--nav-hover, var(--accent-btn));
-          font-weight: 600;
-        }
-      }
-    }
-  }
-
-@keyframes dev-step-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
-}
-
-/* ── Phones: the drawer.
-   The links that are icons on a laptop are the product's whole navigation, and at the bottom
-   of a drawer, unlabelled, they are neither. They go to the top with their names on. */
-@media (max-width: 760px) {
-  .dev-sidebar {
-    /*
-     * One scroll container, not three.
-     *
-     * On a laptop this is a column with a scrolling middle and a block pinned under it. In the
-     * drawer there is not the height for that: the globals move to the top (`order: -1` below),
-     * which leaves the last section as the last child of a box that hides its overflow, and it
-     * was simply cut off the bottom - present, and unreachable. So the drawer scrolls as one
-     * column and every section is reachable by scrolling to it.
-     */
-    overflow-y: auto;
-
-    &__workspaces,
-    &__scroll,
-    &__ranchers,
-    &__ranchers-list {
-      flex:       0 0 auto;
-      overflow-y: visible;
-    }
-
-    &__globals {
-      order:          -1;
-      display:        flex;
-      flex-direction: column;
-      align-items:    stretch;
-      gap:            0;
-      padding:        var(--dev-space-2) 0;
-      border-top:     0;
-      border-bottom:  1px solid var(--border);
-
-      /*
-       * The same column as everything below them.
-       *
-       * These had a 20px inset and a 10px gap against the section headings' 16px and 6px, so
-       * the drawer had two left edges for its icons and two more for its text - four columns in
-       * a panel 300px wide. The rail is where a row starts and the glyph slot is how far its
-       * label is from that, so using both here is what makes a nav row and a workspace row line
-       * up rather than nearly line up.
-       */
-      a,
-      button {
-        display:         flex;
-        align-items:     center;
-        justify-content: flex-start;
-        gap:             var(--dev-nav-gap);
-        width:           auto;
-        // Not a fixed height: a thumb needs 44, and a label that wraps needs more than that.
-        min-height:      48px;
-        padding:         0 var(--dev-nav-pad-r) 0 var(--dev-nav-pad-l);
-        border-radius:   0;
-      }
-
-      .icon, svg {
-        flex:            0 0 var(--dev-row-glyph);
-        width:           var(--dev-row-glyph);
-        height:          var(--dev-row-glyph);
-        // The shell puts 6px after an icon in a BUTTON, and Conversations is the one row that is
-        // a button: its label sat 6px right of the five above it.
-        margin:          0;
-        font-size:       16px;
-        display:         inline-flex;
-        align-items:     center;
-        justify-content: center;
-      }
-    }
-
-    &__globals-label {
-      display:   block;
-      font-size: 13px;
-    }
-
-    // A row a thumb can hit, in the lists as well.
-    &__row, &__rancher-row { padding-top: var(--dev-space-3); padding-bottom: var(--dev-space-3); }
-
-  }
-}
-
-/*
- * The create form, at the TOP LEVEL rather than inside `.dev-sidebar`.
- *
- * DevModal teleports to <body>, so the dialog is not a descendant of this component's root
- * element and a selector nested under `.dev-sidebar` compiles to `.dev-sidebar .dev-sidebar__form`
- * and matches nothing. Scoping still applies - Vue puts the scope attribute on the teleported
- * nodes too - it is only the ancestor that is gone. The chooser in WorkspaceTools is written out
- * here for the same reason, and learned it the same way.
- */
-.dev-sidebar__form {
-  display:        flex;
-  flex-direction: column;
-  gap:            18px;
-  min-width:      min(420px, 80vw);
-}
-
-.dev-sidebar__field {
-  display:        flex;
-  flex-direction: column;
-  gap:            4px;
-  margin:         0;
-  padding:        0;
-  border:         none;
-}
-
-.dev-sidebar__field-label {
-  color:          var(--muted);
-  font-size:      12px;
-  font-weight:    600;
-  letter-spacing: .04em;
-  text-transform: uppercase;
-}
-
-.dev-sidebar__input {
-  width:         100%;
-  min-height:    0;
-  padding:       6px 10px;
-  border:        1px solid var(--border);
-  border-radius: var(--r-sm);
-  background:    var(--input-bg, var(--box-bg));
-  color:         var(--body-text);
-  font-size:     14px;
-}
-
-.dev-sidebar__field-help {
-  color:     var(--muted);
-  font-size: 12px;
-
-  &--warn { color: var(--status-input); }
-}
-
-/*
- * The versions, as a list you can read. Scrolls at about six rows: the whole point is that the
- * choices are visible, and a list that pushes the Create button off the dialog has traded one
- * invisible thing for another.
- */
-.dev-sidebar__versions {
-  display:        flex;
-  flex-direction: column;
-  gap:            2px;
-  max-height:     190px;
-  margin:         4px 0 0;
-  padding:        4px;
-  border:         1px solid var(--border);
-  border-radius:  var(--r-sm);
-  background:     var(--box-bg);
-  list-style:     none;
-  overflow-y:     auto;
-}
-
-.dev-sidebar__version {
-  display:       flex;
-  align-items:   baseline;
-  gap:           10px;
-  width:         100%;
-  min-height:    0;
-  padding:       4px 8px;
-  border:        none;
-  border-radius: var(--r-sm);
-  background:    transparent;
-  color:         var(--body-text);
-  font-size:     13px;
-  text-align:    left;
-  cursor:        pointer;
-
-  &:hover { background: var(--dropdown-hover-bg, var(--default-hover-bg)); }
-
-  &--on {
-    background:  var(--dropdown-hover-bg, var(--default-hover-bg));
-    font-weight: 600;
-  }
-}
-
-.dev-sidebar__version-tag { font-family: var(--pr-mono, monospace); }
-
-.dev-sidebar__version-note {
-  color:     var(--muted);
-  font-size: 11px;
-}
-
-.dev-sidebar__radio {
-  display:     flex;
-  align-items: flex-start;
-  gap:         8px;
-  margin:      0;
-  font-weight: 400;
-
-  input { margin-top: 3px; }
-
-  span { display: block; }
-}
-
-.dev-sidebar__radio-label {
-  color:     var(--body-text);
-  font-size: 14px;
-}
-
-</style>

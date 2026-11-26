@@ -30,6 +30,9 @@ import { requestWorkspace } from '../../workspace-service';
 import { startAgentSession } from '../../agent';
 import { focusConversation } from '../../chat-focus';
 import type { ConversationOrigin } from '../../agent';
+import {
+  Box, Card, Divider, Row, Spacer, Stack, UiBadge, UiButton, UiChip, UiCode, UiHeading, UiLink, UiText,
+} from '../../ui';
 import AppButton from './AppButton.vue';
 import KindChip from './KindChip.vue';
 import AppIcon from './AppIcon.vue';
@@ -1143,252 +1146,133 @@ const waitedOnLine = computed(() => (!overdue.value && props.task.waitingHours &
 </script>
 
 <template>
-  <article
-    class="card"
-    :class="[`card--${ task.card.kind }`, { 'card--flat': !interactive }, bundle ? `card--mod-${ bundle.id }` : '']"
-  >
-    <div class="card__glow" aria-hidden="true" />
-    <div class="card__glow card__glow--foot" aria-hidden="true" />
-    <div class="card__band" aria-hidden="true" />
-
-    <header class="card__head" :class="{ 'card__head--bare': !task.card.summary }">
-      <!--
-        What this is, on the left; what you can do to the card itself, on the right.
-
-        The identity truncates and the controls do not: the line is the flexible half of the
-        row, so a long workspace name gives way rather than pushing the pin off the card. That
-        also fixes the older fault this comment used to describe - the right edge of the header
-        is the right edge of the card now whether or not the overdue badge is there, because
-        the controls hold that end rather than whatever happened to be last on the line.
-      -->
-      <div class="card__head-top">
-        <div class="card__head-line">
+  <Card as="article" pad="5" gap="4" fill>
+    <Stack gap="2">
+      <Row gap="2" align="center" justify="between">
+        <Row gap="2" align="center" wrap fill>
           <KindChip :kind="task.card.kind" :word="task.card.chip" />
 
-          <!--
-            Where the work lives, or the offer to give it somewhere.
-          
-            It was a grey suffix on the line above - ` · lte-pr-19153` - which said which workspace
-            but did nothing, and said nothing at all for the cards that have none. Those are the
-            ones where it matters: a review somebody asked you for, an issue to pick up, a bump.
-            Making the workspace is the first thing you would do and it was the one thing the card
-            could not do.
-          -->
-          <!--
-            Which workspace, and no longer a way into it.
-
-            This was a button that pushed the router at the workspace page - the standard view -
-            and it was the last way out of Focus on a card after the `open` actions went. The
-            fact is worth keeping: which checkout the work is in is how you tell two cards about
-            the same repository apart. The exit is not, because every card in this deck is meant
-            to be finished here.
-          -->
-          <span v-if="task.workspace" class="card__ws" :title="task.workspace">
+          <UiBadge v-if="task.workspace" size="sm" tone="muted" :title="task.workspace">
             <AppIcon name="tasks" :size="11" />
             {{ task.workspace }}
-          </span>
-          <button
+          </UiBadge>
+          <UiChip
             v-else-if="canMakeOne"
-            type="button"
-            class="card__ws card__ws--none"
+            size="xs"
             title="Make a workspace for this and start"
             @click="emit('make-workspace')"
           >
             <AppIcon name="plus" :size="11" />
             No workspace
-          </button>
-          <!--
-            Which thing this is, on the line that says what this is, and a link to it.
+          </UiChip>
 
-            It was a block of its own under the summary - and because `@rancher/shell` styles bare
-            `code` and nothing in this view undid it, that block measured 696x31 with a border, a
-            sunk background and 5px of padding on 26 of 26 cards: an empty disabled text input
-            holding `PR #11`. 39px of a 488px card for seven characters. The reset is in
-            design/focus.css now; what is left belongs beside the chip, at the row's own height,
-            and pressing the identifier of a thing should open the thing.
-
-            And what CI says about it, joined to it. `1 failing` was a pill at the far end of the
-            facts row, a card's width from the `PR #19220` it is a statement about. The two are one
-            control with two halves: the identifier opens the thing, the failures open their names.
-          -->
-          <span class="card__pr" :class="{ 'card__pr--red': art.ci?.failing }">
-            <component
-              :is="task.url ? 'a' : 'span'"
-              class="card__ident"
-              :href="task.url || undefined"
-              :target="task.url ? '_blank' : undefined"
-              :rel="task.url ? 'noopener' : undefined"
-              :title="task.url ? `Open ${ task.what }` : task.what"
-            >{{ task.what }}</component>
+          <Row gap="1" align="center">
+            <UiLink
+              v-if="task.url"
+              :href="task.url"
+              external
+              tone="default"
+              :title="`Open ${ task.what }`"
+            >
+              <UiText size="xs" mono>{{ task.what }}</UiText>
+            </UiLink>
+            <UiText v-else size="xs" tone="muted" mono :title="task.what">{{ task.what }}</UiText>
             <CardChecks v-if="art.ci?.failing" joined :ci="art.ci" :checks="art.checks" />
-          </span>
+          </Row>
 
-          <span v-if="overdue && claimed !== 'waited'" class="card__overdue">
+          <UiBadge v-if="overdue && claimed !== 'waited'" size="sm" tone="error">
             <AppIcon name="clock" :size="13" />
             waiting {{ waited }}
-          </span>
-        </div>
+          </UiBadge>
+        </Row>
 
-      <!--
-        The two controls the card owns about itself, in its top-right corner.
+        <Row v-if="interactive" gap="2" align="center">
+          <Row ref="laterBox" gap="1" align="center">
+            <UiChip
+              size="xs"
+              :title="labelOf(later) || 'Put it off'"
+              @click="press(later)"
+            >
+              <AppIcon name="snooze" :size="13" />
+            </UiChip>
+            <UiChip
+              size="xs"
+              :selected="laterOpen"
+              :aria-expanded="laterOpen ? 'true' : 'false'"
+              title="Put it off for a set time"
+              @click="laterOpen = !laterOpen"
+            >
+              <AppIcon name="chevron-down" :size="10" />
+            </UiChip>
 
-        Both used to be somewhere else: the pin was first on the line, in the top-left, and
-        `Later` was a word at the far end of the footer among the actions. They are a pair -
-        keep this one beside the deck, put this one off - and neither is a thing you do *to*
-        the work, which is what the footer is for. Together in the corner they read as the
-        card's own controls rather than as two more buttons to weigh up.
+            <DevPopover
+              focus
+              :open="laterOpen"
+              :anchor="(laterBox as any)?.$el || laterBox"
+              @close="laterOpen = false"
+            >
+              <Stack gap="1">
+                <UiButton
+                  v-for="option in LATER_OPTIONS"
+                  :key="option.hours"
+                  variant="tertiary"
+                  size="small"
+                  @click="laterOpen = false; press({ ...later, hours: option.hours })"
+                >
+                  <Row gap="2" align="center">
+                    <AppIcon name="snooze" :size="12" />
+                    <UiText size="sm">{{ option.label }}</UiText>
+                  </Row>
+                </UiButton>
 
-        Outside `.card__head-line`, which is the part that matters: that line is
-        `overflow: hidden` so a long workspace name truncates instead of pushing the row out,
-        and a menu opened inside it would have been clipped at the card's edge. The line keeps
-        the clipping and the width it does not need; this keeps the overflow.
-      -->
-      <div v-if="interactive" class="card__head-controls">
-        <!--
-          Split, on purpose. Pressing the icon does what the word did - the card's own snooze,
-          its own number of hours - because that is the common case and it should stay one
-          press. The chevron is the only way to the menu, so nothing that used to be one click
-          became two.
+                <Divider />
 
-          One button with two halves, not two buttons: they were a disc and a sliver 2px apart,
-          which read as the snooze and some other control beside it.
-        -->
-        <div ref="laterBox" class="card__snooze">
-          <button
-            type="button"
-            class="card__pin card__snooze-go"
-            :title="labelOf(later) || 'Put it off'"
-            @click="press(later)"
+                <UiButton
+                  variant="tertiary"
+                  size="small"
+                  title="Take it out of the deck"
+                  @click="laterOpen = false; press({ label: 'Skip', verb: 'done' })"
+                >
+                  <Row gap="2" align="center">
+                    <AppIcon name="cross" :size="12" />
+                    <UiText size="sm">Skip it</UiText>
+                  </Row>
+                </UiButton>
+              </Stack>
+            </DevPopover>
+          </Row>
+
+          <UiChip
+            size="xs"
+            :selected="pinned"
+            :title="pinned ? 'Put it back in the deck' : 'Keep it beside the deck'"
+            :aria-pressed="pinned ? 'true' : 'false'"
+            @click="emit('pin')"
           >
-            <AppIcon name="snooze" :size="13" />
-          </button>
-          <button
-            type="button"
-            class="card__snooze-more"
-            :aria-expanded="laterOpen ? 'true' : 'false'"
-            title="Put it off for a set time"
-            @click="laterOpen = !laterOpen"
-          >
-            <AppIcon name="chevron-down" :size="10" />
-          </button>
+            <AppIcon name="pin" :size="13" />
+          </UiChip>
+        </Row>
+      </Row>
 
-          <DevPopover
-            focus
-            :open="laterOpen"
-            :anchor="laterBox"
-            @close="laterOpen = false"
-          >
-            <div class="card__menu">
-              <button
-                v-for="option in LATER_OPTIONS"
-                :key="option.hours"
-                type="button"
-                class="card__menu-row"
-                @click="laterOpen = false; press({ ...later, hours: option.hours })"
-              >
-                <AppIcon name="snooze" :size="12" />
-                {{ option.label }}
-              </button>
+      <UiHeading :level="2" :title="task.title || task.what">{{ task.title || task.what }}</UiHeading>
 
-              <!--
-                Not a longer snooze: the other end of the same decision.
+      <UiText v-if="task.card.summary" as="p" size="sm" tone="muted">
+        {{ task.needs }}<UiText v-if="task.summary && task.summary !== task.needs" size="sm" tone="muted"> — {{ task.summary }}</UiText>
+      </UiText>
+    </Stack>
 
-                Every row above puts the card back on the deck later. This one says there is no
-                later - `done` is what the deck already uses for a card that has been dealt with,
-                and it takes it out of the queue rather than scheduling its return. Ruled off for
-                that reason: the eye should not land on it while reaching for an hour.
-              -->
-              <button
-                type="button"
-                class="card__menu-row card__menu-row--apart"
-                title="Take it out of the deck"
-                @click="laterOpen = false; press({ label: 'Skip', verb: 'done' })"
-              >
-                <AppIcon name="cross" :size="12" />
-                Skip it
-              </button>
-            </div>
-          </DevPopover>
-        </div>
+    <Divider />
 
-        <button
-          type="button"
-          class="card__pin"
-          :class="{ 'card__pin--on': pinned }"
-          :title="pinned ? 'Put it back in the deck' : 'Keep it beside the deck'"
-          :aria-pressed="pinned ? 'true' : 'false'"
-          @click="emit('pin')"
-        >
-          <AppIcon name="pin" :size="13" />
-        </button>
-      </div>
-      </div>
-
-      <!--
-        One line, reserved, so the body starts at the same y on every card: see `.card__title`.
-
-        It was two, and two lines of 26px is 30px of the card reserved on the 12 of 26 cards whose
-        title is one line - 30px spent on a frame rather than on the thing the card is about,
-        which on a diff card had 60px of code in it. The whole title is in the tooltip, in the chat
-        bar's subject and in every modal the card opens, so nothing is unreachable.
-      -->
-      <h2 class="card__title" :title="task.title || task.what">{{ task.title || task.what }}</h2>
-
-      <!--
-        Why it is in front of you, in one line.
-
-        It was three: `.card__summary` ("Review it"), `.card__by` in a bordered strip ("you were
-        asked for a review and have not given one") and `.card__prose` (the rule's own blurb) -
-        two of which say the same thing, and on dot9 the strip read "you were asked for a review
-        and have not given one" directly under a summary reading "Review it". The imperative and
-        its reason are one sentence, so they are written as one.
-
-        A card may ask for none (`summary: false`), and then the header does not hold the room for
-        one either: see `.card__head--bare`.
-      -->
-      <p v-if="task.card.summary" class="card__summary">
-        {{ task.needs }}<span v-if="task.summary && task.summary !== task.needs" class="card__why"> — {{ task.summary }}</span>
-      </p>
-
-    </header>
-
-
-    <div class="card__body">
-      <!--
-        One band of numbers: the headline one, and then the things you would have gone and looked
-        up - the size of the change, what CI says, what is running on a link, how many recordings
-        there are, how long it has sat, and the description if there is one to read.
-
-        Pinned at `flex: 0 0 auto`, which is the whole of finding after finding. It was three rows
-        in a column that kept its natural height while every surface under it could shrink, so the
-        decoration was at natural height and the point was at 1px: 139px of band against 23px of
-        diff on a card whose button says "Mark it ready for review", 129px of band against 28px for
-        eight findings on a card that posts a review to GitHub. Measured after: 37px where the lede
-        is alone on the row and 71px where the facts wrap under it, against surfaces of 120-127px.
-
-        **One line, and it neither wraps nor scrolls.** It wrapped, and then it scrolled sideways,
-        and the scroller was worse: `.card__strip` measured scrollWidth/clientWidth of 740/524 on
-        the review-asked card and arrived at `scrollLeft: 216` with no interaction, so the first
-        thing on a card's fact line was 60px of a pill reading "OVED" while `+13281 added` sat off
-        the card to the left. On the red-pr card the one control the card exists for - the list of
-        failures - measured x812 to r1025 against a window of 1024. The numbers are text now and
-        the controls are pinned; see CardEvidence, which owns the whole line, including the two
-        pills this template used to add to it by hand.
-      -->
-      <!--
-        Reserved while the read is in flight, so the band does not appear under the reader.
-
-        The deck no longer holds its skeleton until the top card's detail arrives, so this strip is
-        now usually empty for the first moment of a card's life. An empty 37px band plus its gap
-        arriving a second later moved everything below it; holding the space costs nothing, because
-        the rest of the card is already fixed - `.card__head` is sized from the task alone and
-        `.card__surface` has a 120px floor.
-      -->
-      <div v-if="hasFacts || reading" class="card__facts" :class="{ 'card__facts--shots': shots }">
-        <p v-if="lede" class="card__lede" :class="[`card__lede--${ lede.tone }`, { 'card__lede--word': lede.word }]">
-          <span class="card__lede-n">{{ lede.n }}</span>
-          <span class="card__lede-of">{{ lede.of }}</span>
-        </p>
+    <Stack gap="3" fill>
+      <Row v-if="hasFacts || reading" gap="3" align="center" wrap>
+        <Row v-if="lede" gap="2" align="baseline">
+          <UiText
+            size="lg"
+            weight="bold"
+            :tone="lede.tone === 'bad' ? 'error' : (lede.tone === 'good' ? 'done' : (lede.tone === 'warn' ? 'attention' : 'accent'))"
+          >{{ lede.n }}</UiText>
+          <UiText size="xs" tone="muted">{{ lede.of }}</UiText>
+        </Row>
 
         <CardEvidence
           :artifacts="art"
@@ -1404,211 +1288,95 @@ const waitedOnLine = computed(() => (!overdue.value && props.task.waitingHours &
           @pr="prOpen = true"
           @issue="issueOpen = true"
         />
-      </div>
+      </Row>
 
-      <!--
-        The one surface this card is about, in a box that has a floor.
-
-        Every child of `.card__body` is `flex-shrink: 1` with no `min-height`, so the surface was
-        what gave: measured, `ev` 139px of natural height against `cm` at 1px and `changes` at 23px
-        - "On the branch 20 commits" and "What it changed, first 40 of 50 files" as two headings
-        16px apart with two scroll chevrons, no commits and no files between them. A wrapper rather
-        than a declaration on each surface component, because the floor and the `min-height: 0` a
-        scrolling surface needs for its own children are the same property at the same specificity:
-        the box is told it may not be smaller than 120px, and what is inside it is free to shrink to
-        nothing inside that.
-      -->
-      <div v-if="hasSurface" class="card__surface">
-        <!--
-          What it says it is, when that is all this card has: an issue's own words.
-
-          Rendered, not interpolated. It was `<p>{{ prose }}</p>` with `white-space: pre-wrap`, so
-          a GitHub pull request template showed the user its own HTML comment - "This template is
-          for Devs to give QA details before moving the issue To-Test" - followed by `### Summary`
-          with the hashes showing. `Markdown.vue` had been written for this and imported nowhere.
-        -->
-        <section v-if="readsProse && !reading" class="card__said">
+      <Stack v-if="hasSurface" gap="3" fill>
+        <Stack v-if="readsProse && !reading" gap="2" fill>
           <SectionHead :label="proseLabel" :icon="art.issue ? 'tasks' : 'pencil'">
             <IssueMarks v-if="art.issue" :issue="art.issue" :claimed="claimed" />
-            <!--
-              The way to read the rest of it, which this card did not have.
-
-              Where there is a surface the description opens from a pill on the facts strip; where
-              the prose *is* the surface there was no control at all, and `.card__read` measured
-              93px against a scrollHeight of 145-3,080 - about four lines of a three-thousand-pixel
-              issue, read four lines at a time. TextModal is already here for the other case.
-            -->
-            <button
+            <UiButton
               v-if="prose"
-              type="button"
-              class="card__all"
+              variant="tertiary"
+              size="small"
               @click="readOn = 'prose'"
-            >Read it all</button>
+            >Read it all</UiButton>
           </SectionHead>
-          <div class="card__read u-fade-y">
+          <Box fill scroll="y">
             <Markdown :text="prose" />
-          </div>
-        </section>
+          </Box>
+        </Stack>
 
-        <!--
-          Being read: the card holds its space, and says so only if the wait earns it.
+        <Box v-if="reading" fill pad="4">
+          <Row justify="center" align="center">
+            <AppIcon v-if="readingLong" name="spinner" :size="20" />
+          </Row>
+        </Box>
 
-          There was a spinner and "Reading what this needs…" here, on `reading` directly. Nearly
-          every read finishes in well under a second, so on nearly every card both appeared and
-          fell again before they could be read - movement the eye catches and then finds nothing
-          behind. Removing them outright was worse in the other direction: a card that stops on a
-          slow read then sat blank with nothing to say it was working.
-
-          So the mark is on `readingLong`, which the wait above turns on at 450ms. A quick read
-          draws nothing at all; a slow one gets a spinner that stays long enough to mean
-          something. The sentence has not come back - the spinner is the whole of the news, and
-          the words were the part nobody had time to read.
-
-          The branch itself is on `reading`, not `readingLong`, and that is the load-bearing
-          half: it is what keeps the body below from drawing against half-read data and filling
-          in under somebody. `flex: 1 1 0%` sizes it from the room the card has rather than from
-          what is inside it, so whether it holds a spinner or nothing it occupies exactly the
-          space the body is about to take, and nothing moves when that body arrives.
-        -->
-        <div v-if="reading" class="card__reading">
-          <AppIcon v-if="readingLong" name="spinner" :size="20" />
-        </div>
-
-        <!--
-          A card held outside this bundle draws its own body.
-
-          Keyed on `generation`, which is what turns "the module reloaded" into "the card
-          redrew": re-evaluating a module after an edit gives a new component, and a new component
-          alone is not enough - Vue keeps the mounted one until something it keys on changes.
-
-          The key is on the component rather than on this `v-else-if`, which matters more than it
-          looks. A key the compiler finds on a branch root *replaces* the branch key it would
-          have injected, because `injectProp` leaves an existing `key` alone. So this branch was
-          keyed `1` by `generation` - a module's first evaluation - and the `v-if="reading"`
-          branch above is keyed `1` by its position among its siblings. Same key, same tag, so
-          Vue patched the spinner's div into this one instead of replacing it: the class stayed
-          `card__reading`, the cached "Reading what this needs..." span was never visited, and
-          the module mounted inside the spinner. That is a card that reads forever with its own
-          body behind the text, and no `.card__bundle` for the rules below to size. It only
-          showed in the built plugin: in dev these comments join the branch, which makes it a
-          Fragment, and the Fragment carries the injected key out of harm's way.
-        -->
-        <!--
-          A real element around the module, owned by the shell.
-
-          `class="card__bundle"` used to ride on the component itself, and a class on a component
-          falls through to that component's root - which for a card whose body is one
-          `<CardSurface />` is whatever that resolved to, and for a surface that draws nothing
-          (`said`, or an artifact that has not arrived) is a comment node. Measured: four of the
-          deck's twenty-six cards had no `.card__bundle` at all while their modules had loaded
-          perfectly. A wrapper the shell writes is there on every render, whatever the card does
-          inside it.
-
-          Transparent to layout on purpose - see the flex rule - because the surfaces were direct
-          children of `.card__body` before this and they size themselves against their parent.
-        -->
-        <div v-else-if="bundleBody" class="card__bundle">
+        <Stack v-else-if="bundleBody" fill>
           <component
             :is="bundleBody"
             :key="bundle.generation"
             :api="cardApi"
           />
-        </div>
+        </Stack>
 
-        <!--
-          A card that would not load says why, where the card would have been.
+        <Card v-else-if="bundle && bundle.error" pad="3" tone="warning">
+          <Row gap="3" align="start">
+            <AppIcon name="cross" :size="18" />
+            <Stack gap="1" fill>
+              <UiText as="p" size="sm" weight="semibold">This card would not load.</UiText>
+              <UiCode block>{{ bundle.error }}</UiCode>
+            </Stack>
+          </Row>
+        </Card>
+      </Stack>
 
-          The alternative is a card that is silently not there, which while editing one is the
-          worse of the two: you change a line, it vanishes, and nothing tells you whether the save
-          failed, the watch dropped, or the module threw.
-        -->
-        <div v-else-if="bundle && bundle.error" class="card__broke">
-          <AppIcon name="alert" :size="18" />
-          <div class="card__broke-what">
-            <p class="card__broke-head">This card would not load.</p>
-            <code class="card__broke-why">{{ bundle.error }}</code>
-          </div>
-        </div>
-
-        <!--
-          No surfaces here.
-
-          The ten branches that stood in this place - the pass, the change set, the talk, the
-          pool, the bumps, the reviewers, the checks, the facts, the commits - are in
-          CardSurface.vue, and a card's module invokes it. That is what makes the body the card's
-          own: the shell had the opinion about what a card shows, and a card held in a ConfigMap
-          could not use the surface that already existed without redrawing it.
-        -->
-      </div>
-
-      <!--
-        The conversation an AI action opened, docked under the body rather than over it.
-
-        It took the whole body first, which answered the wrong question: the reason to ask about
-        a change is that you are looking at it, and replacing it with the chat took away what
-        the question was about. A third of the height, the surface keeping the rest, and the two
-        on screen together.
-      -->
-      <div v-if="asking" class="card__ask">
-        <p class="card__ask-head">
-          <span class="card__ask-what">{{ asking.label }}</span>
-          <button type="button" class="card__ask-out" @click="asking = null">Close</button>
-        </p>
-        <p v-if="asking.opening" class="card__ask-note">Opening a conversation…</p>
-        <p v-else-if="asking.error" class="card__ask-note">{{ asking.error }}</p>
+      <Card v-if="asking" pad="3" gap="2" tone="raised">
+        <Row gap="2" align="center">
+          <UiText size="sm" weight="semibold">{{ asking.label }}</UiText>
+          <Spacer />
+          <UiButton variant="tertiary" size="small" @click="asking = null">Close</UiButton>
+        </Row>
+        <UiText v-if="asking.opening" as="p" size="xs" tone="muted">Opening a conversation…</UiText>
+        <UiText v-else-if="asking.error" as="p" size="xs" tone="error">{{ asking.error }}</UiText>
         <InlineChat
           v-else-if="asking.session"
           :key="asking.session"
-          class="card__ask-chat"
           :session="asking.session"
           :command="task.workspace ? paneCommand(task.workspace, asking.session) : null"
           :draft-text="asking.draft"
           :live="interactive"
         />
-      </div>
-    </div>
+      </Card>
+    </Stack>
 
-    <!--
-      One row, and two heights inside it: the decision at 44px in the card's own hue, everything
-      else at 32px, and the way out as text at the end of the row. Measured before this: 125px of
-      footer with the buttons on two rows at 341 and 401, five equal 48px boxes, against 88px of
-      body on the same card - and then, after that was fixed, four heights on one row ([48, 38, 38,
-      30]) with the primary itself resolving to 48px on the deck's first eleven cards and 47px on
-      the last fifteen.
-    -->
-    <footer ref="footBox" class="card__foot" :class="{ 'card__foot--request': requesting }">
-      <!--
-        "Request a change", being typed: the footer is the box until it is sent or put away. See
-        `requesting`. Escape is caught here rather than in the composer, which keeps it for its
-        command menu.
-      -->
-      <div
+    <Divider />
+
+    <Row ref="footBox" gap="2" align="center" wrap>
+      <Row
         v-if="requesting"
-        class="card__request"
+        gap="2"
+        align="center"
+        fill
         @keydown.esc.stop.prevent="requesting = false"
       >
-        <ChatComposer
-          ref="requestBox"
-          v-model="requestText"
-          placeholder="What should change? It goes to the workspace's conversation and the agent starts on it."
-          :can-send="!!requestText.trim() && !busy"
-          :sending="busy"
-          @send="sendRequest"
-        />
+        <Row fill>
+          <ChatComposer
+            ref="requestBox"
+            v-model="requestText"
+            placeholder="What should change? It goes to the workspace's conversation and the agent starts on it."
+            :can-send="!!requestText.trim() && !busy"
+            :sending="busy"
+            @send="sendRequest"
+          />
+        </Row>
         <AppButton
           variant="quiet"
           size="md"
           @click="requesting = false"
         >Cancel</AppButton>
-      </div>
+      </Row>
       <template v-else>
-        <!--
-          `busy || reading`: not pressable on evidence that has not arrived.
-
-          `Post the review` was live over its own spinner - the card offers an irreversible act on
-          a list of findings it is still fetching, and `submitReview` can only throw until they are
-          there. See `reading`.
-        -->
         <AppButton
           v-if="primary"
           variant="kind"
@@ -1616,40 +1384,22 @@ const waitedOnLine = computed(() => (!overdue.value && props.task.waitingHours &
           :icon="agenticPrimary ? 'sparkle' : undefined"
           icon-after="arrow-right"
           :busy="busy || reading"
-          :class="{ 'card__sure': confirming === primary.label }"
           @click="press(primary)"
           @mousedown="onAux(primary, $event)"
           @auxclick="onAux(primary, $event)"
         >{{ labelOf(primary) }}</AppButton>
 
-        <!--
-          The rest of the decisions, in the row rather than behind a chevron. See `decisions`.
-          Each carries its own confirm where the definition asked for one, which for anything that
-          reaches GitHub it does.
-        -->
         <AppButton
           v-for="action in decisions"
           :key="action.label"
           variant="ghost"
           size="md"
           :busy="busy"
-          :class="{ 'card__sure': confirming === action.label }"
           @click="press(action)"
           @mousedown="onAux(action, $event)"
           @auxclick="onAux(action, $event)"
         >{{ labelOf(action) }}</AppButton>
 
-        <!--
-          The questions this card offers, or the general one where it offers none.
-
-          The loop is inside a `template v-if` so the `v-else-if` below it still has a partner:
-          swapping this element's own `v-if` for a `v-for` left that one dangling, which the SFC
-          compiler reports as `Cannot read properties of null` and no line number.
-        -->
-        <!--
-          `busy` like the decisions beside them: each of these sends a prompt, and one pressed again
-          while the first is still on its way is the same prompt sent twice.
-        -->
         <template v-if="asks.length">
           <AppButton
             v-for="action in asks"
@@ -1658,7 +1408,6 @@ const waitedOnLine = computed(() => (!overdue.value && props.task.waitingHours &
             size="md"
             icon="sparkle"
             :busy="busy"
-            :class="{ 'card__sure': confirming === action.label }"
             @click="press(action)"
             @mousedown="onAux(action, $event)"
             @auxclick="onAux(action, $event)"
@@ -1674,16 +1423,10 @@ const waitedOnLine = computed(() => (!overdue.value && props.task.waitingHours &
           Ask about this
         </AppButton>
 
-        <!--
-          What an agent can be set to, where that is one decision with several answers. See
-          `groups`. The control says the decision and the menu holds the answers; one that asks
-          before it goes says so in the row, and the menu waits for the second press.
-        -->
-        <div
+        <Box
           v-for="group in groups"
           :key="group.label"
           :ref="(el) => { groupBoxes[group.label] = el as HTMLElement | null; }"
-          class="card__overflow card__group"
         >
           <AppButton
             variant="ghost"
@@ -1699,47 +1442,29 @@ const waitedOnLine = computed(() => (!overdue.value && props.task.waitingHours &
             align="start"
             side="above"
             :open="groupOpen === group.label"
-            :anchor="groupBoxes[group.label]"
+            :anchor="(groupBoxes[group.label] as any)?.$el || groupBoxes[group.label]"
             @close="closeGroup"
           >
-            <div class="card__menu">
-              <button
+            <Stack gap="1">
+              <UiButton
                 v-for="action in group.actions"
                 :key="action.label"
-                type="button"
+                variant="tertiary"
+                size="small"
                 role="menuitem"
-                class="card__menu-row"
-                :class="{ 'card__sure': confirming === action.label }"
                 @click="pressGrouped(action)"
                 @mousedown="onAux(action, $event)"
                 @auxclick="onAux(action, $event)"
               >
-                <!-- Only where an agent is what answers: see `groups`. -->
-                <AppIcon v-if="group.agentic" name="sparkle" :size="12" />
-                {{ labelOf(action) }}
-              </button>
-            </div>
+                <Row gap="2" align="center">
+                  <AppIcon v-if="group.agentic" name="sparkle" :size="12" />
+                  <UiText size="sm">{{ labelOf(action) }}</UiText>
+                </Row>
+              </UiButton>
+            </Stack>
           </DevPopover>
-        </div>
+        </Box>
 
-        <!--
-          Everywhere else this work is. One control, so the row can never become two.
-
-          "Elsewhere", not "More". It was `More` over a list of whatever actions the definition had
-          left over, which across all sixteen shipped cards could only ever be a single `open` - and
-          that `open` was a prompt dressed as navigation. What is behind it now is only ever places:
-          the pull request, the review, the workspace, the build. A control that holds one kind of
-          thing should say which kind.
-        -->
-        <!--
-          One link is not a menu.
-
-          Measured on the top card, `Elsewhere` opened onto exactly one row - `Open the review` -
-          and across the ten live kinds it held one row on eight of them. A chevron, a popover and
-          a piece of component state to reach a single link is the same fault this control's own
-          comment says it fixed for `More`; where there is one place to go, the button is that
-          place and says its name.
-        -->
         <AppButton
           v-if="navs.length === 1"
           variant="quiet"
@@ -1748,7 +1473,7 @@ const waitedOnLine = computed(() => (!overdue.value && props.task.waitingHours &
           @click="press(navs[0])"
         >{{ navs[0].label }}</AppButton>
 
-        <div v-else-if="navs.length" ref="navBox" class="card__overflow">
+        <Box v-else-if="navs.length" ref="navBox">
           <AppButton
             variant="quiet"
             size="md"
@@ -1763,36 +1488,29 @@ const waitedOnLine = computed(() => (!overdue.value && props.task.waitingHours &
             align="start"
             side="above"
             :open="navOpen"
-            :anchor="navBox"
+            :anchor="(navBox as any)?.$el || navBox"
             @close="navOpen = false"
           >
-            <div class="card__menu">
-              <button
+            <Stack gap="1">
+              <UiButton
                 v-for="action in navs"
                 :key="action.label"
-                type="button"
+                variant="tertiary"
+                size="small"
                 role="menuitem"
-                class="card__menu-row"
                 @click="navOpen = false; press(action)"
               >
-                <AppIcon name="expand" :size="12" />
-                {{ action.label }}
-              </button>
-            </div>
+                <Row gap="2" align="center">
+                  <AppIcon name="expand" :size="12" />
+                  <UiText size="sm">{{ action.label }}</UiText>
+                </Row>
+              </UiButton>
+            </Stack>
           </DevPopover>
-        </div>
-
-        <!--
-          No `Later` here any more. It is the snooze control in the header, beside the pin: see
-          `.card__head-controls`. The footer is for things you do to the work.
-        -->
+        </Box>
       </template>
-    </footer>
+    </Row>
 
-    <!--
-      What a button sends, from a middle click on it. The dialog is TextModal's - the veil, the
-      teleport out of the deck's transform, the scroller - with the shared editor in its slot.
-    -->
     <TextModal
       v-if="inspecting"
       fit
@@ -1813,7 +1531,6 @@ const waitedOnLine = computed(() => (!overdue.value && props.task.waitingHours &
       />
     </TextModal>
 
-    <!-- The description, or what was said about it, read over the card. See `prose` and `talk`. -->
     <TextModal
       v-if="readOn"
       :title="readOn === 'talk' ? `What was said · ${ talk.length } ${ talk.length === 1 ? 'comment' : 'comments' }` : proseLabel"
@@ -1822,7 +1539,6 @@ const waitedOnLine = computed(() => (!overdue.value && props.task.waitingHours &
       @close="readOn = ''"
     />
 
-    <!-- The pull request in full, over the card: see PrSheet. -->
     <PrSheet
       v-if="prOpen && prOf"
       :pr="prOf.number"
@@ -1830,1030 +1546,11 @@ const waitedOnLine = computed(() => (!overdue.value && props.task.waitingHours &
       @close="prOpen = false"
     />
 
-    <!-- And the issue, for a card with no pull request yet: see IssueSheet. -->
     <IssueSheet
       v-if="issueOpen && issueOf"
       :issue="issueOf.number"
       :repo="issueOf.repo"
       @close="issueOpen = false"
     />
-  </article>
+  </Card>
 </template>
-
-
-<style scoped>
-/*
- * Three zones with a budget, written down.
- *
- * It was a column flex box and the three zones fought over it, so the ratio was decided by how
- * long the title happened to be: measured head/body/foot across the deck came out 221/23/125,
- * 178/66/125, 156/88/125 and 120/184/65 on a 484px card. The zone carrying the thing you opened
- * the card for got 5% of it while the header took 46%, and the deck visibly breathed as you
- * turned it because the same kind of card gave its surface 23px on one pull request and 88px on
- * the next.
- *
- * So: `auto minmax(0, 1fr) auto`, and the head and the foot are capped rather than merely asked
- * nicely. The head is the sum of its capped parts and nothing else: 32 (the chip row, which now
- * carries the identifier too) + 4 + 60 (two title lines at 26px, reserved on the header rather
- * than inside the title) + 4 + 19 (one 13px line of why) = 119px whatever the title says. The foot
- * is one 44px row plus its rule. The body is the rest, and it is the same share on every kind of
- * card, which is the point.
- *
- * **It was 165, and the 46px went to the surface.** Two things were being paid for twice: a
- * `.card__ident` block under the summary that `@rancher/shell`'s bare `code` rule was drawing as a
- * 696x31 bordered box holding seven characters, and 30px of reserved second line sitting *inside*
- * the title box under a one-line title on 12 of 26 cards. The identifier is a control on the chip
- * row and the reservation is one gap below the summary; the surface went 127px to 173px, which is
- * the room the pass's verdict buttons and the diff pane were starving for.
- *
- * **The budget capped the wrong things.** It capped the head and the foot and left the body a
- * free-for-all, so the starvation moved rather than stopped: inside the body the evidence band
- * kept its natural height while every surface could shrink, and the surface the card exists for
- * went to 23-40px under 105px of thumbnails. The body is a budget too now - a facts row at
- * `flex: 0 0 auto`, one surface with a 120px floor, and nothing else - and the two 42px savings
- * (the provenance row's duplicate numbers, the card's 33px padding) went to the surface rather
- * than to the header.
- */
-.card {
-  position: relative;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  height: 100%;
-  /* The card may be narrower than the widest thing in it; see the deck's grid track. */
-  min-width: 0;
-  /*
-   * A flat `--s4`.
-   *
-   * It was a `clamp()` that resolved to 33px, so 66px of the card's 478px height was its own
-   * margin while its subject had 195px; then a flat `--s5`, 48px of the two. At the measured
-   * 1024x678 the card is 488px and the surface - the only part of it that is the work - was 173px
-   * of that, with 60px of code in it on a diff card. 16px of frame is still a frame; the other
-   * 16px is a line of code. The screen's whole job is to show you one thing.
-   */
-  padding: var(--s4);
-  border: 1px solid var(--border);
-  /* The hue closes the card at both ends, so a card reads as one object rather than as a
-     coloured header with a page under it. */
-  border-top: 1px solid color-mix(in srgb, var(--kind) 34%, var(--border));
-  border-bottom: 1px solid color-mix(in srgb, var(--kind) 34%, var(--border));
-  border-radius: var(--r-xl);
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--kind) 7%, var(--surface)) 0%,
-      var(--surface) 22%,
-      var(--surface) 78%,
-      color-mix(in srgb, var(--kind) 7%, var(--surface)) 100%
-    );
-  box-shadow: var(--shadow-card);
-  overflow: hidden;
-}
-
-/* The hue, once, at the top of the component that owns it. */
-.card--review   { --kind: var(--kind-review);   --kind-deep: var(--kind-review-deep);   --kind-wash: var(--kind-review-wash); }
-.card--issue    { --kind: var(--kind-issue);    --kind-deep: var(--kind-issue-deep);    --kind-wash: var(--kind-issue-wash); }
-.card--agent    { --kind: var(--kind-agent);    --kind-deep: var(--kind-agent-deep);    --kind-wash: var(--kind-agent-wash); }
-.card--question { --kind: var(--kind-question); --kind-deep: var(--kind-question-deep); --kind-wash: var(--kind-question-wash); }
-.card--signal   { --kind: var(--kind-signal);   --kind-deep: var(--kind-signal-deep);   --kind-wash: var(--kind-signal-wash); }
-
-.card__glow {
-  position: absolute;
-  inset: -40% 20% auto;
-  height: 60%;
-  background: radial-gradient(60% 60% at 50% 0%, color-mix(in srgb, var(--kind) 26%, transparent), transparent 70%);
-  filter: blur(18px);
-  pointer-events: none;
-}
-
-/* The same light at the other end, quieter, so the card is lit from both edges rather than
-   hung from the top one. */
-/*
- * Kept inside the card rather than hung below it. Hanging it out cost nothing to look at - the
- * card clips - but on a phone the card is the scroller, and an invisible glow below the footer
- * is two hundred and eighty pixels of dead scroll at the end of every card.
- */
-.card__glow--foot {
-  inset: auto 20% 0;
-  height: 46%;
-  background: radial-gradient(60% 70% at 50% 116%, color-mix(in srgb, var(--kind) 30%, transparent), transparent 70%);
-}
-
-/*
- * The face this card wears while it is behind another one.
- *
- * Only a card's top edge is ever seen from inside the stack, so from there the edge is the
- * whole card and it is painted in the kind's colour, strong enough to be read at fifteen
- * pixels. It is a layer rather than a different background because the deck fades it off as a
- * card comes forward: without that, the top of an arriving card changed shade in one step,
- * which is the one part of a turn you cannot help but notice.
- *
- * Drawn before the header, which is positioned - so it sits over the card's background and
- * under its words.
- */
-.card__band {
-  position: absolute;
-  inset: 0 0 auto;
-  height: 58px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--kind) 62%, var(--surface)) 0,
-      color-mix(in srgb, var(--kind) 22%, var(--surface)) 14px,
-      transparent 58px
-    );
-  box-shadow:
-    inset 0 2px 0 var(--kind),
-    0 -10px 30px -16px color-mix(in srgb, var(--kind) 55%, transparent);
-  opacity: 0;
-  pointer-events: none;
-}
-
-/*
- * The row of actions, separated from what it acts on.
- *
- * `.card__head,` and `.card__body,` sat at the head of this selector list, so all three zones
- * shared the footer's declarations and the head's and the body's own rules only overrode part of
- * them. What that cost, measured: the body computed `display:flex; flex-direction:column;
- * flex-wrap:wrap; align-items:center; border-top:1px; padding-top:16px`, so a 23-131px column
- * that wraps threw every child after the first into a second column to the right - a review
- * card's diff drew at x=1479 on a card whose right edge is 962, and `overflow:hidden` clipped it
- * away entirely. The header computed `display:flex` and laid the h2 out *beside* the p. And the
- * body grew a hairline and 16px of padding nobody wrote on purpose.
- *
- * One rule, one zone, and `focus.css`'s `.dev-focus header{display:block}` can do its job again.
- */
-.card__foot {
-  display: flex;
-  align-items: center;
-  gap: var(--s3);
-  /* Never two rows: the navigation goes behind one control instead. See `navs`. */
-  flex-wrap: nowrap;
-  min-width: 0;
-  margin-top: var(--s4);
-  padding-top: var(--s4);
-  border-top: 1px solid color-mix(in srgb, var(--kind) 16%, var(--border));
-}
-
-/*
- * The buttons give; the way out does not.
- *
- * Every `.btn` in here was `flex: 0 1 auto` by default *and* `white-space: nowrap`, so nothing on
- * the row could shrink and the overflow was paid by whatever was last. `Later` was last, back
- * when it was on this row at all - it is the snooze control in the header now, and what this
- * rule protects is whatever ends up last in its place. Measured then: card content ends at 938
- * on every card, and the `Later` button's right edge came
- * out 955, 975 and 983 - up to 21px of it painted outside the card's 962px border and removed by
- * `overflow: hidden`, which three screenshots show as the word "Late". It happens whenever the
- * footer has four children: 242 + 187 + 195 + 58, three 12px gaps and a 16px margin is 734 in 688.
- *
- * So the two middle controls are the ones that give - their labels ellipsise, see `.btn__label` -
- * and `Later` keeps its width, because a control that is clipped is a control that is not there
- * and this is the only one that means "not now". The 203px duplicate nav is gone as well (see
- * `navs`), which on dot9 alone took the row from 983 to 768.
- */
-.card__foot > :deep(.btn) { flex: 0 1 auto; min-width: 0; }
-
-/* The decision keeps its label: it is the one thing the card wants read. */
-.card__foot > :deep(.btn--lg) { flex: 0 0 auto; }
-
-/* A request being typed: the composer takes the row and Cancel keeps its width, level with Send. */
-.card__request {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--s2);
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.card__request > :deep(.box) { flex: 1 1 auto; }
-.card__request > :deep(.btn) { flex: 0 0 auto; }
-
-/*
- * Never squeezed.
- *
- * The card is a column flex box, so every child of it shrinks by default - and a header with no
- * `overflow` does not clip when it is shrunk, it draws its children outside itself. Once the body
- * grew tall enough to push (which is what putting the evidence and a diff on a card did), the
- * summary and the byline were painted straight over the top of the body. The header is as tall as
- * its text and the body is what gives: that is what `min-height: 0` and `overflow: auto` down
- * there are for.
- */
-/*
- * A block, said out loud.
- *
- * `focus.css` already says `.dev-focus header { display: block }` for exactly this reason - the
- * shell's own `header { display: flex }` leaks in here - and the dangling selector above beat it
- * on specificity. Declared here as well so neither can take it back: without it the h2 and the p
- * are flex items on one line, and measured they were - title at offsetLeft 0 and summary at 415
- * on the same offsetTop, on 13 of the deck's 36 cards, with the rest escaping only because the
- * title happened to wrap first.
- */
-/*
- * The reservation moved out of the title and onto the header.
- *
- * `.card__title` reserved two lines so that every card's body started at the same y. On the 12
- * cards whose title is one line that put 30px of slack *inside* the title box, directly under the
- * words, 4px above the summary - so it read as a hole rather than as spacing, plainly visible
- * under "Switch cluster import to use to RcSections" and "9 dependency bumps". And on the one
- * card whose title wants three lines it clamped the third away while the box was already tall
- * enough for it.
- *
- * Same total, one gap, and the gap falls below the summary where a gap reads as rhythm.
- *
- * **89px, which is one title line and not two.** It was 119 = 32 (the chip row) + 4 + 60 (two
- * title lines at 26px) + 4 + 19 (the summary), reserved so that there is no step between a
- * one-line card and a two-line one. There still is not; the reservation is just one line shorter.
- * 12 of the deck's 26 titles are one line, and on those the second reserved line was 30px of the
- * card held empty for a line that never came - on a diff card whose code pane was 99px. The whole
- * title is in the `title` attribute, in the chat bar's subject and in every modal the card opens,
- * so the clamp costs a glance and not the words. The header was 165px before the identifier moved
- * onto the chip row; 76px of it has gone to the surface, which is the only part of this card that
- * is the work.
- */
-.card__head {
-  position: relative;
-  display: block;
-  min-width: 0;
-  min-height: 89px;
-  /*
-   * The shell's `header { align-content: center }` leaks in here too, and it applies to a block.
-   * It showed nothing while every header was exactly as tall as its reservation; a card with no
-   * summary line is 23px short of it, and its chip row and title were drawn 11px lower than on
-   * the card before it.
-   */
-  align-content: start;
-}
-
-/*
- * A card that draws no summary line holds no room for one.
- *
- * The reservation above kept 23px empty under the title of a card with `summary: false`: 39px
- * between the title and the first thing in the body, where every other card has 16px under its
- * summary. 66 = 32 (the chip row) + 4 + 30 (one title line), so the gap is the same 16px and the
- * body of such a card starts 23px higher than the others'.
- */
-.card__head--bare { min-height: 66px; }
-
-/*
- * One line, and everything on it the same height.
- *
- * It had four things on it at three different heights - a chip, a monospace string, a pill and
- * a button - which reads as four things that happen to be near each other rather than as a
- * line. They all take the row's height now and sit on its centre; what differs between them is
- * weight and colour, which is what was supposed to be doing the work.
- */
-/*
- * `--control-h`, not a fourth number. The row centred a 24px chip beside a 24px workspace tag
- * beside a 30px nav; everything that stands on it is one height now, and that height is the one
- * everything you press in this view is. See `--control-h` in design/focus.css.
- */
-/*
- * The header's top row: the identity on the left, the card's own controls on the right.
- *
- * It exists so the controls can sit beside a line that is `overflow: hidden` without being
- * clipped by it, and so the line still truncates against them rather than under them. The
- * alternative was absolute positioning in the corner, which needs the line padded by the width
- * of whatever is floating over it - a number nobody can derive and nobody updates.
- */
-.card__head-top {
-  /*
-   * Declared here, not on the line below it. The pin used to be inside that line and took its
-   * height from this; it is in `.card__head-controls` now, which is the line's sibling, and a
-   * custom property on the line is not visible from there. On the row both inherit it, so the
-   * chip, the pin and the chevron are still one height by construction.
-   */
-  --head-h: var(--control-h);
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  min-width: 0;
-}
-
-/* Never the thing that gives: the line beside it truncates instead. */
-.card__head-controls {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  flex: 0 0 auto;
-  margin-left: auto;
-}
-
-/* The two halves of one control, so the menu can hang off the pair. */
-.card__snooze {
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex: 0 0 auto;
-}
-
-/*
- * Joined: one outline with a rule down the middle. The left half gives up its right edge and the
- * chevron's left edge is the rule, so there is one line between them and not two. The box cannot
- * clip to make the shape - the menu hangs out of it - so each half carries its own two corners.
- */
-.card__snooze > .card__snooze-go {
-  border-right: 0;
-  border-radius: var(--r-pill) 0 0 var(--r-pill);
-}
-
-/*
- * The chevron: narrow, because it is not the button - it is the way to the menu beside the
- * button. Full height so the pair reads as one control rather than as a control and a speck.
- */
-.card__snooze-more {
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  width: 22px;
-  height: var(--head-h);
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 0 var(--r-pill) var(--r-pill) 0;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: color var(--fast), border-color var(--fast), background var(--fast);
-}
-
-.card__snooze-more:hover { color: var(--text); border-color: var(--border-strong); }
-
-/* The row that is not a snooze, kept off the reflex path. */
-.card__menu-row--apart {
-  margin-top: 3px;
-  padding-top: 7px;
-  border-top: 1px solid var(--border);
-}
-
-.card__head-line {
-  flex: 1 1 auto;
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  /* One line that truncates, rather than a line that wraps: the title under it is the thing
-     allowed to take two lines, and a header that grows pushes it down by a row. */
-  flex-wrap: nowrap;
-  min-width: 0;
-  overflow: hidden;
-}
-
-/* The boxes on the line are one size; the text on it is text, as it is in the prototype. */
-.card__head-line > .chip,
-.card__head-line > .card__overdue,
-.card__head-controls > .card__pin,
-.card__snooze > .card__pin { height: var(--head-h); }
-
-/* The chip is the prototype's; only its box is told to match the row. */
-.card__head-line :deep(.chip) {
-  display: inline-flex;
-  align-items: center;
-  height: var(--head-h);
-  padding-top: 0;
-  padding-bottom: 0;
-}
-
-/*
- * The pin: a control the size the rest of them are (`--control-h`, 32px), in the
- * card's top-left corner. It shows its glyph alone until the pointer is on the card, and then
- * says what it does - a corner icon with no word is a thing people press to find out.
- */
-/*
- * The pin is drawn at the chip's size, because it is on the chip's row: a 24px disc of ink with
- * a hit area six pixels bigger all round. Visual size and target size are different numbers and
- * this is the one place in the view where they have to be - a control sized to be hit would be
- * the largest thing on a line of 24px boxes.
- */
-/*
- * The conversation, docked under the body and given a third of it.
- *
- * `flex: 0 0 33%` and not a height: the card's body is a flex column whose own height comes
- * from the deck, so a percentage of it follows the card rather than a number that is right on
- * one screen. The surface above keeps the rest and shrinks into it, which it can because it
- * already carries `min-height: 0` for its own scrollers.
- */
-.card__ask {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-  flex: 0 0 33%;
-  min-height: 0;
-  margin-top: var(--s3);
-  padding-top: var(--s3);
-  border-top: 1px solid var(--border);
-}
-
-.card__ask-head {
-  display: flex;
-  align-items: center;
-  gap: var(--s3);
-  flex: 0 0 auto;
-  margin: 0;
-}
-
-.card__ask-what { color: var(--text-muted); font-size: var(--t-sm); }
-
-.card__ask-out {
-  margin-left: auto;
-  padding: 2px var(--s3);
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
-  background: none;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: var(--t-xs);
-  cursor: pointer;
-}
-
-.card__ask-out:hover { border-color: var(--border-strong); color: var(--text); }
-.card__ask-note { margin: 0; color: var(--text-faint); font-size: var(--t-sm); }
-
-/* The chat is what scrolls inside the band, and must not be squeezed by the row above it. */
-.card__ask-chat { flex: 1 1 auto; min-height: 0; }
-
-.card__pin {
-  position: relative;
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  width: var(--head-h);
-  height: var(--head-h);
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: color var(--fast), border-color var(--fast), background var(--fast);
-}
-
-/*
- * The hit area, taller than the ink rather than wider: the row clips horizontally - it has to, or
- * a long workspace name pushes the line out - so a target that reached sideways was six pixels of
- * nothing being clipped. At 32px the ink is the target; this is what is left of the days when it
- * was 24, and it costs nothing to keep a thumb's worth of slack above and below.
- */
-.card__pin::after {
-  content: '';
-  position: absolute;
-  inset: -5px 0;
-}
-
-.card__pin:hover { color: var(--text); border-color: var(--border-strong); }
-
-.card__pin--on {
-  border-color: color-mix(in srgb, var(--kind) 55%, transparent);
-  background: var(--kind-wash);
-  color: var(--kind);
-}
-
-
-
-.card__overdue {
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-  margin-left: auto;
-  gap: 5px;
-  padding: 0 var(--s3);
-  border-radius: var(--r-pill);
-  background: var(--warning-wash);
-  color: var(--warning);
-  font-size: var(--t-xs);
-  font-weight: 600;
-}
-
-/*
- * Two lines, always two lines, at one size on every card.
- *
- * The size was `clamp(--t-xl, 3.1vw, --t-3xl)` - up to 48px - with a second size for cards
- * carrying a surface, so a long title took four lines and a third of the card before anything else
- * got a say. It was then pinned at `--t-lg`, 19px, which is the size this product sets a table
- * row's heading at: the subject of a screen whose whole premise is one thing at a time, set at the
- * size of a list item, and the largest type anywhere in the deck.
- *
- * `--t-xl`, with the line *reserved* on the header rather than merely capped here. 10 of 26 titles
- * wrapped at 19px, and because the card is a fixed height each of those paid for the second line
- * out of its own body - so the same kind of card gave its surface 22px less than its neighbour for
- * no reason but how long somebody's pull request title happened to be. A reservation costs the
- * short titles a gap and buys every card the same body.
- *
- * **One line, not two.** Two lines reserved is 30px held empty on the 12 cards whose title is one,
- * and a 26px title is the second-largest thing on the card after the lede - it is not where the
- * reading happens. The full text is in the tooltip and in the three other places the card writes
- * it, and the 30px is eight lines of a diff.
- */
-.card__title {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 1;
-  /* No `min-height` here any more; the header carries the reservation. See `.card__head`. */
-  margin-top: var(--s1);
-  font-size: var(--t-xl);
-  line-height: 1.15;
-  letter-spacing: -0.02em;
-  overflow: hidden;
-}
-
-/* One line: what it wants and why, truncated rather than allowed to become a paragraph. */
-.card__summary {
-  margin-top: var(--s1);
-  color: var(--text-dim);
-  font-size: var(--t-sm);
-  line-height: 1.45;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.card__why { color: var(--text-muted); }
-
-/*
- * Which thing this is: a quiet mono control on the head-line, at the row's own height.
- *
- * It was a block under the summary, and the shell's bare `code` rule - which nothing in this view
- * undid until now - drew it as a 696x31 bordered, sunk, 5px-padded box holding seven characters,
- * reading as an empty disabled text input on every card in the deck. On the line it costs its own
- * width and nothing else, and it is the one place a card names the thing it is about, so it is
- * also the link to it.
- */
-.card__ident {
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-  height: var(--head-h, var(--control-h));
-  max-width: 50%;
-  min-width: 0;
-  padding: 0 var(--s2);
-  border-radius: var(--r-sm);
-  color: var(--text-muted);
-  font-family: var(--mono);
-  font-size: var(--t-sm);
-  overflow: hidden;
-  text-decoration: none;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-a.card__ident { cursor: pointer; }
-a.card__ident:hover { background: var(--surface-raised); color: var(--text); text-decoration: none; }
-
-/*
- * The identifier and what CI says about it, as one control.
- *
- * With nothing failing this is the identifier and nothing else, drawn as it always was. With a
- * failure it is one pill with a rule down the middle: the border, the height and the round ends
- * are here, and the two halves inside it bring only their words - see `joined` on CardChecks.
- */
-.card__pr {
-  display: inline-flex;
-  align-items: stretch;
-  flex: 0 0 auto;
-  height: var(--head-h, var(--control-h));
-  max-width: 60%;
-  min-width: 0;
-}
-
-.card__pr > .card__ident {
-  flex: 0 1 auto;
-  height: auto;
-  max-width: none;
-}
-
-.card__pr--red {
-  box-sizing: border-box;
-  border: 1px solid color-mix(in srgb, var(--danger) 42%, transparent);
-  border-radius: var(--r-pill);
-  overflow: hidden;
-}
-
-.card__pr--red > .card__ident {
-  padding: 0 var(--s2) 0 var(--s3);
-  border-right: 1px solid color-mix(in srgb, var(--danger) 42%, transparent);
-  border-radius: 0;
-}
-
-/*
- * The band of numbers: the headline one, and the strip of facts beside it.
- *
- * One row, pinned. It was a column of three that kept its natural height inside a body whose every
- * other child could shrink - so a card's 8-thumbnail filmstrip was at 105px while the 13 files you
- * were being asked to mark ready for review were at 40px. The strip is what is left of that band,
- * and the lede is the one number on the card worth reading from across the room; they are on one
- * line because they are both the same thing, which is the arithmetic of the work.
- */
-/*
- * One 37px row, and it is 37px on every card.
- *
- * It wrapped, and so it measured 37px on 14 cards, 71px on 9 and 105px on dot8 - which put the
- * surface's top edge at y341, y375 or y409 depending on which card you had turned to, a jump of
- * up to 68px as you move through the deck. The title reserves its lines precisely so the body
- * starts at a constant y, and this undid it on 12 of 26.
- *
- * So it is a height rather than a hope, and the strip scrolls sideways instead of stacking. What
- * is on it is a row of facts; the fifth fact on a long one is worth a drag, not 34px of every
- * other card in the deck.
- */
-.card__facts {
-  display: flex;
-  align-items: center;
-  flex: 0 0 auto;
-  flex-wrap: nowrap;
-  gap: var(--s4);
-  height: 37px;
-  min-width: 0;
-  /*
-   * And it keeps what is in it. Measured `h: 37 / scrollHeight: 43` on every card walked - the
-   * lede's own box is 36px, so there is nothing to clip, but a band declared one height and
-   * reporting another is the thing this rule exists to stop being true.
-   */
-  overflow: hidden;
-}
-
-/*
- * And one more height, for the row that holds pictures.
- *
- * A still of a recording cannot be read at the height of a line of text, and the filmstrip this
- * row once had was removed for taking 105px unasked. This is the same row with one fixed taller
- * height - never wrapped, never three sizes - on the cards that have something recorded to show.
- */
-.card__facts--shots { height: var(--shot-h); }
-
-.card__lede {
-  display: flex;
-  align-items: baseline;
-  flex: 0 0 auto;
-  gap: var(--s2);
-  min-width: 0;
-}
-
-.card__lede-n {
-  color: var(--kind);
-  font-size: var(--t-2xl);
-  font-weight: 650;
-  letter-spacing: -0.03em;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-/*
- * Beside it on the baseline, quiet: the number is what carries, and the noun says what of.
- *
- * `line-height: 1`, like the number's. Without it this 13px span inherited a 1.45 line, and because
- * the two are baseline-aligned its extra descent hung below the 36px number - so `.card__lede`
- * laid out at 42px inside a band declared 37px and poked 2.5px out of it at both ends. Measured:
- * `.card__facts` h 37 / scrollHeight 42 on all nine cards walked. Both boxes are 36 now.
- */
-.card__lede-of {
-  color: var(--text-muted);
-  font-size: var(--t-sm);
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.card__lede--good .card__lede-n { color: var(--success); }
-.card__lede--warn .card__lede-n { color: var(--warning); }
-.card__lede--bad .card__lede-n { color: var(--danger); }
-
-/*
- * A verdict, where the slot is built for a quantity.
- *
- * The advisory card's lede is `high`. In the number treatment - 36px, 650, tabular figures,
- * -0.03em - a lowercase word reads as an unfinished string, which is what all three advisory cards
- * looked like. Caps at `--t-xl` over the tone's own wash is the treatment a severity wants: still
- * the largest thing on the card, still in `--danger`, and legible as a judgement rather than as a
- * truncated label.
- */
-.card__lede--word .card__lede-n {
-  padding: 0 var(--s3);
-  border-radius: var(--r-sm);
-  background: color-mix(in srgb, currentcolor 13%, transparent);
-  font-size: var(--t-xl);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-/*
- * `.card__strip` lived here, and so did the two pills the card added to it by hand.
- *
- * It was `display: contents` on CardEvidence's root so that the description control and the wait
- * pill could sit on the same row as the artifacts' - which is also what made the row's snap target
- * a 0px-wide wrapper and the row arrive pre-scrolled. Then it was `overflow: auto hidden` with the
- * scrollbar hidden and a fade for a signal, which measured 740px of content in a 524px box on 4 of
- * the 11 cards walked and put the red-pr card's one control at x1025 on a 1024px window.
- *
- * The line has one owner now and it is CardEvidence: the card hands it `waited` and `prose` as
- * props, the numbers are coloured text with `.` between them, the two or three pressable things
- * keep a border, and anything past them is one `+n` chip. Nothing here is left to say.
- */
-
-
-/*
- * The surface. Every declaration here is load-bearing and every one of them was being supplied
- * by the footer's rule instead.
- *
- * `flex-wrap: nowrap` and `align-items: stretch` are written out rather than left to the
- * defaults because the defaults are what the merged rule overrode, and the cost was not subtle:
- * wrapping put the diff in a second column 517px off the card, and `align-items: center` sized
- * every surface to its content and centred it, so no two cards shared a left margin - measured,
- * `.card__said` started at x=271, 575, 676, 685, 693, 773, 788 and 839 across one walk of the
- * deck while the title stayed at 250. `overflow: hidden auto` because the only thing that was
- * reachable by scrolling sideways was content that should never have been out there: scrollWidth
- * measured 1897 against a 668px box. Code scrolls inside CodeView, where the lines are.
- */
-.card__body {
-  display: flex;
-  flex-direction: column;
-  flex-wrap: nowrap;
-  align-items: stretch;
-  gap: var(--s4);
-  min-width: 0;
-  min-height: 0;
-  margin-top: var(--s4);
-  padding-right: var(--s2);
-  /*
-   * `hidden`, not `auto`.
-   *
-   * It scrolled on 14 of 26 cards - clientHeight 180 against scrollHeight 191-243 - and it was
-   * the one scroller in the view not wearing `u-fade-y`, so it cut on a hard horizontal edge
-   * through the middle of a glyph: a bisected reviewer row, a file row sliced through its letters,
-   * half a row of `github/gh-aw-actions/setup`. The utility cannot go here - `.u-fade-y`'s own
-   * comment says why: a mask makes a compositing context and this box holds CardChecks' popover,
-   * which is meant to float out of it.
-   *
-   * So the body stops scrolling instead. Everything in it is bounded: the facts band is 37px
-   * exactly and the surface is one box with a floor that scrolls inside itself, which is where the
-   * scrolling belonged. A body that cannot scroll also cannot hide the surface by scrolling it.
-   */
-  overflow: hidden;
-}
-
-/*
- * The surface, and the floor under it.
- *
- * Two declarations, and between them they are most of what was wrong with this card. Every child
- * of the body shrinks by default and none of them had a minimum, so the band kept its natural
- * height and the subject took what was left: measured, `pass` at 28px on a card headed "Go through
- * the agent's findings" with "0 of 8 decided" on it, `cm` at 1px against a natural 10px on a card
- * about 20 commits, `changes` at 23px for 13 files under a button that marks the work ready for
- * review. 120px is three rows and a header - the least that is worth drawing a surface for - and
- * below that the card would rather scroll than pretend.
- */
-.card__surface {
-  display: flex;
-  flex-direction: column;
-  /*
-   * `0%`, not `auto`.
-   *
-   * With an `auto` basis a flex item starts at its *content* size and is only then shrunk, so a
-   * surface holding a 16,000px diff asks for 16,000px and depends on every ancestor in the chain
-   * saying no. Measured on the installed plugin: `cv__rows` ended 16,257px below the bottom of the
-   * card, and the tree and the code painted over the facts strip. With a `0%` basis the item is
-   * sized by the room the card has and the diff scrolls inside it, which is what `.file` and
-   * `.hunk` were always written to do.
-   */
-  flex: 1 1 0%;
-  min-width: 0;
-  min-height: 120px;
-}
-
-/* What it says it is, named and then quoted: the surface of the cards that have no other. */
-.card__said {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-  flex: 1 1 auto;
-  min-height: 0;
-  min-width: 0;
-}
-
-/* Opens the whole of it over the card; see the pill on the facts strip, which is the same act. */
-.card__all {
-  flex: 0 0 auto;
-  height: var(--control-h);
-  padding: 0 var(--s3);
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
-  background: none;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: var(--t-xs);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.card__all:hover { border-color: var(--kind); color: var(--text); }
-
-/* An issue's own words: as much as fits, scrolled, rather than a paragraph cut off mid-sentence. */
-.card__read {
-  flex: 1 1 auto;
-  min-height: 0;
-  /* The fade's own room; see `.u-fade-y` in design/focus.css. An issue's own words used to stop
-     mid-word at the clip edge, which reads as a rendering fault rather than as more below. */
-  padding: 0 var(--s2) var(--s5) 0;
-  overflow-y: auto;
-}
-
-/* Pressed once: it is about to do something outside this cluster, and says so. */
-.card__sure {
-  border-color: var(--danger) !important;
-  color: var(--danger) !important;
-}
-
-/*
- * Where the surface will be, while it is being read.
- *
- * It takes the room the surface will take, so the card does not resize when the content arrives -
- * which is the other half of why content appearing was jarring: it both appeared and moved
- * everything under it.
- */
-/*
- * Centred on both axes, because it had only one.
- *
- * It measured 688x180 with its 20px spinner and 160px of text pinned to the left edge and
- * floating in the vertical middle, which reads as a card that failed rather than one that is
- * loading. `align-items` without `justify-content` is half a centring.
- */
-/*
- * Sized by the card and clipped, though all it holds is a spinner and six words.
- *
- * Not defensive about its own content - it is defensive about content that should never be here
- * at all. A branch-key collision mounted a card's whole body into this box (see the module
- * wrapper above), and because this is a centred *row*, the body's height was a cross size that
- * centring leaves at content size: a 16,000px diff, painting half of itself above the card and
- * half below, through a box with no `overflow`. The structural fault is fixed where it was made,
- * and the rules that would have contained it anyway belong here too, because this is the second
- * time a box in this view has been asked to hold something its author never pictured.
- */
-.card__reading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--s3);
-  /* `0%`, not `auto`: sized by the room the card has, never by whatever lands inside it. */
-  flex: 1 1 0%;
-  min-height: 0;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text-faint);
-  font-size: var(--t-sm);
-}
-
-/* Where the work lives. A control, so it reads as somewhere you can go rather than a label. */
-.card__ws {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  /*
-   * Shrinkable, and the first thing on the line to give. The identifier beside it is what this
-   * card is about and is pinned; a workspace name is derivable from it, so a long one loses its
-   * tail rather than pushing `PR #19153` into `PR #1…` - which is the exact cut this line was
-   * reorganised to stop.
-   */
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  /* The header line's own height, which is `--control-h`: everything on that line is the same
-     height on purpose, and this one is pressed. It was 24px on 22 of the deck's 26 cards. */
-  height: var(--head-h, var(--control-h));
-  padding: 0 var(--s3);
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
-  background: transparent;
-  /* 2.39:1 at 11px, and it is pressed - the same contrast fault the old `Later` button had. */
-  color: var(--text-muted);
-  font-family: var(--mono);
-  font-size: var(--t-xs);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: color var(--fast), border-color var(--fast);
-}
-
-.card__ws:hover { border-color: var(--kind); color: var(--text); }
-
-/* Nothing to open: an offer to make one, in the card's own colour so it reads as the next step. */
-.card__ws--none {
-  border-style: dashed;
-  border-color: color-mix(in srgb, var(--kind) 40%, transparent);
-  color: var(--kind);
-  font-family: var(--font);
-}
-
-.card__ws--none:hover { background: color-mix(in srgb, var(--kind) 12%, transparent); }
-
-/*
- * The way out: text, at the far end of the row.
- *
- * `Later` was a 48px ghost button identical to the other four, which is a card asking you to
- * choose between doing the work and not doing it in the same breath and the same weight.
- */
-/*
- * The way out, at the end of the row rather than at the end of the card.
- *
- * `Later` was a 48px ghost button identical to the other four, which is a card asking you to choose
- * between doing the work and not doing it in the same breath and the same weight. It was then
- * `margin-left: auto`, which put it at the card's right edge - so the gap before it measured 72px
- * on one card and 336px on the next, from nothing but how long the other labels were. The row ends
- * where the buttons end; the separation is a gap, and a gap is the same on every card.
- */
-
-/* The overflow, which is what keeps the row one row. The menus are DevPopovers, over the card. */
-.card__overflow { flex: 0 0 auto; }
-
-.card__menu {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.card__menu-row {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  min-height: var(--control-h);
-  padding: 0 var(--s3);
-  border: 0;
-  border-radius: var(--r-sm);
-  background: none;
-  color: var(--text-dim);
-  font: inherit;
-  font-size: var(--t-sm);
-  text-align: left;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.card__menu-row:hover { background: var(--surface-raised); color: var(--text); }
-
-/* ── A card held outside the bundle ───────────────────────────────────────── */
-
-/*
- * The module's body gets what a surface got: the remaining height, and permission to scroll inside
- * itself rather than push the footer down. Every built-in surface is bounded this way and a card
- * from a ConfigMap is not a different kind of card.
- *
- * A flex column that takes the leftover, because the surfaces were direct children of
- * `.card__body` until this wrapper existed and they size themselves against their parent. Without
- * the column a surface's own flex rule has nothing to resolve against and it collapses to its
- * content - which is the fault that has produced "overlapping elements" four times in this view.
- */
-.card__bundle {
-  display: flex;
-  flex-direction: column;
-  /* `0%` for the same reason as `.card__surface` above: the body is sized by the card, not by
-     the diff inside it. */
-  flex: 1 1 0%;
-  min-height: 0;
-  min-width: 0;
-  overflow: hidden;
-}
-
-/*
- * The floor under whatever the module drew.
- *
- * A flex item's automatic minimum is its content, so a surface holding a 16,000px diff refuses to
- * shrink and leaves its rows painting over the footer however bounded this wrapper is - the box
- * clips, but the `minmax(0, 1fr)` row inside it has no definite height to resolve against, so
- * nothing ever starts scrolling. Zeroing the minimum is what lets a tall surface come down to the
- * room it has and hand a real height to the scrollers inside it.
- *
- * Only the minimums: the basis is left alone on purpose. Sizing these from the container instead
- * would stretch the short surfaces - `facts`, `said` - to the full height of the card.
- */
-.card__bundle > * {
-  min-height: 0;
-  min-width: 0;
-}
-
-.card__broke {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--s3);
-  min-height: 0;
-  padding: var(--s4);
-  border: 1px solid var(--danger);
-  border-radius: var(--r-md);
-  background: var(--danger-wash);
-  color: var(--danger);
-  overflow: hidden auto;
-}
-
-.card__broke-what { min-width: 0; }
-
-.card__broke-head {
-  margin: 0 0 var(--s2);
-  color: var(--text);
-  font-size: var(--t-sm);
-  font-weight: 650;
-}
-
-.card__broke-why {
-  display: block;
-  color: var(--text-dim);
-  font-family: var(--mono);
-  font-size: var(--t-xs);
-  line-height: 1.5;
-  /* A compiler's message is one long line with no space to break at. */
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-</style>

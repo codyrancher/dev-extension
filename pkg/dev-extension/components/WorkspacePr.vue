@@ -20,6 +20,9 @@ import {
 } from './pr/diff';
 import type { DiffRow } from './pr/diff';
 import { Banner } from '@components/Banner';
+import {
+  Box, Card, Row, Spacer, SplitLayout, Stack, UiBadge, UiButton, UiChip, UiCode, UiIcon, UiLink, UiRichText, UiSpinner, UiText, UiTextarea
+} from '../ui';
 import StudioTerminal from './StudioTerminal.vue';
 import CommentDiscussion from './pr/CommentDiscussion.vue';
 import CommentAttachments from './pr/CommentAttachments.vue';
@@ -1696,1216 +1699,1394 @@ async function doSubmit() {
 </script>
 
 <template>
-  <div
+  <Stack
     ref="rootEl"
-    class="pr-review"
+    gap="3"
+    fill
   >
     <Banner
       v-if="resolveMessage"
       color="info"
       :label="resolveMessage"
-      class="prm-banner"
     />
-    <div
+    <Row
       v-else-if="resolving"
-      class="prm-loading"
+      gap="2"
+      align="center"
     >
-      Looking up the pull request…
-    </div>
+      <UiSpinner size="sm" />
+      <UiText tone="muted">
+        Looking up the pull request…
+      </UiText>
+    </Row>
     <template v-else>
-      <header class="prm-header">
-        <div class="prm-header-row">
-        <div class="prm-title">
-          <PrBadge
-            v-if="detail"
-            :tone="stateTone(detail.meta.state)"
-          >
-            {{ detail.meta.state.toLowerCase() }}
-          </PrBadge>
-          <a
-            v-if="detail"
-            :href="detail.meta.url"
-            target="_blank"
-            rel="noopener"
-          >#{{ number }}</a>
-          <span v-else>#{{ number }}</span>
-          <span class="prm-title-text">{{ detail?.meta.title || 'Loading...' }}</span>
-          <PrBadge
-            v-if="detail?.meta.approved"
-            tone="success"
-            class="approved-badge"
-            title="Approved, with no outstanding changes requested"
-          >
-            ✓ approved
-          </PrBadge>
-        </div>
-        <div class="prm-actions">
-          <PrButton
-            v-if="detail && detail.meta.state === 'OPEN' && !detail.meta.approved"
-            size="sm"
-            :variant="shipOpen ? 'accent' : 'default'"
-            :class="{ ship: !shipOpen }"
-            title="Approve this PR now (pending comments are discarded)"
-            @click="shipOpen = !shipOpen"
-          >
-            Ship It
-          </PrButton>
-          <PrButton
-            v-if="detail?.meta.approved && !detail.meta.merged && detail.meta.state === 'OPEN'"
-            size="sm"
-            class="merge"
-            :disabled="merging || !!mergeBlocker"
-            :title="mergeBlocker || 'Squash and merge this approved PR'"
-            @click="doMerge"
-          >
-            {{ merging ? 'Merging…' : (mergeBlocker ? 'Waiting for CI' : 'Squash & merge') }}
-          </PrButton>
-          <span
-            v-if="runLabel"
-            class="run-chip"
-            :class="run?.state"
-            :title="run?.note || ''"
-          >
-            <i
-              v-if="runActive"
-              class="icon icon-spinner icon-spin"
-            />
-            {{ runLabel }}
-          </span>
-          <PrButton
-            v-if="runActive || runIdle"
-            size="sm"
-            variant="danger"
-            title="Stop the agent and all of its subagents"
-            @click="cancelRun"
-          >
-            Cancel
-          </PrButton>
-          <PrButton
-            size="sm"
-            :variant="showReviewPanel ? 'accent' : 'default'"
-            :disabled="startingReview"
-            data-testid="pr-review-agent"
-            @click="startReview()"
-          >
-            {{ startingReview ? 'Starting…' : (runActive || runIdle || reviewLive ? (showReviewPanel ? 'Hide agent' : 'Show agent') : 'Review / Respond') }}
-          </PrButton>
-          <PrButton
-            v-if="pendingCount && openComments.length > 1"
-            size="sm"
-            title="Mark every pending comment good"
-            @click="approveAll"
-          >
-            Mark all good
-          </PrButton>
-          <PrButton
-            v-if="canSubmit"
-            size="sm"
-            variant="primary"
-            :disabled="submitting"
-            data-testid="pr-submit"
-            @click="doSubmit"
-          >
-            {{ submitting ? 'Posting…' : `Submit ${ approvedCount } to GitHub` }}
-          </PrButton>
-        </div>
-        </div>
-        <div
-          v-if="detail"
-          class="prm-meta"
-        >
-          {{ detail.meta.author }} · {{ detail.meta.baseRef }} ← {{ detail.meta.headRef }} ·
-          <span class="add-count">+{{ detail.meta.additions }}</span>
-          <span class="del-count">−{{ detail.meta.deletions }}</span> ·
-          {{ detail.meta.changedFiles }} files
-          <button
-            type="button"
-            class="conv-toggle"
-            @click="showCommits = !showCommits"
-          >
-            {{ commitLabel }} ({{ (detail.commits || []).length }} commits)
-          </button>
-          <button
-            v-if="detail.meta.ci"
-            type="button"
-            class="conv-toggle"
-            :class="{ 'ci-red': detail.meta.ci.failing, 'ci-pending': !detail.meta.ci.failing && detail.meta.ci.pending, 'ci-green': !detail.meta.ci.failing && !detail.meta.ci.pending }"
-            :title="detail.meta.ci.failing ? 'Which checks failed, and why' : ''"
-            @click="showFailures = !showFailures"
-          >
-            <template v-if="detail.meta.ci.failing">{{ detail.meta.ci.failing }} check{{ detail.meta.ci.failing === 1 ? '' : 's' }} failing</template>
-            <template v-else-if="detail.meta.ci.pending">{{ detail.meta.ci.pending }} check{{ detail.meta.ci.pending === 1 ? '' : 's' }} running</template>
-            <template v-else>CI green</template>
-          </button>
-        </div>
-      </header>
-
-      <!-- Ship It: an optional word, then the approval goes to GitHub. -->
-      <div
-        v-if="shipOpen"
-        class="ship-box"
+      <Box
+        pad="3"
+        tone="raised"
+        bordered
+        radius="card"
       >
-        <textarea
-          v-model="shipBody"
-          v-grow
-          class="edit-textarea"
-          placeholder="Optional comment to go with the approval…"
-        />
-        <div class="ship-actions">
-          <span
-            v-if="openComments.length"
-            class="ship-warn"
+        <Stack gap="2">
+          <Row
+            gap="3"
+            align="center"
+            justify="between"
+            wrap
           >
-            {{ openComments.length }} pending comment{{ openComments.length === 1 ? '' : 's' }} will be discarded.
-          </span>
-          <PrButton
-            size="mini"
-            @click="shipOpen = false"
-          >
-            Cancel
-          </PrButton>
-          <PrButton
-            size="mini"
-            variant="primary"
-            :disabled="shipping"
-            @click="shipIt"
-          >
-            {{ shipping ? 'Approving…' : 'Approve & submit' }}
-          </PrButton>
-        </div>
-      </div>
-
-      <!-- Red CI, spelled out: which checks, and on expand what the failure actually was. -->
-      <div
-        v-if="showFailures && detail?.meta.ci"
-        class="prm-ci"
-      >
-        <div class="ci-head">
-          <span v-if="!detail.meta.ci.failing">{{ detail.meta.ci.pending ? 'Checks are still running.' : `All ${ detail.meta.ci.total } checks passed.` }}</span>
-          <span v-else-if="!failures">Reading the failing checks…</span>
-          <span v-else>{{ failures.checks?.length || 0 }} failing check{{ (failures.checks?.length || 0) === 1 ? '' : 's' }} on {{ detail.meta.headSha.slice(0, 7) }}</span>
-          <span class="ci-spacer" />
-          <PrButton
-            v-if="detail.meta.ci.failing"
-            size="mini"
-            variant="accent"
-            :disabled="triaging"
-            title="A conversation that decides whether the failures are this PR's and fixes or re-runs accordingly"
-            @click="triageCi"
-          >
-            {{ triaging ? 'Opening…' : 'Fix CI with the agent' }}
-          </PrButton>
-          <PrButton
-            size="mini"
-            @click="showFailures = false"
-          >
-            Done
-          </PrButton>
-        </div>
-        <div
-          v-for="check in (failures?.checks || [])"
-          :key="check.id"
-          class="ci-check"
-        >
-          <button
-            type="button"
-            class="ci-check-name"
-            @click="openFailure(check)"
-          >
-            <span class="filenav-caret" :class="{ folded: failureOpen !== check.id }">▾</span>
-            {{ check.name }}
-            <span class="muted"> {{ check.conclusion }}</span>
-          </button>
-          <a
-            :href="check.url"
-            target="_blank"
-            rel="noopener noreferrer"
-          >log</a>
-          <div
-            v-if="failureOpen === check.id"
-            class="ci-check-detail"
-          >
-            <span
-              v-if="!failureDetail"
-              class="muted"
-            >Reading the job log…</span>
-            <p
-              v-else-if="failureDetail.error"
-              class="del-count"
-            >{{ failureDetail.error }}</p>
-            <template v-else>
-              <p
-                v-for="(a, i) in (failureDetail.annotations || []).slice(0, 6)"
-                :key="i"
-                class="ci-annotation"
-              >
-                <code>{{ a.path }}:{{ a.line }}</code> {{ a.message }}
-              </p>
-              <pre
-                v-if="failureDetail.log"
-                class="ci-log"
-              >{{ failureDetail.log.text }}</pre>
-            </template>
-          </div>
-        </div>
-      </div>
-
-      <!-- Waiting on the pane: the conversation exists but nothing has attached to it yet. -->
-      <div
-        v-if="showReviewPanel && runQueued && !reviewSession"
-        class="prm-queued"
-      >
-        <i class="icon icon-spinner icon-spin" />
-        <span>{{ run?.note || 'Waiting for the conversation…' }}</span>
-      </div>
-
-      <!-- Review agent terminal, docked directly below the title bar. -->
-      <div
-        v-if="showReviewPanel && reviewSession"
-        class="prm-review-panel"
-        :style="{ height: `${ reviewPanelHeight }px` }"
-      >
-        <div class="review-panel-header">
-          <span class="review-panel-title">Review agent</span>
-          <span class="review-panel-sub">
-            PR #{{ number }} — files pending comments as it works · conversation {{ reviewSession }} in {{ workspace.name }}
-          </span>
-          <PrButton
-            variant="ghost"
-            size="mini"
-            class="prm-close"
-            title="Close panel (agent keeps running)"
-            @click="showReviewPanel = false; persistUiState()"
-          >
-            &times;
-          </PrButton>
-        </div>
-        <StudioTerminal
-          :key="reviewSession"
-          :session="reviewSession"
-          :command="paneCommand(workspace.name, reviewSession)"
-          class="review-term"
-          @state="reviewTermState = $event"
-        />
-      </div>
-
-      <!-- Commit picker: click one commit, shift+click another for a range. -->
-      <div
-        v-if="showCommits && detail"
-        class="prm-commits"
-      >
-        <div class="commits-head">
-          <span>Showing <strong>{{ commitLabel }}</strong></span>
-          <span
-            v-if="rangeLoading"
-            class="muted"
-          >loading…</span>
-          <span
-            v-if="!combinedDiff && rangeFiles"
-            class="muted"
-          >hunks grouped per commit</span>
-          <PrButton
-            size="mini"
-            @click="selectAllCommits"
-          >
-            All commits
-          </PrButton>
-          <PrButton
-            size="mini"
-            @click="showCommits = false"
-          >
-            Done
-          </PrButton>
-        </div>
-        <button
-          v-for="(c, i) in (detail.commits || [])"
-          :key="c.sha"
-          type="button"
-          class="commit-row"
-          :class="{ selected: commitSelected(c.sha) }"
-          :title="`${ c.sha }\n${ c.author }`"
-          @click="toggleCommit(c.sha, $event)"
-        >
-          <span class="commit-check">{{ commitSelected(c.sha) ? '☑' : '☐' }}</span>
-          <span class="commit-idx">{{ i + 1 }}</span>
-          <span class="commit-sha">{{ c.sha.slice(0, 7) }}</span>
-          <span class="commit-msg">{{ c.message }}</span>
-          <span class="commit-author">{{ c.author }}</span>
-        </button>
-      </div>
-
-      <div
-        v-if="openComments.length || submittedComments.length"
-        class="prm-progress"
-      >
-        <template v-if="openComments.length">
-          {{ approvedCount }}/{{ openComments.length }} comments approved
-          <span
-            v-if="pendingCount"
-            class="muted"
-          >— approve every pending comment to enable submission</span>
-        </template>
-        <span
-          v-if="submittedComments.length"
-          class="muted"
-        >{{ openComments.length ? ' · ' : '' }}{{ submittedComments.length }} already submitted to GitHub</span>
-        <span
-          v-if="orphanedComments.length"
-          class="muted"
-        >
-          · {{ orphanedComments.length }} reference paths not in this diff
-        </span>
-      </div>
-
-      <div
-        v-if="error"
-        class="prm-error"
-      >
-        {{ error }}
-      </div>
-      <div
-        v-else-if="loading && !detail"
-        class="prm-loading"
-      >
-        Loading PR #{{ number }}...
-      </div>
-
-      <div
-        v-if="detail"
-        class="prm-main"
-      >
-        <!-- Changed-files navigator: click scrolls to the file; the bubble marks files with comments. -->
-        <aside
-          ref="filenavEl"
-          class="prm-filenav"
-          :class="{ open: filesOpen }"
-        >
-          <div
-            v-if="prLevelComments.length"
-            class="filenav-item"
-            :class="{ active: activeFile === '' }"
-            title="The review body, at the top of the PR"
-            @click="scrollToTop()"
-          >
-            <span class="filenav-name">root</span>
-            <span class="filenav-icons">
-              <span
-                class="filenav-comments"
-                :class="prLevelComments.every(c => c.status === 'approved') ? 'approved' : 'pending'"
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                ><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
-                {{ prLevelComments.length }}
-              </span>
-            </span>
-          </div>
-          <template
-            v-for="row in navRows"
-            :key="row.key"
-          >
-            <div
-              v-if="row.kind === 'dir'"
-              class="filenav-dir"
-              :style="{ paddingLeft: `calc(var(--dev-space-4) + ${ row.depth } * var(--dev-space-3))` }"
-              :title="row.path"
-              @click="toggleDir(row.path)"
+            <Row
+              gap="2"
+              align="center"
+              wrap
             >
-              <span
-                class="filenav-caret"
-                :class="{ folded: collapsedDirs.has(row.path) }"
-              >▾</span>
-              <span class="filenav-dir-name">{{ row.name }}</span>
-            </div>
-            <template v-else-if="row.fv">
-              <div
-                class="filenav-item"
-                :class="{ active: activeFile === row.fv.file.path }"
-                :style="{ paddingLeft: `calc(var(--dev-space-4) + ${ row.depth } * var(--dev-space-3))` }"
-                :ref="(el) => setNavEl(row.fv!.file.path, el)"
-                :title="row.fv.file.path"
-                @click="scrollToFile(row.fv.file.path)"
+              <PrBadge
+                v-if="detail"
+                :tone="stateTone(detail.meta.state)"
               >
-                <span class="filenav-name">{{ row.name }}</span>
-                <span class="filenav-icons">
-                  <span
-                    v-if="row.fv.ghCount + row.fv.localCount > 0"
-                    class="filenav-comments"
-                    :class="commentTone(row.fv)"
-                    :title="`${ row.fv.localCount } pending/approved local, ${ row.fv.ghCount } GitHub`"
-                  >
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                    ><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
-                    {{ row.fv.ghCount + row.fv.localCount }}
-                  </span>
-                </span>
-              </div>
-              <div
-                v-if="activeFile === row.fv.file.path && commentLines(row.fv).length"
-                class="filenav-lines"
-              >
-                <button
-                  v-for="cl in commentLines(row.fv)"
-                  :key="cl.key"
-                  type="button"
-                  class="filenav-line"
-                  :class="cl.tone"
-                  @click.stop="scrollToComment(row.fv!.file.path, cl)"
-                  @mouseenter="hoverCommentEnter(row.fv!.file.path, cl)"
-                  @mouseleave="hoverCommentLeave()"
-                >
-                  <span class="filenav-line-no">L{{ cl.line ?? '?' }}</span>
-                  <span class="filenav-line-text">{{ cl.preview }}</span>
-                </button>
-              </div>
-            </template>
-          </template>
-        </aside>
-
-        <div
-          v-if="filesOpen"
-          class="filenav-backdrop"
-          @click="filesOpen = false"
-        />
-        <!-- Narrow screens open on the comments; the diff is a tap away. -->
-        <div
-          v-if="isNarrow"
-          class="prm-mobile-switch"
-        >
-          <PrButton
-            size="sm"
-            :variant="mobileView === 'comments' ? 'primary' : 'default'"
-            @click="mobileView = 'comments'"
-          >
-            Comments <span v-if="commentCards.length">({{ commentCards.length }})</span>
-          </PrButton>
-          <PrButton
-            size="sm"
-            :variant="mobileView === 'diff' ? 'primary' : 'default'"
-            @click="mobileView = 'diff'"
-          >
-            Diff
-          </PrButton>
-          <PrButton
-            size="sm"
-            variant="ghost"
-            @click="filesOpen = !filesOpen"
-          >
-            Files
-          </PrButton>
-        </div>
-
-        <div
-          v-if="isNarrow && mobileView === 'comments'"
-          class="prm-cards"
-        >
-          <p
-            v-if="!commentCards.length"
-            class="muted prm-cards-empty"
-          >
-            No comments on this PR yet.
-          </p>
-
-          <article
-            v-for="card in commentCards"
-            :key="cardKey(card)"
-            class="prm-card"
-            :class="{ expanded: isExpanded(card) }"
-            :data-card="cardKey(card)"
-          >
-            <header
-              class="prm-card-head"
-              @click="toggleCard(card)"
-            >
-              <span class="prm-card-chevron">{{ isExpanded(card) ? '▾' : '▸' }}</span>
-              <span class="prm-card-file">{{ fileLabel(card.path) }}<span
-                v-if="card.line"
-                class="muted"
-              >:{{ card.line }}</span></span>
-              <PrBadge :tone="card.kind === 'github' ? 'neutral' : (card.status === 'approved' ? 'success' : 'warning')">
-                {{ card.kind === 'github' ? (card.author || 'github') : card.status }}
+                {{ detail.meta.state.toLowerCase() }}
               </PrBadge>
-            </header>
-
-            <p
-              v-if="!isExpanded(card)"
-              class="prm-card-preview"
-              @click="toggleCard(card)"
-            >
-              {{ cardPreview(card.body) }}
-            </p>
-
-            <div
-              v-if="isExpanded(card) && card.context.length"
-              class="prm-card-context"
-            >
-              <div
-                v-for="(row, i) in card.context"
-                :key="i"
-                class="prm-ctx-row"
-                :class="[row.type, { anchor: row.newN === card.line }]"
+              <UiLink
+                v-if="detail"
+                :href="detail.meta.url"
+                external
               >
-                <span class="prm-ctx-no">{{ row.newN ?? row.oldN ?? '' }}</span>
-                <span class="prm-ctx-code">{{ row.text }}</span>
-              </div>
-            </div>
-
-            <div
-              v-if="isExpanded(card) && editingId === card.id"
-              class="prm-card-edit"
+                #{{ number }}
+              </UiLink>
+              <UiText
+                v-else
+                weight="semibold"
+              >
+                #{{ number }}
+              </UiText>
+              <UiText weight="semibold">
+                {{ detail?.meta.title || 'Loading...' }}
+              </UiText>
+              <PrBadge
+                v-if="detail?.meta.approved"
+                tone="success"
+                title="Approved, with no outstanding changes requested"
+              >
+                ✓ approved
+              </PrBadge>
+            </Row>
+            <Row
+              gap="2"
+              align="center"
+              wrap
             >
-              <textarea
-                v-model="editDraft"
-                v-grow
-          class="edit-textarea"
-              />
-              <div class="prm-card-actions">
-                <PrButton
-                  size="sm"
-                  variant="primary"
-                  @click="saveEdit(card.comment!)"
-                >
-                  Save
-                </PrButton>
-                <PrButton
-                  size="sm"
-                  @click="cancelEdit"
-                >
-                  Cancel
-                </PrButton>
-              </div>
-            </div>
-            <div
-              v-else-if="isExpanded(card)"
-              class="prm-card-body md-body"
-              v-html="renderMd(card.body)"
-            />
-
-            <CommentAttachments
-              v-if="isExpanded(card) && card.comment?.attachments?.length"
-              :pr="number"
-              :attachments="card.comment.attachments"
-              :removable="card.kind === 'local'"
-              @remove="removeAttachment(card.comment!, $event)"
-            />
-
-            <div
-              v-if="isExpanded(card)"
-              class="prm-card-actions"
-            >
-              <template v-if="card.kind === 'local'">
-                <PrButton
-                  size="sm"
-                  :variant="card.status === 'approved' ? 'success' : 'primary'"
-                  @click="toggleApprove(card.comment!)"
-                >
-                  {{ card.status === 'approved' ? 'Approved' : 'Mark good' }}
-                </PrButton>
-                <PrButton
-                  size="sm"
-                  @click="startEdit(card.comment!)"
-                >
-                  Edit
-                </PrButton>
-                <PrButton
-                  size="sm"
-                  :variant="openDiscussions.has(card.id) ? 'accent' : 'default'"
-                  @click="discuss(card.comment!)"
-                >
-                  {{ openDiscussions.has(card.id) ? 'Discussing' : 'Discuss' }}
-                </PrButton>
-                <PrButton
-                  size="sm"
-                  variant="danger"
-                  @click="removeComment(card.comment!)"
-                >
-                  Delete
-                </PrButton>
-              </template>
               <PrButton
-                v-if="card.path"
+                v-if="detail && detail.meta.state === 'OPEN' && !detail.meta.approved"
                 size="sm"
-                variant="ghost"
-                @click="showInDiff(card)"
+                :variant="shipOpen ? 'accent' : 'default'"
+                title="Approve this PR now (pending comments are discarded)"
+                @click="shipOpen = !shipOpen"
               >
-                In diff ↓
+                Ship It
               </PrButton>
-            </div>
-
-            <CommentDiscussion
-              v-if="isExpanded(card) && card.comment && openDiscussions.has(card.id)"
-              :pr="number"
-              :repo="repo"
-              :workspace="workspace.name"
-              :comment="card.comment"
-              :session="discussionSessions.get(card.id) || ''"
-              :initial-message="discussionSeeds.get(card.id) || ''"
-              class="prm-card-discussion"
-              @session="rememberDiscussion(card.id, $event)"
-              @close="closeDiscussion(card.id)"
-            />
-          </article>
-        </div>
-
-        <div
-          v-show="!isNarrow || mobileView === 'diff'"
-          ref="bodyEl"
-          class="prm-body"
-          @scroll.passive="updateActiveFile"
-        >
-          <!-- PR-level comments: the review's own body, above the diff. -->
-          <section class="prm-prlevel">
-            <div class="prlevel-head">
-              <PrBadge tone="accent">
-                PR-level
-              </PrBadge>
-              <span class="muted">Posted at the top of the PR, not against a line — this becomes the review body.</span>
-            </div>
-            <template
-              v-for="c in prLevelComments"
-              :key="c.id"
-            >
-              <div
-                class="comment local-comment"
-                :class="c.status"
-                :data-local-comment="c.id"
-              >
-                <div class="comment-head">
-                  <span class="comment-author">{{ c.author || 'pending' }} · PR-level</span>
-                  <PrBadge :tone="c.status === 'approved' ? 'success' : 'warning'">
-                    {{ c.status }}
-                  </PrBadge>
-                  <span class="comment-actions">
-                    <PrButton
-                      size="mini"
-                      class="approve"
-                      @click="toggleApprove(c)"
-                    >{{ c.status === 'approved' ? 'Unapprove' : 'Mark good' }}</PrButton>
-                    <PrButton
-                      size="mini"
-                      @click="startEdit(c)"
-                    >Edit</PrButton>
-                    <PrButton
-                      size="mini"
-                      :variant="openDiscussions.has(c.id) ? 'accent' : 'default'"
-                      @click="discuss(c)"
-                    >Discuss</PrButton>
-                    <PrButton
-                      size="mini"
-                      variant="danger"
-                      @click="removeComment(c)"
-                    >Delete</PrButton>
-                  </span>
-                </div>
-                <div
-                  v-if="editingId === c.id"
-                  class="comment-edit"
-                >
-                  <textarea
-                    v-model="editDraft"
-                    v-grow
-          class="edit-textarea"
-                    @keydown.esc.prevent="cancelEdit"
-                  />
-                  <div class="edit-btns">
-                    <PrButton
-                      size="mini"
-                      class="approve"
-                      @click="saveEdit(c)"
-                    >Save</PrButton>
-                    <PrButton
-                      size="mini"
-                      @click="cancelEdit"
-                    >Cancel</PrButton>
-                  </div>
-                </div>
-                <div
-                  v-else
-                  class="comment-body md-body"
-                  v-html="renderMd(c.body)"
-                />
-                <CommentAttachments
-                  v-if="c.attachments?.length"
-                  :pr="number"
-                  :attachments="c.attachments"
-                  removable
-                  @remove="removeAttachment(c, $event)"
-                />
-              </div>
-              <CommentDiscussion
-                v-if="openDiscussions.has(c.id)"
-                :pr="number"
-                :repo="repo"
-                :workspace="workspace.name"
-                :comment="c"
-                :session="discussionSessions.get(c.id) || ''"
-                :initial-message="discussionSeeds.get(c.id) || ''"
-                @session="rememberDiscussion(c.id, $event)"
-                @close="closeDiscussion(c.id)"
-              />
-            </template>
-            <div
-              v-if="!prLevelComments.length"
-              class="prlevel-compose"
-            >
-              <textarea
-                v-model="prLevelDraft"
-                v-grow
-          class="edit-textarea"
-                rows="2"
-                placeholder="Context for the whole PR — testing notes, what the recordings show, anything that isn't a change request."
-              />
               <PrButton
+                v-if="detail?.meta.approved && !detail.meta.merged && detail.meta.state === 'OPEN'"
+                size="sm"
+                variant="success"
+                :disabled="merging || !!mergeBlocker"
+                :title="mergeBlocker || 'Squash and merge this approved PR'"
+                @click="doMerge"
+              >
+                {{ merging ? 'Merging…' : (mergeBlocker ? 'Waiting for CI' : 'Squash & merge') }}
+              </PrButton>
+              <UiBadge
+                v-if="runLabel"
+                :tone="run?.state === 'failed' ? 'error' : runActive ? 'working' : 'muted'"
+                :title="run?.note || ''"
+              >
+                <UiSpinner
+                  v-if="runActive"
+                  size="sm"
+                />
+                {{ runLabel }}
+              </UiBadge>
+              <PrButton
+                v-if="runActive || runIdle"
+                size="sm"
+                variant="danger"
+                title="Stop the agent and all of its subagents"
+                @click="cancelRun"
+              >
+                Cancel
+              </PrButton>
+              <PrButton
+                size="sm"
+                :variant="showReviewPanel ? 'accent' : 'default'"
+                :disabled="startingReview"
+                data-testid="pr-review-agent"
+                @click="startReview()"
+              >
+                {{ startingReview ? 'Starting…' : (runActive || runIdle || reviewLive ? (showReviewPanel ? 'Hide agent' : 'Show agent') : 'Review / Respond') }}
+              </PrButton>
+              <PrButton
+                v-if="pendingCount && openComments.length > 1"
+                size="sm"
+                title="Mark every pending comment good"
+                @click="approveAll"
+              >
+                Mark all good
+              </PrButton>
+              <PrButton
+                v-if="canSubmit"
                 size="sm"
                 variant="primary"
-                :disabled="!prLevelDraft.trim() || prLevelSaving"
-                @click="addPrLevelComment"
+                :disabled="submitting"
+                data-testid="pr-submit"
+                @click="doSubmit"
               >
-                {{ prLevelSaving ? 'Adding…' : 'Add PR-level comment' }}
+                {{ submitting ? 'Posting…' : `Submit ${ approvedCount } to GitHub` }}
               </PrButton>
-            </div>
-          </section>
-
-          <!-- The PR's own conversation: its description, then every comment, whole. Folded
-               away by its own head, the way the files below fold. -->
-          <section class="prm-conversation">
-            <div
-              class="prm-fold"
-              @click="showConversation = !showConversation; persistUiState()"
-            >
-              <span
-                class="collapse-chevron"
-                :class="{ collapsed: !showConversation }"
-              >▾</span>
-              <span class="prm-fold-title">Conversation</span>
-              <span class="muted">{{ (detail.discussion || []).length + (detail.meta.body ? 1 : 0) }} on GitHub - the description and every comment, as they are there</span>
-            </div>
-            <template v-if="showConversation">
-            <div
-              v-if="detail.meta.body"
-              class="comment gh-comment conv-item"
-            >
-              <div class="comment-head">
-                <span class="comment-author">{{ detail.meta.author }}</span>
-                <span class="comment-age">opened this pull request</span>
-              </div>
-              <div
-                class="comment-body md-body"
-                v-html="renderMd(detail.meta.body)"
-              />
-            </div>
-            <div
-              v-for="(c, i) in (detail.discussion || [])"
-              :key="i"
-              class="comment gh-comment conv-item"
-            >
-              <div class="comment-head">
-                <span class="comment-author">{{ c.author }}</span>
-                <span class="comment-age">{{ age(c.createdAt) }} ago</span>
-              </div>
-              <div
-                class="comment-body md-body"
-                v-html="renderMd(c.body)"
-              />
-            </div>
-            <div
-              v-if="!(detail.discussion || []).length && !detail.meta.body"
-              class="muted"
-            >
-              No conversation.
-            </div>
-            </template>
-          </section>
-
-          <!-- Comments whose path is not in this diff: kept where they can be seen and dealt with. -->
-          <section
-            v-if="orphanedComments.length"
-            class="prm-orphans"
+            </Row>
+          </Row>
+          <Row
+            v-if="detail"
+            gap="2"
+            align="center"
+            wrap
           >
-            <div class="prlevel-head">
-              <PrBadge tone="warning">
-                Not in this diff
-              </PrBadge>
-              <span class="muted">These name a file the diff does not have. Edit the path, or delete them.</span>
-            </div>
-            <div
-              v-for="c in orphanedComments"
-              :key="c.id"
-              class="comment local-comment"
-              :class="c.status"
-              :data-local-comment="c.id"
+            <UiText
+              size="xs"
+              tone="muted"
             >
-              <div class="comment-head">
-                <span class="comment-author">{{ c.path }}{{ c.line ? `:${ c.line }` : '' }}</span>
-                <PrBadge :tone="c.status === 'approved' ? 'success' : 'warning'">
-                  {{ c.status }}
-                </PrBadge>
-                <span class="comment-actions">
-                  <PrButton
-                    size="mini"
-                    class="approve"
-                    @click="toggleApprove(c)"
-                  >{{ c.status === 'approved' ? 'Unapprove' : 'Mark good' }}</PrButton>
-                  <PrButton
-                    size="mini"
-                    @click="startEdit(c)"
-                  >Edit</PrButton>
-                  <PrButton
-                    size="mini"
-                    variant="danger"
-                    @click="removeComment(c)"
-                  >Delete</PrButton>
-                </span>
-              </div>
-              <div
-                v-if="editingId === c.id"
-                class="comment-edit"
-              >
-                <textarea
-                  v-model="editDraft"
-                  v-grow
-          class="edit-textarea"
-                  @keydown.esc.prevent="cancelEdit"
-                />
-                <div class="edit-btns">
-                  <PrButton
-                    size="mini"
-                    class="approve"
-                    @click="saveEdit(c)"
-                  >Save</PrButton>
-                  <PrButton
-                    size="mini"
-                    @click="cancelEdit"
-                  >Cancel</PrButton>
-                </div>
-              </div>
-              <div
-                v-else
-                class="comment-body md-body"
-                v-html="renderMd(c.body)"
-              />
-            </div>
-          </section>
+              {{ detail.meta.author }} · {{ detail.meta.baseRef }} ← {{ detail.meta.headRef }} ·
+            </UiText>
+            <UiText
+              size="xs"
+              tone="done"
+              mono
+            >
+              +{{ detail.meta.additions }}
+            </UiText>
+            <UiText
+              size="xs"
+              tone="error"
+              mono
+            >
+              −{{ detail.meta.deletions }}
+            </UiText>
+            <UiText
+              size="xs"
+              tone="muted"
+            >
+              · {{ detail.meta.changedFiles }} files
+            </UiText>
+            <UiChip
+              size="xs"
+              :selected="showCommits"
+              @click="showCommits = !showCommits"
+            >
+              {{ commitLabel }} ({{ (detail.commits || []).length }} commits)
+            </UiChip>
+            <UiChip
+              v-if="detail.meta.ci"
+              size="xs"
+              :selected="showFailures"
+              :tone="detail.meta.ci.failing ? 'error' : detail.meta.ci.pending ? 'attention' : 'done'"
+              :title="detail.meta.ci.failing ? 'Which checks failed, and why' : ''"
+              @click="showFailures = !showFailures"
+            >
+              <template v-if="detail.meta.ci.failing">
+                {{ detail.meta.ci.failing }} check{{ detail.meta.ci.failing === 1 ? '' : 's' }} failing
+              </template>
+              <template v-else-if="detail.meta.ci.pending">
+                {{ detail.meta.ci.pending }} check{{ detail.meta.ci.pending === 1 ? '' : 's' }} running
+              </template>
+              <template v-else>
+                CI green
+              </template>
+            </UiChip>
+          </Row>
+        </Stack>
+      </Box>
 
-          <div
-            v-for="fv in fileViews"
-            :key="fv.file.path"
-            :ref="(el) => setFileEl(fv.file.path, el)"
-            class="prm-file"
+      <Box
+        v-if="shipOpen"
+        pad="3"
+        tone="raised"
+        bordered
+        radius="card"
+      >
+        <Stack gap="2">
+          <UiTextarea
+            v-model="shipBody"
+            v-grow
+            placeholder="Optional comment to go with the approval…"
+          />
+          <Row
+            gap="2"
+            align="center"
+            justify="end"
           >
-            <div
-              class="file-header clickable"
-              @click="toggleCollapse(fv.file.path)"
+            <UiText
+              v-if="openComments.length"
+              size="xs"
+              tone="attention"
             >
-              <span
-                class="collapse-chevron"
-                :class="{ collapsed: collapsedFiles.has(fv.file.path) }"
-              >▾</span>
-              <span class="file-path">{{ fv.file.path }}</span>
-              <span class="file-stats">
-                <span
-                  v-if="fv.ghCount + fv.localCount > 0"
-                  class="header-comments"
-                >💬 {{ fv.ghCount + fv.localCount }}</span>
-                <span class="add-count">+{{ fv.file.additions }}</span>
-                <span class="del-count">−{{ fv.file.deletions }}</span>
-                <span
-                  v-if="fv.file.status !== 'modified'"
-                  class="file-status"
-                >{{ fv.file.status }}</span>
-              </span>
-            </div>
+              {{ openComments.length }} pending comment{{ openComments.length === 1 ? '' : 's' }} will be discarded.
+            </UiText>
+            <PrButton
+              size="mini"
+              @click="shipOpen = false"
+            >
+              Cancel
+            </PrButton>
+            <PrButton
+              size="mini"
+              variant="primary"
+              :disabled="shipping"
+              @click="shipIt"
+            >
+              {{ shipping ? 'Approving…' : 'Approve & submit' }}
+            </PrButton>
+          </Row>
+        </Stack>
+      </Box>
 
-            <div
-              v-if="!collapsedFiles.has(fv.file.path) && (fv.unanchoredGh.length || fv.unanchoredLocal.length)"
-              class="unanchored"
+      <Box
+        v-if="showFailures && detail?.meta.ci"
+        pad="3"
+        tone="raised"
+        bordered
+        radius="card"
+      >
+        <Stack gap="2">
+          <Row
+            gap="2"
+            align="center"
+          >
+            <UiText
+              v-if="!detail.meta.ci.failing"
+              size="sm"
             >
-              <div
-                v-for="c in fv.unanchoredGh"
-                :key="'g' + c.id"
-                class="comment gh-comment"
-                :data-gh-comment="c.id"
+              {{ detail.meta.ci.pending ? 'Checks are still running.' : `All ${ detail.meta.ci.total } checks passed.` }}
+            </UiText>
+            <UiText
+              v-else-if="!failures"
+              size="sm"
+              tone="muted"
+            >
+              Reading the failing checks…
+            </UiText>
+            <UiText
+              v-else
+              size="sm"
+            >
+              {{ failures.checks?.length || 0 }} failing check{{ (failures.checks?.length || 0) === 1 ? '' : 's' }} on {{ detail.meta.headSha.slice(0, 7) }}
+            </UiText>
+            <Spacer />
+            <PrButton
+              v-if="detail.meta.ci.failing"
+              size="mini"
+              variant="accent"
+              :disabled="triaging"
+              title="A conversation that decides whether the failures are this PR's and fixes or re-runs accordingly"
+              @click="triageCi"
+            >
+              {{ triaging ? 'Opening…' : 'Fix CI with the agent' }}
+            </PrButton>
+            <PrButton
+              size="mini"
+              @click="showFailures = false"
+            >
+              Done
+            </PrButton>
+          </Row>
+          <Stack
+            v-for="check in (failures?.checks || [])"
+            :key="check.id"
+            gap="1"
+          >
+            <Row
+              gap="2"
+              align="center"
+            >
+              <UiButton
+                variant="tertiary"
+                size="small"
+                @click="openFailure(check)"
               >
-                <span class="comment-author">{{ c.author }}</span>
-                <span class="comment-age">{{ age(c.createdAt) }} ago{{ c.line ? ` · L${ c.line } (changed since)` : ' · outdated' }}</span>
-                <PrBadge
-                  v-if="c.pending"
-                  tone="warning"
+                <UiText size="xs">
+                  {{ failureOpen !== check.id ? '▸' : '▾' }} {{ check.name }}
+                </UiText>
+                <UiText
+                  size="xs"
+                  tone="muted"
                 >
-                  pending on GitHub
-                </PrBadge>
-                <div
-                  class="comment-body md-body"
-                  v-html="renderMd(c.body)"
-                />
-                <div class="comment-actions">
-                  <PrButton
-                    size="mini"
-                    :variant="replyingTo === c.id ? 'accent' : 'default'"
-                    @click="toggleReply(c.id)"
+                  {{ check.conclusion }}
+                </UiText>
+              </UiButton>
+              <UiLink
+                :href="check.url"
+                external
+              >
+                log
+              </UiLink>
+            </Row>
+            <Box
+              v-if="failureOpen === check.id"
+              pad="2"
+              tone="sunk"
+              radius="xs"
+            >
+              <Stack gap="1">
+                <UiText
+                  v-if="!failureDetail"
+                  size="xs"
+                  tone="muted"
+                >
+                  Reading the job log…
+                </UiText>
+                <UiText
+                  v-else-if="failureDetail.error"
+                  as="p"
+                  size="xs"
+                  tone="error"
+                >
+                  {{ failureDetail.error }}
+                </UiText>
+                <template v-else>
+                  <Row
+                    v-for="(a, i) in (failureDetail.annotations || []).slice(0, 6)"
+                    :key="i"
+                    gap="2"
+                    wrap
                   >
-                    Reply
-                  </PrButton>
-                </div>
-                <div
-                  v-if="replyingTo === c.id"
-                  class="reply-box"
+                    <UiCode>{{ a.path }}:{{ a.line }}</UiCode>
+                    <UiText size="xs">
+                      {{ a.message }}
+                    </UiText>
+                  </Row>
+                  <UiCode
+                    v-if="failureDetail.log"
+                    block
+                  >
+                    {{ failureDetail.log.text }}
+                  </UiCode>
+                </template>
+              </Stack>
+            </Box>
+          </Stack>
+        </Stack>
+      </Box>
+
+      <Row
+        v-if="showReviewPanel && runQueued && !reviewSession"
+        gap="2"
+        align="center"
+      >
+        <UiSpinner size="sm" />
+        <UiText
+          size="sm"
+          tone="muted"
+        >
+          {{ run?.note || 'Waiting for the conversation…' }}
+        </UiText>
+      </Row>
+
+      <Box
+        v-if="showReviewPanel && reviewSession"
+        pad="2"
+        tone="raised"
+        bordered
+        radius="card"
+      >
+        <Stack gap="2">
+          <Row
+            gap="2"
+            align="center"
+          >
+            <UiText weight="semibold">
+              Review agent
+            </UiText>
+            <UiText
+              size="xs"
+              tone="muted"
+            >
+              PR #{{ number }} — files pending comments as it works · conversation {{ reviewSession }} in {{ workspace.name }}
+            </UiText>
+            <Spacer />
+            <PrButton
+              variant="ghost"
+              size="mini"
+              title="Close panel (agent keeps running)"
+              @click="showReviewPanel = false; persistUiState()"
+            >
+              &times;
+            </PrButton>
+          </Row>
+          <StudioTerminal
+            :key="reviewSession"
+            :session="reviewSession"
+            :command="paneCommand(workspace.name, reviewSession)"
+            @state="reviewTermState = $event"
+          />
+        </Stack>
+      </Box>
+
+      <Box
+        v-if="showCommits && detail"
+        pad="3"
+        tone="raised"
+        bordered
+        radius="card"
+      >
+        <Stack gap="2">
+          <Row
+            gap="2"
+            align="center"
+            wrap
+          >
+            <UiText size="sm">
+              Showing
+            </UiText>
+            <UiText
+              size="sm"
+              weight="bold"
+            >
+              {{ commitLabel }}
+            </UiText>
+            <UiText
+              v-if="rangeLoading"
+              size="xs"
+              tone="muted"
+            >
+              loading…
+            </UiText>
+            <UiText
+              v-if="!combinedDiff && rangeFiles"
+              size="xs"
+              tone="muted"
+            >
+              hunks grouped per commit
+            </UiText>
+            <Spacer />
+            <PrButton
+              size="mini"
+              @click="selectAllCommits"
+            >
+              All commits
+            </PrButton>
+            <PrButton
+              size="mini"
+              @click="showCommits = false"
+            >
+              Done
+            </PrButton>
+          </Row>
+          <UiChip
+            v-for="(c, i) in (detail.commits || [])"
+            :key="c.sha"
+            size="sm"
+            :selected="commitSelected(c.sha)"
+            :title="`${ c.sha }\n${ c.author }`"
+            @click="toggleCommit(c.sha, $event)"
+          >
+            <UiText size="xs">
+              {{ commitSelected(c.sha) ? '☑' : '☐' }}
+            </UiText>
+            <UiText
+              size="xs"
+              tone="muted"
+            >
+              {{ i + 1 }}
+            </UiText>
+            <UiText
+              size="xs"
+              mono
+            >
+              {{ c.sha.slice(0, 7) }}
+            </UiText>
+            <UiText
+              size="xs"
+              truncate
+            >
+              {{ c.message }}
+            </UiText>
+            <UiText
+              size="xs"
+              tone="muted"
+            >
+              {{ c.author }}
+            </UiText>
+          </UiChip>
+        </Stack>
+      </Box>
+
+      <Row
+        v-if="openComments.length || submittedComments.length"
+        gap="2"
+        align="center"
+        wrap
+      >
+        <template v-if="openComments.length">
+          <UiText
+            size="sm"
+            weight="medium"
+          >
+            {{ approvedCount }}/{{ openComments.length }} comments approved
+          </UiText>
+          <UiText
+            v-if="pendingCount"
+            size="xs"
+            tone="muted"
+          >
+            — approve every pending comment to enable submission
+          </UiText>
+        </template>
+        <UiText
+          v-if="submittedComments.length"
+          size="xs"
+          tone="muted"
+        >
+          {{ openComments.length ? ' · ' : '' }}{{ submittedComments.length }} already submitted to GitHub
+        </UiText>
+        <UiText
+          v-if="orphanedComments.length"
+          size="xs"
+          tone="muted"
+        >
+          · {{ orphanedComments.length }} reference paths not in this diff
+        </UiText>
+      </Row>
+
+      <Banner
+        v-if="error"
+        color="error"
+        :label="error"
+      />
+      <Row
+        v-else-if="loading && !detail"
+        gap="2"
+        align="center"
+      >
+        <UiSpinner size="sm" />
+        <UiText tone="muted">
+          Loading PR #{{ number }}...
+        </UiText>
+      </Row>
+
+      <SplitLayout
+        v-if="detail"
+        side-width="260px"
+        gap="3"
+        fill
+      >
+        <template #side>
+          <Box
+            ref="filenavEl"
+            as="aside"
+            pad="2"
+            tone="raised"
+            bordered
+            radius="card"
+            scroll="y"
+            fill
+          >
+            <Stack gap="1">
+              <Row
+                v-if="prLevelComments.length"
+                gap="2"
+                align="center"
+                justify="between"
+                title="The review body, at the top of the PR"
+                @click="scrollToTop()"
+              >
+                <UiText
+                  size="sm"
+                  :weight="activeFile === '' ? 'semibold' : 'normal'"
+                  :tone="activeFile === '' ? 'accent' : 'default'"
                 >
-                  <textarea
-                    v-model="replyDraft"
-                    v-grow
-          class="edit-textarea"
-                    placeholder="Reply — this posts to the thread on GitHub straight away"
-                    @keydown.esc.prevent="toggleReply(c.id)"
+                  root
+                </UiText>
+                <UiBadge
+                  size="xs"
+                  :tone="prLevelComments.every(c => c.status === 'approved') ? 'done' : 'attention'"
+                >
+                  <UiIcon
+                    name="icon-comment"
+                    size="xs"
                   />
-                  <div class="reply-actions">
+                  {{ prLevelComments.length }}
+                </UiBadge>
+              </Row>
+              <template
+                v-for="row in navRows"
+                :key="row.key"
+              >
+                <Row
+                  v-if="row.kind === 'dir'"
+                  gap="1"
+                  align="center"
+                  :title="row.path"
+                  @click="toggleDir(row.path)"
+                >
+                  <UiText
+                    size="xs"
+                    tone="muted"
+                  >
+                    {{ collapsedDirs.has(row.path) ? '▸' : '▾' }}
+                  </UiText>
+                  <UiText
+                    size="xs"
+                    tone="muted"
+                    truncate
+                  >
+                    {{ row.name }}
+                  </UiText>
+                </Row>
+                <template v-else-if="row.fv">
+                  <Row
+                    :ref="(el) => setNavEl(row.fv!.file.path, el)"
+                    gap="2"
+                    align="center"
+                    justify="between"
+                    :title="row.fv.file.path"
+                    @click="scrollToFile(row.fv.file.path)"
+                  >
+                    <UiText
+                      size="xs"
+                      :weight="activeFile === row.fv.file.path ? 'semibold' : 'normal'"
+                      :tone="activeFile === row.fv.file.path ? 'accent' : 'default'"
+                      truncate
+                    >
+                      {{ row.name }}
+                    </UiText>
+                    <UiBadge
+                      v-if="row.fv.ghCount + row.fv.localCount > 0"
+                      size="xs"
+                      :tone="commentTone(row.fv) === 'approved' ? 'done' : commentTone(row.fv) === 'pending' ? 'attention' : 'muted'"
+                      :title="`${ row.fv.localCount } pending/approved local, ${ row.fv.ghCount } GitHub`"
+                    >
+                      <UiIcon
+                        name="icon-comment"
+                        size="xs"
+                      />
+                      {{ row.fv.ghCount + row.fv.localCount }}
+                    </UiBadge>
+                  </Row>
+                  <Stack
+                    v-if="activeFile === row.fv.file.path && commentLines(row.fv).length"
+                    gap="1"
+                  >
+                    <UiButton
+                      v-for="cl in commentLines(row.fv)"
+                      :key="cl.key"
+                      variant="tertiary"
+                      size="small"
+                      @click.stop="scrollToComment(row.fv!.file.path, cl)"
+                      @mouseenter="hoverCommentEnter(row.fv!.file.path, cl)"
+                      @mouseleave="hoverCommentLeave()"
+                    >
+                      <Row
+                        gap="1"
+                        align="center"
+                      >
+                        <UiText
+                          size="xs"
+                          mono
+                          tone="muted"
+                        >
+                          L{{ cl.line ?? '?' }}
+                        </UiText>
+                        <UiText
+                          size="xs"
+                          truncate
+                        >
+                          {{ cl.preview }}
+                        </UiText>
+                      </Row>
+                    </UiButton>
+                  </Stack>
+                </template>
+              </template>
+            </Stack>
+          </Box>
+        </template>
+
+        <Stack
+          gap="3"
+          fill
+        >
+          <Row
+            v-if="isNarrow"
+            gap="2"
+            align="center"
+          >
+            <PrButton
+              size="sm"
+              :variant="mobileView === 'comments' ? 'primary' : 'default'"
+              @click="mobileView = 'comments'"
+            >
+              Comments <UiText v-if="commentCards.length">({{ commentCards.length }})</UiText>
+            </PrButton>
+            <PrButton
+              size="sm"
+              :variant="mobileView === 'diff' ? 'primary' : 'default'"
+              @click="mobileView = 'diff'"
+            >
+              Diff
+            </PrButton>
+            <PrButton
+              size="sm"
+              variant="ghost"
+              @click="filesOpen = !filesOpen"
+            >
+              Files
+            </PrButton>
+          </Row>
+
+          <Stack
+            v-if="isNarrow && mobileView === 'comments'"
+            gap="2"
+          >
+            <UiText
+              v-if="!commentCards.length"
+              as="p"
+              size="sm"
+              tone="muted"
+            >
+              No comments on this PR yet.
+            </UiText>
+
+            <Card
+              v-for="card in commentCards"
+              :key="cardKey(card)"
+              as="article"
+              pad="3"
+              :data-card="cardKey(card)"
+            >
+              <Stack gap="2">
+                <Row
+                  gap="2"
+                  align="center"
+                  @click="toggleCard(card)"
+                >
+                  <UiText size="xs">
+                    {{ isExpanded(card) ? '▾' : '▸' }}
+                  </UiText>
+                  <UiText
+                    size="sm"
+                    weight="medium"
+                    truncate
+                  >
+                    {{ fileLabel(card.path) }}<UiText
+                      v-if="card.line"
+                      size="xs"
+                      tone="muted"
+                    >:{{ card.line }}</UiText>
+                  </UiText>
+                  <Spacer />
+                  <PrBadge :tone="card.kind === 'github' ? 'neutral' : (card.status === 'approved' ? 'success' : 'warning')">
+                    {{ card.kind === 'github' ? (card.author || 'github') : card.status }}
+                  </PrBadge>
+                </Row>
+
+                <UiText
+                  v-if="!isExpanded(card)"
+                  as="p"
+                  size="sm"
+                  tone="muted"
+                  @click="toggleCard(card)"
+                >
+                  {{ cardPreview(card.body) }}
+                </UiText>
+
+                <Box
+                  v-if="isExpanded(card) && card.context.length"
+                  pad="2"
+                  tone="sunk"
+                  radius="xs"
+                >
+                  <Stack gap="1">
+                    <Row
+                      v-for="(row, i) in card.context"
+                      :key="i"
+                      gap="2"
+                    >
+                      <UiText
+                        size="xs"
+                        mono
+                        tone="muted"
+                      >
+                        {{ row.newN ?? row.oldN ?? '' }}
+                      </UiText>
+                      <UiText
+                        size="xs"
+                        mono
+                        :tone="row.type === 'add' ? 'done' : row.type === 'del' ? 'error' : 'default'"
+                      >
+                        {{ row.text }}
+                      </UiText>
+                    </Row>
+                  </Stack>
+                </Box>
+
+                <Stack
+                  v-if="isExpanded(card) && editingId === card.id"
+                  gap="2"
+                >
+                  <UiTextarea
+                    v-model="editDraft"
+                    v-grow
+                  />
+                  <Row gap="2">
                     <PrButton
-                      size="mini"
-                      @click="toggleReply(c.id)"
+                      size="sm"
+                      variant="primary"
+                      @click="saveEdit(card.comment!)"
+                    >
+                      Save
+                    </PrButton>
+                    <PrButton
+                      size="sm"
+                      @click="cancelEdit"
                     >
                       Cancel
                     </PrButton>
-                    <PrButton
-                      size="mini"
-                      variant="primary"
-                      :disabled="!replyDraft.trim() || replySending"
-                      @click="sendReply(c.id)"
-                    >
-                      {{ replySending ? 'Posting…' : 'Post reply' }}
-                    </PrButton>
-                  </div>
-                </div>
-              </div>
-              <template
-                v-for="c in fv.unanchoredLocal"
-                :key="'l' + c.id"
-              >
-                <div
-                  class="comment local-comment"
-                  :class="c.status"
-                  :data-local-comment="c.id"
+                  </Row>
+                </Stack>
+                <UiRichText
+                  v-else-if="isExpanded(card)"
+                  :html="renderMd(card.body)"
+                />
+
+                <CommentAttachments
+                  v-if="isExpanded(card) && card.comment?.attachments?.length"
+                  :pr="number"
+                  :attachments="card.comment.attachments"
+                  :removable="card.kind === 'local'"
+                  @remove="removeAttachment(card.comment!, $event)"
+                />
+
+                <Row
+                  v-if="isExpanded(card)"
+                  gap="2"
+                  wrap
                 >
-                  <div class="comment-head">
-                    <span class="comment-author">{{ c.author || 'pending' }}{{ c.line ? ` · L${ c.line }` : '' }}</span>
-                    <PrBadge :tone="c.status === 'approved' ? 'success' : 'warning'">
-                      {{ c.status }}
-                    </PrBadge>
-                    <span class="comment-actions">
-                      <PrButton
-                        size="mini"
-                        class="approve"
-                        @click="toggleApprove(c)"
-                      >{{ c.status === 'approved' ? 'Unapprove' : 'Mark good' }}</PrButton>
-                      <PrButton
-                        size="mini"
-                        @click="startEdit(c)"
-                      >Edit</PrButton>
-                      <PrButton
-                        size="mini"
-                        :variant="openDiscussions.has(c.id) ? 'accent' : 'default'"
-                        @click="discuss(c)"
-                      >Discuss</PrButton>
-                      <PrButton
-                        size="mini"
-                        variant="danger"
-                        @click="removeComment(c)"
-                      >Delete</PrButton>
-                    </span>
-                  </div>
-                  <div
-                    v-if="editingId === c.id"
-                    class="comment-edit"
+                  <template v-if="card.kind === 'local'">
+                    <PrButton
+                      size="sm"
+                      :variant="card.status === 'approved' ? 'success' : 'primary'"
+                      @click="toggleApprove(card.comment!)"
+                    >
+                      {{ card.status === 'approved' ? 'Approved' : 'Mark good' }}
+                    </PrButton>
+                    <PrButton
+                      size="sm"
+                      @click="startEdit(card.comment!)"
+                    >
+                      Edit
+                    </PrButton>
+                    <PrButton
+                      size="sm"
+                      :variant="openDiscussions.has(card.id) ? 'accent' : 'default'"
+                      @click="discuss(card.comment!)"
+                    >
+                      {{ openDiscussions.has(card.id) ? 'Discussing' : 'Discuss' }}
+                    </PrButton>
+                    <PrButton
+                      size="sm"
+                      variant="danger"
+                      @click="removeComment(card.comment!)"
+                    >
+                      Delete
+                    </PrButton>
+                  </template>
+                  <PrButton
+                    v-if="card.path"
+                    size="sm"
+                    variant="ghost"
+                    @click="showInDiff(card)"
                   >
-                    <textarea
-                      v-model="editDraft"
-                      v-grow
-          class="edit-textarea"
-                      @keydown.esc.prevent="cancelEdit"
-                    />
-                    <div class="edit-btns">
-                      <PrButton
-                        size="mini"
-                        class="approve"
-                        @click="saveEdit(c)"
-                      >Save</PrButton>
-                      <PrButton
-                        size="mini"
-                        @click="cancelEdit"
-                      >Cancel</PrButton>
-                    </div>
-                  </div>
-                  <div
-                    v-else
-                    class="comment-body md-body"
-                    v-html="renderMd(c.body)"
-                  />
-                  <CommentAttachments
-                    v-if="c.attachments?.length"
-                    :pr="number"
-                    :attachments="c.attachments"
-                    removable
-                    @remove="removeAttachment(c, $event)"
-                  />
-                </div>
+                    In diff ↓
+                  </PrButton>
+                </Row>
+
                 <CommentDiscussion
-                  v-if="openDiscussions.has(c.id)"
+                  v-if="isExpanded(card) && card.comment && openDiscussions.has(card.id)"
                   :pr="number"
                   :repo="repo"
                   :workspace="workspace.name"
-                  :comment="c"
-                  :session="discussionSessions.get(c.id) || ''"
-                  :initial-message="discussionSeeds.get(c.id) || ''"
-                  @session="rememberDiscussion(c.id, $event)"
-                  @close="closeDiscussion(c.id)"
+                  :comment="card.comment"
+                  :session="discussionSessions.get(card.id) || ''"
+                  :initial-message="discussionSeeds.get(card.id) || ''"
+                  @session="rememberDiscussion(card.id, $event)"
+                  @close="closeDiscussion(card.id)"
                 />
-              </template>
-            </div>
+              </Stack>
+            </Card>
+          </Stack>
 
-            <div
-              v-if="fv.file.patch && !collapsedFiles.has(fv.file.path) && !isNear(fv.file.path)"
-              class="diff-spacer"
-              :style="{ height: spacerHeight(fv) + 'px' }"
-            />
-            <table
-              v-else-if="fv.file.patch && !collapsedFiles.has(fv.file.path)"
-              class="diff-table"
-            >
-              <tbody>
-                <template
-                  v-for="(rv, ri) in fv.rows"
-                  :key="ri"
-                >
-                  <tr
-                    v-if="rv.row.type === 'expand'"
-                    class="expand-row"
-                    @click="expandGap(fv.file, rv.row)"
+          <Box
+            v-show="!isNarrow || mobileView === 'diff'"
+            ref="bodyEl"
+            scroll="y"
+            fill
+            @scroll.passive="updateActiveFile"
+          >
+            <Stack gap="4">
+              <Box
+                as="section"
+                pad="3"
+                tone="raised"
+                bordered
+                radius="card"
+              >
+                <Stack gap="2">
+                  <Row
+                    gap="2"
+                    align="center"
                   >
-                    <td
-                      class="lineno expand-dots"
-                      colspan="2"
+                    <PrBadge tone="accent">
+                      PR-level
+                    </PrBadge>
+                    <UiText
+                      size="xs"
+                      tone="muted"
                     >
-                      ⋯
-                    </td>
-                    <td class="code expand-label">
-                      {{ rv.row.count != null ? `Expand ${ rv.row.count } hidden line${ rv.row.count === 1 ? '' : 's' }` : 'Expand to end of file' }}
-                    </td>
-                  </tr>
-                  <tr
-                    v-else
-                    class="diff-row"
-                    :class="[rv.row.type, { 'in-comment-range': inComposerRange(fv.file.path, rv.row) }]"
+                      Posted at the top of the PR, not against a line — this becomes the review body.
+                    </UiText>
+                  </Row>
+                  <template
+                    v-for="c in prLevelComments"
+                    :key="c.id"
                   >
-                    <td
-                      class="lineno"
-                      :class="{ clickable: rv.row.oldN != null || rv.row.newN != null }"
-                      title="Click to comment · Shift+click to select a range"
-                      @click="lineClick(fv.file.path, rv.row, $event)"
+                    <Box
+                      pad="3"
+                      tone="surface"
+                      bordered
+                      radius="ctl"
+                      :data-local-comment="c.id"
                     >
-                      {{ rv.row.oldN ?? '' }}
-                    </td>
-                    <td
-                      class="lineno"
-                      :class="{ clickable: rv.row.oldN != null || rv.row.newN != null }"
-                      title="Click to comment · Shift+click to select a range"
-                      @click="lineClick(fv.file.path, rv.row, $event)"
-                    >
-                      {{ rv.row.newN ?? '' }}
-                    </td>
-                    <td class="code">
-                      <span class="sign">{{ rv.row.type === 'add' ? '+' : rv.row.type === 'del' ? '−' : ' ' }}</span><span v-if="rv.row.type === 'hunk'">{{ rv.row.text }}</span><span
-                        v-else
-                        v-html="hl(rv.row)"
-                      />
-                    </td>
-                  </tr>
-                  <tr
-                    v-if="composerMatches(fv.file.path, rv.row)"
-                    class="comment-row"
-                  >
-                    <td colspan="3">
-                      <div class="comment composer-card">
-                        <div class="comment-head">
-                          <span class="comment-author">
-                            New comment — {{ composer!.startLine ? `L${ composer!.startLine }–L${ composer!.line }` : `L${ composer!.line }` }}{{ composer!.side === 'LEFT' ? ' (old side)' : '' }}
-                          </span>
-                        </div>
-                        <textarea
-                          v-model="composerDraft"
-                          v-grow
-          class="edit-textarea"
-                          placeholder="Write a review comment… (Shift+click another line number to make this a range)"
-                          @keydown.esc.prevent="cancelComposer"
+                      <Stack gap="2">
+                        <Row
+                          gap="2"
+                          align="center"
+                          wrap
+                        >
+                          <UiText
+                            size="xs"
+                            weight="semibold"
+                          >
+                            {{ c.author || 'pending' }} · PR-level
+                          </UiText>
+                          <PrBadge :tone="c.status === 'approved' ? 'success' : 'warning'">
+                            {{ c.status }}
+                          </PrBadge>
+                          <Spacer />
+                          <Row gap="1">
+                            <PrButton
+                              size="mini"
+                              variant="success"
+                              @click="toggleApprove(c)"
+                            >
+                              {{ c.status === 'approved' ? 'Unapprove' : 'Mark good' }}
+                            </PrButton>
+                            <PrButton
+                              size="mini"
+                              @click="startEdit(c)"
+                            >
+                              Edit
+                            </PrButton>
+                            <PrButton
+                              size="mini"
+                              :variant="openDiscussions.has(c.id) ? 'accent' : 'default'"
+                              @click="discuss(c)"
+                            >
+                              Discuss
+                            </PrButton>
+                            <PrButton
+                              size="mini"
+                              variant="danger"
+                              @click="removeComment(c)"
+                            >
+                              Delete
+                            </PrButton>
+                          </Row>
+                        </Row>
+                        <Stack
+                          v-if="editingId === c.id"
+                          gap="2"
+                        >
+                          <UiTextarea
+                            v-model="editDraft"
+                            v-grow
+                            @keydown.esc.prevent="cancelEdit"
+                          />
+                          <Row gap="2">
+                            <PrButton
+                              size="mini"
+                              variant="success"
+                              @click="saveEdit(c)"
+                            >
+                              Save
+                            </PrButton>
+                            <PrButton
+                              size="mini"
+                              @click="cancelEdit"
+                            >
+                              Cancel
+                            </PrButton>
+                          </Row>
+                        </Stack>
+                        <UiRichText
+                          v-else
+                          :html="renderMd(c.body)"
                         />
-                        <CommentDiscussion
-                          v-if="composerDiscussion"
+                        <CommentAttachments
+                          v-if="c.attachments?.length"
                           :pr="number"
-                          :repo="repo"
-                          :workspace="workspace.name"
-                          :lines="composerDiscussion"
-                          :session="composerDiscussion.session || ''"
-                          :initial-message="composerDiscussion.seed"
-                          @session="rememberComposerDiscussion($event)"
-                          @close="composerDiscussion = null; persistUiState()"
+                          :attachments="c.attachments"
+                          removable
+                          @remove="removeAttachment(c, $event)"
                         />
-                        <div class="edit-btns">
+                      </Stack>
+                    </Box>
+                    <CommentDiscussion
+                      v-if="openDiscussions.has(c.id)"
+                      :pr="number"
+                      :repo="repo"
+                      :workspace="workspace.name"
+                      :comment="c"
+                      :session="discussionSessions.get(c.id) || ''"
+                      :initial-message="discussionSeeds.get(c.id) || ''"
+                      @session="rememberDiscussion(c.id, $event)"
+                      @close="closeDiscussion(c.id)"
+                    />
+                  </template>
+                  <Stack
+                    v-if="!prLevelComments.length"
+                    gap="2"
+                  >
+                    <UiTextarea
+                      v-model="prLevelDraft"
+                      v-grow
+                      :rows="2"
+                      placeholder="Context for the whole PR — testing notes, what the recordings show, anything that isn't a change request."
+                    />
+                    <Row>
+                      <PrButton
+                        size="sm"
+                        variant="primary"
+                        :disabled="!prLevelDraft.trim() || prLevelSaving"
+                        @click="addPrLevelComment"
+                      >
+                        {{ prLevelSaving ? 'Adding…' : 'Add PR-level comment' }}
+                      </PrButton>
+                    </Row>
+                  </Stack>
+                </Stack>
+              </Box>
+
+              <Box
+                as="section"
+                pad="3"
+                tone="raised"
+                bordered
+                radius="card"
+              >
+                <Stack gap="2">
+                  <Row
+                    gap="2"
+                    align="center"
+                    @click="showConversation = !showConversation; persistUiState()"
+                  >
+                    <UiText size="xs">
+                      {{ showConversation ? '▾' : '▸' }}
+                    </UiText>
+                    <UiText weight="semibold">
+                      Conversation
+                    </UiText>
+                    <UiText
+                      size="xs"
+                      tone="muted"
+                    >
+                      {{ (detail.discussion || []).length + (detail.meta.body ? 1 : 0) }} on GitHub - the description and every comment, as they are there
+                    </UiText>
+                  </Row>
+                  <template v-if="showConversation">
+                    <Box
+                      v-if="detail.meta.body"
+                      pad="3"
+                      tone="surface"
+                      bordered
+                      radius="ctl"
+                    >
+                      <Stack gap="1">
+                        <Row
+                          gap="2"
+                          align="center"
+                        >
+                          <UiText
+                            size="xs"
+                            weight="semibold"
+                          >
+                            {{ detail.meta.author }}
+                          </UiText>
+                          <UiText
+                            size="xs"
+                            tone="muted"
+                          >
+                            opened this pull request
+                          </UiText>
+                        </Row>
+                        <UiRichText :html="renderMd(detail.meta.body)" />
+                      </Stack>
+                    </Box>
+                    <Box
+                      v-for="(c, i) in (detail.discussion || [])"
+                      :key="i"
+                      pad="3"
+                      tone="surface"
+                      bordered
+                      radius="ctl"
+                    >
+                      <Stack gap="1">
+                        <Row
+                          gap="2"
+                          align="center"
+                        >
+                          <UiText
+                            size="xs"
+                            weight="semibold"
+                          >
+                            {{ c.author }}
+                          </UiText>
+                          <UiText
+                            size="xs"
+                            tone="muted"
+                          >
+                            {{ age(c.createdAt) }} ago
+                          </UiText>
+                        </Row>
+                        <UiRichText :html="renderMd(c.body)" />
+                      </Stack>
+                    </Box>
+                    <UiText
+                      v-if="!(detail.discussion || []).length && !detail.meta.body"
+                      size="sm"
+                      tone="muted"
+                    >
+                      No conversation.
+                    </UiText>
+                  </template>
+                </Stack>
+              </Box>
+
+              <Box
+                v-if="orphanedComments.length"
+                as="section"
+                pad="3"
+                tone="raised"
+                bordered
+                radius="card"
+              >
+                <Stack gap="2">
+                  <Row
+                    gap="2"
+                    align="center"
+                  >
+                    <PrBadge tone="warning">
+                      Not in this diff
+                    </PrBadge>
+                    <UiText
+                      size="xs"
+                      tone="muted"
+                    >
+                      These name a file the diff does not have. Edit the path, or delete them.
+                    </UiText>
+                  </Row>
+                  <Box
+                    v-for="c in orphanedComments"
+                    :key="c.id"
+                    pad="3"
+                    tone="surface"
+                    bordered
+                    radius="ctl"
+                    :data-local-comment="c.id"
+                  >
+                    <Stack gap="2">
+                      <Row
+                        gap="2"
+                        align="center"
+                        wrap
+                      >
+                        <UiText
+                          size="xs"
+                          weight="semibold"
+                          mono
+                        >
+                          {{ c.path }}{{ c.line ? `:${ c.line }` : '' }}
+                        </UiText>
+                        <PrBadge :tone="c.status === 'approved' ? 'success' : 'warning'">
+                          {{ c.status }}
+                        </PrBadge>
+                        <Spacer />
+                        <Row gap="1">
                           <PrButton
                             size="mini"
-                            class="approve"
-                            :disabled="!composerDraft.trim() || composerSaving"
-                            @click="saveComposer"
+                            variant="success"
+                            @click="toggleApprove(c)"
                           >
-                            {{ composerSaving ? 'Adding…' : 'Add comment' }}
+                            {{ c.status === 'approved' ? 'Unapprove' : 'Mark good' }}
                           </PrButton>
                           <PrButton
                             size="mini"
-                            variant="accent"
-                            :disabled="composerSaving"
-                            title="Start an AI conversation about these lines"
-                            @click="discussComposer"
+                            @click="startEdit(c)"
                           >
-                            Discuss with AI
+                            Edit
                           </PrButton>
                           <PrButton
                             size="mini"
-                            @click="cancelComposer"
+                            variant="danger"
+                            @click="removeComment(c)"
+                          >
+                            Delete
+                          </PrButton>
+                        </Row>
+                      </Row>
+                      <Stack
+                        v-if="editingId === c.id"
+                        gap="2"
+                      >
+                        <UiTextarea
+                          v-model="editDraft"
+                          v-grow
+                          @keydown.esc.prevent="cancelEdit"
+                        />
+                        <Row gap="2">
+                          <PrButton
+                            size="mini"
+                            variant="success"
+                            @click="saveEdit(c)"
+                          >
+                            Save
+                          </PrButton>
+                          <PrButton
+                            size="mini"
+                            @click="cancelEdit"
                           >
                             Cancel
                           </PrButton>
-                        </div>
-                      </div>
-                    </td>
-                  </tr>
-                  <tr
-                    v-for="c in rv.gh"
-                    :key="'g' + c.id"
-                    class="comment-row"
+                        </Row>
+                      </Stack>
+                      <UiRichText
+                        v-else
+                        :html="renderMd(c.body)"
+                      />
+                    </Stack>
+                  </Box>
+                </Stack>
+              </Box>
+
+              <Box
+                v-for="fv in fileViews"
+                :key="fv.file.path"
+                :ref="(el) => setFileEl(fv.file.path, el)"
+                tone="surface"
+                bordered
+                radius="card"
+              >
+                <Stack gap="0">
+                  <Box
+                    pad="2"
+                    tone="raised"
+                    @click="toggleCollapse(fv.file.path)"
                   >
-                    <td colspan="3">
-                      <div
-                        class="comment gh-comment"
-                        :class="{ reply: c.inReplyTo }"
-                        :data-gh-comment="c.id"
+                    <Row
+                      gap="2"
+                      align="center"
+                    >
+                      <UiText size="xs">
+                        {{ collapsedFiles.has(fv.file.path) ? '▸' : '▾' }}
+                      </UiText>
+                      <UiText
+                        size="sm"
+                        mono
+                        weight="medium"
+                        truncate
                       >
-                        <span class="comment-author">{{ c.author }}</span>
-                        <span class="comment-age">{{ age(c.createdAt) }} ago</span>
-                        <PrBadge
-                          v-if="c.pending"
-                          tone="warning"
+                        {{ fv.file.path }}
+                      </UiText>
+                      <Spacer />
+                      <Row
+                        gap="2"
+                        align="center"
+                      >
+                        <UiBadge
+                          v-if="fv.ghCount + fv.localCount > 0"
+                          size="xs"
+                          tone="accent"
                         >
-                          pending on GitHub
-                        </PrBadge>
-                        <div
-                          class="comment-body md-body"
-                          v-html="renderMd(c.body)"
-                        />
-                        <div class="comment-actions">
+                          💬 {{ fv.ghCount + fv.localCount }}
+                        </UiBadge>
+                        <UiText
+                          size="xs"
+                          tone="done"
+                          mono
+                        >
+                          +{{ fv.file.additions }}
+                        </UiText>
+                        <UiText
+                          size="xs"
+                          tone="error"
+                          mono
+                        >
+                          −{{ fv.file.deletions }}
+                        </UiText>
+                        <UiBadge
+                          v-if="fv.file.status !== 'modified'"
+                          size="xs"
+                          tone="muted"
+                        >
+                          {{ fv.file.status }}
+                        </UiBadge>
+                      </Row>
+                    </Row>
+                  </Box>
+
+                  <Stack
+                    v-if="!collapsedFiles.has(fv.file.path) && (fv.unanchoredGh.length || fv.unanchoredLocal.length)"
+                    gap="2"
+                  >
+                    <Box
+                      v-for="c in fv.unanchoredGh"
+                      :key="'g' + c.id"
+                      pad="3"
+                      tone="raised"
+                      bordered
+                      radius="ctl"
+                      :data-gh-comment="c.id"
+                    >
+                      <Stack gap="2">
+                        <Row
+                          gap="2"
+                          align="center"
+                        >
+                          <UiText
+                            size="xs"
+                            weight="semibold"
+                          >
+                            {{ c.author }}
+                          </UiText>
+                          <UiText
+                            size="xs"
+                            tone="muted"
+                          >
+                            {{ age(c.createdAt) }} ago{{ c.line ? ` · L${ c.line } (changed since)` : ' · outdated' }}
+                          </UiText>
+                          <PrBadge
+                            v-if="c.pending"
+                            tone="warning"
+                          >
+                            pending on GitHub
+                          </PrBadge>
+                        </Row>
+                        <UiRichText :html="renderMd(c.body)" />
+                        <Row gap="2">
                           <PrButton
                             size="mini"
                             :variant="replyingTo === c.id ? 'accent' : 'default'"
@@ -2913,19 +3094,18 @@ async function doSubmit() {
                           >
                             Reply
                           </PrButton>
-                        </div>
-                        <div
+                        </Row>
+                        <Stack
                           v-if="replyingTo === c.id"
-                          class="reply-box"
+                          gap="2"
                         >
-                          <textarea
+                          <UiTextarea
                             v-model="replyDraft"
                             v-grow
-          class="edit-textarea"
                             placeholder="Reply — this posts to the thread on GitHub straight away"
                             @keydown.esc.prevent="toggleReply(c.id)"
                           />
-                          <div class="reply-actions">
+                          <Row gap="2">
                             <PrButton
                               size="mini"
                               @click="toggleReply(c.id)"
@@ -2940,84 +3120,105 @@ async function doSubmit() {
                             >
                               {{ replySending ? 'Posting…' : 'Post reply' }}
                             </PrButton>
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-                  </tr>
-                  <tr
-                    v-for="c in rv.local"
-                    :key="'l' + c.id"
-                    class="comment-row"
-                  >
-                    <td colspan="3">
-                      <div
-                        class="comment local-comment"
-                        :class="c.status"
+                          </Row>
+                        </Stack>
+                      </Stack>
+                    </Box>
+                    <template
+                      v-for="c in fv.unanchoredLocal"
+                      :key="'l' + c.id"
+                    >
+                      <Box
+                        pad="3"
+                        tone="raised"
+                        bordered
+                        radius="ctl"
                         :data-local-comment="c.id"
                       >
-                        <div class="comment-head">
-                          <span class="comment-author">{{ c.author === 'you' ? 'your' : c.author || 'pending' }} review comment</span>
-                          <PrBadge :tone="c.status === 'approved' ? 'success' : 'warning'">
-                            {{ c.status }}
-                          </PrBadge>
-                          <span class="comment-actions">
-                            <PrButton
-                              size="mini"
-                              class="approve"
-                              @click="toggleApprove(c)"
-                            >{{ c.status === 'approved' ? 'Unapprove' : 'Mark good' }}</PrButton>
-                            <PrButton
-                              size="mini"
-                              @click="startEdit(c)"
-                            >Edit</PrButton>
-                            <PrButton
-                              size="mini"
-                              :variant="openDiscussions.has(c.id) ? 'accent' : 'default'"
-                              @click="discuss(c)"
-                            >Discuss</PrButton>
-                            <PrButton
-                              size="mini"
-                              variant="danger"
-                              @click="removeComment(c)"
-                            >Delete</PrButton>
-                          </span>
-                        </div>
-                        <div
-                          v-if="editingId === c.id"
-                          class="comment-edit"
-                        >
-                          <textarea
-                            v-model="editDraft"
-                            v-grow
-          class="edit-textarea"
-                            @keydown.esc.prevent="cancelEdit"
+                        <Stack gap="2">
+                          <Row
+                            gap="2"
+                            align="center"
+                            wrap
+                          >
+                            <UiText
+                              size="xs"
+                              weight="semibold"
+                            >
+                              {{ c.author || 'pending' }}{{ c.line ? ` · L${ c.line }` : '' }}
+                            </UiText>
+                            <PrBadge :tone="c.status === 'approved' ? 'success' : 'warning'">
+                              {{ c.status }}
+                            </PrBadge>
+                            <Spacer />
+                            <Row gap="1">
+                              <PrButton
+                                size="mini"
+                                variant="success"
+                                @click="toggleApprove(c)"
+                              >
+                                {{ c.status === 'approved' ? 'Unapprove' : 'Mark good' }}
+                              </PrButton>
+                              <PrButton
+                                size="mini"
+                                @click="startEdit(c)"
+                              >
+                                Edit
+                              </PrButton>
+                              <PrButton
+                                size="mini"
+                                :variant="openDiscussions.has(c.id) ? 'accent' : 'default'"
+                                @click="discuss(c)"
+                              >
+                                Discuss
+                              </PrButton>
+                              <PrButton
+                                size="mini"
+                                variant="danger"
+                                @click="removeComment(c)"
+                              >
+                                Delete
+                              </PrButton>
+                            </Row>
+                          </Row>
+                          <Stack
+                            v-if="editingId === c.id"
+                            gap="2"
+                          >
+                            <UiTextarea
+                              v-model="editDraft"
+                              v-grow
+                              @keydown.esc.prevent="cancelEdit"
+                            />
+                            <Row gap="2">
+                              <PrButton
+                                size="mini"
+                                variant="success"
+                                @click="saveEdit(c)"
+                              >
+                                Save
+                              </PrButton>
+                              <PrButton
+                                size="mini"
+                                @click="cancelEdit"
+                              >
+                                Cancel
+                              </PrButton>
+                            </Row>
+                          </Stack>
+                          <UiRichText
+                            v-else
+                            :html="renderMd(c.body)"
                           />
-                          <div class="edit-btns">
-                            <PrButton
-                              size="mini"
-                              class="approve"
-                              @click="saveEdit(c)"
-                            >Save</PrButton>
-                            <PrButton
-                              size="mini"
-                              @click="cancelEdit"
-                            >Cancel</PrButton>
-                          </div>
-                        </div>
-                        <div
-                          v-else
-                          class="comment-body md-body"
-                          v-html="renderMd(c.body)"
-                        />
-                        <CommentAttachments
-                          v-if="c.attachments?.length"
-                          :pr="number"
-                          :attachments="c.attachments"
-                          removable
-                          @remove="removeAttachment(c, $event)"
-                        />
-                      </div>
+                          <CommentAttachments
+                            v-if="c.attachments?.length"
+                            :pr="number"
+                            :attachments="c.attachments"
+                            removable
+                            @remove="removeAttachment(c, $event)"
+                          />
+                        </Stack>
+                      </Box>
                       <CommentDiscussion
                         v-if="openDiscussions.has(c.id)"
                         :pr="number"
@@ -3029,20 +3230,344 @@ async function doSubmit() {
                         @session="rememberDiscussion(c.id, $event)"
                         @close="closeDiscussion(c.id)"
                       />
-                    </td>
-                  </tr>
-                </template>
-              </tbody>
-            </table>
-            <div
-              v-else-if="!collapsedFiles.has(fv.file.path)"
-              class="muted no-patch"
-            >
-              No diff available (binary or too large).
-            </div>
-          </div>
-        </div>
-      </div>
+                    </template>
+                  </Stack>
+
+                  <Box
+                    v-if="fv.file.patch && !collapsedFiles.has(fv.file.path) && !isNear(fv.file.path)"
+                    pad="3"
+                  />
+                  <Box
+                    v-else-if="fv.file.patch && !collapsedFiles.has(fv.file.path)"
+                    scroll="x"
+                  >
+                    <Stack gap="0">
+                      <template
+                        v-for="(rv, ri) in fv.rows"
+                        :key="ri"
+                      >
+                        <Row
+                          v-if="rv.row.type === 'expand'"
+                          gap="2"
+                          align="center"
+                          @click="expandGap(fv.file, rv.row)"
+                        >
+                          <UiText
+                            size="xs"
+                            mono
+                            tone="muted"
+                          >
+                            ⋯
+                          </UiText>
+                          <UiText
+                            size="xs"
+                            tone="accent"
+                          >
+                            {{ rv.row.count != null ? `Expand ${ rv.row.count } hidden line${ rv.row.count === 1 ? '' : 's' }` : 'Expand to end of file' }}
+                          </UiText>
+                        </Row>
+                        <Row
+                          v-else
+                          gap="2"
+                          align="start"
+                        >
+                          <UiText
+                            size="xs"
+                            mono
+                            tone="muted"
+                            title="Click to comment · Shift+click to select a range"
+                            @click="lineClick(fv.file.path, rv.row, $event)"
+                          >
+                            {{ rv.row.oldN ?? '' }}
+                          </UiText>
+                          <UiText
+                            size="xs"
+                            mono
+                            tone="muted"
+                            title="Click to comment · Shift+click to select a range"
+                            @click="lineClick(fv.file.path, rv.row, $event)"
+                          >
+                            {{ rv.row.newN ?? '' }}
+                          </UiText>
+                          <UiText
+                            size="xs"
+                            mono
+                            :tone="rv.row.type === 'add' ? 'done' : rv.row.type === 'del' ? 'error' : 'muted'"
+                          >
+                            {{ rv.row.type === 'add' ? '+' : rv.row.type === 'del' ? '−' : ' ' }}
+                          </UiText>
+                          <UiText
+                            v-if="rv.row.type === 'hunk'"
+                            size="xs"
+                            mono
+                            tone="muted"
+                          >
+                            {{ rv.row.text }}
+                          </UiText>
+                          <UiRichText
+                            v-else
+                            mono
+                            :html="hl(rv.row)"
+                          />
+                        </Row>
+                        <Box
+                          v-if="composerMatches(fv.file.path, rv.row)"
+                          pad="3"
+                          tone="raised"
+                          bordered
+                          radius="ctl"
+                        >
+                          <Stack gap="2">
+                            <UiText
+                              size="xs"
+                              weight="semibold"
+                            >
+                              New comment — {{ composer!.startLine ? `L${ composer!.startLine }–L${ composer!.line }` : `L${ composer!.line }` }}{{ composer!.side === 'LEFT' ? ' (old side)' : '' }}
+                            </UiText>
+                            <UiTextarea
+                              v-model="composerDraft"
+                              v-grow
+                              placeholder="Write a review comment… (Shift+click another line number to make this a range)"
+                              @keydown.esc.prevent="cancelComposer"
+                            />
+                            <CommentDiscussion
+                              v-if="composerDiscussion"
+                              :pr="number"
+                              :repo="repo"
+                              :workspace="workspace.name"
+                              :lines="composerDiscussion"
+                              :session="composerDiscussion.session || ''"
+                              :initial-message="composerDiscussion.seed"
+                              @session="rememberComposerDiscussion($event)"
+                              @close="composerDiscussion = null; persistUiState()"
+                            />
+                            <Row gap="2">
+                              <PrButton
+                                size="mini"
+                                variant="success"
+                                :disabled="!composerDraft.trim() || composerSaving"
+                                @click="saveComposer"
+                              >
+                                {{ composerSaving ? 'Adding…' : 'Add comment' }}
+                              </PrButton>
+                              <PrButton
+                                size="mini"
+                                variant="accent"
+                                :disabled="composerSaving"
+                                title="Start an AI conversation about these lines"
+                                @click="discussComposer"
+                              >
+                                Discuss with AI
+                              </PrButton>
+                              <PrButton
+                                size="mini"
+                                @click="cancelComposer"
+                              >
+                                Cancel
+                              </PrButton>
+                            </Row>
+                          </Stack>
+                        </Box>
+                        <Box
+                          v-for="c in rv.gh"
+                          :key="'g' + c.id"
+                          pad="3"
+                          tone="raised"
+                          bordered
+                          radius="ctl"
+                          :data-gh-comment="c.id"
+                        >
+                          <Stack gap="2">
+                            <Row
+                              gap="2"
+                              align="center"
+                            >
+                              <UiText
+                                size="xs"
+                                weight="semibold"
+                              >
+                                {{ c.author }}
+                              </UiText>
+                              <UiText
+                                size="xs"
+                                tone="muted"
+                              >
+                                {{ age(c.createdAt) }} ago
+                              </UiText>
+                              <PrBadge
+                                v-if="c.pending"
+                                tone="warning"
+                              >
+                                pending on GitHub
+                              </PrBadge>
+                            </Row>
+                            <UiRichText :html="renderMd(c.body)" />
+                            <Row gap="2">
+                              <PrButton
+                                size="mini"
+                                :variant="replyingTo === c.id ? 'accent' : 'default'"
+                                @click="toggleReply(c.id)"
+                              >
+                                Reply
+                              </PrButton>
+                            </Row>
+                            <Stack
+                              v-if="replyingTo === c.id"
+                              gap="2"
+                            >
+                              <UiTextarea
+                                v-model="replyDraft"
+                                v-grow
+                                placeholder="Reply — this posts to the thread on GitHub straight away"
+                                @keydown.esc.prevent="toggleReply(c.id)"
+                              />
+                              <Row gap="2">
+                                <PrButton
+                                  size="mini"
+                                  @click="toggleReply(c.id)"
+                                >
+                                  Cancel
+                                </PrButton>
+                                <PrButton
+                                  size="mini"
+                                  variant="primary"
+                                  :disabled="!replyDraft.trim() || replySending"
+                                  @click="sendReply(c.id)"
+                                >
+                                  {{ replySending ? 'Posting…' : 'Post reply' }}
+                                </PrButton>
+                              </Row>
+                            </Stack>
+                          </Stack>
+                        </Box>
+                        <Stack
+                          v-for="c in rv.local"
+                          :key="'l' + c.id"
+                          gap="2"
+                        >
+                          <Box
+                            pad="3"
+                            tone="raised"
+                            bordered
+                            radius="ctl"
+                            :data-local-comment="c.id"
+                          >
+                            <Stack gap="2">
+                              <Row
+                                gap="2"
+                                align="center"
+                                wrap
+                              >
+                                <UiText
+                                  size="xs"
+                                  weight="semibold"
+                                >
+                                  {{ c.author === 'you' ? 'your' : c.author || 'pending' }} review comment
+                                </UiText>
+                                <PrBadge :tone="c.status === 'approved' ? 'success' : 'warning'">
+                                  {{ c.status }}
+                                </PrBadge>
+                                <Spacer />
+                                <Row gap="1">
+                                  <PrButton
+                                    size="mini"
+                                    variant="success"
+                                    @click="toggleApprove(c)"
+                                  >
+                                    {{ c.status === 'approved' ? 'Unapprove' : 'Mark good' }}
+                                  </PrButton>
+                                  <PrButton
+                                    size="mini"
+                                    @click="startEdit(c)"
+                                  >
+                                    Edit
+                                  </PrButton>
+                                  <PrButton
+                                    size="mini"
+                                    :variant="openDiscussions.has(c.id) ? 'accent' : 'default'"
+                                    @click="discuss(c)"
+                                  >
+                                    Discuss
+                                  </PrButton>
+                                  <PrButton
+                                    size="mini"
+                                    variant="danger"
+                                    @click="removeComment(c)"
+                                  >
+                                    Delete
+                                  </PrButton>
+                                </Row>
+                              </Row>
+                              <Stack
+                                v-if="editingId === c.id"
+                                gap="2"
+                              >
+                                <UiTextarea
+                                  v-model="editDraft"
+                                  v-grow
+                                  @keydown.esc.prevent="cancelEdit"
+                                />
+                                <Row gap="2">
+                                  <PrButton
+                                    size="mini"
+                                    variant="success"
+                                    @click="saveEdit(c)"
+                                  >
+                                    Save
+                                  </PrButton>
+                                  <PrButton
+                                    size="mini"
+                                    @click="cancelEdit"
+                                  >
+                                    Cancel
+                                  </PrButton>
+                                </Row>
+                              </Stack>
+                              <UiRichText
+                                v-else
+                                :html="renderMd(c.body)"
+                              />
+                              <CommentAttachments
+                                v-if="c.attachments?.length"
+                                :pr="number"
+                                :attachments="c.attachments"
+                                removable
+                                @remove="removeAttachment(c, $event)"
+                              />
+                            </Stack>
+                          </Box>
+                          <CommentDiscussion
+                            v-if="openDiscussions.has(c.id)"
+                            :pr="number"
+                            :repo="repo"
+                            :workspace="workspace.name"
+                            :comment="c"
+                            :session="discussionSessions.get(c.id) || ''"
+                            :initial-message="discussionSeeds.get(c.id) || ''"
+                            @session="rememberDiscussion(c.id, $event)"
+                            @close="closeDiscussion(c.id)"
+                          />
+                        </Stack>
+                      </template>
+                    </Stack>
+                  </Box>
+                  <Box
+                    v-else-if="!collapsedFiles.has(fv.file.path)"
+                    pad="3"
+                  >
+                    <UiText
+                      size="sm"
+                      tone="muted"
+                    >
+                      No diff available (binary or too large).
+                    </UiText>
+                  </Box>
+                </Stack>
+              </Box>
+            </Stack>
+          </Box>
+        </Stack>
+      </SplitLayout>
     </template>
     <DevDialog
       v-if="asking"
@@ -3050,7 +3575,5 @@ async function doSubmit() {
       @confirm="asking.answer(true, $event)"
       @cancel="asking.answer(false)"
     />
-  </div>
+  </Stack>
 </template>
-
-<style lang="scss" scoped src="./pr/panel.scss"></style>

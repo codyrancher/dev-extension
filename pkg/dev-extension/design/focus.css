@@ -408,55 +408,6 @@ body.theme-light .cv {
  * and two font sizes one pixel apart, which is most of why a card reads as assembled rather
  * than designed. Colour stays local - that is the part that differs on purpose.
  */
-.dev-focus .u-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s1);
-  height: var(--pill-h);
-  padding: 0 var(--s3);
-  border-radius: var(--r-pill);
-  font-size: var(--t-xs);
-  line-height: 1;
-  white-space: nowrap;
-}
-
-/*
- * A list that is cut on a boundary rather than through a glyph.
- *
- * Measured `mask-image: none` on every scroller in the deck, and the result was visible on five
- * cards at once: the ninth bump row and the fourth pool row bisected horizontally at the body's
- * edge, a finding ending "and it is wh", an advisory's prose ending "or the OpenJS Foundation,
- * which". Same pixels either way - a hard cut through the middle of a letter reads as a
- * rendering fault, and a fade reads as a scroller.
- *
- * `scroll-snap-type: proximity` rather than `mandatory`: mandatory fights a drag and would also
- * snap the card's own body away from wherever you left it.
- *
- * Not on `.card__body` itself, which was the first thing tried: a mask makes a new compositing
- * context, and the body holds CardChecks' popover, so masking there would fade the one surface
- * that is meant to float out of the box.
- *
- * **The caller owes it `--s5` of bottom padding.** A mask does not know whether there is
- * anything to scroll, so on a list that fits it would fade the last row of a complete list -
- * which is the bug, not the fix. With `--s5` of padding under the content the gradient has its
- * own room to eat: a short list is untouched, a scrolled one fades whatever is half cut, and
- * scrolled to the end the last row sits clear of it.
- */
-.dev-focus .u-fade-y {
-  scroll-snap-type: y proximity;
-  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--s5)), transparent 100%);
-}
-
-.dev-focus .u-fade-y > * { scroll-snap-align: start; }
-
-/* The same, sideways, for the strips that scroll that way, and the same debt. */
-.dev-focus .u-fade-x {
-  scroll-snap-type: x proximity;
-  mask-image: linear-gradient(to right, #000 calc(100% - var(--s5)), transparent 100%);
-}
-
-.dev-focus .u-fade-x > * { scroll-snap-align: start; }
-
 .dev-focus .u-badge {
   display: inline-flex;
   align-items: center;
@@ -470,16 +421,4 @@ body.theme-light .cv {
   letter-spacing: 0.02em;
   line-height: 1;
   white-space: nowrap;
-}
-
-/* In the hue of whatever it is counting, where there is one. */
-.dev-focus .u-badge--kind {
-  background: color-mix(in srgb, var(--kind-c, var(--accent)) 18%, transparent);
-  color: var(--kind-c, var(--accent));
-}
-
-.dev-focus .u-badge--solid {
-  background: var(--kind-c, var(--accent));
-  /* The fill's own ink, not the page's ground. See `--ink-on-kind`. */
-  color: var(--ink-on-kind);
 }

@@ -10,10 +10,6 @@
 // itself. When it cannot be had - a dev-api older than this page, a poll that has stopped - the page
 // says why rather than drawing empty tables (my-work-standing.mjs).
 import { everyWhileShown } from '../read-pacing.mjs';
-import Tabbed from '@shell/components/Tabbed';
-import Tab from '@shell/components/Tabbed/Tab';
-import { Banner } from '@components/Banner';
-import { RcButton } from '@components/RcButton';
 import AsyncButton from '@shell/components/AsyncButton';
 import { readMyWorkQueue, refreshMyWorkQueue, watchMyWorkQueue } from '../github';
 // The assigned-issues table, shared with the Issue tracker page. See issue-table.js.
@@ -37,7 +33,6 @@ import {
   jiraQueue, watchJiraQueue, actionForBug, TRIAGE_ACTIONS
 } from '../jira';
 import StageSteps from '../components/StageSteps.vue';
-import DevTable from '../components/ui/DevTable.vue';
 import { issuesByNumber } from '../github';
 import { issueStage } from '../issue-stage.mjs';
 import { stepsFor as stagesFor } from '../workspace-rail';
@@ -56,11 +51,12 @@ import {
 } from '../config/constants';
 import { identityOf, identityIs } from '../workspace-identity.mjs';
 import { NarrowMixin } from '../design/narrow';
-import DevDialog from '../components/DevDialog.vue';
-import SplitButton from '../components/SplitButton.vue';
-import Page from '../design/Page.vue';
-import Section from '../design/Section.vue';
 import ask from '../components/ask';
+import {
+  Page, Section, Stack, Row, Box,
+  UiTabs, UiTab, UiBanner, UiButton, UiTable, UiDialog, UiSplitButton,
+  UiText, UiLink, UiBadge, UiSpinner, UiInput,
+} from '../ui';
 
 /**
  * What a phone shows of each table: what the row is, what it is called, and the way in.
@@ -268,7 +264,10 @@ export default {
   },
 
   components: {
-    DevTable, Tabbed, Tab, Banner, RcButton, AsyncButton, StageSteps, DevDialog, SplitButton, Page, Section,
+    AsyncButton, StageSteps,
+    Page, Section, Stack, Row, Box,
+    UiTabs, UiTab, UiBanner, UiButton, UiTable, UiDialog, UiSplitButton,
+    UiText, UiLink, UiBadge, UiSpinner, UiInput,
   },
 
   async fetch() {
@@ -1643,6 +1642,17 @@ export default {
      * half the run had not finished, which is the difference between "this is broken" and "this
      * is broken so far".
      */
+    uiTone(tone) {
+      return {
+        success: 'done',
+        warning: 'attention',
+        info:    'accent',
+        error:   'error',
+        muted:   'muted',
+        accent:  'accent',
+      }[tone] || 'default';
+    },
+
     badges(checks) {
       if (!checks || !checks.total) {
         return [];
@@ -1668,14 +1678,13 @@ export default {
   <Page
     title="My Work"
     lede="Pull requests, assigned issues, Jira bugs, and Dependabot alerts waiting on you."
-    class="dev-my-work"
   >
     <template #lede>
-      <span v-if="work">@{{ work.login }}<span v-if="repos"> &middot; {{ repos }}</span></span>
-      <span v-else>What you wrote and what is waiting on you, from GitHub.</span>
+      <UiText v-if="work">@{{ work.login }}<UiText v-if="repos"> &middot; {{ repos }}</UiText></UiText>
+      <UiText v-else>What you wrote and what is waiting on you, from GitHub.</UiText>
     </template>
     <template #actions>
-      <RcButton
+      <UiButton
         variant="tertiary"
         size="small"
         :left-icon="busy ? 'spinner' : 'refresh'"
@@ -1683,14 +1692,14 @@ export default {
         @click="refresh"
       >
         {{ busy ? 'Refreshing' : 'Refresh' }}
-      </RcButton>
+      </UiButton>
     </template>
 
     <!--
       A token that is missing and a token that is refused are different problems with the same
       shape, so the message says which and the button goes where either is fixed.
     -->
-    <Banner
+    <UiBanner
       v-if="notice"
       color="success"
       :closable="true"
@@ -1702,39 +1711,47 @@ export default {
       by an older dev-api, or never read for want of a token. Over the tables it last drew, or where
       they would be - never in place of a reason, an empty table.
     -->
-    <Banner
+    <UiBanner
       v-if="queueNote"
       color="warning"
       data-testid="my-work-queue-standing"
     >
-      <div class="dev-my-work__error">
-        <span>{{ queueNote }}</span>
-        <RcButton
+      <Row
+        gap="4"
+        align="center"
+        wrap
+      >
+        <UiText>{{ queueNote }}</UiText>
+        <UiButton
           v-if="queueStanding && queueStanding.state === 'setup'"
           variant="secondary"
           size="small"
           @click="$router.push(settingsTo)"
         >
           Go to Settings
-        </RcButton>
-      </div>
-    </Banner>
-    <Banner
+        </UiButton>
+      </Row>
+    </UiBanner>
+    <UiBanner
       v-if="error"
       ref="banner"
       color="warning"
     >
-      <div class="dev-my-work__error">
-        <span>{{ error }}</span>
-        <RcButton
+      <Row
+        gap="4"
+        align="center"
+        wrap
+      >
+        <UiText>{{ error }}</UiText>
+        <UiButton
           variant="secondary"
           size="small"
           @click="$router.push(settingsTo)"
         >
           Go to Settings
-        </RcButton>
-      </div>
-    </Banner>
+        </UiButton>
+      </Row>
+    </UiBanner>
 
     <!--
       Two tabs, because the page answers two different questions on two different rhythms.
@@ -1746,70 +1763,73 @@ export default {
       to it and a reload comes back to it - and each tab reads only what it shows, so opening
       the page no longer waits on the half of GitHub you are not looking at.
     -->
-    <Tabbed
+    <UiTabs
       :default-tab="tab"
-      class="dev-my-work__tabs"
+      responsive-tables
       @changed="onTab"
     >
-      <Tab
+      <UiTab
         name="reviewing"
         label="Reviewing"
         :weight="4"
       >
-        <div
+        <Box
           v-if="loading && !sections.reviewing"
-          class="dev-my-work__loading"
+          pad="5"
         >
-          <i class="icon icon-spinner icon-spin" />
-          <span>Reading the pull requests waiting on you&hellip;</span>
-        </div>
+          <UiSpinner label="Reading the pull requests waiting on you…" />
+        </Box>
         <Section
           v-if="sections.reviewing"
           title="PRs with me as a reviewer"
           :count="reviewing.length"
         >
-          <DevTable
+          <UiTable
             :headers="reviewHeaders"
             :rows="reviewing"
             :rows-per-page="5"
           >
             <template #cell:state="{ row }">
-              <span :class="row.draft ? 'text-muted' : 'dev-my-work__ok'">{{ row.draft ? 'Draft' : 'Open' }}</span>
+              <UiText :tone="row.draft ? 'muted' : 'done'">{{ row.draft ? 'Draft' : 'Open' }}</UiText>
             </template>
             <template #cell:approved="{ row }">
-              <span :class="row.approved ? 'dev-my-work__ok' : 'text-muted'">{{ row.approved ? '✓' : '' }}</span>
+              <UiText :tone="row.approved ? 'done' : 'muted'">{{ row.approved ? '✓' : '' }}</UiText>
             </template>
             <template #cell:pr="{ row }">
-              <a
+              <UiLink
                 :href="row.url"
-                target="_blank"
-                rel="noopener noreferrer"
-              >#{{ row.number }}</a>
+                external
+              >#{{ row.number }}</UiLink>
             </template>
             <template #cell:repo="{ row }">
-              <span class="dev-my-work__repo">{{ row.repo }}</span>
+              <UiText
+                size="sm"
+                tone="muted"
+              >{{ row.repo }}</UiText>
             </template>
             <template #cell:issue="{ row }">
-              <a
+              <UiLink
                 v-if="row.issue"
                 :href="row.issue.url"
-                target="_blank"
-                rel="noopener noreferrer"
-              >#{{ row.issue.number }}</a>
-              <span
+                external
+              >#{{ row.issue.number }}</UiLink>
+              <UiText
                 v-else
-                class="text-muted"
-              >&ndash;</span>
+                tone="muted"
+              >&ndash;</UiText>
             </template>
             <template #cell:ci="{ row }">
-              <div class="dev-my-work__ci">
-                <span
+              <Row
+                gap="2"
+                align="center"
+                wrap
+              >
+                <UiBadge
                   v-for="badge in badges(row.checks)"
                   :key="badge.label"
-                  class="dev-my-work__badge"
-                  :class="`dev-my-work__badge--${ badge.tone }`"
-                >{{ badge.label }}</span>
-              </div>
+                  :tone="uiTone(badge.tone)"
+                >{{ badge.label }}</UiBadge>
+              </Row>
             </template>
             <!--
               The workspace for this pull request. One that exists is a link to it; one that does not
@@ -1817,14 +1837,14 @@ export default {
               "Start project" under the word this product uses.
             -->
             <template #cell:workspace="{ row }">
-              <RcButton
+              <UiButton
                 v-if="hasWorkspace(row)"
                 variant="tertiary"
                 size="small"
                 @click="$router.push(workspaceTo(row))"
               >
                 Workspace
-              </RcButton>
+              </UiButton>
               <AsyncButton
                 v-else
                 mode="apply"
@@ -1837,7 +1857,7 @@ export default {
               />
             </template>
             <template #cell:actions="{ row }">
-              <SplitButton
+              <UiSplitButton
                 v-if="narrow"
                 variant="secondary"
                 :options="reviewingActions(row)"
@@ -1845,10 +1865,12 @@ export default {
                 @pick="(id) => runRowAction('reviewing', row, id)"
               >
                 Review
-              </SplitButton>
-              <div
+              </UiSplitButton>
+              <Row
                 v-else
-                class="dev-my-work__actions"
+                gap="2"
+                justify="end"
+                align="center"
               >
                 <!-- Rerun the failed jobs, moved out of the CI column to sit with the row's actions. -->
                 <AsyncButton
@@ -1869,78 +1891,81 @@ export default {
                   size="sm"
                   @click="(done) => review(row, done)"
                 />
-              </div>
+              </Row>
             </template>
             <template #cell:reviewed="{ row }">
-              <span :class="row.reviewedAt ? '' : 'text-muted'">{{ ago(row.reviewedAt) }}</span>
+              <UiText :tone="row.reviewedAt ? 'default' : 'muted'">{{ ago(row.reviewedAt) }}</UiText>
             </template>
             <template #cell:updated="{ row }">
               {{ ago(row.updatedAt) }}
             </template>
-          </DevTable>
+          </UiTable>
 
         </Section>
-      </Tab>
+      </UiTab>
 
-      <Tab
+      <UiTab
         name="mine"
         label="My PRs"
         :weight="3"
       >
-        <div
+        <Box
           v-if="loading && !sections.mine"
-          class="dev-my-work__loading"
+          pad="5"
         >
-          <i class="icon icon-spinner icon-spin" />
-          <span>Reading the pull requests you wrote&hellip;</span>
-        </div>
+          <UiSpinner label="Reading the pull requests you wrote…" />
+        </Box>
         <Section
           v-if="sections.mine"
           title="My PRs"
           :count="mine.length"
         >
-          <DevTable
+          <UiTable
             :headers="mineHeaders"
             :rows="mine"
             :rows-per-page="5"
           >
             <template #cell:state="{ row }">
-              <span :class="row.draft ? 'text-muted' : 'dev-my-work__ok'">{{ row.draft ? 'Draft' : 'Open' }}</span>
+              <UiText :tone="row.draft ? 'muted' : 'done'">{{ row.draft ? 'Draft' : 'Open' }}</UiText>
             </template>
             <template #cell:approved="{ row }">
-              <span :class="row.approved ? 'dev-my-work__ok' : 'text-muted'">{{ row.approved ? '✓' : '' }}</span>
+              <UiText :tone="row.approved ? 'done' : 'muted'">{{ row.approved ? '✓' : '' }}</UiText>
             </template>
             <template #cell:pr="{ row }">
-              <a
+              <UiLink
                 :href="row.url"
-                target="_blank"
-                rel="noopener noreferrer"
-              >#{{ row.number }}</a>
+                external
+              >#{{ row.number }}</UiLink>
             </template>
             <template #cell:repo="{ row }">
-              <span class="dev-my-work__repo">{{ row.repo }}</span>
+              <UiText
+                size="sm"
+                tone="muted"
+              >{{ row.repo }}</UiText>
             </template>
             <template #cell:issue="{ row }">
-              <a
+              <UiLink
                 v-if="row.issue"
                 :href="row.issue.url"
-                target="_blank"
-                rel="noopener noreferrer"
-              >#{{ row.issue.number }}</a>
-              <span
+                external
+              >#{{ row.issue.number }}</UiLink>
+              <UiText
                 v-else
-                class="text-muted"
-              >&ndash;</span>
+                tone="muted"
+              >&ndash;</UiText>
             </template>
             <template #cell:ci="{ row }">
-              <div class="dev-my-work__ci">
-                <span
+              <Row
+                gap="2"
+                align="center"
+                wrap
+              >
+                <UiBadge
                   v-for="badge in badges(row.checks)"
                   :key="badge.label"
-                  class="dev-my-work__badge"
-                  :class="`dev-my-work__badge--${ badge.tone }`"
-                >{{ badge.label }}</span>
-              </div>
+                  :tone="uiTone(badge.tone)"
+                >{{ badge.label }}</UiBadge>
+              </Row>
             </template>
             <template #cell:updated="{ row }">
               {{ ago(row.updatedAt) }}
@@ -1951,14 +1976,14 @@ export default {
               "Start project" under the word this product uses.
             -->
             <template #cell:workspace="{ row }">
-              <RcButton
+              <UiButton
                 v-if="hasWorkspace(row)"
                 variant="tertiary"
                 size="small"
                 @click="$router.push(workspaceTo(row))"
               >
                 Workspace
-              </RcButton>
+              </UiButton>
               <AsyncButton
                 v-else
                 mode="apply"
@@ -1975,7 +2000,7 @@ export default {
               harness's own row says the same by leaving it empty.
             -->
             <template #cell:actions="{ row }">
-              <SplitButton
+              <UiSplitButton
                 v-if="narrow"
                 variant="secondary"
                 :options="mineActions(row)"
@@ -1983,10 +2008,12 @@ export default {
                 @pick="(id) => runRowAction('mine', row, id)"
               >
                 {{ row.checks && row.checks.failing ? 'Fix CI' : 'Merge' }}
-              </SplitButton>
-              <div
+              </UiSplitButton>
+              <Row
                 v-else
-                class="dev-my-work__actions"
+                gap="2"
+                justify="end"
+                align="center"
               >
                 <!--
                   Rerun the failed jobs as they are, next to Fix CI which opens an agent to fix them:
@@ -2021,27 +2048,26 @@ export default {
                   :disabled="!!(row.draft || (row.checks && (row.checks.failing || row.checks.pending)))"
                   @click="(done) => merge(row, done)"
                 />
-              </div>
+              </Row>
             </template>
             <template #cell:commented="{ row }">
-              <span :class="row.commentedAt ? '' : 'text-muted'">{{ ago(row.commentedAt) }}</span>
+              <UiText :tone="row.commentedAt ? 'default' : 'muted'">{{ ago(row.commentedAt) }}</UiText>
             </template>
-          </DevTable>
+          </UiTable>
         </Section>
-      </Tab>
+      </UiTab>
 
-      <Tab
+      <UiTab
         name="issues"
         label="Issues"
         :weight="2"
       >
-        <div
+        <Box
           v-if="loading && !sections.issues"
-          class="dev-my-work__loading"
+          pad="5"
         >
-          <i class="icon icon-spinner icon-spin" />
-          <span>Reading the issues assigned to you&hellip;</span>
-        </div>
+          <UiSpinner label="Reading the issues assigned to you…" />
+        </Box>
         <Section
           v-if="sections.issues"
           title="Issues assigned to me"
@@ -2051,80 +2077,90 @@ export default {
             A blank Status column is almost always a missing scope rather than an untriaged board,
             and a tooltip on a dash is not where anyone looks for that. Said once, above the table.
           -->
-          <Banner
+          <UiBanner
             v-if="projectStatusError"
             color="warning"
           >
-            {{ projectStatusError }}
-            <a
-              href="https://github.com/settings/tokens"
-              target="_blank"
-              rel="noopener noreferrer"
-            >Edit the token</a>
-          </Banner>
-          <DevTable
+            <Row
+              gap="2"
+              align="baseline"
+              wrap
+            >
+              <UiText>{{ projectStatusError }}</UiText>
+              <UiLink
+                href="https://github.com/settings/tokens"
+                external
+              >Edit the token</UiLink>
+            </Row>
+          </UiBanner>
+          <UiTable
             :headers="issueHeaders"
             :rows="issueRows"
             :default-sort-by="issueSort"
             :rows-per-page="5"
           >
             <template #cell:number="{ row }">
-              <a
+              <UiLink
                 :href="row.url"
-                target="_blank"
-                rel="noopener noreferrer"
-              >#{{ row.number }}</a>
+                external
+              >#{{ row.number }}</UiLink>
             </template>
             <template #cell:repo="{ row }">
-              <span class="dev-my-work__repo">{{ row.repo }}</span>
+              <UiText
+                size="sm"
+                tone="muted"
+              >{{ row.repo }}</UiText>
             </template>
             <!-- The labels, as the chips the harness draws them as. -->
             <template #cell:area="{ row }">
-              <span
-                v-for="label in row.labels"
-                :key="label"
-                class="dev-my-work__area"
-              >{{ label }}</span>
+              <Row
+                gap="1"
+                wrap
+              >
+                <UiBadge
+                  v-for="label in row.labels"
+                  :key="label"
+                  tone="muted"
+                  size="xs"
+                >{{ label }}</UiBadge>
+              </Row>
             </template>
             <template #cell:status="{ row }">
-              <a
+              <UiLink
                 v-if="row.projectStatus && row.projectStatus.url"
                 :href="row.projectStatus.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="dev-my-work__status"
-                :class="`dev-my-work__status--${ statusHue(row.projectStatus) }`"
+                external
                 :title="row.projectStatus.project"
-              >{{ row.projectStatus.name }}</a>
-              <span
+              >
+                <UiBadge :tone="uiTone(statusHue(row.projectStatus))">{{ row.projectStatus.name }}</UiBadge>
+              </UiLink>
+              <UiBadge
                 v-else-if="row.projectStatus"
-                class="dev-my-work__status"
-                :class="`dev-my-work__status--${ statusHue(row.projectStatus) }`"
+                :tone="uiTone(statusHue(row.projectStatus))"
                 :title="row.projectStatus.project"
-              >{{ row.projectStatus.name }}</span>
-              <span
+              >{{ row.projectStatus.name }}</UiBadge>
+              <UiText
                 v-else
-                class="text-muted"
+                tone="muted"
                 :title="projectStatusError || 'Not on a project board'"
-              >—</span>
+              >—</UiText>
             </template>
             <template #cell:milestone="{ row }">
-              <a
+              <UiLink
                 v-if="row.milestone && row.milestoneUrl"
                 :href="row.milestoneUrl"
-                target="_blank"
-                rel="noopener noreferrer"
+                external
                 :title="milestoneDue(row)"
-              >{{ row.milestone }}</a>
-              <span
+              >{{ row.milestone }}</UiLink>
+              <UiText
                 v-else-if="row.milestone"
                 :title="milestoneDue(row)"
-              >{{ row.milestone }}</span>
-              <span
+              >{{ row.milestone }}</UiText>
+              <UiText
                 v-else
-                class="text-muted"
+                tone="muted"
                 title="Not in a milestone"
-              >—</span>
+              >—</UiText>
             </template>
             <template #cell:age="{ row }">
               {{ ago(row.createdAt) }}
@@ -2137,25 +2173,25 @@ export default {
               is the one answer that is certainly wrong.
             -->
             <template #cell:assigned="{ row }">
-              <span
+              <UiText
                 v-if="row.assignedAt"
                 :title="row.assignedAt"
-              >{{ ago(row.assignedAt) }}</span>
-              <span
+              >{{ ago(row.assignedAt) }}</UiText>
+              <UiText
                 v-else
-                class="text-muted"
+                tone="muted"
                 title="Nothing in the issue's timeline says when it was assigned"
-              >—</span>
+              >—</UiText>
             </template>
             <template #cell:workspace="{ row }">
-              <RcButton
+              <UiButton
                 v-if="hasIssueWorkspace(row)"
                 variant="tertiary"
                 size="small"
                 @click="$router.push(issueWorkspaceTo(row))"
               >
                 Workspace
-              </RcButton>
+              </UiButton>
               <AsyncButton
                 v-else
                 mode="apply"
@@ -2168,7 +2204,7 @@ export default {
               />
             </template>
             <template #cell:actions="{ row }">
-              <SplitButton
+              <UiSplitButton
                 v-if="narrow"
                 variant="secondary"
                 :options="issueActions(row, false)"
@@ -2176,7 +2212,7 @@ export default {
                 @pick="(id) => runRowAction('issue', row, id)"
               >
                 Start fix
-              </SplitButton>
+              </UiSplitButton>
               <AsyncButton
                 v-else
                 mode="apply"
@@ -2187,9 +2223,9 @@ export default {
                 @click="(done) => startFix(row, done)"
               />
             </template>
-          </DevTable>
+          </UiTable>
         </Section>
-      </Tab>
+      </UiTab>
 
       <!--
         The tracker: the same issues the Issues tab lists, followed through their stages.
@@ -2198,240 +2234,260 @@ export default {
         glance, and the one being followed - and a person looking for an issue should not have to
         know which of two places this product put it.
       -->
-      <Tab
+      <UiTab
         name="tracker"
         label="Tracker"
         :weight="1.8"
       >
-
-      <!--
-        Follow an issue GitHub will not hand over: somebody else's, or nobody's. A number is what
-        a person has to hand; a pasted link is the other half of the time, so both work.
-      -->
-      <form
-        class="dev-my-work__tracker__follow"
-        @submit.prevent="follow"
-      >
-        <input
-          v-model="adding"
-          type="text"
-          class="dev-my-work__tracker__follow-input"
-          placeholder="Follow an issue: 19152, or a link to it"
-          aria-label="Follow an issue"
-          :disabled="trackerBusy"
-        >
-        <RcButton
-          variant="secondary"
-          size="small"
-          type="submit"
-          :disabled="trackerBusy || !adding.trim()"
-        >
-          {{ trackerBusy ? 'Reading…' : 'Follow' }}
-        </RcButton>
-        <span
-          v-if="addError"
-          class="dev-my-work__tracker__follow-error"
-        >{{ addError }}</span>
-      </form>
-
-      <div
-        v-if="loadingTracker && !trackerLoaded"
-        class="dev-my-work__tracker__loading"
-      >
-        <i class="icon icon-spinner icon-spin" />
-        <span>Reading the stages&hellip;</span>
-      </div>
-
-      <DevTable
-        v-else
-        :headers="issueHeaders"
-        :rows="trackerRows"
-        default-sort-by="status"
-        :search="true"
-        :rows-per-page="25"
-        :sub-rows="true"
-        :sub-expandable="true"
-        :sub-expand-column="true"
-      >
-        <template #cell:number="{ row }">
-          <a
-            :href="row.url"
-            target="_blank"
-            rel="noopener noreferrer"
-          >#{{ row.number }}</a>
-          <span
-            v-if="row.followed"
-            class="dev-my-work__tracker__followed"
-            title="Followed; not assigned to you"
-          >followed</span>
-        </template>
-
-        <template #cell:status="{ row }">
-          <a
-            v-if="row.projectStatus && row.projectStatus.url"
-            :href="row.projectStatus.url"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="dev-my-work__status"
-            :class="`dev-my-work__status--${ statusHue(row.projectStatus) }`"
-            :title="row.projectStatus.project"
-          >{{ row.projectStatus.name }}</a>
-          <span
-            v-else-if="row.projectStatus"
-            class="dev-my-work__status"
-            :class="`dev-my-work__status--${ statusHue(row.projectStatus) }`"
-            :title="row.projectStatus.project"
-          >{{ row.projectStatus.name }}</span>
-          <span
-            v-else
-            class="text-muted"
-            title="Not on a project board"
-          >&mdash;</span>
-        </template>
-
-        <template #cell:milestone="{ row }">
-          <a
-            v-if="row.milestone && row.milestoneUrl"
-            :href="row.milestoneUrl"
-            target="_blank"
-            rel="noopener noreferrer"
-            :title="milestoneDue(row)"
-          >{{ row.milestone }}</a>
-          <span
-            v-else-if="row.milestone"
-            :title="milestoneDue(row)"
-          >{{ row.milestone }}</span>
-          <span
-            v-else
-            class="text-muted"
-            title="Not in a milestone"
-          >&mdash;</span>
-        </template>
-
-        <template #cell:age="{ row }">
-          {{ ago(row.createdAt) }}
-        </template>
-
-        <!-- An em dash where nothing says, rather than `ago('')`, which reads an unparseable
-             date as now and would answer "just now". See MyWork's Assigned column. -->
-        <template #cell:assigned="{ row }">
-          <span
-            v-if="row.assignedAt"
-            :title="row.assignedAt"
-          >{{ ago(row.assignedAt) }}</span>
-          <span
-            v-else
-            class="text-muted"
-            title="Nothing in the issue's timeline says when it was assigned"
-          >&mdash;</span>
-        </template>
-
-        <template #cell:workspace="{ row }">
-          <RcButton
-            v-if="trackerHasWorkspace(row)"
-            variant="tertiary"
-            size="small"
-            @click="$router.push(trackerWorkspaceTo(row))"
+        <Stack gap="3">
+          <!--
+            Follow an issue GitHub will not hand over: somebody else's, or nobody's. A number is what
+            a person has to hand; a pasted link is the other half of the time, so both work.
+          -->
+          <Box
+            as="form"
+            @submit.prevent="follow"
           >
-            Workspace
-          </RcButton>
-          <AsyncButton
-            v-else
-            mode="apply"
-            action-color="role-secondary"
-            action-label="Start workspace"
-            waiting-label="Starting"
-            success-label="Started"
-            size="sm"
-            @click="(done) => startIssueWorkspace(row, done)"
-          />
-        </template>
-
-        <template #cell:actions="{ row }">
-          <SplitButton
-            v-if="narrow"
-            variant="secondary"
-            :options="issueActions(row, true)"
-            :disabled="!!rowBusy[`tracker:${ row.key || row.number }`]"
-            @pick="(id) => runRowAction('tracker', row, id)"
-          >
-            Start fix
-          </SplitButton>
-          <div
-            v-else
-            class="dev-my-work__tracker__actions"
-          >
-            <AsyncButton
-              mode="apply"
-              action-label="Start fix"
-              waiting-label="Opening"
-              success-label="Opened"
-              size="sm"
-              @click="(done) => startFix(row, done)"
-            />
-            <RcButton
-              v-if="row.followed"
-              variant="link"
-              size="small"
-              title="Stop following this issue"
-              @click="unfollow(row)"
+            <Row
+              gap="2"
+              align="center"
+              wrap
             >
-              Unfollow
-            </RcButton>
-          </div>
-        </template>
-        <!--
-          The stages, under the issue they belong to.
-
-          The same stepper the workspace rail draws (StageSteps) and the same stored stages, so
-          an issue reads the same here as it does on its own workspace page. Read-only: this page
-          lists stages, the rail is where one is moved.
-        -->
-        <template #sub-row="{ row, fullColspan }">
-          <tr class="dev-my-work__tracker__stages-row">
-            <td :colspan="fullColspan">
-              <!--
-                The workspace column's stepper, drawn tighter: this sits inside an expanded
-                table row, where the column's vertical rhythm would be most of the row.
-              -->
-              <StageSteps
-                class="stage-steps--tight"
-                :steps="trackerSteps"
-                :current-index="trackerStageFor(row)"
-                :round="trackerRoundFor(row)"
-              />
-              <p
-                v-if="trackerStageFor(row) < 0"
-                class="dev-my-work__tracker__not-started"
+              <Box max-width="320px" fill>
+                <UiInput
+                  v-model="adding"
+                  placeholder="Follow an issue: 19152, or a link to it"
+                  aria-label="Follow an issue"
+                  :disabled="trackerBusy"
+                />
+              </Box>
+              <UiButton
+                variant="secondary"
+                size="small"
+                type="submit"
+                :disabled="trackerBusy || !adding.trim()"
               >
-                Not started. Starting a workspace or a fix is what puts this issue on its first stage.
-              </p>
-            </td>
-          </tr>
-        </template>
-      </DevTable>
-      </Tab>
+                {{ trackerBusy ? 'Reading…' : 'Follow' }}
+              </UiButton>
+              <UiText
+                v-if="addError"
+                size="sm"
+                tone="error"
+              >{{ addError }}</UiText>
+            </Row>
+          </Box>
+
+          <Box
+            v-if="loadingTracker && !trackerLoaded"
+            pad="5"
+          >
+            <UiSpinner label="Reading the stages…" />
+          </Box>
+
+          <UiTable
+            v-else
+            :headers="issueHeaders"
+            :rows="trackerRows"
+            default-sort-by="status"
+            :search="true"
+            :rows-per-page="25"
+            :sub-rows="true"
+            :sub-expandable="true"
+            :sub-expand-column="true"
+          >
+            <template #cell:number="{ row }">
+              <Row
+                gap="2"
+                align="center"
+              >
+                <UiLink
+                  :href="row.url"
+                  external
+                >#{{ row.number }}</UiLink>
+                <UiBadge
+                  v-if="row.followed"
+                  tone="muted"
+                  size="xs"
+                  title="Followed; not assigned to you"
+                >followed</UiBadge>
+              </Row>
+            </template>
+
+            <template #cell:status="{ row }">
+              <UiLink
+                v-if="row.projectStatus && row.projectStatus.url"
+                :href="row.projectStatus.url"
+                external
+                :title="row.projectStatus.project"
+              >
+                <UiBadge :tone="uiTone(statusHue(row.projectStatus))">{{ row.projectStatus.name }}</UiBadge>
+              </UiLink>
+              <UiBadge
+                v-else-if="row.projectStatus"
+                :tone="uiTone(statusHue(row.projectStatus))"
+                :title="row.projectStatus.project"
+              >{{ row.projectStatus.name }}</UiBadge>
+              <UiText
+                v-else
+                tone="muted"
+                title="Not on a project board"
+              >&mdash;</UiText>
+            </template>
+
+            <template #cell:milestone="{ row }">
+              <UiLink
+                v-if="row.milestone && row.milestoneUrl"
+                :href="row.milestoneUrl"
+                external
+                :title="milestoneDue(row)"
+              >{{ row.milestone }}</UiLink>
+              <UiText
+                v-else-if="row.milestone"
+                :title="milestoneDue(row)"
+              >{{ row.milestone }}</UiText>
+              <UiText
+                v-else
+                tone="muted"
+                title="Not in a milestone"
+              >&mdash;</UiText>
+            </template>
+
+            <template #cell:age="{ row }">
+              {{ ago(row.createdAt) }}
+            </template>
+
+            <!-- An em dash where nothing says, rather than `ago('')`, which reads an unparseable
+                 date as now and would answer "just now". See MyWork's Assigned column. -->
+            <template #cell:assigned="{ row }">
+              <UiText
+                v-if="row.assignedAt"
+                :title="row.assignedAt"
+              >{{ ago(row.assignedAt) }}</UiText>
+              <UiText
+                v-else
+                tone="muted"
+                title="Nothing in the issue's timeline says when it was assigned"
+              >&mdash;</UiText>
+            </template>
+
+            <template #cell:workspace="{ row }">
+              <UiButton
+                v-if="trackerHasWorkspace(row)"
+                variant="tertiary"
+                size="small"
+                @click="$router.push(trackerWorkspaceTo(row))"
+              >
+                Workspace
+              </UiButton>
+              <AsyncButton
+                v-else
+                mode="apply"
+                action-color="role-secondary"
+                action-label="Start workspace"
+                waiting-label="Starting"
+                success-label="Started"
+                size="sm"
+                @click="(done) => startIssueWorkspace(row, done)"
+              />
+            </template>
+
+            <template #cell:actions="{ row }">
+              <UiSplitButton
+                v-if="narrow"
+                variant="secondary"
+                :options="issueActions(row, true)"
+                :disabled="!!rowBusy[`tracker:${ row.key || row.number }`]"
+                @pick="(id) => runRowAction('tracker', row, id)"
+              >
+                Start fix
+              </UiSplitButton>
+              <Row
+                v-else
+                gap="2"
+                align="center"
+                justify="end"
+              >
+                <AsyncButton
+                  mode="apply"
+                  action-label="Start fix"
+                  waiting-label="Opening"
+                  success-label="Opened"
+                  size="sm"
+                  @click="(done) => startFix(row, done)"
+                />
+                <UiButton
+                  v-if="row.followed"
+                  variant="link"
+                  size="small"
+                  title="Stop following this issue"
+                  @click="unfollow(row)"
+                >
+                  Unfollow
+                </UiButton>
+              </Row>
+            </template>
+            <!--
+              The stages, under the issue they belong to.
+
+              The same stepper the workspace rail draws (StageSteps) and the same stored stages, so
+              an issue reads the same here as it does on its own workspace page. Read-only: this page
+              lists stages, the rail is where one is moved.
+            -->
+            <template #sub-row="{ row, fullColspan }">
+              <component :is="'tr'">
+                <component
+                  :is="'td'"
+                  :colspan="fullColspan"
+                >
+                  <Box
+                    pad="3"
+                    tone="sunk"
+                  >
+                    <Stack gap="2">
+                      <StageSteps
+                        :steps="trackerSteps"
+                        :current-index="trackerStageFor(row)"
+                        :round="trackerRoundFor(row)"
+                      />
+                      <UiText
+                        v-if="trackerStageFor(row) < 0"
+                        as="p"
+                        size="sm"
+                        tone="muted"
+                      >
+                        Not started. Starting a workspace or a fix is what puts this issue on its first stage.
+                      </UiText>
+                    </Stack>
+                  </Box>
+                </component>
+              </component>
+            </template>
+          </UiTable>
+        </Stack>
+      </UiTab>
 
       <!--
         Jira: the SURE bugs this team owns, in the queues the team's own saved filters define.
         Lifted from the harness along with the data; see jira.ts.
       -->
-      <Tab
+      <UiTab
         name="jira"
         label="Jira"
         :weight="1.5"
       >
-        <div
+        <Box
           v-if="loadingJira && !jiraLoaded"
-          class="dev-my-work__loading"
+          pad="5"
         >
-          <i class="icon icon-spinner icon-spin" />
-          <span>Reading the SURE queue from Jira&hellip;</span>
-        </div>
+          <UiSpinner label="Reading the SURE queue from Jira…" />
+        </Box>
 
-        <template v-else>
+        <Stack
+          v-else
+          gap="4"
+        >
           <!-- Above the queue it could not read again, which stays as it was last read. -->
-          <Banner
+          <UiBanner
             v-if="jiraError"
             color="warning"
             data-testid="my-work-jira-error"
@@ -2439,7 +2495,7 @@ export default {
             {{ jiraError }}<template v-if="jira">
               The queue below is as it was last read.
             </template>
-          </Banner>
+          </UiBanner>
 
           <!--
             One message for both halves of the same answer. A token that was never set and one
@@ -2447,35 +2503,45 @@ export default {
             same place, so saying "no token" alone would send somebody looking for a field that is
             already filled in.
           -->
-          <Banner
+          <UiBanner
             v-if="jira && !jira.configured"
             color="info"
             data-testid="my-work-jira-unconfigured"
           >
-            <span>No Jira token, or Jira would not accept the one that is set.</span>
-            <RcButton
-              variant="secondary"
-              size="small"
-              style="margin-left: 12px;"
-              data-testid="my-work-connect-jira"
-              @click="connectJira"
+            <Row
+              gap="3"
+              align="center"
+              wrap
             >
-              Connect Jira
-            </RcButton>
-          </Banner>
+              <UiText>No Jira token, or Jira would not accept the one that is set.</UiText>
+              <UiButton
+                variant="secondary"
+                size="small"
+                data-testid="my-work-connect-jira"
+                @click="connectJira"
+              >
+                Connect Jira
+              </UiButton>
+            </Row>
+          </UiBanner>
 
           <template v-else-if="jira">
-            <p
-              class="dev-my-work__jira-who"
+            <Row
+              gap="3"
+              align="baseline"
+              wrap
               data-testid="my-work-jira-who"
             >
-              <span v-if="jira.login">Signed in to Jira as {{ jira.login }}</span>
-              <a
+              <UiText
+                v-if="jira.login"
+                size="sm"
+                tone="muted"
+              >Signed in to Jira as {{ jira.login }}</UiText>
+              <UiLink
                 :href="jira.dashboardUrl"
-                target="_blank"
-                rel="noopener noreferrer"
-              >Open the team dashboard</a>
-            </p>
+                external
+              >Open the team dashboard</UiLink>
+            </Row>
 
             <Section
               v-for="cat in jira.categories"
@@ -2483,39 +2549,42 @@ export default {
               :count="cat.total"
             >
               <template #title>
-                <a
+                <UiLink
                   :href="cat.url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >{{ cat.label }}</a>
+                  external
+                >{{ cat.label }}</UiLink>
               </template>
               <template #badges>
-                <span class="dev-my-work__jira-hint">{{ cat.hint }}</span>
+                <UiText
+                  size="sm"
+                  tone="muted"
+                >{{ cat.hint }}</UiText>
               </template>
 
-              <Banner
+              <UiBanner
                 v-if="cat.error"
                 color="warning"
               >
                 This filter could not be read: {{ cat.error }}
-              </Banner>
+              </UiBanner>
 
-              <p
+              <UiText
                 v-else-if="!cat.bugs.length"
-                class="text-muted dev-my-work__jira-empty"
-              >Nothing in this queue.</p>
+                as="p"
+                size="sm"
+                tone="muted"
+              >Nothing in this queue.</UiText>
 
-              <DevTable
+              <UiTable
                 v-else
                 :headers="jiraHeaders"
                 :rows="cat.bugs"
               >
                 <template #cell:bug="{ row }">
-                  <a
+                  <UiLink
                     :href="row.url"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >{{ row.key }}</a>
+                    external
+                  >{{ row.key }}</UiLink>
                 </template>
                 <template #cell:priority="{ row }">
                   {{ row.priority || '—' }}
@@ -2525,10 +2594,11 @@ export default {
                 </template>
                 <!-- Business days, and red once the status's own deadline has passed. -->
                 <template #cell:age="{ row }">
-                  <span
-                    :class="{ 'dev-my-work__jira-overdue': row.overdue }"
+                  <UiText
+                    :tone="row.overdue ? 'error' : 'default'"
+                    :weight="row.overdue ? 'semibold' : 'normal'"
                     :title="row.overdue ? 'Past the deadline for this status' : 'Business days since it was raised'"
-                  >{{ row.ageDays }}d</span>
+                  >{{ row.ageDays }}d</UiText>
                 </template>
                 <!--
                   The step this bug is waiting on, as one button: a workspace named for the bug
@@ -2546,249 +2616,266 @@ export default {
                     size="sm"
                     @click="(done) => startTriage(row, cat, done)"
                   />
-                  <span
+                  <UiText
                     v-else
-                    class="text-muted"
-                  >&mdash;</span>
+                    tone="muted"
+                  >&mdash;</UiText>
                 </template>
-              </DevTable>
+              </UiTable>
             </Section>
           </template>
-        </template>
-      </Tab>
+        </Stack>
+      </UiTab>
 
-      <Tab
+      <UiTab
         name="dependabot"
         label="Dependabot"
         :weight="1"
       >
-        <div
-          v-if="loadingAlerts && !alertsLoaded"
-          class="dev-my-work__loading"
-        >
-          <i class="icon icon-spinner icon-spin" />
-          <span>Reading advisories and Dependabot pull requests from GitHub&hellip;</span>
-        </div>
-        <Section
-          title="Dependabot alerts"
-          :count="alerts.length"
-        >
-          <template #badges>
-            <a
-              v-if="repo"
-              class="dev-my-work__link"
-              :href="`https://github.com/${ repo }/security/dependabot`"
-              target="_blank"
-              rel="noopener noreferrer"
-            >on GitHub</a>
-          </template>
-          <!--
-            One row per advisory rather than per alert: GitHub raises one alert per package per
-            manifest, so a transitive dependency in three lockfiles is three alerts about one thing to
-            do. The count says how many, and how many files they are in.
-          -->
-          <Banner
-            v-if="alertError"
-            color="info"
-            :label="alertError"
-          />
-          <!--
-            A second request, made after the page has already drawn: an empty table here means "not
-            read yet" for a few seconds and "nothing to fix" afterwards, which are opposite things.
-          -->
-          <div
-            v-else-if="loadingAlerts && !alertsLoaded"
-            class="dev-my-work__loading"
-          >
-            <i class="icon icon-spinner icon-spin" />
-            <span>Reading the repository&rsquo;s advisories&hellip;</span>
-          </div>
-          <DevTable
-            v-else
-            :headers="alertHeaders"
-            :rows="alerts"
-            default-sort-by="severity"
-            :rows-per-page="5"
-          >
-            <template #cell:severity="{ row }">
-              <span
-                class="dev-my-work__badge"
-                :class="`dev-my-work__badge--${ severityTone(row.severity) }`"
-              >{{ row.severity }}</span>
-            </template>
-            <template #cell:advisory="{ row }">
-              <a
-                :href="row.url"
-                target="_blank"
-                rel="noopener noreferrer"
-              >{{ row.title }}</a>
-              <span class="dev-my-work__ids">{{ row.ghsaId }}<template v-if="row.cveId"> &middot; {{ row.cveId }}</template></span>
-            </template>
-            <template #cell:package="{ row }">
-              <span class="dev-my-work__repo">{{ row.packages.join(', ') }}</span>
-            </template>
-            <template #cell:alerts="{ row }">
-              {{ row.alerts.length }} in {{ row.manifests.length }} file{{ row.manifests.length === 1 ? '' : 's' }}
-              <template v-if="row.prs.length"> &middot; <a
-                v-for="pr in row.prs"
-                :key="pr.number"
-                :href="pr.url"
-                target="_blank"
-                rel="noopener noreferrer"
-              >#{{ pr.number }}</a></template>
-            </template>
-            <template #cell:fix="{ row }">
-              <span :class="row.patchedVersion ? '' : 'text-muted'">{{ row.patchedVersion || 'no patch yet' }}</span>
-            </template>
-            <template #cell:actions="{ row }">
-              <AsyncButton
-                mode="apply"
-                action-label="Start fix"
-                waiting-label="Opening"
-                success-label="Opened"
-                size="sm"
-                @click="(done) => startAlertFix(row, done)"
-              />
-            </template>
-          </DevTable>
-        </Section>
-
-        <Section
-          title="Dependabot PRs"
-          :count="botPrs.length"
-        >
-          <!--
-            The bot's open bumps as a merge queue, as the harness had them. Review runs the merge
-            checklist in a conversation and reads its verdict off the pane; a MERGE verdict is what
-            the Approve & merge button is for, so it lives on that verdict rather than on every row.
-          -->
-          <div
+        <Stack gap="5">
+          <Box
             v-if="loadingAlerts && !alertsLoaded"
-            class="dev-my-work__loading"
+            pad="5"
           >
-            <i class="icon icon-spinner icon-spin" />
-            <span>Reading Dependabot&rsquo;s open pull requests&hellip;</span>
-          </div>
-          <DevTable
-            v-else
-            :headers="botHeaders"
-            :rows="botPrs"
-            :default-sort-by="botSort"
-            :rows-per-page="8"
+            <UiSpinner label="Reading advisories and Dependabot pull requests from GitHub…" />
+          </Box>
+          <Section
+            title="Dependabot alerts"
+            :count="alerts.length"
           >
-            <template #cell:pr="{ row }">
-              <a
-                :href="row.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                :title="row.title"
-              >#{{ row.number }}</a>
-            </template>
-            <template #cell:ci="{ row }">
-              <span
-                v-for="badge in badges(row.ci)"
-                :key="badge.label"
-                class="dev-my-work__badge"
-                :class="`dev-my-work__badge--${ badge.tone }`"
-              >{{ badge.label }}</span>
-              <span
-                v-if="row.ci && !row.ci.pending && !row.ci.failing"
-                class="dev-my-work__badge dev-my-work__badge--success"
-              >green</span>
-            </template>
-            <template #cell:package="{ row }">
-              <span class="dev-my-work__repo">{{ row.packageName || row.title }}</span>
-              <span
-                v-if="row.fromVersion"
-                class="dev-my-work__ids"
-              >{{ row.fromVersion }} → {{ row.toVersion }}</span>
-            </template>
-            <template #cell:updated="{ row }">
-              {{ ago(row.updatedAt) }}
-            </template>
-            <template #cell:review="{ row }">
-              <template v-if="botReview(row)">
-                <span
-                  class="dev-my-work__badge"
-                  :class="`dev-my-work__badge--${ botVerdictTone(row) }`"
-                >{{ botVerdictLabel(row) }}</span>
-                <span
-                  v-if="botReview(row).reason"
-                  class="dev-my-work__reason"
-                  :title="botReview(row).reason"
-                >{{ botReview(row).reason }}</span>
-                <router-link
-                  v-if="botConversationTo(row)"
-                  :to="botConversationTo(row)"
-                  class="dev-my-work__ids"
-                >conversation</router-link>
-              </template>
-              <span
-                v-else
-                class="text-muted"
-              >not reviewed</span>
+            <template #badges>
+              <UiLink
+                v-if="repo"
+                :href="`https://github.com/${ repo }/security/dependabot`"
+                external
+              >on GitHub</UiLink>
             </template>
             <!--
-              A split button on a phone: the action you came for, and a caret for the rest.
-
-              Opened downwards inside the cell rather than as a floating menu, because the cell is
-              in a table with its own overflow and a popover positioned out of one is a popover
-              that gets clipped by it.
+              One row per advisory rather than per alert: GitHub raises one alert per package per
+              manifest, so a transitive dependency in three lockfiles is three alerts about one thing to
+              do. The count says how many, and how many files they are in.
             -->
-            <template #cell:actions="{ row }">
-              <SplitButton
-                v-if="narrow"
-                variant="secondary"
-                :options="botActions(row)"
-                :disabled="!!rowBusy[`bot:${ row.key || row.number }`]"
-                @pick="(id) => runRowAction('bot', row, id)"
-              >
-                {{ botReview(row) && botReview(row).verdict === 'merge' ? 'Approve & merge' : (botReview(row) ? 'Review again' : 'Review') }}
-              </SplitButton>
-              <div
-                v-else
-                class="dev-my-work__actions"
-              >
+            <UiBanner
+              v-if="alertError"
+              color="info"
+              :label="alertError"
+            />
+            <!--
+              A second request, made after the page has already drawn: an empty table here means "not
+              read yet" for a few seconds and "nothing to fix" afterwards, which are opposite things.
+            -->
+            <Box
+              v-else-if="loadingAlerts && !alertsLoaded"
+              pad="5"
+            >
+              <UiSpinner label="Reading the repository’s advisories…" />
+            </Box>
+            <UiTable
+              v-else
+              :headers="alertHeaders"
+              :rows="alerts"
+              default-sort-by="severity"
+              :rows-per-page="5"
+            >
+              <template #cell:severity="{ row }">
+                <UiBadge :tone="uiTone(severityTone(row.severity))">{{ row.severity }}</UiBadge>
+              </template>
+              <template #cell:advisory="{ row }">
+                <Stack gap="1">
+                  <UiLink
+                    :href="row.url"
+                    external
+                  >{{ row.title }}</UiLink>
+                  <UiText
+                    size="xs"
+                    tone="muted"
+                    mono
+                  >{{ row.ghsaId }}<template v-if="row.cveId"> &middot; {{ row.cveId }}</template></UiText>
+                </Stack>
+              </template>
+              <template #cell:package="{ row }">
+                <UiText
+                  size="sm"
+                  tone="muted"
+                >{{ row.packages.join(', ') }}</UiText>
+              </template>
+              <template #cell:alerts="{ row }">
+                {{ row.alerts.length }} in {{ row.manifests.length }} file{{ row.manifests.length === 1 ? '' : 's' }}
+                <template v-if="row.prs.length"> &middot; <UiLink
+                  v-for="pr in row.prs"
+                  :key="pr.number"
+                  :href="pr.url"
+                  external
+                >#{{ pr.number }}</UiLink></template>
+              </template>
+              <template #cell:fix="{ row }">
+                <UiText :tone="row.patchedVersion ? 'default' : 'muted'">{{ row.patchedVersion || 'no patch yet' }}</UiText>
+              </template>
+              <template #cell:actions="{ row }">
                 <AsyncButton
                   mode="apply"
-                  :action-color="botReview(row) && botReview(row).verdict === 'merge' ? 'role-secondary' : 'role-primary'"
-                  :action-label="botReview(row) ? 'Review again' : 'Review'"
+                  action-label="Start fix"
                   waiting-label="Opening"
                   success-label="Opened"
                   size="sm"
-                  @click="(done) => reviewBotPr(row, done)"
+                  @click="(done) => startAlertFix(row, done)"
                 />
-                <AsyncButton
-                  v-if="botReview(row) && botReview(row).verdict === 'merge'"
-                  mode="apply"
-                  action-label="Approve & merge"
-                  waiting-label="Merging"
-                  success-label="Merged"
-                  size="sm"
-                  :disabled="!!(row.ci && (row.ci.failing || row.ci.pending))"
-                  @click="(done) => mergeBotPr(row, done)"
-                />
-                <RcButton
-                  v-if="botReview(row)"
-                  variant="tertiary"
-                  size="small"
-                  title="Forget this review"
-                  @click="closeBotReview(row)"
+              </template>
+            </UiTable>
+          </Section>
+
+          <Section
+            title="Dependabot PRs"
+            :count="botPrs.length"
+          >
+            <!--
+              The bot's open bumps as a merge queue, as the harness had them. Review runs the merge
+              checklist in a conversation and reads its verdict off the pane; a MERGE verdict is what
+              the Approve & merge button is for, so it lives on that verdict rather than on every row.
+            -->
+            <Box
+              v-if="loadingAlerts && !alertsLoaded"
+              pad="5"
+            >
+              <UiSpinner label="Reading Dependabot’s open pull requests…" />
+            </Box>
+            <UiTable
+              v-else
+              :headers="botHeaders"
+              :rows="botPrs"
+              :default-sort-by="botSort"
+              :rows-per-page="8"
+            >
+              <template #cell:pr="{ row }">
+                <UiLink
+                  :href="row.url"
+                  external
+                  :title="row.title"
+                >#{{ row.number }}</UiLink>
+              </template>
+              <template #cell:ci="{ row }">
+                <Row
+                  gap="2"
+                  align="center"
+                  wrap
                 >
-                  ×
-                </RcButton>
-              </div>
-            </template>
-          </DevTable>
-        </Section>
-      </Tab>
+                  <UiBadge
+                    v-for="badge in badges(row.ci)"
+                    :key="badge.label"
+                    :tone="uiTone(badge.tone)"
+                  >{{ badge.label }}</UiBadge>
+                  <UiBadge
+                    v-if="row.ci && !row.ci.pending && !row.ci.failing"
+                    tone="done"
+                  >green</UiBadge>
+                </Row>
+              </template>
+              <template #cell:package="{ row }">
+                <Stack gap="1">
+                  <UiText
+                    size="sm"
+                    tone="muted"
+                  >{{ row.packageName || row.title }}</UiText>
+                  <UiText
+                    v-if="row.fromVersion"
+                    size="xs"
+                    tone="muted"
+                    mono
+                  >{{ row.fromVersion }} → {{ row.toVersion }}</UiText>
+                </Stack>
+              </template>
+              <template #cell:updated="{ row }">
+                {{ ago(row.updatedAt) }}
+              </template>
+              <template #cell:review="{ row }">
+                <Stack
+                  v-if="botReview(row)"
+                  gap="1"
+                  align="start"
+                >
+                  <UiBadge :tone="uiTone(botVerdictTone(row))">{{ botVerdictLabel(row) }}</UiBadge>
+                  <UiText
+                    v-if="botReview(row).reason"
+                    size="sm"
+                    tone="muted"
+                    truncate
+                    :title="botReview(row).reason"
+                  >{{ botReview(row).reason }}</UiText>
+                  <UiLink
+                    v-if="botConversationTo(row)"
+                    :to="botConversationTo(row)"
+                  >conversation</UiLink>
+                </Stack>
+                <UiText
+                  v-else
+                  tone="muted"
+                >not reviewed</UiText>
+              </template>
+              <!--
+                A split button on a phone: the action you came for, and a caret for the rest.
+
+                Opened downwards inside the cell rather than as a floating menu, because the cell is
+                in a table with its own overflow and a popover positioned out of one is a popover
+                that gets clipped by it.
+              -->
+              <template #cell:actions="{ row }">
+                <UiSplitButton
+                  v-if="narrow"
+                  variant="secondary"
+                  :options="botActions(row)"
+                  :disabled="!!rowBusy[`bot:${ row.key || row.number }`]"
+                  @pick="(id) => runRowAction('bot', row, id)"
+                >
+                  {{ botReview(row) && botReview(row).verdict === 'merge' ? 'Approve & merge' : (botReview(row) ? 'Review again' : 'Review') }}
+                </UiSplitButton>
+                <Row
+                  v-else
+                  gap="2"
+                  justify="end"
+                  align="center"
+                  wrap
+                >
+                  <AsyncButton
+                    mode="apply"
+                    :action-color="botReview(row) && botReview(row).verdict === 'merge' ? 'role-secondary' : 'role-primary'"
+                    :action-label="botReview(row) ? 'Review again' : 'Review'"
+                    waiting-label="Opening"
+                    success-label="Opened"
+                    size="sm"
+                    @click="(done) => reviewBotPr(row, done)"
+                  />
+                  <AsyncButton
+                    v-if="botReview(row) && botReview(row).verdict === 'merge'"
+                    mode="apply"
+                    action-label="Approve & merge"
+                    waiting-label="Merging"
+                    success-label="Merged"
+                    size="sm"
+                    :disabled="!!(row.ci && (row.ci.failing || row.ci.pending))"
+                    @click="(done) => mergeBotPr(row, done)"
+                  />
+                  <UiButton
+                    v-if="botReview(row)"
+                    variant="tertiary"
+                    size="small"
+                    title="Forget this review"
+                    @click="closeBotReview(row)"
+                  >
+                    ×
+                  </UiButton>
+                </Row>
+              </template>
+            </UiTable>
+          </Section>
+        </Stack>
+      </UiTab>
 
       <!--
         The queue, and the one thing worth saying about it: it is a reading of the other views
         rather than a source of its own, so anything wrong with it is wrong in the heuristic
         (priority.ts) and not in GitHub.
       -->
-      <Tab
+      <UiTab
         name="priority"
         label="Priority"
         :weight="0"
@@ -2798,22 +2885,28 @@ export default {
           :count="queue.length"
         >
           <template #badges>
-            <span class="dev-my-work__experimental">experimental</span>
+            <UiBadge
+              tone="muted"
+              size="xs"
+            >experimental</UiBadge>
           </template>
-          <p class="dev-my-work__note">
+          <UiText
+            as="p"
+            size="sm"
+            tone="muted"
+          >
             Everything waiting on you, most pressing first, read from the same places the other
             tabs read: a workspace's stage, your pull requests, the reviews you owe, the
             advisories and the bumps. Work that is running, waiting on somebody else, or finished
             is not here - that is what makes it a queue rather than a list.
-          </p>
-          <div
+          </UiText>
+          <Box
             v-if="loadingQueue && !queueLoaded"
-            class="dev-my-work__loading"
+            pad="5"
           >
-            <i class="icon icon-spinner icon-spin" />
-            <span>Working out what is waiting on you&hellip;</span>
-          </div>
-          <DevTable
+            <UiSpinner label="Working out what is waiting on you…" />
+          </Box>
+          <UiTable
             v-else
             :headers="queueHeaders"
             :rows="queue"
@@ -2822,33 +2915,34 @@ export default {
             :empty="queueMissing ? 'Nothing from your workspaces or the advisories, and the GitHub half could not be read: see above.' : 'Nothing is waiting on you.'"
           >
             <template #cell:rank="{ row }">
-              <span class="text-muted">{{ row.rank }}</span>
+              <UiText tone="muted">{{ row.rank }}</UiText>
             </template>
             <template #cell:what="{ row }">
-              <a
-                v-if="row.url"
-                :href="row.url"
-                target="_blank"
-                rel="noopener noreferrer"
-              >{{ row.what }}</a>
-              <span v-else>{{ row.what }}</span>
-              <router-link
-                v-if="row.workspace"
-                :to="workspaceRouteFor(row.workspace)"
-                class="dev-my-work__ids"
-              >{{ row.workspace }}</router-link>
+              <Stack gap="1">
+                <UiLink
+                  v-if="row.url"
+                  :href="row.url"
+                  external
+                >{{ row.what }}</UiLink>
+                <UiText v-else>{{ row.what }}</UiText>
+                <UiLink
+                  v-if="row.workspace"
+                  :to="workspaceRouteFor(row.workspace)"
+                  tone="muted"
+                >{{ row.workspace }}</UiLink>
+              </Stack>
             </template>
             <template #cell:needs="{ row }">
-              <span class="dev-my-work__needs">{{ row.needs }}</span>
+              <UiText>{{ row.needs }}</UiText>
             </template>
             <template #cell:why="{ row }">
-              <span class="text-muted">{{ row.why }}</span>
+              <UiText tone="muted">{{ row.why }}</UiText>
             </template>
-          </DevTable>
+          </UiTable>
         </Section>
-      </Tab>
-    </Tabbed>
-    <DevDialog
+      </UiTab>
+    </UiTabs>
+    <UiDialog
       v-if="asking"
       v-bind="asking.question"
       @confirm="asking.answer(true, $event)"
@@ -2856,276 +2950,3 @@ export default {
     />
   </Page>
 </template>
-
-<style lang="scss" scoped>
-  // Said quietly, next to the heading: the numbers are a guess and the page should say so
-  // where the guess is, not in a banner somebody dismisses once.
-  .dev-my-work__experimental {
-    padding:        1px 6px;
-    border:         1px solid var(--border);
-    border-radius:  var(--r-sm);
-    font-size:      10px;
-    font-weight:    400;
-    letter-spacing: .04em;
-    text-transform: uppercase;
-    color:          var(--muted);
-  }
-
-  .dev-my-work__note {
-    max-width:     70ch;
-    margin-bottom: var(--dev-space-4);
-    color:         var(--muted);
-    font-size:     12px;
-  }
-
-  // The one column somebody reads down, so it is the one that is not grey.
-  .dev-my-work__needs {
-    color: var(--body-text);
-  }
-
-  .dev-my-work__actions {
-    display:         flex;
-    justify-content: flex-end;
-    gap:             var(--dev-space-2);
-  }
-
-  // Open, the extra actions go under the one that opened them rather than beside it: at this
-  // width there is no beside.
-  .dev-my-work__actions--split {
-    flex-wrap:   wrap;
-    align-items: center;
-  }
-
-  .dev-my-work__more {
-    display:         inline-flex;
-    align-items:     center;
-    justify-content: center;
-    width:           28px;
-    height:          28px;
-    min-height:      0;
-    padding:         0;
-    border:          1px solid var(--border);
-    border-radius:   var(--r-sm);
-    background:      transparent;
-    color:           var(--muted);
-    cursor:          pointer;
-
-    &:hover { border-color: var(--link); color: var(--body-text); }
-  }
-
-  .dev-my-work__reason {
-    display:       block;
-    max-width:     240px;
-    overflow:      hidden;
-    white-space:   nowrap;
-    text-overflow: ellipsis;
-    color:         var(--muted);
-    font-size:     12px;
-  }
-
-  .dev-my-work__status {
-    display:         inline-block;
-    padding:         1px 8px;
-    border-radius: var(--r-md);
-    font-size:       11px;
-    letter-spacing:  0.04em;
-    text-transform:  uppercase;
-    text-decoration: none;
-    background:      var(--tabbed-container-bg);
-    color:           var(--muted);
-
-    &--info    { background: var(--info-banner-bg);    color: var(--status-info); }
-    &--success { background: var(--success-banner-bg); color: var(--status-done); }
-    &--warning { background: var(--warning-banner-bg); color: var(--status-input); }
-    &--error   { background: var(--error-banner-bg);   color: var(--status-error); }
-    &--accent  { background: rgba(155, 191, 253, 0.16); color: var(--dev-accent); }
-  }
-
-  // State ("Open") and Approved ("✓"). A local class rather than the shell's text-success,
-  // which carries !important and cannot be softened from here - this draws them in the status
-  // palette so the page reads in the same pastel as everywhere else.
-  .dev-my-work__ok { color: var(--status-done); }
-
-  .dev-my-work {
-    // A section per table, a step below the tabs and a block apart.
-    .dev-section {
-      margin-top: var(--dev-space-5);
-    }
-
-    // The owner is the same for nearly every row, so it is there to be read when it differs
-    // rather than to be read every time.
-    &__repo {
-      color:     var(--muted);
-      font-size: 12px;
-    }
-
-    &__ci {
-      display:     flex;
-      align-items: center;
-      gap:         var(--dev-space-3);
-    }
-
-    // The harness's own pill, in Rancher's colours. Not BadgeState, which takes a Rancher state
-    // name and would have to be told that "4 failing" is one.
-    &__badge {
-      padding:       1px var(--dev-space-3);
-      border-radius: var(--r-md);
-      font-size:     11px;
-      white-space:   nowrap;
-
-      &--warning {
-        background: var(--warning-banner-bg, var(--warning));
-        color:      var(--status-input);
-      }
-
-      &--error {
-        background: var(--error-banner-bg, var(--error));
-        color:      var(--status-error);
-      }
-
-      &--success,
-      &--muted {
-        color: var(--status-done);
-      }
-
-      &--muted {
-        color: var(--status-idle);
-      }
-    }
-
-    // A label, as a chip. Several to a cell and they wrap, because an issue can carry four.
-    &__area {
-      display:       inline-block;
-      margin:        1px var(--dev-space-2) 1px 0;
-      padding:       1px var(--dev-space-3);
-      border:        1px solid var(--border);
-      border-radius: var(--r-md);
-      color:         var(--muted);
-      font-size:     11px;
-      white-space:   nowrap;
-    }
-
-    // The advisory's identifiers, under its own title, where the harness has them.
-    &__ids {
-      display:     block;
-      color:       var(--muted);
-      font-family: monospace;
-      font-size:   11px;
-    }
-
-    &__link {
-      font-size: 12px;
-    }
-
-    &__error {
-      display:     flex;
-      align-items: center;
-      gap:         var(--dev-space-4);
-    }
-
-    // Said in the place the thing being waited for will appear, so the spinner is where the
-    // eye already is rather than at the top of the page.
-    &__loading {
-      display:     flex;
-      align-items: center;
-      gap:         var(--dev-space-3);
-      padding:     var(--dev-space-5) 0;
-      color:       var(--muted);
-    }
-  }
-
-/* ── Phones: a table of pull requests is wider than the screen, so it scrolls inside its own
-   box; the page never does. See design/mobile.css for the shared half of this. ── */
-@media (max-width: 760px) {
-  .dev-my-work {
-    :deep(.sortable-table-header) { flex-wrap: wrap; }
-
-    :deep(.sortable-table-wrapper) { overflow-x: auto; }
-
-    /* Every table here drops to three columns at this width now, so the 640px floor
-       design/mobile.css puts under every table in this product would be the only reason these
-       ones scroll sideways. Overridden rather than removed: it is right for a table that has
-       not been narrowed, and several in this product have not been. */
-    :deep(table.sortable-table) { min-width: 0; }
-
-    /* The title column should absorb the leftover room, and a long unbreakable cell is what
-       stops it: a bump's package is `@types/node`, a PR title is a sentence. */
-    :deep(table.sortable-table td) {
-      overflow-wrap: anywhere;
-      white-space:   normal;
-    }
-
-    /* Two buttons in a right-aligned cell sit on two lines, which is correct; this stops the
-       second one hanging off the edge while it does. */
-    &__actions { flex-wrap: wrap; }
-  }
-}
-
-.dev-my-work__jira-who {
-  display: flex;
-  gap: 12px;
-  align-items: baseline;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.dev-my-work__jira-hint {
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.dev-my-work__jira-empty { font-size: 12px; }
-
-.dev-my-work__jira-overdue { color: var(--error); font-weight: 600; }
-
-/* ── The tracker tab, moved here from the page it used to be ── */
-.dev-my-work__tracker__stages-row td {
-  padding: 8px 12px 12px 40px;
-  background: var(--sortable-table-top-divider, var(--default));
-}
-
-.dev-my-work__tracker__not-started {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.dev-my-work__tracker__follow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin: 0 0 12px;
-}
-
-.dev-my-work__tracker__follow-input {
-  width: 320px;
-  max-width: 100%;
-}
-
-.dev-my-work__tracker__follow-error { color: var(--error); font-size: 12px; }
-
-.dev-my-work__tracker__followed {
-  margin-left: 6px;
-  padding: 0 6px;
-  border-radius: var(--r-sm);
-  background: var(--default);
-  color: var(--muted);
-  font-size: 10px;
-}
-
-.dev-my-work__tracker__actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  justify-content: flex-end;
-}
-
-.dev-my-work__tracker__loading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 24px 0;
-  color: var(--muted);
-}
-</style>

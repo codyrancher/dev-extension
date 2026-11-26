@@ -207,7 +207,7 @@ test('the page: the chat line and the rail\'s "For review" read the document\'s 
   const pane = read('components/ChatPane.vue');
 
   // Compact cost on the left of the conversation footer without status text or "this session".
-  assert.match(pane, /v-else-if="sessionCost"\n\s+class="mc-chat__cost"[\s\S]*?>\$\{\{ sessionCost\.toFixed\(2\) \}\}<\/span>/);
+  assert.match(pane, /v-else-if="sessionCost"[\s\S]*?>\s*\$\{\{ sessionCost\.toFixed\(2\) \}\}\s*<\/UiText>/);
   assert.doesNotMatch(pane, /state\.cost\.totalCostUSD\.toFixed/);
   assert.match(read('chat-conversation.ts'), /const raw = chatCost\(\n\s+heardList\.value \? conversationCostIn\(heardList\.value, paneId\.value\) : null,\n\s+state\.value\?\.cost\?\.totalCostUSD,/);
 

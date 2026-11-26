@@ -179,13 +179,6 @@ export default {
       <i class="icon icon-chevron-end" />
     </button>
 
-    <span
-      v-if="hasItems"
-      class="dev-pager__label"
-    >
-      {{ text }}
-    </span>
-
     <slot name="end" />
   </div>
 </template>
@@ -297,25 +290,28 @@ export default {
 @media (max-width: 760px) {
   .dev-pager {
     flex-wrap: nowrap;
-    gap:       var(--dev-space-2);
+    gap:       var(--dev-space-3);
 
     &--pills { flex-wrap: wrap; }
 
     &__btn {
-      min-width:  40px !important;
-      height:     40px !important;
-      min-height: 40px !important;
-      padding:    0 8px !important;
+      min-width:  44px !important;
+      height:     44px !important;
+      min-height: 44px !important;
+      padding:    0 10px !important;
     }
 
     &__nums {
       flex: 1 1 0;
+      gap:  var(--dev-space-3);
     }
 
     &__num {
-      min-width:  36px !important;
-      height:     40px !important;
-      min-height: 40px !important;
+      min-width:  40px !important;
+      height:     44px !important;
+      min-height: 44px !important;
+      padding:    0 10px !important;
+      font-size:  13px;
     }
 
     &__label {

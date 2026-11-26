@@ -18,6 +18,9 @@ import AppIcon from './AppIcon.vue';
 import MediaViewer from './MediaViewer.vue';
 import { ghAssetUrl } from '../../reviews';
 import type { NoteMedia } from '../../focus-review';
+import {
+  Box, Divider, Row, Stack, UiBadge, UiCode, UiHeading, UiText,
+} from '../../ui';
 
 const props = withDefaults(defineProps<{
   pr: PrSummary;
@@ -43,11 +46,19 @@ const emit = defineEmits<{ (e: 'tick', n: number): void }>();
  * the body is drawn by a child that redraws on its own when the description changes - and every
  * redraw puts the boxes back to disabled.
  */
-const bodyEl = ref<HTMLElement | null>(null);
+const bodyEl = ref<HTMLElement | { $el?: HTMLElement } | null>(null);
 let watching: MutationObserver | null = null;
 
+function bodyDom(): HTMLElement | null {
+  const v = bodyEl.value;
+
+  return v && '$el' in v ? (v.$el ?? null) : (v as HTMLElement | null);
+}
+
 function boxes(): HTMLInputElement[] {
-  return bodyEl.value ? [...bodyEl.value.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')] : [];
+  const el = bodyDom();
+
+  return el ? [...el.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')] : [];
 }
 
 function liven(): void {
@@ -74,9 +85,11 @@ function onBodyClick(event: MouseEvent): void {
 
 onMounted(() => {
   liven();
-  if (props.live && bodyEl.value && typeof MutationObserver !== 'undefined') {
+  const el = bodyDom();
+
+  if (props.live && el && typeof MutationObserver !== 'undefined') {
     watching = new MutationObserver(() => liven());
-    watching.observe(bodyEl.value, { childList: true, subtree: true });
+    watching.observe(el, { childList: true, subtree: true });
   }
 });
 onBeforeUnmount(() => watching?.disconnect());
@@ -106,6 +119,13 @@ const badge = computed(() => {
   return { word: 'Open', tone: 'open' };
 });
 
+const BADGE_TONE: Record<string, string> = {
+  open:   'done',
+  draft:  'muted',
+  merged: 'asking',
+  closed: 'error',
+};
+
 /** What is standing in the way, when GitHub says something is. Nothing for a clean one. */
 const blocked = computed(() => {
   const state = String(props.pr.mergeableState || '').toLowerCase();
@@ -119,169 +139,61 @@ const blocked = computed(() => {
 </script>
 
 <template>
-  <article class="gh">
-    <header class="gh__head">
-      <span class="gh__badge" :class="`gh__badge--${ badge.tone }`">{{ badge.word }}</span>
-      <h3 class="gh__title">{{ pr.title }}</h3>
-    </header>
+  <Box as="article" fill>
+    <Stack gap="2" fill>
+      <Row gap="3" align="baseline">
+        <UiBadge :tone="BADGE_TONE[badge.tone]" size="xs">{{ badge.word }}</UiBadge>
+        <UiHeading :level="3">{{ pr.title }}</UiHeading>
+      </Row>
 
-    <!-- The line GitHub puts under the title: who, into what, from what. -->
-    <p class="gh__line">
-      <strong>{{ pr.author || 'somebody' }}</strong> wants to merge
-      <code class="gh__ref">{{ pr.headRef }}</code> into <code class="gh__ref">{{ pr.baseRef }}</code>
-    </p>
+      <!-- The line GitHub puts under the title: who, into what, from what. -->
+      <UiText as="p" size="sm" tone="muted">
+        <UiText weight="bold">{{ pr.author || 'somebody' }}</UiText> wants to merge
+        <UiCode>{{ pr.headRef }}</UiCode> into <UiCode>{{ pr.baseRef }}</UiCode>
+      </UiText>
 
-    <ul class="gh__marks">
-      <li class="gh__mark"><code>#{{ pr.number }}</code></li>
-      <li class="gh__mark">{{ pr.stat.files }} {{ pr.stat.files === 1 ? 'file' : 'files' }}</li>
-      <li class="gh__mark gh__mark--add">+{{ pr.stat.added }}</li>
-      <li class="gh__mark gh__mark--del">−{{ pr.stat.removed }}</li>
-      <li v-if="pr.approved" class="gh__mark gh__mark--ok">
-        <AppIcon name="check" :size="12" />
-        approved{{ pr.approvedBy.length ? ` by ${ pr.approvedBy.join(', ') }` : '' }}
-      </li>
-      <li v-if="blocked" class="gh__mark gh__mark--warn">
-        <AppIcon name="alert" :size="12" />
-        {{ blocked }}
-      </li>
-    </ul>
+      <Row gap="3" align="center" wrap>
+        <UiCode>#{{ pr.number }}</UiCode>
+        <UiText size="sm" tone="muted">{{ pr.stat.files }} {{ pr.stat.files === 1 ? 'file' : 'files' }}</UiText>
+        <UiText size="sm" tone="done">+{{ pr.stat.added }}</UiText>
+        <UiText size="sm" tone="error">−{{ pr.stat.removed }}</UiText>
+        <Row v-if="pr.approved" gap="1" align="center">
+          <AppIcon name="check" :size="12" />
+          <UiText size="sm" tone="done">approved{{ pr.approvedBy.length ? ` by ${ pr.approvedBy.join(', ') }` : '' }}</UiText>
+        </Row>
+        <Row v-if="blocked" gap="1" align="center">
+          <AppIcon name="alert" :size="12" />
+          <UiText size="sm" tone="attention">{{ blocked }}</UiText>
+        </Row>
+      </Row>
 
-    <!--
-      The description, as written.
+      <Divider />
 
-      Its own scroller: a pull request body on this repository is a filled-in template running
-      to several screens, and the tab it is in is one pane of a card.
-    -->
-    <!-- Through CommentBody, so a recording in the description is a player. See GithubIssue. -->
-    <div
-      v-if="pr.body"
-      ref="bodyEl"
-      class="gh__body"
-      :class="{ 'gh__body--live': live }"
-      @click="onBodyClick"
-    >
-      <CommentBody :body="pr.body" :asset-url="ghAssetUrl" @open="viewer = $event" />
-    </div>
-    <p v-else class="gh__none">No description.</p>
+      <!--
+        The description, as written.
 
-    <!-- Over the page, opened on the thumbnail that was clicked. See GithubIssue. -->
-    <MediaViewer
-      v-if="viewer"
-      :items="viewer.items"
-      :start="viewer.at"
-      @close="viewer = null"
-    />
-  </article>
+        Its own scroller: a pull request body on this repository is a filled-in template running
+        to several screens, and the tab it is in is one pane of a card.
+      -->
+      <!-- Through CommentBody, so a recording in the description is a player. See GithubIssue. -->
+      <Box
+        v-if="pr.body"
+        ref="bodyEl"
+        fill
+        scroll="both"
+        @click="onBodyClick"
+      >
+        <CommentBody :body="pr.body" :asset-url="ghAssetUrl" @open="viewer = $event" />
+      </Box>
+      <UiText v-else as="p" size="sm" tone="muted">No description.</UiText>
+
+      <!-- Over the page, opened on the thumbnail that was clicked. See GithubIssue. -->
+      <MediaViewer
+        v-if="viewer"
+        :items="viewer.items"
+        :start="viewer.at"
+        @close="viewer = null"
+      />
+    </Stack>
+  </Box>
 </template>
-
-<style scoped>
-.gh {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-  flex: 1 1 auto;
-  min-height: 0;
-  min-width: 0;
-}
-
-.gh__head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--s3);
-  flex: 0 0 auto;
-  min-width: 0;
-}
-
-/* The pill GitHub leads with, in the colours it uses for the four endings. */
-.gh__badge {
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-  padding: 2px var(--s3);
-  border: 1px solid currentcolor;
-  border-radius: var(--r-pill);
-  font-size: var(--t-xs, 11px);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.gh__badge--open { color: var(--ok, #3fb950); }
-.gh__badge--draft { color: var(--text-muted); }
-.gh__badge--merged { color: var(--kind, #a371f7); }
-.gh__badge--closed { color: var(--danger, #f85149); }
-
-.gh__title {
-  margin: 0;
-  color: var(--text);
-  font-size: var(--t-md);
-  font-weight: 600;
-  /* Two lines at most: the body under it is the thing to read. */
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-}
-
-.gh__line {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--t-sm);
-}
-
-.gh__ref {
-  padding: 1px 5px;
-  border-radius: var(--r-sm);
-  background: var(--surface-sunk);
-  font-family: var(--mono);
-  font-size: 11px;
-}
-
-.gh__marks {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s3);
-  flex: 0 0 auto;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  color: var(--text-faint);
-  font-size: var(--t-sm);
-}
-
-.gh__mark {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-variant-numeric: tabular-nums;
-}
-
-.gh__mark code {
-  font-family: var(--mono);
-  font-size: 11px;
-}
-
-.gh__mark--add { color: var(--ok, #3fb950); }
-.gh__mark--del { color: var(--danger, #f85149); }
-.gh__mark--ok { color: var(--ok, #3fb950); }
-.gh__mark--warn { color: var(--warning, #d29922); }
-
-.gh__body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
-  padding-top: var(--s2);
-  border-top: 1px solid var(--border);
-}
-
-.gh__body--live :deep(input[type="checkbox"]) { cursor: pointer; }
-.gh__body--live :deep(.gh__box--waiting) { opacity: 0.6; }
-
-.gh__none {
-  margin: 0;
-  padding-top: var(--s2);
-  border-top: 1px solid var(--border);
-  color: var(--text-faint);
-  font-size: var(--t-sm);
-}
-</style>

@@ -10,6 +10,7 @@ import {
 import { substitute } from '../render';
 import { dumpTemplate } from '../import-resource';
 import { note } from '../dev-log.mjs';
+import { Box, UiIconButton } from '../ui';
 
 /**
  * "Allow editing in installation" switches, laid over Rancher's own resource edit form.
@@ -31,6 +32,8 @@ import { note } from '../dev-log.mjs';
 export default {
   name: 'PageMarks',
 
+  components: { Box, UiIconButton },
+
   data() {
     return {
       // { id, path, templateName, on, top, left, visible }
@@ -41,6 +44,7 @@ export default {
   mounted() {
     // Non-reactive bookkeeping: DOM nodes and models do not belong in Vue's reactivity.
     this.markEls = new Map();
+    this.markBtnEls = new Map();
     this.pageKey = '';
     this.probed = false;
     this.probing = false;
@@ -71,8 +75,19 @@ export default {
     reset() {
       this.marks = [];
       this.markEls = new Map();
+      this.markBtnEls = new Map();
       this.probed = false;
       this.lastCount = -1;
+    },
+
+    setMarkRef(id, el) {
+      const dom = el?.$el || el;
+
+      if (dom) {
+        this.markBtnEls.set(id, dom);
+      } else {
+        this.markBtnEls.delete(id);
+      }
     },
 
     tick() {
@@ -227,6 +242,15 @@ export default {
           mark.top = top;
           mark.left = left;
         }
+
+        const btn = this.markBtnEls.get(mark.id);
+
+        if (btn && visible) {
+          btn.style.position = 'fixed';
+          btn.style.zIndex = '100';
+          btn.style.top = `${ top }px`;
+          btn.style.left = `${ left }px`;
+        }
       });
     },
 
@@ -257,51 +281,19 @@ export default {
 </script>
 
 <template>
-  <div class="ap-page-marks">
-    <button
+  <Box>
+    <UiIconButton
       v-for="mark in marks"
       v-show="mark.visible"
       :key="mark.path"
-      type="button"
-      class="ap-page-marks__mark"
-      :class="{ 'ap-page-marks__mark--on': mark.on }"
-      :style="{ top: mark.top + 'px', left: mark.left + 'px' }"
+      :ref="(el) => setMarkRef(mark.id, el)"
+      :icon="mark.on ? 'icon-checkmark' : 'icon-plus'"
+      :tone="mark.on ? 'accent' : 'muted'"
+      size="sm"
       :title="t('appsPlus.pageMarks.toggle') + ' — ' + mark.path"
       :aria-label="t('appsPlus.pageMarks.toggle') + ' ' + mark.path"
       :aria-pressed="mark.on"
       @click="toggle(mark)"
-    >
-      <i
-        class="icon"
-        :class="mark.on ? 'icon-checkmark' : 'icon-plus'"
-      />
-    </button>
-  </div>
+    />
+  </Box>
 </template>
-
-<style lang="scss" scoped>
-// The same visual language as the drawer's Customizable switch: a small square that is a plus
-// until it is a checkmark, sitting on the input's top-right corner, over the border.
-.ap-page-marks__mark {
-  position:      fixed;
-  z-index:       100;
-  width:         22px;
-  height:        22px;
-  padding:       0;
-  border:        1px solid var(--border);
-  border-radius: var(--dev-r-ctl);
-  background:    var(--body-bg);
-  color:         var(--muted);
-  cursor:        pointer;
-  line-height:   1;
-
-  &--on {
-    color:        var(--primary);
-    border-color: var(--primary);
-  }
-
-  &:hover {
-    border-color: var(--primary);
-  }
-}
-</style>

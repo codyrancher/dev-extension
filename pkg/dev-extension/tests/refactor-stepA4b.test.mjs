@@ -1167,7 +1167,7 @@ test('a workspace page\'s new, rename and close controls carry stable test ids',
   const rail = read('components/WorkspaceRail.vue');
   const tab = read('components/tabbed/ConversationTab.vue');
 
-  assert.match(rail, /class="workspace-rail__new-split"\n\s+label="New conversation"\n\s+testid="dev-conversation-new"/);
+  assert.match(rail, /<SplitButton\n\s+label="New conversation"\n\s+testid="dev-conversation-new"/);
   assert.match(rail, /testid="dev-conversation-new-phone"/);
   assert.match(rail, /data-testid="dev-conversation-new-first"/);
   assert.match(read('components/SplitButton.vue'), /:data-testid="testid \|\| null"/);

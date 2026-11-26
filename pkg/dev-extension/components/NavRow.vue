@@ -11,8 +11,12 @@
 // `tall` is about the second line rather than about the content: a row that will have a detail
 // line keeps the height for it from the moment it appears, so the name does not jump down when
 // the status finally loads.
+import { UiNavItem } from '../ui';
+
 export default {
   name: 'NavRow',
+
+  components: { UiNavItem },
 
   props: {
     /** What the row is: a div, or a link/button when the whole row is pressable. */
@@ -40,102 +44,32 @@ export default {
 </script>
 
 <template>
-  <component
-    :is="tag"
-    class="dev-nav-row"
-    :class="{ 'dev-nav-row--tall': tall, 'dev-nav-row--current': current, 'dev-nav-row--pressable': tag !== 'div' }"
+  <UiNavItem
+    :as="tag"
     :to="to"
-    :type="tag === 'button' ? 'button' : null"
+    :tall="tall"
+    :current="current"
   >
-    <span class="dev-nav-row__glyph"><slot name="glyph" /></span>
-    <span class="dev-nav-row__text">
-      <span class="dev-nav-row__name"><slot name="name" /></span>
-      <span
-        v-if="tall || $slots.detail"
-        class="dev-nav-row__detail"
-      ><slot name="detail" /></span>
-    </span>
-    <span
+    <template
+      v-if="$slots.glyph"
+      #glyph
+    >
+      <slot name="glyph" />
+    </template>
+    <template #name>
+      <slot name="name" />
+    </template>
+    <template
+      v-if="tall || $slots.detail"
+      #detail
+    >
+      <slot name="detail" />
+    </template>
+    <template
       v-if="$slots.trail"
-      class="dev-nav-row__trail"
-    ><slot name="trail" /></span>
-  </component>
+      #trail
+    >
+      <slot name="trail" />
+    </template>
+  </UiNavItem>
 </template>
-
-<style lang="scss" scoped>
-  .dev-nav-row {
-    display:         flex;
-    align-items:     center;
-    box-sizing:      border-box;
-    width:           100%;
-    min-height:      var(--dev-row);
-    margin:          0;
-    padding:         0 var(--dev-nav-pad-r) 0 var(--dev-nav-pad-l);
-    border:          none;
-    background:      transparent;
-    color:           var(--body-text);
-    font-family:     inherit;
-    font-size:       14px;
-    line-height:     16px;
-    text-align:      left;
-    text-decoration: none;
-
-    &--tall { min-height: var(--dev-row-tall); }
-
-    &--pressable {
-      appearance: none;
-      cursor:     pointer;
-
-      &:hover,
-      &:focus { text-decoration: none; }
-    }
-
-    &--current { font-weight: 600; }
-
-    // Centered in the shared leading glyph rail so status dots share one vertical centerline.
-    &__glyph {
-      display:         inline-flex;
-      align-items:     center;
-      justify-content: center;
-      flex:            0 0 var(--dev-row-glyph);
-      width:           var(--dev-row-glyph);
-      margin-right:    var(--dev-nav-gap);
-
-      .icon-dot { font-size: 8px; line-height: 1; }
-    }
-
-    &__text {
-      display:        flex;
-      flex-direction: column;
-      flex:           1 1 auto;
-      min-width:      0;
-      line-height:    1.25;
-    }
-
-    &__name {
-      overflow:      hidden;
-      text-overflow: ellipsis;
-      white-space:   nowrap;
-    }
-
-    &__detail {
-      display:       flex;
-      align-items:   center;
-      gap:           5px;
-      min-height:    13px;
-      overflow:      hidden;
-      text-overflow: ellipsis;
-      white-space:   nowrap;
-      color:         var(--muted);
-      font-size:     11px;
-      line-height:   1;
-    }
-
-    &__trail {
-      display:     flex;
-      align-items: center;
-      flex:        0 0 auto;
-      gap:         2px;
-    }
-  }
-</style>

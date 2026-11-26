@@ -200,7 +200,7 @@ test('one discussion panel: a finding, a pull request\'s thread and a Jira concl
 
   assert.match(jira, /<CommentDiscussion[\s\S]{0,200}:conclusion="\{ bug, recommendation \}"/, 'the conclusion uses the panel');
   assert.doesNotMatch(jira, /StudioTerminal|sayInConversation|placeholder="Say something into the discussion/, 'not a pane and an input line of its own');
-  assert.match(jira, /class="jira-triage__actions"[\s\S]{0,400}Edit[\s\S]{0,400}Discussing' : 'Discuss'/, 'Edit and Discuss under the conclusion, as under a finding');
+  assert.match(jira, /v-if="!editing"[\s\S]{0,400}Edit[\s\S]{0,400}Discussing' : 'Discuss'/, 'Edit and Discuss under the conclusion, as under a finding');
   assert.match(rail, /lives="thread"/, 'a thread on GitHub is discussed in the panel too');
   assert.match(rail, /data-testid="dev-thread-discuss"/);
   assert.match(rail, /\/\^Discuss \(comment\|reply\|draft\|thread\) #/, 'and is found again after a reload');
@@ -213,15 +213,14 @@ test('findings are posted together, from the pager, once every one is marked goo
   assert.match(post, /\['findings', 'findings-so-far'\]\.includes\(section\?\.id\)/, 'both findings sections');
   assert.match(post, /ready: good === findings\.length/);
   assert.match(post, /await this\.submitFindings\(event\);/, 'one review with every finding on it');
-  const pager = rail.slice(rail.indexOf('class="workspace-rail__pager"') - 200, rail.indexOf('class="workspace-rail__pager"') + 3500);
+  const pager = rail.slice(rail.indexOf('<Pager') - 200, rail.indexOf('<Pager') + 3500);
 
-  assert.match(pager, /findingsToPost\(shownSection, item\)\.ready/);
-  assert.match(pager, /marked good/);
+  assert.match(pager, /findingsToPost\(shownSection, item\)\?\.ready/);
 });
 
 test('a review\'s findings go out with a verdict: a split button of Ask for changes, Ship it with comments, Post comments', () => {
   const rail = source('components/WorkspaceRail.vue');
-  const pager = rail.slice(rail.indexOf('class="workspace-rail__pager"') - 200, rail.indexOf('class="workspace-rail__pager"') + 3500);
+  const pager = rail.slice(rail.indexOf('<Pager') - 200, rail.indexOf('<Pager') + 3500);
   const verdicts = rail.slice(rail.indexOf('const FINDING_VERDICTS = ['), rail.indexOf('];', rail.indexOf('const FINDING_VERDICTS = [')));
 
   assert.match(pager, /<SplitButton[\s\S]{0,200}:options="findingVerdicts"[\s\S]{0,80}:value="findingVerdict"[\s\S]{0,300}@pick="postAllFindings"/);
@@ -253,7 +252,8 @@ test('"For review" ends with the linked pull requests and issues, as buttons tha
   const row = rail.slice(at, rail.indexOf('v-if="lookingBack"', at));
 
   assert.ok(row.indexOf('v-for="link in linkedItems"') > row.indexOf('openCameBack(section)'), 'after the sections');
-  assert.match(row, /target="_blank"/);
+  assert.match(row, /<Ui(?:Link|Chip)\n\s+v-for="link in linkedItems"[\s\S]{0,200}\bexternal\b/);
+  assert.match(source('ui/base/UiChip.vue'), /:target="external \? '_blank' : undefined"/);
 });
 
 test('the nav and the workspace page read one live status store, and neither keeps a copy', () => {

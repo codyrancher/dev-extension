@@ -6,15 +6,18 @@
  * message did not fit. Read fresh when it opens (WorkspaceRail's openApproval); the words are GitHub
  * markdown, drawn as the pull request panel draws a comment (renderMd escapes any HTML in them).
  */
-import DevModal from './DevModal.vue';
-import { Banner } from '@components/Banner';
+import {
+  Box, Card, Row, Stack, UiBanner, UiButton, UiIcon, UiLink, UiModal, UiSpinner, UiText,
+} from '../ui';
 import { renderMd } from './pr/diff';
 import { stamp } from '../automations';
 
 export default {
   name: 'ApprovalDetails',
 
-  components: { DevModal, Banner },
+  components: {
+    Box, Card, Row, Stack, UiBanner, UiButton, UiIcon, UiLink, UiModal, UiSpinner, UiText,
+  },
 
   props: {
     /** approvalsOf's answer, newest first: `{ author, body, url, at }`. */
@@ -44,122 +47,97 @@ export default {
 </script>
 
 <template>
-  <DevModal
+  <UiModal
     title="Approved"
     size="medium"
     data-testid="approval-details"
     @close="$emit('close')"
   >
-    <div class="approval-details">
-      <p
+    <Stack gap="4">
+      <UiSpinner
         v-if="loading && !approvals.length"
-        class="text-muted"
-      >
-        <i class="icon icon-spinner icon-spin" /> Reading the approvals…
-      </p>
-      <Banner
+        size="sm"
+        label="Reading the approvals…"
+      />
+      <UiBanner
         v-if="error"
         color="error"
         :label="error"
       />
-      <p
+      <UiText
         v-if="!loading && !error && !approvals.length"
-        class="text-muted"
+        as="p"
+        tone="muted"
       >
         GitHub lists no approval on this pull request now.
-        <a
+        <UiLink
           v-if="prUrl"
           :href="prUrl"
-          target="_blank"
-          rel="noopener noreferrer"
-        >Open the pull request <i class="icon icon-external-link" /></a>
-      </p>
-      <article
+          external
+        >
+          Open the pull request <UiIcon
+            name="icon-external-link"
+            size="xs"
+          />
+        </UiLink>
+      </UiText>
+      <Card
         v-for="approval in approvals"
         :key="approval.url || approval.at"
-        class="approval-details__item"
+        as="article"
+        pad="3"
+        gap="2"
         data-testid="approval-details-item"
       >
-        <!-- A div, not a <header>: Rancher's globals lay every header out as a grid across the width. -->
-        <div class="approval-details__head">
-          <strong>{{ approval.author || 'Somebody' }}</strong> approved
-          <span
+        <Row
+          gap="2"
+          align="baseline"
+          wrap
+        >
+          <UiText weight="bold">
+            {{ approval.author || 'Somebody' }}
+          </UiText>
+          <UiText>approved</UiText>
+          <UiText
             v-if="approval.at"
-            class="text-muted"
-          >{{ stamp(approval.at) }}</span>
-        </div>
+            tone="muted"
+          >
+            {{ stamp(approval.at) }}
+          </UiText>
+        </Row>
         <!-- eslint-disable vue/no-v-html -->
-        <div
+        <Box
           v-if="approval.body"
-          class="approval-details__body"
           v-html="renderMd(approval.body)"
         />
         <!-- eslint-enable vue/no-v-html -->
-        <p
+        <UiText
           v-else
-          class="text-muted approval-details__none"
+          as="p"
+          tone="muted"
         >
           No message.
-        </p>
-        <a
+        </UiText>
+        <UiLink
           v-if="approval.url"
           :href="approval.url"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="approval-details__link"
-        >Open the approval on GitHub <i class="icon icon-external-link" /></a>
-      </article>
-    </div>
+          external
+        >
+          Open the approval on GitHub <UiIcon
+            name="icon-external-link"
+            size="xs"
+          />
+        </UiLink>
+      </Card>
+    </Stack>
     <template #footer>
-      <button
-        type="button"
-        class="btn role-secondary"
+      <UiButton
+        variant="secondary"
         data-testid="approval-details-close"
         @click="$emit('close')"
       >
         Close
-      </button>
+      </UiButton>
     </template>
-  </DevModal>
+  </UiModal>
 </template>
-
-<style lang="scss" scoped>
-.approval-details {
-  display:        flex;
-  flex-direction: column;
-  gap:            var(--dev-space-4, 12px);
-
-  p { margin: 0; }
-
-  &__item {
-    display:        flex;
-    flex-direction: column;
-    gap:            var(--dev-space-2, 6px);
-    padding:        var(--dev-space-3, 8px) var(--dev-space-4, 12px);
-    border:         1px solid var(--border);
-    border-radius:  var(--r-md);
-  }
-
-  &__head {
-    display:     flex;
-    flex-wrap:   wrap;
-    align-items: baseline;
-    gap:         0 6px;
-  }
-
-  &__body {
-    overflow-wrap: anywhere;
-    line-height:   1.5;
-
-    :deep(p) { margin: 0 0 var(--dev-space-2, 6px); }
-    :deep(p:last-child) { margin-bottom: 0; }
-    :deep(pre) { overflow-x: auto; }
-    :deep(img) { max-width: 100%; }
-  }
-
-  &__link {
-    align-self: flex-start;
-    font-size:  13px;
-  }
-}
-</style>

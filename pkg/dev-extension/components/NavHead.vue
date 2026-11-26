@@ -12,12 +12,24 @@
 // The rule above a section is not this component's: it depends on what the section sits under,
 // not on what it is, so a section that needs one draws it itself.
 import BrandImage from '@shell/components/BrandImage';
-import SplitButton from './SplitButton.vue';
+import {
+  UiIcon, UiIconButton, UiLink, UiNavItem, UiSplitButton, UiText,
+} from '../ui';
+
+const TONE_MAP = {
+  warning: 'attention',
+  error:   'error',
+  success: 'done',
+  info:    'accent',
+  muted:   'muted',
+};
 
 export default {
   name: 'NavHead',
 
-  components: { BrandImage, SplitButton },
+  components: {
+    BrandImage, UiIcon, UiIconButton, UiLink, UiNavItem, UiSplitButton, UiText,
+  },
 
   props: {
     /** The section's name. Empty draws the row with only its glyph and its control. */
@@ -69,145 +81,78 @@ export default {
   },
 
   emits: ['create'],
+
+  computed: {
+    headTone() {
+      return TONE_MAP[this.tone] || 'default';
+    },
+  },
 };
 </script>
 
 <template>
-  <div class="dev-nav-head">
-    <BrandImage
-      v-if="logo"
-      class="dev-nav-head__glyph dev-nav-head__logo"
-      :file-name="logo"
-    />
-    <i
-      v-else-if="icon"
-      class="dev-nav-head__glyph icon"
-      :class="icon"
-    />
-    <span
-      class="dev-nav-head__label"
-      :class="tone ? `text-${ tone }` : ''"
-    >{{ label }}</span>
-    <!-- Anything the section wants between its name and its create control. -->
-    <slot />
-    <SplitButton
-      v-if="createLabel && createOptions.length"
-      class="dev-nav-head__split"
-      main-class="dev-nav-head__add"
-      :label="createLabel"
-      :value="createValue"
-      :options="createOptions"
-      @pick="$emit('create', $event)"
-    ><i class="icon icon-plus" /></SplitButton>
-    <component
-      :is="createTo ? 'router-link' : 'button'"
-      v-else-if="createLabel"
-      class="dev-nav-head__add"
-      :to="createTo"
-      :type="createTo ? null : 'button'"
-      :title="createLabel"
-      :aria-label="createLabel"
-      @click="createTo ? null : $emit('create')"
-    ><i class="icon icon-plus" /></component>
-  </div>
+  <UiNavItem as="div">
+    <template
+      v-if="logo || icon"
+      #glyph
+    >
+      <BrandImage
+        v-if="logo"
+        :file-name="logo"
+      />
+      <UiIcon
+        v-else-if="icon"
+        :name="icon"
+        size="sm"
+        tone="accent"
+      />
+    </template>
+    <template #name>
+      <UiText
+        size="xs"
+        weight="semibold"
+        :tone="headTone"
+        uppercase
+        truncate
+      >
+        {{ label }}
+      </UiText>
+    </template>
+    <template
+      v-if="$slots.default || createLabel"
+      #trail
+    >
+      <slot />
+      <UiSplitButton
+        v-if="createLabel && createOptions.length"
+        :label="createLabel"
+        :value="createValue"
+        :options="createOptions"
+        @pick="$emit('create', $event)"
+      >
+        <UiIcon
+          name="icon-plus"
+          size="xs"
+        />
+      </UiSplitButton>
+      <UiLink
+        v-else-if="createLabel && createTo"
+        :to="createTo"
+        :title="createLabel"
+        :aria-label="createLabel"
+      >
+        <UiIcon
+          name="icon-plus"
+          size="sm"
+        />
+      </UiLink>
+      <UiIconButton
+        v-else-if="createLabel"
+        icon="icon-plus"
+        size="sm"
+        :aria-label="createLabel"
+        @click="$emit('create')"
+      />
+    </template>
+  </UiNavItem>
 </template>
-
-<style lang="scss" scoped>
-  .dev-nav-head {
-    display:     flex;
-    align-items: center;
-    // The same row box as everything else in the column, and kept: in the sidebar's column a heading
-    // could shrink to its 20px + button, which then touched the rule above it. See NavRow and
-    // design/tokens.css.
-    flex:        0 0 auto;
-    height:      var(--dev-row);
-    // The right side clear of the column's edge and of the list's scrollbar under it.
-    padding:     0 var(--dev-nav-pad-r) 0 var(--dev-nav-pad-l);
-
-    // Centered in the shared leading glyph rail so section icons share a centerline with status dots.
-    &__glyph {
-      display:         inline-flex;
-      align-items:     center;
-      justify-content: center;
-      flex:            0 0 var(--dev-row-glyph);
-      width:           var(--dev-row-glyph);
-      margin-right:    var(--dev-nav-gap);
-      color:           var(--dev-accent);
-      font-size:       14px;
-    }
-
-    &__logo {
-      height:     14px;
-      object-fit: contain;
-    }
-
-    &__label {
-      flex:            1 1 auto;
-      min-width:       0;
-      overflow:        hidden;
-      color:           var(--body-text);
-      font-size:       12px;
-      font-weight:     600;
-      letter-spacing:  0.05em;
-      text-transform:  uppercase;
-      text-overflow:   ellipsis;
-      white-space:     nowrap;
-      text-decoration: none;
-    }
-
-    // The split button's box: layout only, because `__add` below is 20px square and a wrapper
-  // wearing that would have to hold two buttons in one button's width.
-  &__split {
-    flex:        0 0 auto;
-    margin-left: var(--dev-space-3);
-
-    // The caret matches the press beside it rather than the menu it opens.
-    :deep(.split-btn__more) {
-      height:        20px;
-      border-color:  var(--border);
-      border-radius: 0 var(--dev-r-ctl) var(--dev-r-ctl) 0;
-    }
-
-    :deep(.dev-nav-head__add) {
-      margin-left: 0;
-      border:      1px solid var(--border);
-    }
-  }
-
-    // Borderless ghost icon button matching the other trailing actions in the nav (search/clear,
-    // dismiss, rename) so the entire right rail reads as one quiet column of controls.
-    &__add {
-      flex:            0 0 var(--dev-nav-action);
-      margin:          0 0 0 var(--dev-nav-gap);
-      display:         inline-flex;
-      align-items:     center;
-      justify-content: center;
-      box-sizing:      border-box;
-      width:           var(--dev-nav-action);
-      height:          var(--dev-nav-action);
-      min-height:      0;
-      padding:         0;
-      border:          none;
-      border-radius:   var(--dev-r-ctl);
-      background:      transparent;
-      color:           var(--muted);
-      line-height:     1;
-      text-decoration: none;
-      cursor:          pointer;
-      transition:      background 0.12s ease, color 0.12s ease;
-
-      .icon {
-        margin:      0;
-        font-size:   13px;
-        line-height: 1;
-      }
-
-      &:hover,
-      &:focus-visible {
-        color:           var(--dev-accent);
-        background:      var(--nav-hover, var(--accent-btn));
-        text-decoration: none;
-      }
-    }
-  }
-</style>

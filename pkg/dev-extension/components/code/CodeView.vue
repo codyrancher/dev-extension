@@ -31,6 +31,9 @@
  */
 import { computed } from 'vue';
 import AppIcon from '../focus/AppIcon.vue';
+import {
+  Box, Divider, Row, Stack, UiButton, UiCode, UiText,
+} from '../../ui';
 import type { CodeRow } from './rows';
 
 const props = withDefaults(defineProps<{
@@ -104,236 +107,83 @@ defineExpose({
 </script>
 
 <template>
-  <div
-    class="cv"
-    :class="{ 'cv--pickable': selectable, 'cv--wrap': wrap, 'cv--one-side': !twoSided }"
-  >
+  <Box bordered radius="ctl" tone="sunk">
     <!-- A heading, only where there is a heading. See the note at the top of this file. -->
-    <header v-if="label || $slots.head" class="cv__head">
-      <code v-if="label" class="cv__label" :class="{ 'cv__label--path': label.includes('/') }">{{ label }}</code>
+    <template v-if="label || $slots.head">
+      <Box pad="2" tone="raised">
+        <Row gap="2" align="center">
+          <UiCode v-if="label">{{ label }}</UiCode>
 
-      <!--
-        What the caller has to say about this panel, said on the panel's own bar.
+          <!--
+            What the caller has to say about this panel, said on the panel's own bar.
 
-        Every surface that draws a hunk was also drawing a line above it - the path in
-        ReviewPass, `@@ -12,7 +12,9 @@` in ChangeSet - which is a second header for one thing and,
-        on a 142px pane, 26px of the code's height spent on a label the panel could carry itself.
-      -->
-      <slot name="head" />
-    </header>
+            Every surface that draws a hunk was also drawing a line above it - the path in
+            ReviewPass, `@@ -12,7 +12,9 @@` in ChangeSet - which is a second header for one thing and,
+            on a 142px pane, 26px of the code's height spent on a label the panel could carry itself.
+          -->
+          <slot name="head" />
+        </Row>
+      </Box>
+      <Divider />
+    </template>
 
-    <div class="cv__rows">
+    <Stack gap="1">
       <template v-for="(row, i) in rows" :key="i">
-        <div
-          class="cv__row"
-          :class="[`cv__row--${ row.kind }`, { 'cv__row--picked': inPick(i), 'cv__row--first': inPick(i) && !inPick(i - 1), 'cv__row--last': inPick(i) && !inPick(i + 1) }]"
+        <Box
+          :tone="inPick(i) ? 'raised' : 'transparent'"
+          :data-cv-first="inPick(i) && !inPick(i - 1) ? 'true' : undefined"
           :role="selectable ? 'button' : undefined"
           :tabindex="selectable && row.kind !== 'hunk' ? 0 : undefined"
           @click="onClick($event, i)"
           @keydown.enter.prevent="onClick($event as unknown as MouseEvent, i)"
         >
-          <template v-if="row.kind === 'hunk' || row.kind === 'expand'">
+          <Box v-if="row.kind === 'hunk' || row.kind === 'expand'" pad="1" tone="raised">
             <!-- eslint-disable-next-line vue/no-v-html -- escaped by whoever highlighted it. -->
-            <span v-if="row.html" class="cv__span" v-html="row.html" />
-            <span v-else class="cv__span">{{ row.text }}</span>
-          </template>
-          <template v-else>
-            <span v-if="twoSided" class="cv__no">{{ row.old ?? '' }}</span>
-            <span class="cv__no">{{ row.new ?? row.old ?? '' }}</span>
-            <span class="cv__sign">{{ sign(row) }}</span>
+            <UiText v-if="row.html" size="xs" tone="muted" mono v-html="row.html" />
+            <UiText v-else size="xs" tone="muted" mono>{{ row.text }}</UiText>
+          </Box>
+          <Row v-else gap="2" align="start">
+            <UiText v-if="twoSided" size="xs" tone="muted" mono>{{ row.old ?? '' }}</UiText>
+            <UiText size="xs" tone="muted" mono>{{ row.new ?? row.old ?? '' }}</UiText>
+            <UiText
+              size="xs"
+              :tone="row.kind === 'add' ? 'done' : row.kind === 'del' ? 'error' : 'muted'"
+              mono
+            >{{ sign(row) }}</UiText>
             <!-- eslint-disable-next-line vue/no-v-html -- highlightLines escapes before it marks up. -->
-            <code v-if="row.html" class="cv__text" v-html="row.html" />
-            <code v-else class="cv__text">{{ row.text }}</code>
-          </template>
-        </div>
+            <UiText
+              v-if="row.html"
+              size="sm"
+              :tone="row.kind === 'add' ? 'done' : row.kind === 'del' ? 'error' : 'default'"
+              mono
+              v-html="row.html"
+            />
+            <UiText
+              v-else
+              size="sm"
+              :tone="row.kind === 'add' ? 'done' : row.kind === 'del' ? 'error' : 'default'"
+              mono
+            >{{ row.text }}</UiText>
+          </Row>
+        </Box>
 
         <!-- Anything anchored to this line: a question asked about it, a composer, an answer. -->
         <slot name="after" :row="row" :index="i" />
       </template>
 
       <!-- The last row of the hunk, in the hunk row's own treatment: the rest of the file. -->
-      <button
+      <UiButton
         v-if="expandable"
-        type="button"
-        class="cv__row cv__row--out"
+        variant="link"
+        size="small"
         :title="expandLabel"
         @click="emit('expand')"
       >
-        <span class="cv__span cv__span--out">
+        <Row gap="1" align="center">
           <AppIcon name="chevron-down" :size="12" />
-          {{ expandLabel }}
-        </span>
-      </button>
-    </div>
-  </div>
+          <UiText size="xs" tone="muted">{{ expandLabel }}</UiText>
+        </Row>
+      </UiButton>
+    </Stack>
+  </Box>
 </template>
-
-<style scoped>
-.cv {
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--surface-sunk);
-  font-family: var(--mono);
-  font-size: var(--t-sm);
-  line-height: 1.55;
-  overflow: hidden;
-}
-
-.cv__head {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  padding: 3px var(--s2) 3px var(--s3);
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-raised);
-}
-
-.cv__label {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text-muted);
-  font-size: var(--t-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/*
- * A path is identified by its end, so the end is what survives the clip.
- *
- * The `rtl` trick `.detail__path` used before this bar took the path off its own line, and only
- * for a label with a slash in it: `@@ -12,7 +12,9 @@` is not a path, and `rtl` reorders its signs.
- */
-.cv__label--path {
-  direction: rtl;
-  text-align: left;
-}
-
-/*
- * The way out of a hunk: the hunk's last row, at the height everything you press here is.
- *
- * It was a 22px chip in a header - two thirds of the 32px floor the view sets for itself, and the
- * header it was floated into was an empty 39px band on every diff card in the deck. A row costs
- * the hunk its own height and nothing above the code.
- */
-.cv__row--out {
-  width: 100%;
-  min-height: var(--control-h);
-  border: 0;
-  background: none;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.cv__span--out {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: var(--control-h);
-  color: var(--text-muted);
-  font-family: var(--font);
-}
-
-.cv__row--out:hover .cv__span--out { background: var(--surface); color: var(--text); }
-
-.cv__row {
-  display: grid;
-  /* Old gutter, new gutter, sign, code. The first is dropped for a file, which has one set. */
-  grid-template-columns: 44px 44px 16px minmax(0, 1fr);
-  /*
-   * The gutters sit at the top of the row they number rather than centring in it, because a
-   * wrapped line is four rows tall and a number floating in the middle of it belongs to nothing.
-   */
-  align-items: start;
-  border: 0;
-  background: none;
-  text-align: left;
-}
-
-.cv--one-side .cv__row { grid-template-columns: 44px 16px minmax(0, 1fr); }
-
-/*
- * A line you can press is a control; a line you only read is text.
- *
- * `.cv__row` measured 20px across 753 instances in one walk of the deck, and the view's own floor
- * is 32px - but a diff at 32px a line is a third of the lines on screen, and reading the code is
- * what the component is for. So only the rows that are actually pickable grow: the padding makes
- * the whole row the target at 30px without changing the leading of the code inside it, and a
- * read-only diff keeps its density.
- */
-.cv--pickable .cv__row { padding-block: 5px; cursor: pointer; }
-.cv--pickable .cv__row:hover { background: color-mix(in srgb, var(--kind, var(--accent)) 7%, transparent); }
-.cv--pickable .cv__row:focus-visible { outline: 2px solid var(--kind, var(--accent)); outline-offset: -2px; }
-
-.cv__no {
-  padding-right: var(--s2);
-  color: var(--text-faint);
-  text-align: right;
-  user-select: none;
-}
-
-.cv__sign { color: var(--text-muted); text-align: center; user-select: none; }
-
-/*
- * The line is a `<code>`, and Rancher styles every `code` as an inline chip - `inline-block`, a
- * border, a fill, 5px of padding. Inside `.dev-root` something resets that; a CodeView teleported
- * to `<body>` with a DevModal (the rail's Pull request section) had none, and every line of the
- * diff came out as its own bordered box with the gutter out of line. So the reset is here, where
- * it holds wherever the view is drawn.
- */
-.cv__text {
-  display: block;
-  margin: 0;
-  padding: 0 var(--s3) 0 0;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  font: inherit;
-  color: var(--text-dim);
-  /*
-   * Wrapped, with the indentation of the lines that wrap preserved. `pre-wrap` keeps the leading
-   * whitespace that makes code readable; `anywhere` is what lets a 300-character string with no
-   * spaces in it break at all rather than forcing the column wider than the card.
-   */
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.cv:not(.cv--wrap) .cv__text { white-space: pre; overflow-x: auto; }
-
-/* A `@@` header or an expand control: the whole width, no numbers. */
-.cv__span {
-  grid-column: 1 / -1;
-  padding: 2px var(--s3);
-  background: var(--surface-raised);
-  color: var(--text-faint);
-  font-size: var(--t-xs);
-}
-
-/* The wash behind an added or removed line, mixed from the token rather than written out as
-   the same colour at 9% - which, being a literal, did not follow the light theme. */
-.cv__row--add { background: color-mix(in srgb, var(--success) 9%, transparent); }
-.cv__row--add .cv__sign,
-.cv__row--add .cv__text { color: color-mix(in srgb, var(--success) 45%, var(--text)); }
-.cv__row--del { background: color-mix(in srgb, var(--danger) 9%, transparent); }
-.cv__row--del .cv__sign,
-.cv__row--del .cv__text { color: color-mix(in srgb, var(--danger) 45%, var(--text)); }
-
-/* The run being pointed at, marked down its edge the way a selection is. */
-.cv__row--picked {
-  background: color-mix(in srgb, var(--kind, var(--accent)) 13%, transparent);
-  box-shadow: inset 3px 0 0 var(--kind, var(--accent));
-}
-
-.cv--pickable .cv__row--picked:hover { background: color-mix(in srgb, var(--kind, var(--accent)) 17%, transparent); }
-.cv__row--picked .cv__no { color: color-mix(in srgb, var(--kind, var(--accent)) 55%, var(--text-muted)); }
-</style>
-
-<!--
-  The tokens this component is written in, so it looks the same wherever it is used.
-
-  Unscoped and by `src`, because what it needs is a custom-property block on `.cv` and a scoped
-  style would stamp it with this component's own id. design/focus.css prefixes every other rule
-  with `.dev-focus`, so outside the deck this adds the token block and nothing more.
--->
-<style lang="css" src="../../design/focus.css"></style>

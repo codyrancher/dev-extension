@@ -16,6 +16,9 @@
  * an empty one. See `review-pass`, which drops Issue when the pull request names none.
  */
 import { ref, computed, watch } from 'vue';
+import {
+  Stack, UiTab, UiTabs,
+} from '../../ui';
 
 export interface CardTab {
   /** Matches the slot name. */
@@ -35,13 +38,6 @@ const emit = defineEmits<{ (e: 'show', id: string): void }>();
 
 const on = ref(props.start || props.tabs[0]?.id || '');
 
-/*
- * A tab that stops existing gives the strip back to the first one.
- *
- * `tabs` is computed on the card - Issue appears only when the pull request names an issue, and
- * the artifacts it is read from arrive after the card is drawn. Without this, a card whose tabs
- * change under it keeps an `on` that matches nothing and draws no pane at all.
- */
 watch(() => props.tabs.map((tab) => tab.id).join(','), () => {
   if (!props.tabs.some((tab) => tab.id === on.value)) {
     on.value = props.tabs[0]?.id || '';
@@ -59,101 +55,24 @@ defineExpose({ show, shown });
 </script>
 
 <template>
-  <div class="tabs">
-    <!--
-      `role="tablist"` and the arrow keys that go with it: this is a tab strip in the sense the
-      platform means, and a keyboard should move along it without reaching for the pointer.
-    -->
-    <div class="tabs__strip" role="tablist">
-      <button
-        v-for="tab in tabs"
+  <Stack
+    gap="3"
+    fill
+  >
+    <UiTabs
+      :model-value="shown"
+      @update:model-value="show($event)"
+    >
+      <UiTab
+        v-for="(tab, idx) in tabs"
         :id="`tab-${ tab.id }`"
         :key="tab.id"
-        type="button"
-        role="tab"
-        class="tabs__tab"
-        :class="{ 'tabs__tab--on': tab.id === shown }"
-        :aria-selected="tab.id === shown ? 'true' : 'false'"
-        :tabindex="tab.id === shown ? 0 : -1"
-        @click="show(tab.id)"
+        :name="tab.id"
+        :label="tab.count != null ? `${ tab.label } ${ tab.count }` : tab.label"
+        :weight="tabs.length - idx"
       >
-        {{ tab.label }}
-        <span v-if="tab.count || tab.count === 0" class="tabs__count">{{ tab.count }}</span>
-      </button>
-    </div>
-
-    <!--
-      One pane, and the others not rendered at all.
-
-      `v-show` would keep every tab mounted, which for these panes means a diff and two bodies
-      of markdown laid out to be looked at one at a time. The cost of re-rendering one on each
-      press is less than the cost of three on every card the deck turns to.
-    -->
-    <div class="tabs__pane" role="tabpanel" :aria-labelledby="`tab-${ shown }`">
-      <slot :name="shown" />
-    </div>
-  </div>
+        <slot :name="tab.id" />
+      </UiTab>
+    </UiTabs>
+  </Stack>
 </template>
-
-<style scoped>
-.tabs {
-  display: flex;
-  flex-direction: column;
-  /* The body's whole height, so the pane below scrolls rather than the card growing. */
-  flex: 1 1 auto;
-  min-height: 0;
-  min-width: 0;
-}
-
-.tabs__strip {
-  display: flex;
-  align-items: center;
-  gap: var(--s1, 4px);
-  flex: 0 0 auto;
-  /* The rule runs the width of the body, and the tabs sit on it rather than above it. */
-  border-bottom: 1px solid var(--border);
-  margin-bottom: var(--s3);
-}
-
-.tabs__tab {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s2);
-  padding: var(--s2) var(--s3);
-  /* Space for the 2px marker below, so nothing moves when a tab becomes the one that is on. */
-  border: 0;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-  background: none;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: var(--t-sm);
-  cursor: pointer;
-  transition: color var(--fast), border-color var(--fast);
-}
-
-.tabs__tab:hover { color: var(--text); }
-
-.tabs__tab--on {
-  border-bottom-color: var(--kind, var(--accent));
-  color: var(--text);
-}
-
-/* The figures' font, so a count does not shift the label it sits beside as it changes. */
-.tabs__count {
-  color: var(--text-faint);
-  font-family: var(--mono);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-.tabs__tab--on .tabs__count { color: var(--text-muted); }
-
-.tabs__pane {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-  min-width: 0;
-}
-</style>

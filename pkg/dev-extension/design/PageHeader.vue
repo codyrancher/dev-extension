@@ -57,10 +57,9 @@ export default {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items:           center;
   gap:                   var(--dev-space-2) var(--dev-space-4);
-  // The height Rancher's own page headers have, so a page here starts its content where one of
-  // Rancher's would, with or without a button on the row.
-  min-height:            48px;
-  margin-bottom:         var(--dev-space-5);
+  // Align the page title vertically with the top row of the navigation column.
+  min-height:            var(--dev-row, 33px);
+  margin-bottom:         var(--dev-space-4);
 }
 
 .dev-page-header__title {
@@ -68,9 +67,11 @@ export default {
   grid-row:      1;
   display:       flex;
   align-items:   center;
-  min-height:    36px;
+  min-height:    26px;
   min-width:     0;
   margin:        0;
+  font-size:     20px;
+  line-height:   1.3;
   overflow-wrap: anywhere;
 }
 
