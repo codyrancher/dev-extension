@@ -1,0 +1,24 @@
+
+ ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   /workspaces/ws/dashboard
+
+
+❯ /login
+  ⎿  Login interrupted
+
+
+
+
+
+
+
+
+
+
+
+                                                    Not logged in · run /login
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

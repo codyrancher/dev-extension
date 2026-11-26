@@ -134,6 +134,12 @@ export default {
       default: '',
     },
 
+    /** Optional min-width constraint (e.g. '240px'). */
+    minWidth: {
+      type:    String,
+      default: '',
+    },
+
     /** Optional max-height constraint (e.g. '160px'). */
     maxHeight: {
       type:    String,
@@ -211,6 +217,9 @@ export default {
       }
       if (this.maxWidth) {
         style.maxWidth = this.maxWidth;
+      }
+      if (this.minWidth) {
+        style.minWidth = this.minWidth;
       }
       if (this.maxHeight) {
         style.maxHeight = this.maxHeight;

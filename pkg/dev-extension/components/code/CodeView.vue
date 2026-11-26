@@ -29,13 +29,20 @@
  * diff screenshots it read as a rendering failure. A header draws when there is a heading; the way
  * out of a hunk goes at the end of the hunk, which is where a diff puts it everywhere else.
  */
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import AppIcon from '../focus/AppIcon.vue';
 import {
   Box, Divider, Row, Stack, UiButton, UiCode, UiText,
 } from '../../ui';
+import { UiCodeLines } from '../../ui/code';
 import type { CodeRow } from './rows';
 
+/*
+ * The lines themselves are UiCodeLines (ui/code). The 0.3.861 migration took this component's
+ * styles out and drew each line as a row of UiText, which collapses whitespace: every diff in the
+ * extension lost its indentation, its add/remove wash and its syntax colours. The grid, the
+ * gutters and the colours are back in one primitive that keeps all three.
+ */
 const props = withDefaults(defineProps<{
   rows: CodeRow[];
   /** Pickable, for asking about a run of lines. */
@@ -50,23 +57,21 @@ const props = withDefaults(defineProps<{
   expandLabel?: string;
   /** A heading inside the frame: the path, usually. */
   label?: string;
+  /** No frame of its own, for a caller that draws one round it (a file's card in a diff). */
+  bare?: boolean;
+  /** The lines' accessible name, for a caller whose heading is outside the frame. Defaults to `label`. */
+  name?: string;
 }>(), {
-  wrap: true, selectable: false, picked: null, markLines: null, expandable: false, expandLabel: 'See the whole file', label: '',
+  wrap: true, selectable: false, picked: null, markLines: null, expandable: false, expandLabel: 'See the whole file', label: '', bare: false, name: '',
 });
 
 const emit = defineEmits<{
-  (e: 'pick', range: [number, number]): void;
+  /** `how.pointer`: picked with a press rather than a key. */
+  (e: 'pick', range: [number, number], how: { extend: boolean; pointer: boolean }): void;
   (e: 'expand'): void;
+  /** An `expand` row was pressed: the lines it stands for are the caller's to open, a chunk or `all` of them. */
+  (e: 'expand-row', index: number, row: CodeRow, how: 'more' | 'all'): void;
 }>();
-
-/**
- * Whether the old-side gutter is worth a column.
- *
- * A whole file has one set of numbers and a diff has two. Drawing both regardless put an empty
- * 44px column down the side of every file this has ever shown.
- */
-const twoSided = computed(() => props.rows.some((row) => row.old !== null && row.new !== null && row.old !== row.new)
-  || props.rows.some((row) => (row.old === null) !== (row.new === null)));
 
 const marked = computed<[number, number] | null>(() => {
   if (props.picked) {
@@ -82,32 +87,18 @@ const marked = computed<[number, number] | null>(() => {
   return first < 0 ? null : [first, last < 0 ? first : last];
 });
 
-/** In the picked run, or marked on its own. See CodeRow.marked. */
-const inPick = (i: number) => Boolean(props.rows[i]?.marked)
-  || Boolean(marked.value && i >= marked.value[0] && i <= marked.value[1]);
-
-const sign = (row: CodeRow) => (row.kind === 'add' ? '+' : row.kind === 'del' ? '−' : ' ');
-
-function onClick(event: MouseEvent, i: number) {
-  if (!props.selectable || props.rows[i]?.kind === 'hunk' || props.rows[i]?.kind === 'expand') {
-    return;
-  }
-  if (event.shiftKey && props.picked) {
-    emit('pick', [Math.min(props.picked[0], i), Math.max(props.picked[1], i)]);
-
-    return;
-  }
-  emit('pick', [i, i]);
-}
+const lines = ref<InstanceType<typeof UiCodeLines> | null>(null);
 
 defineExpose({
   /** Which row a line number is on, for a caller that wants to scroll to it. See FileModal. */
   rowFor: (line: number) => props.rows.findIndex((row) => row.new === line || row.old === line),
+  /** Put the keyboard on a row, after jumping to it. */
+  focusLine: (index: number) => (lines.value as unknown as { focusLine?: (i: number) => void } | null)?.focusLine?.(index),
 });
 </script>
 
 <template>
-  <Box bordered radius="ctl" tone="sunk">
+  <Box :bordered="!bare" :radius="bare ? 'none' : 'ctl'" :tone="bare ? 'transparent' : 'sunk'">
     <!-- A heading, only where there is a heading. See the note at the top of this file. -->
     <template v-if="label || $slots.head">
       <Box pad="2" tone="raised">
@@ -127,49 +118,22 @@ defineExpose({
       <Divider />
     </template>
 
-    <Stack gap="1">
-      <template v-for="(row, i) in rows" :key="i">
-        <Box
-          :tone="inPick(i) ? 'raised' : 'transparent'"
-          :data-cv-first="inPick(i) && !inPick(i - 1) ? 'true' : undefined"
-          :role="selectable ? 'button' : undefined"
-          :tabindex="selectable && row.kind !== 'hunk' ? 0 : undefined"
-          @click="onClick($event, i)"
-          @keydown.enter.prevent="onClick($event as unknown as MouseEvent, i)"
-        >
-          <Box v-if="row.kind === 'hunk' || row.kind === 'expand'" pad="1" tone="raised">
-            <!-- eslint-disable-next-line vue/no-v-html -- escaped by whoever highlighted it. -->
-            <UiText v-if="row.html" size="xs" tone="muted" mono v-html="row.html" />
-            <UiText v-else size="xs" tone="muted" mono>{{ row.text }}</UiText>
-          </Box>
-          <Row v-else gap="2" align="start">
-            <UiText v-if="twoSided" size="xs" tone="muted" mono>{{ row.old ?? '' }}</UiText>
-            <UiText size="xs" tone="muted" mono>{{ row.new ?? row.old ?? '' }}</UiText>
-            <UiText
-              size="xs"
-              :tone="row.kind === 'add' ? 'done' : row.kind === 'del' ? 'error' : 'muted'"
-              mono
-            >{{ sign(row) }}</UiText>
-            <!-- eslint-disable-next-line vue/no-v-html -- highlightLines escapes before it marks up. -->
-            <UiText
-              v-if="row.html"
-              size="sm"
-              :tone="row.kind === 'add' ? 'done' : row.kind === 'del' ? 'error' : 'default'"
-              mono
-              v-html="row.html"
-            />
-            <UiText
-              v-else
-              size="sm"
-              :tone="row.kind === 'add' ? 'done' : row.kind === 'del' ? 'error' : 'default'"
-              mono
-            >{{ row.text }}</UiText>
-          </Row>
-        </Box>
-
+    <Stack gap="0">
+      <UiCodeLines
+        ref="lines"
+        :rows="rows"
+        :selectable="selectable"
+        :picked="marked"
+        :wrap="wrap"
+        :label="name || label"
+        @pick="(range: [number, number], how: { extend: boolean; pointer: boolean }) => emit('pick', range, how)"
+        @expand="(index: number, row: CodeRow, how: 'more' | 'all') => emit('expand-row', index, row, how)"
+      >
         <!-- Anything anchored to this line: a question asked about it, a composer, an answer. -->
-        <slot name="after" :row="row" :index="i" />
-      </template>
+        <template #after="{ row, index }">
+          <slot name="after" :row="row" :index="index" />
+        </template>
+      </UiCodeLines>
 
       <!-- The last row of the hunk, in the hunk row's own treatment: the rest of the file. -->
       <UiButton

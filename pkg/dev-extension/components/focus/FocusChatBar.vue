@@ -100,6 +100,9 @@ const {
   grew, restarted, attached, file, error, pasting, pending, modelInfo,
 } = chat;
 
+/** Subagents at work, said under claude's own working row (ChatTurns). */
+const workingSubagents = computed(() => chat.agentRows.value.filter((a) => a.working));
+
 /** The log's own preferences, shared with every other chat in the dashboard. See look.ts. */
 const look = ref(readLook());
 
@@ -126,7 +129,7 @@ const doing = computed<{ kind: string; text: string } | null>(() => {
     return { kind: 'busy', text: pasting.value };
   }
   if (pane.value.dialog) {
-    return { kind: 'ask', text: 'Claude is waiting for you' };
+    return { kind: 'ask', text: `${ chat.cli.value === 'agy' ? 'Antigravity' : 'Claude' } is waiting for you` };
   }
   if (working.value) {
     return { kind: 'busy', text: pane.value.status || 'Working' };
@@ -399,6 +402,7 @@ defineExpose({ ask, focus: focusBox });
               :turns="turns"
               :working="working"
               :status="pane.status"
+              :agents="workingSubagents"
               :empty="nothing"
               :times="look.times"
               :tool-io="look.toolIo"

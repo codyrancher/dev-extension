@@ -27,7 +27,6 @@ import { artifactKind } from './artifact-kind';
 import { jiraDetail, jiraProposal, JIRA_BASE } from './jira';
 import { conclusionOf } from './jira-steps.mjs';
 import type { JiraDetail, JiraProposal } from './jira';
-import { numberTaskBoxes } from './pr-body.mjs';
 import { ago as agoOf } from './chat-state.mjs';
 import type { ArtifactKind } from './artifact-kind';
 import { threadsTitle } from './rail-titles.mjs';
@@ -468,7 +467,7 @@ export async function artifactsIn(workspace: string, dir: string, limit: number)
   return { files: data.files.map((f: Json) => artifact(workspace, dir, f)), count: data.count };
 }
 
-function checklist(body: string): { ticked: number; total: number } {
+export function checklist(body: string): { ticked: number; total: number } {
   const ticked = (body.match(/- \[x\]/gi) || []).length;
   const open = (body.match(/- \[ \]/g) || []).length;
 
@@ -596,7 +595,7 @@ function lastSpoke(d: Json, submittedAt: number): number {
   return Math.max(submittedAt, ...(viewer ? mine.map((at: string) => Date.parse(at || '') || 0) : [0]));
 }
 
-function threads(d: Json, since = 0, kinds: Record<string, string> = {}): Comment[] {
+export function threads(d: Json, since = 0, kinds: Record<string, string> = {}, bots = false): Comment[] {
   const m = { ...(d.meta || {}), viewer: d.viewer || '' };
   const repo = String(m.repo || DEFAULT_REPO);
   const author = m.author || '';
@@ -614,7 +613,9 @@ function threads(d: Json, since = 0, kinds: Record<string, string> = {}): Commen
    * can say this one is not on GitHub yet, and the counts that mean "somebody is waiting on an
    * answer" do not treat an unsent draft as the answer.
    */
-  const review: Json[] = (d.reviewComments || []).filter((c: Json) => !isBot(c.author));
+  // A bot's comments are left out of what waits on somebody; the pull request view, which is the pull
+  // request as GitHub shows it, asks for them (`bots`).
+  const review: Json[] = (d.reviewComments || []).filter((c: Json) => bots || !isBot(c.author));
   const byId = new Map(review.map((c) => [c.id, c]));
   const rootOf = (c: Json): Json => {
     let cur = c;
@@ -670,7 +671,7 @@ function threads(d: Json, since = 0, kinds: Record<string, string> = {}): Commen
     return c;
   }).sort((a, b) => a.order - b.order || (a.position && b.position ? a.position - b.position : a.line - b.line) || (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0));
 
-  for (const c of ((d.discussion || []) as Json[]).filter((c) => !isBot(c.author))) {
+  for (const c of ((d.discussion || []) as Json[]).filter((c) => bots || !isBot(c.author))) {
     out.push(card(c, [c], 'discussion', '', 0, [], 10000, m.url ? `${ m.url }#issuecomment-${ c.id }` : ''));
   }
 
@@ -900,7 +901,7 @@ interface Sources {
  * Anyone already asked or already approving is left out of the suggestions rather than listed
  * twice, and the asking is a press on the row.
  */
-function reviewersItem(d: Json): EvidenceItem {
+export function reviewersItem(d: Json): EvidenceItem {
   const asked: string[] = (d.meta?.reviewers || []).map(String);
   const approved: string[] = (d.meta?.approvedBy || []).map(String);
   // The author rather than the viewer: GitHub refuses a review request to the author, and on
@@ -1012,47 +1013,19 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
       items: [{ kind: 'review', label: `Review the change: ${ count } file${ count === 1 ? '' : 's' }` }],
     });
   };
+  /*
+   * The pull request, as the way into its own view (WorkspacePr, opened by this section's button):
+   * the description, the reviewers, the whole conversation, the commits, the checks and the diff are
+   * all drawn there, so the section holds only the facts strip it opens with.
+   */
   const prSection = () => {
     if (!d) {
       return;
     }
-    const items: EvidenceItem[] = [{ kind: 'kv', rows: prRows(d) }];
-    const failing: Json[] = (have.ci?.checks || []).filter((c: Json) => c.url);
-
-    if (failing.length) {
-      items.push({ kind: 'links', items: failing.slice(0, 8).map((c: Json) => ({ label: `${ c.name || 'check' }: ${ c.conclusion || 'failing' }`, url: c.url })) });
-    }
-    const body = String(d.meta?.body || '');
-
-    // The description, with its task boxes live. `pr` and `repo` are what the column needs to
-    // write a tick back; `taskBody` is the source the Nth box is counted in - see pr-body.mjs.
-    items.push({
-      kind: 'text',
-      text: body,
-      html: numberTaskBoxes(renderBody(body || '_(no description)_', kinds, undefined, repo)),
-      taskBody: body,
-      pr: Number(d.meta?.number) || 0,
-      repo,
+    // First, and shut: what the PR is, the frame everything else in the column is read inside.
+    sections.unshift({
+      id: 'pull-request', title: 'Pull request', items: [{ kind: 'kv', rows: prRows(d) }], collapsed: true,
     });
-    items.push(reviewersItem(d));
-    /*
-     * The conversation, as the pull request has it.
-     *
-     * Every thread on the diff and every comment on the pull request itself, whoever wrote
-     * them - `threads(d, 0, ...)` with no `since`, so nothing is filtered to "yours" or "since
-     * your review". This section is meant to BE the pull request, so that reading it here is
-     * reading it on GitHub, and the other sections that showed slices of the same comments do
-     * not have to be visited to know what was said.
-     */
-    const conversation = threads(d, 0, kinds);
-
-    if (conversation.length) {
-      items.push({ kind: 'comments', items: conversation, paged: true });
-    }
-    // First, and shut. What the PR is - its size, its checks, its description and checklist -
-    // is the frame everything else in the column is read inside, so it belongs at the top; but
-    // it is reference, not news, and open it was a screenful of template above the findings.
-    sections.unshift({ id: 'pull-request', title: 'Pull request', items, collapsed: true });
   };
   /*
    * The bug, as the customer wrote it, and what the process says is still missing from it.
@@ -1716,10 +1689,9 @@ export function skillsFor(kind: WorkspaceStatus['kind'], stage: Stage): SkillBut
     case 'assess':
       return [];
     case 'code':
-      return [
-        { label: 'Verify the fix', skill: 'my-fix-verify', note: 'Self-review, a test that fails without the fix, edge cases' },
-        { label: 'Demonstrate it', skill: 'my-fix-demonstrate', note: 'Record the same walk, now correct' },
-      ];
+      // Only the stage's own action, "Put it up for review" (2026-11-26): verifying and demonstrating
+      // are what my-issue-fix does on the way to a commit, so two more buttons for them were noise.
+      return [];
     case 'draft':
       return [];
     case 'review':

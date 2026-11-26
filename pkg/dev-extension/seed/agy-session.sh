@@ -16,6 +16,10 @@
 # bash rather than sh, like its sibling: `read` with no variable is a bashism.
 export HOME=${HOME:-/app/.home}
 
+# agy prints the signed-in account's email in the banner of every pane it starts, which put the
+# person's address in every terminal and in every screen the chat reads (2026-11-26).
+export AGY_CLI_HIDE_ACCOUNT_INFO=1
+
 # Ctrl-C at the prompt below leaves you in a shell rather than closing the pane. While agy is
 # running it is agy that gets the signal, not this script, so this only fires where it is offered.
 trap 'echo; exec /bin/bash' INT
@@ -88,36 +92,61 @@ fi
 trust_here() {
   node -e '
     const fs = require("fs"), path = require("path");
-    const file = process.argv[1], here = process.argv[2], obFile = process.argv[3];
+    const file = process.argv[1], here = process.argv[2], obFile = process.argv[3], title = process.argv[4];
+    // Run as root (a pane started by root, a tool exec-ing into the pod), a file written here, or by
+    // agy itself, is root-owned and 0600 - and the agy every pane runs as node cannot read it. So as
+    // root each file is given back to whoever owns its directory, written or not (2026-11-26: the
+    // onboarding file was root:node 0600 and every node agy logged "failed to load onboarding status").
+    const own = (f) => {
+      if (!process.getuid || process.getuid() !== 0) { return; }
+      try {
+        const dir = fs.statSync(path.dirname(f)), st = fs.statSync(f);
+        if (st.uid !== dir.uid || st.gid !== dir.gid) { fs.chownSync(f, dir.uid, dir.gid); }
+      } catch {}
+    };
+    const write = (f, body) => {
+      try {
+        fs.mkdirSync(path.dirname(f), { recursive: true });
+        fs.writeFileSync(`${ f }.tmp`, `${ JSON.stringify(body, null, 2) }\n`);
+        fs.renameSync(`${ f }.tmp`, f);
+      } catch {}
+      own(f);
+    };
     let settings = {};
-    try { settings = JSON.parse(fs.readFileSync(file, "utf8")) || {}; } catch {}
+    let readable = true;
+    try { settings = JSON.parse(fs.readFileSync(file, "utf8")) || {}; } catch (e) { readable = e.code === "ENOENT"; }
     const trusted = Array.isArray(settings.trustedWorkspaces) ? settings.trustedWorkspaces : [];
+    let changed = false;
     if (!trusted.includes(here)) {
       settings.trustedWorkspaces = [...trusted, here];
-      try {
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(`${ file }.tmp`, `${ JSON.stringify(settings, null, 2) }\n`);
-        fs.renameSync(`${ file }.tmp`, file);
-      } catch {}
+      changed = true;
     }
+    // agy has no hook that says it is waiting for the person; its `title` command is told every
+    // change of its state, and chat-hook.mjs keeps it for the chat (agy-state.mjs). A title command of
+    // somebody else is left alone, and so is one turned off with /title.
+    const t = settings.title;
+    if (title && (!t || typeof t !== "object" || !t.command)) {
+      settings.title = { type: "command", command: title, enabled: true };
+      changed = true;
+    }
+    // A settings file that is there and cannot be read is not rewritten: that would lose it.
+    if (changed && readable) { write(file, settings); } else { own(file); }
+    // The onboarding wizard, answered in advance. A file this user cannot read is not done: agy cannot
+    // read it either, so it is written again (its directory belongs to this user, so the rename replaces it).
     let ob = {};
     try { ob = JSON.parse(fs.readFileSync(obFile, "utf8")) || {}; } catch {}
     if (!ob.onboardingComplete || !ob.consumerOnboardingComplete) {
-      const next = {
-        consumerOnboardingComplete:   true,
+      write(obFile, {
         enterpriseOnboardingComplete: Boolean(ob.enterpriseOnboardingComplete),
-        onboardingComplete:           true,
         ...ob,
         consumerOnboardingComplete:   true,
         onboardingComplete:           true,
-      };
-      try {
-        fs.mkdirSync(path.dirname(obFile), { recursive: true });
-        fs.writeFileSync(`${ obFile }.tmp`, `${ JSON.stringify(next, null, 2) }\n`);
-        fs.renameSync(`${ obFile }.tmp`, obFile);
-      } catch {}
+      });
+    } else {
+      own(obFile);
     }
-  ' "$HOME/.gemini/antigravity-cli/settings.json" "$(pwd)" "$HOME/.gemini/antigravity-cli/cache/onboarding.json" 2>/dev/null || true
+  ' "$HOME/.gemini/antigravity-cli/settings.json" "$(pwd)" "$HOME/.gemini/antigravity-cli/cache/onboarding.json" \
+    "$([ -f /seed/chat-hook.mjs ] && echo 'node /seed/chat-hook.mjs title')" 2>/dev/null || true
 }
 
 trust_here

@@ -1,0 +1,14 @@
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ ←  ☒ Approach  ☒ Scope  ☒ Layout  ✔ Submit  →
+
+ Review your answers
+
+  ● Which approach should the fix take?
+    → Patch the parser (Recommended)
+  ● Which pages need it?
+    → Focus bar
+  ● Which layout?
+    → Stacked
+
+ ❯ 1. Submit answers
+   2. Cancel

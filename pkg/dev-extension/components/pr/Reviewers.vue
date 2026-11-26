@@ -74,6 +74,16 @@ export default {
       default: () => [],
     },
 
+    /**
+     * `{ who, state }` - reviewed and not approved: `CHANGES_REQUESTED` or `COMMENTED`, their latest
+     * verdict. Without these a pull request whose only reviewer asked for changes said nobody had
+     * been asked to review it, which is the opposite of where it stands.
+     */
+    reviewed: {
+      type:    Array,
+      default: () => [],
+    },
+
     /** `{ who, why }` - the people who already know this change. Drawn above the rest. */
     suggested: {
       type:    Array,
@@ -94,6 +104,22 @@ export default {
   },
 
   emits: ['changed', 'error'],
+
+  /** Each row's state, as its icon and its words say it. */
+  STATES: {
+    approved:  {
+      icon: 'icon-checkmark', tone: 'done', title: 'Approved these changes', label: 'approved'
+    },
+    changes:   {
+      icon: 'icon-error', tone: 'error', title: 'Requested changes', label: 'requested changes'
+    },
+    commented: {
+      icon: 'icon-comment', tone: 'muted', title: 'Commented without a verdict', label: 'commented'
+    },
+    awaiting:  {
+      icon: 'icon-dot-open', tone: 'muted', title: 'Has not reviewed yet', label: 'not reviewed yet'
+    },
+  },
 
   mounted() {
     if (this.inline) {
@@ -132,15 +158,19 @@ export default {
      * reviewed - and because an approval is a fact where a request is only a hope.
      */
     rows() {
+      const verdict = (who) => this.reviewed.find((r) => r.who === who)?.state || '';
+      const seen = new Set(this.approved);
+
       return [
         ...this.approved.map((who) => ({ who, state: 'approved' })),
-        ...this.asked.filter((who) => !this.approved.includes(who)).map((who) => ({ who, state: 'awaiting' })),
+        ...this.reviewed.filter((r) => !seen.has(r.who)).map((r) => ({ who: r.who, state: r.state === 'CHANGES_REQUESTED' ? 'changes' : 'commented' })),
+        ...this.asked.filter((who) => !seen.has(who) && !verdict(who)).map((who) => ({ who, state: 'awaiting' })),
       ];
     },
 
     /** Everyone this pull request already involves, for the ticks in the picker. */
     on() {
-      return new Set([...this.asked, ...this.approved]);
+      return new Set([...this.asked, ...this.approved, ...this.reviewed.map((r) => r.who)]);
     },
 
     /**
@@ -383,10 +413,10 @@ export default {
           </UiText>
         </UiLink>
         <UiIcon
-          :name="row.state === 'approved' ? 'icon-checkmark' : 'icon-dot-open'"
+          :name="$options.STATES[row.state].icon"
           size="xs"
-          :tone="row.state === 'approved' ? 'done' : 'muted'"
-          :title="row.state === 'approved' ? 'Approved these changes' : 'Has not reviewed yet'"
+          :tone="$options.STATES[row.state].tone"
+          :title="$options.STATES[row.state].title"
         />
         <UiIconButton
           v-if="asked.includes(row.who)"
@@ -429,11 +459,17 @@ export default {
         </UiLink>
         <Spacer />
         <UiIcon
-          :name="row.state === 'approved' ? 'icon-checkmark' : 'icon-dot-open'"
+          :name="$options.STATES[row.state].icon"
           size="xs"
-          :tone="row.state === 'approved' ? 'done' : 'muted'"
-          :title="row.state === 'approved' ? 'Approved these changes' : 'Has not reviewed yet'"
+          :tone="$options.STATES[row.state].tone"
+          :title="$options.STATES[row.state].title"
         />
+        <UiText
+          size="xs"
+          :tone="$options.STATES[row.state].tone === 'error' ? 'error' : 'muted'"
+        >
+          {{ $options.STATES[row.state].label }}{{ asked.includes(row.who) && row.state !== 'awaiting' ? ' · asked again' : '' }}
+        </UiText>
         <!--
           Taking a request back, on the row. Only for a request that is outstanding: an approval
           is not a request any more, and GitHub has nothing to remove.

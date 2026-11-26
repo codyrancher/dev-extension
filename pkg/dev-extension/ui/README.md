@@ -23,6 +23,7 @@ import { Page, Row, Stack, UiButton, UiText, UiTable } from '../ui';
 1. **General-purpose only** — no one-off feature components and zero imports from domain modules (`api`, `github`, `reviews`, `workspace-*`, `pages/*`, etc.).
 2. **Tokens only** — no hardcoded hex (`#...`) or `rgb()`/`rgba()` colors; use CSS custom properties (`var(--...)`).
 3. **Cataloged & exported** — every component in `ui/base/` and `ui/layout/` must be exported from `ui/index.ts` and documented in `ui/catalog.json`.
+4. **Responsive behavior lives in `ui/`** — mobile breakpoints (`@media (max-width: 760px)`) for layout and base primitives belong inside the primitive itself, not in `design/mobile.css` (which is reserved for Rancher shell overrides and global touch-target backstops).
 
 ## Quick Replacement Guide
 

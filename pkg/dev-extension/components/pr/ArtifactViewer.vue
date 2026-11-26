@@ -12,7 +12,6 @@
 // can also be edited here, when the caller says how it is saved.
 import CodeMirror from '@shell/components/CodeMirror';
 import VideoPlayer from '../VideoPlayer.vue';
-import ZoomStage from '../ZoomStage.vue';
 import ask from '../ask';
 import { artifactKind, artifactLanguage, editorMode, isTextKind, looksBinary, sizeDisplay } from '../../artifact-kind';
 import { highlight } from '../../highlight';
@@ -34,6 +33,7 @@ import {
   UiModal,
   UiRichText,
   UiText,
+  UiZoomStage,
 } from '../../ui';
 
 /** How much text is drawn. More than this is shown in part, and is not offered for editing. */
@@ -74,7 +74,7 @@ export default {
     UiRichText,
     UiText,
     VideoPlayer,
-    ZoomStage,
+    UiZoomStage,
   },
 
   mixins: [ask],
@@ -101,7 +101,7 @@ export default {
       objectUrl: '',
       text:      '',
       size:      0,
-      /** How far in the image is, as ZoomStage reports it. */
+      /** How far in the image is, as UiZoomStage reports it. */
       scale:     1,
       /** The first bytes said it is not text, whatever its name suggested. */
       binary:    false,
@@ -519,8 +519,8 @@ export default {
         v-else-if="error"
         :title="error"
       />
-      <!-- A screenshot of a whole dashboard is opened to read one corner of it. See ZoomStage. -->
-      <ZoomStage
+      <!-- A screenshot of a whole dashboard is opened to read one corner of it. See UiZoomStage. -->
+      <UiZoomStage
         v-else-if="isImage"
         ref="zoom"
         @zoom="scale = $event"
@@ -532,7 +532,7 @@ export default {
           radius="none"
           :draggable="false"
         />
-      </ZoomStage>
+      </UiZoomStage>
       <!-- The one player, as everywhere a recording plays. See VideoPlayer. -->
       <VideoPlayer
         v-else-if="isVideo"

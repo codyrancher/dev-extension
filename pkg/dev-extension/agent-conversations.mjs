@@ -167,7 +167,8 @@ const AGY_MODEL_RATES = [
 const AGY_DEFAULT_RATE = { input: 1.25, cacheRead: 0.125, output: 10 };
 
 export function agyStepCostUsd(entry) {
-  if (entry?.type !== 'PLANNER_RESPONSE') {
+  // A compaction (CHECKPOINT) is a model call and carries its tokens the same way.
+  if (entry?.type !== 'PLANNER_RESPONSE' && entry?.type !== 'CHECKPOINT') {
     return 0;
   }
   const input = Math.max(0, Number(entry.input_tokens) || 0);
@@ -208,7 +209,7 @@ export function costIn(text) {
       } catch { /* cut off at the edge of what was read */ }
       continue;
     }
-    if (line.includes('"type":"PLANNER_RESPONSE"') && (line.includes('"input_tokens"') || line.includes('"output_tokens"'))) {
+    if ((line.includes('"type":"PLANNER_RESPONSE"') || line.includes('"type":"CHECKPOINT"')) && (line.includes('"input_tokens"') || line.includes('"output_tokens"'))) {
       try {
         const stepUsd = agyStepCostUsd(JSON.parse(line));
 
@@ -240,7 +241,8 @@ export function liveCostOf(text, transcript) {
   }
   const usd = Number(held?.usd);
   const raw = String(transcript || '');
-  const session = /\/brain\/([^/]+)\/\.system_generated\/logs\/transcript\.jsonl$/.exec(raw)?.[1]
+  // agy's hooks name `transcript_full.jsonl`, its status line `transcript.jsonl`: the same session.
+  const session = /\/brain\/([^/]+)\/\.system_generated\/logs\/transcript(?:_full)?\.jsonl$/.exec(raw)?.[1]
     || /([^/]+)\.jsonl$/.exec(raw)?.[1]
     || '';
 
@@ -308,7 +310,7 @@ export function nextRev(previous, now) {
  * the id, and inherits nothing - nor do facts from before its generation (factsOfGeneration).
  *
  * @param {Map<string, object>} held
- * @param {{ id: string, born: string, stamped?: boolean, title: string, cli: string, cost?: number|null }} dir
+ * @param {{ id: string, born: string, stamped?: boolean, title: string, cli: string, cost?: number|null, asking?: boolean }} dir
  * @param {object|null} found The facts the listing has for it, if any.
  * @param {{ podStartedMs?: number, at: number, now: number }} when `at` is when the facts were
  *   read, which is the moment their ages are counted from.
@@ -322,7 +324,13 @@ export function foldConversation(held, dir, found, { podStartedMs = 0, at, now }
   const signals = fact || {
     alive: false, resting: false, wroteAgo: -1, event: '', notification: '', at: '',
   };
-  const bucket = activityBucket(signals, podStartedMs, at);
+  /*
+   * An agy conversation waiting on its person: a question open in its transcript (readIdentity's
+   * `asking`, agy-listing.mjs), or what its title command last said it waits on (`AgyWaiting`). agy has
+   * no Notification hook to say so, and an agy started before the title command never says it at all.
+   */
+  const agyWaiting = dir.cli === 'agy' && !!fact?.alive && !fact?.resting && (!!dir.asking || fact?.event === 'AgyWaiting');
+  const bucket = agyWaiting ? 'input' : activityBucket(signals, podStartedMs, at);
   const state = bucket || (same ? before.state : '');
   const cost = Number.isFinite(dir.cost) ? dir.cost : null;
   const moved = !same || before.state !== state || before.title !== dir.title || (before.cost ?? null) !== cost;

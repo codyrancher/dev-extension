@@ -24,7 +24,7 @@
  * What a tool call did. The whole vocabulary: a kind that is not here is `other`, which draws a
  * plain badge and the first string it can find, which is what every unknown tool got before.
  */
-export const TOOL_KINDS = ['run', 'read', 'write', 'edit', 'search', 'find', 'agent', 'skill', 'ask', 'plan', 'wait', 'other'];
+export const TOOL_KINDS = ['run', 'read', 'write', 'edit', 'search', 'find', 'agent', 'skill', 'ask', 'plan', 'wait', 'task', 'other'];
 
 /**
  * Each CLI's name for each kind, lowercased because the two disagree about case and nothing
@@ -45,14 +45,40 @@ const KIND_BY_NAME = {
   skill: 'skill',
   askuserquestion: 'ask',
   exitplanmode: 'ask',
+  enterplanmode: 'ask',
   todowrite: 'plan',
-  // agy (antigravity)
+  // claude's tools the corpus has that each read as a bare TOOL row (2026-11-26).
+  schedulewakeup: 'wait',
+  monitor: 'wait',
+  webfetch: 'read',
+  websearch: 'search',
+  sendmessage: 'agent',
+  taskstop: 'task',
+  taskoutput: 'task',
+  bashoutput: 'task',
+  killshell: 'task',
+  listagents: 'agent',
+  taskcreate: 'plan',
+  taskupdate: 'plan',
+  tasklist: 'plan',
+  taskget: 'plan',
+  toolsearch: 'find',
+  // agy (antigravity). `manage_task` lists, checks and kills background tasks; it was a PLAN row
+  // reading "the plan · status" for a task check. `update_steps` is agy's checklist, TodoWrite's twin.
   run_command: 'run',
   read_file: 'read',
+  view_file: 'read',
   write_file: 'write',
   edit_file: 'edit',
-  manage_task: 'plan',
+  search_web: 'search',
+  manage_task: 'task',
+  update_steps: 'plan',
   schedule: 'wait',
+  ask_question: 'ask',
+  invoke_subagent: 'agent',
+  manage_subagents: 'agent',
+  send_message: 'agent',
+  define_subagent: 'agent',
 };
 
 /** The badge, one word per kind, so the same act reads the same whichever CLI did it. */
@@ -68,6 +94,7 @@ export const KIND_LABEL = {
   ask:    'ASK',
   plan:   'PLAN',
   wait:   'WAIT',
+  task:   'TASK',
   other:  'TOOL',
 };
 
@@ -128,7 +155,7 @@ export function toolSummary(kind, input = {}) {
     return String(first(at, ['description', 'toolSummary', 'command', 'CommandLine'])).slice(0, 140);
   case 'read':
   case 'write':
-    return String(first(at, ['file_path', 'Path', 'path']));
+    return String(first(at, ['file_path', 'Path', 'path', 'AbsolutePath', 'url']));
   case 'edit': {
     const path = String(first(at, ['file_path', 'Path', 'path']));
     const target = String(first(at, ['Target', 'old_string']));
@@ -142,26 +169,62 @@ export function toolSummary(kind, input = {}) {
     return `${ pattern }${ where ? ` in ${ where }` : '' }`;
   }
   case 'find':
-    return String(first(at, ['pattern', 'Pattern', 'glob']));
-  case 'agent':
-    return String(first(at, ['description', 'prompt', 'Prompt'])).slice(0, 140);
+    return String(first(at, ['pattern', 'Pattern', 'glob', 'query']));
+  case 'agent': {
+    // agy's four subagent tools, told apart by what they carry: a message, a list or kill, a
+    // definition, and a start, which names its subagent's role.
+    if (at.Recipient !== undefined) {
+      return `message to ${ String(plain(at.Recipient)).slice(0, 8) } · ${ String(first(at, ['Message'])).replace(/\s+/g, ' ').slice(0, 120) }`;
+    }
+    if (at.Action !== undefined) {
+      const ids = Array.isArray(at.ConversationIds) ? at.ConversationIds.length : 0;
+
+      return `${ plain(at.Action) } subagents${ ids ? ` · ${ ids }` : '' }`;
+    }
+    if (at.Name !== undefined && at.SystemPrompt !== undefined) {
+      return `define ${ plain(at.Name) }${ at.Description ? ` · ${ String(plain(at.Description)).slice(0, 100) }` : '' }`;
+    }
+
+    return String(first(at, ['description', 'Role', 'prompt', 'Prompt'])).slice(0, 140);
+  }
   case 'skill':
     return String(first(at, ['skill', 'Skill']));
-  case 'ask':
-    return 'asked a question';
+  case 'ask': {
+    // agy's ask_question carries its questions; say the first, which is what was asked.
+    const asked = Array.isArray(at.questions) && at.questions.length && typeof at.questions[0]?.question === 'string' && !at.questions[0].header ? at.questions : null;
+
+    return asked ? `${ asked.length > 1 ? `${ asked.length } questions · ` : '' }${ asked[0].question.slice(0, 120) }` : 'asked a question';
+  }
   case 'plan': {
+    // agy's update_steps: how far through, and the step being worked on.
+    if (Array.isArray(at.steps)) {
+      const done = at.steps.filter((s) => /^(done|completed)$/i.test(String(s?.status || ''))).length;
+      const now = at.steps.find((s) => /^(in_progress|running)$/i.test(String(s?.status || '')));
+
+      return `${ done }/${ at.steps.length } steps${ now?.title ? ` · ${ String(now.title).slice(0, 100) }` : '' }`;
+    }
     const action = String(first(at, ['Action', 'action']));
 
     return action ? `the plan · ${ action }` : 'updated the plan';
   }
+  case 'task': {
+    const action = String(first(at, ['Action', 'action'])) || 'task';
+    const id = String(first(at, ['TaskId', 'taskId'])).replace(/^.*\//, '');
+
+    return `${ action }${ id ? ` ${ id }` : '' }`;
+  }
   case 'wait': {
     const seconds = first(at, ['DurationSeconds', 'delaySeconds']);
-    const why = String(first(at, ['Prompt', 'reason'])).slice(0, 100);
+    const cron = String(first(at, ['CronExpression']));
+    // A Monitor says what it watches (`description`, `command`); a wakeup why it will wake.
+    const why = String(first(at, ['Prompt', 'reason', 'description', 'command'])).slice(0, 100);
 
-    return `${ seconds ? `${ seconds }s` : 'waiting' }${ why ? ` · ${ why }` : '' }`;
+    return `${ seconds ? `${ seconds }s` : cron ? `cron ${ cron }` : 'waiting' }${ why ? ` · ${ why }` : '' }`;
   }
   default: {
-    const anything = Object.values(at).map(plain).find((v) => typeof v === 'string' && v);
+    // agy writes its own one-line summary on most calls (`toolSummary`); an MCP call is named
+    // `mcp_<server>_<tool>` and says nothing more about itself.
+    const anything = [at.toolSummary, ...Object.values(at)].map(plain).find((v) => typeof v === 'string' && v);
 
     return String(anything || '').slice(0, 140);
   }
@@ -176,11 +239,14 @@ export function toolSummary(kind, input = {}) {
  */
 export function canonicalTool(call) {
   const kind = toolKind(call?.name);
+  // claude names an MCP server's tool `mcp__<server>__<tool>`: which server and tool is the news.
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(String(call?.name || ''));
+  const summary = toolSummary(kind, call?.input);
 
   return {
     ...call,
     kind,
     label:   KIND_LABEL[kind] || KIND_LABEL.other,
-    summary: toolSummary(kind, call?.input),
+    summary: mcp ? `${ mcp[1] } · ${ mcp[2] }${ summary ? ` · ${ summary }` : '' }` : summary,
   };
 }

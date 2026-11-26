@@ -1,0 +1,11 @@
+# fixture: how agy draws a turn in its own scrollback (real lines seen in live panes, numbers kept, paths sanitized)
+▸ Thought for 18s, 615 tokens
+○ Thought for 3.2s (The rebase halted due to an unset committer identity, p...)
+● Ran 3 commands (/workspaces/<ws>/bin/dev-shell ... ×3) (ctrl+o to expand)
+● Ran 2 commands (+1 · kubectl delete appin...) (ctrl+o to expand)
+● Ran 1 command, killed 1 task (/workspaces/<ws>/...) (ctrl+o to expand)
+● Explored 1 file (SKILL.md)
+● Edited 1 file (pr-body.md)
+● Scheduled 1 timer (300s: Check CI status on PR #19878 (run 4541...)...)
+○ Running (/workspaces/<ws>/bin/dev-shell '...) (ctrl+o to expand)
+? Which comment or description would you like the screenshot added to?

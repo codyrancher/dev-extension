@@ -45,8 +45,11 @@ test('the panel: Mark good on each draft, no Send it, the count and Send the rep
 
   assert.doesNotMatch(rail, /Send it'/, 'nothing sends a reply on its own');
   assert.doesNotMatch(read('reviews.ts'), /export async function sendReplyDraft\(/);
-  assert.match(rail, /data-testid="dev-draft-good"[\s\S]*?@click="markDraft\(t\)"/);
-  assert.match(rail, /\{\{ t\.rd\.status === 'approved' \? 'Marked good' : 'Mark good' \}\}/);
+  // Each draft's buttons are the thread card's (ThreadCard), which the rail and the pull request view share.
+  const card = read('components/pr/ThreadCard.vue');
+
+  assert.match(card, /data-testid="dev-draft-good"[\s\S]*?@click="markDraft\(t\)"/);
+  assert.match(card, /\{\{ t\.rd\.status === 'approved' \? 'Marked good' : 'Mark good' \}\}/);
   assert.match(rail, /const good = drafts\.filter\(\(d\) => d\.status === 'approved'\)\.length;\n\n\s+return \{ all: drafts\.length, good, ready: good === drafts\.length \};/);
   assert.match(rail, /v-if="repliesToSend\(shownSection, item\)\?\.ready"[\s\S]*?data-testid="dev-replies-post"[\s\S]*?@pick="sendReplies"/);
   assert.match(rail, /sendReplyDrafts\(pr, this\.repo, how === 'send' \? \{\} : \{ rerequest: how === 'rerequest' \? 'only' : true \}\)/);

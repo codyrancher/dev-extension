@@ -1203,9 +1203,14 @@ test('the Live section draws each state after ready, the install, the checks, th
   // hand-off module's.
   const vue = read('components/LiveMenu.vue');
 
-  for (const id of ['dev-menu-live-release', 'dev-menu-live-release-install', 'dev-menu-live-release-check', 'dev-menu-live-pin-now', 'dev-menu-live-unpin']) {
+  for (const id of ['dev-menu-live-release', 'dev-menu-live-pin-now', 'dev-menu-live-unpin']) {
     assert.match(vue, new RegExp(`data-testid="${ id }"`), id);
   }
+  // Only the lines that say something is wrong: the release's why, its install and its checks are not drawn (2026-11-26).
+  for (const id of ['dev-menu-live-release-detail', 'dev-menu-live-release-install', 'dev-menu-live-release-check', 'dev-menu-live-detail', 'dev-menu-live-backends', 'dev-menu-live-pin-note']) {
+    assert.doesNotMatch(vue, new RegExp(`data-testid="${ id }"`), id);
+  }
+  assert.match(vue, /v-if="view\.pin && view\.pinStops"\n\s*size="xs"\n\s*tone="attention"/, 'a pin only when it stops installs');
   assert.match(scriptOf(vue), /import \{ readReleaseRecord, clearReleasePin \} from '\.\.\/release-install';/);
   // The section's own methods, run: Clear once, then the pin read again.
   const dir = freshDir('menu');
@@ -1248,7 +1253,6 @@ test('the Live section draws each state after ready, the install, the checks, th
     assert.deepEqual(calls, ['read'], 'read once per move of the release');
     await Promise.all([vm.unpin(), vm.unpin()]);
     assert.deepEqual(calls, ['read', 'clear', 'read'], 'one Clear, then read again');
-    assert.equal(vm.pinNote, 'cleared');
     assert.equal(vm.pinLine, '');
     assert.equal(vm.pinNow, '', 'and Clear is not offered again');
   } finally {

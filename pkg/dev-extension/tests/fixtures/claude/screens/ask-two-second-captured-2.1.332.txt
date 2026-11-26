@@ -1,0 +1,24 @@
+
+
+● Purple
+
+✻ Crunched for 2s · done 6:35 AM
+
+❯ Test of the chat UI: use the AskUserQuestion tool once, with two questions in
+  the one call: "Pick a size" (header Size: Small, Large) and "Pick a shape"
+  (header Shape: Circle, Square). After I answer, reply with both answers in
+  one line and stop.
+────────────────────────────────────────────────────────────────────────────────
+←  ☒ Size  ☐ Shape  ✔ Submit  →
+
+Pick a shape
+
+❯ 1. Circle
+     Circle
+  2. Square
+     Square
+  3. Type something.
+────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel

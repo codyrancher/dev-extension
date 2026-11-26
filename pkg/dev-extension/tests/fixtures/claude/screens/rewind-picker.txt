@@ -1,0 +1,11 @@
+ Rewind
+
+ Restore the code and/or conversation to the point before…
+
+   Please do the thing.
+   No code changes
+ ❯ A different question after /rewind
+   No code changes
+   (current)
+
+ Enter to continue · Esc to exit

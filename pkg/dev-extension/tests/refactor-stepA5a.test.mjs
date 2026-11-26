@@ -134,7 +134,7 @@ test('the send script asks whether the agent is in the pane before it pastes any
   assert.match(lines[check - 1], /display-message -p -t mc-p-x-1 '#\{pane_pid\}' 2>\/dev\/null\) \|\| done_ NOPANE$/);
   assert.match(lines[check], /ps -o comm= --ppid "\$pid" 2>\/dev\/null \| grep -qE '\^\(claude\|agy\)\(\[\^A-Za-z0-9_\]\|\$\)' \|\| done_ NOAGENT/);
   assert.ok(!paneSendScript({ pane: 'p', file: 'f', frag: 'g', events: '' }).some((l) => l.includes('NOAGENT')), 'not asked unless told: a pane elsewhere has its own way');
-  assert.deepEqual(PANE_SEND_RESULTS, ['SENT', 'NOAGENT', 'NOBUFFER', 'NOPANE', 'STUCK', 'NOTTYPED']);
+  assert.deepEqual(PANE_SEND_RESULTS, ['SENT', 'NOAGENT', 'NOBUFFER', 'NOPANE', 'STUCK', 'NOTTYPED', 'DIALOG']);
   assert.match(paneReadyScript({ pane: 'p', tries: 4 }).join('\n'), /while \[ \$n -lt 4 \]/);
   assert.match(paneReadyScript({ pane: 'p' }).join('\n'), /while \[ \$n -lt 120 \]/, 'a minute unless told otherwise, as before');
 });
@@ -989,7 +989,7 @@ test('dev-api execs none of it: its pane calls, the page\'s routes and the autom
     assert.doesNotMatch(slice(name), /podExec|inAgent\(|runningAgentPod|\/seed\/shell\.sh|paneSendScript/, name);
   }
   assert.match(slice('typeIntoPane'), /await paneWrite\('\/conversations\/type', \{ id, text \}, \{\}, patient\);/);
-  assert.match(slice('conversationKeys'), /await agentsApiWrite\('\/conversations\/keys', \{ id, keys: body\.keys \}\);/);
+  assert.match(slice('conversationKeys'), /await agentsApiWrite\('\/conversations\/keys', body\.literal === true \? \{ id, keys: body\.keys, literal: true \} : \{ id, keys: body\.keys \}\);/);
   assert.match(slice('conversationThinking'), /await agentsApiWrite\('\/conversations\/thinking', \{ id, on: body\.on \}\);/);
   assert.match(slice('conversationRead'), /await agentsApi\(`\/conversations\/read\?\$\{ query \}`, \{ timeoutMs: CONVERSATION_READ_MS \}\);/);
   assert.match(slice('conversationImage'), /agentsApiWrite\(`\/conversations\/image\?\$\{ new URLSearchParams\(\{ id, name: String\(name \|\| ''\) \}\) \}`, \{\}, \{ bytes \}\)/);

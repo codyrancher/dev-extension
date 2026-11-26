@@ -15,19 +15,40 @@ export const AGY_MODES = ['auto', 'plan', 'default', 'accept-edits'];
 /**
  * The footer's mode, model and effort, from the bottom of the pane's screen; null when it is not drawn.
  * It ends the last line, after `? for shortcuts` or alone, and has no mode in `default`.
+ *
+ * What may follow it (2026-11-26): ` · 1 task(s) · /tasks` while background work runs and
+ * ` · 1 subagent(s)` while a subagent does, and a model with one effort (`GPT-OSS 120B`) draws no
+ * effort at all. Anchored on the effort at the very end, the pill went blank for as long as a task ran.
  */
+const AGY_FOOTER_COUNTS = /(?:\s+·\s+\d+\s+(?:task|subagent|agent)\(s\)(?:\s+·\s+\/tasks)?)+\s*$/;
+const AGY_FOOTER_MODES = '(auto|plan|accept-edits)';
+
 export function agyFooter(screen) {
   const lines = String(screen || '').split('\n').map((line) => line.replace(/\s+$/, '')).filter(Boolean);
 
   for (let i = lines.length - 1; i >= Math.max(0, lines.length - 3); i--) {
-    const m = /(?:^|\s{2,})(?:(auto|plan|accept-edits) · )?([A-Za-z][\w .()-]{0,60}?) · (low|medium|high|xhigh|max)$/.exec(lines[i]);
+    const line = lines[i].replace(AGY_FOOTER_COUNTS, '');
+    const m = new RegExp(`(?:^|\\s{2,})(?:${ AGY_FOOTER_MODES } · )?([A-Za-z][\\w .()-]{0,60}?) · (low|medium|high|xhigh|max)$`).exec(line)
+      // No effort: only a name that is a model's, so a hint line ending in words is not read as one.
+      || new RegExp(`(?:^|\\s{2,})(?:${ AGY_FOOTER_MODES } · )?((?:Gemini|Claude|GPT|Gemma|Orchestrator)\\b[\\w .()-]{0,60}?)()$`).exec(line);
 
     if (m) {
-      return { mode: m[1] || 'default', model: m[2].trim(), effort: m[3] };
+      return { mode: m[1] || 'default', model: m[2].trim(), effort: m[3] || '' };
     }
   }
 
   return null;
+}
+
+/**
+ * The same three from agy's own status (`<pane>.agy.json`, agy-state.mjs's agyStatusOf), for when the
+ * footer is not on screen - a panel over it, a dialog, a pane not read yet. Null when it says nothing.
+ * The status names a mode only when it is not `default`, and an effort only for a model with several.
+ */
+export function agyStatusFooter(status) {
+  const name = String(status?.model?.name || '').replace(/\s*\((?:Low|Medium|High|XHigh|Max)\)$/i, '');
+
+  return name ? { mode: status.mode || 'default', model: name, effort: String(status.model.effort || '') } : null;
 }
 
 /** `agy models` as families, and a family's id at an effort: launch-options.mjs's, which dev-api shares. */

@@ -10,9 +10,8 @@
  * claude-credentials.mjs); a login past its time is reported as such, and dev-api keeps the last
  * numbers it had rather than drawing an empty bar.
  *
- * Google's Antigravity is not here: its quota service answers only the Antigravity app itself,
- * and refuses a request that is not, project or not. Its CLI keeps the numbers in memory and
- * writes none of them down.
+ * Google's Antigravity is asked through its own CLI (`agy -p /usage`, agyUsageFrom), run as the
+ * pane home's owner (agyRunAs): its quota service answers only the Antigravity app itself.
  *
  * `usageFrom` has no network and no disk, and tests/plan-usage.test.mjs holds its shapes.
  */
@@ -110,6 +109,32 @@ export function agyUsageFrom(text) {
   return out;
 }
 
+/**
+ * Who agy runs as: the owner of the home it is given, when this runs as root.
+ *
+ * dev-api runs this script by exec into the agent pod, which is root, and agy run as root wrote its
+ * files there as root and 0600 - `cache/onboarding.json` above all, every five minutes - and the agy
+ * every pane runs as node could no longer read them ("failed to load onboarding status: permission
+ * denied", 2026-11-26), while agy itself, as root, could not use the login either ("You are not
+ * logged into Antigravity"), so the bar it was asked for was never drawn.
+ *
+ * @param {string} home
+ * @param {() => number} [uid] this process's uid
+ * @returns {{ uid?: number, gid?: number }}
+ */
+export function agyRunAs(home, uid = () => process.getuid?.() ?? -1) {
+  if (uid() !== 0) {
+    return {};
+  }
+  try {
+    const st = fs.statSync(home);
+
+    return st.uid === 0 ? {} : { uid: st.uid, gid: st.gid };
+  } catch {
+    return {};
+  }
+}
+
 async function agy(home) {
   const localBin = `${ home }/.local/bin/agy`;
   const bin = fs.existsSync(localBin) ? localBin : 'agy';
@@ -118,6 +143,7 @@ async function agy(home) {
     const { stdout } = await execFileAsync(bin, ['-p', '/usage', '--print-timeout', '15s'], {
       env:     { ...process.env, HOME: home },
       timeout: 20_000,
+      ...agyRunAs(home),
     });
     const parsed = agyUsageFrom(stdout);
 

@@ -8,7 +8,9 @@
 // room before you have typed it.
 import type { Directive } from 'vue';
 
-const TALL = 'edit-textarea--tall';
+const TALL = 'ui-textarea--tall';
+/** What UiTextarea styles a box `v-grow` is on by: it grows with what is typed. */
+const GROWS = 'ui-textarea--grows';
 const CONTROL = Symbol('grow');
 
 interface Grown extends HTMLTextAreaElement {
@@ -30,13 +32,15 @@ export const vGrow: Directive<Grown> = {
     const button = document.createElement('button');
 
     button.type = 'button';
-    button.className = 'edit-grow';
+    button.className = 'ui-textarea-grow';
     button.title = 'Expand the box';
     button.textContent = '⤢';
-    button.tabIndex = -1;
-    // The panel's stylesheet is scoped to its component: a control made here rather than in
-    // the template has no scope attribute, so without these it is styled as Rancher styles a
-    // bare button (40px, grey) instead of as the small corner control .edit-grow describes.
+    // In the tab order, with a name: the only way to the room it gives is not a pointer's.
+    button.setAttribute('aria-label', 'Make the box taller');
+    button.setAttribute('aria-pressed', 'false');
+    // UiTextarea's stylesheet is scoped to it: a control made here rather than in a template has
+    // no scope attribute, so without these it is styled as Rancher styles a bare button (40px,
+    // grey) instead of as the small corner control UiTextarea describes for it.
     for (const attr of Array.from(el.attributes)) {
       if (attr.name.startsWith('data-v-')) {
         button.setAttribute(attr.name, attr.value);
@@ -44,9 +48,17 @@ export const vGrow: Directive<Grown> = {
     }
     // Bottom right of the box, clear of the resize grip in the corner and of a scrollbar down
     // the side; followed as the box grows with typing, is dragged, or is toggled.
+    // In the box's right padding (UiTextarea keeps it free), above the resize grip. On a phone the
+    // control is a 44px target under the box instead (UiTextarea), where nothing is placed by hand.
     const place = () => {
-      button.style.left = `${ el.offsetLeft + el.offsetWidth - button.offsetWidth - 18 }px`;
-      button.style.top = `${ el.offsetTop + el.offsetHeight - button.offsetHeight - 6 }px`;
+      if (getComputedStyle(button).position !== 'absolute') {
+        button.style.left = '';
+        button.style.top = '';
+
+        return;
+      }
+      button.style.left = `${ el.offsetLeft + el.offsetWidth - button.offsetWidth - 5 }px`;
+      button.style.top = `${ el.offsetTop + el.offsetHeight - button.offsetHeight - 16 }px`;
     };
 
     button.addEventListener('mousedown', (event) => event.preventDefault()); // keep the focus in the box
@@ -55,9 +67,12 @@ export const vGrow: Directive<Grown> = {
 
       button.textContent = tall ? '⤡' : '⤢';
       button.title = tall ? 'Shrink the box' : 'Expand the box';
+      button.setAttribute('aria-label', tall ? 'Make the box shorter' : 'Make the box taller');
+      button.setAttribute('aria-pressed', tall ? 'true' : 'false');
       el.focus();
       requestAnimationFrame(place);
     });
+    el.classList.add(GROWS);
     el.insertAdjacentElement('afterend', button);
     place();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);

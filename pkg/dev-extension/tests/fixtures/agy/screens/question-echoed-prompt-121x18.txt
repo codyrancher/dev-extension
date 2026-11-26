@@ -1,0 +1,34 @@
+# fixture: an agy question with the prompt that led to it echoed above it, as `tmux capture-pane -p -S -400` returns it from a real
+# 121x18 pane (agy 1.5.15, 2026-11-26; 12 lines of history and the 18 on screen). Sanitized: the account is <email>, the workspace
+# path <ws>, the person's words reworded. The echo is `>` under a `───` rule with no rule after it: a composer finder that takes the
+# region after a rule starting with `>` finds the echo, not the (absent) composer - the dialog has replaced the composer.
+Terms of Service & Data Use
+
+AI coding agents are known to have certain security risks, including autonomous code execution, data exfiltration, prompt
+injection and supply chain risks. Ensure that you monitor and verify all actions
+
+      ▄▀▀▄        Antigravity CLI 1.5.15
+     ▀▀▀▀▀▀       <email> (Google AI Ultra)
+    ▀▀▀▀▀▀▀▀      Gemini 4 Argon (Medium)
+   ▄▀▀    ▀▀▄     /workspaces/<ws>/dashboard
+  ▄▀▀      ▀▀▄
+────────────────────────────────────────────────────────────
+> Can you add a screenshot that shows what this looks like?
+▸ Thought for 18s, 615 tokens
+  The prompt suggests two possible documentations needing edits: the Vue component, or the Storybook documentation/is...
+
+? Which comment or description would you like the screenshot added to?
+
+Question
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/1: Which comment or description would you like the screenshot added to?
+
+> 1. (Recommended) The pending reply on RcButtonSplit.vue (showing destructive split buttons)
+  2. The pending reply on RcButton.stories.ts (showing the updated Storybook docs for ghost and color)
+  3. Issue #19914 (showing the outlined destructive button's dark theme contrast)
+  4. The PR #19204 description (showing the new RcButton variant and color combinations)
+  5. Write-in...
+
+  ↑/↓ Navigate · enter Select · esc Skip
+esc to cancel                                                                              auto · Gemini 4 Argon · medium

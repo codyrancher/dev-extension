@@ -12,6 +12,7 @@
 import { artifactUrl, devApiUrl } from '../../reviews';
 import ArtifactViewer from './ArtifactViewer.vue';
 import {
+  Box,
   Row,
   Stack,
   UiButton,
@@ -26,6 +27,7 @@ export default {
 
   components: {
     ArtifactViewer,
+    Box,
     Row,
     Stack,
     UiButton,
@@ -128,6 +130,7 @@ export default {
         variant="tertiary"
         size="small"
         :title="a.path"
+        :aria-label="`${ a.kind === 'video' ? 'Play' : 'Open' } ${ a.name }`"
         :disabled="!there(a)"
         @click="toggle(a.path)"
       >
@@ -147,16 +150,17 @@ export default {
           size="sm"
         />
       </UiButton>
-      <UiButton
-        variant="tertiary"
-        size="small"
-        :disabled="!there(a)"
-        @click="toggle(a.path)"
-      >
+      <!--
+        The name and caption as text beside the thumbnail, which is the press: inside a button they
+        could not be narrower than themselves, and a long file name ran out of the comment on a phone.
+        A Box because it may shrink in the row (Stack may not), so the name is cut short instead.
+      -->
+      <Box>
         <Stack :gap="1">
           <UiText
             mono
             truncate
+            :title="a.name"
           >
             {{ a.name }}
           </UiText>
@@ -175,7 +179,7 @@ export default {
             not found in the workspace
           </UiText>
         </Stack>
-      </UiButton>
+      </Box>
       <UiText
         size="xs"
         tone="muted"

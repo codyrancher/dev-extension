@@ -129,7 +129,7 @@ test('the wiring: the pod closes on a timer, a send wakes, the hook stays quiet'
   assert.match(read('seed/chat-hook.mjs'), /\.resting`\)\)\) \{\s+process\.exit\(0\)/);
   assert.match(read('chat-conversation.ts'), /if \(!attached\.value\) \{\s+await wake\(\);/);
   assert.match(read('conversations.ts'), /said === 'NOPANE' && !woken && workspace/);
-  assert.ok(paneReadyScript({ pane: 'p' }).some((l) => l.includes('bypass permissions')));
+  assert.ok(paneReadyScript({ pane: 'p' }).some((l) => l.includes('bypass permissions') && l.includes('shift\\+tab to cycle')));
 });
 
 test('a tab: rename and close are in its menu on every strip, and the middle button closes it', () => {

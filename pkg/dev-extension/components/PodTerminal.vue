@@ -328,6 +328,8 @@ export default {
       // Touch only: the keys a phone keyboard does not have, which are most of
       // what a TUI is driven with.
       showKeyBar:   false,
+      /** A touch screen: no hover, so the view switch takes a row instead of floating over the top line. */
+      coarse:       typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches,
       ctrlArmed:    false,
       dprTimer:     null,
       // The terminal, or the chat drawn over the same session. See ChatPane.
@@ -1459,12 +1461,19 @@ export default {
     <!--
       Terminal or chat, on hover at the top right. Both are the same tmux session: the chat
       reads the transcript claude writes and the pane's own prompts, and types into the pane.
+      On a touch screen there is no hover, so the switch was always shown and floated over the
+      chat's first line (a discussion sheet on a phone, 2026-11-26): there it is a row of its own.
     -->
     <Box
-      anchor="top-right"
-      hover-reveal
+      :anchor="coarse ? '' : 'top-right'"
+      :hover-reveal="!coarse"
+      :compact="coarse"
+      :pad="coarse ? 1 : 0"
     >
-      <Row gap="1">
+      <Row
+        gap="1"
+        :justify="coarse ? 'end' : 'start'"
+      >
         <UiChip
           size="xs"
           :selected="view === 'terminal'"

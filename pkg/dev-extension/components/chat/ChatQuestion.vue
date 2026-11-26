@@ -2,33 +2,100 @@
 /**
  * What the pane is asking, when it is asking something a text box cannot answer.
  *
- * Three shapes, which are the three Claude Code actually puts up: a numbered list with one
- * answer marked, a yes/no, and the login flow (a URL, then a code to paste back). What goes
- * back is keystrokes into the same pane, which is why the options carry a `key`: pressing one
- * of these is pressing the number on a keyboard, and the terminal beside this would have done
- * the same thing.
+ * Every dialog either CLI puts up, in one shape (ConversationDialog, written down for both CLIs'
+ * readers in chat-dialog.mjs): a question with its answers, a review of them, a plan, a permission
+ * with the command or the change it is about, the folder trust dialog, the login method select,
+ * the rate-limit menu, a survey, the login flow. What goes back is keystrokes into the same pane,
+ * which is why the options carry a `key`; the conversation decides which keys (choose), so a host
+ * only passes a choice on. Rows that want words - an answer of one's own, "No, and tell Claude what
+ * to do instead" - have a field of their own here and send their words with the choice.
  *
  * It is drawn above the composer rather than in the log, because it is not something that was
  * said - it is the conversation waiting on you, and a question that scrolled away with the
  * transcript was a conversation that looked idle while it was blocked.
+ *
+ * The drawer's ChatPane draws its card with this too, so there is one renderer for the dialog.
  */
-import { ref } from 'vue';
 import {
-  Card, Row, Stack, UiButton, UiChip, UiCode, UiInput, UiLink, UiText,
+  computed, onBeforeUnmount, onMounted, ref, watch,
+} from 'vue';
+import {
+  Card, Row, Stack, UiButton, UiChip, UiCode, UiDisclosure, UiInput, UiLink, UiText,
 } from '../../ui';
-import type { ConversationDialog } from '../../chat-conversation';
+import type { ConversationDialog, DialogOption } from '../../chat-conversation';
 
-defineProps<{
+const props = withDefaults(defineProps<{
   dialog: ConversationDialog;
-}>();
+  /** Who is asking, for the sentences here: "Claude", "Antigravity". */
+  agent?: string;
+}>(), { agent: 'the agent' });
 
 const emit = defineEmits<{
-  (e: 'choose', option: { key: string }): void;
+  (e: 'choose', option: DialogOption | { key: string; action?: string; text?: string }): void;
   (e: 'next'): void;
   (e: 'code', text: string): void;
 }>();
 
 const code = ref('');
+/** What has been typed into each row that wants words, by the row's key. */
+const words = ref<Record<string, string>>({});
+const openPreview = ref('');
+const now = ref(Date.now());
+let ticking: ReturnType<typeof setInterval> | null = null;
+
+onMounted(() => {
+  ticking = setInterval(() => {
+    now.value = Date.now();
+  }, 1000);
+});
+onBeforeUnmount(() => {
+  if (ticking) {
+    clearInterval(ticking);
+  }
+});
+// A different question starts with nothing typed for it.
+watch(() => `${ props.dialog.id || '' }:${ props.dialog.prompt }`, () => {
+  words.value = {};
+  openPreview.value = '';
+});
+
+const chips = computed(() => props.dialog.options.filter((o) => !(o.input && o.action)));
+const fields = computed(() => props.dialog.options.filter((o) => o.input && o.action));
+const previews = computed(() => props.dialog.options.filter((o) => o.preview));
+
+/** The countdown the CLI is running, counted down here from when it was read. */
+const left = computed(() => {
+  const c = props.dialog.countdown;
+
+  if (!c) {
+    return '';
+  }
+  const seconds = Math.max(0, Math.round(c.seconds - (now.value - c.readAt) / 1000));
+
+  return seconds ? `${ Math.floor(seconds / 60) }:${ String(seconds % 60).padStart(2, '0') }` : 'any moment';
+});
+
+const detail = computed(() => props.dialog.detail || null);
+
+const hint = computed(() => {
+  switch (props.dialog.reply) {
+  case 'feedback': return 'Or type below what should change and send it.';
+  case 'clarify': return `Or type below to talk it over: ${ props.agent } is told you want to discuss the question, and gets your message.`;
+  case 'other': return 'Or type below: what you send is your answer.';
+  case 'dismiss': return 'Sending a message dismisses this first.';
+  default: return props.dialog.kind === 'login' || props.dialog.kind === 'code' ? '' : 'A message typed below waits until this is answered: Enter in the terminal would answer it.';
+  }
+});
+
+function chooseWith(option: DialogOption): void {
+  const text = String(words.value[option.key] || '').trim();
+
+  if (!text && option.action === 'other') {
+    return;
+  }
+  emit('choose', { ...option, text });
+  words.value = { ...words.value, [option.key]: '' };
+}
 
 function sendCode(): void {
   const text = code.value.trim();
@@ -41,52 +108,305 @@ function sendCode(): void {
 </script>
 
 <template>
-  <Card as="section" tone="accent" pad="3" gap="2">
-    <Row v-if="dialog.header || dialog.step" gap="2" align="baseline" wrap>
-      <UiText v-if="dialog.step" size="sm" tone="muted">
+  <Card
+    as="section"
+    :tone="dialog.type === 'permission' && dialog.warning ? 'warning' : 'accent'"
+    pad="3"
+    gap="2"
+    data-testid="chat-dialog"
+    :data-dialog-type="dialog.type || dialog.kind"
+  >
+    <Row
+      v-if="dialog.header || dialog.step"
+      gap="2"
+      align="baseline"
+      wrap
+    >
+      <UiText
+        v-if="dialog.step"
+        size="sm"
+        tone="muted"
+      >
         {{ dialog.kind === 'review' ? `All ${ dialog.step.of } answered` : `Question ${ dialog.step.at } of ${ dialog.step.of }` }}
       </UiText>
-      <UiText v-if="dialog.header" size="sm" weight="semibold">{{ dialog.header }}</UiText>
+      <UiText
+        v-if="dialog.header"
+        size="sm"
+        weight="semibold"
+      >
+        {{ dialog.header }}
+      </UiText>
     </Row>
-    <UiCode v-if="dialog.prompt" block>{{ dialog.prompt }}</UiCode>
+
+    <!-- What a permission is about: the command, the change, the address - read from claude's own record. -->
+    <Stack
+      v-if="detail && (detail.command || detail.diff || detail.url || detail.path || detail.agent)"
+      gap="1"
+      data-testid="chat-dialog-detail"
+    >
+      <UiText
+        v-if="detail.agent"
+        size="xs"
+        tone="muted"
+      >
+        Asked by a subagent: {{ detail.agent }}
+      </UiText>
+      <UiText
+        v-if="detail.path"
+        size="sm"
+        mono
+      >
+        {{ detail.path }}
+      </UiText>
+      <UiLink
+        v-if="detail.url"
+        :href="detail.url"
+        external
+      >
+        {{ detail.url }}
+      </UiLink>
+      <UiCode
+        v-if="detail.command"
+        block
+        wrap
+        max-height="260px"
+      >
+        {{ detail.command }}
+      </UiCode>
+      <UiCode
+        v-if="detail.diff"
+        block
+        wrap
+        max-height="260px"
+      >
+        {{ detail.diff }}
+      </UiCode>
+      <UiText
+        v-if="detail.description"
+        size="xs"
+        tone="muted"
+      >
+        {{ detail.description }}
+      </UiText>
+      <UiText
+        v-if="detail.scrolled"
+        size="xs"
+        tone="attention"
+      >
+        Only the end of this is on the terminal's screen; open the terminal to read all of it.
+      </UiText>
+    </Stack>
+
+    <UiText
+      v-if="dialog.type === 'plan' && dialog.detail && dialog.detail.scrolled"
+      as="p"
+      size="xs"
+      tone="attention"
+    >
+      Only the end of the plan is on the terminal's screen; open the terminal to read all of it.
+    </UiText>
+    <UiText
+      v-if="dialog.warning"
+      as="p"
+      size="sm"
+      tone="attention"
+    >
+      {{ dialog.warning }}
+    </UiText>
+    <UiText
+      v-if="dialog.countdown"
+      as="p"
+      size="xs"
+      tone="attention"
+      data-testid="chat-dialog-countdown"
+    >
+      {{ dialog.countdown.text }}: {{ left }}
+    </UiText>
+
+    <UiText
+      v-if="dialog.prompt && dialog.type === 'permission'"
+      size="sm"
+      weight="semibold"
+    >
+      {{ dialog.prompt }}
+    </UiText>
+    <UiCode
+      v-else-if="dialog.prompt"
+      block
+      wrap
+      max-height="220px"
+    >
+      {{ dialog.prompt }}
+    </UiCode>
 
     <!-- The review screen after the last of several questions: what goes back, then Submit. -->
-    <Stack v-if="dialog.kind === 'review'" gap="2">
-      <Stack v-for="(a, i) in dialog.answers" :key="i" gap="1">
-        <UiText size="sm" tone="muted">{{ a.question }}</UiText>
-        <UiText size="sm" weight="semibold">{{ a.answer || 'answered in the terminal' }}</UiText>
+    <Stack
+      v-if="dialog.kind === 'review'"
+      gap="2"
+    >
+      <UiText
+        v-if="dialog.unanswered"
+        size="sm"
+        tone="attention"
+      >
+        Some questions are unanswered.
+      </UiText>
+      <Stack
+        v-for="(a, i) in dialog.answers"
+        :key="i"
+        gap="1"
+      >
+        <UiText
+          size="sm"
+          tone="muted"
+        >
+          {{ a.question }}
+        </UiText>
+        <UiText
+          size="sm"
+          weight="semibold"
+        >
+          {{ a.answer || 'answered in the terminal' }}
+        </UiText>
       </Stack>
     </Stack>
 
-    <Row v-if="dialog.options.length || dialog.next" gap="2" wrap>
+    <Row
+      v-if="chips.length || dialog.next"
+      gap="2"
+      wrap
+    >
       <UiChip
-        v-for="option in dialog.options"
+        v-for="option in chips"
         :key="option.key"
         size="md"
         :selected="!!option.selected"
         :title="option.description || ''"
         :aria-pressed="dialog.press === 'toggle' ? String(option.selected) : undefined"
+        data-testid="chat-dialog-option"
         @click="emit('choose', option)"
       >
-        <UiText v-if="dialog.kind !== 'review'" size="xs" tone="muted" mono>
+        <UiText
+          v-if="dialog.kind !== 'review' && /^\d+$/.test(option.key)"
+          size="xs"
+          tone="muted"
+          mono
+        >
           {{ dialog.press === 'toggle' ? (option.selected ? '☑' : '☐') : option.key }}
         </UiText>
-        <UiText size="sm">{{ option.label }}</UiText>
-        <UiText v-if="option.description" size="xs" tone="muted">{{ option.description }}</UiText>
+        <UiText size="sm">
+          {{ option.label }}
+        </UiText>
+        <UiText
+          v-if="option.description"
+          size="xs"
+          tone="muted"
+        >
+          {{ option.description }}
+        </UiText>
       </UiChip>
-      <UiChip v-if="dialog.next" size="md" tone="accent" @click="emit('next')">
+      <UiChip
+        v-if="dialog.next"
+        size="md"
+        tone="accent"
+        @click="emit('next')"
+      >
         {{ dialog.next }} →
       </UiChip>
     </Row>
-    <UiText v-else-if="dialog.kind === 'options'" as="p" size="xs" tone="muted">
+    <UiText
+      v-else-if="dialog.kind === 'options' && !fields.length"
+      as="p"
+      size="xs"
+      tone="muted"
+    >
       The choices are in the terminal; they show here once they are on its screen.
     </UiText>
 
-    <UiText v-if="dialog.reply" as="p" size="xs" tone="muted">
-      {{ dialog.reply === 'feedback' ? 'Or type what should change and send it.' : 'Or type to answer in your own words: the agent is told you want to talk it over, and gets your message.' }}
+    <!-- Each answer's preview, which is what a preview question is asking about. -->
+    <Stack
+      v-if="previews.length"
+      gap="1"
+    >
+      <UiDisclosure
+        v-for="option in previews"
+        :key="`preview-${ option.key }`"
+        :open="openPreview === option.key"
+        @toggle="openPreview = openPreview === option.key ? '' : option.key"
+      >
+        <template #summary>
+          <UiText
+            size="xs"
+            tone="muted"
+          >
+            Preview: {{ option.label }}
+          </UiText>
+        </template>
+        <UiCode
+          block
+          wrap
+          max-height="260px"
+        >
+          {{ option.preview }}
+        </UiCode>
+      </UiDisclosure>
+    </Stack>
+
+    <!-- Rows that want words: an answer of one's own, a "no" with what to do instead. -->
+    <Row
+      v-for="option in fields"
+      :key="`field-${ option.key }`"
+      gap="2"
+      align="center"
+      wrap
+    >
+      <UiInput
+        v-model="words[option.key]"
+        type="text"
+        :placeholder="option.action === 'deny' ? 'What should it do instead? (optional)' : 'Your answer'"
+        :aria-label="option.label"
+        @keydown.enter.prevent="chooseWith(option)"
+      />
+      <UiButton
+        :variant="option.action === 'deny' ? 'secondary' : 'primary'"
+        size="small"
+        :disabled="option.action === 'other' && !String(words[option.key] || '').trim()"
+        data-testid="chat-dialog-field"
+        @click="chooseWith(option)"
+      >
+        {{ option.label }}
+      </UiButton>
+    </Row>
+
+    <Row
+      v-if="dialog.kind === 'picker'"
+      gap="2"
+      align="center"
+    >
+      <UiChip
+        size="md"
+        title="Send Escape to close it"
+        @click="emit('choose', { key: 'escape', action: 'escape' })"
+      >
+        Escape
+      </UiChip>
+    </Row>
+
+    <UiText
+      v-if="hint"
+      as="p"
+      size="xs"
+      tone="muted"
+    >
+      {{ hint }}
     </UiText>
 
-    <Row v-if="dialog.kind === 'login' || dialog.kind === 'code'" gap="2" align="center" wrap>
+    <Row
+      v-if="dialog.kind === 'login' || dialog.kind === 'code'"
+      gap="2"
+      align="center"
+      wrap
+    >
       <UiLink
         v-if="dialog.url"
         :href="dialog.url"
@@ -94,14 +414,23 @@ function sendCode(): void {
       >
         Open the sign-in page
       </UiLink>
-      <Row gap="2" align="center">
+      <Row
+        gap="2"
+        align="center"
+      >
         <UiInput
           v-model="code"
           type="text"
           placeholder="Paste the code here"
           @keydown.enter.prevent="sendCode"
         />
-        <UiButton variant="secondary" size="small" @click="sendCode">Send</UiButton>
+        <UiButton
+          variant="secondary"
+          size="small"
+          @click="sendCode"
+        >
+          Send
+        </UiButton>
       </Row>
     </Row>
   </Card>

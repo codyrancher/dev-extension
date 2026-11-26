@@ -27,8 +27,8 @@
  * Which reader to use is decided by looking at a line, not by configuration: a conversation knows
  * what wrote it, and a pane that changed CLI mid-life would otherwise be read with the wrong one.
  *
- * Plain JavaScript and no imports, so `node --test` loads it directly - see
- * tests/agent-clis.test.mjs.
+ * Plain JavaScript, importing only agy-state.mjs (which imports nothing), so `node --test` loads it
+ * directly - see tests/agent-clis.test.mjs.
  *
  * What is NOT here, deliberately. A registry of CLIs - binaries, labels, where each keeps its
  * record - because nothing starts a pane with a chosen CLI yet: that lives in the seed's
@@ -36,6 +36,10 @@
  * A table nothing reads is a table that is wrong by the time something does; the two paths above
  * are the whole of what it would say today, and they are written where they are used.
  */
+
+import {
+  agySystemMessage, agyLine, agyExitCode, agyStepsBusy, agyScreen,
+} from './agy-state.mjs';
 
 /**
  * What a new conversation can be held with, in the order the split button offers them: the
@@ -74,7 +78,7 @@ export const CLI_CHOICES = [
     id: 'claude', label: 'Claude Code', icon: 'icon-ai', mark: MARKS.claude, what: 'The default. Hooks, the queue and the state dot all understand it.',
   },
   {
-    id: 'agy', label: 'Antigravity', icon: 'icon-gemini', mark: MARKS.antigravity, what: "Google's agy. Its transcript is read and resumed; its pane is not watched for questions yet.",
+    id: 'agy', label: 'Antigravity', icon: 'icon-gemini', mark: MARKS.antigravity, what: "Google's agy. Its transcript is read and resumed, and its questions, plan reviews and permission prompts are answered from the chat.",
   },
 ];
 
@@ -152,7 +156,7 @@ export function agyUserText(content) {
   return content.replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>\s*/g, '').trim();
 }
 
-/** agy's step sources, as roles. SYSTEM is the CLI's own banner and is not part of the talk. */
+/** agy's step sources, as roles. SYSTEM steps are read apart (agySystemMessage): most are agy talking to itself. */
 function roleOfStep(entry) {
   if (entry.source === 'USER_EXPLICIT' || entry.type === 'USER_INPUT') {
     return 'user';
@@ -162,11 +166,10 @@ function roleOfStep(entry) {
 }
 
 /**
- * agy's transcript as ChatMessages.
- *
- * One message per step rather than per turn: a step is already the unit agy writes and the unit
- * it numbers, and merging them would mean guessing where its turns begin - which is exactly the
- * kind of guess that reads fine until the day it does not.
+ * Estimated per-million-token USD rates for agy's models, used only when agy has not said what a
+ * session cost: its `title` command's payload carries `cost.total_usd` (chat-hook.mjs `title`), which
+ * is agy's own figure at list prices and includes subagents. Google publishes no list price for the
+ * `gemini-4-*` models this CLI runs, so they take the default rather than an invented one.
  */
 const AGY_MODEL_RATES = [
   [/claude.*opus/i, { input: 5, cacheRead: 0.5, output: 25 }],
@@ -177,9 +180,13 @@ const AGY_MODEL_RATES = [
 ];
 const AGY_DEFAULT_RATE = { input: 1.25, cacheRead: 0.125, output: 10 };
 
-/** Estimated USD for a single Antigravity `PLANNER_RESPONSE` transcript step. */
+/**
+ * Estimated USD for one Antigravity transcript step that called a model: a `PLANNER_RESPONSE`, or
+ * a `CHECKPOINT`, which is the model summarising the conversation when it compacts and carries the
+ * same token counts.
+ */
 export function agyStepCostUsd(entry) {
-  if (entry?.type !== 'PLANNER_RESPONSE') {
+  if (entry?.type !== 'PLANNER_RESPONSE' && entry?.type !== 'CHECKPOINT') {
     return 0;
   }
   const input = Math.max(0, Number(entry.input_tokens) || 0);
@@ -198,11 +205,77 @@ export function agyStepCostUsd(entry) {
 /** A tool's output as agy wraps it: its times first, often twice over. */
 const AGY_TOOL_ENVELOPE = /^Created At: \d{4}-\d\d-\d\dT/;
 const AGY_ENVELOPE_LINES = /^((Created|Completed) At: \S+\n)+/;
+const AGY_BACKGROUND = /background task with task id: (\S+)/;
 
+/** What a backgrounded call was, in a few words: agy's own summary of it, its command, or its timer. */
+function agyCallWhat(call) {
+  const args = call?.input || {};
+
+  if (call?.name === 'schedule') {
+    return agyLine(`timer: ${ args.Prompt || args.CronExpression || '' }`, 120);
+  }
+
+  return agyLine(args.toolSummary || args.CommandLine || args.command || call?.name || '', 120);
+}
+
+/** update_steps' list, drawn as the checklist agy draws above its prompt. */
+function agyChecklist(steps) {
+  const mark = { completed: '✓', done: '✓', in_progress: '▸', running: '▸', failed: '✗', skipped: '–', cancelled: '–', canceled: '–' };
+
+  return (Array.isArray(steps) ? steps : []).map((s) => `${ mark[String(s?.status || '').toLowerCase()] || '○' } ${ String(s?.title || '') }`).join('\n');
+}
+
+/** An answered ask_question, "A1: <label>" per question, as each question and what was said to it. */
+function agyAnswers(call, body) {
+  const questions = Array.isArray(call?.input?.questions) ? call.input.questions : [];
+  const answers = {};
+
+  for (const m of String(body || '').matchAll(/^A(\d+): (.*)$/gm)) {
+    answers[Number(m[1])] = m[2] === 'User Skipped' ? '(skipped)' : m[2];
+  }
+  if (!questions.length || !Object.keys(answers).length) {
+    return body;
+  }
+
+  return questions.map((q, i) => `${ q?.question || `Question ${ i + 1 }` }\n→ ${ answers[i + 1] ?? '(no answer)' }`).join('\n\n');
+}
+
+/** Seconds as the shortest way a person says them: 300 is 5m. */
+function agySeconds(seconds) {
+  const s = Math.max(0, Number(seconds) || 0);
+
+  return s >= 3600 ? `${ Math.round(s / 360) / 10 }h` : s >= 60 ? `${ Math.round(s / 6) / 10 }m` : `${ s }s`;
+}
+
+/**
+ * agy's transcript as ChatMessages.
+ *
+ * One message per step rather than per turn: a step is already the unit agy writes and the unit
+ * it numbers, and merging them would mean guessing where its turns begin - which is exactly the
+ * kind of guess that reads fine until the day it does not. Consecutive steps of the agent's are
+ * merged into one turn below, as claude's lines are, because that guess is the same one claude's
+ * reader makes.
+ */
 export function parseAgyTranscript(lines) {
   const messages = [];
   /** The calls still waiting for their answers, in order, so each result step folds into its own. */
   let pending = [];
+  /** Calls agy moved to the background, by task id, until a system message says how they ended. */
+  const tasks = new Map();
+  /** Subagents' roles, by their conversation id, from the invoke_subagent calls that started them. */
+  const roles = new Map();
+  const seen = new Set();
+  /** The last step read, for a nudge: its kind and when. */
+  let previous = null;
+  const note = (entry, text, extra = {}) => messages.push({
+    key: `agy-${ entry.step_index }`, role: 'note', text, tools: [], thinking: '', images: [], at: entry.created_at || '', ...extra,
+  });
+  const settle = (held, result, error) => {
+    held.call.result = [held.call.backgrounded, result].filter(Boolean).join('\n\n');
+    held.call.resultIsError = !!error;
+    held.message.running = held.message.tools.some((t) => t.backgrounded && t.result === undefined);
+  };
+  const who = (id) => roles.get(id) || (id ? `subagent ${ String(id).slice(0, 8) }` : 'a subagent');
 
   for (const line of lines || []) {
     let entry;
@@ -212,7 +285,105 @@ export function parseAgyTranscript(lines) {
     } catch {
       continue;
     }
-    const role = entry && roleOfStep(entry);
+    if (!entry || typeof entry !== 'object') {
+      continue;
+    }
+    // A step written twice (seen once in 21,800, 2026-11-26): the second copy has no call waiting
+    // for it, so it would be folded into whichever call was still without a result.
+    if (typeof entry.step_index === 'number') {
+      if (seen.has(entry.step_index)) {
+        continue;
+      }
+      seen.add(entry.step_index);
+    }
+    const was = previous;
+
+    previous = { type: entry.type, at: entry.created_at || '', event: false };
+
+    /*
+     * agy's own steps: the reminders it gives its model, which are not part of the conversation,
+     * and the events it hands the agent - a background task finished, a timer fired, a subagent
+     * reported or failed. Dropped, the agent started turns nobody could see the cause of, and
+     * answered "the subagent says..." about a report the chat never showed.
+     */
+    if (entry.type === 'SYSTEM_MESSAGE') {
+      const event = agySystemMessage(entry.content);
+      const held = event.taskId ? tasks.get(event.taskId) : null;
+
+      previous.event = !['reminder', 'other'].includes(event.kind);
+      switch (event.kind) {
+      case 'task-finished': {
+        const code = agyExitCode(event.result);
+
+        if (held) {
+          tasks.delete(event.taskId);
+          settle(held, event.result, code !== null && code !== 0);
+        }
+        note(entry, `Background task finished: ${ held ? agyCallWhat(held.call) : event.taskId }${ code !== null ? ` · exit ${ code }` : '' }`, { tone: code ? 'warning' : 'info', detail: event.result });
+        break;
+      }
+      case 'task-canceled':
+        if (held) {
+          tasks.delete(event.taskId);
+          settle(held, event.result || 'Canceled', false);
+        }
+        note(entry, `Background task canceled: ${ held ? agyCallWhat(held.call) : event.taskId }`, { tone: 'info', detail: event.result });
+        break;
+      case 'task-running':
+        note(entry, `Still running after ${ agySeconds(event.seconds) }: ${ held ? agyCallWhat(held.call) : agyLine(event.result, 120) }`, { tone: 'info' });
+        break;
+      case 'wakeup':
+        if (held) {
+          tasks.delete(event.taskId);
+          settle(held, 'The timer fired.', false);
+        }
+        note(entry, `Woke on schedule: ${ agyLine(event.text) }`, { tone: 'info', detail: event.text.includes('\n') || event.text.length > 160 ? event.text : undefined });
+        break;
+      case 'subagent-error':
+        note(entry, `Subagent ${ event.role } failed: ${ agyLine(event.result, 200) }`, { tone: 'error', detail: event.result });
+        break;
+      case 'subagent-idle':
+        note(entry, `${ who(event.id).replace(/^subagent/, 'Subagent') } went idle`, { tone: 'info', detail: event.result || undefined });
+        break;
+      case 'restart':
+        for (const [id, stopped] of tasks) {
+          tasks.delete(id);
+          settle(stopped, 'Stopped by a server restart.', false);
+        }
+        note(entry, 'A server restart stopped every subagent and background task', { tone: 'warning', detail: event.text });
+        break;
+      case 'system':
+        note(entry, agyLine(event.text, 200), { tone: 'info', detail: event.text.length > 200 || event.text.includes('\n') ? event.text : undefined });
+        break;
+      case 'message':
+        // A subagent's own transcript opens with its task, sent by its parent: the prompt of its view.
+        if (entry.step_index === 0) {
+          messages.push({
+            key: `agy-${ entry.step_index }`, role: 'user', text: event.text, tools: [], thinking: '', images: [], at: entry.created_at || '',
+          });
+        } else {
+          note(entry, roles.has(event.sender) ? `Report from ${ roles.get(event.sender) }` : `Message from ${ who(event.sender) }`, { tone: 'info', detail: event.text });
+        }
+        break;
+      default:
+        break;
+      }
+      continue;
+    }
+    if (entry.type === 'ERROR_MESSAGE') {
+      const said = String(entry.error || entry.content || '').replace(/^Error:\s*/, '');
+
+      note(entry, `Error: ${ agyLine(said, 200) }`, { tone: 'error', detail: said.length > 200 ? said : undefined });
+      continue;
+    }
+    // A compaction: the conversation so far, folded, as claude's compact summary is drawn.
+    if (entry.type === 'CHECKPOINT') {
+      messages.push({
+        key: `agy-${ entry.step_index }`, role: 'summary', text: `Conversation compacted\n\n${ String(entry.content || '').replace(/^# Resuming from a compaction\s*/, '') }`, tools: [], thinking: '', images: [], at: entry.created_at || '',
+      });
+      continue;
+    }
+    const role = roleOfStep(entry);
 
     if (!role) {
       continue;
@@ -237,36 +408,61 @@ export function parseAgyTranscript(lines) {
      * so it reads as a RUN row you can open rather than as the agent talking. Matched on there
      * being a call waiting rather than on the type name alone: `GENERIC` is vague enough that
      * something else may wear it one day, and anything with no call to answer is still shown.
-     */
-    /*
+     *
      * A step that calls several tools at once is answered by as many steps, one per call in the
-     * order they were made (2026-11-20). Only the first was folded, into the last call, and the rest
-     * read as the agent talking: a whole SKILL.md, numbered, opening a conversation. So every call
-     * waits in order, and a step wearing a tool's envelope ("Created At: ...") is a tool's output
-     * wherever it falls - into the next call waiting, else the first still without one, else nowhere.
+     * order they were made (2026-11-20), so every call waits in order, and a step wearing a tool's
+     * envelope ("Created At: ...") is a tool's output wherever it falls - into the next call
+     * waiting, else the first still without one, else nowhere.
      */
     const output = role === 'assistant' && !(entry.tool_calls || []).length && typeof entry.content === 'string' && entry.content
       && (pending.length || AGY_TOOL_ENVELOPE.test(entry.content));
 
     if (output) {
-      const call = pending.shift() || messages.at(-1)?.tools?.find((t) => t.result === undefined);
+      const host = messages.at(-1);
+      const call = pending.shift() || host?.tools?.find((t) => t.result === undefined && !t.backgrounded);
+      const body = entry.content.replace(AGY_ENVELOPE_LINES, '');
+      const task = entry.status === 'RUNNING' ? AGY_BACKGROUND.exec(body)?.[1] : '';
 
-      if (call) {
-        call.result = entry.content.replace(AGY_ENVELOPE_LINES, '');
-        // agy puts the exit status in the envelope; anything but 0 is the tool having failed,
-        // which is the one thing a collapsed row should be able to say without being opened.
-        call.resultIsError = /Command exited with code (?!0\b)\d+/.test(entry.content);
+      if (call && task && host) {
+        // Moved to the background: running until a system message says how it ended (above).
+        call.backgrounded = body.trim();
+        tasks.set(task, { call, message: host });
+      } else if (call) {
+        const code = agyExitCode(body);
+
+        call.result = call.name === 'update_steps' && /^OK\s*$/.test(body) ? agyChecklist(call.input?.steps) || body
+          : call.name === 'ask_question' ? agyAnswers(call, body) : body;
+        // A failed step says so in its status (a missing file, an edit whose target was not
+        // found); a command, in its exit code. Either is what a collapsed row must be able to say.
+        call.resultIsError = entry.status === 'ERROR' || (code !== null && code !== 0);
+        if (call.name === 'invoke_subagent') {
+          const id = /"conversationId":\s*"([^"]+)"/.exec(body)?.[1];
+
+          if (id) {
+            roles.set(id, String(call.input?.Role || call.input?.TypeName || ''));
+          }
+        }
+      }
+      // A long output is cut to a preview, and the whole of it is kept in a file the page can open.
+      const whole = call && /full output in a file at file:\/\/(\S+?\/output\.txt)/.exec(body)?.[1];
+
+      if (whole) {
+        call.outputFile = whole;
+      }
+      // Images the agent read (a screenshot, a png), kept beside the step; the page loads them.
+      if (call && Array.isArray(entry.media) && entry.media.length) {
+        call.media = entry.media.map((m) => ({ path: String(m?.uri || '').replace(/^file:\/\//, ''), mime: String(m?.mime_type || '') })).filter((m) => m.path);
       }
       // A tool that is still running means the turn is still going, and the step carrying the
       // answer is the only one that knows: the message holding the call was written before the
       // command started and has said DONE ever since.
-      if (entry.status === 'RUNNING' && messages.length) {
-        messages[messages.length - 1].running = true;
+      if (entry.status === 'RUNNING' && host) {
+        host.running = true;
       }
       continue;
     }
     const raw = typeof entry.content === 'string' ? entry.content : '';
-    const text = role === 'user' ? agyUserText(raw) : raw;
+    let text = role === 'user' ? agyUserText(raw) : raw;
     const tools = (Array.isArray(entry.tool_calls) ? entry.tool_calls : []).map((call, i) => ({
       // agy gives a call no id of its own, so one is made from where it is: stable for as long
       // as the step is, which is what a key has to be.
@@ -274,13 +470,30 @@ export function parseAgyTranscript(lines) {
       name:  String(call?.name || ''),
       input: call?.args ?? {},
     }));
+    const thinking = role === 'assistant' && typeof entry.thinking === 'string' ? entry.thinking.trim() : '';
 
-    if (!text && !tools.length) {
+    if (role === 'user') {
+      // A model switch agy tells its model about in the prompt; the person did it, but did not write it.
+      const switched = /<USER_SETTINGS_CHANGE>\s*The user changed setting `([^`]+)` from .+? to (.+?)\. /.exec(raw);
+
+      if (switched) {
+        note(entry, `${ switched[1] === 'Model Selection' ? 'Model' : switched[1] }: ${ switched[2] }`, { tone: 'info' });
+        messages[messages.length - 1].key = `agy-${ entry.step_index }-setting`;
+      }
+      // The pane's own "continue", typed by agy-session.sh when agy left a message from a task or a
+      // subagent untaken for a minute (nudge_dropped_wakeup): the seed's words, not the person's.
+      if (text.trim() === 'continue' && was?.event && Date.parse(entry.created_at) - Date.parse(was.at) >= 55_000) {
+        note(entry, 'Continue (sent automatically: Antigravity had not taken up the message above)', { tone: 'info' });
+        continue;
+      }
+    }
+    // A thinking-only step is still the model at work; only a step with nothing at all is skipped.
+    if (!text && !tools.length && !thinking) {
       continue;
     }
+    text = text || '';
     // This step's calls, answered by the steps after it in the order they were made.
     pending = [...tools];
-    const thinking = role === 'assistant' && typeof entry.thinking === 'string' ? entry.thinking.trim() : '';
     const message = {
       key:      `agy-${ entry.step_index }`,
       role,
@@ -311,11 +524,38 @@ export function parseAgyTranscript(lines) {
 }
 
 /**
+ * A line of a transcript cut short (the tails read below take the first few thousand characters),
+ * as much of a step as can be read out of it: its type, the start of its content and its first call.
+ */
+function agyCutStep(raw) {
+  const text = String(raw || '');
+  const content = /"content":\s*"((?:[^"\\]|\\.)*)/.exec(text)?.[1];
+  let said = '';
+
+  if (content !== undefined) {
+    try {
+      said = JSON.parse(`"${ content.replace(/\\u?[0-9a-fA-F]{0,3}$|\\$/, '') }"`);
+    } catch {
+      said = content.replace(/\\n/g, '\n');
+    }
+  }
+  const name = /"tool_calls":\s*\[\s*\{\s*"name":\s*"([^"]+)"/.exec(text)?.[1];
+
+  return {
+    type:       /"type":\s*"(\w+)"/.exec(text)?.[1] || '',
+    content:    said,
+    tool_calls: name ? [{ name, args: {} }] : [],
+  };
+}
+
+/**
  * What a subagent's last line says, out of agy's own shape.
  *
  * The claude reader looks in `message.content` blocks; an agy step has `content` and
- * `tool_calls` at the top level, so the same reader finds nothing in one. Returns '' for a line
- * it cannot make sense of, which is what a half-written last line is.
+ * `tool_calls` at the top level, so the same reader finds nothing in one. A tool's output is not
+ * something the subagent said (it opened with "Created At: 2026-..." for every subagent between
+ * replies), and a line too long for the tail read is read as far as it goes rather than not at all.
+ * Returns '' for a line it cannot make sense of.
  *
  * @param {string} raw one JSON line
  * @param {(call: { id: string, name: string, input: unknown }) => string} summarise
@@ -327,9 +567,19 @@ export function agyTailText(raw, summarise) {
   try {
     entry = JSON.parse(raw);
   } catch {
-    return '';
+    entry = agyCutStep(raw);
   }
-  const text = typeof entry?.content === 'string' ? entry.content.trim() : '';
+  const content = typeof entry?.content === 'string' ? entry.content : '';
+
+  if (entry?.type === 'GENERIC' || AGY_TOOL_ENVELOPE.test(content)) {
+    const body = agyLine(content.replace(AGY_ENVELOPE_LINES, ''), 140);
+
+    return body ? `ran: ${ body }` : '';
+  }
+  if (entry?.type === 'SYSTEM_MESSAGE') {
+    return agyLine(agySystemMessage(content).text, 140);
+  }
+  const text = content.trim();
 
   if (text) {
     return text;
@@ -340,7 +590,8 @@ export function agyTailText(raw, summarise) {
 }
 
 /**
- * Antigravity's slash commands, as agy 1.4.3 itself lists them.
+ * Antigravity's slash commands, as agy 1.4.3 itself lists them, with what 1.5.17's reference adds
+ * (`/swarm`, `/thinking`, the `/search` and `/conversation` aliases; 2026-11-26).
  *
  * Read out of the CLI rather than written from documentation: `agy` was started in a scratch
  * directory, `/` typed, and its own picker paged through - which is also why the help text is
@@ -366,7 +617,7 @@ export const AGY_COMMANDS = [
   ['/btw', 'Ask a side question without interrupting the current turn'],
   ['/changelog', 'Show release notes and changes'],
   ['/clear (new)', 'Clear conversation and start a new one'],
-  ['/codesearch (cs)', 'Search code in the workspace'],
+  ['/codesearch (cs, search)', 'Search code in the workspace'],
   ['/compact', 'Compact the conversation now'],
   ['/config (settings)', 'Open settings panel'],
   ['/context', 'Visualize current context usage'],
@@ -392,13 +643,15 @@ export const AGY_COMMANDS = [
   ['/plugin', 'Manage, discover and install plugins'],
   ['/remote-control', 'Turn on remote control for this session'],
   ['/rename', 'Rename the current conversation'],
-  ['/resume (switch)', 'Browse and resume past conversations'],
+  ['/resume (switch, conversation)', 'Browse and resume past conversations'],
   ['/rewind (undo)', 'Rewind conversation to a previous message'],
   ['/schedule', 'Run an instruction on a schedule'],
   ['/skills', 'List available skills'],
   ['/statusline', 'Toggle the statusline'],
+  ['/swarm', 'Run a swarm of agents on a task; /swarm board shows their board'],
   ['/tasks', 'View background tasks'],
   ['/teamwork', 'Invoke a team of agents for large work'],
+  ['/thinking', 'Show or hide the model\'s thinking (on or off)'],
   ['/title', 'Toggle custom terminal window title'],
   ['/usage (quota)', 'View model quota usage'],
   ['/voice (record)', 'Dictate a prompt using your microphone'],
@@ -419,16 +672,16 @@ export const AGY_CUSTOMIZE = [
 ];
 
 /**
- * Whether agy is mid-turn, from its transcript and, when there is one, its pane's last line.
+ * Whether agy is mid-turn, from its transcript and, when there is one, its pane's last lines.
  *
- * claude says what it is doing through a hook that writes a state file on every event; agy has
- * no hook, so a chat watching an agy pane had nothing to go on and sat on "idle" through every
- * turn - no busy indicator, and a queued message with nothing to retire it.
+ * The page now asks agyState (agy-state.mjs), which reads agy's hooks and its title status as well;
+ * this is the part of it that needs only the steps and the screen, for the places that have only those.
  *
- * Its transcript is enough for a turn in progress: a RUNNING step, a question with no answer
- * yet, a step calling a tool, or a tool's output are all a turn with another step to come, and
- * only a reply that calls nothing ends one (see below). Its footer settles the one case the
- * steps cannot: `? for shortcuts` is agy at its prompt, however the last turn ended.
+ * The footer decides when it is drawn: `esc to cancel` is a turn running and `? for shortcuts` agy at
+ * its prompt, however the last turn ended - except that a background task or subagent still running
+ * (`· 1 task(s) · /tasks`, `● [HH:MM:SS] ... running`) keeps it working, because agy takes up a turn
+ * when one finishes. Without a footer the steps decide (agyStepsBusy): a system reminder is not a
+ * reply, which is what read most turns as idle the moment one landed (2,341 times in the data).
  *
  * Returns '' when there is nothing to say, so a caller can leave whatever it already decided.
  */
@@ -438,48 +691,15 @@ export function agyPhase(entries, screen = '') {
   if (!steps.length) {
     return '';
   }
-  // agy at its prompt says so in its footer, and that overrules the steps: a turn cancelled with
-  // Esc ends on whatever step it was at, with nothing written to say it stopped. However, a
-  // running background task or subagent keeps agy working even while the prompt footer reads
-  // `? for shortcuts ... · 1 task(s) · /tasks` or shows `● [HH:MM:SS] ... running`.
-  const lines = String(screen || '').split('\n').map((line) => line.trim()).filter(Boolean);
-  const footer = lines[lines.length - 1] || '';
-  const tail = lines.slice(-6).join('\n');
+  const seen = agyScreen(screen);
 
-  if (/\b[1-9]\d*\s+(?:task|agent|subagent)\(s\)/i.test(footer) || /^●\s+\[\d{2}:\d{2}:\d{2}\].*\brunning\b/m.test(tail)) {
+  if (seen.tasks || seen.subagents || seen.running || seen.busy) {
     return 'working';
   }
-  if (/^\? for shortcuts\b/.test(footer)) {
+  if (seen.idle) {
     return 'idle';
   }
-  const last = steps[steps.length - 1];
+  const busy = agyStepsBusy(steps);
 
-  if (String(last.status || '').toUpperCase() === 'RUNNING') {
-    return 'working';
-  }
-
-  /*
-   * What the last step was, read as parseAgyTranscript reads them (2026-11-20). Every step of a
-   * turn is DONE once written, so "the last step is done" read as idle all through a turn that was
-   * running one command after another. Only a reply that calls nothing ends a turn: a question not
-   * yet answered, a step calling a tool, and a tool's output (the step after a call, carrying no
-   * call of its own) all have another step coming.
-   */
-  let kind = '';
-  let calling = false;
-
-  for (const step of steps) {
-    if (step.source === 'USER_EXPLICIT' || step.type === 'USER_INPUT') {
-      kind = 'asked';
-      calling = false;
-    } else if ((step.tool_calls || []).length) {
-      kind = 'call';
-      calling = true;
-    } else {
-      kind = calling ? 'result' : 'reply';
-      calling = false;
-    }
-  }
-
-  return kind === 'reply' ? 'idle' : 'working';
+  return busy === null ? '' : busy ? 'working' : 'idle';
 }

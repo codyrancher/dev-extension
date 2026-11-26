@@ -18,8 +18,10 @@
 
 import { toolKind, toolSummary as canonicalSummary } from './chat-format.mjs';
 import { highlight } from './highlight';
-import { splitPasted, promptTextOf } from './chat-state.mjs';
+import { splitPasted } from './chat-state.mjs';
 import { transcriptKind, parseAgyTranscript } from './agent-clis.mjs';
+import { parseClaudeTranscript, noteFrom as noteFromTranscript } from './chat-transcript.mjs';
+import { unmargin } from './chat-dialog.mjs';
 
 export interface ChatToolCall {
   id: string;
@@ -37,6 +39,10 @@ export interface ChatMessage {
   key: string;
   /** `note` is the CLI talking: a local command and what it printed, an interrupt. */
   role: 'user' | 'assistant' | 'summary' | 'note';
+  /** A note's weight: an API error is `error`, a hook failure or a usage limit `warning`. */
+  tone?: 'info' | 'warning' | 'error';
+  /** What a note carries under its line, folded: a background agent's report, a command's output. */
+  detail?: string;
   /** Text, as written (markdown). */
   text: string;
   /** Tool calls in this assistant turn, results attached as they arrive. */
@@ -59,271 +65,23 @@ export interface PromptPart {
 /**
  * Transcript lines to messages.
  *
- * The transcript interleaves user turns, assistant turns and tool results (which arrive as a
- * `user` line whose content is `tool_result` blocks). Tool results are folded into the call
- * they answer, so a turn reads as: what was said, what was done, what came back.
+ * claude's reader is chat-transcript.mjs, plain JavaScript so node tests run it over the fixtures
+ * of every record the CLI writes (tests/fixtures/claude); another CLI's reader turns its file into
+ * the same ChatMessages, so nothing downstream learns a second vocabulary. See agent-clis.mjs.
  */
 export function parseTranscript(lines: string[]): ChatMessage[] {
   // Which CLI wrote this, asked of the lines themselves rather than configured: a conversation
-  // knows what wrote it. Everything below is claude's format; another CLI's reader turns its
-  // file into the same ChatMessages, so nothing downstream learns a second vocabulary. See
-  // agent-clis.mjs.
+  // knows what wrote it.
   if (transcriptKind(lines) === 'agy') {
     return parseAgyTranscript(lines) as ChatMessage[];
   }
 
-  const messages: ChatMessage[] = [];
-  const calls = new Map<string, ChatToolCall>();
-
-  for (const line of lines) {
-    let entry: any; // eslint-disable-line @typescript-eslint/no-explicit-any
-
-    try {
-      entry = JSON.parse(line);
-    } catch {
-      continue;
-    }
-
-    // A message typed while claude was busy and absorbed into the running turn. The CLI takes
-    // it off its queue ("remove … absorbed_mid_turn") and records it as an attachment of the
-    // turn, timestamped when it was typed - never as a user line. It is the person speaking all
-    // the same, and without this it vanished from the log the moment claude started reading it.
-    if (entry?.type === 'attachment' && entry.attachment?.type === 'queued_command') {
-      // What was queued is a string when it was typed and content blocks when something was
-      // attached to it - a screenshot pasted into the box arrives as a text block and an image
-      // block, the same shape a user line carries. Handed to splitPasted as it came, the array
-      // was stringified: that is the `[object Object],[object Object]` the chat showed where a
-      // person's sentence should have been, and the screenshot it was about was nowhere.
-      const { text: said, images: shots } = promptParts(entry.attachment.prompt);
-      const queued: PromptPart[] = splitPasted(said);
-      const prompt = queued.map((part) => part.text).join('').trim();
-      // A background task's completion arrives this way too when a turn is running - the CLI
-      // queues it like anything typed - and it is the CLI's line, not the person's.
-      const note = noteFrom(prompt);
-
-      if (note !== null) {
-        if (note) {
-          messages.push({
-            key: entry.uuid || `${ messages.length }`, role: 'note', text: note, tools: [], thinking: '', images: [], at: entry.timestamp || '',
-          });
-        }
-      } else if (prompt || shots.length) {
-        messages.push({
-          key: entry.uuid || `${ messages.length }`, role: 'user', text: prompt, tools: [], thinking: '', images: shots, parts: queued, at: entry.timestamp || '',
-        });
-      }
-      continue;
-    }
-
-    if (!entry || (entry.type !== 'user' && entry.type !== 'assistant') || !entry.message) {
-      continue;
-    }
-    // The CLI's own user lines, marked so: beside a message with a pasted image it writes a
-    // second one, `[Image: source: /workspace/.images/….png]`, which showed as the person
-    // sending the same thing twice.
-    if (entry.isMeta === true) {
-      /*
-       * Except a turn the agent scheduled for itself - a /loop, a ScheduleWakeup - which the CLI
-       * writes as meta with `promptSource: system`. Skipped like the rest, claude started
-       * working under a log whose last line was its own previous answer, with nothing saying
-       * what had woken it.
-       */
-      const wakeup = entry.type === 'user' && entry.promptSource === 'system' && (entry.turnOrigin === 'scheduled' || entry.wakeupSource);
-      const said = wakeup ? promptParts(entry.message?.content).text : '';
-
-      if (said) {
-        const line = said.split('\n').find((l) => l.trim())?.trim() || '';
-
-        messages.push({
-          key: entry.uuid || `${ messages.length }`, role: 'note', text: `Woke on schedule: ${ line.length > 160 ? `${ line.slice(0, 157) }…` : line }`, tools: [], thinking: '', images: [], at: entry.timestamp || '',
-        });
-      }
-      continue;
-    }
-
-    const content = entry.message.content;
-    const blocks: any[] = typeof content === 'string' ? [{ type: 'text', text: content }] : (Array.isArray(content) ? content : []); // eslint-disable-line @typescript-eslint/no-explicit-any
-    const at = entry.timestamp || '';
-
-    if (entry.type === 'user') {
-      const results = blocks.filter((b) => b.type === 'tool_result');
-
-      for (const result of results) {
-        const call = calls.get(result.tool_use_id);
-
-        if (call) {
-          call.result = resultText(result.content);
-          call.resultIsError = !!result.is_error;
-          const shots = Array.isArray(result.content) ? result.content.map(imageUrl).filter(Boolean) : [];
-
-          if (shots.length) {
-            call.images = shots;
-          }
-        }
-      }
-
-      const images = blocks.filter((b) => b.type === 'image').map((b, i) => imageUrl(b) || b.source?.path || `image ${ i + 1 }`);
-      // The CLI puts `[Image #1]` where a pasted image path was; the image itself is shown
-      // beside the text, so the marker is furniture here.
-      // Split before anything reads it. A message big enough for the input box to fold into
-      // `[Pasted text #1]` is written back into the transcript wrapped in `<pasted_content>`
-      // tags, and every question asked below - is this the CLI's own line, is it a compact
-      // summary, is there anything here at all - is a question about what the person said,
-      // not about the CLI's rendering of it. `text` is the sentence; `parts` is how it was
-      // written, which is what renderPlain draws.
-      const parts: PromptPart[] = splitPasted(blocks.filter((b) => b.type === 'text').map((b) => String(b.text || '')).join('\n')
-        .replace(images.length ? /\[Image[^\]]*\]\s*/g : /$^/, ''));
-      const text = parts.map((part) => part.text).join('').trim();
-
-      // A user line that is only tool results is not something the person said.
-      if (!text && !images.length) {
-        continue;
-      }
-      // The CLI's own lines: a slash command, what it printed, an interrupt. Shown as notes
-      // rather than dropped, because `/model sonnet` and what `/cost` said are things the
-      // person wants to see happened - and because dropping them left the log saying nothing
-      // while the terminal said "Set model to Sonnet".
-      const note = noteFrom(text);
-
-      if (note !== null) {
-        if (note) {
-          messages.push({
-            key: entry.uuid || `${ messages.length }`, role: 'note', text: note, tools: [], thinking: '', images: [], at,
-          });
-        }
-        continue;
-      }
-      // A compact's summary arrives as a user line, because that is how it is fed back to the
-      // model. It is not something the person said; it is the conversation so far, folded.
-      const summary = entry.isCompactSummary === true || /^This session is being continued from a previous conversation/.test(text);
-
-      messages.push({
-        key: entry.uuid || `${ messages.length }`, role: summary ? 'summary' : 'user', text, tools: [], thinking: '', images, parts, at,
-      });
-      continue;
-    }
-
-    const message: ChatMessage = {
-      key:      entry.uuid || `${ messages.length }`,
-      role:     'assistant',
-      text:     blocks.filter((b) => b.type === 'text').map((b) => String(b.text || '')).join('\n').trim(),
-      tools:    [],
-      thinking: blocks.filter((b) => b.type === 'thinking').map((b) => String(b.thinking || '')).join('\n').trim(),
-      images:   [],
-      at,
-    };
-
-    for (const block of blocks.filter((b) => b.type === 'tool_use')) {
-      const call: ChatToolCall = { id: block.id, name: block.name, input: block.input };
-
-      calls.set(block.id, call);
-      message.tools.push(call);
-    }
-
-    // An assistant line with nothing in it (a stop with no text) adds nothing to read.
-    if (message.text || message.tools.length || message.thinking) {
-      // Consecutive assistant lines are one turn (claude writes a line per content block).
-      const last = messages[messages.length - 1];
-
-      if (last && last.role === 'assistant' && last.at && at && sameTurn(last, message)) {
-        last.text = [last.text, message.text].filter(Boolean).join('\n\n');
-        last.tools.push(...message.tools);
-        last.thinking = [last.thinking, message.thinking].filter(Boolean).join('\n\n');
-      } else {
-        messages.push(message);
-      }
-    }
-  }
-
-  return messages;
+  return parseClaudeTranscript(lines) as ChatMessage[];
 }
 
-/**
- * A queued message's prompt as text and images.
- *
- * Typed, it is a string. With a file attached it is the blocks claude was handed, which carry
- * the image's own bytes - so the picture is shown rather than named, and the `[Image #3]` the
- * CLI leaves where the path was is furniture here exactly as it is on a user line.
- */
-function promptParts(prompt: unknown): { text: string; images: string[] } {
-  if (prompt == null || typeof prompt === 'string') {
-    return { text: promptTextOf(prompt), images: [] };
-  }
-  const blocks: any[] = Array.isArray(prompt) ? prompt : [prompt]; // eslint-disable-line @typescript-eslint/no-explicit-any
-  const images = blocks.filter((b) => b?.type === 'image').map((b, i) => imageUrl(b) || b.source?.path || `image ${ i + 1 }`);
-  const text = promptTextOf(prompt).replace(images.length ? /\[Image[^\]]*\]\s*/g : /$^/, '');
-
-  return { text, images };
-}
-
-/** An image block as something an <img> can show, or ''. */
-function imageUrl(block: any): string { // eslint-disable-line @typescript-eslint/no-explicit-any
-  const source = block?.type === 'image' ? block.source : null;
-
-  if (source?.type === 'base64' && source.data) {
-    return `data:${ source.media_type || 'image/png' };base64,${ source.data }`;
-  }
-
-  return '';
-}
-
-const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
-
-/**
- * The CLI's own user lines, as a note; '' for one not worth showing; null for a person's line.
- *
- * `<command-name>/model</command-name>` with `<command-args>` is the command as typed; a
- * `<local-command-stdout>` is what it printed, ANSI stripped; `[Request interrupted by user]`
- * is the interrupt. Everything else in these tags (`<command-message>`, an empty stdout) adds
- * nothing to read.
- */
 /** The CLI's own line, as the short note the chat shows for it; null when the text is the person's. */
 export function noteFrom(text: string): string | null {
-  if (/^\[Request interrupted by user/.test(text)) {
-    return 'Interrupted';
-  }
-  // A background command's completion, which the CLI hands claude as a user line - so the
-  // person's own name was on "Background command … completed (exit code 0)". A note, saying
-  // what finished; the same for a system reminder, which is the CLI's too.
-  if (/^\s*<task-notification>/.test(text)) {
-    const summary = /<summary>([\s\S]*?)<\/summary>/.exec(text)?.[1]?.trim() || '';
-    const status = /<status>([^<]*)<\/status>/.exec(text)?.[1]?.trim() || 'completed';
-    const quoted = /Background command "([\s\S]*?)" (?:completed|failed|was stopped)/.exec(summary)?.[1] || '';
-    const what = (quoted || summary).replace(/\s+/g, ' ').trim();
-
-    return `Background task ${ status }: ${ what.length > 160 ? `${ what.slice(0, 157) }…` : what }`;
-  }
-  if (/^\s*<system-reminder>/.test(text)) {
-    return 'System reminder';
-  }
-  if (!/^<(local-command-stdout|local-command-stderr|command-name|command-message)/.test(text)) {
-    return null;
-  }
-  const name = /<command-name>([^<]*)<\/command-name>/.exec(text)?.[1]?.trim() || '';
-  const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1]?.trim() || '';
-
-  if (name) {
-    return `${ name }${ args ? ` ${ args }` : '' }`;
-  }
-  const out = /<local-command-std(?:out|err)>([\s\S]*?)<\/local-command-std(?:out|err)>/.exec(text)?.[1] || '';
-
-  return out.replace(ANSI, '').trim();
-}
-
-function sameTurn(a: ChatMessage, b: ChatMessage): boolean {
-  // Within a few seconds of each other and no user turn between: the same response.
-  return Math.abs(Date.parse(b.at) - Date.parse(a.at)) < 90_000;
-}
-
-function resultText(content: unknown): string {
-  if (typeof content === 'string') {
-    return content;
-  }
-  if (Array.isArray(content)) {
-    return content.map((c) => (c?.type === 'text' ? String(c.text || '') : c?.type === 'image' ? '[image]' : '')).join('\n');
-  }
-
-  return content == null ? '' : JSON.stringify(content);
+  return noteFromTranscript(text);
 }
 
 /** One line that says what a tool call did, for the collapsed row. */
@@ -544,7 +302,9 @@ function clean(line: string): string {
 export function readPane(text: string): PaneState {
   const raw = text.replace(/\r/g, '').split('\n');
   const lines = raw.map(clean);
-  const tail = lines.slice(-40);
+  // Without the fullscreen renderer's one-column margin, which made every line "indented" below,
+  // so no list ever ended and a numbered list above a dialog joined its options.
+  const tail = unmargin(lines.slice(-40));
   const all = tail.join('\n');
   // Working: the status line says so, or a spinner line is up that has not said "done".
   const spinner = tail.filter((l) => /^\s*[✻✽✶✳⏳·]\s*\S/.test(l) && /(ing|ed)\b.*\d+s/.test(l)).pop() || '';

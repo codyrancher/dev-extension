@@ -1025,7 +1025,7 @@ test('the page asks GitHub for no fix\'s pull request: the lookups are gone and 
 
 test('the PR tab takes its pull request from the status, and opens when the status names one', () => {
   const rail = read('components/WorkspaceRail.vue');
-  const tab = /<WorkspacePr\s+v-else-if="modal === 'pr'"\s+:workspace="workspace"\s+:pr="\(status && status\.pr\) \|\| pr"\s+:issue="issue"\s+\/>/;
+  const tab = /<WorkspacePr\s+v-else-if="modal === 'pr'"\s+:workspace="workspace"\s+:pr="\(status && status\.pr\) \|\| pr"\s+:issue="issue"[^>]*\/>/;
 
   assert.match(rail, tab);
   const pr = read('components/WorkspacePr.vue');

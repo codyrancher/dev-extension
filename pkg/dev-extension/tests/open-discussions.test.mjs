@@ -54,10 +54,15 @@ test('the rail and the PR panel both keep them there, and follow another device\
 });
 
 test('on a phone a discussion is a modal: up when Discuss was pressed, a row when it opened by itself', () => {
+  // The comment's discussion decides whether it was pressed for; the sheet is the one discussion panel's (CodeDiscussion).
   const cd = read('components/pr/CommentDiscussion.vue');
+  const panel = read('components/code/CodeDiscussion.vue');
 
-  assert.match(cd, /if \(this\.narrow && Date\.now\(\) - lastPress < 1500\) \{\n\s+this\.openSheet\(\);/);
-  assert.match(cd, /<UiModal\n\s+v-if="narrow && sheet"/);
-  assert.match(cd, /history\.pushState\(\{ \.\.\.\(history\.state \|\| \{\}\), devDiscussionSheet: true \}, ''\);/);
-  assert.match(cd, /v-if="current && !narrow"[\s\S]{0,120}\{\{ current \}\}/, 'the conversation id is a desk\'s detail');
+  // Guessed from the last press unless the parent says (`raise`): the press that opened a whole view of
+  // discussions is not each one's own press.
+  assert.match(cd, /pressed: this\.raise === null \? Date\.now\(\) - lastPress < 1500 : this\.raise/);
+  assert.match(cd, /:sheet-on-mount="pressed"/);
+  assert.match(panel, /if \(narrow\.value && props\.sheetOnMount\) \{\n\s+nextTick\(openSheet\);/);
+  assert.match(panel, /<UiModal\n\s+v-if="narrow && sheet"/);
+  assert.match(panel, /history\.pushState\(\{ \.\.\.\(history\.state \|\| \{\}\), devDiscussionSheet: true \}, ''\);/);
 });

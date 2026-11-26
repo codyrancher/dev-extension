@@ -68,7 +68,7 @@ const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 /** A page module with its imports pointed at the copies and stubs here. */
 const pointed = (text, map) => Object.entries(map).reduce((t, [from, to]) => t.replace(new RegExp(`from '${ from.replace(/[./]/g, '\\$&') }'`, 'g'), `from '${ to }'`), text);
 
-for (const file of ['call-counter.mjs', 'events-retry.mjs', 'versioned-store.mjs', 'pr-frames.mjs', 'dev-api/news.mjs', 'read-pacing.mjs', 'pr-body.mjs', 'chat-state.mjs', 'agent-clis.mjs', 'rail-titles.mjs', 'review-prompt.mjs', 'jira-steps.mjs']) {
+for (const file of ['call-counter.mjs', 'events-retry.mjs', 'versioned-store.mjs', 'pr-frames.mjs', 'dev-api/news.mjs', 'read-pacing.mjs', 'pr-body.mjs', 'chat-state.mjs', 'chat-dialog.mjs', 'agent-clis.mjs', 'agy-state.mjs', 'agy-listing.mjs', 'rail-titles.mjs', 'review-prompt.mjs', 'jira-steps.mjs']) {
   copy(file);
 }
 // Every HTTP read the page would make is recorded and refused: the frames must be enough.

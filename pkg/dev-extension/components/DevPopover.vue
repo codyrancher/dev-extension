@@ -28,6 +28,20 @@
 import { placeMenu } from '../menu-place.mjs';
 import { depthOf, openLayer } from './layers';
 
+/** Room between the anchor and a panel with a pointer, for the point to sit in. */
+const POINT_GAP = 10;
+
+/**
+ * The pointer for a panel placed beside its anchor: on the edge facing the anchor, level with the
+ * anchor's middle, kept clear of the panel's corners; none when the panel ended up over the anchor.
+ */
+function pointAt(anchor, at, width, height) {
+  const edge = at.left >= anchor.right ? 'left' : at.left + width <= anchor.left ? 'right' : '';
+  const middle = anchor.top + anchor.height / 2 - at.top;
+
+  return { edge, y: Math.round(Math.max(12, Math.min(middle, height - 12))) };
+}
+
 export default {
   name: 'DevPopover',
 
@@ -79,6 +93,15 @@ export default {
       default: false,
     },
 
+    /**
+     * Beside its anchor (`side="right"`), a point on the edge facing it, level with the anchor's
+     * middle: a card for a full-width row lands past the row's far end, and the point is what
+     * says which row it came from.
+     */
+    pointer: {
+      type:    Boolean,
+      default: false,
+    },
     /** False for a hover card. See `holds` in layers.ts. */
     holds: {
       type:    Boolean,
@@ -101,6 +124,8 @@ export default {
       },
       /** False for the one frame between rendering the panel and measuring it. */
       placed: false,
+      /** Where the pointer is: the edge it is on ('' for none) and how far down the panel. */
+      point:  { edge: '', y: 0 },
       depth:  0,
     };
   },
@@ -114,11 +139,12 @@ export default {
       }
 
       return {
-        top:        `${ this.at.top }px`,
-        left:       `${ this.at.left }px`,
-        maxHeight:  this.at.maxHeight ? `${ this.at.maxHeight }px` : null,
-        visibility: this.placed ? null : 'hidden',
-        zIndex:     z,
+        top:                     `${ this.at.top }px`,
+        left:                    `${ this.at.left }px`,
+        maxHeight:               this.at.maxHeight ? `${ this.at.maxHeight }px` : null,
+        visibility:              this.placed ? null : 'hidden',
+        zIndex:                  z,
+        '--dev-popover-point-y': this.point.edge ? `${ this.point.y }px` : null,
       };
     },
   },
@@ -157,6 +183,15 @@ export default {
         contains:  (node) => !!(this.$refs.panel?.contains(node) || this.anchorEl()?.contains(node)),
         onOutside: () => this.$emit('close', 'outside'),
         onKey:     (event) => {
+          // Tab from inside closes it back to its control, as a menu does: the dialog under it
+          // would otherwise take the key and pull focus out of a list it cannot see into.
+          if (event.key === 'Tab' && this.$refs.panel?.contains(document.activeElement)) {
+            event.preventDefault();
+            this.$emit('close', 'tab');
+            this.anchorEl()?.focus?.({ preventScroll: true });
+
+            return true;
+          }
           if (event.key !== 'Escape') {
             return false;
           }
@@ -235,8 +270,9 @@ export default {
       const height = Math.max(box.height, panel.scrollHeight + panel.offsetHeight - panel.clientHeight);
 
       this.at = placeMenu(anchor, { width: box.width, height }, { width: window.innerWidth, height: window.innerHeight }, {
-        align: this.align, side: this.side,
+        align: this.align, side: this.side, ...(this.pointer ? { gap: POINT_GAP } : {}),
       });
+      this.point = this.pointer && this.side === 'right' ? pointAt(anchor, this.at, box.width, this.at.maxHeight || height) : { edge: '', y: 0 };
       this.placed = true;
     },
   },
@@ -261,6 +297,7 @@ export default {
           'dev-popover--above': at.above,
           'dev-popover--capped': !!at.maxHeight && !sheet,
           'dev-popover--sheet': sheet,
+          [`dev-popover--point-${ point.edge }`]: !!point.edge && !sheet,
         }"
         :role="role"
         :style="placement"
@@ -311,6 +348,31 @@ export default {
     border-radius: var(--r-lg);
     box-shadow:    var(--shadow-3);
     font-family:   var(--font);
+  }
+
+  // The point: a square turned to a diamond, half of it out past the edge facing the anchor, in the
+  // panel's own background and border so it reads as part of the panel rather than laid on it.
+  &--point-left::before,
+  &--point-right::before {
+    content:       '';
+    position:      absolute;
+    top:           calc(var(--dev-popover-point-y, 16px) - 6px);
+    width:         11px;
+    height:        11px;
+    background:    inherit;
+    border:        inherit;
+    border-radius: 0;
+    transform:     rotate(45deg);
+  }
+
+  &--point-left::before {
+    left:         -7px;
+    border-width: 0 0 1px 1px;
+  }
+
+  &--point-right::before {
+    right:        -7px;
+    border-width: 1px 1px 0 0;
   }
 
   &--sheet {

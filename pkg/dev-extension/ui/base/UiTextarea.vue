@@ -147,5 +147,67 @@ export default {
     opacity: 0.55;
     cursor:  not-allowed;
   }
+
+  // A box that `v-grow` (components/pr/grow.ts) is on grows with what is typed, where the browser
+  // can, and can be made most of the viewport tall from its corner.
+  &.ui-textarea--grows {
+    field-sizing:  content;
+    min-height:    64px;
+    max-height:    70vh;
+    // The corner control's lane, so it never sits on the text.
+    padding-right: 30px;
+  }
+
+  &.ui-textarea--tall { min-height: 45vh; }
+}
+
+// The corner control `v-grow` lays over the box. The directive makes it, not this template, and
+// copies the box's scope attribute onto it, so it is styled here beside the box it belongs to:
+// without this it was drawn as Rancher draws a bare button, a 40px grey bar under every box.
+.ui-textarea-grow {
+  position:      absolute;
+  z-index:       2;
+  width:         20px;
+  height:        20px;
+  min-height:    0;
+  padding:       0;
+  margin:        0;
+  border:        0;
+  border-radius: var(--dev-r-ctl);
+  background:    var(--dev-card-bg, var(--body-bg));
+  color:         var(--muted);
+  font-size:     13px;
+  line-height:   20px;
+  text-align:    center;
+  opacity:       0;
+  transition:    opacity 0.15s, color 0.15s;
+  cursor:        pointer;
+
+  &:hover,
+  &:focus-visible { opacity: 1; color: var(--dev-accent); }
+}
+
+.ui-textarea:hover + .ui-textarea-grow,
+.ui-textarea:focus + .ui-textarea-grow,
+.ui-textarea--tall + .ui-textarea-grow { opacity: 1; }
+
+@media (pointer: coarse) {
+  // No hover on a touch screen: the control is always there to be tapped.
+  .ui-textarea-grow { opacity: 1; }
+}
+
+@media (max-width: 760px) {
+  // A phone's targets are 44px (design/mobile.css), which laid over the box covered the text: here it
+  // is a control of its own under the box, at its right, and the box keeps its whole width.
+  .ui-textarea.ui-textarea--grows { padding-right: var(--dev-space-3); }
+
+  .ui-textarea-grow {
+    position:    static;
+    display:     block;
+    // Right-aligned in a column of either kind: a flex column or a plain block.
+    margin-left: auto;
+    width:       44px;
+    opacity:     1;
+  }
 }
 </style>

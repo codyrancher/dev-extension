@@ -707,10 +707,12 @@ test('the pickers and the tracked issues: held as long as their use allows, aske
 });
 
 test('the live reads a page may ask for, and nothing else', () => {
-  for (const ok of ['/repos/o/r/pulls/5', '/repos/o/r/pulls/5/files?per_page=100', '/repos/o/r/commits/0123456789abcdef0123456789abcdef01234567/check-runs?per_page=100', '/repos/o/r/commits/abc1234/status']) {
+  for (const ok of ['/repos/o/r/pulls/5', '/repos/o/r/pulls/5/files?per_page=100', '/repos/o/r/commits/0123456789abcdef0123456789abcdef01234567/check-runs?per_page=100', '/repos/o/r/commits/abc1234/status',
+    // The pull request view's (2026-11-26): its events, its review comments with their review, a later page of checks.
+    '/repos/o/r/issues/5/events?per_page=100&page=2', '/repos/o/r/pulls/5/comments?per_page=100', '/repos/o/r/commits/abc1234/check-runs?per_page=100&page=2']) {
     assert.equal(myWorkReadPath(ok), ok, ok);
   }
-  for (const no of ['/user', '/repos/o/r/pulls/5/merge', '/repos/o/r/issues/5', '/repos/../x/pulls/5', '/repos/o/r/pulls/5/files?per_page=100&x=1', 'https://api.github.com/repos/o/r/pulls/5', '/repos/o/r/commits/main/status', '/repos/o/r/actions/runs/1/logs', '']) {
+  for (const no of ['/user', '/repos/o/r/pulls/5/merge', '/repos/o/r/issues/5', '/repos/o/r/issues/5/comments', '/repos/o/r/issues/5/events?per_page=100&page=2&x=1', '/repos/../x/pulls/5', '/repos/o/r/pulls/5/files?per_page=100&x=1', 'https://api.github.com/repos/o/r/pulls/5', '/repos/o/r/commits/main/status', '/repos/o/r/actions/runs/1/logs', '']) {
     assert.equal(myWorkReadPath(no), '', no);
   }
 });

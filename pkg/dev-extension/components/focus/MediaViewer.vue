@@ -7,7 +7,7 @@
  * video you can scrub. Everything the card holds is in here, so moving between the three shots
  * an agent attached does not mean closing one and finding the next.
  *
- * An image zooms and pans the way every picture in the product does: see ZoomStage.
+ * An image zooms and pans the way every picture in the product does: see UiZoomStage.
  *
  * **Two views, and the grid is the way in.** This opened on the first artifact with `‹ ›` under
  * it, which is a serial reader for a set: an agent attaches four or five things to one pull
@@ -26,11 +26,10 @@ import { artifactLanguage } from '../../artifact-kind';
 import IconButton from './IconButton.vue';
 import DevModal from '../DevModal.vue';
 import VideoPlayer from '../VideoPlayer.vue';
-import ZoomStage from '../ZoomStage.vue';
 import { firstFrame, still } from './media';
 import '../hljs-theme.scss';
 import {
-  Box, Card, Grid, Row, Stack, UiChip, UiCode, UiText,
+  Box, Card, Grid, Row, Stack, UiChip, UiCode, UiText, UiZoomStage,
 } from '../../ui';
 
 const props = defineProps<{
@@ -71,9 +70,9 @@ const cameFromGrid = ref(false);
 const at = ref(props.start ?? 0);
 const item = computed(() => props.items[at.value]);
 
-/** How far in the image is, for the header to say. ZoomStage owns it; this is what it reported. */
+/** How far in the image is, for the header to say. UiZoomStage owns it; this is what it reported. */
 const scale = ref(1);
-const zoom = ref<InstanceType<typeof ZoomStage>>();
+const zoom = ref<InstanceType<typeof UiZoomStage>>();
 
 /** What a tile says it is. The card calls the set "recordings"; a tile has to be exact. */
 const KIND = { image: 'Image', video: 'Recording', text: 'Text' } as const;
@@ -310,8 +309,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
           </Grid>
         </Box>
 
-        <!-- An image is a ZoomStage, keyed by which one so each opens fitted. -->
-        <ZoomStage
+        <!-- An image is a UiZoomStage, keyed by which one so each opens fitted. -->
+        <UiZoomStage
           v-else-if="item.kind === 'image'"
           ref="zoom"
           :key="at"
@@ -324,7 +323,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
             :alt="item.label"
             draggable="false"
           />
-        </ZoomStage>
+        </UiZoomStage>
 
         <Box
           v-else

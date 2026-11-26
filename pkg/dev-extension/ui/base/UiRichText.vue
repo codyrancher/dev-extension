@@ -124,7 +124,21 @@ export default {
 
   :deep(p) { margin: 0 0 var(--dev-space-2); }
   :deep(p:last-child) { margin-bottom: 0; }
-  :deep(h3), :deep(h4), :deep(h5), :deep(h6) { margin: var(--dev-space-2) 0 var(--dev-space-1); font-size: 13px; }
+  // Headings with a hierarchy: a description's "### Summary" drawn at body size and weight read as one
+  // more paragraph, and the sections of a pull request template could not be told from their text.
+  :deep(h1), :deep(h2), :deep(h3), :deep(h4), :deep(h5), :deep(h6) {
+    margin:      var(--dev-space-4) 0 var(--dev-space-2);
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  :deep(h1) { font-size: 1.45em; }
+  :deep(h2) { font-size: 1.3em; padding-bottom: var(--dev-space-2); border-bottom: 1px solid var(--border); }
+  :deep(h3) { font-size: 1.15em; }
+  // Never smaller or fainter than the text around them: the chat demotes a message's headings two
+  // levels (chat.ts), so its `###` arrives here as h5 and is still a heading.
+  // Rancher's global h6 is upper case, which in a message reads as shouting rather than as a heading.
+  :deep(h4), :deep(h5), :deep(h6) { font-size: 1em; color: inherit; text-transform: none; }
+  :deep(:is(h1, h2, h3, h4, h5, h6):first-child) { margin-top: 0; }
   :deep(ul), :deep(ol) { margin: var(--dev-space-1) 0 var(--dev-space-2); padding-left: 22px; }
   :deep(blockquote) {
     margin:       var(--dev-space-2) 0;

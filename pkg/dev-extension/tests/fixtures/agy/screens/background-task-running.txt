@@ -1,0 +1,12 @@
+# fixture: Turn ended, background task still running: tool-group row "○ Running (...)", active row "● [HH:MM:SS] <cmd>... running", footer "· 1 task(s) · /tasks".
+# (last 10 lines of a real tmux capture-pane, sanitized)
+
+  Lint, 186 unit tests, and comment refinement checks are complete. Waiting
+  for the updated after-fix video recording to finish.
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+  ● [05:30:29] /workspaces/<ws>/bin/dev-shell ' export REC... running
+────────────────────────────────────────────────────────────────────────────────
+? for shortcuts               auto · Gemini 4 Neon · medium · 1 task(s) · /tasks

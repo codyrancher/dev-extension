@@ -1,0 +1,9 @@
+ MCP server “figma” requests your input
+
+ Which file should be opened?
+
+ File key
+ ❯ ________________________________
+
+ Accept · Decline · Cancel
+ Enter to submit · Tab to move · Esc to cancel

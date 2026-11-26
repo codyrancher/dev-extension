@@ -750,12 +750,12 @@ test('questionStep reads a question the pane has wrapped across lines', () => {
 });
 
 test('questionStep knows the review screen after the last question', () => {
+  // As 2.1.328 and later draw it: no "Ready to submit your answers?" line any more.
   const pane = [
     '←  ☒ Steps  ☒ Scope  ✔ Submit  →',
     'Review your answers',
     ' ● Which Next Up issues should the check cover?',
     '   → All of Next Up',
-    'Ready to submit your answers?',
     '❯ 1. Submit answers',
     '  2. Cancel',
   ].join('\n');
@@ -777,7 +777,7 @@ test('a single question has no review screen to find', () => {
 test('a single multi-select question does end on one', () => {
   const one = { id: 't', questions: [{ ...TWO.questions[1], multiSelect: true }] };
 
-  assert.deepEqual(questionStep(one, 'Review your answers\nReady to submit your answers?'), { index: 1, review: true, seen: true });
+  assert.deepEqual(questionStep(one, 'Review your answers\n❯ 1. Submit answers\n  2. Cancel'), { index: 1, review: true, seen: true });
 });
 
 test('Chat about this is the row after Other, and a preview question is its own view', () => {
@@ -838,6 +838,7 @@ test('paneAsk counts an answered tab', () => {
 });
 
 test('paneAsk knows the review screen', () => {
+  // 2.1.328 and later: "Review your answers" over a "Submit answers" row, no "Ready to submit" line.
   const review = [
     '←  ☒ Color  ☒ Size  ✔ Submit  →',
     'Review your answers',
@@ -845,12 +846,12 @@ test('paneAsk knows the review screen', () => {
     '   → Green',
     ' ● Which size do you want?',
     '   → Small',
-    'Ready to submit your answers?',
     '❯ 1. Submit answers',
     '  2. Cancel',
   ].join('\n');
 
   assert.equal(paneAsk(review).review, true);
+  assert.deepEqual(paneAsk(review).answers, [{ question: 'Which color do you want?', answer: 'Green' }, { question: 'Which size do you want?', answer: 'Small' }]);
 });
 
 test('paneAsk reads a multi-select by its boxes', () => {

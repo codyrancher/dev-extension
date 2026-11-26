@@ -61,6 +61,10 @@ export function markers(nonce) {
     endTails: tag('ENDTAILS'),
     hook:   tag('HOOK'),
     endHook: tag('ENDHOOK'),
+    // ── agy (agy implementer, 2026-11-26) ──
+    agy:    tag('AGY'),
+    endAgy: tag('ENDAGY'),
+    // ── end agy ──
     alive:  tag('ALIVE'),
     pane:   tag('PANE'),
     noPane: tag('NOPANE'),
@@ -143,6 +147,19 @@ export function readFrames(out, nonce) {
     }
   }
 
+  // ── agy: status (agy implementer, 2026-11-26) ──
+  // agy's `title` status, `<pane>.agy.json` (agy-state.mjs, agyStatusOf's shape): undefined when the
+  // read carried no block (claude, or a seed before it) or caught it half-written, null when empty.
+  let agy;
+  const agyText = between(out, m.agy, m.endAgy);
+
+  if (agyText !== null) {
+    try {
+      agy = agyText.trim() ? JSON.parse(agyText.trim()) : null;
+    } catch { /* half-written; the next read gets a whole one */ }
+  }
+  // ── end agy ──
+
   return {
     file:  fileLine ? fileLine[1].trim() : '',
     size:  value(out, m.size),
@@ -157,6 +174,7 @@ export function readFrames(out, nonce) {
     sdata: between(out, m.sdata, m.endSData),
     tails: readTails(out, m),
     hook,
+    agy,
     // Before the pane's own text, so a terminal showing the word cannot claim claude is running.
     alive: attached && out.slice(0, paneAt).includes(m.alive),
     attached,

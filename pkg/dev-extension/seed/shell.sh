@@ -400,7 +400,11 @@ if [ "$MODE" = start ]; then
     exit 0
   fi
 
-  set -- tmux -f /seed/tmux.conf new-session -d -s "mc-$SESSION" -c "$WORKDIR" "$PANE"
+  # Bigger than tmux's 80x24 for a pane nobody has attached to yet: at 80x24 claude's fullscreen
+  # dialogs scroll inside themselves ("↑ 63 more lines"), so the chat, which reads the screen, saw
+  # a permission prompt's warning without the command it was about. A terminal that attaches later
+  # sizes the window to itself, as it always did.
+  set -- tmux -f /seed/tmux.conf new-session -d -x 200 -y 50 -s "mc-$SESSION" -c "$WORKDIR" "$PANE"
 else
   set -- tmux -f /seed/tmux.conf new-session -A -s "mc-$SESSION" -c "$WORKDIR" "$PANE"
 fi

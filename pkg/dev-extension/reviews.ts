@@ -590,6 +590,115 @@ export async function approvalsOf(num: number, repo: string): Promise<{ author: 
     })).reverse();
 }
 
+/**
+ * Every review of a pull request with its words, oldest first: what its conversation shows.
+ *
+ * The store keeps each review's verdict but not what it said, and a request for changes is mostly
+ * what it said. A read only, through the same allowed GitHub read as `approvalsOf`.
+ */
+export async function prReviews(num: number, repo: string): Promise<{ id: number; author: string; state: string; body: string; url: string; submittedAt: string }[]> {
+  const reviews = await gh('GET', `/repos/${ repo }/pulls/${ num }/reviews?per_page=100`);
+
+  return (Array.isArray(reviews) ? reviews : []).map((r: Json) => ({
+    id: Number(r.id) || 0, author: String(r.user?.login || ''), state: String(r.state || ''), body: String(r.body || ''), url: String(r.html_url || ''), submittedAt: String(r.submitted_at || ''),
+  }));
+}
+
+/**
+ * Every check on a commit, as GitHub has them this moment: the store keeps only the counts. Its check
+ * runs, every page of them (a later page is refused by a dev-api older than 2026-11-26, and the first is
+ * drawn alone), and its commit statuses - the older kind of check, which some CI still reports - as
+ * check runs, so they are drawn the same way. A read.
+ */
+export async function checkRunsOf(repo: string, sha: string): Promise<Json[]> {
+  const first = await gh('GET', `/repos/${ repo }/commits/${ sha }/check-runs?per_page=100`);
+  const runs: Json[] = Array.isArray(first?.check_runs) ? [...first.check_runs] : [];
+  const total = Number(first?.total_count) || runs.length;
+
+  for (let page = 2; runs.length < total && page <= 5; page++) {
+    const more = await gh('GET', `/repos/${ repo }/commits/${ sha }/check-runs?per_page=100&page=${ page }`).catch(() => null);
+
+    if (!Array.isArray(more?.check_runs) || !more.check_runs.length) {
+      break;
+    }
+    runs.push(...more.check_runs);
+  }
+  const status = await gh('GET', `/repos/${ repo }/commits/${ sha }/status`).catch(() => null);
+
+  for (const st of status?.statuses || []) {
+    runs.push({
+      id:           `status:${ st.context }`,
+      name:         st.context,
+      status:       st.state === 'pending' ? 'in_progress' : 'completed',
+      conclusion:   ({ success: 'success', failure: 'failure', error: 'failure' } as Record<string, string>)[st.state] || '',
+      html_url:     st.target_url || '',
+      completed_at: st.updated_at || st.created_at || '',
+      started_at:   st.created_at || '',
+    });
+  }
+
+  return runs;
+}
+
+/**
+ * What GitHub's pull request page says about it beyond the store: its milestone, and who is asked to
+ * review it now. A read of the pull request itself.
+ */
+export async function prOnGithub(num: number, repo: string): Promise<{ milestone: { title: string; url: string } | null; requested: string[] }> {
+  const pull = await gh('GET', `/repos/${ repo }/pulls/${ num }`);
+
+  return {
+    milestone: pull?.milestone ? { title: String(pull.milestone.title || ''), url: String(pull.milestone.html_url || '') } : null,
+    requested: (pull?.requested_reviewers || []).map((u: Json) => String(u?.login || '')).filter(Boolean),
+  };
+}
+
+/**
+ * The pull request's events, oldest first: asked to review, marked ready, force-pushed, assigned,
+ * milestoned, labeled - GitHub's timeline beside the comments. A dev-api older than 2026-11-26 refuses
+ * the read; the view draws without them then.
+ */
+export async function prEvents(num: number, repo: string): Promise<Json[]> {
+  return allPages(`/repos/${ repo }/issues/${ num }/events`);
+}
+
+/**
+ * Every page of a GitHub list, oldest first as GitHub gives them, up to ten pages (a thousand items):
+ * the first page alone lost a long pull request's newest. A page the read refuses or that comes back
+ * short is the last; a refused first page throws, as one read does.
+ */
+async function allPages(path: string, cap = 10): Promise<Json[]> {
+  const out: Json[] = [];
+
+  for (let page = 1; page <= cap; page++) {
+    const got = page === 1 ? await gh('GET', `${ path }?per_page=100`) : await gh('GET', `${ path }?per_page=100&page=${ page }`).catch(() => null);
+
+    if (!Array.isArray(got)) {
+      break;
+    }
+    out.push(...got);
+    if (got.length < 100) {
+      break;
+    }
+  }
+
+  return out;
+}
+
+/** Which review each review comment was written in (GitHub's pull_request_review_id), by comment id. A read. */
+export async function prReviewIds(num: number, repo: string): Promise<Record<string, number>> {
+  const comments = await allPages(`/repos/${ repo }/pulls/${ num }/comments`);
+
+  return Object.fromEntries(comments
+    .filter((c: Json) => c?.id && c?.pull_request_review_id)
+    .map((c: Json) => [String(c.id), Number(c.pull_request_review_id)]));
+}
+
+/** Each review thread on GitHub, resolved or not, by the comment that starts it (dev-api's `/threads`). A read. */
+export async function prThreads(num: number, repo: string): Promise<Json[]> {
+  return (await api(prPath(repo, num, '/threads')))?.threads || [];
+}
+
 /** Re-run every failed workflow run behind a PR's red checks. */
 export async function rerunFailedJobs(pr: { repo: string; runs: Json[]; number?: number }): Promise<number> {
   await Promise.all((pr.runs || []).map((run) => rerunFailed(pr.repo, run, pr.number || 0)));

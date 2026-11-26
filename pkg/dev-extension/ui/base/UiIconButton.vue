@@ -1,5 +1,5 @@
 <script>
-// Accessible square icon-only button.
+// Accessible square icon-only button, or a link drawn as one (`to` in the app, `href` out of it).
 export default {
   name: 'UiIconButton',
 
@@ -19,6 +19,12 @@ export default {
       default: null,
     },
 
+    /** An address outside the app, opened in a new tab. */
+    href: {
+      type:    String,
+      default: '',
+    },
+
     size: {
       type:      String,
       default:   'md',
@@ -36,6 +42,15 @@ export default {
       default: false,
     },
 
+    /**
+     * At the end of a row of content: the first and last of a run of these reach past their box by
+     * the glyph's inset, so the glyphs line up with the text above and below rather than sitting in.
+     */
+    bleed: {
+      type:    Boolean,
+      default: false,
+    },
+
     disabled: {
       type:    Boolean,
       default: false,
@@ -44,7 +59,7 @@ export default {
 
   computed: {
     tag() {
-      return this.to ? 'router-link' : 'button';
+      return this.to ? 'router-link' : this.href ? 'a' : 'button';
     },
   },
 };
@@ -54,9 +69,12 @@ export default {
   <component
     :is="tag"
     :to="to || undefined"
+    :href="tag === 'a' ? href : undefined"
+    :target="tag === 'a' ? '_blank' : undefined"
+    :rel="tag === 'a' ? 'noopener noreferrer' : undefined"
     :type="tag === 'button' ? 'button' : undefined"
     class="ui-icon-btn"
-    :class="[`ui-icon-btn--${ size }`, `ui-icon-btn--tone-${ tone }`, { 'ui-icon-btn--active': active }]"
+    :class="[`ui-icon-btn--${ size }`, `ui-icon-btn--tone-${ tone }`, { 'ui-icon-btn--active': active, 'ui-icon-btn--bleed': bleed }]"
     :aria-label="ariaLabel"
     :title="ariaLabel"
     :disabled="tag === 'button' ? disabled : undefined"
@@ -91,9 +109,12 @@ export default {
     display: block;
   }
 
-  &--sm { width: 22px; height: 22px; font-size: 12px; .icon { font-size: 12px; } }
-  &--md { width: 28px; height: 28px; font-size: 14px; .icon { font-size: 14px; } }
-  &--lg { width: 34px; height: 34px; font-size: 16px; .icon { font-size: 16px; } }
+  &--sm { width: 22px; height: 22px; font-size: 12px; .icon { font-size: 12px; } --ui-icon-btn-inset: 5px; }
+  &--md { width: 28px; height: 28px; font-size: 14px; .icon { font-size: 14px; } --ui-icon-btn-inset: 7px; }
+  &--lg { width: 34px; height: 34px; font-size: 16px; .icon { font-size: 16px; } --ui-icon-btn-inset: 9px; }
+
+  &--bleed:first-child { margin-left: calc(-1 * var(--ui-icon-btn-inset)); }
+  &--bleed:last-child  { margin-right: calc(-1 * var(--ui-icon-btn-inset)); }
 
   &--tone-muted   { color: var(--muted); }
   &--tone-default { color: var(--body-text); }

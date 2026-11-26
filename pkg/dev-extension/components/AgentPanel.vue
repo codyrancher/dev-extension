@@ -277,7 +277,7 @@ export default {
     window.addEventListener('resize', this.clamp);
 
     if (readDrawerState().open) {
-      this.setOpen(true);
+      this.setOpen(true, { restored: true });
     }
 
   },
@@ -302,7 +302,12 @@ export default {
       this.setOpen(!this.open);
     },
 
-    setOpen(open) {
+    /**
+     * `restored` is the panel coming back open with the page, not somebody opening it: that
+     * leaves the credential to ensureAgentCredential's half-hour rule rather than minting
+     * again, or every page load with the drawer left open rotated the pod's token (credential.ts).
+     */
+    setOpen(open, { restored = false } = {}) {
       if (!this.admin) {
         return;
       }
@@ -311,7 +316,7 @@ export default {
       this.remember();
 
       if (open) {
-        this.refresh();
+        this.refresh({ remint: !restored });
         this.startPolling();
       } else {
         this.stopPolling();
@@ -452,7 +457,7 @@ export default {
      * browser since it was written, so it is used only when the pod still reports it, and the
      * first conversation is the fallback rather than a blank pane.
      */
-    async refresh() {
+    async refresh({ remint = true } = {}) {
       this.loading = true;
       this.error = '';
 
@@ -462,7 +467,7 @@ export default {
         // one running as nobody. It is not fatal - an agent with no Rancher identity can still
         // hold a conversation, and saying so beats refusing to open the panel - so the failure
         // is reported and the tabs load anyway.
-        this.identity = await ensureAgentCredential().catch((e) => {
+        this.identity = await ensureAgentCredential({ force: remint }).catch((e) => {
           this.error = `The agent has no Rancher identity: ${ e?.message || e }`;
 
           return '';

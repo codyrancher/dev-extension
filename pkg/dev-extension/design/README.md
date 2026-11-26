@@ -58,10 +58,16 @@ a `Page`, and the choices left are the props:
 A Section's head is a div and never a `<header>`: Rancher styles every bare HEADER as a 48px
 grid, which is how two of the old boxes were 48px tall at the top for no reason anybody chose.
 
-Stack and Row also carry a fix for a bug this codebase hit twice. `Stack` sets `min-height: 0` and
-`Row` sets `min-width: 0`, because a flex child's default is to shrink to its content: without
+Stack and Row also carry a fix for a bug this codebase hit twice. A `fill` Stack sets `min-height: 0`
+and `Row` sets `min-width: 0`, because a flex child's default is to shrink to its content: without
 them a fixed-height row gets squeezed and a long name makes its container wider than the page.
 Both took a measurement to find, and neither is obvious from reading the markup.
+
+Only a `fill` Stack, because the opposite bug is as easy to hit. A Stack that may be shorter than
+its contents is one whose contents draw over whatever follows it, and in a column of bounded
+height (a dialog's body, a pane) every Stack was: a pull request's description sat on its own
+comments. A Stack that does not fill is as tall as what it holds; one that fills is the one with
+something inside it that scrolls.
 
 ## Using them
 

@@ -45,9 +45,11 @@ test('dev-api keeps it and checks a body; the panel notes unsent findings and re
   assert.match(server, /\['POST', \/\^\\\/comment-style\\\/check\$\/, async\(m, url, body\) => \(\{ problems: commentStyleProblems\(String\(body\?\.body \|\| ''\), await commentStyle\(\), \{ review: !!body\?\.review \}\) \}\)\],/);
   assert.ok(uiAggDevApiAllowed('PUT', '/comment-style'));
   assert.doesNotMatch(read('pages/Settings.vue'), /data-testid="settings-comment-style"/);
-  const rail = read('components/WorkspaceRail.vue');
+  // The thread card, which the rail and the pull request view both draw, notes them; the rail hands it the profile.
+  const card = read('components/pr/ThreadCard.vue');
 
-  assert.match(rail, /if \(t\.rd\) \{\n\s+return commentStyleProblems\(t\.rd\.body, this\.commentStyle\);/);
-  assert.match(rail, /if \(c\.local && !c\.answered && t\.id === c\.thread\?\.\[0\]\?\.id\) \{\n\s+return commentStyleProblems\(t\.body, this\.commentStyle, \{ review: true \}\);/);
-  assert.match(rail, /data-testid="dev-comment-style"/);
+  assert.match(card, /if \(t\.rd\) \{\n\s+return commentStyleProblems\(t\.rd\.body, props\.commentStyle\);/);
+  assert.match(card, /if \(c\.value\.local && !c\.value\.answered && t\.id === c\.value\.thread\?\.\[0\]\?\.id\) \{\n\s+return commentStyleProblems\(t\.body, props\.commentStyle, \{ review: true \}\);/);
+  assert.match(card, /data-testid="dev-comment-style"/);
+  assert.match(read('components/WorkspaceRail.vue'), /<ThreadCard[\s\S]{0,400}:comment-style="commentStyle"/);
 });

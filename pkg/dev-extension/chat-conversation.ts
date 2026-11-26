@@ -35,7 +35,7 @@ import {
   computed, onBeforeUnmount, onMounted, ref, watch,
 } from 'vue';
 import {
-  parseTranscript, renderMarkdown, renderPlain, linkPaths, readPane, toolSummary, projectKey,
+  parseTranscript, renderMarkdown, renderPlain, linkPaths, toolSummary, projectKey,
   agentsFrom, noteFrom,
   type ChatAgent, type ChatMessage, type ChatToolCall,
 } from './chat';
@@ -44,10 +44,14 @@ import {
   questionStep, isPreviewQuestion, chatAboutKey, paneAsk,
 } from './chat-state.mjs';
 import {
+  dialogFromState, sendRoute, choiceKeys, stillShowing, highlighted,
+} from './chat-dialog.mjs';
+import { agyState, agyDialog, agyDialogKeys } from './agy-state.mjs';
+import {
   modelInfo as describeModel, pickedChoice, settlePicked,
 } from './chat-model.mjs';
 import {
-  AGY_COMMANDS, AGY_CUSTOMIZE, agyPhase, agyTailText,
+  AGY_COMMANDS, AGY_CUSTOMIZE, agyTailText,
 } from './agent-clis.mjs';
 import {
   agyFooter, agyModels, agyModelId, agyModeKeys, agyModelInfo,
@@ -78,7 +82,7 @@ import {
   parseMcpList, isSafeOptionValue, noOptions, parseOptions, type ChatOptions, type McpServer,
 } from './chat-options';
 import {
-  podExecOnce, statPodPath, readPodFileBase64, imagePathFor, kubectlPrefix, fitImage, type PodTarget,
+  podExecOnce, statPodPath, readPodFileBase64, listPodDir, imagePathFor, kubectlPrefix, fitImage, type PodTarget,
 } from './pod';
 import { agentPod, sessionCommand } from './agent';
 import type { SessionMode } from './agent';
@@ -137,13 +141,24 @@ export interface ChatAgentRow extends ChatAgent {
   when: string;
 }
 
-/** One choice in a dialog. `input` is a row that wants words, not a click ("No, keep planning"). */
+/**
+ * One choice in a dialog. `input` is a row that wants words, not a click ("No, keep planning",
+ * "Other…"). `action` is what the chat does for a row of its own rather than the CLI's: `other`
+ * answers the question with the words typed into the row (`text`), `deny` turns a permission down
+ * and sends the words as the next message, `dismiss` closes a notice, `escape` closes a picker.
+ * The whole model is written down for both CLIs' readers in /tmp/cli-audit/dialog-interface.md.
+ */
 export interface DialogOption {
   key: string;
   label: string;
   description?: string;
   selected: boolean;
   input?: boolean;
+  /** A preview the question offers beside this answer (AskUserQuestion's `preview`). */
+  preview?: string;
+  action?: 'other' | 'deny' | 'dismiss' | 'escape';
+  /** The words an `input` row was given, when it is chosen. */
+  text?: string;
 }
 
 /**
@@ -157,19 +172,44 @@ export interface DialogOption {
  */
 export interface ConversationDialog {
   kind: string;
+  /** Which dialog this is: question, plan, permission, trust, login-method, rate-limit, survey, notice, mcp-server, elicitation, rewind, picker, onboarding, generic. */
+  type?: string;
+  /** Whose dialog: the CLI that drew it, which decides how it is answered. */
+  cli?: 'claude' | 'agy';
   header?: string;
   prompt: string;
   options: DialogOption[];
   url: string;
-  press?: 'pick' | 'move' | 'toggle' | 'keys';
+  /**
+   * `keys`: a numbered row's digit, which a select takes as the choice (Enter only if the same
+   * dialog is still up after it); `arrows`: Up/Down from the highlight, then Enter; `agy`: agy's
+   * own keys, from agyDialogKeys.
+   */
+  press?: 'pick' | 'move' | 'toggle' | 'keys' | 'arrows' | 'agy';
   /** Which of several questions this is, 1-based. */
   step?: { at: number; of: number };
   /** A multi-select's button: Next, or Submit on the last question. */
   next?: string;
   /** What was answered, on the review screen. */
   answers?: { question: string; answer: string }[];
-  /** What a message typed while this is open does: ask to clarify, or reject a plan with it. */
-  reply?: 'clarify' | 'feedback';
+  /**
+   * What a message typed while this is open does: ask to clarify, reject a plan with it, answer
+   * with it (`other`), or dismiss the dialog first. None: it is refused, with `refuse` saying why.
+   */
+  reply?: 'clarify' | 'feedback' | 'other' | 'dismiss';
+  refuse?: string;
+  /** What a permission is about, from claude's own record rather than the screen. */
+  detail?: { tool?: string; title?: string; command?: string; description?: string; path?: string; diff?: string; url?: string; agent?: string; id?: string; scrolled?: boolean };
+  /** The CLI's warning on the dialog: the safety check's "can't be sure it read this command". */
+  warning?: string;
+  /** A countdown the CLI is running, and what it does at zero; `readAt` is when it was read. */
+  countdown?: { seconds: number; readAt: number; does: 'block' | 'continue' | 'resume'; text: string } | null;
+  /** The review screen says some questions have no answer. */
+  unanswered?: boolean;
+  otherKey?: string;
+  dismissKey?: string;
+  /** agy: whether the dialog is drawn right now. */
+  onScreen?: boolean;
   /** The question tool call's id, so a host's own state about it can reset when it changes. */
   id?: string;
   /** Read off the pane rather than the transcript: it is on screen by construction. See paneAsk. */
@@ -194,6 +234,7 @@ const SAY_FAILURE: Record<string, string> = {
   NOPANE:   'this conversation has no pane running to type into - reopen it and it will start again',
   STUCK:    'the message reached the conversation but it would not take it: the text is sitting in its prompt box unsent',
   NOTTYPED: 'the pane never took the message: its prompt box is exactly as it was. It may have been compacting - try again',
+  DIALOG:   'the terminal is showing a dialog, so nothing was typed (Enter would have answered it) - answer it above or in the terminal, then send again',
 };
 
 export function escapeText(text: unknown): string {
@@ -209,13 +250,30 @@ export function escapeText(text: unknown): string {
  * only reliable way to know that has happened - the pane's own shape cannot be told apart from
  * an ordinary finished turn, which is the mistake an earlier version of this warning made.
  */
-const MANAGER_COMMANDS = ['mcp', 'permissions', 'hooks', 'memory', 'agents', 'model', 'config', 'resume', 'vim'];
+const MANAGER_COMMANDS = [
+  // The ones this always listed, but /vim: 2.1.332 has no such command.
+  'mcp', 'permissions', 'hooks', 'memory', 'agents', 'model', 'config', 'resume',
+  // The rest of claude's `local-jsx` commands that open a picker of their own when typed bare (from
+  // the 2.1.332 binary's command table), /rewind first: it was offered in the menu and then left
+  // the chat looking idle over its picker.
+  'rewind', 'effort', 'login', 'theme', 'tui', 'export', 'tasks', 'plan', 'skills', 'plugin', 'plugins', 'ide', 'add-dir', 'feedback', 'bug',
+  'extra-usage', 'upgrade', 'privacy-settings', 'terminal-setup', 'rate-limit-options', 'output-style', 'statusline', 'workflows', 'session',
+  'diff', 'fast', 'btw', 'install-github-app', 'pr-comments', 'branch',
+];
+
+/** Of those, the ones that take an argument instead of opening a picker when given one (`/model sonnet`). */
+const ARGUMENT_COMMANDS = ['model', 'effort', 'add-dir', 'export', 'feedback', 'bug', 'plan', 'btw', 'branch', 'resume', 'theme', 'tui'];
 
 /** The manager a message opens, if it opens one: `/mcp`, `/mcp something`, and nothing else. */
 export function managerIn(text: string): string {
-  const match = /^\/([a-z-]+)\b/.exec(String(text || '').trim());
+  const said = String(text || '').trim();
+  const match = /^\/([a-z-]+)\b(.*)$/s.exec(said);
 
-  return match && MANAGER_COMMANDS.includes(match[1]) ? match[1] : '';
+  if (!match || !MANAGER_COMMANDS.includes(match[1])) {
+    return '';
+  }
+
+  return ARGUMENT_COMMANDS.includes(match[1]) && match[2].trim() && match[1] !== 'resume' ? '' : match[1];
 }
 
 /**
@@ -313,7 +371,6 @@ export const BUILTIN_COMMANDS: ChatCommand[] = [
   ['/status', 'Version, account and connectivity'],
   ['/todos', 'The current todo list'],
   ['/usage', 'Plan usage limits'],
-  ['/vim', 'Toggle vim mode'],
 ].map(([name, help]) => ({ name, help, source: 'built-in' }));
 
 /** Antigravity's, in the same shape. See AGY_COMMANDS for where the list comes from. */
@@ -354,10 +411,6 @@ export const CUSTOMIZE = [
 ];
 
 /**
- * The template's view of the state: the same four things a chat always drew, decided by
- * chat-state.mjs rather than by the look of the terminal.
- */
-/**
  * What has been chosen here for a question still open, by `<tool use id>:<question index>`: the
  * labels, for the review screen, and the keys ticked in a multi-select, for its boxes.
  */
@@ -368,131 +421,21 @@ export function pickKey(id: string, index: number): string {
 }
 
 /**
- * The plan approval, with the CLI's own choices.
- *
- * They are not fixed. The dialog builds them from the session's modes - clear context or keep
- * it, bypass permissions, auto mode, Ultraplan - so the "1 Yes / 2 No" this used to draw put
- * "No, keep planning" on a key the dialog gives to one of the yeses. The pane has the real list.
- * "No, keep planning" is a text row: it wants to be told what to change, which here is what is
- * typed in the box.
+ * The template's view of the state: the same four things a chat always drew, decided by
+ * chat-state.mjs, and the dialog, built by chat-dialog.mjs for claude and by agy-state.mjs for
+ * Antigravity. A picker the chat cannot draw is kept apart from the dialog (`picker`): it is
+ * something to get out of, which is what the takeover banner offers.
  */
-function planDialog(q: any, paneText: string): ConversationDialog {
-  const seen = readPane(paneText);
-  const options: DialogOption[] = seen.dialog?.kind === 'options' && seen.dialog.options.length >= 2
-    ? seen.dialog.options.map((o) => ({
-      key: o.key, label: o.label, selected: o.selected, input: /keep planning/i.test(o.label),
-    }))
-    : [];
-
-  return {
-    kind:   'options',
-    header: 'Plan ready',
-    prompt: String(q.plan || '').slice(0, 4000),
-    options,
-    url:    '',
-    press:  'pick',
-    reply:  'feedback',
-    id:     q.id,
-  };
-}
-
-/** The question the CLI's dialog is on, or its review screen. */
-function questionDialog(q: any, paneText: string, picks: DialogPicks): ConversationDialog {
-  const questions: any[] = Array.isArray(q.questions) ? q.questions : [];
-  const step = questionStep(q, paneText);
-  const of = questions.length;
-
-  if (step.review) {
-    return {
-      kind:    'review',
-      header:  'Review your answers',
-      prompt:  '',
-      options: [{ key: 'submit', label: 'Submit answers', selected: true }, { key: 'back', label: 'Back', selected: false }],
-      url:     '',
-      step:    { at: of, of },
-      answers: questions.map((one, i) => ({ question: String(one?.question || ''), answer: (picks[pickKey(q.id, i)]?.labels || []).join(', ') })),
-      reply:   'clarify',
-      id:      q.id,
-    };
-  }
-  const current = questions[step.index] || {};
-  const multi = !!current.multiSelect;
-  const ticked = picks[pickKey(q.id, step.index)]?.keys || [];
-
-  return {
-    kind:    'options',
-    header:  current.header || '',
-    prompt:  String(current.question || ''),
-    options: (Array.isArray(current.options) ? current.options : []).map((o: any, i: number) => ({
-      key: String(i + 1), label: o?.label || `option ${ i + 1 }`, description: o?.description || '', selected: multi && ticked.includes(String(i + 1)),
-    })),
-    url:   '',
-    press: multi ? 'toggle' : isPreviewQuestion(current) ? 'move' : 'pick',
-    step:  of > 1 ? { at: step.index + 1, of } : undefined,
-    next:  multi ? (step.index >= of - 1 ? 'Submit' : 'Next') : undefined,
-    reply: 'clarify',
-    id:    q.id,
-  };
-}
-
-function paneFromState(state: any, paneText = '', picks: DialogPicks = {}): { busy: boolean; idle: boolean; gone: boolean; dialog: ConversationDialog | null; status: string } {
+function paneFromState(state: any, paneText = '', picks: DialogPicks = {}, more: { entries?: any[]; hook?: any; cli?: string } = {}): { busy: boolean; idle: boolean; gone: boolean; dialog: ConversationDialog | null; picker: ConversationDialog | null; status: string } {
   const gone = state.phase === 'gone' || state.phase === 'absent';
-  let dialog: ConversationDialog | null = null;
-
-  if (state.phase === 'question' && state.question) {
-    dialog = state.question.tool === 'ExitPlanMode' ? planDialog(state.question, paneText) : questionDialog(state.question, paneText, picks);
-  } else if (state.phase === 'login' && state.login) {
-    dialog = {
-      kind: state.login.kind, prompt: 'Claude needs you to sign in.', options: [], url: state.login.url,
-    };
-  } else if (state.phase === 'waiting') {
-    // claude said it is waiting (the Notification hook) but the transcript has not written the
-    // question yet - it can lag the prompt by minutes. The question is on the screen, though,
-    // and the pane reader knows the shape of a numbered list with the current choice marked;
-    // its options are the same keystrokes, so the buttons work the same. This is the one place
-    // the terminal's look is read for structure, and only while claude itself says to.
-    //
-    // A question dialog first, by its own rows (see paneAsk): it is the one shape here that must
-    // not be answered with a digit and an Enter, and the one most often drawn before the
-    // transcript has it.
-    const ask = paneAsk(paneText);
-
-    if (ask?.review) {
-      dialog = {
-        kind:     'review',
-        header:   'Review your answers',
-        prompt:   '',
-        options:  [{ key: 'submit', label: 'Submit answers', selected: true }, { key: 'back', label: 'Back', selected: false }],
-        url:      '',
-        answers:  [],
-        reply:    'clarify',
-        fromPane: true,
-      };
-    } else if (ask) {
-      dialog = {
-        kind:     'options',
-        header:   '',
-        prompt:   ask.prompt,
-        options:  ask.options,
-        url:      '',
-        press:    ask.multi ? 'toggle' : 'pick',
-        step:     ask.of > 1 ? { at: ask.at, of: ask.of } : undefined,
-        next:     ask.multi ? 'Next' : undefined,
-        reply:    ask.chatKey ? 'clarify' : undefined,
-        chatKey:  ask.chatKey,
-        fromPane: true,
-      };
-    } else {
-      const seen = readPane(paneText);
-
-      if (seen.dialog && seen.dialog.options.length) {
-        dialog = { ...seen.dialog, header: '', press: 'keys' } as ConversationDialog;
-      }
-    }
-  }
+  const made = gone ? null : dialogFromState(state, paneText, picks, {
+    ...more,
+    otherCli: (s: any, text: string, chosen: any) => (s.question?.cli === 'agy' ? agyDialog(s.question, text, chosen) : null),
+  }) as ConversationDialog | null;
+  const picker = made?.kind === 'picker' ? made : null;
 
   return {
-    busy: state.phase === 'working', idle: state.phase === 'idle', gone, dialog, status: state.status || '',
+    busy: state.phase === 'working', idle: state.phase === 'idle', gone, dialog: picker ? null : made, picker, status: state.status || '',
   };
 }
 
@@ -599,6 +542,15 @@ export function useConversation(source: () => ConversationSource) {
   const alive = ref(false);
   const attached = ref(false);
   const paneText = ref('');
+  /** agy's own status, as its read carries it (agy-state.mjs reads it); null for claude. */
+  const agyStatus = ref<any>(null);
+  /**
+   * The plan file claude wrote for this session (`<home>/.claude/plans/<name>-of-<session>.md`), for
+   * a plan read off the screen: 2.1.332 often has no ExitPlanMode call in the transcript while the
+   * plan waits, and the screen holds only its last lines ("↑ 41 more lines"). `tail` is the screen's
+   * plan it was read for: a revised plan rewrites the same file, so a new tail reads it again.
+   */
+  const planFile = ref<{ session: string; tail: string; text: string }>({ session: '', tail: '', text: '' });
   /**
    * What the conversation is doing, decided from claude's own record rather than from the look
    * of its terminal: see chat-state.mjs, which is also what the verifier runs. `pane` below is
@@ -607,8 +559,8 @@ export function useConversation(source: () => ConversationSource) {
   const state = ref<any>({
     phase: 'absent', status: '', queue: [], question: null, login: null, model: '', effort: '', cost: null,
   });
-  const pane = ref<{ busy: boolean; idle: boolean; gone: boolean; dialog: ConversationDialog | null; status: string }>({
-    busy: false, idle: false, dialog: null, gone: false, status: '',
+  const pane = ref<{ busy: boolean; idle: boolean; gone: boolean; dialog: ConversationDialog | null; picker: ConversationDialog | null; status: string }>({
+    busy: false, idle: false, dialog: null, picker: null, gone: false, status: '',
   });
   /**
    * When the view was last known to be current, as ISO: a read landing, or the tick of a push that
@@ -742,7 +694,12 @@ export function useConversation(source: () => ConversationSource) {
    */
   const agents = computed<ChatAgent[]>(() => {
     if (cli.value !== 'agy') {
-      return agentsFrom(messages.value);
+      // And the ones the read found on disk whose launch is before the part of the transcript held,
+      // named by their own `.meta.json` (chat-read.mjs).
+      const found = agentsFrom(messages.value);
+      const known = new Set(found.map((a) => a.id));
+
+      return [...found, ...Object.entries(tails.value).filter(([id]) => !known.has(id)).map(([id, t]) => ({ id, description: t.name || id.slice(0, 8) }))];
     }
 
     return Object.entries(tails.value).map(([id, t]) => ({ id, description: t.name || id.slice(0, 8) }));
@@ -813,8 +770,13 @@ export function useConversation(source: () => ConversationSource) {
     // becomes something drawable, so it is the one place that has to do it.
     toolRows: m.tools.map((t: ChatToolCall) => {
       const call = canonicalTool(t);
+      // The images a tool read in agy's transcript are named (`media`), not carried: drawn once read.
+      const read = (Array.isArray((t as any).media) ? (t as any).media : []).map((one: any) => thumbs.value[one?.path]).filter((d: string) => d && d.startsWith('data:'));
 
-      return { ...call, summaryHtml: linkPaths(escapeText(call.summary)) };
+      // A backgrounded command's output file (agy's `outputFile`), as a path the log opens like any other.
+      const output = typeof (t as any).outputFile === 'string' && (t as any).outputFile ? ` · output ${ escapeText((t as any).outputFile) }` : '';
+
+      return { ...call, ...(read.length && !call.images?.length ? { images: read } : {}), summaryHtml: linkPaths(`${ escapeText(call.summary) }${ output }`) };
     }),
   })));
 
@@ -884,10 +846,10 @@ export function useConversation(source: () => ConversationSource) {
    * row is not empty. So the warning fired on ordinary completed work, repeatedly, and told the
    * person their conversation was broken when it was not.
    */
-  const takenOver = computed(() => attached.value && !!manager.value && !pane.value.dialog && !pane.value.gone);
+  const takenOver = computed(() => attached.value && !pane.value.gone && (!!pane.value.picker || (!!manager.value && !pane.value.dialog)));
 
-  /** The last few lines of it, so what has taken the pane over is at least legible. */
-  const paneTail = computed(() => paneText.value.split('\n').filter((l) => l.trim()).slice(-6).join('\n'));
+  /** The last few lines of it, so what has taken the pane over is at least legible: the picker's own words when it was recognised. */
+  const paneTail = computed(() => pane.value.picker?.prompt || paneText.value.split('\n').filter((l) => l.trim()).slice(-6).join('\n'));
 
   /**
    * When a subagent last wrote, said the way a turn's own stamp says it.
@@ -1351,6 +1313,11 @@ export function useConversation(source: () => ConversationSource) {
 
     attached.value = frame.attached;
     alive.value = frame.alive;
+    // agy's status channel (its `title` command's payload): undefined is a read that did not carry
+    // one, which keeps what the view had, as the hook's does.
+    if ((frame as any).agy !== undefined) {
+      agyStatus.value = (frame as any).agy;
+    }
     // The screen moved on its own: what it shows now is newer than the read after a change.
     if (cli.value === 'agy' && agyRead.value && JSON.stringify(agyFooter(frame.pane)) !== JSON.stringify(agyFooter(paneText.value))) {
       agyRead.value = null;
@@ -1365,34 +1332,85 @@ export function useConversation(source: () => ConversationSource) {
   /**
    * What the CLI is doing, from what the view holds and the time.
    *
-   * deriveState reads claude's transcript markers and the hook's state file, and agy writes
-   * neither - so every agy turn read as "idle": no busy indicator while it worked, and a
-   * queued message with nothing to retire it. agy's own steps say it plainly enough (see
-   * agyPhase), and they are overlaid afterwards rather than threaded through deriveState,
-   * which stays claude's and untouched. Only the working/idle half is overridden: whether
-   * there is a pane at all is the same question for both, and deriveState already answers it.
+   * deriveState reads claude's transcript markers, the hook's state file and the screen. agy
+   * writes none of claude's markers, so its own reader (agy-state.mjs) takes deriveState's answer
+   * and says what agy is doing from agy's steps, its status channel and its screen - its questions
+   * and prompts included - in the same shape. Whether there is a pane at all is the same question
+   * for both, and deriveState already answers it.
    *
    * Run as each read lands, and on the tick while the chat is pushed (retime): the busy line counts
    * seconds, and a pushed chat is not read again while nothing but the time has changed.
    */
   function derive(): void {
+    const now = Date.now();
+
     state.value = deriveState({
-      entries: entries.value, hook: hook.value, attached: attached.value, alive: alive.value, paneText: paneText.value, now: Date.now(),
-    });
+      entries: entries.value, hook: hook.value, attached: attached.value, alive: alive.value, paneText: paneText.value, now, cli: cli.value,
+    } as any);
 
     if (cli.value === 'agy') {
-      const phase = agyPhase(entries.value, paneText.value);
-
-      if (phase && (state.value.phase === 'idle' || state.value.phase === 'working')) {
-        state.value = { ...state.value, phase };
-      }
+      state.value = agyState(state.value, {
+        entries: entries.value, hook: hook.value, status: agyStatus.value, paneText: paneText.value, now,
+      });
     }
     // A question answered or gone takes what was chosen for it along: the next one starts clean.
     if (!state.value.question && Object.keys(picks.value).length) {
       picks.value = {};
     }
-    pane.value = paneFromState(state.value, paneText.value, picks.value);
+    pane.value = withPlanFile(paneFromState(state.value, paneText.value, picks.value, { entries: entries.value, hook: hook.value, cli: cli.value }));
     picked.value = settlePicked(picked.value, state.value);
+  }
+
+  /**
+   * A plan card read off the screen, with the whole plan from its file once that has been read, and
+   * a read of it asked for when it has not. The file is used only when it ends the way the screen's
+   * plan does, so another session's plan, or an older one, is never shown for this one.
+   */
+  function withPlanFile(view: ReturnType<typeof paneFromState>): ReturnType<typeof paneFromState> {
+    const dialog = view.dialog;
+
+    if (dialog?.type !== 'plan' || !dialog.fromPane || cli.value !== 'claude') {
+      return view;
+    }
+    const tail = dialog.prompt || '';
+    // Compared as words: the screen draws the file's markdown without its marks (`#`, `**`, backticks).
+    const squash = (t: string) => t.replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+    const shown = tail.split('\n').filter((l) => l.trim());
+    const matches = (text: string) => [shown[0], shown[shown.length - 1]].every((l) => !l || squash(text).includes(squash(l)));
+
+    if (planFile.value.tail === tail && planFile.value.text && matches(planFile.value.text)) {
+      return { ...view, dialog: { ...dialog, prompt: planFile.value.text.trim(), detail: { ...(dialog.detail || {}), scrolled: false } } };
+    }
+    if (planFile.value.tail !== tail) {
+      readPlanFile(tail);
+    }
+
+    return view;
+  }
+
+  /** The session's plan file, read once per plan the screen shows: see planFile. */
+  async function readPlanFile(tail: string): Promise<void> {
+    const session = (file.value.split('/').pop() || '').replace(/\.jsonl$/, '');
+
+    planFile.value = { session, tail, text: '' };
+    if (!session) {
+      return;
+    }
+    try {
+      const target = await mediaTarget();
+      const dir = `${ paneHome.value }/.claude/plans`;
+      const name = target && (await listPodDir(target, dir)).find((e) => !e.dir && e.name.endsWith(`-of-${ session }.md`))?.name;
+
+      if (!target || !name) {
+        return;
+      }
+      const bytes = Uint8Array.from(atob(await readPodFileBase64(target, `${ dir }/${ name }`)), (c) => c.charCodeAt(0));
+
+      if (planFile.value.tail === tail) {
+        planFile.value = { session, tail, text: new TextDecoder().decode(bytes).slice(0, 20_000) };
+        pane.value = withPlanFile(pane.value);
+      }
+    } catch { /* the screen's tail stands, and the card says it is only the end */ }
   }
 
   /**
@@ -1540,11 +1558,46 @@ export function useConversation(source: () => ConversationSource) {
         }
       };
 
+      // Routed on a read of the pane, not on none: a view that has not read it yet (just opened)
+      // holds no dialog, and would have typed into whatever the pane is showing - and would have
+      // woken a pane that was running all along, waiting out the wake's minute first.
+      if (!attached.value || !polledAt.value) {
+        await poll();
+      }
       if (!attached.value) {
         await wake();
+        await poll();
+      }
+      /*
+       * Never pasted and entered into a dialog (sendRoute, chat-dialog.mjs): Enter answers it with
+       * whatever it has highlighted - "Yes" on a permission prompt, "No, exit" on the trust dialog
+       * - and the message never reaches the box. A question takes it as "talk it over", a plan as
+       * what to change, a survey is dismissed first; anything else refuses, and the draft stays.
+       * The send script in the pod refuses the same way (DIALOG) for a dialog this read missed.
+       */
+      const route = sendRoute(pane.value.dialog || pane.value.picker);
+
+      if (route.route === 'refuse' || (isCommand && route.route !== 'send' && route.route !== 'dismiss')) {
+        throw new Error(route.message || 'The terminal is asking something, so the command was not typed. Answer it above, or in the terminal.');
+      }
+      if (route.route === 'other') {
+        await answerOther(text);
+        pending.value = pending.value.filter((x) => x.key !== entry?.key);
+        releaseImages(held.images);
+        error.value = '';
+
+        return;
+      }
+      if (route.route === 'dismiss' && route.key) {
+        const was = pane.value.dialog;
+
+        await keys(route.key);
+        await waitUntil(() => pane.value.dialog !== was && pane.value.dialog?.type !== was?.type, 8);
       }
       // A question or a plan on screen takes this message as its answer instead: see replyToDialog.
-      if (!isCommand && await replyToDialog(text) === 'feedback') {
+      const replied = !isCommand && (route.route === 'clarify' || route.route === 'feedback') ? await replyToDialog(text) : '';
+
+      if (replied === 'feedback') {
         // It is the plan's answer, written into the transcript as that: there is no prompt for a
         // held copy to wait on, and one would only turn into "not recorded".
         pending.value = pending.value.filter((x) => x.key !== entry?.key);
@@ -1552,6 +1605,23 @@ export function useConversation(source: () => ConversationSource) {
         error.value = '';
 
         return;
+      }
+      if (replied === 'clarify') {
+        /*
+         * "Chat about this" ends the question and claude answers it at once ("What would you like
+         * to clarify?"). The message went in the moment the dialog closed, while that reply was
+         * still being written, and the box did not take its Enter: the words sat in it unsent and
+         * the log said "not recorded" (live, 2026-11-26). So it waits for that turn to end, and
+         * goes through the same routing again if the reply ended on another dialog.
+         */
+        pasting.value = 'Waiting for the question to close before sending…';
+        await waitUntil(() => state.value.phase === 'idle' || state.value.phase === 'waiting' || state.value.phase === 'gone', 90);
+        pasting.value = '';
+        const after = sendRoute(pane.value.dialog || pane.value.picker);
+
+        if (after.route !== 'send') {
+          throw new Error(after.message || 'Something else came up in the terminal before the message could be sent. Answer it above, then send again.');
+        }
       }
       const before = paneText.value;
 
@@ -1652,34 +1722,133 @@ export function useConversation(source: () => ConversationSource) {
   const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
   /**
+   * The screen as it is this moment, not as the last read had it: what a key is about to land on.
+   *
+   * A choice is computed from the highlight on screen, and a card is a read old; between the two
+   * the dialog can have moved on, or a different one come up. So every key that answers something
+   * read off the screen is decided against a fresh look.
+   */
+  async function screenNow(): Promise<string> {
+    try {
+      const text = inAgentPod.value
+        ? (await readConversationPlace(paneId.value, 'screen')).text
+        : await run(`tmux capture-pane -p -t "mc-${ paneId.value }" | tail -n 60`);
+
+      return text || paneText.value;
+    } catch {
+      return paneText.value;
+    }
+  }
+
+  /** Keys in chunks the pod takes in one press (agents-api's KEYS_MAX). */
+  async function keysInChunks(list: string[]): Promise<void> {
+    for (let i = 0; i < list.length; i += 16) {
+      await keys(...list.slice(i, i + 16));
+    }
+  }
+
+  /**
+   * Words typed into the pane as they are, with no Enter: an answer's free text, agy's Write-in.
+   *
+   * Through the keys route with `literal`, which an agents-api from before it ignores, and then
+   * tmux reads a lone word like `Enter` or `Up` as the key of that name. So a single word that
+   * could be a key is pressed a character at a time, which every version types as characters.
+   */
+  async function typeText(text: string): Promise<void> {
+    const flat = String(text || '').replace(/[\r\n]+/g, ' ').trim();
+
+    if (!flat) {
+      return;
+    }
+    if (inAgentPod.value) {
+      const pieces = /^[A-Za-z0-9^_-]+$/.test(flat) ? [...flat] : [flat];
+
+      for (let i = 0; i < pieces.length; i += 16) {
+        await pressConversationKeys(paneId.value, pieces.slice(i, i + 16), { literal: true });
+      }
+
+      return;
+    }
+    await run(`tmux send-keys -l -t "mc-${ paneId.value }" -- '${ flat.replace(/'/g, `'\\''`) }'`);
+  }
+
+  /** Read again until `gone` says the dialog is down, for up to `tries` half-seconds. */
+  async function waitUntil(gone: () => boolean, tries = 16): Promise<boolean> {
+    for (let i = 0; i < tries; i++) {
+      await wait(500);
+      await poll();
+      if (gone()) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /**
    * Answer the dialog the way that dialog takes an answer: see ConversationDialog.press.
    *
-   * It was always the option's digit and then Enter, which is right for exactly one of the
-   * dialog's shapes. A plain choice is taken on its digit and the dialog moves straight on, so
-   * the Enter answered the NEXT question with whatever it had highlighted - its first option -
-   * and on the last one it pressed a button on the review screen.
+   * It was always the option's digit and then Enter, which is right for none of claude's selects
+   * as 2.1.332 draws them: a numbered select takes the digit as the choice (measured: the login
+   * select moved on at "3"), so the Enter answered whatever came up next - the next question, the
+   * next permission prompt - and an unnumbered one (the trust dialog) ignores digits altogether.
    */
   async function choose(option: DialogOption | { key: string }): Promise<void> {
-    const dialog = pane.value.dialog;
+    const dialog = pane.value.dialog || pane.value.picker;
     const chosen = option as DialogOption;
 
     try {
-      if (dialog?.press && dialog.press !== 'keys' && !await questionOnScreen()) {
-        error.value = 'The question is not on the terminal\'s screen yet. Give it a moment and choose again.';
+      if (chosen.action === 'other') {
+        await answerOther(chosen.text || '');
 
         return;
       }
-      if (dialog?.kind === 'review') {
+      if (chosen.action === 'deny') {
+        await denyAndSay(chosen.text || '');
+
+        return;
+      }
+      if (chosen.action === 'escape') {
+        await escapePane();
+
+        return;
+      }
+      if (!dialog) {
+        return;
+      }
+      if (dialog.press === 'agy') {
+        await agyKeys(dialog, { pick: chosen.key });
+
+        return;
+      }
+      if ((dialog.press === 'keys' || dialog.press === 'arrows') && chosen.input) {
+        // A row that opens a text field in the terminal ("No, keep planning"): the words go in
+        // from the box below, and pressing it here would leave the field open and empty.
+        pasting.value = 'Type below what should change and send it: it goes back with the plan.';
+
+        return;
+      }
+      if (dialog.press === 'keys' || dialog.press === 'arrows') {
+        await pressChoice(dialog, chosen);
+
+        return;
+      }
+      if (dialog.press && !await questionOnScreen()) {
+        error.value = 'That question is not what the terminal shows right now (not drawn yet, or it has moved on), so nothing was pressed. Look again and choose.';
+
+        return;
+      }
+      if (dialog.kind === 'review') {
         await keys(chosen.key === 'back' ? 'Left' : 'Enter');
-      } else if (dialog?.press === 'toggle') {
+      } else if (dialog.press === 'toggle') {
         await keys(chosen.key);
         notePick(dialog, chosen, true);
-      } else if (dialog?.press === 'move') {
+      } else if (dialog.press === 'move') {
         await keys(chosen.key);
         await wait(250);
         await keys('Enter');
         notePick(dialog, chosen, false);
-      } else if (dialog?.press === 'pick') {
+      } else if (dialog.press === 'pick') {
         if (chosen.input) {
           // "No, keep planning" wants to be told what to change, and the box is where words go.
           pasting.value = 'Type what should change below and send it: it goes back with the plan.';
@@ -1693,17 +1862,149 @@ export function useConversation(source: () => ConversationSource) {
         }
         await keys(chosen.key);
         notePick(dialog, chosen, false);
-      } else {
-        // A dialog read off the pane - a permission prompt, the session survey - answered the
-        // way those always were, its own key and then Enter.
-        await keys(chosen.key);
-        await wait(250);
-        await keys('Enter');
       }
     } catch (e: any) {
       error.value = e.message || String(e);
+    } finally {
+      setTimeout(() => poll(), 400);
     }
-    setTimeout(() => poll(), 400);
+  }
+
+  /**
+   * One choice put to a dialog read off the screen, decided against the screen as it is now
+   * (choiceKeys). A numbered row's digit is pressed alone; Enter follows only if the same dialog
+   * is still up afterwards, which is a select that took the digit as a move.
+   */
+  async function pressChoice(dialog: ConversationDialog, chosen: DialogOption): Promise<void> {
+    const now = await screenNow();
+    const plan = choiceKeys(dialog, chosen, now);
+
+    if (!plan) {
+      error.value = 'That choice is no longer on the terminal\'s screen, so nothing was pressed. Look again at what it shows now.';
+
+      return;
+    }
+    if (plan.keys.length) {
+      await keysInChunks(plan.keys);
+    }
+    if (plan.confirm) {
+      await wait(500);
+      const after = await screenNow();
+
+      // Only when the dialog is the same one and the highlight is on the choice: anything else
+      // means the digit was taken, and an Enter now would answer whatever came next.
+      if (stillShowing(dialog, after) && highlighted(chosen, after)) {
+        await keys('Enter');
+      }
+    } else if (plan.then) {
+      // Arrows: Enter once the screen shows them landed on the choice, and not before.
+      for (let i = 0; i < 8; i++) {
+        await wait(250);
+        const after = await screenNow();
+
+        if (stillShowing(dialog, after) && highlighted(chosen, after)) {
+          await keys(plan.then);
+
+          return;
+        }
+      }
+      error.value = 'The terminal did not move to that choice, so nothing was chosen. Look at what it shows now.';
+    }
+  }
+
+  /** agy's keys for an action, from agyDialogKeys and the screen now; nothing when its question is not up. */
+  async function agyKeys(dialog: ConversationDialog, action: Record<string, unknown>): Promise<boolean> {
+    const list = agyDialogKeys(dialog, action, await screenNow());
+
+    if (!list || !list.length) {
+      error.value = 'The question is not on the terminal\'s screen right now, so nothing was pressed.';
+
+      return false;
+    }
+    await keysInChunks(list);
+
+    return true;
+  }
+
+  /**
+   * Answer a question with the person's own words: the dialog's free-text row ("Type something."
+   * in claude, Write-in in agy), the words typed into it, Enter once.
+   *
+   * What typing in the chat box does while a claude question is open is "Chat about this", which
+   * turns the question down to talk it over; this is the other thing a person means, and the
+   * dialog has a row for it.
+   */
+  async function answerOther(text: string): Promise<void> {
+    const words = String(text || '').trim();
+    const dialog = pane.value.dialog;
+
+    if (!words) {
+      error.value = 'Type the answer first.';
+
+      return;
+    }
+    if (!dialog) {
+      throw new Error('the question is no longer open');
+    }
+    if (dialog.press === 'agy') {
+      if (!await agyKeys(dialog, { writeIn: true })) {
+        return;
+      }
+    } else {
+      const key = dialog.otherKey || dialog.options.find((o) => o.action === 'other')?.key || '';
+
+      if (!key || !await questionOnScreen()) {
+        error.value = 'The question is not on the terminal\'s screen yet. Give it a moment and answer again.';
+
+        return;
+      }
+      await keys(key);
+    }
+    await wait(350);
+    await typeText(words);
+    await wait(250);
+    await keys('Enter');
+    if (dialog.id) {
+      notePick(dialog, { key: dialog.otherKey || 'other', label: words, selected: true }, false);
+    }
+  }
+
+  /**
+   * Turn a plan down with what should change: its feedback row ("Tell Claude what to change" since
+   * 2.1.332, "No, keep planning" before), the words typed into it, Enter once.
+   *
+   * It was the row's digit and then the ordinary send - which pastes and presses Enter until the
+   * composer changes. The dialog has no composer, so the send script refuses it (DIALOG), and the
+   * words have to go where the row takes them, as an answer of one's own does (answerOther).
+   */
+  async function planFeedback(dialog: ConversationDialog, text: string): Promise<void> {
+    const row = dialog.options.find((o) => o.input && !o.action);
+    const now = await screenNow();
+
+    if (!row || !stillShowing(dialog, now)) {
+      throw new Error('the plan\'s choices are not on the terminal\'s screen: answer it there');
+    }
+    await keys(row.key);
+    await wait(400);
+    await typeText(text);
+    await wait(250);
+    await keys('Enter');
+  }
+
+  /**
+   * Turn a permission down and say what to do instead: Escape (claude's "No", which also stops the
+   * turn), then, once the prompt is down, the words as the next message - what the prompt's own
+   * "Tab to amend" is for, said with keys that do the same thing in every version.
+   */
+  async function denyAndSay(text: string): Promise<void> {
+    await keys('Escape');
+    if (!await waitUntil(() => !pane.value.dialog || pane.value.dialog.type !== 'permission', 12)) {
+      throw new Error('the prompt did not close; answer it in the terminal');
+    }
+    if (String(text || '').trim()) {
+      draft.value = String(text).trim();
+      await send();
+    }
   }
 
   /**
@@ -1711,40 +2012,58 @@ export function useConversation(source: () => ConversationSource) {
    *
    * The card is drawn from the transcript, which records a question as soon as claude asks it; the
    * terminal draws the dialog a moment later, and a key pressed in between went into the prompt
-   * box - a stray digit at the front of the person's next message. Read again once before saying
-   * no, because the poll that drew the card can be a second old.
+   * box - a stray digit at the front of the person's next message. And it is the question the
+   * card is on: a click made after the terminal moved to the next question (another tab answered,
+   * or the terminal did) would answer that one instead. Asked of the screen as it is now, not of
+   * the last read, twice before saying no.
    */
   async function questionOnScreen(): Promise<boolean> {
-    const looks = () => {
+    const card = pane.value.dialog;
+    const looks = (text: string) => {
       const question = state.value.question;
 
-      if (pane.value.dialog?.fromPane) {
-        return true;
+      if (card?.fromPane) {
+        const ask = paneAsk(text);
+
+        return !!ask && (card.kind === 'review' ? ask.review : !ask.review && ask.prompt === card.prompt);
       }
       if (!question) {
         return false;
       }
       if (question.tool === 'ExitPlanMode') {
-        // Its choices are read off the pane, so having any is the dialog being there.
-        return !!pane.value.dialog?.options.length;
+        // Its choices are read off the pane, so having them there is the dialog being there.
+        return !!card && stillShowing(card, text);
       }
-      const at = questionStep(question, paneText.value);
+      const at = questionStep(question, text);
 
-      return at.seen || at.review;
+      if (card?.kind === 'review') {
+        return at.review;
+      }
+
+      return at.seen && !at.review && (!card?.step || at.index === card.step.at - 1);
     };
 
-    if (looks()) {
-      return true;
+    for (let i = 0; i < 2; i++) {
+      if (looks(await screenNow())) {
+        return true;
+      }
+      await wait(600);
     }
-    await wait(600);
     await poll();
 
-    return looks();
+    return false;
   }
 
   /** A multi-select's Next, or Submit on the last question: the dialog's Tabs binding. */
   async function nextQuestion(): Promise<void> {
     try {
+      const dialog = pane.value.dialog;
+
+      if (dialog?.press === 'agy') {
+        await agyKeys(dialog, { next: true });
+
+        return;
+      }
       if (!await questionOnScreen()) {
         error.value = 'The question is not on the terminal\'s screen yet. Give it a moment and try again.';
 
@@ -1753,8 +2072,9 @@ export function useConversation(source: () => ConversationSource) {
       await keys('Right');
     } catch (e: any) {
       error.value = e.message || String(e);
+    } finally {
+      setTimeout(() => poll(), 400);
     }
-    setTimeout(() => poll(), 400);
   }
 
   /** What was chosen, kept for the review screen and for a multi-select's ticks. */
@@ -1764,10 +2084,10 @@ export function useConversation(source: () => ConversationSource) {
     const ticked = toggle
       ? (was.keys.includes(option.key) ? was.keys.filter((k) => k !== option.key) : [...was.keys, option.key])
       : [option.key];
-    const labels = ticked.map((k) => dialog.options.find((o) => o.key === k)?.label || k);
+    const labels = ticked.map((k) => (k === option.key ? option.label : dialog.options.find((o) => o.key === k)?.label || k));
 
     picks.value = { ...picks.value, [at]: { labels, keys: ticked } };
-    pane.value = paneFromState(state.value, paneText.value, picks.value);
+    pane.value = withPlanFile(paneFromState(state.value, paneText.value, picks.value, { entries: entries.value, hook: hook.value, cli: cli.value }));
   }
 
   /**
@@ -1800,29 +2120,20 @@ export function useConversation(source: () => ConversationSource) {
         throw new Error('the question is not where a message can reach it; answer it above, or in the terminal');
       }
       await keys(key);
-      for (let i = 0; i < 16; i++) {
-        await wait(500);
-        await poll();
-        if (!pane.value.dialog) {
-          return 'clarify';
-        }
+      if (await waitUntil(() => !pane.value.dialog)) {
+        return 'clarify';
       }
       throw new Error('the question did not close; answer it above, or in the terminal');
     }
-    if (state.value.phase !== 'question' || !question || !dialog?.reply) {
-      return '';
-    }
-    if (dialog.reply === 'feedback') {
-      const no = dialog.options.find((o) => o.input);
-
-      if (!no) {
-        throw new Error('the plan\'s choices are not on screen yet: answer it in the terminal');
-      }
-      await keys(no.key);
-      await wait(300);
-      await say(text);
+    // A plan is turned down with the message as what to change, whether its card came from the
+    // transcript or, before the transcript had it, off the screen.
+    if (dialog?.reply === 'feedback') {
+      await planFeedback(dialog, text);
 
       return 'feedback';
+    }
+    if (state.value.phase !== 'question' || !question || !dialog?.reply) {
+      return '';
     }
     if (!await questionOnScreen()) {
       throw new Error('the question is not on the terminal\'s screen yet; send again in a moment');
@@ -1850,12 +2161,8 @@ export function useConversation(source: () => ConversationSource) {
     }
     // The message goes in once the dialog has closed: a paste that reached it first would be
     // taken as the answer this is here to avoid.
-    for (let i = 0; i < 16; i++) {
-      await wait(500);
-      await poll();
-      if (state.value.phase !== 'question') {
-        return 'clarify';
-      }
+    if (await waitUntil(() => state.value.phase !== 'question')) {
+      return 'clarify';
     }
     throw new Error('the question did not close; answer it above, or in the terminal');
   }
@@ -1910,6 +2217,20 @@ export function useConversation(source: () => ConversationSource) {
     } catch (e: any) {
       error.value = e.message || String(e);
     }
+  }
+
+  /**
+   * Cancel the automatic resume after a usage limit: one Escape, which is the terminal's own
+   * "esc to cancel" there. Not escapePane's two - the second lands on the prompt once the first
+   * has cancelled.
+   */
+  async function cancelResume(): Promise<void> {
+    try {
+      await keys('Escape');
+    } catch (e: any) {
+      error.value = e.message || String(e);
+    }
+    setTimeout(() => poll(), 400);
   }
 
   /** Escape, from a pane a chat cannot draw. The one way out that always exists. */
@@ -2863,6 +3184,18 @@ export function useConversation(source: () => ConversationSource) {
   // the transcript catches up with it, and a store that only ever grew would resurrect retired
   // messages on the next visit.
   watch(pending, (list) => writePending(paneId.value, list), { deep: true });
+  // The images agy's tool calls name (`media`), read once each into `thumbs` for the rows above.
+  watch(messages, (list) => {
+    for (const m of list) {
+      for (const t of m.tools || []) {
+        for (const one of (Array.isArray((t as any).media) ? (t as any).media : [])) {
+          if (one?.path && !thumbs.value[one.path]) {
+            thumbFor(String(one.path)).catch(() => {});
+          }
+        }
+      }
+    }
+  });
 
   /**
    * The draft, kept as it is typed: a moment after the typing stops, and at once when the box is emptied
@@ -3086,10 +3419,13 @@ export function useConversation(source: () => ConversationSource) {
     mention,
     choose,
     nextQuestion,
+    answerOther,
+    typeText,
     submitCode,
     stop,
     login,
     escapePane,
+    cancelResume,
     applyOption,
     openManager,
     readOptions,

@@ -68,12 +68,16 @@ export default {
 .stack {
   display:        flex;
   flex-direction: column;
-  // A flex container that is itself a flex child, which most of these are: without this its
-  // children can push it past its parent instead of scrolling inside it.
-  min-height:     0;
 
+  // Only a Stack that fills may be shorter than its contents, because only a filling Stack has
+  // something inside it that scrolls: without `min-height: 0` its children could push it past
+  // its parent instead of scrolling inside it. Every other Stack keeps the default and is as
+  // tall as what it holds. Given `min-height: 0` too, a Stack in a column of bounded height (a
+  // dialog's body, a pane) was squeezed below its contents, and what did not fit drew over the
+  // Stacks after it: that is how a pull request's description came to sit on its comments.
   &--fill {
-    flex: 1 1 auto;
+    flex:       1 1 auto;
+    min-height: 0;
   }
 }
 </style>

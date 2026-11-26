@@ -24,6 +24,18 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /** Shows something on hover or focus (a hover card): lit under the pointer, with a focus ring. */
+    hint: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** A heading's height rather than a row's, so a section's name sits close to what is under it. */
+    compact: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   computed: {
@@ -42,7 +54,9 @@ export default {
     class="ui-nav-item"
     :class="{
       'ui-nav-item--tall': tall,
+      'ui-nav-item--compact': compact,
       'ui-nav-item--current': current,
+      'ui-nav-item--hint': hint,
       'ui-nav-item--interactive': tag === 'button' || tag === 'router-link',
     }"
   >
@@ -93,8 +107,18 @@ export default {
   text-decoration: none;
   box-sizing:      border-box;
 
+  // Two lines, close together: the name and its status line are one thing, and the rows of a
+  // long list read as a list rather than as a column of separate blocks.
   &--tall {
-    min-height: var(--dev-row-tall, 44px);
+    min-height:     var(--dev-row-tall, 36px);
+    padding-top:    2px;
+    padding-bottom: 2px;
+  }
+
+  &--compact {
+    min-height:     var(--dev-row-compact, 24px);
+    padding-top:    2px;
+    padding-bottom: 2px;
   }
 
   &--interactive {
@@ -102,6 +126,17 @@ export default {
 
     &:hover {
       background: var(--nav-hover, var(--accent-btn));
+    }
+  }
+
+  &--hint {
+    &:hover {
+      background: var(--nav-hover, var(--accent-btn));
+    }
+
+    &:focus-visible {
+      outline:        2px solid var(--primary);
+      outline-offset: -2px;
     }
   }
 

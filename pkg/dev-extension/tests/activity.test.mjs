@@ -71,7 +71,7 @@ test('a hook that speaks last overrules a transcript still settling', () => {
 
 test('a notification that is not the idle prompt is waiting on a person', () => {
   assert.equal(activityBucket({
-    alive: true, event: 'Notification', notification: 'permission', at: agoSeconds(300), wroteAgo: 300,
+    alive: true, event: 'Notification', notification: 'permission_prompt', at: agoSeconds(300), wroteAgo: 300,
   }, NOW - 600_000, NOW), 'input');
   assert.equal(activityBucket({
     alive: true, event: 'Notification', notification: 'idle_prompt', at: agoSeconds(300), wroteAgo: 300,
@@ -103,7 +103,7 @@ test('a question outranks its own subagents: it is the state that is about the p
   // Weighed against the subagents this came out "working" the moment the hook's margin passed,
   // so the one thing a person had to act on was the one thing the dot did not say.
   assert.equal(activityBucket({
-    alive: true, event: 'Notification', notification: 'permission', at: agoSeconds(30), wroteAgo: 40, subAgo: 1,
+    alive: true, event: 'Notification', notification: 'permission_prompt', at: agoSeconds(30), wroteAgo: 40, subAgo: 1,
   }, NOW - 600_000, NOW), 'input');
 });
 
@@ -112,7 +112,7 @@ test('a question already answered in the terminal goes back to working', () => {
   // transcript outranking a stale hook - that rule is unchanged, it is just weighed against the
   // main transcript alone now.
   assert.equal(activityBucket({
-    alive: true, event: 'Notification', notification: 'permission', at: agoSeconds(60), wroteAgo: 3, subAgo: 1,
+    alive: true, event: 'Notification', notification: 'permission_prompt', at: agoSeconds(60), wroteAgo: 3, subAgo: 1,
   }, NOW - 600_000, NOW), 'working');
 });
 

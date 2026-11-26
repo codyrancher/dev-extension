@@ -111,6 +111,23 @@ token expires twelve hours after the last time somebody did. Both look the same 
 from Rancher, and `kubectl` failing to authenticate. Say so rather than working around
 it - the fix is for somebody to open the panel, which re-mints it.
 
+## Making a workspace or a Rancher
+
+The nav's Workspaces and Ranchers headings have no `+`. Hovering one suggests asking you instead,
+with prompts like "Create a workspace to fix rancher/dashboard#12345" and "Create a Rancher called
+demo on v2.15.1".
+
+- **A workspace** is `POST $API/workspaces` with `{"name": "lte-issue-12345"}`: `lte-pr-<n>` for a
+  pull request, and `repo` as `owner/name` when it is not rancher/dashboard. `?wait=600` answers
+  once it is set up, and `message` starts a conversation in it. The `createWorkspace` operation in
+  `$API/openapi.json` has the whole shape.
+- **A Rancher** is `RANCHER_EC2_CREDENTIAL=cc-5snk6 RANCHER_EC2_VERSION=<tag> node /seed/rancher-ec2.mjs create <name>`,
+  then `configure <name>` once it answers. `cc-5snk6` is the amazonec2 credential in
+  cattle-global-data; check it still is before you use it. The tags are Rancher's GitHub
+  releases. The sidebar lists the instance from `dev-rancher-ec2`, which `create` rewrites. The
+  header of `/seed/rancher-ec2.mjs` says what this kind of Rancher gives up beside an Apps Plus
+  `rancher-single`.
+
 ## The live build of the Dev extension
 
 The Dev extension - the pages you were opened from, this drawer included - has a live build that is
@@ -126,6 +143,13 @@ they see the change in a live tab within seconds of your save.
   It says where everything is, the generators to run after a change, the tests, the size budgets,
   the rules, and how to check a change in a live tab. It is right about that repository wherever
   this file is not.
+- **UI changes use `pkg/dev-extension/ui/` and must be visually verified.** Outside `ui/`, do not
+  add `<style>` blocks, inline `style`/`class`, or raw HTML elements; put responsive rules
+  (`@media (max-width: 760px)`) inside the `ui/` primitive rather than `design/mobile.css`. Run
+  `node scripts/lint-ui.mjs`, wait for `/live` (`state: "ok"`), then run
+  `node e2e/visual-parity.mjs --route <affected-routes>` and inspect both desktop (`1440×900`)
+  and mobile (`390×844`) screenshots (plus any open dropdowns, modals, stacked modals, embedded
+  media, and disabled/empty/error states) before reporting a UI change as done.
 - **Edit the files where they are**: the tree is mounted here. **Run commands in `lte-live`'s pod**,
   where its toolchain, its git credentials and its identity are:
   `cd /workspaces/lte-live/dashboard && /workspaces/lte-live/bin/dev-shell 'git status'` (the command

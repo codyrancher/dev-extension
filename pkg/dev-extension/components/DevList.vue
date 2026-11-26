@@ -23,7 +23,7 @@ import HoverCard from './HoverCard.vue';
 import CliMark from './CliMark.vue';
 import hoverCard from './hover-card';
 import {
-  Box, Row, Stack, UiBadge, UiButton, UiDot, UiIcon, UiIconButton, UiInput, UiNavItem, UiSpinner, UiText,
+  Box, Row, Stack, UiBadge, UiDot, UiIcon, UiIconButton, UiInput, UiNavItem, UiSpinner, UiText,
 } from '../ui';
 
 // A status tone to the dot colour that matches its status text. The same palette the detail line
@@ -42,7 +42,7 @@ export default {
   name: 'DevList',
 
   components: {
-    Box, CliMark, HoverCard, NavHead, Row, Stack, UiBadge, UiButton, UiDot, UiIcon, UiIconButton, UiInput, UiNavItem, UiSpinner, UiText,
+    Box, CliMark, HoverCard, NavHead, Row, Stack, UiBadge, UiDot, UiIcon, UiIconButton, UiInput, UiNavItem, UiSpinner, UiText,
   },
 
   mixins: [hoverCard],
@@ -387,6 +387,7 @@ export default {
         <UiNavItem
           v-if="block.label"
           as="div"
+          compact
         >
           <template
             v-if="block.icon"
@@ -523,15 +524,14 @@ export default {
         v-if="canDelete(card.item)"
         #actions
       >
-        <UiButton
-          variant="tertiary"
-          size="small"
-          left-icon="icon-trash"
+        <UiIconButton
+          icon="icon-delete"
           :aria-label="`Delete ${ card.item.label }`"
+          tone="error"
+          size="sm"
+          bleed
           @click="removeFromCard(card.item)"
-        >
-          Delete
-        </UiButton>
+        />
       </template>
     </HoverCard>
   </Box>

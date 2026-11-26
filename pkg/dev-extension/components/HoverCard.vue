@@ -7,26 +7,31 @@
 // from. They are the same thing, so they are one thing now, and anything else that wants a
 // card on a row gets the same card.
 //
-// It is a DevPopover beside the row: out of the scrolling column, placed where it fits, and shut
+// It is a DevPopover beside the row, with a point on its near edge aimed at the row it is about:
+// out of the scrolling column, placed where it fits, and shut
 // by Escape, a press elsewhere or a scroll anywhere but in it, as well as by the pointer leaving. It stays while the pointer is
 // on the card itself, which is what makes what is in it usable rather than just readable - the
 // links, and the row's actions, which is where they belong: a control that is only there while
-// the pointer is on the row is a control you have to chase.
+// the pointer is on the row is a control you have to chase. The actions sit at the end of the
+// title, all the same size, the last glyph on the text's right edge, with no rule in the card.
 //
 // When it comes and goes is hover-card.js, which the lists mix in.
 import {
-  Box, Divider, Row, Stack, UiIcon, UiLink, UiPopover, UiText,
+  Box, Row, Stack, UiIcon, UiLink, UiPopover, UiText,
 } from '../ui';
 
 export default {
   name: 'HoverCard',
 
   components: {
-    Box, Divider, Row, Stack, UiIcon, UiLink, UiPopover, UiText,
+    Box, Row, Stack, UiIcon, UiLink, UiPopover, UiText,
   },
 
   props: {
-    /** What it says and what it hangs from: { anchor, title, lines, links }. See hover-card.js. */
+    /**
+     * What it says and what it hangs from: { anchor, title, lines, links }, and `label` to name
+     * it for a screen reader when it shows no title. See hover-card.js.
+     */
     card: {
       type:     Object,
       required: true,
@@ -65,9 +70,10 @@ export default {
     open
     side="right"
     role="dialog"
-    :aria-label="card.title || 'Details'"
+    :aria-label="card.label || card.title || 'Details'"
     :anchor="card.anchor"
     :holds="false"
+    pointer
     @close="$emit('drop')"
     @mouseenter="$emit('keep')"
     @mouseleave="$emit('hide')"
@@ -75,16 +81,32 @@ export default {
     <Box
       ref="card"
       pad="3"
+      min-width="240px"
       max-width="340px"
     >
       <Stack gap="2">
-        <UiText
-          v-if="card.title"
-          size="sm"
-          weight="semibold"
+        <Row
+          v-if="card.title || $slots.actions"
+          gap="2"
+          align="center"
+          justify="between"
         >
-          {{ card.title }}
-        </UiText>
+          <UiText
+            v-if="card.title"
+            size="sm"
+            weight="semibold"
+            truncate
+          >
+            {{ card.title }}
+          </UiText>
+          <Row
+            v-if="$slots.actions"
+            gap="1"
+            align="center"
+          >
+            <slot name="actions" />
+          </Row>
+        </Row>
         <slot name="body" />
         <UiText
           v-for="(line, i) in card.lines || []"
@@ -122,15 +144,6 @@ export default {
             </Row>
           </UiLink>
         </Row>
-        <template v-if="$slots.actions">
-          <Divider />
-          <Row
-            gap="2"
-            align="center"
-          >
-            <slot name="actions" />
-          </Row>
-        </template>
       </Stack>
     </Box>
   </UiPopover>

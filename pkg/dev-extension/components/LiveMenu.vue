@@ -58,7 +58,6 @@ export default {
       pinRead:    null,
       pinReadFor: '',
       unpinning:  false,
-      pinNote:    '',
       pinError:   '',
     };
   },
@@ -91,11 +90,6 @@ export default {
       return liveReleaseView(this.record?.release);
     },
 
-    /** The runner's checks after the install that have not passed: the ones worth the menu's room. */
-    failingChecks() {
-      return this.release.checks.filter((check) => !check.ok);
-    },
-
     /** The pin as this section read it, else as the runner last read it; '' with none. */
     pinNow() {
       return this.pinRead ? this.pinRead.pin : String(this.record?.release?.pin?.pin || '');
@@ -118,25 +112,6 @@ export default {
     /** Why this tab automatically fell back from live to stable, if it did. */
     fallbackReason() {
       return String(window?.__devChannel?.fallback || '');
-    },
-
-    /** Live backend status summary when backends are running live or have failed builds. */
-    backendNote() {
-      const b = this.record?.build?.backends;
-
-      if (!b) {
-        return '';
-      }
-      const failed = Object.entries(b.runtime?.failedBuilds || {});
-
-      if (failed.length) {
-        return `Backend live failed (${ failed.map(([k]) => k).join(', ') })`;
-      }
-      if (b.runtime?.active && b.mode?.channel !== 'stable') {
-        return `Backends live (${ b.runtime.active })`;
-      }
-
-      return '';
     },
 
     /** The live workspace's own page. */
@@ -228,9 +203,8 @@ export default {
       }
       this.unpinning = true;
       this.pinError = '';
-      this.pinNote = '';
       try {
-        this.pinNote = await clearReleasePin();
+        await clearReleasePin();
         await this.readPin(true);
       } catch (e) {
         this.pinError = e?.message || String(e);
@@ -262,10 +236,12 @@ export default {
           >
             Live dev
           </UiText>
+          <!-- The build's detail is kept on the row for the Chrome rig, not drawn: the title says enough (2026-11-26). -->
           <Row
             gap="2"
             align="center"
             data-testid="dev-menu-live-state"
+            :data-detail="view.detail"
           >
             <UiDot :tone="liveDotTone(view.tone)" />
             <UiText
@@ -276,17 +252,9 @@ export default {
             </UiText>
           </Row>
           <UiText
-            v-if="view.detail"
+            v-if="view.pin && view.pinStops"
             size="xs"
-            tone="muted"
-            data-testid="dev-menu-live-detail"
-          >
-            {{ view.detail }}
-          </UiText>
-          <UiText
-            v-if="view.pin"
-            size="xs"
-            :tone="view.pinStops ? 'attention' : 'muted'"
+            tone="attention"
             data-testid="dev-menu-live-pin"
             :data-stops="String(view.pinStops)"
           >
@@ -301,14 +269,6 @@ export default {
             Fell back to stable: {{ fallbackReason }}
           </UiText>
           <UiText
-            v-if="backendNote"
-            size="xs"
-            tone="muted"
-            data-testid="dev-menu-live-backends"
-          >
-            {{ backendNote }}
-          </UiText>
-          <UiText
             v-if="pinLine"
             size="xs"
             tone="attention"
@@ -317,53 +277,23 @@ export default {
             {{ pinLine }}
           </UiText>
 
-          <Stack
+          <Row
             v-if="release.state !== 'idle'"
-            gap="1"
+            gap="2"
+            align="center"
             data-testid="dev-menu-live-release"
             :data-state="release.state"
           >
-            <Row
-              gap="2"
-              align="center"
-            >
-              <UiDot :tone="liveDotTone(release.tone)" />
-              <UiText
-                size="sm"
-                truncate
-                data-testid="dev-menu-live-release-title"
-                :title="release.title"
-              >
-                {{ release.title }}
-              </UiText>
-            </Row>
+            <UiDot :tone="liveDotTone(release.tone)" />
             <UiText
-              v-if="release.detail"
-              size="xs"
-              tone="muted"
-              data-testid="dev-menu-live-release-detail"
+              size="sm"
+              truncate
+              data-testid="dev-menu-live-release-title"
+              :title="release.title"
             >
-              {{ release.detail }}
+              {{ release.title }}
             </UiText>
-            <UiText
-              v-if="release.install"
-              size="xs"
-              tone="muted"
-              data-testid="dev-menu-live-release-install"
-            >
-              {{ release.install }}
-            </UiText>
-            <UiText
-              v-for="check in failingChecks"
-              :key="check.name"
-              size="xs"
-              tone="muted"
-              data-testid="dev-menu-live-release-check"
-              :data-check="check.name"
-            >
-              {{ check.label }}: not yet{{ check.said ? ` · ${ check.said }` : '' }}
-            </UiText>
-          </Stack>
+          </Row>
           <UiButton
             v-if="pinNow"
             variant="tertiary"
@@ -384,14 +314,6 @@ export default {
             data-testid="dev-menu-live-pin-error"
           >
             {{ pinError }}
-          </UiText>
-          <UiText
-            v-else-if="pinNote"
-            size="xs"
-            tone="muted"
-            data-testid="dev-menu-live-pin-note"
-          >
-            {{ pinNote }}
           </UiText>
         </Stack>
       </Box>

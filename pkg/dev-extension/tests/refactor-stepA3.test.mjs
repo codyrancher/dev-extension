@@ -392,7 +392,8 @@ test('the hook rings the doorbell when a turn starts, as well as when one settle
   // Bounded and swallowed as before: one second, and nothing a failure can do to the turn.
   const hook = read('seed/chat-hook.mjs');
 
-  assert.match(hook, /const NOTIFY = new Set\(\['UserPromptSubmit', 'Stop', 'Notification', 'SessionEnd'\]\);/);
+  // StopFailure: a turn that ended on an API error settles too (2026-11-26).
+  assert.match(hook, /const NOTIFY = new Set\(\['UserPromptSubmit', 'TurnStart', 'Stop', 'StopFailure', 'Notification', 'SessionEnd'\]\);/);
   assert.match(hook, /await fetch\(`\$\{ api \}\/conversations\/ring\?id=\$\{ encodeURIComponent\(SESSION\) \}`, \{ method: 'POST', signal: AbortSignal\.timeout\(1000\) \}\);\n\s+\} catch \{ \/\* the sweep will find it \*\/ \}/);
 });
 

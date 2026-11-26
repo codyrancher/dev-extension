@@ -1,0 +1,15 @@
+● Entered plan mode
+  Claude is now exploring and designing an implementation approach.
+
+────────────────────────────────────────────────────────────────────────────────
+←  ☒ Size  ☒ Shape  ✔ Submit  →
+
+Review your answers
+
+ ● Pick a size
+   → Large
+ ● Pick a shape
+   → Square
+
+❯ 1. Submit answers
+  2. Cancel

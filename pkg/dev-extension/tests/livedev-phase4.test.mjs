@@ -62,12 +62,17 @@ test('workspace-diff.mjs, on git\'s own output from a real checkout: added, modi
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
-  // The Review tab's one copy: it reads a checkout's changes and splits them here.
+  // The Review tab's one copy: it reads a checkout's changes through branch-review.mjs, which splits them here.
   const review = read('components/WorkspaceReview.vue');
+  const reading = read('branch-review.mjs');
 
-  assert.match(review, /import \{ parseWorkspaceDiff \} from '\.\.\/workspace-diff\.mjs';/);
-  assert.match(review, /files\.value = parseWorkspaceDiff\(out\.slice\(diffStart, diffEnd >= 0 \? diffEnd : undefined\)\) as ChangedFile\[\];/);
-  assert.doesNotMatch(review, /function parseDiff\(/, 'one copy');
+  assert.match(reading, /import \{ parseWorkspaceDiff \} from '\.\/workspace-diff\.mjs';/);
+  assert.match(reading, /files: {7}parseWorkspaceDiff\(diffText\)/);
+  assert.match(review, /const change = parseChange\(out\);/);
+  assert.match(review, /files\.value = change\.files as ChangedFile\[\];/);
+  for (const source of [review, reading]) {
+    assert.doesNotMatch(source, /function parseDiff\(/, 'one copy');
+  }
 });
 
 test('no browser host function is kept as a property or called off its object in workspace-diff.mjs', () => {

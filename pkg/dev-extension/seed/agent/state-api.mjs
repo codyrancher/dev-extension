@@ -1050,6 +1050,12 @@ async function readIdentity(lib, id, transcript, deadline) {
     ? transcript
     : (cli === 'agy' && /^[A-Za-z0-9_-]{8,128}$/.test(agyId) ? `${ AGY_BRAIN_DIR }/${ agyId }/.system_generated/logs/transcript.jsonl` : '');
   const agyRecorded = agyTranscript ? await agyCostOf(lib, agyTranscript, deadline) : null;
+  const asking = cli === 'agy' && agyTranscript ? await agyAskingOf(agyTranscript) : false;
+  // agy names a conversation in an annotation of its own (`title:"..."`), not in its transcript, so
+  // every agy conversation was listed by its id (AGY-F09).
+  const agyTitle = !ai && cli === 'agy' && /^[A-Za-z0-9_-]{8,128}$/.test(agyId)
+    ? agyAnnotationTitle(await readSmall(`${ AGENT_ROOT }/.home/.gemini/antigravity-cli/annotations/${ agyId }.pbtxt`))
+    : '';
   const generation = lib.bornStamp(born);
   // The transcript's own last record of it, which the title search keeps as it reads (or the full
   // incremental Antigravity transcript sum when the transcript lives in AGY_BRAIN_DIR).
@@ -1059,10 +1065,68 @@ async function readIdentity(lib, id, transcript, deadline) {
     id,
     born:    generation || bornOf(id, stat),
     stamped: !!generation,
-    title:   lib.titleOf(id, manual, ai),
+    title:   lib.titleOf(id, manual, ai || agyTitle),
     cli,
     cost:    lib.conversationCost(lib.liveCostOf(live, transcript), recorded),
+    ...(asking ? { asking } : {}),
   };
+}
+
+/** Per agy transcript, whether its last call is a question still unanswered, by its size and mtime. */
+const agyAskingHeld = new Map();
+const AGY_ASK_TAIL = 128 * 1024;
+
+/**
+ * Whether an agy conversation is waiting on an answer to its question (agy-listing.mjs,
+ * agyPendingQuestion), from the last steps of its transcript: agy writes the call and nothing more
+ * until it is answered. Read again only when the file has changed, so a listing of forty costs a stat each.
+ */
+async function agyAskingOf(file) {
+  if (!TRANSCRIPT.test(file) || file.includes('..') || !file.startsWith(`${ AGY_BRAIN_DIR }/`)) {
+    return false;
+  }
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+  let handle;
+
+  try {
+    handle = await fs.promises.open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    const stat = await handle.stat();
+    const held = agyAskingHeld.get(file);
+
+    if (held && held.size === stat.size && held.mtimeMs === stat.mtimeMs) {
+      return held.asking;
+    }
+    const lib = await seedImport('agy-listing.mjs', 'an agy question is not listed');
+    const from = Math.max(0, stat.size - AGY_ASK_TAIL);
+    const lines = (await readRange(handle, from, stat.size)).split('\n').slice(from ? 1 : 0);
+    const steps = lines.flatMap((line) => {
+      try {
+        return [JSON.parse(line)];
+      } catch {
+        return [];
+      }
+    });
+    const asking = !!lib?.agyPendingQuestion(steps);
+
+    agyAskingHeld.set(file, { size: stat.size, mtimeMs: stat.mtimeMs, asking });
+
+    return asking;
+  } catch {
+    return false;
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
+/** The title in agy's `annotations/<id>.pbtxt` (`title:"Rancher Dashboard PR 19986 Review"`), or ''. */
+function agyAnnotationTitle(text) {
+  const quoted = /(?:^|\n)\s*title:\s*"((?:[^"\\]|\\.)*)"/.exec(String(text || ''))?.[1] || '';
+
+  try {
+    return JSON.parse(`"${ quoted }"`);
+  } catch {
+    return quoted;
+  }
 }
 
 /** Who every conversation is. Throws when the sessions directory cannot be read: no list is not an empty one. */
@@ -1086,6 +1150,11 @@ async function readIdentities(lib, facts) {
     if (!transcripts.has(file)) {
       titleScans.delete(file);
     }
+  }
+  // agy's answers are keyed on transcripts the listing may have found from a pane's id rather than its
+  // state file, so they are bounded instead of matched to the facts.
+  if (agyAskingHeld.size > 400) {
+    agyAskingHeld.clear();
   }
   const listed = new Set(dirs.map((d) => d.id));
 
@@ -2238,9 +2307,10 @@ async function paneType(input) {
 }
 
 /**
- * `POST /conversations/keys` `{ id, keys }`: `tmux send-keys` into the pane, each key a name tmux
- * knows (Escape, Enter, Left) or a literal string, as the chat's own wrapper sent them. 409 is no
- * such pane.
+ * `POST /conversations/keys` `{ id, keys, literal }`: `tmux send-keys` into the pane, each key a
+ * name tmux knows (Escape, Enter, Left) or a literal string, as the chat's own wrapper sent them;
+ * with `literal` each is typed as text (`-l`), so an answer that happens to be a key's name is
+ * typed rather than pressed. 409 is no such pane.
  */
 async function paneKeys(input) {
   const keys = Array.isArray(input?.keys) ? input.keys : [];
@@ -2249,7 +2319,9 @@ async function paneKeys(input) {
     return { status: 400, error: `keys is a list of 1 to ${ KEYS_MAX } key names or strings, each up to ${ KEY_MAX } characters.` };
   }
 
-  return aboutOne({}, ({ id }) => runMapped(asPaneUser(['tmux', 'send-keys', '-t', `mc-${ id }`, '--', ...keys]), { label: 'tmux send-keys' }), () => ({ sent: keys.length }))(input);
+  const literal = input?.literal === true ? ['-l'] : [];
+
+  return aboutOne({}, ({ id }) => runMapped(asPaneUser(['tmux', 'send-keys', ...literal, '-t', `mc-${ id }`, '--', ...keys]), { label: 'tmux send-keys' }), () => ({ sent: keys.length }))(input);
 }
 
 /**

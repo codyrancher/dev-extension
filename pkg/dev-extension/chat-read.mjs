@@ -154,16 +154,37 @@ export function chatReadScript({ id, off, sub, soff, nonce, projKey, cli }) {
        * source is `\(` in the string, which is what sed's BRE wants.
        */
       `  role=$(sed -n 's/.*"role":"\\([^"]*\\)".*/\\1/p' "$f" | head -1)`,
+      // ── agy: subagent rows (agy implementer, 2026-11-26) ──
+      // A subagent agy killed is said so in its name, rather than read as idle for ever.
+      '  case "$(cat "$f" 2>/dev/null)" in *SUBAGENT_STATE_KILLED*) role="$role (stopped)" ;; esac',
       '  echo "@@TAIL-$N $id $(stat -c %Y "$T") $role"',
-      `  tail -c 6000 "$T" | grep -F '"source":"MODEL"' | tail -n 1 | cut -c1-3000`,
+      /*
+       * Its last reply or call, not its last step: a tool's output is `source: MODEL` too, and its
+       * first line ("Created At: 2026-...") was every subagent's "last said" between replies. A
+       * reply's line carries the model's thinking first and runs to tens of kilobytes, so the
+       * thinking is taken out before the line is cut, and more of the file is searched.
+       */
+      `  tail -c 65536 "$T" | grep -F '"type":"PLANNER_RESPONSE"' | tail -n 1 | sed -E 's/"thinking":"([^"\\]|\\\\.)*",?//' | cut -c1-3000`,
+      // ── end agy ──
       'done; echo "@@ENDTAILS-$N"; fi',
     ] : [
-      'if [ -n "$FILE" ] && [ -d "${FILE%.jsonl}/subagents" ]; then for f in "${FILE%.jsonl}"/subagents/agent-*.jsonl; do [ -f "$f" ] || continue; id=$(basename "$f" .jsonl); id=${id#agent-}; echo "@@TAIL-$N $id $(stat -c %Y "$f")";',
+      /*
+       * The subagent's own description, from the `.meta.json` claude writes beside its transcript:
+       * the chat found subagents only by an id in the Agent call's result, so one whose launch was
+       * before the part of the transcript read was never listed, and none had a name of its own.
+       */
+      'if [ -n "$FILE" ] && [ -d "${FILE%.jsonl}/subagents" ]; then for f in "${FILE%.jsonl}"/subagents/agent-*.jsonl; do [ -f "$f" ] || continue; id=$(basename "$f" .jsonl); id=${id#agent-};',
+      `  desc=$(sed -n 's/.*"description":"\\([^"]*\\)".*/\\1/p' "\${f%.jsonl}.meta.json" 2>/dev/null | head -1 | cut -c1-80)`,
+      '  echo "@@TAIL-$N $id $(stat -c %Y "$f") $desc";',
       `  tail -c 6000 "$f" | grep -F '"type":"assistant"' | tail -n 1 | cut -c1-3000`,
       'done; echo "@@ENDTAILS-$N"; fi',
     ]),
     // The hook state file (seed/chat-hook.mjs): the last thing claude said it was doing.
     'echo "@@HOOK-$N"; cat "$(dirname "$HOME")/sessions/$ID.state.json" 2>/dev/null; echo; echo "@@ENDHOOK-$N"',
+    // ── agy: status (agy implementer, 2026-11-26) ──
+    // What agy's `title` command last said it was doing (seed/chat-hook.mjs `title`, agy-state.mjs).
+    ...(cli === 'agy' ? ['echo "@@AGY-$N"; cat "$(dirname "$HOME")/sessions/$ID.agy.json" 2>/dev/null; echo; echo "@@ENDAGY-$N"'] : []),
+    // ── end agy ──
     ...paneLines(cli),
   ].join('\n');
 }
@@ -199,6 +220,8 @@ function paneLines(cli) {
      */
     `if tmux has-session -t "mc-$ID" 2>/dev/null; then P=$(tmux display -p -t "mc-$ID" "#{pane_pid}" 2>/dev/null); [ -n "$P" ] && pgrep -P "$P" -x ${ cli } >/dev/null 2>&1 && echo "@@ALIVE-$N"; fi`,
     'echo "@@PANE-$N"',
-    'if tmux has-session -t "mc-$ID" 2>/dev/null; then tmux capture-pane -p -t "mc-$ID" | tail -n 40; else echo "@@NOPANE-$N"; fi',
+    // Sixty lines: a detached pane is 200x50 now (shell.sh), and a dialog's first lines - the
+    // command a permission is about - are at the top of it.
+    'if tmux has-session -t "mc-$ID" 2>/dev/null; then tmux capture-pane -p -t "mc-$ID" | tail -n 60; else echo "@@NOPANE-$N"; fi',
   ];
 }

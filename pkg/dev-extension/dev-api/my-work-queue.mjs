@@ -622,15 +622,22 @@ export function myWorkReads({
  * merge), its files (a review's anchors), its reviews (what an approval said, on the Approved stage), and
  * a commit's check runs and combined status (a merge's last look). Answers the path to read, or '' when it
  * is not one of them.
+ *
+ * And, for the pull request view (2026-11-26), what GitHub's own page shows that the store does not
+ * keep: the pull request's events (asked to review, marked ready, force-pushed, assigned, milestoned),
+ * its review comments with the review each was written in, and a second page of check runs.
  */
 export function myWorkReadPath(asked) {
   const p = String(asked || '');
   const repo = '[\\w.-]+\\/[\\w.-]+';
+  const paged = '(\\?per_page=\\d{1,3}(&page=\\d{1,2})?)?';
   const allowed = [
     new RegExp(`^\\/repos\\/${ repo }\\/pulls\\/\\d+$`),
     new RegExp(`^\\/repos\\/${ repo }\\/pulls\\/\\d+\\/files(\\?per_page=\\d{1,3})?$`),
     new RegExp(`^\\/repos\\/${ repo }\\/pulls\\/\\d+\\/reviews(\\?per_page=\\d{1,3})?$`),
-    new RegExp(`^\\/repos\\/${ repo }\\/commits\\/[0-9a-f]{7,40}\\/check-runs(\\?per_page=\\d{1,3})?$`),
+    new RegExp(`^\\/repos\\/${ repo }\\/pulls\\/\\d+\\/comments${ paged }$`),
+    new RegExp(`^\\/repos\\/${ repo }\\/issues\\/\\d+\\/events${ paged }$`),
+    new RegExp(`^\\/repos\\/${ repo }\\/commits\\/[0-9a-f]{7,40}\\/check-runs${ paged }$`),
     new RegExp(`^\\/repos\\/${ repo }\\/commits\\/[0-9a-f]{7,40}\\/status$`),
   ];
 

@@ -70,6 +70,9 @@ const {
   grew, restarted, attached, error, pending, paneTail, modelInfo,
 } = chat;
 
+/** Subagents at work, said under claude's own working row (ChatTurns). */
+const workingSubagents = computed(() => chat.agentRows.value.filter((a) => a.working));
+
 /*
  * A message that went in and was never recorded, which means something in the pane ate it.
  *
@@ -171,6 +174,7 @@ function onCode(text: string): void {
           :turns="turns"
           :working="working"
           :status="pane.status"
+          :agents="workingSubagents"
           :empty="nothing"
           :times="look.times"
           :tool-io="look.toolIo"

@@ -1,0 +1,7 @@
+✻ Germinating… (1m 3s · ↓ 2.0k tokens)
+  ⎿  API Error (Overloaded) · will retry in 18s · attempt 3/10 · esc to interrupt
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

@@ -41,6 +41,10 @@ export interface CodeRow {
   marked?: boolean;
   /** Whatever the caller needs to get back on a click - its own row object, usually. */
   meta?: unknown;
+  /** A word about the line - "has a discussion" - marked in its gutter and said to a screen reader. */
+  flag?: string;
+  /** On an `expand` row, the label of the action that opens all of it, when one press would not. */
+  all?: string;
 }
 
 /** The shape workspace-rail.ts builds, which predates this module. */

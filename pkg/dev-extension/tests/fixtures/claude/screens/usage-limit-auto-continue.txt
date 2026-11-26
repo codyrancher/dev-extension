@@ -1,0 +1,8 @@
+ ⎿  You've hit your session limit · resets 7:20pm (UTC)
+
+ Usage limit reached · continuing automatically at 7:20pm · esc to cancel
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

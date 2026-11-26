@@ -19,14 +19,12 @@ import {
 } from '../apps';
 import { ROLES, roleOf } from '../workspace-roles.mjs';
 import { identityOf } from '../workspace-identity.mjs';
-import { openCreateWorkspace } from '../create-workspace';
 import {
   LEGACY_WORKSPACE_APPS, LABEL_CLUSTER, APP_INSTANCE
 } from '../config/constants';
 import { readPrefs } from '../prefs';
 import {
-  listRanchers, setDefaultRancher, createRancherInstance, deleteRancherInstance, nextRancherName, rancherAddress, ensureRancherHosts, RANCHER_STEPS,
-  RANCHER_REGISTRIES, rancherVersionsFor
+  listRanchers, setDefaultRancher, deleteRancherInstance, ensureRancherHosts, RANCHER_STEPS
 } from '../ranchers';
 import { watchSetups, handRancherToken } from '../workspace-service';
 import {
@@ -38,7 +36,6 @@ import ToolMark from './ToolMark.vue';
 import StrataMark from './StrataMark.vue';
 import ChatMark from './ChatMark.vue';
 import DevDialog from './DevDialog.vue';
-import DevModal from './DevModal.vue';
 import { DEFAULT_RANCHER_VERSION } from '../apps-rancher';
 import NavRow from './NavRow.vue';
 import NavHead from './NavHead.vue';
@@ -48,8 +45,12 @@ import RancherPicker from './RancherPicker.vue';
 import ClaudeLogo from './ClaudeLogo.vue';
 import { isAdminUser } from '@shell/store/type-map';
 import { NarrowMixin } from '../design/narrow';
+import { makePrompt } from '../make-prompts.mjs';
+import { onConversations } from '../conversations';
+import { workspaceCostIn } from '../conversation-cost.mjs';
+import { startAgentConversationWith } from '../overlay';
 import {
-  Box, Divider, Row, Stack, UiBanner, UiButton, UiChip, UiDot, UiField, UiIcon, UiIconButton, UiInput, UiLink, UiNavItem, UiProgressBar, UiRadioGroup, UiSpinner, UiText
+  Box, Divider, Row, Stack, UiBanner, UiCopyText, UiDot, UiIcon, UiIconButton, UiInput, UiLink, UiNavItem, UiProgressBar, UiSpinner, UiText
 } from '../ui';
 import { note } from '../dev-log.mjs';
 import { watch } from '../events';
@@ -164,7 +165,7 @@ export default {
   name: 'DevSidebar',
 
   components: {
-    Box, Divider, DevList, Stack, Row, ClaudeLogo, ToolMark, StrataMark, ChatMark, DevDialog, DevModal, RancherPicker, NavRow, NavHead, HoverCard, UiBanner, UiButton, UiChip, UiDot, UiField, UiIcon, UiIconButton, UiInput, UiLink, UiNavItem, UiProgressBar, UiRadioGroup, UiSpinner, UiText
+    Box, Divider, DevList, Stack, Row, ClaudeLogo, ToolMark, StrataMark, ChatMark, DevDialog, RancherPicker, NavRow, NavHead, HoverCard, UiBanner, UiCopyText, UiDot, UiIcon, UiIconButton, UiInput, UiLink, UiNavItem, UiProgressBar, UiSpinner, UiText
   },
 
   mixins: [hoverCard, NarrowMixin],
@@ -177,25 +178,14 @@ export default {
 
   data() {
     return {
+      /** dev-api's `/conversations` as last heard, for what each workspace's conversations cost (its card). */
+      heard:        null,
       /** Whether the record of what has been seen has been read; until then nothing is new. */
       seenLoaded:   false,
       workspaces:   cache.workspaces,
       clusters:     cache.clusters,
       ranchers:     cache.ranchers,
       defaultRancher: cache.defaultRancher,
-      askingRancher: false,
-      proposedRancher: '',
-      /** What the new Rancher will run: a released tag, or whatever is typed. */
-      rancherVersion:  DEFAULT_RANCHER_VERSION,
-      /** Where its image comes from; see RANCHER_REGISTRIES. */
-      rancherRegistry: 'community',
-      /**
-       * The versions offered for the build picked, read when the form opens and when the build
-       * changes, kept per build. See rancherVersionsFor: the tags differ by registry.
-       */
-      rancherVersionLists: {},
-      /** Whether that read is still going, so the field says so rather than looking empty. */
-      readingReleases: false,
       /** The Clusters block is a header until it is opened; the choice is kept per browser. */
       /** The Rancher a delete is being confirmed for, or null. */
       deletingRancher: null,
@@ -277,24 +267,6 @@ export default {
     };
   },
 
-  watch: {
-    /**
-     * A version picked for one build is usually not a tag of another - Docker Hub's `head` is
-     * not on stgregistry, and a staging head build is not on Docker Hub - so a change of build
-     * moves the version to the new build's default unless it is on that build's list too.
-     */
-    async rancherRegistry(registry) {
-      const list = await this.readVersions(registry);
-
-      if (registry !== this.rancherRegistry || !list) {
-        return;
-      }
-      if (!list.versions.some((v) => v.tag === this.rancherVersion)) {
-        this.rancherVersion = list.default || list.versions[0]?.tag || '';
-      }
-    },
-  },
-
   computed: {
     /**
      * Each workspace's status as the store holds it now (workspace-status.ts) - the same store the
@@ -319,11 +291,6 @@ export default {
       const admin = isAdminUser(this.$store.getters);
 
       return this.globals.filter((g) => (!g.phone || this.narrow) && (!g.admin || admin));
-    },
-
-    /** The versions offered for the build picked. */
-    rancherVersionList() {
-      return this.rancherVersionLists[this.rancherRegistry]?.versions || [];
     },
 
     /**
@@ -490,6 +457,10 @@ export default {
   },
 
   mounted() {
+    // What each workspace's conversations have cost, for its card.
+    this.stopHeard = onConversations((answer) => {
+      this.heard = answer;
+    });
     // What has been seen, so a row can say it has something new. See unread().
     loadSeen().then(() => {
       this.seenLoaded = true;
@@ -555,6 +526,7 @@ export default {
   },
 
   beforeUnmount() {
+    this.stopHeard?.();
     this.stopRegistrar?.();
     this.stopStats?.();
     this.stopUsage?.();
@@ -598,14 +570,6 @@ export default {
           readPrefs().catch(() => ({ defaultRancher: '' })),
           listRanchers(this.$store).catch(() => this.ranchers),
         ]);
-
-        // A Rancher pressed Create for a moment ago is a row already (makeRancher); the store's
-        // list can lag the save by a poll or two, and the row must not blink out in between.
-        for (const row of this.ranchers) {
-          if (row.phase === 'created' && !ranchers.some((r) => r.id === row.id) && Date.now() - Date.parse(row.since) < 120000) {
-            ranchers.push(row);
-          }
-        }
 
         this.workspaces = workspaces;
         // Cheap on every poll: it returns what was last read and refreshes behind the row.
@@ -687,35 +651,10 @@ export default {
      * Rancher still being made - its card is where its actions are.
      */
     showRancher(rancher, event) {
-      const lines = [rancher.url || rancher.detail].filter(Boolean);
-      const links = [];
+      // The address is the card's link (its body slot); a Rancher with none yet says where it is instead.
+      const lines = [rancher.url ? '' : rancher.detail, rancher.room?.summary].filter(Boolean);
 
-      if (rancher.room?.summary) {
-        lines.push(rancher.room.summary);
-      }
-
-      /*
-       * The one step this product cannot take for you, said where somebody will read it.
-       *
-       * An instance's GitHub login sends GitHub the host in the address bar - the dashboard
-       * builds `redirect_uri` from `window.location.origin`, not from server-url - and GitHub
-       * checks that against the callback URLs registered on the app. Until this instance's own
-       * `/verify-auth` is on that list the login bounces, and an instance nobody can sign in to
-       * is indistinguishable from a dead one: it answers, it serves its dashboard, its cluster
-       * is healthy, and you cannot get in.
-       *
-       * Nothing can register it automatically - GitHub has no API for an OAuth app's callback
-       * URLs - and the address carries the node's public IP, so it is a NEW URL every time an
-       * instance is rebuilt, which is the moment somebody is least expecting to have to do
-       * anything. It was written down only in the App's own 60-github-auth.yaml, which is to
-       * say nowhere a person looks when they cannot sign in.
-       */
-      if (rancher.kind === 'instance' && rancher.phase === 'ready' && rancher.url) {
-        lines.push(`Sign-in needs ${ rancher.url }/verify-auth on the GitHub app's callback list`);
-        links.push({ url: 'https://github.com/settings/developers', label: 'GitHub app callbacks' });
-      }
-
-      this.openCard(rancher, event, { title: rancher.name, lines, links });
+      this.openCard(rancher, event, { title: rancher.name, lines });
     },
 
     bar(free, total) {
@@ -733,63 +672,23 @@ export default {
       return total ? `${ readableBytes(Math.max(0, total - free)) } / ${ readableBytes(total) }` : readableBytes(free);
     },
 
-    /** A Rancher of your own, from the single-node App: named here, set up, then provisioned. */
-    async newRancher() {
-      this.proposedRancher = await nextRancherName(this.$store).catch(() => 'otter');
-      this.rancherVersion = DEFAULT_RANCHER_VERSION;
-      this.rancherRegistry = 'community';
-      this.askingRancher = true;
-      // After the form is up, not before: the versions are a convenience and the name is the
-      // only thing needed to press Create, so nothing waits on GitHub to open.
-      await this.readVersions('community');
+    /**
+     * Open a heading's card: the prompt that makes one of what the section lists, where its `+` was
+     * (make-prompts.mjs). On focus as well as hover, so the suggestion is not the pointer's alone.
+     */
+    showMakePrompt(kind, event) {
+      const made = makePrompt(kind, { rancherVersion: DEFAULT_RANCHER_VERSION });
+
+      this.openCard({ id: `make:${ kind }`, kind, make: made }, event, { label: `New ${ made.what }` });
     },
 
-    /** One build's versions, once per page. */
-    async readVersions(registry) {
-      if (this.rancherVersionLists[registry]) {
-        return this.rancherVersionLists[registry];
-      }
-      this.readingReleases = true;
-      const list = await rancherVersionsFor(registry).catch(() => null);
-
-      this.readingReleases = false;
-      if (list?.versions?.length) {
-        this.rancherVersionLists = { ...this.rancherVersionLists, [registry]: list };
-      }
-
-      return list;
-    },
-
-    /** The registries, for the form. A method because an imported array is not on the component. */
-    registries() {
-      return RANCHER_REGISTRIES;
-    },
-
-    async makeRancher() {
-      const name = this.proposedRancher;
-
-      this.askingRancher = false;
-      // The row first, then the request: the save takes a moment and the Rancher ten minutes,
-      // and somebody who pressed Create should see it moving now, not after the next poll.
-      const placeholder = {
-        id: `instance:${ name }`, name, url: '', kind: 'instance', phase: 'created', step: 0, detail: 'Creating the cluster', since: new Date().toISOString(),
-      };
-
-      if (!this.ranchers.some((r) => r.id === placeholder.id)) {
-        this.ranchers = [...this.ranchers, placeholder];
-        cache.ranchers = this.ranchers;
-      }
-      this.$store.dispatch('growl/success', {
-        title: `Creating ${ name }`, message: 'One EC2 node, then Rancher on it: about ten minutes. Its progress is under Ranchers.', timeout: 6000,
-      }, { root: true });
+    /** "prompting an agent": a new conversation in the panel with the card's prompt in its box, ready to send. */
+    async promptAgent(item) {
+      this.dropCard();
       try {
-        await createRancherInstance(this.$store, name, undefined, { version: this.rancherVersion, registry: this.rancherRegistry });
-        this.error = '';
-        await this.refresh();
+        await startAgentConversationWith(item.make.prompt, `new-${ item.kind }`);
       } catch (e) {
-        this.ranchers = this.ranchers.filter((r) => r.id !== placeholder.id);
-        cache.ranchers = this.ranchers;
-        this.error = e.message || String(e);
+        this.error = e?.message || String(e);
       }
     },
 
@@ -879,22 +778,6 @@ export default {
       }
     },
 
-    callbackHint(name) {
-      return `${ rancherAddress(name, '<node ip>') }/verify-auth`;
-    },
-
-    // A method rather than the import in the template: an imported function is not on the
-    // component, and a template that called it threw on every render, taking the sidebar with it.
-    rancherHint(name) {
-      return `One EC2 node running Rancher with GitHub login, provisioned through this Rancher. Once it is up, add ${ this.callbackHint(name) } to the GitHub app's callbacks.`;
-    },
-
-
-    /** Create Workspace, over this page. Which kind of workspace it is is chosen there. */
-    openCreateWorkspace() {
-      openCreateWorkspace();
-    },
-
     /** A list's workspaces under the part you play in each: Developer, Reviewer, Other. */
     rolesIn(workspaces) {
       return ROLES.map((role) => ({ ...role, rows: this.rowsFor(workspaces.filter((workspace) => roleOf(workspace) === role.id)) }));
@@ -976,6 +859,12 @@ export default {
         // stage is waiting on is a sentence rather than a column's width, so it waits - with
         // what the agent is doing - for the card under the pointer: "In review · agent idle".
         const lines = status ? [statusLine(status), agentLabel(status.agent)].filter(Boolean) : [];
+        // What its conversations have cost: on the card rather than the workspace page, where it was clutter.
+        const cost = this.heard ? workspaceCostIn(this.heard, workspace.name) : null;
+
+        if (cost?.known) {
+          lines.push(`Chats $${ cost.usd.toFixed(2) }`);
+        }
 
         return {
           key:    workspace.name,
@@ -1000,7 +889,7 @@ export default {
           // words are on the card.
           agent:  status?.agent,
           agentTitle: agentLabel(status?.agent || 'none'),
-          card:   { title: title ? `${ workspace.name } · ${ title }` : workspace.name, lines, links: status?.links || [] },
+          card:   { title: title || workspace.name, lines, links: status?.links || [] },
           to:     {
             name:   WORKSPACE_ROUTE,
             params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, workspace: workspace.name },
@@ -1187,8 +1076,14 @@ export default {
       <NavHead
         label="Workspaces"
         icon="icon-folder"
-        create-label="New workspace"
-        @create="openCreateWorkspace()"
+        hint
+        :open="card?.item?.id === 'make:workspace'"
+        tabindex="0"
+        data-testid="dev-workspaces-head"
+        @mouseenter="showMakePrompt('workspace', $event)"
+        @mouseleave="hideCard"
+        @focus="showMakePrompt('workspace', $event)"
+        @blur="hideCard"
       />
       <Box
         ref="scroll"
@@ -1216,96 +1111,105 @@ export default {
 
     <Divider />
 
-    <Stack
-      gap="1"
+    <!-- Not shrunk by a long workspace list: its rows are few, and squeezed they were cut in half. -->
+    <Box
+      :shrink="false"
       data-testid="dev-ranchers"
     >
-      <NavHead
-        label="Ranchers"
-        icon="icon-globe"
-        create-label="A new Rancher: one EC2 node, GitHub login, an sslip address"
-        @create="newRancher"
-      />
-      <Box
-        :scroll="narrow ? 'none' : 'y'"
-        :max-height="narrow ? '' : '180px'"
-      >
-        <Stack gap="1">
-        <NavRow
-          v-for="rancher in rancherRows"
-          :key="rancher.id"
-          tall
-          @mouseenter="showRancher(rancher, $event)"
+      <Stack gap="1">
+        <NavHead
+          label="Ranchers"
+          icon="icon-globe"
+          hint
+          :open="card?.item?.id === 'make:rancher'"
+          tabindex="0"
+          data-testid="dev-ranchers-head"
+          @mouseenter="showMakePrompt('rancher', $event)"
           @mouseleave="hideCard"
+          @focus="showMakePrompt('rancher', $event)"
+          @blur="hideCard"
+        />
+        <Box
+          :scroll="narrow ? 'none' : 'y'"
+          :max-height="narrow ? '' : '180px'"
         >
-          <template #glyph>
-            <UiDot
-              v-if="rancher.room"
-              :tone="rancher.room.health === 'error' ? 'error' : rancher.room.health === 'warn' ? 'attention' : 'done'"
-              data-testid="dev-rancher-room"
-            />
-          </template>
-          <template #name>
-            {{ rancher.name }}
-          </template>
-          <template #detail>
-            <UiText
-              v-if="rancher.kind === 'host' || rancher.phase === 'ready'"
-              size="xs"
-              tone="muted"
-              truncate
-            >
-              {{ rancher.where }}
-            </UiText>
-            <template v-else>
-              <Row
-                gap="1"
-                align="center"
-                data-testid="dev-rancher-progress"
-              >
-                <UiSpinner
-                  v-if="rancher.phase !== 'error'"
-                  size="sm"
-                />
-                <UiIcon
-                  v-else
-                  name="icon-warning"
-                  size="xs"
-                  tone="error"
-                />
-                <UiText
-                  size="xs"
-                  :tone="rancher.phase === 'error' ? 'error' : 'muted'"
-                >
-                  {{ rancher.detail }}
-                </UiText>
-                <UiText
-                  v-if="rancher.elapsed"
-                  size="xs"
-                  tone="muted"
-                >
-                  {{ rancher.elapsed }}
-                </UiText>
-              </Row>
-              <Row
-                v-if="rancher.phase !== 'removing'"
-                gap="1"
-                align="center"
-              >
-                <UiDot
-                  v-for="n in 4"
-                  :key="n"
-                  size="xs"
-                  :tone="n - 1 < rancher.step ? 'done' : n - 1 === rancher.step ? (rancher.phase === 'error' ? 'error' : 'working') : 'muted'"
-                  :pulse="n - 1 === rancher.step && rancher.phase !== 'error'"
-                />
-              </Row>
+          <Stack gap="1">
+          <NavRow
+            v-for="rancher in rancherRows"
+            :key="rancher.id"
+            tall
+            @mouseenter="showRancher(rancher, $event)"
+            @mouseleave="hideCard"
+          >
+            <template #glyph>
+              <UiDot
+                v-if="rancher.room"
+                :tone="rancher.room.health === 'error' ? 'error' : rancher.room.health === 'warn' ? 'attention' : 'done'"
+                data-testid="dev-rancher-room"
+              />
             </template>
-          </template>
-        </NavRow>
-        </Stack>
-      </Box>
-    </Stack>
+            <template #name>
+              {{ rancher.name }}
+            </template>
+            <template #detail>
+              <UiText
+                v-if="rancher.kind === 'host' || rancher.phase === 'ready'"
+                size="xs"
+                tone="muted"
+                truncate
+              >
+                {{ rancher.where }}
+              </UiText>
+              <template v-else>
+                <Row
+                  gap="1"
+                  align="center"
+                  data-testid="dev-rancher-progress"
+                >
+                  <UiSpinner
+                    v-if="rancher.phase !== 'error'"
+                    size="sm"
+                  />
+                  <UiIcon
+                    v-else
+                    name="icon-warning"
+                    size="xs"
+                    tone="error"
+                  />
+                  <UiText
+                    size="xs"
+                    :tone="rancher.phase === 'error' ? 'error' : 'muted'"
+                  >
+                    {{ rancher.detail }}
+                  </UiText>
+                  <UiText
+                    v-if="rancher.elapsed"
+                    size="xs"
+                    tone="muted"
+                  >
+                    {{ rancher.elapsed }}
+                  </UiText>
+                </Row>
+                <Row
+                  v-if="rancher.phase !== 'removing'"
+                  gap="1"
+                  align="center"
+                >
+                  <UiDot
+                    v-for="n in 4"
+                    :key="n"
+                    size="xs"
+                    :tone="n - 1 < rancher.step ? 'done' : n - 1 === rancher.step ? (rancher.phase === 'error' ? 'error' : 'working') : 'muted'"
+                    :pulse="n - 1 === rancher.step && rancher.phase !== 'error'"
+                  />
+                </Row>
+              </template>
+            </template>
+          </NavRow>
+          </Stack>
+        </Box>
+      </Stack>
+    </Box>
 
     <HoverCard
       v-if="card"
@@ -1315,81 +1219,85 @@ export default {
       @drop="dropCard"
     >
       <template
-        v-if="card.item.room"
+        v-if="card.item.make"
+        #body
+      >
+        <Stack gap="2">
+          <UiText size="sm">
+            To create a new {{ card.item.make.what }} you can try
+            <UiLink
+              href="#"
+              data-testid="dev-make-prompt-agent"
+              @click.prevent="promptAgent(card.item)"
+            >
+              prompting an agent
+            </UiLink>
+            with:
+          </UiText>
+          <UiCopyText
+            :text="card.item.make.prompt"
+            mono
+            label="Copy the prompt"
+            data-testid="dev-make-prompt"
+          />
+        </Stack>
+      </template>
+      <template
+        v-else-if="card.item.room || card.item.url"
         #body
       >
         <Stack gap="1">
-          <Row
-            gap="3"
-            align="center"
+          <template v-if="card.item.room">
+          <UiProgressBar
+            label="MEM"
+            :value="Math.max(0, (card.item.room.memoryTotal || 0) - (card.item.room.memoryFree || 0))"
+            :max="card.item.room.memoryTotal || 100"
+            :value-text="amount(card.item.room.memoryFree, card.item.room.memoryTotal)"
+            value-width="96px"
+          />
+          <UiProgressBar
+            label="DISK"
+            :value="Math.max(0, (card.item.room.diskTotal || 0) - (card.item.room.diskFree || 0))"
+            :max="card.item.room.diskTotal || 100"
+            :value-text="amount(card.item.room.diskFree, card.item.room.diskTotal)"
+            value-width="96px"
+          />
+          </template>
+          <UiText
+            v-if="card.item.url"
+            size="sm"
+            truncate
           >
-            <UiText
-              size="xs"
-              tone="muted"
+            <UiLink
+              :href="card.item.url"
+              external
+              data-testid="dev-rancher-url"
             >
-              MEM
-            </UiText>
-            <UiProgressBar
-              :value="Math.max(0, (card.item.room.memoryTotal || 0) - (card.item.room.memoryFree || 0))"
-              :max="card.item.room.memoryTotal || 100"
-            />
-            <UiText
-              size="xs"
-              mono
-            >
-              {{ amount(card.item.room.memoryFree, card.item.room.memoryTotal) }}
-            </UiText>
-          </Row>
-          <Row
-            gap="3"
-            align="center"
-          >
-            <UiText
-              size="xs"
-              tone="muted"
-            >
-              DISK
-            </UiText>
-            <UiProgressBar
-              :value="Math.max(0, (card.item.room.diskTotal || 0) - (card.item.room.diskFree || 0))"
-              :max="card.item.room.diskTotal || 100"
-            />
-            <UiText
-              size="xs"
-              mono
-            >
-              {{ amount(card.item.room.diskFree, card.item.room.diskTotal) }}
-            </UiText>
-          </Row>
+              {{ card.item.url }}
+            </UiLink>
+          </UiText>
         </Stack>
       </template>
-      <template #actions>
+      <template
+        v-if="!card.item.make"
+        #actions
+      >
         <UiIconButton
           v-if="card.item.url"
           :icon="copied[card.item.id] ? 'icon-checkmark' : 'icon-copy'"
           :aria-label="copied[card.item.id] ? 'Copied' : 'Copy the address'"
-          :tone="copied[card.item.id] ? 'accent' : 'muted'"
           size="sm"
+          bleed
           data-testid="dev-rancher-copy"
           @click="copyRancher(card.item)"
         />
-        <UiLink
-          v-if="card.item.url && card.item.kind !== 'host'"
-          :href="card.item.url"
-          external
-          title="Open it"
-        >
-          <UiIcon
-            name="icon-external-link"
-            size="sm"
-          />
-        </UiLink>
         <UiIconButton
           v-if="card.item.kind !== 'host' && card.item.phase !== 'removing'"
           icon="icon-delete"
           aria-label="Delete this Rancher, with its cluster and node"
           tone="error"
           size="sm"
+          bleed
           data-testid="dev-rancher-delete"
           @click="askDeleteRancher(card.item)"
         />
@@ -1405,82 +1313,6 @@ export default {
       @confirm="deleteRancher"
       @cancel="deletingRancher = null; deletingShares = []"
     />
-
-    <DevModal
-      v-if="askingRancher"
-      title="Create a Rancher"
-      @close="askingRancher = false"
-    >
-      <Box
-        as="form"
-        @submit.prevent="makeRancher"
-      >
-        <Stack gap="4">
-          <UiField
-            label="Name"
-            :hint="rancherHint(proposedRancher)"
-          >
-            <UiInput
-              v-model="proposedRancher"
-              type="text"
-              autofocus
-            />
-          </UiField>
-
-          <UiField label="Build">
-            <UiRadioGroup
-              v-model="rancherRegistry"
-              :options="registries().map((r) => ({ value: r.id, label: r.help ? `${ r.label } — ${ r.help }` : r.label }))"
-            />
-          </UiField>
-
-          <UiField
-            label="Version"
-            :hint="readingReleases ? 'Reading the versions…' : 'Any tag of the Rancher server image from this build\'s registry; these are the ones there are.'"
-          >
-            <Stack gap="2">
-              <UiInput
-                v-model="rancherVersion"
-                type="text"
-                :placeholder="rancherVersionList[0]?.tag || ''"
-              />
-              <Row
-                v-if="rancherVersionList.length"
-                gap="1"
-                wrap
-              >
-                <UiChip
-                  v-for="v in rancherVersionList"
-                  :key="v.tag"
-                  size="xs"
-                  :selected="v.tag === rancherVersion"
-                  @click="rancherVersion = v.tag"
-                >
-                  {{ v.tag }}<template v-if="v.note"> · {{ v.note }}</template>
-                </UiChip>
-              </Row>
-            </Stack>
-          </UiField>
-        </Stack>
-      </Box>
-      <template #footer>
-        <UiButton
-          variant="primary"
-          size="small"
-          :disabled="!proposedRancher.trim()"
-          @click="makeRancher"
-        >
-          Create
-        </UiButton>
-        <UiButton
-          variant="secondary"
-          size="small"
-          @click="askingRancher = false"
-        >
-          Cancel
-        </UiButton>
-      </template>
-    </DevModal>
 
     <UiBanner
       v-if="error"

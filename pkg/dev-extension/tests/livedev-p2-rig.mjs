@@ -1771,7 +1771,7 @@ const MENU = `(() => {
     live: live ? {
       kind: live.dataset.kind,
       state: text(live.querySelector('[data-testid="dev-menu-live-state"]')),
-      detail: text(live.querySelector('[data-testid="dev-menu-live-detail"]')),
+      detail: (live.querySelector('[data-testid="dev-menu-live-state"]') || { dataset: {} }).dataset.detail || '',
       pin: text(live.querySelector('[data-testid="dev-menu-live-pin"]')),
       pinStops: (live.querySelector('[data-testid="dev-menu-live-pin"]') || { dataset: {} }).dataset.stops || '',
       starts: [...live.querySelectorAll('[data-testid="dev-menu-live-start"]')].map((b) => b.dataset.workspace),
@@ -1807,7 +1807,7 @@ const DRAWER = `(() => {
     live: live ? {
       kind: live.dataset.kind,
       title: text(live.querySelector('[data-testid="dev-menu-live-state"]')),
-      detail: text(live.querySelector('[data-testid="dev-menu-live-detail"]')),
+      detail: (live.querySelector('[data-testid="dev-menu-live-state"]') || { dataset: {} }).dataset.detail || '',
       actions: [...live.querySelectorAll('a[data-testid], button[data-testid]')].map((e) => e.dataset.testid.replace('dev-menu-live-', '')),
     } : null,
     ask: !!(panel && panel.querySelector('[data-testid="live-ask"]')),

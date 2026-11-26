@@ -135,6 +135,8 @@ export default {
   &__icon {
     position:       absolute;
     left:           12px;
+    // Over the field: the input after it is positioned too, and would otherwise paint its background over the icon.
+    z-index:        1;
     color:          var(--muted);
     font-size:      14px;
     pointer-events: none;

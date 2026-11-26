@@ -11,7 +11,7 @@ import {
 } from '../chat-format.mjs';
 
 test('the same act gets the same kind whichever CLI did it', () => {
-  for (const [a, b] of [['Bash', 'run_command'], ['Read', 'read_file'], ['Write', 'write_file'], ['Edit', 'edit_file'], ['TodoWrite', 'manage_task']]) {
+  for (const [a, b] of [['Bash', 'run_command'], ['Read', 'read_file'], ['Write', 'write_file'], ['Edit', 'edit_file'], ['TodoWrite', 'update_steps'], ['AskUserQuestion', 'ask_question'], ['Agent', 'invoke_subagent']]) {
     assert.equal(toolKind(a), toolKind(b), `${ a } and ${ b } should be one kind`);
   }
 });

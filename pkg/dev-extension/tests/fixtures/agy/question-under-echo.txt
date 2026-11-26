@@ -1,0 +1,21 @@
+────────────────────────────────────────────────────────────────────────────────
+> add a screenshot of the split button to the right place
+
+▸ Thought for 18s, 615 tokens
+  The prompt suggests two possible documentations needing edits: the Vue component, or the Storybook documentation/is...
+
+? Which comment or description would you like the screenshot added to?
+
+Question
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/1: Which comment or description would you like the screenshot added to?
+
+> 1. (Recommended) The pending reply on RcButtonSplit.vue (showing destructive split buttons)
+  2. The pending reply on RcButton.stories.ts (showing the updated Storybook docs for ghost and color)
+  3. Issue #19914 (showing the outlined destructive button's dark theme contrast)
+  4. The PR #19204 description (showing the new RcButton variant and color combinations)
+  5. Write-in...
+
+  ↑/↓ Navigate · enter Select · esc Skip
+esc to cancel                                                                              auto · Gemini 4 Argon · medium

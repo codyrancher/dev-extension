@@ -1,0 +1,13 @@
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Bash command
+
+   yarn test --ci pkg/dev-extension/tests
+   Run the extension's unit tests
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for yarn test commands in
+      /workspaces/ws/dashboard
+   3. No
+
+ Esc to cancel · Tab to amend

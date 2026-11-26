@@ -40,14 +40,15 @@ import ArtifactViewer from './pr/ArtifactViewer.vue';
 import WorkspaceArtifacts from './WorkspaceArtifacts.vue';
 import StageSteps from './StageSteps.vue';
 import CodeView from './code/CodeView.vue';
+import ThreadCard from './pr/ThreadCard.vue';
 import { fromRailRows } from './code/rows';
 import {
   readStatusNow, knownStatus, provisionalStatus, agentLabel, displayTone, setManualStage, clearManualStage, workspaceTitle, markSeen, noteRepo, statusNote
 } from '../workspace-status';
 import {
-  stepsFor, gatherEvidence, recomposeEvidence, forgetBranch, ago, commitFiles, combinedFiles, contextRows, skillsFor, skillPrompt, skillTemplate, promptVars, expandPrompt, ACTION_TEMPLATES
+  stepsFor, gatherEvidence, recomposeEvidence, forgetBranch, ago, commitFiles, combinedFiles, skillsFor, skillPrompt, skillTemplate, promptVars, expandPrompt, ACTION_TEMPLATES
 } from '../workspace-rail';
-import { prFile, openConversation } from '../reviews';
+import { openConversation } from '../reviews';
 import { stageAction, sayInWorkspace } from '../stage-actions';
 import { setTask, tickAllTasks } from '../pr-body.mjs';
 import { isProjectConversationId } from '../conversation-id.mjs';
@@ -58,9 +59,7 @@ import { isDiscussion } from '../conversation-pick.mjs';
 import { closingRefs } from '../linked-refs.mjs';
 import {
   listConversations, startPaneDetached, workspaceAgentStates, renameConversation, endConversation, forkConversation, createConversation,
-  heardConversations
 } from '../conversations';
-import { conversationsCostIn } from '../conversation-cost.mjs';
 import { saveArtifact, devServerState, stopDevServer } from '../workspace-tools';
 import {
   prepareWorkspaceNow, workspaceSetups, setupActive, watchSetup, retrySetup
@@ -75,10 +74,9 @@ import {
 import { readKept, writeKept } from '../page-memory.mjs';
 import { readTabOrder, writeTabOrder, orderedBy } from '../tab-order.mjs';
 import { readCommentStyle } from '../comment-style';
-import { commentStyleProblems } from '../comment-style.mjs';
 import {
   startIssueFix, startPrReview, startJiraTriage, approvePr, mergePr, rerunPrCi, ciVerdict, approvalsOf, reviewScope, submitReview, updateComment, deleteComment, holdPr, amendPrComment, amendPrReviewers, amendPrBody,
-  replyToComment, discardReplyDraft, updateReplyDraft, markReplyDraft, sendReplyDrafts, commentOnPr, quoted, githubBrowserSession, editReviewComment, deleteReviewComment, amendPrReviewComment, DEFAULT_REPO
+  sendReplyDrafts, githubBrowserSession, DEFAULT_REPO
 } from '../reviews';
 import {
   readSkill, saveSkill, readPrompts, savePromptTemplate, resetPromptTemplate
@@ -163,7 +161,7 @@ export default {
   name: 'WorkspaceRail',
 
   components: {
-    Box, Card, Grid, Row, Section, Spacer, Stack, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, Banner, RcButton, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, PrButton, CommentDiscussion, CommentAttachments, Reviewers, ArtifactViewer, WorkspaceArtifacts, WorkspaceTools, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, Pager,
+    Box, Card, Grid, Row, Section, Spacer, Stack, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, Banner, RcButton, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, PrButton, CommentDiscussion, CommentAttachments, Reviewers, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceTools, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, Pager,
   },
 
   // Every question this rail asks goes through DevDialog (components/ask.ts). The browser's
@@ -202,6 +200,8 @@ export default {
       ciRead:        null,
       /** The approvals' modal, opened from "Approved by ...": its loading and error while open, null while shut. */
       approvalOpen:  null,
+      /** The approvals' dialog was open before a reload: opened again once the pull request is known. */
+      approvalAgain: false,
       /** The discussions last heard to be open on this pull request, by comment (applyDiscussions). */
       discussionsHeard: {},
       /** The discussions this tab is saving as open, by comment (saveDiscussion). */
@@ -253,19 +253,9 @@ export default {
       reviewerError: '',
       /** The Add reviewers modal, opened from Draft PR actions or the For review row. */
       reviewerModal: false,
-      /** The thread a reply is being written in, by its root comment's id; '' when none is. */
-      replyTo:   '',
-      /** The agent's draft the reply box was opened from, so posting it also clears the draft. */
-      /** The draft being sent or discarded. */
-      /** Why the last Send it, Save or Discard on a draft failed, by thread: shown under it. */
-      draftErrors:    {},
-      /** The pending reply being edited, by its GitHub comment id; 0 for none. */
-      editingMsg:   0,
-      editMsgDraft: '',
-      msgBusy:      0,
-      replyDraft: '',
-      replySending: false,
       readying:      false,
+      /** Where the pull request view opens: an index key from WorkspacePr, or '' for the top. */
+      prFocus:       '',
       /** A box being written back, by its index, so it cannot be pressed twice. */
       // The task-box writes, one after another: see onBodyClick.
       taskWrites:    null,
@@ -282,7 +272,14 @@ export default {
       evidenceRetryTimer: 0,
       busy:        '',
       error:       '',
+      /**
+       * What the last thing done says about itself. Never a banner (2026-11-26): an action's result
+       * is the button's own `done` below, said aloud by the hidden status line, and only an error
+       * takes the banner's place.
+       */
       notice:      '',
+      /** The action that just finished, `{ key, text }`: its button shows a tick and "Done"/"Sent" for a moment. */
+      done:        null,
       timers:      [],
       /** The view open over the page: review, pr, browser or share. */
       modal:       '',
@@ -343,10 +340,6 @@ export default {
       commitFiles: {},
       /** Every commit of a "since" list as one diff, when asked for. */
       combined: {},
-      /** Lines read above and below a thread's hunk, when the person asks for more context. */
-      moreAbove: {},
-      moreBelow: {},
-      openComments: {},
       /**
        * A finding of yours, being worked on here rather than over on the PR page: which one is
        * being edited and its draft, which have a discussion open with the agent and the
@@ -370,11 +363,6 @@ export default {
       liveShown: '',
       /** This workspace's tabs in the order they were dragged into, in this browser (tab-order.mjs). */
       tabOrder:  readTabOrder(`rail:${ this.workspace?.name || '' }`),
-      /**
-       * What this workspace's conversations have cost together, from dev-api's document: the sum
-       * in US dollars, and how many of them it had a figure for. Null until the document answers.
-       */
-      chatCost:  null,
       /** Which conversation is being brought back up right now, by id, so its button can wait. */
       resuming:  '',
       /** A conversation is being started from the strip's + button. */
@@ -674,20 +662,6 @@ export default {
 
     lookingBack() {
       return !!this.viewing && this.viewing !== this.current;
-    },
-
-    /**
-     * The last chip of "For review": what every conversation in this workspace has cost so far.
-     * '' while none of them has a figure, so a workspace nobody has spoken to says nothing.
-     */
-    chatCostLabel() {
-      return this.chatCost?.known ? `Chats $${ this.chatCost.usd.toFixed(2) }` : '';
-    },
-
-    chatCostTitle() {
-      const known = this.chatCost?.known || 0;
-
-      return `What ${ known === 1 ? 'the 1 conversation' : `the ${ known } conversations` } in this workspace with a recorded cost have cost so far`;
     },
 
     /** The workspace's pull request as the store holds it (meta: its state, CI, approvals), or null. */
@@ -1186,6 +1160,42 @@ export default {
       }
     },
 
+    // ── The view open over the page, across a reload (page-memory.mjs) ──
+    // Kept for this tab and this workspace, and read once on mount: a refresh opens again the
+    // view that was open (The change, the pull request, the browser, a share), and closing it
+    // forgets it. What each view shows inside is its own to keep.
+    modal(name) {
+      if (this.workspace?.name) {
+        writeKept(`modal.${ this.workspace.name }`, name || '', 'session');
+      }
+      // The pull request view's place goes with it: one it has not yet gone to is not for another view.
+      if (name !== 'pr') {
+        this.prFocus = '';
+      }
+    },
+    // Where the pull request view is to open, until it has gone there (it says so: `update:focus`).
+    prFocus(key) {
+      if (this.workspace?.name) {
+        writeKept(`pr-focus.${ this.workspace.name }`, key || '', 'session');
+      }
+    },
+    // The approvals' dialog, open or not ("Approved by …"): a reload opens it again, read fresh.
+    approvalOpen(open) {
+      if (this.workspace?.name) {
+        writeKept(`approval-open.${ this.workspace.name }`, open ? '1' : '', 'session');
+      }
+    },
+    'status.pr': {
+      immediate: true,
+      handler(pr) {
+        if (pr && this.approvalAgain) {
+          this.approvalAgain = false;
+          this.openApproval();
+        }
+      },
+    },
+    // ── end of the kept view ──
+
     /** An approval with words: read them once, for the approval chip's title. */
     /** Red CI on a head not read yet: what dev-api makes of it, once (it reads each job's log). */
     ciKey: {
@@ -1317,6 +1327,17 @@ export default {
   },
 
   mounted() {
+    // The view that was open over this workspace before a reload, open again (see the `modal` watcher).
+    this.modal = readKept(`modal.${ this.workspace?.name || '' }`, 'session');
+    this.prFocus = this.modal === 'pr' ? readKept(`pr-focus.${ this.workspace?.name || '' }`, 'session') : '';
+    if (readKept(`approval-open.${ this.workspace?.name || '' }`, 'session')) {
+      // Now if the status already says which pull request, else once it does: openApproval reads that one.
+      if (this.status?.pr) {
+        this.openApproval();
+      } else {
+        this.approvalAgain = true;
+      }
+    }
     readCommentStyle().then((style) => {
       this.commentStyle = style;
     });
@@ -1570,91 +1591,6 @@ export default {
           box.removeAttribute('aria-busy');
         }
       });
-    },
-
-    /**
-     * Open or shut the reply box on a thread. Shutting it drops what was typed, which is what
-     * Cancel means; the second press on Reply is the same thing.
-     */
-    toggleReply(c) {
-      const open = this.replyTo !== String(c.id);
-
-      this.replyTo = open ? String(c.id) : '';
-      this.replyDraft = '';
-    },
-
-    /**
-     * Quote one message into the reply box, as GitHub's own Quote reply does.
-     *
-     * It appends rather than replaces, so two messages of a thread can be answered in one reply
-     * - GitHub behaves the same way, and a second press that wiped the first quote would be a
-     * surprise with somebody's typing in it. The box opens if it is not open.
-     */
-    quoteReply(c, message) {
-      const quote = quoted(message.body || '');
-
-      this.replyTo = String(c.id);
-      this.replyDraft = this.replyDraft ? `${ this.replyDraft.replace(/\n*$/, '') }\n\n${ quote }` : quote;
-      this.$nextTick(() => {
-        const box = this.$el?.querySelector?.(`[data-reply="${ c.id }"] textarea`);
-
-        if (box) {
-          box.focus();
-          box.selectionStart = box.selectionEnd = box.value.length;
-        }
-      });
-    },
-
-    /**
-     * Post the reply. It goes to GitHub now - there is no draft for a reply, unlike a finding.
-     *
-     * Which call depends on what the thread is, and the two are not interchangeable: a thread on
-     * a line is a review comment and the reply goes into that thread; the discussion under a
-     * pull request is issue comments, which have no threads, so a message there is a new comment
-     * on the pull request. `where` is what tells them apart (see `threads` in workspace-rail.ts).
-     */
-    async sendReply(c) {
-      const body = this.replyDraft.trim();
-
-      if (!body || this.replySending) {
-        return;
-      }
-      this.replySending = true;
-      this.error = '';
-      try {
-        if (c.where === 'discussion') {
-          await commentOnPr(this.status.pr, body, this.repo);
-        } else {
-          await replyToComment(this.status.pr, Number(c.id), body, this.repo);
-        }
-        this.replyTo = '';
-        this.replyDraft = '';
-        // A new message in a thread, rendered by GitHub: dev-api puts it on the item and pushes it,
-        // and the column is drawn from that push (prPushed).
-      } catch (e) {
-        this.error = `The reply was not posted: ${ e?.message || e }`;
-      } finally {
-        this.replySending = false;
-      }
-    },
-
-    /**
-     * A reviewer asked or un-asked in the block above, in the column's own copy of the PR.
-     *
-     * The list has to change on the press. A fresh read of the pull request is the only other
-     * way to get it, and that is the commits, the diff and every comment thread for a one-field
-     * change - which is why `amendPrReviewers` exists; GitHub's own answer replaces it when its push
-     * arrives. The amend draws the column again from the amended copy (prPushed).
-     *
-     * And the block itself is changed first, rather than when that rebuild lands: the rebuild
-     * re-reads the report, the branch and the recordings too, and draws only once enough of them
-     * are in, so the list waited seconds on reads that have nothing to do with it.
-     */
-    async reviewersChanged(item, asked) {
-      this.reviewerError = '';
-      item.asked = asked;
-      // The held copy changed, which draws the column again from it (prPushed); GitHub's push follows.
-      amendPrReviewers(item.pr, asked, item.repo);
     },
 
     openAddReviewer() {
@@ -2080,14 +2016,36 @@ export default {
       }
       this.error = '';
       this.notice = '';
+      this.done = null;
       this.busy = action.run;
       try {
         await this[action.run](action.arg);
+        this.finished(action.run);
       } catch (e) {
         this.noteError(e);
       } finally {
         this.busy = '';
       }
+    },
+
+    /**
+     * An action finished without an error: its button says so for a few seconds, with what it did as
+     * the button's title, instead of an info banner over the page.
+     */
+    finished(key) {
+      if (this.error) {
+        return;
+      }
+      this.done = { key, text: this.notice };
+      clearTimeout(this.doneTimer);
+      this.doneTimer = setTimeout(() => {
+        this.done = null;
+      }, 4000);
+    },
+
+    /** "Sent" when the action handed something to an agent, else "Done". */
+    doneLabel() {
+      return /\bsent to\b/i.test(this.done?.text || '') ? 'Sent' : 'Done';
     },
 
     /** The conversation is on the page; every other view opens over it. */
@@ -2103,6 +2061,14 @@ export default {
     openCameBack(section) {
       if (section?.items?.length === 1 && section.items[0].kind === 'review') {
         this.openTab('review');
+
+        return;
+      }
+      // The pull request is a view of its own (WorkspacePr), with everything GitHub shows of it:
+      // the section's summary of it was the description, the reviewers and the threads one page at
+      // a time, and nothing of the diff, the commits or the checks.
+      if (section?.id === 'pull-request') {
+        this.showPullRequest();
 
         return;
       }
@@ -2174,7 +2140,7 @@ export default {
     },
 
     modalTitle() {
-      return { review: 'Review the branch', pr: `PR${ this.status?.pr ? ` #${ this.status.pr }` : '' }`, browser: 'Browser', share: 'Share a build' }[this.modal] || '';
+      return { review: 'The change', pr: 'Pull request', browser: 'Browser', share: 'Share a build' }[this.modal] || '';
     },
 
     /** What names an action's prompt in the shared store: the skill, or the method it runs. */
@@ -2451,12 +2417,14 @@ export default {
       this.busy = button.skill;
       this.error = '';
       this.notice = '';
+      this.done = null;
       try {
         const text = skillPrompt(button, this.status, this.issue, this.workspace.name, this.templateOf(button), this.repo);
 
         const title = button.fresh ? `${ button.label } #${ this.status.pr || this.issue }` : '';
 
         await this.say(title, text, !button.fresh, title, button.label);
+        this.finished(button.skill);
       } catch (e) {
         this.error = e?.message || String(e);
       } finally {
@@ -2538,72 +2506,17 @@ export default {
       await this.changeComment(c, () => deleteComment(this.status.pr, c.id, this.repo));
     },
 
-    /*
-     * ── A pending reply of yours ──────────────────────────────────────────────────────────
-     *
-     * The same three actions a finding gets, against GitHub instead of dev-api, and keyed by
-     * the message rather than the card: a draft reply lives inside somebody else's thread, so
-     * there is no card of its own to hang them on.
-     */
-
-    /**
-     * How an unsent finding or drafted reply breaks the comment-style profile, before it is marked good:
-     * the person's own rules (Settings), checked as the skills check them. Nothing for anything posted.
-     */
-    styleNotes(c, t) {
-      if (!this.commentStyle) {
-        return [];
-      }
-      if (t.rd) {
-        return commentStyleProblems(t.rd.body, this.commentStyle);
-      }
-      if (c.local && !c.answered && t.id === c.thread?.[0]?.id) {
-        return commentStyleProblems(t.body, this.commentStyle, { review: true });
-      }
-
-      return [];
-    },
-
     /** A discussion key that cannot collide with a finding's: GitHub's ids are not dev-api's. */
     msgKey(t) {
       return t.rd ? t.id : `gh${ t.id }`;
     },
 
     /**
-     * A card's messages, with the replies an agent drafted into it on the end as messages too.
-     *
-     * Keyed `rd<id>`: a draft's id is dev-api's counter, which would collide with nothing on
-     * GitHub in practice but is not GitHub's to begin with, and the same key is what Edit and
-     * Discuss are tracked by. `rd` carries the draft itself, for Send it and Discard.
+     * A discussion under a thread or one of its messages opened or shut, from its card (ThreadCard):
+     * the card says which, and the column keeps it, because what is open is the person's on every
+     * device and not the card's.
      */
-    threadOf(c) {
-      const drafts = (c.drafts || []).map((r) => ({
-        id: `rd${ r.id }`, rd: r, who: r.who, body: r.body, html: r.html, at: r.at, pending: false, isNew: false, author: false,
-      }));
-
-      return drafts.length ? [...(c.thread || []), ...drafts] : (c.thread || []);
-    },
-
-    /**
-     * A thread already on GitHub, talked over in the same panel as a finding: keyed `gh<id>` like
-     * the GitHub messages, by the thread's own id, which is its first comment's.
-     */
-    threadKey(c) {
-      return `gh${ c.id }`;
-    },
-
-    threadComment(c) {
-      const first = (c.thread || [])[0] || {};
-
-      return {
-        id: c.id, body: first.body || c.body || '', path: c.path || '', line: c.line || null, author: first.who || '',
-      };
-    },
-
-    toggleDiscussThread(c) {
-      const key = this.threadKey(c);
-      const open = !this.discussing[key];
-
+    setDiscussing(key, open) {
       this.discussing = { ...this.discussing, [key]: open };
       if (open) {
         this.saveDiscussion(key, this.discussSession[key] || '');
@@ -2612,117 +2525,8 @@ export default {
       }
     },
 
-    rememberThreadDiscussion(c, session) {
-      const key = this.threadKey(c);
-
-      this.discussSession = { ...this.discussSession, [key]: session };
-      if (this.discussing[key]) {
-        this.saveDiscussion(key, session);
-      }
-    },
-
-    startMsgEdit(t) {
-      this.editingMsg = t.id;
-      this.editMsgDraft = t.body || '';
-    },
-
-    cancelMsgEdit() {
-      this.editingMsg = 0;
-      this.editMsgDraft = '';
-    },
-
-    async saveMsgEdit(c, t) {
-      const body = this.editMsgDraft.trim();
-
-      if (!body || this.msgBusy) {
-        return;
-      }
-      this.msgBusy = t.id;
-      this.error = '';
-      try {
-        await editReviewComment(t.id, body, this.repo, this.status?.pr || 0);
-        amendPrReviewComment(this.status.pr, t.id, body, this.repo);
-        /*
-         * Only if the box is still this message's.
-         *
-         * Every other message's Edit stays live while this one saves - the buttons disable per
-         * message, deliberately - so the person can open another editor during the round trip.
-         * Clearing unconditionally closed that one and threw away what they had typed in it.
-         */
-        if (this.editingMsg === t.id) {
-          this.editingMsg = 0;
-          this.editMsgDraft = '';
-        }
-      } catch (e) {
-        // The typing stays in the box on a failure: it is the thing that would be lost.
-        this.error = e?.message || String(e);
-        this.msgBusy = 0;
-
-        return;
-      }
-      // The amend above drew the column from the held copy (prPushed): no read waits on it, which
-      // is what `changeComment` learned - awaiting a rebuild is what made saving a comment feel slow.
-      this.msgBusy = 0;
-    },
-
-    async dropMsg(c, t) {
-      // Before the question, not after it. Asking and then returning silently on a busy flag is
-      // a confirmed delete that does nothing and says nothing - the one outcome a confirmation
-      // dialog is supposed to make impossible.
-      if (this.msgBusy) {
-        return;
-      }
-      if (!await this.askQuestion({
-        title:        'Delete this reply?',
-        message:      'It is in a review you have not submitted, so it has not been seen by anyone. Deleting it removes it from GitHub.',
-        confirmLabel: 'Delete',
-        danger:       true,
-      })) {
-        return;
-      }
-      // Asked again: the dialog was open for as long as it took to read, and something else may
-      // have started writing in the meantime.
-      if (this.msgBusy) {
-        return;
-      }
-      this.msgBusy = t.id;
-      this.error = '';
-      try {
-        await deleteReviewComment(t.id, this.repo, this.status?.pr || 0);
-        amendPrReviewComment(this.status.pr, t.id, null, this.repo);
-        if (this.discussing[this.msgKey(t)]) {
-          this.toggleDiscussMsg(c, t);
-        }
-        if (this.editingMsg === t.id) {
-          this.editingMsg = 0;
-          this.editMsgDraft = '';
-        }
-      } catch (e) {
-        this.error = e?.message || String(e);
-        this.msgBusy = 0;
-
-        return;
-      }
-      // The amend above drew the column from the held copy (prPushed), which may be smaller now: a
-      // composed column is whole, not a half-read one, so it is drawn as it is.
-      this.msgBusy = 0;
-    },
-
-    toggleDiscussMsg(c, t) {
-      const key = this.msgKey(t);
-      const open = !this.discussing[key];
-
-      this.discussing = { ...this.discussing, [key]: open };
-      if (open) {
-        this.saveDiscussion(key, this.discussSession[key] || '');
-      } else {
-        forgetDiscussion(this.repo, this.status?.pr || 0, key);
-      }
-    },
-
-    rememberMsgDiscussion(t, session) {
-      const key = this.msgKey(t);
-
+    /** The conversation a thread's or a message's discussion turned out to be, kept while it is open. */
+    rememberKeyDiscussion(key, session) {
       this.discussSession = { ...this.discussSession, [key]: session };
       if (this.discussing[key]) {
         this.saveDiscussion(key, session);
@@ -2927,40 +2731,6 @@ export default {
     },
 
     /**
-     * More of the file around a thread's hunk, read from the PR's head and put above or below
-     * the rows it already has.
-     */
-    async extend(c, where) {
-      const store = where === 'up' ? this.moreAbove : this.moreBelow;
-      const had = store[c.id] || 0;
-      const rows = c.rows.filter((r) => r.newN);
-
-      if (!rows.length || !c.headSha || !c.path) {
-        return;
-      }
-      const first = rows[0].newN - had;
-      const last = rows[rows.length - 1].newN + had;
-      const from = where === 'up' ? Math.max(1, first - 20) : last + 1;
-      const to = where === 'up' ? first - 1 : last + 20;
-
-      if (to < from) {
-        return;
-      }
-      try {
-        const text = await prFile(this.status.pr, c.path, c.headSha, this.repo);
-        const extra = contextRows(c.path, text, from, to);
-
-        if (where === 'up') {
-          this.moreAbove = { ...this.moreAbove, [c.id]: had + extra.length, [`${ c.id }-rows`]: [...extra, ...(this.moreAbove[`${ c.id }-rows`] || [])] };
-        } else {
-          this.moreBelow = { ...this.moreBelow, [c.id]: had + extra.length, [`${ c.id }-rows`]: [...(this.moreBelow[`${ c.id }-rows`] || []), ...extra] };
-        }
-      } catch (e) {
-        this.error = `More of ${ c.path } could not be read: ${ e?.message || e }`;
-      }
-    },
-
-    /**
      * An attachment GitHub no longer has - some of the older ones are simply gone, and 404 to
      * the signed-in browser too - shows its caption rather than a broken picture. Attached
      * after each render, once per element; the HTML itself comes from the comment bodies, so
@@ -2980,14 +2750,6 @@ export default {
     },
 
     /** Which thread a paged section is on, clamped to what it holds. */
-    /** "6 threads · 2 waiting", for the Conversation heading: how much, and how much is yours. */
-    threadSummary(item) {
-      const all = item.items || [];
-      const waiting = all.filter((c) => !c.answered && !c.sent).length;
-
-      return `${ all.length } thread${ all.length === 1 ? '' : 's' }${ waiting ? ` · ${ waiting } waiting` : ' · all answered' }`;
-    },
-
     /**
      * A page number's colour: yellow while something of yours is written and not on GitHub, green
      * once it is (yours is the last word there), plain otherwise.
@@ -3152,8 +2914,22 @@ export default {
      * threads first, then the whole conversation, then any other section that has it. A row with
      * no thread - a comment on the conversation, a verdict - opens the conversation.
      */
+    /** The pull request view, opened on one thread or comment of it (`focus`, an index key) or at the top. */
+    // Not `openPr`: that name is the "Put it up for review" action below (stage-actions.ts run: 'openPr'),
+    // and a second method of the same name replaced it, so this button sent the agent that prompt.
+    showPullRequest(focus = '') {
+      this.prFocus = focus;
+      this.openTab('pr');
+    },
+
+    /** "Ready for review" pressed in the pull request view: the rail's own, and its error said back there. */
+    async readyFromPr(done) {
+      await this.readyForReview();
+      done(this.reviewerError);
+    },
+
     openThreadById(thread) {
-      const order = ['your-threads', 'pull-request'];
+      const order = ['your-threads'];
       const sections = [...this.evidence].sort((a, b) => {
         const rank = (s) => (order.includes(s.id) ? order.indexOf(s.id) : order.length);
 
@@ -3172,35 +2948,10 @@ export default {
           }
         }
       }
+      // Everywhere else, the pull request view, on that thread: `thread` is its first comment's id,
+      // which is the view's index key for it.
       if (this.evidence.some((s) => s.id === 'pull-request')) {
-        this.opened = 'pull-request';
-      }
-    },
-
-    /**
-     * Mark an agent's draft good, or take the mark off - shown at once, put back if the write fails.
-     *
-     * A draft is no longer sent on its own (2026-11-19): each is marked good, and once every one is
-     * they go out together as one review (sendReplies), as the findings do.
-     */
-    async markDraft(t) {
-      const rd = t.rd;
-      const before = rd.status === 'approved' ? 'approved' : 'pending';
-      const next = before === 'approved' ? 'pending' : 'approved';
-
-      if (this.msgBusy) {
-        return;
-      }
-      this.msgBusy = t.id;
-      this.draftError(t, '');
-      rd.status = next;
-      try {
-        await markReplyDraft(this.status.pr, rd.id, next, this.repo);
-      } catch (e) {
-        rd.status = before;
-        this.draftError(t, `The draft was not marked: ${ e?.message || e }`);
-      } finally {
-        this.msgBusy = 0;
+        this.showPullRequest(thread ? `t:${ thread }` : '');
       }
     },
 
@@ -3250,74 +3001,6 @@ export default {
       }
     },
 
-    /** Set or clear the banner under a draft. */
-    draftError(t, text) {
-      const next = { ...this.draftErrors };
-
-      if (text) {
-        next[t.id] = text;
-      } else {
-        delete next[t.id];
-      }
-      this.draftErrors = next;
-    },
-
-    /** Edit on a draft saves back into the draft; nothing goes to GitHub until Send it. */
-    async saveDraftEdit(t) {
-      const body = this.editMsgDraft.trim();
-
-      if (!body || this.msgBusy) {
-        return;
-      }
-      this.msgBusy = t.id;
-      this.draftError(t, '');
-      try {
-        await updateReplyDraft(this.status.pr, t.rd.id, body, this.repo);
-        // Drawn with the new text now, ahead of the rebuild that will say the same.
-        t.rd.body = body;
-        if (this.editingMsg === t.id) {
-          this.editingMsg = 0;
-          this.editMsgDraft = '';
-        }
-      } catch (e) {
-        this.draftError(t, `The draft was not saved: ${ e?.message || e }`);
-        this.msgBusy = 0;
-
-        return;
-      }
-      // The review document's push draws the column with the new wording (prPushed).
-      this.msgBusy = 0;
-    },
-
-    async dropDraft(c, t) {
-      if (this.msgBusy) {
-        return;
-      }
-      this.msgBusy = t.id;
-      this.draftError(t, '');
-      try {
-        await discardReplyDraft(this.status.pr, t.rd.id, this.repo);
-        this.closeDraft(t);
-        await this.refreshEvidence(true);
-      } catch (e) {
-        this.draftError(t, `The draft was not discarded: ${ e?.message || e }`);
-      } finally {
-        this.msgBusy = 0;
-      }
-    },
-
-    /** A draft that is gone takes its editor and its discussion with it. */
-    closeDraft(t) {
-      if (this.editingMsg === t.id) {
-        this.editingMsg = 0;
-        this.editMsgDraft = '';
-      }
-      if (this.discussing[t.id]) {
-        this.discussing = { ...this.discussing, [t.id]: false };
-        forgetDiscussion(this.repo, this.status?.pr || 0, t.id);
-      }
-    },
-
     shownThreads(section, item) {
       return item.paged && item.items.length > 1 ? [item.items[this.pageOf(section, item)]] : item.items;
     },
@@ -3360,10 +3043,6 @@ export default {
       });
     },
 
-    rowsAround(c) {
-      return [...(this.moreAbove[`${ c.id }-rows`] || []), ...c.rows, ...(this.moreBelow[`${ c.id }-rows`] || [])];
-    },
-
     async toggleCommit(c, item) {
       const open = !this.openCommits[c.sha];
 
@@ -3372,10 +3051,6 @@ export default {
         this.commitFiles = { ...this.commitFiles, [c.sha]: null };
         this.commitFiles = { ...this.commitFiles, [c.sha]: await commitFiles(this.workspace.name, item.pr || 0, c.sha).catch(() => []) };
       }
-    },
-
-    toggleComment(c) {
-      this.openComments = { ...this.openComments, [c.id]: !(this.openComments[c.id] ?? !c.answered) };
     },
 
     /**
@@ -3777,13 +3452,6 @@ export default {
       if (!states) {
         return;
       }
-      // Over the same conversations as the tabs, so the total is of the ones this page shows.
-      const heard = await heardConversations().catch(() => null);
-
-      if (heard) {
-        this.chatCost = conversationsCostIn(heard, Object.keys(states));
-      }
-
       const next = {};
 
       for (const [id, state] of Object.entries(states)) {
@@ -4410,11 +4078,13 @@ export default {
       :color="errorTone"
       :label="error"
     />
-    <Banner
-      v-if="notice"
-      color="info"
-      :label="notice"
-    />
+    <!-- No info banner: what an action did is said on its button, and here for a screen reader only. -->
+    <UiText
+      sr-only
+      role="status"
+    >
+      {{ notice }}
+    </UiText>
     <Banner
       v-if="setupBanner"
       :color="setupBanner.color"
@@ -4700,14 +4370,19 @@ export default {
                   v-if="splitBusy(a)"
                   size="sm"
                 />
-                {{ a.chosen.label }}
+                <UiIcon
+                  v-else-if="done && (a.options || []).some((o) => o.id === done.key)"
+                  name="icon-checkmark"
+                  size="sm"
+                />
+                {{ done && (a.options || []).some((o) => o.id === done.key) ? doneLabel() : a.chosen.label }}
               </SplitButton>
               <UiButton
                 v-else
                 variant="secondary"
                 min-width="150px"
                 :disabled="!!busy"
-                :title="a.title"
+                :title="done && done.key === (a.skill || a.run) && done.text ? done.text : a.title"
                 @click="a.skill ? runSkill(a.button) : run(a)"
                 @mousedown="a.ai ? onAux(a.button || a, $event) : undefined"
                 @auxclick="a.ai ? onAux(a.button || a, $event) : undefined"
@@ -4717,26 +4392,21 @@ export default {
                   size="sm"
                 />
                 <UiIcon
+                  v-else-if="done && done.key === (a.skill || a.run)"
+                  name="icon-checkmark"
+                  size="sm"
+                />
+                <UiIcon
                   v-else-if="a.ai"
                   name="icon-ai"
                   size="sm"
                 />
-                {{ a.label }}
+                {{ done && done.key === (a.skill || a.run) ? doneLabel() : a.label }}
               </UiButton>
             </template>
           </component>
         </Section>
       </Stack>
-
-      <WorkspaceTools
-        v-if="!workspace.preview"
-        :workspace="workspace.name"
-        :idle-stage="idleStage"
-        :server="!leased"
-        :repo="repo"
-        @notice="notice = $event"
-        @error="noteError"
-      />
 
       <Section
         boxed
@@ -4745,8 +4415,9 @@ export default {
         tone="raised"
         :title="lookingAhead ? `Ahead: ${ shownLabel }` : lookingBack ? `From ${ shownLabel }` : current || !steps.length ? 'For review' : 'Reading…'"
       >
+        <!-- A workspace that is not a preview always has its static site share here, so never this line. -->
         <UiText
-          v-if="!forReviewEvidence.length && !linkedItems.length && !chatCostLabel && !ciChip && !approvalChip && !reviewersChip"
+          v-if="workspace.preview && !forReviewEvidence.length && !linkedItems.length && !ciChip && !approvalChip && !reviewersChip"
           size="sm"
           tone="muted"
         >
@@ -4787,6 +4458,16 @@ export default {
               size="xs"
             />
           </UiChip>
+          <!-- The static site share, after the change it serves; it was a Tools strip of its own (WorkspaceTools). -->
+          <WorkspaceTools
+            v-if="!workspace.preview"
+            :workspace="workspace.name"
+            :idle-stage="idleStage"
+            :server="!leased"
+            :repo="repo"
+            @notice="notice = $event"
+            @error="noteError"
+          />
           <UiChip
             v-for="link in linkedItems"
             :key="link.key"
@@ -4852,6 +4533,10 @@ export default {
             :loading="approvalOpen.loading"
             :error="approvalOpen.error"
             :pr-url="(prMeta && prMeta.url) || ''"
+            :pr="(status && status.pr) || 0"
+            :repo="repo"
+            :workspace="workspace.name"
+            @shot="openShot"
             @close="approvalOpen = null"
           />
           <UiChip
@@ -4874,16 +4559,6 @@ export default {
               size="xs"
             />
           </UiChip>
-          <UiText
-            v-if="chatCostLabel"
-            size="xs"
-            tone="muted"
-            mono
-            data-testid="dev-for-review-cost"
-            :title="chatCostTitle"
-          >
-            {{ chatCostLabel }}
-          </UiText>
         </Row>
         <Spacer v-if="lookingBack || reading" />
         <UiButton
@@ -5264,12 +4939,6 @@ export default {
               v-else-if="item.kind === 'comments'"
               gap="3"
             >
-              <Section
-                v-if="shownSection.id === 'pull-request'"
-                level="4"
-                title="Conversation"
-                :count="threadSummary(item)"
-              />
               <Row
                 v-if="(item.paged && item.items.length > 1) || findingsToPost(shownSection, item)?.ready || repliesToSend(shownSection, item)?.ready"
                 gap="3"
@@ -5330,388 +4999,29 @@ export default {
                 </Row>
               </Row>
 
-              <Card
+              <ThreadCard
                 v-for="(c, j) in shownThreads(shownSection, item)"
                 :key="c.id || j"
-                as="article"
-                pad="3"
+                :thread="c"
+                :pr="(status && status.pr) || 0"
+                :repo="repo"
+                :workspace="workspace.name"
+                :comment-style="commentStyle"
+                :discussing="discussing"
+                :sessions="discussSession"
                 :selected="flash === `finding-${ c.id }`"
                 :data-ask="`finding-${ c.id }`"
+                @discuss="setDiscussing"
+                @session="rememberKeyDiscussion"
+                @error="error = $event"
+                @changed="refreshEvidence(true)"
+                @shot="openShot"
                 @touchstart.passive="onThreadTouchStart"
                 @touchmove.passive="(e) => onThreadTouchMove(shownSection, item, e)"
                 @touchend.passive="(e) => onThreadTouchEnd(shownSection, item, e)"
                 @touchcancel.passive="(e) => onThreadTouchEnd(shownSection, item, e)"
               >
-                <Stack gap="3">
-                  <Box
-                    pad="2"
-                    tone="raised"
-                    bordered
-                    radius="ctl"
-                  >
-                    <Stack gap="2">
-                      <Row
-                        gap="2"
-                        align="center"
-                      >
-                        <UiButton
-                          variant="tertiary"
-                          size="small"
-                          :title="(openComments[c.id] ?? !c.answered) ? 'Hide the code' : 'Show the code it is on'"
-                          @click="toggleComment(c)"
-                        >
-                          <Row
-                            gap="1"
-                            align="center"
-                          >
-                            <UiIcon
-                              :name="(openComments[c.id] ?? !c.answered) ? 'icon-chevron-down' : 'icon-chevron-right'"
-                              size="xs"
-                            />
-                            <UiCode>{{ c.where }}</UiCode>
-                          </Row>
-                        </UiButton>
-                        <UiBadge
-                          v-if="c.thread.length > 1"
-                          size="xs"
-                          tone="muted"
-                        >
-                          {{ c.thread.length }} messages
-                        </UiBadge>
-                        <Spacer />
-                        <UiLink
-                          v-if="c.url"
-                          :href="c.url"
-                          external
-                          tone="muted"
-                        >
-                          on GitHub
-                        </UiLink>
-                      </Row>
-                      <Stack
-                        v-if="openComments[c.id] ?? !c.answered"
-                        gap="1"
-                      >
-                        <template v-if="c.rows.length">
-                          <UiButton
-                            v-if="c.path && c.headSha && status.pr"
-                            variant="tertiary"
-                            size="small"
-                            title="Show the lines above"
-                            @click="extend(c, 'up')"
-                          >
-                            ↑ more above
-                          </UiButton>
-                          <CodeView :rows="fromRailRows(rowsAround(c))" />
-                          <UiButton
-                            v-if="c.path && c.headSha && status.pr"
-                            variant="tertiary"
-                            size="small"
-                            title="Show the lines below"
-                            @click="extend(c, 'down')"
-                          >
-                            ↓ more below
-                          </UiButton>
-                        </template>
-                        <UiText
-                          v-else
-                          as="p"
-                          size="sm"
-                          tone="muted"
-                        >
-                          {{ c.noPatch ? 'The diff is too large for GitHub to send; open it there.' : c.path ? 'The line is not in the PR\'s diff any more.' : 'A comment on the PR as a whole.' }}
-                        </UiText>
-                      </Stack>
-                    </Stack>
-                  </Box>
-
-                  <Stack gap="2">
-                    <Box
-                      v-for="(t, k) in threadOf(c)"
-                      :key="t.id || `at${ k }`"
-                      pad="3"
-                      :tone="t.pending || t.rd ? 'sunk' : 'surface'"
-                      bordered
-                      radius="ctl"
-                    >
-                      <Stack gap="2">
-                        <Row
-                          gap="2"
-                          align="center"
-                          wrap
-                        >
-                          <UiBadge
-                            size="xs"
-                            tone="accent"
-                          >
-                            {{ (t.who || '?').slice(0, 1).toUpperCase() }}
-                          </UiBadge>
-                          <UiText
-                            size="xs"
-                            weight="semibold"
-                          >
-                            {{ t.who }}
-                          </UiText>
-                          <UiBadge
-                            v-if="t.author"
-                            size="xs"
-                            tone="muted"
-                          >
-                            author
-                          </UiBadge>
-                          <UiText
-                            size="xs"
-                            tone="muted"
-                          >
-                            {{ ago(t.at) }}
-                          </UiText>
-                          <UiBadge
-                            v-if="t.isNew && !t.pending"
-                            size="xs"
-                            tone="attention"
-                          >
-                            new
-                          </UiBadge>
-                          <UiBadge
-                            v-if="t.pending"
-                            size="xs"
-                            tone="attention"
-                            title="Drafted in a review you have not submitted. Only you can see it."
-                          >
-                            pending
-                          </UiBadge>
-                          <UiBadge
-                            v-if="t.rd"
-                            size="xs"
-                            :tone="t.rd.status === 'approved' ? 'done' : 'attention'"
-                            title="Drafted for you to send. Nothing is on GitHub until every reply is marked good and they are sent together."
-                          >
-                            {{ t.rd.status === 'approved' ? 'draft · marked good' : 'draft · not posted' }}
-                          </UiBadge>
-                          <Spacer />
-                          <UiButton
-                            v-if="!c.local && !t.pending && !t.rd && status.pr"
-                            variant="tertiary"
-                            size="small"
-                            :title="`Quote ${ t.who } in a reply`"
-                            :aria-label="`Quote ${ t.who } in a reply`"
-                            @click="quoteReply(c, t)"
-                          >
-                            <UiIcon
-                              name="icon-chat"
-                              size="xs"
-                            />
-                            Quote
-                          </UiButton>
-                        </Row>
-                        <Stack
-                          v-if="editingMsg === t.id"
-                          gap="2"
-                        >
-                          <UiTextarea
-                            v-model="editMsgDraft"
-                            :rows="6"
-                            @keydown.esc.prevent="cancelMsgEdit"
-                          />
-                          <Row gap="2">
-                            <PrButton
-                              size="sm"
-                              variant="primary"
-                              :disabled="!editMsgDraft.trim() || msgBusy === t.id"
-                              @click="t.rd ? saveDraftEdit(t) : saveMsgEdit(c, t)"
-                            >
-                              Save
-                            </PrButton>
-                            <PrButton
-                              size="sm"
-                              :disabled="msgBusy === t.id"
-                              @click="cancelMsgEdit"
-                            >
-                              Cancel
-                            </PrButton>
-                          </Row>
-                        </Stack>
-                        <UiRichText
-                          v-else
-                          :html="t.html"
-                          @click="openShot"
-                          @keydown.enter="openShot"
-                        />
-                        <Row
-                          v-if="editingMsg !== t.id && styleNotes(c, t).length"
-                          gap="1"
-                          align="center"
-                          data-testid="dev-comment-style"
-                        >
-                          <UiIcon
-                            name="icon-info"
-                            size="xs"
-                            tone="muted"
-                          />
-                          <UiText
-                            size="xs"
-                            tone="muted"
-                          >
-                            {{ styleNotes(c, t).join(' · ') }}
-                          </UiText>
-                        </Row>
-                        <Row
-                          v-if="t.rd && editingMsg !== t.id"
-                          gap="2"
-                          wrap
-                        >
-                          <PrButton
-                            size="sm"
-                            :variant="t.rd.status === 'approved' ? 'success' : 'primary'"
-                            data-testid="dev-draft-good"
-                            :disabled="msgBusy === t.id"
-                            @click="markDraft(t)"
-                          >
-                            {{ t.rd.status === 'approved' ? 'Marked good' : 'Mark good' }}
-                          </PrButton>
-                          <PrButton
-                            size="sm"
-                            :disabled="msgBusy === t.id"
-                            @click="startMsgEdit(t)"
-                          >
-                            Edit
-                          </PrButton>
-                          <PrButton
-                            size="sm"
-                            :variant="discussing[msgKey(t)] ? 'accent' : 'default'"
-                            @click="toggleDiscussMsg(c, t)"
-                          >
-                            {{ discussing[msgKey(t)] ? 'Discussing' : 'Discuss' }}
-                          </PrButton>
-                          <PrButton
-                            size="sm"
-                            variant="danger"
-                            :disabled="msgBusy === t.id"
-                            @click="dropDraft(c, t)"
-                          >
-                            Discard
-                          </PrButton>
-                        </Row>
-                        <Banner
-                          v-if="t.rd && draftErrors[t.id]"
-                          color="error"
-                          data-testid="dev-draft-error"
-                          :label="draftErrors[t.id]"
-                          :closable="true"
-                          @close="draftError(t, '')"
-                        />
-                        <Row
-                          v-if="t.pending && editingMsg !== t.id"
-                          gap="2"
-                          wrap
-                        >
-                          <PrButton
-                            size="sm"
-                            :disabled="msgBusy === t.id"
-                            @click="startMsgEdit(t)"
-                          >
-                            Edit
-                          </PrButton>
-                          <PrButton
-                            size="sm"
-                            :variant="discussing[msgKey(t)] ? 'accent' : 'default'"
-                            @click="toggleDiscussMsg(c, t)"
-                          >
-                            {{ discussing[msgKey(t)] ? 'Discussing' : 'Discuss' }}
-                          </PrButton>
-                          <PrButton
-                            size="sm"
-                            variant="danger"
-                            :disabled="msgBusy === t.id"
-                            @click="dropMsg(c, t)"
-                          >
-                            Delete
-                          </PrButton>
-                        </Row>
-                        <CommentDiscussion
-                          v-if="(t.pending || t.rd) && discussing[msgKey(t)]"
-                          :pr="status.pr"
-                          :repo="repo"
-                          :workspace="workspace.name"
-                          :comment="{ id: t.rd ? t.rd.id : t.id, body: t.body, path: c.path, line: c.line }"
-                          :lives="t.rd ? 'draft' : 'github'"
-                          :session="discussSession[msgKey(t)] || ''"
-                          @session="rememberMsgDiscussion(t, $event)"
-                          @close="toggleDiscussMsg(c, t)"
-                        />
-                      </Stack>
-                    </Box>
-                  </Stack>
-
-                  <CommentAttachments
-                    v-if="c.attachments && c.attachments.length"
-                    :pr="status.pr"
-                    :attachments="c.attachments"
-                  />
-
-                  <template v-if="!c.local && status.pr">
-                    <Row
-                      v-if="replyTo !== String(c.id)"
-                      gap="2"
-                      wrap
-                    >
-                      <PrButton
-                        size="sm"
-                        @click="toggleReply(c)"
-                      >
-                        {{ c.where === 'discussion' ? 'Comment' : 'Reply' }}
-                      </PrButton>
-                      <PrButton
-                        size="sm"
-                        :variant="discussing[threadKey(c)] ? 'accent' : 'default'"
-                        data-testid="dev-thread-discuss"
-                        @click="toggleDiscussThread(c)"
-                      >
-                        {{ discussing[threadKey(c)] ? 'Discussing' : 'Discuss' }}
-                      </PrButton>
-                    </Row>
-                    <Stack
-                      v-else
-                      gap="2"
-                      :data-reply="c.id"
-                    >
-                      <UiTextarea
-                        v-model="replyDraft"
-                        :rows="4"
-                        :placeholder="c.where === 'discussion' ? 'A comment on the pull request — it posts to GitHub straight away' : 'A reply in this thread — it posts to GitHub straight away'"
-                        @keydown.esc.prevent="toggleReply(c)"
-                      />
-                      <Row gap="2">
-                        <PrButton
-                          size="sm"
-                          variant="primary"
-                          :disabled="!replyDraft.trim() || replySending"
-                          @click="sendReply(c)"
-                        >
-                          {{ replySending ? 'Posting…' : 'Post' }}
-                        </PrButton>
-                        <PrButton
-                          size="sm"
-                          :disabled="replySending"
-                          @click="toggleReply(c)"
-                        >
-                          Cancel
-                        </PrButton>
-                      </Row>
-                    </Stack>
-                  </template>
-                  <CommentDiscussion
-                    v-if="!c.local && status.pr && discussing[threadKey(c)]"
-                    :pr="status.pr"
-                    :repo="repo"
-                    :workspace="workspace.name"
-                    :comment="threadComment(c)"
-                    lives="thread"
-                    :session="discussSession[threadKey(c)] || ''"
-                    @session="rememberThreadDiscussion(c, $event)"
-                    @close="toggleDiscussThread(c)"
-                  />
-
+                <template #local>
                   <Stack
                     v-if="c.local && editingId === c.id"
                     gap="2"
@@ -5782,8 +5092,8 @@ export default {
                     @session="rememberDiscussion(c, $event)"
                     @close="toggleDiscuss(c)"
                   />
-                </Stack>
-              </Card>
+                </template>
+              </ThreadCard>
             </Stack>
             <Row
               v-else-if="item.kind === 'links'"
@@ -5799,51 +5109,6 @@ export default {
                 {{ l.label }}
               </UiLink>
             </Row>
-            <Stack
-              v-else-if="item.kind === 'reviewers'"
-              gap="3"
-            >
-              <Reviewers
-                :repo="item.repo"
-                :pr="item.pr"
-                :asked="item.asked"
-                :approved="item.approved"
-                :suggested="item.suggested"
-                :author="item.author"
-                @changed="reviewersChanged(item, $event)"
-                @error="reviewerError = $event"
-              />
-
-              <Row
-                v-if="item.draft"
-                gap="3"
-                align="center"
-                wrap
-              >
-                <RcButton
-                  variant="primary"
-                  size="small"
-                  :disabled="readying"
-                  @click="readyForReview()"
-                >
-                  {{ readying ? 'Marking…' : 'Ready for review' }}
-                </RcButton>
-                <UiText
-                  size="sm"
-                  tone="muted"
-                >
-                  It is a draft, so nobody is being asked to look at it yet.
-                </UiText>
-              </Row>
-              <UiText
-                v-if="reviewerError"
-                as="p"
-                size="sm"
-                tone="error"
-              >
-                {{ reviewerError }}
-              </UiText>
-            </Stack>
             <UiText
               v-else-if="item.kind === 'empty'"
               as="p"
@@ -6004,6 +5269,10 @@ export default {
           :workspace="workspace"
           :pr="(status && status.pr) || pr"
           :issue="issue"
+          v-model:focus="prFocus"
+          @shot="openShot"
+          @body-click="onBodyClick"
+          @ready="readyFromPr"
         />
         <WorkspaceBrowser
           v-else-if="modal === 'browser'"

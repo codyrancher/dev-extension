@@ -71,7 +71,9 @@
    * icons, status dots, labels and trailing buttons stay on three vertical rails.
    */
   --dev-row:        33px;
-  --dev-row-tall:   45px;
+  --dev-row-tall:   36px;
+  /* A section heading or a group's label: close to the rows it names (UiNavItem `compact`). */
+  --dev-row-compact: 24px;
   --dev-row-glyph:  20px;
   --dev-nav-pad-l:  var(--dev-inset);
   --dev-nav-pad-r:  var(--dev-space-4);

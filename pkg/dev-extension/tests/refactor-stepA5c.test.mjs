@@ -1004,6 +1004,7 @@ async function pageRig({ devApi, id, hidden = false }) {
     'const parseTranscript = (all: string[]) => all.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);',
     'const toolSummary = () => \'\';',
     'const paneFromState = () => ({ busy: false, idle: true, gone: false, dialog: null, status: \'\' });',
+    'const withPlanFile = (view: any) => view;',
     'const seekModel = () => {};',
     'const prunePending = () => {};',
     'const clearManager = () => {};',

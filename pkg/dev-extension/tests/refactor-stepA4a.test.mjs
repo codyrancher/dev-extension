@@ -30,7 +30,7 @@ import {
 import {
   agentsApiSupervisor, agentsApiDecision, agentsApiUnsent, agentsApiRefusal, AGENTS_API_VERSION,
 } from '../dev-api/agents-api.mjs';
-import { POD_SETTLE_MS } from '../agent-activity.mjs';
+import { POD_SETTLE_MS, hookAsks } from '../agent-activity.mjs';
 import { isDiscussion, pickConversation } from '../conversation-pick.mjs';
 import { locationSlug } from '../conversation-id.mjs';
 import { addConversation, newSetup, setupRequest } from '../dev-api/workspace-setup.mjs';
@@ -1273,7 +1273,7 @@ test('the gap a restart leaves is read from the conversation\'s generation on, n
     ];
 
     writeFile(path.join(dir, 'sessions/p-ws-1.events.jsonl'), `${ lines.map((l) => JSON.stringify(l)).join('\n') }\n`);
-    const { hookGap, hookEvents } = built({ AGENT_SESSIONS: path.join(dir, 'sessions'), fs }, [slice('hookGap'), slice('hookEvents')].join('\n'), ['hookGap', 'hookEvents']);
+    const { hookGap, hookEvents } = built({ AGENT_SESSIONS: path.join(dir, 'sessions'), fs, hookAsks }, [slice('hookGap'), slice('hookEvents')].join('\n'), ['hookGap', 'hookEvents']);
 
     assert.deepEqual(hookGap('p-ws-1', '2026-11-14T11:40:00.000Z', '2026-11-14T11:59:00.000Z'), { stops: 3, asks: 0 }, 'unstamped: as it was');
     assert.deepEqual(hookGap('p-ws-1', '2026-11-14T11:40:00.000Z', '2026-11-14T11:59:00.000Z', '2026-11-14T11:58:00.000Z'), { stops: 1, asks: 0 });

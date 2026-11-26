@@ -201,8 +201,12 @@ test('one discussion panel: a finding, a pull request\'s thread and a Jira concl
   assert.match(jira, /<CommentDiscussion[\s\S]{0,200}:conclusion="\{ bug, recommendation \}"/, 'the conclusion uses the panel');
   assert.doesNotMatch(jira, /StudioTerminal|sayInConversation|placeholder="Say something into the discussion/, 'not a pane and an input line of its own');
   assert.match(jira, /v-if="!editing"[\s\S]{0,400}Edit[\s\S]{0,400}Discussing' : 'Discuss'/, 'Edit and Discuss under the conclusion, as under a finding');
-  assert.match(rail, /lives="thread"/, 'a thread on GitHub is discussed in the panel too');
-  assert.match(rail, /data-testid="dev-thread-discuss"/);
+  // A thread is drawn by ThreadCard, in the rail and in the pull request view alike.
+  const card = source('components/pr/ThreadCard.vue');
+
+  assert.match(card, /lives="thread"/, 'a thread on GitHub is discussed in the panel too');
+  assert.match(card, /data-testid="dev-thread-discuss"/);
+  assert.match(rail, /<ThreadCard[\s\S]{0,800}@discuss="setDiscussing"/, 'and the rail keeps which are open');
   assert.match(rail, /\/\^Discuss \(comment\|reply\|draft\|thread\) #/, 'and is found again after a reload');
 });
 

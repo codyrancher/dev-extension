@@ -32,6 +32,8 @@ const props = defineProps<{
   /** claude is mid-turn, and what it says it is doing. */
   working?: boolean;
   status?: string;
+  /** Subagents at work, each said under claude's own working row: `{ id, description, last }`. */
+  agents?: { id: string; description: string; last?: string }[];
   /** What to say when there is nothing yet, which depends on why there is nothing. */
   empty?: string;
   times?: boolean;
@@ -39,6 +41,8 @@ const props = defineProps<{
   thoughts?: boolean;
   /** A turn's Commands row open without being asked. */
   commands?: boolean;
+  /** Whose conversation it is, for each turn's label: "Claude", "Antigravity". */
+  agent?: string;
   /** Bumped by the conversation when a poll landed transcript, and when it landed a new one. */
   grew?: number;
   restarted?: number;
@@ -278,6 +282,7 @@ defineExpose({ scrollToEnd, atBottom });
           :tool-io="toolIo"
           :thoughts="thoughts"
           :commands="commands"
+          :agent="agent || 'Claude'"
           @resend="emit('resend', $event)"
           @discard="emit('discard', $event)"
         />
@@ -286,6 +291,9 @@ defineExpose({ scrollToEnd, atBottom });
         <Row v-if="working" gap="3" align="center">
           <UiSpinner size="sm" :label="status || 'Working'" />
           <UiButton variant="link" size="small" @click="emit('stop')">Stop</UiButton>
+        </Row>
+        <Row v-for="a in agents || []" :key="`working-${ a.id }`" gap="3" align="center" data-testid="chat-subagent-working">
+          <UiSpinner size="sm" :label="`${ a.description || 'A subagent' }${ a.last ? `: ${ a.last }` : '' }`" />
         </Row>
       </Stack>
     </Box>

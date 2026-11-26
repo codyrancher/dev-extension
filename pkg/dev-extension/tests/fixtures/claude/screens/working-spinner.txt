@@ -1,0 +1,10 @@
+ ● Bash(yarn test --ci)
+   ⎿  Running…
+
+✶ Reticulating… (2m 14s · ↓ 8.1k tokens · thinking some more)
+  ⎿  Tip: Use /btw to ask a quick side question without interrupting Claude
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt

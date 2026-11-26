@@ -1,0 +1,8 @@
+{"event":"SessionStart","at":"2026-11-26T05:08:28.026Z","sessionId":"<uuid>","transcript":"/workspace/.home/.claude/projects/<proj>/<uuid>.jsonl","cwd":"/workspaces/<ws>/dashboard","pid":1}
+{"event":"UserPromptSubmit","at":"2026-11-26T05:21:24.141Z","sessionId":"<uuid>","transcript":"…","cwd":"…","pid":1,"prompt":"<first 2000 chars of the prompt>"}
+{"event":"Notification","at":"2026-11-26T05:21:38.304Z","sessionId":"<uuid>","transcript":"…","cwd":"…","pid":1,"notification":"permission_prompt","message":"Claude needs your permission"}
+{"event":"Notification","at":"2026-11-26T04:24:41.844Z","sessionId":"<uuid>","transcript":"…","cwd":"…","pid":1,"notification":"idle_prompt","message":"Claude is waiting for your input"}
+{"event":"Notification","at":"2026-11-20T19:20:00.000Z","sessionId":"<uuid>","transcript":"…","cwd":"…","pid":1,"notification":"quota_auto_resume_fired","message":"Usage limit reset — Claude is continuing your task"}
+{"event":"Notification","at":"2026-11-10T09:55:34.111Z","sessionId":"<uuid>","transcript":"…","cwd":"…","pid":1,"notification":"auth_success","message":"Claude Code login successful"}
+{"event":"Stop","at":"2026-11-26T05:18:01.004Z","sessionId":"<uuid>","transcript":"…","cwd":"…","pid":1,"stopHookActive":false}
+{"event":"SessionEnd","at":"2026-11-25T12:00:00.000Z","sessionId":"<uuid>","transcript":"…","cwd":"…","pid":1,"reason":"other"}

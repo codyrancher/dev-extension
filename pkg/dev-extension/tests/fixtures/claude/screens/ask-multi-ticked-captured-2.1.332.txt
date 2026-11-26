@@ -1,0 +1,24 @@
+
+✻ Worked for 0s · done 7:34 AM
+
+❯ Test of the chat UI: call AskUserQuestion once with one multiSelect question:
+  "Pick tools", header "Tools", options Hammer, Saw, Drill. After I answer,
+  reply with my answer in one line and stop.
+────────────────────────────────────────────────────────────────────────────────
+←  ☒ Tools  ✔ Submit  →
+
+Pick tools
+
+❯ 1. [✔] Hammer
+         Hammer
+  2. [ ] Saw
+         Saw
+  3. [ ] Drill
+         Drill
+  4. [ ] Type something
+     Submit
+────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
+──────────────────────────────────────────────────────────── chat-ui-test-plan ─

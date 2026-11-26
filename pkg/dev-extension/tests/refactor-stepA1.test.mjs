@@ -320,7 +320,7 @@ test('agents-api states are activityBucket\'s, case for case (the cases of activ
   const cases = [
     [line('p-ws-1', 'yes', 5, { event: 'PreToolUse', at: agoIso(5) }), 'working'],
     [line('p-ws-2', 'yes', 3, { event: 'Stop', at: agoIso(2) }), 'idle'],
-    [line('p-ws-3', 'yes', 300, { event: 'Notification', notification: 'permission', at: agoIso(300) }), 'input'],
+    [line('p-ws-3', 'yes', 300, { event: 'Notification', notification: 'permission_prompt', at: agoIso(300) }), 'input'],
     [line('p-ws-4', 'yes', 300, { event: 'Notification', notification: 'idle_prompt', at: agoIso(300) }), 'idle'],
     [line('p-ws-5', 'yes', 200, { event: 'SessionEnd', at: agoIso(200) }), 'finished'],
     [line('p-ws-6', 'no', 30, { event: 'Stop', at: agoIso(30) }), 'finished'],
@@ -365,7 +365,7 @@ test('doubt keeps the last believable state, and has none to keep at first', () 
 
 test('the facts used are served beside the state', () => {
   const [c] = fold(listing(line('p-lte-pr-1_review-2', 'yes', 7, {
-    event: 'Notification', notification: 'permission', message: 'x'.repeat(900), at: agoIso(3), transcript: '/t.jsonl',
+    event: 'Notification', notification: 'permission_prompt', message: 'x'.repeat(900), at: agoIso(3), transcript: '/t.jsonl',
   })), [dir('p-lte-pr-1_review-2', { title: 'Review', cli: 'claude' })]).conversations;
 
   assert.equal(c.workspace, 'lte-pr-1');
@@ -373,7 +373,7 @@ test('the facts used are served beside the state', () => {
   assert.equal(c.alive, true);
   assert.equal(c.wroteAgo, 7);
   assert.equal(c.event, 'Notification');
-  assert.equal(c.notification, 'permission');
+  assert.equal(c.notification, 'permission_prompt');
   assert.equal(c.message.length, 500);
   assert.equal(c.transcript, '/t.jsonl');
   assert.equal(c.title, 'Review');
@@ -721,7 +721,8 @@ test('dev-api exposes it, documents it, and only the lease holder supervises', (
 
 test('one copy of the rules: agents-api calls it, and neither chat-state nor the browser holds one', () => {
   // dev-api takes each state from agents-api since A2, and keeps only the rules' settle window.
-  assert.match(server, /^import \{ POD_SETTLE_MS \} from '\.\.\/agent-activity\.mjs';$/m);
+  // And which hook firings ask the person (hookAsks), which the asks it counts are counted by.
+  assert.match(server, /^import \{ POD_SETTLE_MS, hookAsks \} from '\.\.\/agent-activity\.mjs';$/m);
   assert.doesNotMatch(server, /activityBucket\(/);
   assert.doesNotMatch(server, /function conversationState\(|const SPEAKS_LAST\b|const WORKING_WINDOW_S\b|const POD_SETTLE_MS/);
   assert.doesNotMatch(source('chat-state.mjs'), /activityBucket|SPEAKS_LAST_EVENTS|POD_SETTLE_MS/);
@@ -748,7 +749,7 @@ test('the seed carries the new modules flat, and its service loads them without 
   // pane-fork.mjs joined them in step A4b, for agents-api's fork, pane-send.mjs in A5a, for its typing,
   // terminal-socket.mjs and dev-api's ws-frame.mjs in A5b, for its terminals, and chat-frames.mjs and
   // chat-socket.mjs in A5c, for the chat's push.
-  assert.match(source('../../scripts/gen-seed.mjs'), /const SHARED = \['chat-read\.mjs', 'chat-frames\.mjs', 'chat-socket\.mjs', 'agent-reads\.mjs', 'agent-conversations\.mjs', 'agent-activity\.mjs', 'conversation-id\.mjs', 'terminal-socket\.mjs', 'dev-api\/ws-frame\.mjs', 'pane-fork\.mjs', 'pane-send\.mjs'\];/);
+  assert.match(source('../../scripts/gen-seed.mjs'), /const SHARED = \['chat-read\.mjs', 'chat-frames\.mjs', 'agy-state\.mjs', 'agy-listing\.mjs', 'chat-socket\.mjs', 'agent-reads\.mjs', 'agent-conversations\.mjs', 'agent-activity\.mjs', 'conversation-id\.mjs', 'terminal-socket\.mjs', 'dev-api\/ws-frame\.mjs', 'pane-fork\.mjs', 'pane-send\.mjs'\];/);
   const generated = source('seed.generated.ts');
 
   for (const name of ['state-api.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs']) {

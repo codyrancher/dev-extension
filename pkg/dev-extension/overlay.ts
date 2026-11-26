@@ -30,6 +30,8 @@ import { createApp } from 'vue';
 import { isAdminUser } from '@shell/store/type-map';
 import AgentPanel from './components/AgentPanel.vue';
 import { readDrawerState } from './drawer';
+import { startAgentSession } from './agent';
+import { writeDraft } from './page-memory.mjs';
 import { dashboardApp, dashboardStore, whenDashboardStore } from './dashboard-app';
 
 /**
@@ -215,6 +217,25 @@ export async function openAgentPanel(session = ''): Promise<void> {
   if (session) {
     instance.select?.(session);
   }
+}
+
+/**
+ * A new conversation in the panel with `prompt` waiting in its box, unsent: the cursor is in the
+ * box (the panel's `show`), so Enter sends it and anything else edits it first. The prompt is the
+ * conversation's draft (page-memory.mjs) before its chat is drawn, which is where the chat reads
+ * its box from. `from` names it, as startAgentSession's does. Answers the conversation's id.
+ */
+export async function startAgentConversationWith(prompt: string, from = ''): Promise<string> {
+  const id = await startAgentSession('panel', from);
+
+  writeDraft(id, prompt);
+  const instance = panelInstance();
+
+  instance.setOpen?.(true);
+  await instance.refresh?.().catch?.(() => {});
+  instance.show?.(id);
+
+  return id;
 }
 
 /**

@@ -489,7 +489,11 @@ case "$VERB" in
           # hook hands it over whatever its age), the marker saying who started it, and what its
           # session had cost (chat-hook.mjs's status line). The new conversation's own are written
           # after this, by whoever asked for it.
-          rm -f "$QUEUE_DIR/$id" "$SESSIONS/$id.context.md" "$SESSIONS/$id.by" "$SESSIONS/$id.cost.json" "$SESSIONS/$id.launch" 2>/dev/null || true
+          #
+          # And the pointer to its transcript (`<id>.id`): `end` removes it, but a pane's follower can
+          # write it again after the pane is killed, and a reused id that kept it resumed the old
+          # conversation - or ran fresh while the chat read the old, empty transcript (2026-11-26).
+          rm -f "$QUEUE_DIR/$id" "$SESSIONS/$id.context.md" "$SESSIONS/$id.by" "$SESSIONS/$id.cost.json" "$SESSIONS/$id.launch" "$SESSIONS/$id.id" 2>/dev/null || true
 
           printf '%s\n' "$id"
           exit 0

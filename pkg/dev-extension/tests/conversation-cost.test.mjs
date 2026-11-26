@@ -203,7 +203,7 @@ test('agents-api: each identity read takes the status line\'s file and the trans
   assert.match(api, /Object\.assign\(held, \{ size: stat\.size, title: title \|\| held\.title, cost: cost \?\? held\.cost \}\);/);
 });
 
-test('the page: the chat line and the rail\'s "For review" read the document\'s cost', () => {
+test('the page: the chat line and the sidebar\'s workspace card read the document\'s cost', () => {
   const pane = read('components/ChatPane.vue');
 
   // Compact cost on the left of the conversation footer without status text or "this session".
@@ -211,11 +211,31 @@ test('the page: the chat line and the rail\'s "For review" read the document\'s 
   assert.doesNotMatch(pane, /state\.cost\.totalCostUSD\.toFixed/);
   assert.match(read('chat-conversation.ts'), /const raw = chatCost\(\n\s+heardList\.value \? conversationCostIn\(heardList\.value, paneId\.value\) : null,\n\s+state\.value\?\.cost\?\.totalCostUSD,/);
 
+  // Not on the workspace page any more (2026-11-26): the "For review" row was clutter. The card says it.
   const rail = read('components/WorkspaceRail.vue');
+  const sidebar = read('components/DevSidebar.vue');
 
-  assert.match(rail, /this\.chatCost = conversationsCostIn\(heard, Object\.keys\(states\)\);/);
-  assert.match(rail, /data-testid="dev-for-review-cost"/);
-  assert.match(rail, /return this\.chatCost\?\.known \? `Chats \$\$\{ this\.chatCost\.usd\.toFixed\(2\) \}` : '';/);
+  assert.doesNotMatch(rail, /dev-for-review-cost|chatCost/);
+  assert.match(sidebar, /const cost = this\.heard \? workspaceCostIn\(this\.heard, workspace\.name\) : null;/);
+  assert.match(sidebar, /lines\.push\(`Chats \$\$\{ cost\.usd\.toFixed\(2\) \}`\);/);
+  assert.match(sidebar, /this\.stopHeard = onConversations\(\(answer\) => \{/);
+});
+
+test('a workspace\'s cost is the sum of the conversations the document lists for it', async() => {
+  const { workspaceCostIn } = await import('../conversation-cost.mjs');
+  const answer = {
+    conversations: [
+      { id: 'p-a-1', workspace: 'a', cost: 1.25 },
+      { id: 'p-a-2', workspace: 'a', cost: null },
+      { id: 'p-a-3', workspace: 'a', cost: 0.75 },
+      { id: 'p-b-1', workspace: 'b', cost: 9 },
+      { id: 'agent-1', cost: 4 },
+    ],
+  };
+
+  assert.deepEqual(workspaceCostIn(answer, 'a'), { usd: 2, known: 2 });
+  assert.deepEqual(workspaceCostIn(answer, 'c'), { usd: 0, known: 0 });
+  assert.deepEqual(workspaceCostIn(null, 'a'), { usd: 0, known: 0 });
 });
 
 test('Antigravity (agy) transcript cost estimation, liveCostOf brain path matching, and chat-hook integration', async() => {

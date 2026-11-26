@@ -1,0 +1,9 @@
+# fixture: an agy reply quoting claude's session survey right above the prompt (constructed, 2026-11-26)
+  The CLI asks this at the end of a session:
+  ● How is Claude doing this session? (optional)
+    1: Bad    2: Fine   3: Good   0: Dismiss
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                    auto · Gemini 4 Neon · medium

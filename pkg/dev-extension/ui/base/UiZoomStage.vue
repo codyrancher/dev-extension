@@ -19,6 +19,10 @@
 //
 // The slot is the picture, drawn at its fitted size (`max-width`/`max-height: 100%`); this moves
 // and scales the box it sits in.
+//
+// In the library since 2026-11-26: the 0.3.861 migration rewrote it as two Boxes and dropped its
+// styles, and with them the clipping, the fitted size and touch-action - so a picture opened far
+// too big and would neither zoom nor pan. This is the version from before that, unchanged.
 
 /** Fitted, and as far in as anybody reads a screenshot. */
 const MIN = 1;
@@ -27,12 +31,8 @@ const MAX = 8;
 /** How much one pixel of wheel travel zooms. A mouse notch is about 100px: 1.16x. */
 const PER_PX = 0.0015;
 
-import { Box } from '../ui';
-
 export default {
-  name: 'ZoomStage',
-
-  components: { Box },
+  name: 'UiZoomStage',
 
   emits: ['zoom', 'tap'],
 
@@ -64,14 +64,6 @@ export default {
         this.$emit('zoom', now);
       },
     },
-
-    moved() {
-      this.applyTransform();
-    },
-  },
-
-  mounted() {
-    this.applyTransform();
   },
 
   created() {
@@ -202,24 +194,12 @@ export default {
       }
     },
 
-    applyTransform() {
-      const el = this.$refs.content?.$el || this.$refs.content;
-
-      if (!el?.style) {
-        return;
-      }
-      el.style.transform = this.moved.transform;
-      el.style.transition = this.moved.transition ?? '';
-    },
-
     /** A click that was not the end of a drag, begun on the box rather than on the picture. */
     onClick() {
       if (this.travel > 6) {
         return;
       }
-      const contentEl = this.$refs.content?.$el || this.$refs.content;
-
-      if (this.pressedOn === this.$el || this.pressedOn === contentEl) {
+      if (this.pressedOn === this.$el || this.pressedOn === this.$refs.content) {
         this.$emit('tap');
       }
     },
@@ -228,8 +208,9 @@ export default {
 </script>
 
 <template>
-  <Box
-    fill
+  <div
+    class="zoom-stage"
+    :class="{ 'zoom-stage--grab': scale > 1, 'zoom-stage--held': dragging }"
     @wheel="onWheel"
     @pointerdown="onDown"
     @pointermove="onMove"
@@ -238,11 +219,50 @@ export default {
     @dblclick="onDouble"
     @click="onClick"
   >
-    <Box
+    <div
       ref="content"
-      fill
+      class="zoom-stage__content"
+      :style="moved"
     >
       <slot />
-    </Box>
-  </Box>
+    </div>
+  </div>
 </template>
+
+<style lang="scss" scoped>
+// The box clips; what is inside moves and scales, so panning never grows the dialog or scrolls
+// the page behind it. `touch-action: none` hands every finger to the handlers above.
+.zoom-stage {
+  position:            relative;
+  // The whole of the room it is put in, whichever way its parent lays things out.
+  flex:                1 1 auto;
+  align-self:          stretch;
+  min-width:           0;
+  min-height:          0;
+  overflow:            hidden;
+  touch-action:        none;
+  overscroll-behavior: contain;
+  user-select:         none;
+
+  &--grab { cursor: grab; }
+  &--held { cursor: grabbing; }
+}
+
+.zoom-stage__content {
+  display:          flex;
+  align-items:      center;
+  justify-content:  center;
+  width:            100%;
+  height:           100%;
+  transform-origin: 50% 50%;
+  transition:       transform .18s ease-out;
+  will-change:      transform;
+
+  // The picture at its fitted size, whatever element it is.
+  > :deep(*) {
+    max-width:         100%;
+    max-height:        100%;
+    -webkit-user-drag: none;
+  }
+}
+</style>

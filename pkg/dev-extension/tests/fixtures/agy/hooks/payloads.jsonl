@@ -1,0 +1,9 @@
+{"_source":"builtin/skills/agy-customizations/docs/hooks.md (agy 1.5.17) - reconstructed, not captured"}
+{"hookEventName":"SessionStart","conversationId":"<uuid>","workspacePaths":["/workspaces/<ws>/dashboard"],"transcriptPath":"/workspace/.home/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript_full.jsonl","artifactDirectoryPath":"/workspace/.home/.gemini/antigravity-cli/brain/<uuid>","modelName":"gemini-4-neon-medium","cwd":"/workspaces/<ws>/dashboard"}
+{"hookEventName":"PreInvocation","invocationNum":3,"initialNumSteps":10,"lastUserInput":"Fix the failing unit test","conversationId":"<uuid>","transcriptPath":"…","modelName":"…","cwd":"…"}
+{"hookEventName":"PostInvocation","invocationNum":3,"initialNumSteps":10,"lastUserInput":"…","conversationId":"<uuid>","transcriptPath":"…"}
+{"hookEventName":"Stop","executionNum":1,"terminationReason":"NO_TOOL_CALL|MAX_INVOCATIONS|MAX_FORCED_INVOCATIONS|MAX_TOKEN_BUDGET_EXCEEDED|ERROR|USER_CANCELED|TERMINAL_STEP_TYPE|TERMINAL_CUSTOM_HOOK|INJECTED_RESPONSE","error":"","fullyIdle":true,"continuationActive":false,"conversationId":"<uuid>","transcriptPath":"…"}
+{"hookEventName":"PreToolUse","toolCall":{"id":"toolu_01","name":"run_command","args":{"CommandLine":"npm test"}},"stepIdx":19,"conversationId":"<uuid>"}
+{"hookEventName":"PostToolUse","toolCall":{"id":"toolu_01","name":"run_command","args":{"CommandLine":"npm test"}},"stepIdx":19,"error":"exit status 1","conversationId":"<uuid>"}
+{"_expected_stdout_PreInvocation_to_inject_context":{"injectSteps":[{"systemMessage":{"systemMessage":"<staged context>"}}],"terminationBehavior":""}}
+{"_what_chat-hook.mjs_actually_prints_for_staged_context":{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"<staged context>"}}}

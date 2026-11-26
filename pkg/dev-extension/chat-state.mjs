@@ -2,9 +2,10 @@
 // terminal looks like.
 //
 // Plain JavaScript on purpose. This is imported by the chat view (ChatPane.vue, through
-// chat.ts) and copied into the agent pod by the verifier (scripts/chat-verify.mjs), which
-// drives a real claude through every state it has and checks that this file names each one
-// correctly. One source, so the thing that is tested is the thing that ships.
+// chat.ts) and by the verifier (scripts/chat-verify.mjs), which holds it, chat-dialog.mjs and
+// chat-transcript.mjs to fixtures of every screen and record claude writes, checks a claude
+// binary for every word they key on, and drives a throw-away claude through the screens it
+// draws without a login. One source, so the thing that is tested is the thing that ships.
 //
 // Four inputs, in order of authority:
 //
@@ -17,13 +18,41 @@
 //      a prompt line lands, and an exit.
 //   3. whether the claude process is alive in the pane, which outranks both: a transcript
 //      cannot say that its writer died mid-turn.
-//   4. the pane's last lines, read for one thing only: the login flow, which no other channel
-//      carries.
+//   4. the pane's last lines, for what no other channel carries: the login flow, and the dialogs
+//      claude draws without a hook to say so (a trust dialog, the login method select, the
+//      rate-limit menu, a survey: chat-dialog.mjs reads them), and what the screen alone says is
+//      happening - a compaction, an API retry, an automatic resume after a usage limit.
 
-/** @typedef {{ phase: 'absent'|'gone'|'idle'|'working'|'question'|'waiting'|'login', since: string, status: string, verb: string, queue: string[], question: object|null, login: object|null, model: string, modelName: string, modelFrom: string, effort: string, effortSeen: boolean, pendingModel: string, pendingEffort: string, fallbackFrom: string, modelMark: string, effortMark: string, promptMark: string, answeredMark: string, mode: string, permissionMode: string, title: string, cost: object|null, outputTokens: number, lastEnd: string, interrupted: boolean }} ChatState */
+/** @typedef {{ phase: 'absent'|'gone'|'idle'|'working'|'question'|'waiting'|'login', since: string, status: string, verb: string, queue: string[], question: object|null, login: object|null, model: string, modelName: string, modelFrom: string, effort: string, effortSeen: boolean, pendingModel: string, pendingEffort: string, fallbackFrom: string, modelMark: string, effortMark: string, promptMark: string, answeredMark: string, mode: string, permissionMode: string, title: string, cost: object|null, outputTokens: number, lastEnd: string, interrupted: boolean, screen: string, notice: { message: string, type: string, at: string }|null, limit: { message: string, resetsAt: string, resumeAt: string, auto: boolean }|null, retry: { error: string, inSeconds: number, attempt: number, of: number }|null, compacting: boolean, update: string }} ChatState */
 import { agyUserText, agyStepCostUsd } from './agent-clis.mjs';
+import {
+  screenDialog, paneNotices, dialogStatus, paneAsk as askOnPane, paneHasComposer,
+} from './chat-dialog.mjs';
 
 const QUESTION_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode']);
+
+/** How long a Notification that is news (not an ask) is shown for. */
+const NOTICE_MS = 120_000;
+
+/**
+ * Whether a hook firing is claude asking the person for something.
+ *
+ * The same answer agent-activity.mjs's `hookAsks` gives the conversation listing, kept here because
+ * the browser runs none of agents-api's rules (refactor step A3); tests/chat-dialog.test.mjs holds
+ * the two to the same answer for every type. Every Notification but `idle_prompt` used to count,
+ * and the CLI sends news that way too: "Usage limit reset — Claude is continuing your task"
+ * (`quota_auto_resume_fired`), "Claude Code login successful" (`auth_success`), `agent_completed`.
+ * Each read as "Claude is waiting for you" while it was working.
+ *
+ * @param {{ event?: string, notification?: string }|null} hook
+ * @returns {boolean}
+ */
+export function chatHookAsks(hook) {
+  return !!hook && (hook.event === 'PermissionRequest' || hook.event === 'Elicitation' || hook.event === 'AgyWaiting' ||
+    (hook.event === 'Notification' && CHAT_ASK_TYPES.has(String(hook.notification || ''))));
+}
+
+const CHAT_ASK_TYPES = new Set(['permission_prompt', 'elicitation_dialog', 'elicitation_url_dialog', 'worker_permission_prompt', 'agent_needs_input']);
 
 /** Parse transcript lines, dropping the partial and the unreadable. */
 export function parseEntries(lines) {
@@ -85,7 +114,9 @@ export function isPromptEntry(entry) {
   // are all user lines; the command ran inside the CLI and no turn started for it. Matched on
   // the tag families rather than a list of tags: `<local-command-caveat>` was the one the list
   // did not have, and it read as a prompt for twenty seconds after every `/model`.
-  if (/^<(local-command-|command-)/.test(text)) {
+  // A `!command` run in the terminal (`<bash-input>`, `<bash-stdout>`) and a `#` memory line are
+  // the same: the CLI's, and no turn.
+  if (/^<(local-command-|command-|bash-(?:input|stdout|stderr)>|user-memory-input>)/.test(text)) {
     return false;
   }
   // A background task's completion (`<task-notification>`) is a user line too, and it does
@@ -139,8 +170,107 @@ function isCompactSummary(entry) {
  * arriving in it.
  */
 function isTurnStart(entry) {
-  return (isPromptEntry(entry) && !isCompactSummary(entry)) ||
+  return (isPromptEntry(entry) && !isCompactSummary(entry)) || !!metaTurnStart(entry) ||
     (entry.type === 'queue-operation' && entry.operation === 'dequeue');
+}
+
+/**
+ * A turn the CLI started for itself, written as a meta user line: what woke it, or ''.
+ *
+ * A /loop or ScheduleWakeup prompt (`turnOrigin: scheduled`), the resume after a usage limit
+ * resets (`origin.kind: auto-continuation`), a message from another session (`peer`) and the
+ * notice that a session it was watching went idle. Each starts a real turn - claude reads it and
+ * works - and none was counted as one, so the chat said "Ready" over all of that work.
+ *
+ * @param {object} entry
+ * @returns {''|'scheduled'|'auto-continuation'|'peer'|'idle-notice'}
+ */
+export function metaTurnStart(entry) {
+  if (entry?.type !== 'user' || entry.isMeta !== true || entry.promptSource !== 'system') {
+    return '';
+  }
+  const kind = String(entry.origin?.kind || '');
+  const said = textOf(entry);
+
+  if (entry.turnOrigin === 'scheduled' || entry.wakeupSource || kind === 'scheduled') {
+    return 'scheduled';
+  }
+  if (kind === 'auto-continuation' || /^Your claude\.ai usage limit has reset/i.test(said)) {
+    return 'auto-continuation';
+  }
+  if (kind === 'peer' || /^Another Claude session sent a message/i.test(said)) {
+    return 'peer';
+  }
+  if (/^\[Cross-session idle notice\]/.test(said)) {
+    return 'idle-notice';
+  }
+
+  return '';
+}
+
+/**
+ * The usage limit the conversation stopped on, while it still applies.
+ *
+ * The CLI writes it as a synthetic assistant line (`isApiErrorMessage`, `error: rate_limit`) and,
+ * when it will carry on by itself, an informational line "Usage limit reached · continuing
+ * automatically at 7:20pm · esc to cancel"; "Usage limit reset · continuing automatically" or a
+ * reply after it ends it. The chat drew the error as ordinary prose and then said "Ready".
+ *
+ * @param {object[]} entries
+ * @param {{ resume?: { at: string } | null }} [notices] what the screen says (paneNotices)
+ * @returns {null | { message: string, resetsAt: string, resumeAt: string, auto: boolean }}
+ */
+export function usageLimit(entries, notices = {}, screenRead = false) {
+  let resumeAt = notices?.resume?.at || '';
+  let auto = !!notices?.resume;
+  // With the screen read, it alone says whether the resume is still coming: Escape cancels it
+  // there and writes nothing to the transcript, whose "continuing automatically" line stays.
+  const fromScreen = screenRead;
+
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i];
+
+    if (isRealReply(entry) || (isTurnStart(entry) && metaTurnStart(entry) !== 'auto-continuation' && !isApiErrorEntry(entry))) {
+      return null;
+    }
+    if (entry.type === 'system' && entry.subtype === 'informational') {
+      const said = String(entry.content || '');
+
+      if (/^Usage limit reset/i.test(said)) {
+        return null;
+      }
+      const at = /continuing automatically at ([^·]+?)\s*(?:·|$)/i.exec(said);
+
+      if (at && !resumeAt) {
+        resumeAt = at[1].trim();
+        auto = auto || !fromScreen;
+      }
+      continue;
+    }
+    if (metaTurnStart(entry) === 'auto-continuation') {
+      return null;
+    }
+    if (isApiErrorEntry(entry) && isLimitText(entry)) {
+      const message = textOf(entry);
+
+      return {
+        message, resetsAt: /resets ([^·\n]+)/i.exec(message)?.[1]?.trim() || '', resumeAt, auto,
+      };
+    }
+  }
+
+  return null;
+}
+
+/** A line the CLI wrote for an API error, not a model's reply. */
+function isApiErrorEntry(entry) {
+  return entry.type === 'assistant' && entry.isApiErrorMessage === true;
+}
+
+/** Whether an API error is a usage limit, by its kind first and its words second. */
+function isLimitText(entry) {
+  return entry.error === 'rate_limit' || /usage_limit/.test(String(entry.apiError || '')) ||
+    /hit your .*limit|reached your .*limit|out of usage|out of .*credits|usage limit/i.test(textOf(entry));
 }
 
 /** The model fields of a state with no evidence yet. */
@@ -185,12 +315,27 @@ function isRealReply(entry) {
     model !== '<synthetic>' && !entry.isApiErrorMessage;
 }
 
+/**
+ * The text of a line that records a slash command: a user line up to CLI 2.1.317, and since
+ * 2.1.328 a `system` line of subtype `local_command` with the same tags in `content`. Reading only
+ * the first left `/model` and `/effort` typed from 2.1.328 on unseen by the model label.
+ */
+export function commandText(entry) {
+  if (entry?.type === 'system' && entry.subtype === 'local_command') {
+    return typeof entry.content === 'string' ? entry.content.trim() : '';
+  }
+
+  return entry?.type === 'user' ? textOf(entry) : '';
+}
+
 /** What a slash command printed, ANSI stripped; null for any other line. */
 function commandOutput(entry) {
-  if (entry.type !== 'user') {
+  const said = commandText(entry);
+
+  if (!said) {
     return null;
   }
-  const match = /^<local-command-std(?:out|err)>([\s\S]*?)(?:<\/local-command-std(?:out|err)>|$)/.exec(textOf(entry));
+  const match = /^<local-command-std(?:out|err)>([\s\S]*?)(?:<\/local-command-std(?:out|err)>|$)/.exec(said);
 
   // eslint-disable-next-line no-control-regex
   return match ? match[1].replace(/\x1b\[[0-9;]*m/g, '').trim() : null;
@@ -198,10 +343,11 @@ function commandOutput(entry) {
 
 /** The slash command a user line is the record of, without its slash; '' for any other line. */
 function commandName(entry) {
-  if (entry.type !== 'user') {
+  const text = commandText(entry);
+
+  if (!text) {
     return '';
   }
-  const text = textOf(entry);
 
   return (/^<(?:command-|local-command-caveat)/.test(text) && /<command-name>\/?([\w:-]+)<\/command-name>/.exec(text)?.[1]) || '';
 }
@@ -309,7 +455,10 @@ export function foldModel(entries) {
       continue;
     }
 
-    if (entry.type === 'system' && entry.subtype === 'model_refusal_fallback') {
+    // A refusal's fallback, and the plain fallback (an overload, a model unavailable): both name
+    // the model the conversation is on now. Only the first was read, so the label kept naming
+    // the model that was no longer answering.
+    if (entry.type === 'system' && (entry.subtype === 'model_refusal_fallback' || entry.subtype === 'model_fallback')) {
       out.pendingModel = '';
       if (entry.direction === 'revert') {
         out.fallbackFrom = '';
@@ -515,178 +664,12 @@ export function pendingQuestion(entries) {
   return null;
 }
 
-/**
- * ── Where the CLI's question dialog is, read off the pane ─────────────────────────────────
- *
- * The transcript says what was asked - every question of an AskUserQuestion call - and nothing
- * about how far through them the person is: the answers are written down once, when the last
- * one is submitted. The CLI's dialog steps through them one at a time and then shows a review
- * screen, so a chat that drew the first question for the whole of that time was drawing a
- * question the terminal had already moved past, and the next click landed on the wrong one.
- * Measured: every multi-question answer in the pod's transcripts has the second question
- * answered with its first option, including one where the first was answered with its third.
- *
- * How the dialog takes keys, from the CLI's own source (2.1.319, the AskUserQuestion view):
- *
- *   - a plain single choice selects on its digit and moves on at once - Enter is not needed,
- *     and an Enter sent after it lands on whatever comes next;
- *   - a single choice with previews only moves the highlight on a digit; Enter selects;
- *   - a multi-select toggles on a digit, toggles on Enter too, and moves on with the Tabs
- *     binding (Right arrow), which nothing in the list takes for itself;
- *   - after the last of several questions comes "Review your answers", where Enter submits;
- *   - "Chat about this" is the row after Other: digit options+2, or for a preview question
- *     Down from the last option and Enter. It closes the dialog and hands claude "the user wants
- *     to clarify these questions", which is what a typed reply to a question should do.
- */
-
-/** The digit that reaches "Chat about this" in a plain or multi-select question. */
-export function chatAboutKey(question) {
-  const count = Array.isArray(question?.options) ? question.options.length : 0;
-
-  return String(count + 2);
-}
-
-/** Whether a question is drawn as the preview view, which takes a digit as a move, not a choice. */
-export function isPreviewQuestion(question) {
-  return !question?.multiSelect && Array.isArray(question?.options) && question.options.some((o) => o && o.preview !== undefined);
-}
-
-const squash = (text) => String(text || '').replace(/[│┃╭╮╰╯─]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
-
-/**
- * Which question of a pending AskUserQuestion the pane is showing, or its review screen.
- *
- * @param {{ questions?: object[] }|null} question  state.question
- * @param {string} paneText                        the pane's last lines
- * @returns {{ index: number, review: boolean, seen: boolean }} `seen` is false when the pane
- *   shows none of them - not drawn yet, or scrolled - and the index is then a guess of 0.
- */
-export function questionStep(question, paneText) {
-  const questions = Array.isArray(question?.questions) ? question.questions : [];
-  const lines = String(paneText || '').replace(/\r/g, '').split('\n');
-  const bottom = squash(lines.slice(-30).join('\n'));
-
-  // A single plain question is submitted by its answer; several, or a multi-select, end on a
-  // review screen.
-  const reviewed = questions.length > 1 || questions.some((q) => q?.multiSelect);
-
-  if (reviewed && /review your answers|ready to submit your answers\?/.test(bottom)) {
-    return { index: questions.length, review: true, seen: true };
-  }
-  const pane = squash(lines.join('\n'));
-  let best = -1;
-  let bestScore = 0;
-
-  questions.forEach((q, i) => {
-    const text = squash(q?.question);
-    let score = 0;
-
-    if (text && pane.includes(text.slice(0, 48))) {
-      score += 3;
-    }
-    if (text.length > 48 && pane.includes(text.slice(-48))) {
-      score += 3;
-    }
-    for (const option of Array.isArray(q?.options) ? q.options : []) {
-      const label = squash(option?.label);
-
-      if (label && pane.includes(label)) {
-        score += 1;
-      }
-    }
-    if (score > bestScore) {
-      best = i;
-      bestScore = score;
-    }
-  });
-
-  return bestScore >= 2 ? { index: best, review: false, seen: true } : { index: 0, review: false, seen: false };
-}
-
-/**
- * The question dialog read off the pane, for the seconds the transcript has not caught up.
- *
- * The CLI draws an AskUserQuestion dialog before it has written the call into the transcript -
- * measured live, the dialog was up and answerable for several seconds with no tool_use on record.
- * In that window the chat drew whatever numbered list the pane showed and pressed a digit and
- * Enter, which is the one way this dialog must not be answered (see questionStep): picking
- * "Green" for the first of two questions answered the second with "Small" and landed on the
- * review screen. So the pane's own shape is read, and it is a recognisable one:
- *
- *   - the list ends in "Type something." (the free-text row) and "Chat about this";
- *   - a multi-select's rows carry a box, ☐ or ☒ ([ ] and [×] on a plain terminal);
- *   - after the last of several questions comes "Review your answers / Ready to submit".
- *
- * @param {string} paneText
- * @returns {null | { review: boolean, prompt: string, options: { key: string, label: string, selected: boolean }[], multi: boolean, chatKey: string, otherKey: string, of: number, at: number }}
- */
-export function paneAsk(paneText) {
-  const lines = String(paneText || '').replace(/\r/g, '').split('\n').map((l) => l.replace(/[│┃]/g, ' ').replace(/\s+$/, '')).slice(-40);
-  const ROW = /^\s*(?:❯|›|>)?\s*(\d{1,2})\.\s+(\S.*)$/;
-  const FURNITURE = /^[\s─╌═┃│┌┐└┘╭╮╰╯▔▁]*$/;
-  const BOX = /^(☐|☒|\[ \]|\[[x×X]\])\s*/;
-  // The last run of consecutively numbered rows. What sits between them - the dialog's rule, a
-  // description - does not break a run; a number that does not follow on starts a new one, which
-  // is how a list in claude's own message above the dialog is left behind.
-  let rows = [];
-  let first = -1;
-
-  for (let i = 0; i < lines.length; i++) {
-    const m = ROW.exec(lines[i]);
-
-    if (!m) {
-      continue;
-    }
-    if (!rows.length || Number(m[1]) !== Number(rows[rows.length - 1].key) + 1) {
-      rows = [];
-      first = i;
-    }
-    rows.push({ key: m[1], text: m[2].replace(/\s{2,}.*$/, '').trim() });
-  }
-  if (rows.length < 2) {
-    return null;
-  }
-  const bottom = lines.slice(-30).join('\n');
-
-  if (/Ready to submit your answers\?/i.test(bottom) && rows.some((r) => /^Submit answers$/i.test(r.text))) {
-    return {
-      review: true, prompt: '', options: [], multi: false, chatKey: '', otherKey: '', of: 0, at: 0,
-    };
-  }
-  const chat = rows.find((r) => /^Chat about this$/i.test(r.text));
-  const other = rows.find((r) => /^Type something\.?$/i.test(r.text));
-
-  if (!chat && !other) {
-    return null;
-  }
-  const answers = rows.filter((r) => r !== chat && r !== other);
-  const multi = answers.some((r) => BOX.test(r.text));
-  // The question: what sits between the tab strip (when there is one) and the list.
-  const above = lines.slice(Math.max(0, first - 12), first);
-  const tabsAt = above.findIndex((l) => /✔\s*Submit|←.*→/.test(l));
-  const tabs = tabsAt >= 0 ? above[tabsAt] : '';
-  const prompt = above.slice(tabsAt >= 0 ? tabsAt + 1 : Math.max(0, above.length - 3))
-    .filter((l) => l.trim() && !FURNITURE.test(l))
-    .map((l) => l.trim())
-    .join('\n');
-  const of = (tabs.match(/[☐☒]|\[[ x×X]\]/g) || []).length;
-  const done = (tabs.match(/☒|\[[x×X]\]/g) || []).length;
-
-  return {
-    review:   false,
-    prompt,
-    options:  answers.map((r) => {
-      const box = BOX.exec(r.text);
-
-      return { key: r.key, label: r.text.replace(BOX, ''), selected: !!box && box[1] !== '☐' && box[1] !== '[ ]' };
-    }),
-    multi,
-    chatKey:  chat ? chat.key : '',
-    otherKey: other ? other.key : '',
-    of,
-    at:       of ? Math.min(of, done + 1) : 0,
-  };
-}
+// The question tool's dialog read off the pane (questionStep, paneAsk and the keys it takes) lives
+// in chat-dialog.mjs now, with every other dialog of the CLI's; these names are kept here for the
+// callers and tests that have always imported them from this file.
+export {
+  questionStep, paneAsk, chatAboutKey, isPreviewQuestion,
+} from './chat-dialog.mjs';
 
 const OAUTH_RE = /(https:\/\/(?:claude\.com|claude\.ai|console\.anthropic\.com)\/[^\s]*oauth[^\s]*)/i;
 
@@ -708,7 +691,7 @@ export function verbFrom(paneText) {
   const lines = String(paneText || '').replace(/\r/g, '').split('\n').slice(-12);
 
   for (let i = lines.length - 1; i >= 0; i--) {
-    const m = /^\s*[✻✽✶✳·∗*]\s*([A-Z][a-z]+)…/.exec(lines[i]);
+    const m = /^\s*[✻✽✶✳·∗*]\s*([A-Z][a-z]+)(?: [a-z]+)?…/.exec(lines[i]);
 
     if (m) {
       return m[1];
@@ -749,13 +732,17 @@ export function tokens(n) {
  * @param {boolean} input.attached   the tmux session exists
  * @param {boolean} input.alive      a claude process is running in it
  * @param {string} input.paneText    the pane's last lines
+ * @param {string} [input.cli]       which CLI holds the pane; claude's screen readers run for claude only
  * @param {number} [input.now]       ms
  * @returns {ChatState}
  */
 export function deriveState(input) {
   const {
-    entries = [], hook = null, attached = false, alive = false, paneText = '',
+    entries = [], hook = null, attached = false, alive = false, paneText: rawPane = '', cli = 'claude',
   } = input;
+  // claude's screen readers read claude's screens only: another CLI's pane is read by its own reader
+  // (agy-state.mjs), and its words read as claude's are a survey to dismiss or a dialog that is not.
+  const paneText = cli === 'claude' ? rawPane : '';
   const now = input.now || Date.now();
   const state = {
     phase:          'idle',
@@ -773,6 +760,13 @@ export function deriveState(input) {
     outputTokens:   0,
     lastEnd:        '',
     interrupted:    false,
+    screen:         '',
+    notice:         null,
+    limit:          null,
+    retry:          null,
+    compacting:     false,
+    update:         '',
+    context:        '',
   };
 
   // The facts that ride on the transcript whatever the phase is.
@@ -800,7 +794,7 @@ export function deriveState(input) {
       state.cost = {
         totalCostUSD: entry.totalCostUSD || 0, modelUsage: entry.modelUsage || {}, totalDuration: entry.totalDuration || 0,
       };
-    } else if (entry.type === 'PLANNER_RESPONSE') {
+    } else if (entry.type === 'PLANNER_RESPONSE' || entry.type === 'CHECKPOINT') {
       agyCost += agyStepCostUsd(entry);
     }
     if (isTurnStart(entry)) {
@@ -887,11 +881,64 @@ export function deriveState(input) {
     return state;
   }
 
+  const hookAt = hook?.at ? Date.parse(hook.at) : 0;
+  // What only the screen says: an API retry, a compaction, the resume after a usage limit.
+  const notices = paneNotices(paneText);
+
+  state.retry = notices.retry;
+  // The PreCompact hook with nothing after it, or the screen's "Compacting conversation…" while a
+  // turn is open. Not over a turn known to be over: a reply that quotes the spinner line just above
+  // the composer read as a compaction, and a finished conversation as Working (2026-11-26). A
+  // `/compact` typed after a turn has ended is the hook's to say.
+  const turnOver = lastStart <= lastEnd || ((hook?.event === 'Stop' || hook?.event === 'StopFailure') && hookAt >= (Date.parse(lastStartAt || '') || 0));
+
+  state.compacting = (hook?.event === 'PreCompact' && !!hookAt && now - hookAt < 10 * 60_000) || (notices.compacting && !turnOver);
+  state.update = notices.update;
+  state.context = notices.context;
+  state.limit = usageLimit(entries, notices, !!String(paneText || '').trim());
+
+  /*
+   * A dialog on the screen, in any phase.
+   *
+   * Read only while a Notification hook said one was up, a dialog was drawn for as long as that
+   * hook was the newest thing - and any line written after it (a parallel tool finishing, a
+   * subagent, a background task's notice) made it "spent": the chat said "Working" and the card
+   * went while the prompt still waited in the pane. And the dialogs that send no Notification at
+   * all - the folder trust dialog, the login method select, the rate-limit menu, a new MCP server -
+   * were never drawn. The screen is what is true now, so a dialog on it is waiting, whatever the
+   * hook last said; chat-dialog.mjs knows each one by its own words, and needs the composer gone.
+   */
+  const screen = screenDialog(paneText, now);
+
+  if (screen?.blocking) {
+    state.phase = 'waiting';
+    state.since = chatHookAsks(hook) && hook.at ? hook.at : (lastEndAt > lastStartAt ? lastEndAt : lastStartAt);
+    state.status = dialogStatus(screen);
+    state.screen = screen.type;
+
+    return state;
+  }
+  if (screen && !screen.blocking) {
+    // A survey or notice above a composer that still listens: drawn, but nothing is waiting.
+    state.screen = screen.type;
+  }
+  // A question drawn before the transcript has its call, with the composer gone.
+  const asking = askOnPane(paneText, now);
+
+  if (asking && !paneHasComposer(paneText)) {
+    state.phase = 'waiting';
+    state.since = hook?.at || lastStartAt;
+    state.status = 'Waiting for your answer';
+    state.screen = 'question';
+
+    return state;
+  }
+
   // claude said it is waiting - a permission prompt, a question the transcript has not caught
   // up with, an idle prompt - and nothing has started since. The Notification hook is the CLI
   // saying so directly, and it outranks the transcript's "a turn is open" for as long as no
-  // newer prompt has been submitted.
-  const hookAt = hook?.at ? Date.parse(hook.at) : 0;
+  // newer prompt has been submitted. Only the types that ask (hookAsks): the CLI also sends news
+  // as a Notification - a usage limit reset, a login - and that is not the person being waited on.
 
   const startMs = lastStartAt ? Date.parse(lastStartAt) : 0;
   const endMs = lastEndAt ? Date.parse(lastEndAt) : 0;
@@ -905,7 +952,12 @@ export function deriveState(input) {
     }
   }
 
-  if (hook?.event === 'Notification' && hookAt && hookAt >= startMs - 2000 && hookAt > endMs && hookAt >= activityMs - 2000) {
+  const asks = chatHookAsks(hook) || (hook?.event === 'Notification' && hook.notification === 'idle_prompt');
+
+  if (hook?.event === 'Notification' && !asks && hookAt && now - hookAt < NOTICE_MS) {
+    state.notice = { message: String(hook.message || ''), type: String(hook.notification || ''), at: hook.at };
+  }
+  if (asks && hookAt && hookAt >= startMs - 2000 && hookAt > endMs && hookAt >= activityMs - 2000) {
     // "Waiting for your input" is sent for an empty prompt *and* for a dialog left open a
     // minute - the CLI does not distinguish. The transcript does: a turn that has started and
     // not ended is a dialog inside a turn, which is "waiting", not "ready". Reading idle_prompt
@@ -920,7 +972,9 @@ export function deriveState(input) {
     }
     state.phase = 'waiting';
     state.since = hook.at;
-    state.status = hook.notification === 'idle_prompt' ? 'Claude is waiting for you in the terminal' : (hook.message || 'Claude is waiting for you in the terminal');
+    state.status = hook.event === 'PermissionRequest' ? 'Claude is asking for permission'
+      : hook.event === 'Elicitation' ? `${ hook.server ? `MCP server ${ hook.server }` : 'An MCP server' } is asking for input`
+      : hook.notification === 'idle_prompt' ? 'Claude is waiting for you in the terminal' : (hook.message || 'Claude is waiting for you in the terminal');
 
     return state;
   }
@@ -939,20 +993,30 @@ export function deriveState(input) {
       if (!lastStartAt || hookAt > startAt) {
         lastStartAt = hook.at;
       }
-    } else if (hook.event === 'Stop' && hookAt >= startAt) {
+    } else if ((hook.event === 'Stop' || hook.event === 'StopFailure') && hookAt >= startAt) {
       working = false;
     } else if (hook.event === 'Notification' && hook.notification === 'idle_prompt' && hookAt >= startAt) {
       working = false;
     }
   }
 
-  if (working) {
+  /*
+   * A compaction is work the transcript does not open a turn for: `/compact` is a command, and a
+   * message typed while it runs is lost (the box is not taking input), which the chat used to
+   * report as "the pane never took the message" after saying "Ready" for the minute it took.
+   */
+  if (working || state.compacting) {
     state.phase = 'working';
     state.since = lastStartAt;
-    state.verb = verbFrom(paneText) || 'Working';
+    state.verb = state.compacting ? 'Compacting' : (verbFrom(paneText) || 'Working');
     const elapsed = lastStartAt ? now - Date.parse(lastStartAt) : 0;
 
-    state.status = `${ state.verb } for ${ duration(elapsed) }${ state.outputTokens ? ` · ↓ ${ tokens(state.outputTokens) } tokens` : '' }`;
+    state.status = state.compacting ? 'Compacting the conversation…'
+      : `${ state.verb } for ${ duration(elapsed) }${ state.outputTokens ? ` · ↓ ${ tokens(state.outputTokens) } tokens` : '' }`;
+    if (state.retry) {
+      // An API error being retried: still working, but not making progress, and worth saying.
+      state.status += ` · ${ state.retry.error }, retrying${ state.retry.of ? ` (${ state.retry.attempt }/${ state.retry.of })` : '' } in ${ state.retry.inSeconds }s`;
+    }
 
     return state;
   }
@@ -960,6 +1024,9 @@ export function deriveState(input) {
   state.phase = 'idle';
   state.since = lastEndAt;
   state.status = state.interrupted ? 'Interrupted' : 'Ready';
+  if (state.limit) {
+    state.status = state.limit.auto && state.limit.resumeAt ? `Usage limit · continuing automatically at ${ state.limit.resumeAt }` : `Usage limit${ state.limit.resetsAt ? ` · resets ${ state.limit.resetsAt }` : '' }`;
+  }
   /*
    * Nothing is queued in a conversation that is not doing anything.
    *
@@ -1159,7 +1226,8 @@ export function promptRecords(entries, hook, queue = [], now = Date.now()) {
 
     if (entry.type === 'queue-operation' && entry.operation === 'enqueue') {
       records.push({ key: promptKey(entry.content), at });
-    } else if (entry.type === 'attachment' && entry.attachment?.type === 'queued_command') {
+    } else if (entry.type === 'attachment' && entry.attachment?.type === 'queued_command' && !['peer', 'coordinator'].includes(String(entry.attachment.origin?.kind || ''))) {
+      // Another session's message or a coordinator's is not one of the person's arriving.
       records.push({ key: promptKey(entry.attachment.prompt), at });
     } else if (isPromptEntry(entry) && !isCliPrompt(entry)) {
       records.push({ key: promptKey(textOf(entry)), at });

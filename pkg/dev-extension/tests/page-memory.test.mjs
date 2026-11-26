@@ -140,8 +140,12 @@ test('"Approved by" opens the approvals: each one\'s words or "No message", and 
 
   const modal = read('components/ApprovalDetails.vue');
 
-  assert.match(modal, /v-html="renderMd\(approval\.body\)"/);
+  // The whole review since 2026-11-26: its words drawn as every body is (recordings as players), and each
+  // thread it left drawn by the same card as everywhere else.
+  assert.match(modal, /:html="bodyHtml\(approval\.body\)"/);
   assert.match(modal, /No message\./);
-  assert.match(modal, /:href="approval\.url"[\s\S]*?Open the approval on GitHub/);
+  assert.match(modal, /:href="approval\.url"[\s\S]*?Open the \{\{ approval\.state === 'APPROVED' \? 'approval' : 'review' \}\} on GitHub/);
+  assert.match(modal, /<ThreadCard\s+v-for="t in approval\.threads"/);
+  assert.match(rail, /<ApprovalDetails[\s\S]{0,600}:pr="\(status && status\.pr\) \|\| 0"/);
   assert.match(read('reviews.ts'), /at: String\(r\.submitted_at \|\| ''\),/);
 });

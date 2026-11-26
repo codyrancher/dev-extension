@@ -128,7 +128,9 @@ test('the workspace page\'s strips are inline Sections, and the phone stylesheet
 
   assert.equal((rail.match(/<Section\n\s*(v-if="[^"]*"\n\s*)?boxed\n\s*inline\n\s*variant="label"/g) || []).length, 3, 'Actions, For review, Conversations on a phone');
   assert.match(rail, /title="Actions"\n\s*>\n\s*<(?:Row\b|component\n\s*:is="narrow \? 'Stack' : 'Row'")/, 'the Actions strip lays out its buttons in a Row (Stack on narrow)');
-  assert.match(template('components/WorkspaceTools.vue'), /<Section\n\s*boxed\n\s*inline\n\s*variant="label"\n\s*tone="raised"\n\s*title="Tools"/);
+  // No Tools strip (2026-11-26): the static site share is a chip in "For review", and nothing else of it is drawn.
+  assert.doesNotMatch(template('components/WorkspaceTools.vue'), /title="Tools"/);
+  assert.match(template('components/WorkspaceTools.vue'), /^<template>\n(?:\s*<!--[\s\S]*?-->\n)?\s*<UiChip\n\s*size="sm"\n\s*subtle\n\s*:selected="sharesEntry\.up"/);
 
   for (const file of ['components/WorkspaceRail.vue', 'components/WorkspaceTools.vue', 'design/mobile.css']) {
     assert.doesNotMatch(source(file), /group-label|came-back-label|workspace-tools__label|workspace-tools--inline/, file);

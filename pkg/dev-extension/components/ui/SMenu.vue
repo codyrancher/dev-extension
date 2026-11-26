@@ -89,6 +89,15 @@ export default {
     return { open: false };
   },
 
+  watch: {
+    open(now) {
+      if (now) {
+        // Once the popover has drawn the list, which is a tick and a placement after `open`.
+        this.$nextTick(() => setTimeout(() => this.menuRows()[0]?.focus({ preventScroll: true }), 0));
+      }
+    },
+  },
+
   computed: {
     rows() {
       return Array.isArray(this.items) ? this.items.filter((item) => item?.id || item?.divider) : [];
@@ -109,7 +118,41 @@ export default {
     },
 
     close() {
+      // Back to the control that opened it when the keyboard was in the list, which is otherwise
+      // taken from under it: the caret is where the person was, and a dialog's Tab starts from there.
+      const inside = this.menuRows().includes(document.activeElement);
+
       this.open = false;
+      if (inside) {
+        this.$el?.querySelector?.('button')?.focus?.({ preventScroll: true });
+      }
+    },
+
+    /** The rows a key can move to, in order: the list is teleported, so it is found through its popover. */
+    menuRows() {
+      const panel = this.$refs.popover?.$refs?.panel;
+
+      return panel ? [...panel.querySelectorAll('[role="menuitem"]:not([disabled]), [role="menuitemradio"]:not([disabled])')] : [];
+    },
+
+    /**
+     * The menu from the keyboard (WAI-ARIA's menu button): it opens with the first row focused, the
+     * arrows, Home and End move between rows, and Tab or Escape close it back to its control
+     * (DevPopover). Before this a menu opened over a dialog could not be reached at all: the list is
+     * teleported out of the dialog, and the dialog's Tab trap took focus straight back from it.
+     */
+    onListKey(event) {
+      const rows = this.menuRows();
+      const at = rows.indexOf(document.activeElement);
+      const to = {
+        ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1,
+      }[event.key];
+
+      if (to === undefined || !rows.length) {
+        return;
+      }
+      event.preventDefault();
+      rows[(to + rows.length) % rows.length].focus();
     },
 
     toggle() {
@@ -174,12 +217,16 @@ export default {
     </slot>
 
     <DevPopover
+      ref="popover"
       :open="open"
       :anchor="$el"
       :align="align === 'left' ? 'start' : 'end'"
       @close="close"
     >
-      <div class="s-menu__list">
+      <div
+        class="s-menu__list"
+        @keydown="onListKey"
+      >
         <template
           v-for="(item, i) in rows"
           :key="item.id || `d${ i }`"

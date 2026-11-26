@@ -55,7 +55,6 @@ test('Create Workspace is a dialog over the page, opened from anywhere, not a pa
   assert.equal(fs.existsSync(path.join(root, 'pages', 'CreateWorkspace.vue')), false);
   assert.doesNotMatch(source('routing/index.ts'), /CreateWorkspace|CREATE_ROUTE/);
   assert.doesNotMatch(source('config/constants.ts'), /CREATE_ROUTE|CREATE_PAGE/);
-  assert.match(source('components/DevSidebar.vue'), /create-label="New workspace"\n\s*@create="openCreateWorkspace\(\)"/, 'the nav\'s +');
   assert.match(source('pages/Workspaces.vue'), /@click="openCreate"/);
   const modal = source('components/CreateWorkspaceModal.vue');
 

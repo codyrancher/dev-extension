@@ -118,6 +118,31 @@ methods, which Chrome refuses ("Illegal invocation") and node allows (refactor-p
   tab of your own once the slot serves your build (below), else after the owner ships it, so say what you
   could not check. Services and the seed are never live: they change by shipping.
 
+## UI changes: component library & visual verification
+
+All UI in `pkg/dev-extension/` is composed from the component library in `pkg/dev-extension/ui/` (see
+`pkg/dev-extension/ui/README.md`).
+
+- **Use `ui/` primitives outside `ui/`.** Pages and feature components have no `<style>` blocks, no inline
+  `style` / `:style` or `class` / `:class`, and no raw HTML elements (`<div>`, `<span>`, `<button>`, `<a>`,
+  `<input>`, etc.). If a layout or visual need is missing, extend the general-purpose primitive in `ui/`
+  rather than working around it. Enforce with `node scripts/lint-ui.mjs` and
+  `node --test pkg/dev-extension/tests/ui-architecture.test.mjs`.
+- **Own responsive behavior inside `ui/` primitives.** New mobile/responsive rules (`@media (max-width: 760px)`)
+  belong in the `ui/` primitive that renders the layout (`AppShell`, `SplitLayout`, `Grid`, `DockPanel`,
+  `UiModal`, `UiStepper`, etc.) — do not add component-specific overrides to `design/mobile.css`, which is
+  reserved for Rancher shell overrides (`.sortable-table`, `.tabs`, `.growl-container`) and global touch-target
+  backstops.
+- **Visual verification gate (required before claiming a UI change is done).** Unit tests, lint, and a green
+  webpack build are not enough to declare a UI change finished:
+  1. Wait for `/live` (`state: "ok"`), then run `node e2e/visual-parity.mjs --route <affected-routes>` to
+     capture **both desktop (`1440×900`) and mobile (`390×844`)** screenshots on `?dev-channel=stable` vs
+     `?dev-channel=live` and enforce DOM invariants (no horizontal overflow, media fits container, mobile touch
+     targets ≥ 40px, modals fit viewport, zero page errors).
+  2. Open and inspect the captured screenshots side-by-side (stable vs live, desktop and mobile).
+  3. Explicitly check every **interactive / secondary state** your change touches: open dropdowns/popovers,
+     modals and stacked modals (modal-over-modal), embedded images/videos, and disabled/empty/error states.
+
 ## Rules
 
 - **Never run `scripts/publish-local.sh` or `scripts/install-local.sh` from a workspace.** They publish

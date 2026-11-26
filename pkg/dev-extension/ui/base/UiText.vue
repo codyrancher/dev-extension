@@ -49,6 +49,12 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /** Read by a screen reader and not drawn: a status line nobody needs to see (a role="status" region, say). */
+    srOnly: {
+      type:    Boolean,
+      default: false,
+    },
   },
 };
 </script>
@@ -61,7 +67,7 @@ export default {
       `ui-text--size-${ size }`,
       `ui-text--weight-${ weight }`,
       `ui-text--tone-${ tone }`,
-      { 'ui-text--mono': mono, 'ui-text--truncate': truncate, 'ui-text--nowrap': nowrap, 'ui-text--uppercase': uppercase },
+      { 'ui-text--mono': mono, 'ui-text--truncate': truncate, 'ui-text--nowrap': nowrap, 'ui-text--uppercase': uppercase, 'ui-text--sr-only': srOnly },
     ]"
   >
     <slot />
@@ -72,6 +78,18 @@ export default {
 .ui-text {
   margin:      0;
   line-height: 1.45;
+
+  &--sr-only {
+    position:    absolute;
+    width:       1px;
+    height:      1px;
+    margin:      -1px;
+    padding:     0;
+    overflow:    hidden;
+    clip:        rect(0 0 0 0);
+    white-space: nowrap;
+    border:      0;
+  }
 
   &--size-xs   { font-size: 11px; }
   &--size-sm   { font-size: 12px; }

@@ -74,8 +74,9 @@ answer_trust() {
       tmux send-keys -t "$TMUX_PANE" Enter
       return 0
     fi
-    # Past it: claude is at its prompt, or at work.
-    printf '%s' "$screen" | grep -q 'bypass permissions' && return 0
+    # Past it: claude is at its prompt, or at work - in any permission mode, whose footer all end
+    # in "shift+tab to cycle" ("bypass permissions" is only bypass mode's).
+    printf '%s' "$screen" | grep -qE 'bypass permissions|shift\+tab to cycle|\? for shortcuts' && return 0
   done
 }
 
@@ -131,6 +132,13 @@ FAILS=0
 # What this conversation was made to start with (launch-options.mjs), as shell.sh hands it over: the
 # model, the effort, and a permission mode in place of skipping every permission. Skipping stays
 # allowed under a mode, so shift+tab can still reach it; with no mode it is what every pane always ran.
+# A question (AskUserQuestion) waits for the person. claude submits whatever is answered once its
+# AFK timer runs out - a minute by default, with a countdown for the last twenty seconds - and judges
+# presence by the terminal's focus, which a detached pane never has. So every question asked in a
+# chat answered itself a minute later, with nobody having answered it; the chat exists to be the one
+# answering. A day, not "never": the CLI's timer is a setTimeout, which fires at once past 2^31 ms.
+export CLAUDE_AFK_TIMEOUT_MS=${CLAUDE_AFK_TIMEOUT_MS:-86400000}
+
 LAUNCH=(--dangerously-skip-permissions)
 if [ -n "${MC_MODE:-}" ] && [ "$MC_MODE" != bypassPermissions ]; then
   LAUNCH=(--allow-dangerously-skip-permissions --permission-mode "$MC_MODE")

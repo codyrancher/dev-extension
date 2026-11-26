@@ -1,0 +1,17 @@
+ ● I need one decision before I change the parser.
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ ☐ Approach
+
+ Which approach should the fix take?
+
+ ❯ 1. Patch the parser (Recommended)
+      Smallest change
+   2. Rewrite the reader
+      Bigger
+   3. Leave it
+      No change
+   4. Type something.
+   5. Chat about this
+
+ Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel

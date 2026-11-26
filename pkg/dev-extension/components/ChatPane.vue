@@ -36,10 +36,11 @@ import PodFileViewer from './PodFileViewer.vue';
 import DevDialog from './DevDialog.vue';
 import DevModal from './DevModal.vue';
 import MediaViewer from './focus/MediaViewer.vue';
+import ChatQuestion from './chat/ChatQuestion.vue';
 import ask from './ask';
 import './hljs-theme.scss';
 import {
-  Box, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiRichText, UiText, UiTextarea
+  Box, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiText, UiTextarea
 } from '../ui';
 
 /**
@@ -53,7 +54,7 @@ export default {
   name: 'ChatPane',
 
   components: {
-    Box, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiRichText, UiText, UiTextarea, PodFileViewer, DevDialog, DevModal, MediaViewer
+    Box, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiText, UiTextarea, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion
   },
 
   mixins: [ask],
@@ -202,6 +203,36 @@ export default {
      */
     isClaude() {
       return this.cli !== 'agy';
+    },
+
+    /**
+     * What the conversation's state says that is neither a dialog nor a phase: a usage limit (and
+     * when it carries on by itself), news the CLI sent as a Notification ("Usage limit reset —
+     * Claude is continuing your task"), an update waiting for a restart, an agy error or queue.
+     * A line above the composer, because it is about what happens next, not about what was said.
+     */
+    statusLine() {
+      const s = this.state || {};
+
+      if (s.limit) {
+        return s.limit.auto && s.limit.resumeAt
+          ? `${ s.limit.message || 'Usage limit reached' } · ${ this.agentName } continues automatically at ${ s.limit.resumeAt }`
+          : `${ s.limit.message || 'Usage limit reached' }`;
+      }
+      if (s.error && s.phase !== 'working') {
+        return s.error;
+      }
+      if (s.notice?.message) {
+        return s.notice.message;
+      }
+      if (s.agyWarning) {
+        return s.agyWarning;
+      }
+      if (s.agyQueued) {
+        return `${ s.agyQueued } in ${ this.agentName }'s queue`;
+      }
+
+      return s.update || s.context || '';
     },
 
     /** The menu is open while a name is still being typed and there is something to offer. */
@@ -869,9 +900,29 @@ export default {
         <UiChip
           size="xs"
           :selected="showAgents"
+          :aria-expanded="String(showAgents)"
+          data-testid="chat-subagents-toggle"
           @click="showAgents = !showAgents"
         >
-          {{ showAgents ? '▾' : '▸' }} {{ agents.length }} subagent{{ agents.length === 1 ? '' : 's' }}<template v-if="workingAgents"> · {{ workingAgents }} working</template>
+          <Row
+            gap="1"
+            align="center"
+          >
+            <UiDot
+              v-if="workingAgents"
+              size="sm"
+              tone="working"
+              pulse
+            />
+            <UiText size="xs">
+              {{ agents.length }} subagent{{ agents.length === 1 ? '' : 's' }}<template v-if="workingAgents"> · {{ workingAgents }} working</template>
+            </UiText>
+            <UiIcon
+              :name="showAgents ? 'icon-chevron-up' : 'icon-chevron-down'"
+              size="xs"
+              tone="muted"
+            />
+          </Row>
         </UiChip>
         <UiText
           v-if="view !== 'main'"
@@ -890,42 +941,102 @@ export default {
         </UiButton>
       </Row>
     </Box>
+    <!--
+      The subagents, one row each with what it is doing now: the ones at work first, lit and
+      moving, then the quiet ones. A row opens that subagent's transcript; the first goes back to
+      the main conversation (2026-11-26: it was a column of grey text that did not say which were
+      working).
+    -->
     <Box
       v-if="agents.length && showAgents"
       gutter
       pad="1"
       compact
     >
-      <Stack gap="1">
-        <UiMenuItem
-          v-for="a in agentRows"
-          :key="a.id"
-          :selected="view === a.id"
-          @click="show(a.id); showAgents = false"
-        >
-          <UiDot
-            size="xs"
-            :tone="a.working ? 'working' : 'muted'"
-            :pulse="a.working"
-          />
-          <UiText weight="medium">
-            {{ a.description }}
-          </UiText>
-          <UiText
-            size="xs"
-            tone="muted"
-            truncate
+      <Box
+        bordered
+        radius="card"
+        tone="raised"
+        pad="1"
+        data-testid="chat-subagents"
+      >
+        <Stack gap="1">
+          <UiNavItem
+            as="button"
+            :current="view === 'main'"
+            data-testid="chat-subagent-main"
+            @click="show('main'); showAgents = false"
           >
-            {{ a.last || (a.working ? 'working' : 'nothing said yet') }}
-          </UiText>
-          <UiText
-            size="xs"
-            tone="muted"
+            <template #glyph>
+              <UiIcon
+                name="icon-comment"
+                size="sm"
+                tone="muted"
+              />
+            </template>
+            <template #name>
+              <UiText
+                size="sm"
+                weight="semibold"
+              >
+                Main conversation
+              </UiText>
+            </template>
+          </UiNavItem>
+          <UiNavItem
+            v-for="a in agentRows"
+            :key="a.id"
+            as="button"
+            tall
+            :current="view === a.id"
+            data-testid="chat-subagent-row"
+            :data-working="String(a.working)"
+            @click="show(a.id); showAgents = false"
           >
-            {{ a.when }}
-          </UiText>
-        </UiMenuItem>
-      </Stack>
+            <template #glyph>
+              <UiDot
+                size="sm"
+                :tone="a.working ? 'working' : 'done'"
+                :pulse="a.working"
+              />
+            </template>
+            <template #name>
+              <UiText
+                size="sm"
+                weight="semibold"
+                truncate
+              >
+                {{ a.description }}
+              </UiText>
+            </template>
+            <template #detail>
+              <UiText
+                size="xs"
+                tone="muted"
+                truncate
+              >
+                {{ a.last || (a.working ? 'Starting…' : 'Nothing said yet') }}
+              </UiText>
+            </template>
+            <template #trail>
+              <UiBadge
+                size="xs"
+                :tone="a.working ? 'working' : 'muted'"
+              >
+                {{ a.working ? 'Working' : 'Idle' }}
+              </UiBadge>
+              <UiText
+                v-if="a.when"
+                size="xs"
+                tone="muted"
+                nowrap
+              >
+                {{ a.when }}
+              </UiText>
+            </template>
+          </UiNavItem>
+        </Stack>
+      </Box>
     </Box>
 
     <slot
@@ -986,8 +1097,8 @@ export default {
             >
               <Box
                 :pad="msgPad"
-                :tone="m.role === 'user' ? (look.bubbles ? 'accent' : 'transparent') : m.role === 'summary' ? 'warning' : m.role === 'assistant' ? 'subtle' : 'transparent'"
-                :bordered="m.role === 'user' ? !!look.bubbles : (m.role === 'assistant' || m.role === 'summary')"
+                :tone="m.role === 'user' ? (look.bubbles ? 'accent' : 'transparent') : m.role === 'summary' ? 'warning' : m.role === 'assistant' ? 'subtle' : (m.tone === 'error' || m.tone === 'warning') ? 'warning' : 'transparent'"
+                :bordered="m.role === 'user' ? !!look.bubbles : (m.role === 'assistant' || m.role === 'summary' || m.tone === 'error' || m.tone === 'warning')"
                 :border-style="m.queued ? 'dashed' : 'solid'"
                 :indent="m.role === 'user' && look.bubbles ? 'start' : 'none'"
                 radius="card"
@@ -1003,10 +1114,10 @@ export default {
                     <UiText
                       size="xs"
                       weight="semibold"
-                      tone="muted"
+                      :tone="m.tone === 'error' ? 'error' : m.tone === 'warning' ? 'attention' : 'muted'"
                       uppercase
                     >
-                      {{ m.role === 'user' ? 'You' : m.role === 'summary' ? 'Summary' : m.role === 'note' ? `${ agentName } Code` : agentName }}
+                      {{ m.role === 'user' ? 'You' : m.role === 'summary' ? 'Summary' : m.role === 'note' ? (m.tone === 'error' ? 'Error' : isClaude ? 'Claude Code' : agentName) : agentName }}
                     </UiText>
                     <UiText
                       v-if="look.times || m.failed || m.queued || m.inQueue"
@@ -1334,6 +1445,28 @@ export default {
                     :size="richSize"
                     :mono="m.role === 'note'"
                   />
+                  <!-- What a note carries under its line: a background agent's report, a command's output. -->
+                  <UiDisclosure
+                    v-if="m.role === 'note' && m.detail"
+                    :open="thoughtOpen(`detail:${ m.key }`)"
+                    @toggle="toggleThought(`detail:${ m.key }`)"
+                  >
+                    <template #summary>
+                      <UiText
+                        size="xs"
+                        tone="muted"
+                      >
+                        Details
+                      </UiText>
+                    </template>
+                    <UiCode
+                      block
+                      wrap
+                      max-height="320px"
+                    >
+                      {{ m.detail }}
+                    </UiCode>
+                  </UiDisclosure>
                   <UiRichText
                     v-else-if="m.role === 'user'"
                     :html="m.html"
@@ -1393,6 +1526,36 @@ export default {
               Stop
             </UiButton>
           </Row>
+          <!--
+            A subagent at work, said the way claude's own work is: claude can be idle, waiting on
+            them, while the only sign anything was happening was a count in the chip up top (2026-11-26).
+          -->
+          <Row
+            v-for="a in (view === 'main' ? agentRows.filter((row) => row.working) : [])"
+            :key="`working-${ a.id }`"
+            gap="2"
+            align="center"
+            data-testid="chat-subagent-working"
+          >
+            <UiDot
+              tone="working"
+              pulse
+            />
+            <UiText
+              size="sm"
+              tone="muted"
+              truncate
+            >
+              {{ a.description || 'A subagent' }}<template v-if="a.last">: {{ a.last }}</template>
+            </UiText>
+            <UiButton
+              variant="link"
+              size="small"
+              @click="show(a.id)"
+            >
+              View
+            </UiButton>
+          </Row>
         </Stack>
       </Box>
     </slot>
@@ -1439,156 +1602,56 @@ export default {
     />
 
     <Box
+      v-if="statusLine"
+      gutter
+      pad="1"
+      compact
+    >
+      <Box
+        pad="2"
+        :tone="state.limit || state.error ? 'warning' : 'subtle'"
+        bordered
+        radius="ctl"
+        data-testid="chat-status-line"
+      >
+        <Row
+          gap="2"
+          align="center"
+          wrap
+        >
+          <UiText size="xs">
+            {{ statusLine }}
+          </UiText>
+          <Spacer />
+          <UiChip
+            v-if="state.limit && state.limit.auto"
+            size="xs"
+            title="Escape, which is how the terminal cancels the automatic resume"
+            @click="cancelResume"
+          >
+            Don't continue automatically
+          </UiChip>
+        </Row>
+      </Box>
+    </Box>
+
+    <!--
+      What the pane is asking: one renderer for every dialog, the Focus bar's and this drawer's
+      (components/chat/ChatQuestion.vue). What a choice presses is the conversation's business.
+    -->
+    <Box
       v-if="pane.dialog"
       gutter
       pad="2"
       compact
     >
-      <Box
-        pad="3"
-        tone="raised"
-        bordered
-        radius="card"
-      >
-        <Stack gap="2">
-          <Row
-            v-if="pane.dialog.header || pane.dialog.step"
-            gap="2"
-            align="center"
-          >
-            <UiBadge
-              v-if="pane.dialog.step"
-              size="xs"
-              tone="accent"
-            >
-              {{ pane.dialog.kind === 'review' ? `All ${ pane.dialog.step.of } answered` : `Question ${ pane.dialog.step.at } of ${ pane.dialog.step.of }` }}
-            </UiBadge>
-            <UiText
-              v-if="pane.dialog.header"
-              weight="semibold"
-            >
-              {{ pane.dialog.header }}
-            </UiText>
-          </Row>
-          <UiCode
-            v-if="pane.dialog.prompt"
-            block
-            wrap
-            max-height="180px"
-          >
-            {{ pane.dialog.prompt }}
-          </UiCode>
-          <Stack
-            v-if="pane.dialog.kind === 'review'"
-            gap="1"
-          >
-            <Row
-              v-for="(a, i) in pane.dialog.answers"
-              :key="i"
-              gap="2"
-            >
-              <UiText
-                size="sm"
-                weight="medium"
-              >
-                {{ a.question }}
-              </UiText>
-              <UiText
-                size="sm"
-                tone="muted"
-              >
-                {{ a.answer || 'answered in the terminal' }}
-              </UiText>
-            </Row>
-          </Stack>
-          <Row
-            v-if="pane.dialog.kind === 'options' || pane.dialog.kind === 'yes-no' || pane.dialog.kind === 'review'"
-            gap="2"
-            wrap
-          >
-            <UiChip
-              v-for="o in pane.dialog.options"
-              :key="o.key"
-              size="sm"
-              :selected="!!o.selected"
-              :title="o.description || ''"
-              :aria-pressed="pane.dialog.press === 'toggle' ? String(o.selected) : null"
-              @click="choose(o)"
-            >
-              <UiText
-                v-if="pane.dialog.kind !== 'review'"
-                size="xs"
-                mono
-              >
-                {{ pane.dialog.press === 'toggle' ? (o.selected ? '☑' : '☐') : o.key }}
-              </UiText>
-              <UiText size="sm">
-                {{ o.label }}
-              </UiText>
-              <UiText
-                v-if="o.description"
-                size="xs"
-                tone="muted"
-              >
-                {{ o.description }}
-              </UiText>
-            </UiChip>
-            <UiButton
-              v-if="pane.dialog.next"
-              variant="primary"
-              size="small"
-              @click="nextQuestion"
-            >
-              {{ pane.dialog.next }} →
-            </UiButton>
-            <UiText
-              v-if="!pane.dialog.options.length"
-              size="xs"
-              tone="muted"
-            >
-              The choices are in the terminal; they show here once they are on its screen.
-            </UiText>
-          </Row>
-          <UiText
-            v-if="pane.dialog.reply"
-            as="p"
-            size="xs"
-            tone="muted"
-          >
-            {{ pane.dialog.reply === 'feedback' ? 'Or type below what should change and send it.' : `Or type below to answer in your own words: ${ agentName } is told you want to talk it over, and gets your message.` }}
-          </UiText>
-          <Stack
-            v-if="pane.dialog.kind === 'login' || pane.dialog.kind === 'code'"
-            gap="2"
-          >
-            <UiLink
-              v-if="pane.dialog.url"
-              :href="pane.dialog.url"
-              external
-            >
-              Open the sign-in page
-            </UiLink>
-            <Row
-              gap="2"
-              align="center"
-            >
-              <UiInput
-                v-model="code"
-                type="text"
-                placeholder="Paste the code here"
-                @keydown.enter.prevent="submitCode"
-              />
-              <UiButton
-                variant="primary"
-                size="small"
-                @click="submitCode"
-              >
-                Send
-              </UiButton>
-            </Row>
-          </Stack>
-        </Stack>
-      </Box>
+      <ChatQuestion
+        :dialog="pane.dialog"
+        :agent="agentName"
+        @choose="choose"
+        @next="nextQuestion"
+        @code="(text) => { code = text; submitCode(); }"
+      />
     </Box>
 
     <Box

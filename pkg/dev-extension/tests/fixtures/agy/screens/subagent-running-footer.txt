@@ -1,0 +1,8 @@
+# fixture: parent turn ended while a subagent runs (real capture 2026-11-26, 1.5.17 process, sanitized)
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+  ● Agent(self: Pre-existing Master Check)  Running command · 1m37s
+────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                    auto · Gemini 4 Neon · medium · 1 subagent(s)

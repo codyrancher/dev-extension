@@ -606,9 +606,12 @@ export async function typeIntoConversation(id: string, text: string): Promise<st
   return String(typed?.said || '');
 }
 
-/** Keys pressed in a conversation's pane: names tmux knows (Escape, Enter, Left) or literal strings. */
-export async function pressConversationKeys(id: string, keys: string[]): Promise<void> {
-  await conversationApi(conversationPath(id, '/keys'), { method: 'POST', body: JSON.stringify({ keys }), timeoutMs: PANE_CALL_MS });
+/**
+ * Keys pressed in a conversation's pane: names tmux knows (Escape, Enter, Left) or literal strings.
+ * `literal` types each string as it is (`tmux send-keys -l`), so a word that names a key is typed.
+ */
+export async function pressConversationKeys(id: string, keys: string[], how: { literal?: boolean } = {}): Promise<void> {
+  await conversationApi(conversationPath(id, '/keys'), { method: 'POST', body: JSON.stringify(how.literal ? { keys, literal: true } : { keys }), timeoutMs: PANE_CALL_MS });
 }
 
 /** The reads dev-api makes in a pane's place: see GET /conversations/{id}/read in its OpenAPI document. */

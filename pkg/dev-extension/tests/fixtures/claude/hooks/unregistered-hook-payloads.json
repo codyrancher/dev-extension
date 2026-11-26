@@ -1,0 +1,11 @@
+{
+  "_note": "Payload shapes of hook events the extension does NOT register, read from the 2.1.332 bundle (hookInput construction). Common fields (session_id, transcript_path, cwd, permission_mode) omitted.",
+  "PermissionRequest": { "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": { "command": "rm -rf \"$DIR\"/" }, "permission_suggestions": [] },
+  "StopFailure": { "hook_event_name": "StopFailure", "error": "rate_limit", "error_details": "…", "last_assistant_message": "You've hit your session limit · resets 7:20pm (UTC)" },
+  "Elicitation": { "hook_event_name": "Elicitation", "mcp_server_name": "figma", "message": "Which file should be opened?", "mode": "form", "url": null, "elicitation_id": "…", "requested_schema": { "type": "object", "properties": {} } },
+  "ElicitationResult": { "hook_event_name": "ElicitationResult", "mcp_server_name": "figma", "action": "accept", "content": {} },
+  "PreCompact": { "hook_event_name": "PreCompact", "trigger": "auto", "custom_instructions": "" },
+  "PostCompact": { "hook_event_name": "PostCompact" },
+  "MessageDisplay": { "hook_event_name": "MessageDisplay", "turn_id": "…", "message_id": "…", "index": 0, "final": false, "delta": "newly completed lines" },
+  "Notification": { "hook_event_name": "Notification", "message": "Claude needs your permission", "title": "…", "notification_type": "one of: permission_prompt idle_prompt auth_success elicitation_dialog agent_needs_input agent_completed elicitation_url_dialog worker_permission_prompt push_notification computer_use_enter computer_use_exit quota_auto_resume_fired quota_auto_resume_stale quota_auto_resume_disabled model_refusal_fallback auth_storage_failure plugin_notification" }
+}

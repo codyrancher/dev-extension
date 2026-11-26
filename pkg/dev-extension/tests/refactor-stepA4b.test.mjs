@@ -1092,6 +1092,8 @@ const ALLOWED = {
   'chat-conversation.ts':       {
     run: ['podExecOnce'], keys: ['run'], say: ['run'], wake: ['run'], echoTerminal: ['run'], readMcp: ['run'], toggleThinking: ['run'], readAbout: ['run'],
     readFiles: ['run'], attachImage: ['run'], readChat: ['run'], runRead: ['run'], start: ['podExecOnce'], mediaTarget: ['podExecOnce'],
+    // A dialog's choice is decided against the screen as it is now, and an answer's own words typed (2026-11-26).
+    screenNow: ['run'], typeText: ['run'],
   },
   // Not yet given a step: the file explorer's and the file viewer's listings and reads (also the
   // chat's thumbnails), and the tools in a workspace's own pod. And an image pasted into a terminal

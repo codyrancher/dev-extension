@@ -163,13 +163,21 @@ test('the menus are SMenu on DevPopover; the pop-out is a DevModal', () => {
   assert.doesNotMatch(popout, /addEventListener\('keydown'/);
 });
 
-test('one zoom: the viewers use ZoomStage and none zooms on its own', () => {
+test('one zoom: the viewers use UiZoomStage and none zooms on its own', () => {
   for (const file of ['components/focus/MediaViewer.vue', 'components/pr/ArtifactViewer.vue', 'components/PodFileViewer.vue']) {
     const text = source(file);
 
-    assert.match(text, /<ZoomStage\b/, file);
+    assert.match(text, /<UiZoomStage\b/, file);
     assert.doesNotMatch(text, /@wheel=|onWheel/, file);
   }
+  // Its styles are what fit the picture and let it zoom and pan: the 0.3.861 migration dropped them (2026-11-26).
+  const stage = source('ui/base/UiZoomStage.vue');
+
+  assert.equal(fs.existsSync(path.join(root, 'components', 'ZoomStage.vue')), false, 'one copy, in the library');
+  assert.match(stage, /overflow:\s+hidden;/);
+  assert.match(stage, /touch-action:\s+none;/);
+  assert.match(stage, /max-width:\s+100%;\n\s+max-height:\s+100%;/, 'opens fitted');
+  assert.match(stage, /:style="moved"/);
   // Strata's image and a chat's picture open in the one viewer, keeping Strata's test id.
   assert.match(source('components/strata/NoteEditor.vue'), /<MediaViewer[\s\S]{0,80}testid="strata-image-viewer"/);
   assert.match(source('components/ChatPane.vue'), /<MediaViewer\b/);

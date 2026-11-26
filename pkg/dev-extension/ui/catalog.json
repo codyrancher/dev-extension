@@ -21,7 +21,7 @@
     "Box": {
       "source": "ui/layout/Box.vue",
       "purpose": "Generic padded, bordered, surfaced, or scrollable container",
-      "props": ["as", "pad", "flushTop", "gutter", "clearance", "tone", "bordered", "radius", "fill", "scroll", "inset", "maxWidth", "maxHeight", "sheet", "center", "viewport", "backdrop", "elevated"],
+      "props": ["as", "pad", "flushTop", "gutter", "clearance", "tone", "bordered", "radius", "fill", "scroll", "inset", "minWidth", "maxWidth", "maxHeight", "sheet", "center", "viewport", "backdrop", "elevated"],
       "replaces": ["div", "section", "article", "aside", "main", "nav", "form"]
     },
     "Spacer": {
@@ -87,7 +87,7 @@
     "UiText": {
       "source": "ui/base/UiText.vue",
       "purpose": "Body, caption, or monospace text on shared size and tone tokens",
-      "props": ["as", "size", "weight", "tone", "mono", "truncate", "nowrap", "uppercase"],
+      "props": ["as", "size", "weight", "tone", "mono", "truncate", "nowrap", "uppercase", "srOnly"],
       "replaces": ["span", "p", "small", "strong", "em"]
     },
     "UiHeading": {
@@ -110,8 +110,8 @@
     },
     "UiIconButton": {
       "source": "ui/base/UiIconButton.vue",
-      "purpose": "Accessible square icon-only button or router-link",
-      "props": ["icon", "ariaLabel", "to", "size", "tone", "active", "disabled"],
+      "purpose": "Accessible square icon-only button, router-link or external link",
+      "props": ["icon", "ariaLabel", "to", "href", "size", "tone", "active", "bleed", "disabled"],
       "slots": ["default"],
       "replaces": ["button (icon-only)"]
     },
@@ -164,6 +164,21 @@
       "props": ["block"],
       "replaces": ["code", "pre"]
     },
+    "UiZoomStage": {
+      "source": "ui/base/UiZoomStage.vue",
+      "purpose": "A picture fitted to its box that zooms (wheel, pinch, double-click) and pans (drag)",
+      "props": [],
+      "events": ["zoom", "tap"],
+      "slots": ["default"],
+      "replaces": ["div.zoom-stage"]
+    },
+    "UiCopyText": {
+      "source": "ui/base/UiCopyText.vue",
+      "purpose": "Text that copies itself when pressed, with no box of its own",
+      "props": ["text", "mono", "label"],
+      "events": ["copied"],
+      "replaces": ["button (copy to clipboard)"]
+    },
     "UiField": {
       "source": "ui/base/UiField.vue",
       "purpose": "Form field wrapper with label, hint, and error",
@@ -199,6 +214,13 @@
       "purpose": "Individual tab panel wrapping @shell/components/Tabbed/Tab",
       "props": ["name", "label", "weight"],
       "replaces": ["Tab"]
+    },
+    "UiTabBar": {
+      "source": "ui/base/UiTabBar.vue",
+      "purpose": "Accessible tab strip with counts that only switches (v-model); the caller draws the panel, and nothing touches the URL",
+      "props": ["modelValue", "tabs", "ariaLabel", "idPrefix"],
+      "events": ["update:modelValue"],
+      "replaces": ["div[role=tablist]", "Tabbed inside a dialog"]
     },
     "UiChip": {
       "source": "ui/base/UiChip.vue",
@@ -239,7 +261,7 @@
     "UiProgressBar": {
       "source": "ui/base/UiProgressBar.vue",
       "purpose": "Linear progress bar or labeled compact resource meter on accent/status tokens",
-      "props": ["value", "max", "tone", "label", "valueText", "compact"],
+      "props": ["value", "max", "tone", "label", "valueText", "valueWidth", "compact"],
       "replaces": ["progress", "div.progress", "div.meter"]
     },
     "UiRichText": {
@@ -287,7 +309,7 @@
     "UiPopover": {
       "source": "components/DevPopover.vue",
       "purpose": "Anchored floating popover",
-      "props": ["open", "anchor"],
+      "props": ["open", "anchor", "pointer"],
       "replaces": ["div.popover"]
     },
     "UiSplitButton": {
@@ -299,7 +321,7 @@
     "UiNavItem": {
       "source": "ui/base/UiNavItem.vue",
       "purpose": "Borderless navigation or list row with glyph, name, optional detail line, and trailing slot",
-      "props": ["as", "to", "tall", "current"],
+      "props": ["as", "to", "tall", "current", "hint", "compact"],
       "slots": ["glyph", "name", "detail", "trail"],
       "replaces": ["a.nav-row", "button.nav-row", "div.nav-row"]
     },

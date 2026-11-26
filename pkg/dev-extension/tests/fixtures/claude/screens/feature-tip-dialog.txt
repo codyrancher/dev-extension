@@ -1,0 +1,7 @@
+ ● One-off /ask questions now cost more
+   1: Learn more   2: Know this already   0: Dismiss
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

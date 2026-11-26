@@ -1,0 +1,10 @@
+# fixture: bottom line variants. REAL = captured from a live pane; DOC = wording from agy's changelog/docs/binary, not captured.
+REAL  ? for shortcuts                                    auto · Gemini 4 Neon · medium
+REAL  esc to cancel                                      auto · Gemini 4 Argon · medium
+REAL  ? for shortcuts               auto · Gemini 4 Neon · medium · 1 task(s) · /tasks
+REAL  ? for shortcuts                    auto · Gemini 4 Neon · medium · 1 subagent(s)
+DOC   ? for shortcuts                                    GPT-OSS 120B            (single-effort model: no effort badge, changelog 1.2.x "effort badge ... for models that expose multiple effort variants")
+DOC   ? for shortcuts                       plan · Gemini 4 Neon · medium         (mode prefix: auto|plan|accept-edits; none in default)
+DOC   AI: Out of credits  (red, only with AI credits on and balance shown; 1.5.12/1.5.14 fixes)
+DOC   status line above prompt while working: "Thinking... 12s" / "Running command... 18s" / "Model unavailable (attempt 2/10), retrying in 12s" / "Compacting conversation..." / "N/M steps" + checklist (⋮ N earlier / ⋮ N more)
+DOC   "Interrupted" hint after Esc; "Message not sent: canceled before it was sent"

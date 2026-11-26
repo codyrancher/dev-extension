@@ -10,6 +10,7 @@
 // Inlined into server.mjs by gen-dev-api.mjs, so every top-level name here is in the server's
 // scope: they all start with `agentsListing`/`AGENTS_LISTING`.
 import { isConversationId, conversationProject } from '../conversation-id.mjs';
+import { hookAsks } from '../agent-activity.mjs';
 
 /**
  * The whole list is read at least this often, stream or no stream.
@@ -95,10 +96,10 @@ export function agentsListingUnseen(before, row, state) {
     return none;
   }
   const ended = (s) => s === 'idle' || s === 'finished';
-  const asked = row.event === 'Notification' && !!row.notification && row.notification !== 'idle_prompt';
+  const asked = hookAsks(row);
 
   return {
-    stops: row.event === 'Stop' && ended(before.state) && ended(state) ? 1 : 0,
+    stops: (row.event === 'Stop' || row.event === 'StopFailure') && ended(before.state) && ended(state) ? 1 : 0,
     asks:  asked && before.state === 'input' && state === 'input' ? 1 : 0,
   };
 }

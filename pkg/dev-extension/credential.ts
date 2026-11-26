@@ -30,6 +30,7 @@ import { devFetch } from './api';
 import { notePageWrite } from './page-calls';
 import { uiAggKubePath, uiAggKubeWriteOr } from './ui-aggregator-write.mjs';
 import { UI_AGG_AGENT_CREDENTIALS } from './ui-aggregator-api/names.mjs';
+import { readKept, writeKept } from './page-memory.mjs';
 
 /** The Secret the pod reads, in `dev-agents` beside it. One object, replaced, rather than one per person or per pane. */
 export const AGENT_CREDENTIAL_SECRET = 'agent-credential';
@@ -54,6 +55,32 @@ interface MintedToken {
   id: string;
   /** Who it acts as. */
   userId: string;
+  /** When Rancher made it, in ms: what tells a newer token from an older one. */
+  createdTS: number;
+}
+
+/**
+ * How long a page load leaves the pod on this browser's last mint (2026-11-26).
+ *
+ * Every Dev page mounts the drawer's list, and its refresh minted a token and revoked every
+ * other one each time. Two tabs loading together - a restored session, or a screenshot tab
+ * beside the person's - each revoked the other's, and whichever wrote the Secret last could
+ * be one the other had just revoked: the pod held a dead credential until somebody opened the
+ * panel. A page load now mints only when this browser has not in the last half hour; opening
+ * the panel still always does (`force`).
+ */
+const REMINT_AFTER_MS = 30 * 60 * 1000;
+const MINTED_KEY = 'agent-credential-minted';
+
+/** This browser's last mint (or the start of one in another tab), as `{ at, userId }`. */
+function lastMint(): { at: number; userId: string } | null {
+  try {
+    const kept = JSON.parse(readKept(MINTED_KEY) || 'null');
+
+    return kept && Number.isFinite(kept.at) ? { at: kept.at, userId: String(kept.userId || '') } : null;
+  } catch {
+    return null;
+  }
 }
 
 function secretPath(): string {
@@ -81,7 +108,9 @@ async function mintToken(): Promise<MintedToken> {
     throw new Error('Rancher created a token but did not return its value, so there is nothing to give the agent.');
   }
 
-  return { token: created.token, id: created.id, userId: created.userId || '' };
+  return {
+    token: created.token, id: created.id, userId: created.userId || '', createdTS: Number(created.createdTS) || Date.now(),
+  };
 }
 
 /**
@@ -100,17 +129,22 @@ async function mintToken(): Promise<MintedToken> {
  * It never fails loudly. A tidy-up that could not run is a token to clear next time, not a
  * reason to refuse somebody a terminal.
  */
-async function revokeOthers(minted: MintedToken): Promise<void> {
+async function revokeOthers(minted: MintedToken): Promise<string[]> {
   const listing = await devFetch('/v3/tokens').catch(() => null);
+  // Only the ones made before this one: a newer token is another tab's, mid-way through the
+  // same steps, and revoking it is how two tabs used to leave the pod with a dead credential.
   const stale = (listing?.data || []).filter((token: any) => (
     token?.description === TOKEN_DESCRIPTION &&
     token?.userId === minted.userId &&
-    token?.id !== minted.id
+    token?.id !== minted.id &&
+    (Number(token?.createdTS) || 0) < minted.createdTS
   ));
 
   await Promise.all(stale.map((token: any) => (
     devFetch(`/v3/tokens/${ token.id }`, { method: 'DELETE' }).catch(() => null)
   )));
+
+  return stale.map((token: any) => String(token.id));
 }
 
 function secretBody(minted: MintedToken): Record<string, unknown> {
@@ -195,14 +229,31 @@ function replaceSecret(minted: MintedToken, resourceVersion: string): Promise<un
  * "there is a token here", which is not the question - the question is whether it still works,
  * and the cheapest honest answer to that is a fresh one.
  */
-export async function ensureAgentCredential(): Promise<string> {
+export async function ensureAgentCredential({ force = false }: { force?: boolean } = {}): Promise<string> {
+  const last = lastMint();
+
+  if (!force && last && Date.now() - last.at < REMINT_AFTER_MS) {
+    return last.userId;
+  }
+  // Said before the mint, so a second tab loading in the same moment sees it and leaves this one to it.
+  writeKept(MINTED_KEY, JSON.stringify({ at: Date.now(), userId: last?.userId || '' }));
   const minted = await mintToken();
 
   await writeSecret(minted);
 
   // After the new one is in place, so a failure here leaves the agent working with a spare
   // token rather than leaves it with none.
-  await revokeOthers(minted);
+  const revoked = await revokeOthers(minted);
+
+  // An older tab may have written its token over ours after we wrote, and that token is one we
+  // have just revoked: put ours back, so the pod is never left holding a dead one.
+  const held = await devFetch(secretPath()).catch(() => null);
+  const heldId = held?.data?.tokenId ? atob(held.data.tokenId) : '';
+
+  if (heldId && heldId !== minted.id && revoked.includes(heldId)) {
+    await writeSecret(minted);
+  }
+  writeKept(MINTED_KEY, JSON.stringify({ at: Date.now(), userId: minted.userId }));
 
   return minted.userId;
 }

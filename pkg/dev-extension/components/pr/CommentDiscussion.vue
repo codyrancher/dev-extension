@@ -1,31 +1,23 @@
 <script>
 // Inline discussion of one thing on the page: a finding, a reply of yours, a thread on GitHub, a few
-// selected lines, or a Jira bug's conclusion. The chat onto a conversation scoped to that one
-// thing, opened as soon as Discuss is pressed - and the one discussion panel the product has, so a
-// finding, a pull request's thread and a triage conclusion are talked over in exactly the same way.
+// selected lines, or a Jira bug's conclusion - as CodeDiscussion (components/code), the one discussion
+// panel, so a finding, a pull request's thread, a triage conclusion and a run of lines in a diff are
+// all talked over in exactly the same way.
 //
-// What the agent needs to know - the comment, the file and line, the routes it may use - is given
-// to it quietly (startDiscussion stages it; the pane's hook hands it over with the first prompt),
-// so the chat begins with the person's own first message rather than with a paragraph of context
-// they never wrote. There used to be an opener box here first, which was the only way to say
-// something before that paragraph went in; with the paragraph gone, the chat's own box is it.
+// What is here is only what a comment's discussion is: what it is called, what the header says it is
+// about, and what the agent is told before the person says anything (the comment, the file and line,
+// the routes it may use, given quietly). The pane, the reattaching, and the phone's full-screen sheet
+// with its back gesture are CodeDiscussion's.
 //
-// The harness ran these in its own container; here each is a conversation in the workspace,
-// namespaced like the rest (see conversations.ts) so the Studio's drawer never lists it, and
-// drawn by the Studio's own pane (StudioTerminal). Self-contained so several can run side by
-// side under different comments. The conversation persists in the agent pod; the panel above
-// remembers which conversation belongs to which comment, so closing and reopening reattaches.
-import { focusConversation } from '../../chat-focus';
-import {
-  Box, Row, Spacer, Stack, UiBanner, UiModal, UiText
-} from '../../ui';
-import StudioTerminal from '../StudioTerminal.vue';
-import PrButton from './PrButton.vue';
-import {
-  startDiscussion, startConclusionDiscussion, discussPrompt, linesPrompt, DEFAULT_REPO
-} from '../../reviews';
-import { paneCommand, listConversations } from '../../conversations';
-import { isNarrow, onNarrowChange } from '../../design/narrow';
+// The title is load-bearing. It is the only part of a discussion that survives a reload, and the rail
+// and the pull request view find which comment a conversation is about by reading it back:
+// `Discuss comment|reply|draft|thread #<id>` for a comment (see `title`), the file's path and lines
+// for a run of lines (branch-review.mjs, discussionTitle and parseDiscussionTitle), and the bug for a
+// Jira conclusion, which is one conversation per bug, picked up again rather than started twice.
+import CodeDiscussion from '../code/CodeDiscussion.vue';
+import { Box } from '../../ui';
+import { discussPrompt, linesPrompt, conclusionPrompt, DEFAULT_REPO } from '../../reviews';
+import { discussionTitle } from '../../branch-review.mjs';
 
 /*
  * When the person last pressed anything. A discussion that mounts right after a press was asked for -
@@ -43,9 +35,7 @@ if (typeof window !== 'undefined') {
 export default {
   name: 'CommentDiscussion',
 
-  components: {
-    Box, Row, Spacer, Stack, UiBanner, UiModal, UiText, StudioTerminal, PrButton
-  },
+  components: { Box, CodeDiscussion },
 
   emits: ['close', 'session'],
 
@@ -97,30 +87,32 @@ export default {
       type:    String,
       default: '',
     },
-    /** A conversation already opened for this comment - reattach rather than ask for an opener. */
+    /** A conversation already opened for this comment - reattach rather than start another. */
     session: {
       type:    String,
       default: '',
     },
+    /**
+     * Whether it was opened by a press, from a parent that knows: on a phone that puts its sheet up.
+     * Left out, it is guessed from the last press, which the press that opened a whole view of
+     * discussions also is - so a parent that opens several at once says which were asked for.
+     */
+    raise: {
+      type:    Boolean,
+      default: null,
+    },
   },
 
   data() {
-    return {
-      draft:    this.initialMessage || '',
-      starting: false,
-      error:    '',
-      current:  this.session || '',
-      state:    '',
-      /** Phone-width, where the discussion is a sheet over the page rather than a box under the comment. */
-      narrow:   isNarrow(),
-      /** On a phone, whether the sheet is up; with it down the discussion is a row that opens it. */
-      sheet:    false,
-      /** Whether the sheet put an entry in history, so the phone's back gesture takes it down. */
-      sheetInHistory: false,
-    };
+    // Decided once, as it mounts: whether it was opened by a press just now.
+    return { pressed: this.raise === null ? Date.now() - lastPress < 1500 : this.raise };
   },
 
   computed: {
+    bug() {
+      return String(this.conclusion?.bug || '').toUpperCase();
+    },
+
     where() {
       if (this.conclusion) {
         return `${ this.conclusion.bug } · the agent's conclusion`;
@@ -138,320 +130,68 @@ export default {
 
     title() {
       if (this.conclusion) {
-        return `Discuss ${ this.conclusion.bug }`;
+        return `Discuss ${ this.bug }`;
       }
+      // The whole path, and " (removed)" for the old side: a file's name alone named two files.
       if (this.lines) {
-        return `Discuss ${ this.lines.path.split('/').pop() }:${ this.lines.line }`;
+        return discussionTitle({
+          path: this.lines.path, line: this.lines.line, startLine: this.lines.startLine, side: this.lines.side,
+        });
       }
 
       /*
-       * "reply" rather than "comment" when it is a GitHub draft, and the word is load-bearing.
-       *
-       * The title is the only part of a discussion that survives a reload, so the rail recovers
-       * which comment a conversation belongs to by parsing it back out (see `asks`). A finding's
-       * id and a GitHub comment's id are different stores, and the rail keys the GitHub ones
-       * `gh<id>` to keep them apart - so the title has to carry the same distinction, or a
-       * question asked inside a draft-reply discussion comes back pointing at a finding that
-       * does not exist.
+       * "reply" rather than "comment" when it is a GitHub draft, and the word is load-bearing: a
+       * finding's id and a GitHub comment's id are different stores, and the rail keys the GitHub
+       * ones `gh<id>` to keep them apart - so the title carries the same distinction, or a question
+       * asked inside a draft-reply discussion comes back pointing at a finding that does not exist.
        */
       return `Discuss ${ ({ github: 'reply', draft: 'draft', thread: 'thread' })[this.lives] || 'comment' } #${ this.comment?.id }`;
     },
-  },
 
-  mounted() {
-    // Straight into the conversation: there is nothing to say before it opens any more. One already there is
-    // opened again, and takes the cursor as a new one does (chat-focus.ts).
-    if (!this.current) {
-      this.start();
-    } else {
-      focusConversation(this.current);
-    }
-    this.stopNarrow = onNarrowChange((narrow) => {
-      this.narrow = narrow;
-      if (!narrow) {
-        this.closeSheet();
+    /** What the agent is told first, quietly: the comment or the lines, and what it may do about them. */
+    context() {
+      if (this.conclusion) {
+        return conclusionPrompt(this.bug, this.conclusion.recommendation || null, '', true);
       }
-    });
-    window.addEventListener('popstate', this.onSheetPop);
-    if (this.narrow && Date.now() - lastPress < 1500) {
-      this.openSheet();
-    }
-  },
 
-  beforeUnmount() {
-    this.stopNarrow?.();
-    window.removeEventListener('popstate', this.onSheetPop);
-    // Closed (×) while it was up: the entry it pushed goes with it, or back would land on nothing.
-    if (this.sheetInHistory) {
-      this.sheetInHistory = false;
-      history.back();
-    }
-  },
-
-  methods: {
-    /**
-     * The chat with the whole screen, on a phone, like a conversation opened from the workspace's list:
-     * a box 320px tall under a comment is a keyhole there. The same element, made a fixed layer - not a
-     * dialog it is moved into - so the conversation is never remounted and keeps its scroll and its draft.
-     * It puts an entry in history so the phone's back gesture takes the sheet down; the discussion stays
-     * open as a row, and × still closes it.
-     */
-    openSheet() {
-      if (!this.narrow || this.sheet) {
-        return;
-      }
-      this.sheet = true;
-      try {
-        history.pushState({ ...(history.state || {}), devDiscussionSheet: true }, '');
-        this.sheetInHistory = true;
-      } catch { /* a browser that will not take the entry still gets a sheet with a back button */ }
+      return this.lines ? linesPrompt(this.pr, this.lines, '', this.repo, true) : discussPrompt(this.pr, this.comment, '', this.repo, this.lives, true);
     },
 
-    closeSheet() {
-      if (!this.sheet) {
-        return;
+    /** The file and the line go into the conversation's id as well (conversation-id.mjs). */
+    from() {
+      if (this.conclusion) {
+        return { label: `${ this.bug.toLowerCase() }-conclusion` };
       }
-      this.sheet = false;
-      if (this.sheetInHistory) {
-        this.sheetInHistory = false;
-        history.back();
-      }
-    },
+      const at = this.lines || this.comment || {};
 
-    /** The phone's back gesture, while the sheet is up: down it comes, and the page stays where it was. */
-    onSheetPop() {
-      if (this.sheet && this.sheetInHistory) {
-        this.sheetInHistory = false;
-        this.sheet = false;
-      }
-    },
-
-    async start() {
-      if (this.starting) {
-        return;
-      }
-
-      this.starting = true;
-      this.error = '';
-
-      try {
-        const message = this.draft.trim();
-
-        if (this.conclusion) {
-          const existing = (await listConversations(this.workspace).catch(() => [])).find((c) => c.title === this.title);
-          const conversation = existing || await startConclusionDiscussion(this.workspace, this.conclusion.bug, this.conclusion.recommendation, message);
-
-          this.current = conversation.id;
-          this.draft = '';
-          this.$emit('session', conversation.id);
-          focusConversation(conversation.id);
-
-          return;
-        }
-        const context = this.lines
-          ? linesPrompt(this.pr, this.lines, '', this.repo, true)
-          : discussPrompt(this.pr, this.comment, '', this.repo, this.lives, true);
-        // The file and the line go into the conversation's id as well as into the context, so
-        // that coming back to this comment tomorrow - or finding the pane in `tmux ls` - says
-        // which line it was about. See conversation-id.mjs.
-        const at = this.lines || this.comment || {};
-        const conversation = await startDiscussion(this.workspace, this.title, context, {
-          path: at.path || '', line: at.line || 0, label: `pr-${ this.pr }-comment`,
-        }, message);
-
-        this.current = conversation.id;
-        this.draft = '';
-        this.$emit('session', conversation.id);
-        focusConversation(conversation.id);
-      } catch (e) {
-        this.error = e.message || String(e);
-      } finally {
-        this.starting = false;
-      }
-    },
-
-    /** The argv of one conversation's pane: claude in the workspace's pod, reached through the agent pod. */
-    paneFor(id) {
-      return paneCommand(this.workspace, id);
+      return { path: at.path || '', line: at.line || 0, label: `pr-${ this.pr }-comment` };
     },
   },
 };
 </script>
 
 <template>
-  <Box
-    bordered
-    radius="ctl"
-    tone="surface"
-  >
-    <Stack
-      gap="1"
-      fill
+  <!--
+    In a box of its own, which is what the view finds a discussion by (\`data-discussion\`): the panel
+    draws two roots, its box and its phone sheet, and an attribute given to it would land on neither.
+  -->
+  <Box data-discussion>
+    <CodeDiscussion
+      :workspace="workspace"
+      :title="title"
+      :where="where"
+      :context="context"
+      :from="from"
+      :initial-message="initialMessage"
+      :session="session"
+      :reuse="!!conclusion"
+      :sheet-on-mount="pressed"
+      @session="(id) => $emit('session', id)"
+      @close="$emit('close')"
     >
-      <Box
-        pad="2"
-        tone="sunk"
-        compact
-      >
-        <Row
-          gap="3"
-          align="center"
-        >
-          <UiText
-            size="xs"
-            weight="semibold"
-          >
-            Discussion
-          </UiText>
-          <UiText
-            mono
-            size="xs"
-            tone="accent"
-            truncate
-          >
-            {{ where }}
-          </UiText>
-          <Spacer />
-          <!-- The conversation's id, on a desk: on a phone it was the line that crowded the location out. -->
-          <UiText
-            v-if="current && !narrow"
-            mono
-            size="xs"
-            tone="muted"
-          >
-            {{ current }}
-          </UiText>
-          <!-- What a caller adds beside the close: a Jira conclusion's Re-read, for one. -->
-          <slot name="actions" />
-          <PrButton
-            v-if="narrow && !sheet"
-            variant="primary"
-            size="sm"
-            data-testid="discussion-sheet-open"
-            @click="openSheet"
-          >
-            Open
-          </PrButton>
-          <PrButton
-            variant="ghost"
-            size="mini"
-            title="Close discussion (the conversation keeps running)"
-            @click="$emit('close')"
-          >
-            &times;
-          </PrButton>
-        </Row>
-      </Box>
-      <UiBanner
-        v-if="error && !narrow"
-        color="error"
-        :label="error"
-      />
-      <Box
-        v-if="!narrow"
-        fill
-        min-height="360px"
-      >
-        <Box
-          v-if="!current"
-          pad="4"
-        >
-          <Row
-            gap="3"
-            align="center"
-            justify="center"
-          >
-            <UiText
-              v-if="starting"
-              size="sm"
-              tone="muted"
-            >
-              Opening a conversation about {{ conclusion ? 'the conclusion' : lines ? 'these lines' : 'this comment' }}…
-            </UiText>
-            <PrButton
-              v-else-if="error"
-              variant="primary"
-              size="sm"
-              @click="start"
-            >
-              Try again
-            </PrButton>
-          </Row>
-        </Box>
-        <StudioTerminal
-          v-else
-          :session="current"
-          :command="paneFor(current)"
-          @state="state = $event"
-        />
-      </Box>
-    </Stack>
+      <template #actions>
+        <slot name="actions" />
+      </template>
+    </CodeDiscussion>
   </Box>
-
-  <UiModal
-    v-if="narrow && sheet"
-    size="large"
-    flush
-    :title="`Discussion: ${ where }`"
-    @close="closeSheet"
-  >
-    <template #title>
-      <Row
-        gap="2"
-        align="center"
-      >
-        <UiText weight="semibold">
-          Discussion
-        </UiText>
-        <UiText
-          mono
-          size="xs"
-          tone="accent"
-          truncate
-        >
-          {{ where }}
-        </UiText>
-      </Row>
-    </template>
-    <template #head>
-      <slot name="actions" />
-    </template>
-    <UiBanner
-      v-if="error"
-      color="error"
-      :label="error"
-    />
-    <Box
-      v-if="!current"
-      pad="4"
-    >
-      <Row
-        gap="3"
-        align="center"
-        justify="center"
-      >
-        <UiText
-          v-if="starting"
-          size="sm"
-          tone="muted"
-        >
-          Opening a conversation about {{ conclusion ? 'the conclusion' : lines ? 'these lines' : 'this comment' }}…
-        </UiText>
-        <PrButton
-          v-else-if="error"
-          variant="primary"
-          size="sm"
-          @click="start"
-        >
-          Try again
-        </PrButton>
-      </Row>
-    </Box>
-    <StudioTerminal
-      v-else
-      :session="current"
-      :command="paneFor(current)"
-      @state="state = $event"
-    />
-  </UiModal>
 </template>

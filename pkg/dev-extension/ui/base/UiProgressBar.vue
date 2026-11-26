@@ -32,6 +32,12 @@ export default {
       default: '',
     },
 
+    /** The value column's width, for a value longer than the default 54px holds (e.g. '96px'). */
+    valueWidth: {
+      type:    String,
+      default: '',
+    },
+
     /** Optional compact 4px meter height. */
     compact: {
       type:    Boolean,
@@ -74,6 +80,7 @@ export default {
     <span
       v-if="valueText"
       class="ui-progress-row__value"
+      :style="valueWidth ? { width: valueWidth } : undefined"
     >{{ valueText }}</span>
   </div>
   <div

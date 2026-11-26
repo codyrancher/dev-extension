@@ -1,0 +1,24 @@
+
+● hello
+
+✻ Worked for 0s · done 6:34 AM
+
+❯ Test of the chat UI: use the AskUserQuestion tool now to ask me exactly one
+  question, "Pick a color", header "Color", with the options Red, Green and
+  Blue. After I answer, reply with my answer in one line and stop.
+────────────────────────────────────────────────────────────────────────────────
+ ☐ Color
+
+Pick a color
+
+❯ 1. Red
+     Red
+  2. Green
+     Green
+  3. Blue
+     Blue
+  4. Type something.
+────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

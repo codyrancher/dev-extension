@@ -1,0 +1,12 @@
+ ☐ Approach
+
+ Which approach should the fix take?
+
+ ❯ 1. Patch the parser (Recommended)
+   2. Rewrite the reader
+   3. Leave it
+   4. Type something.
+   5. Chat about this
+
+ auto-continue in 14s · any key to stay
+ Enter to select · ↑/↓ to navigate · Esc to cancel

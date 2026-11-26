@@ -1,6 +1,7 @@
 <script>
 // The heading on a section of the nav: a glyph, the section's name, and the control that makes
-// another one of whatever is in it.
+// another one of whatever is in it - or, with `hint`, an info glyph for the card that says how to
+// ask the agent for one, which is what the nav's Workspaces and Ranchers headings have now.
 //
 // There were two of these - the workspace list drew its own, the Ranchers section drew another -
 // and they disagreed about the things you notice side by side: the glyph's colour, whether the
@@ -78,6 +79,19 @@ export default {
       type:    String,
       default: '',
     },
+    /**
+     * The heading shows a card on hover or focus (the caller's HoverCard): it lights under the
+     * pointer and ends in an info glyph, so it reads as something to point at.
+     */
+    hint: {
+      type:    Boolean,
+      default: false,
+    },
+    /** That card is up: the heading stays lit, so the card is plainly this heading's. */
+    open: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   emits: ['create'],
@@ -91,7 +105,12 @@ export default {
 </script>
 
 <template>
-  <UiNavItem as="div">
+  <UiNavItem
+    as="div"
+    compact
+    :hint="hint"
+    :current="open"
+  >
     <template
       v-if="logo || icon"
       #glyph
@@ -119,10 +138,16 @@ export default {
       </UiText>
     </template>
     <template
-      v-if="$slots.default || createLabel"
+      v-if="$slots.default || createLabel || hint"
       #trail
     >
       <slot />
+      <UiIcon
+        v-if="hint"
+        name="icon-info"
+        size="sm"
+        :tone="open ? 'accent' : 'muted'"
+      />
       <UiSplitButton
         v-if="createLabel && createOptions.length"
         :label="createLabel"

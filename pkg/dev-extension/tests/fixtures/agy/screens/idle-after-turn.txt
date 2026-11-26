@@ -1,0 +1,10 @@
+# fixture: Idle at prompt after a finished turn.
+# (last 8 lines of a real tmux capture-pane, sanitized)
+  • Workspaces updated: All 28 workspaces on this node plus agent-home (0
+  failures). New conversations (or resumed ones after /exit) will pick this
+  up automatically.
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                    auto · Gemini 4 Neon · medium

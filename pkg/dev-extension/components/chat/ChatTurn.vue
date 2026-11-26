@@ -32,6 +32,8 @@ const props = defineProps<{
   thoughts?: boolean;
   /** The Commands row open without being asked. */
   commands?: boolean;
+  /** Whose conversation it is: "Claude", "Antigravity". */
+  agent?: string;
 }>();
 
 /** Its tool calls, folded once there are two or more: see toolGroup in chat-state.mjs. */
@@ -41,6 +43,7 @@ const group = computed(() => toolGroup(props.turn.toolRows));
 const cmdsOpen = ref(!!props.commands);
 const thoughtOpen = ref(!!props.thoughts);
 const summaryOpen = ref(false);
+const detailOpen = ref(false);
 
 function onCmdsToggle(event: Event) {
   cmdsOpen.value = (event.target as HTMLDetailsElement).open;
@@ -55,8 +58,9 @@ const who = computed(() => {
   switch (props.turn.role) {
   case 'user': return 'You';
   case 'summary': return 'Summary';
-  case 'note': return 'Claude Code';
-  default: return 'Claude';
+  // The CLI's own lines are claude's "Claude Code", and any other CLI's its own name.
+  case 'note': return props.turn.tone === 'error' ? 'Error' : (props.agent || 'Claude') === 'Claude' ? 'Claude Code' : props.agent;
+  default: return props.agent || 'Claude';
   }
 });
 
@@ -100,7 +104,7 @@ const firstLine = computed(() => (props.turn.text || '').split('\n').find((l) =>
   <Box
     as="article"
     pad="3"
-    :tone="turn.failed ? 'warning' : turn.role === 'user' ? 'accent' : (turn.role === 'note' || turn.role === 'summary') ? 'transparent' : 'subtle'"
+    :tone="turn.failed || turn.tone === 'error' || turn.tone === 'warning' ? 'warning' : turn.role === 'user' ? 'accent' : (turn.role === 'note' || turn.role === 'summary') ? 'transparent' : 'subtle'"
     bordered
     :border-style="(turn.role === 'note' || turn.role === 'summary' || turn.queued) ? 'dashed' : 'solid'"
     radius="card"
@@ -116,7 +120,7 @@ const firstLine = computed(() => (props.turn.text || '').split('\n').find((l) =>
         :justify="turn.role === 'user' ? 'end' : 'start'"
         wrap
       >
-        <UiText size="xs" weight="semibold" tone="muted">{{ who }}</UiText>
+        <UiText size="xs" weight="semibold" :tone="turn.tone === 'error' ? 'error' : turn.tone === 'warning' ? 'attention' : 'muted'">{{ who }}</UiText>
         <UiText
           v-if="stamp"
           size="xs"
@@ -220,6 +224,16 @@ const firstLine = computed(() => (props.turn.text || '').split('\n').find((l) =>
         :html="turn.html"
         :mono="turn.role === 'note'"
       />
+      <!-- What a note carries under its line: a background agent's report, a command's output. -->
+      <UiDisclosure
+        v-if="turn.role === 'note' && turn.detail"
+        v-model:open="detailOpen"
+      >
+        <template #summary>
+          <UiText size="xs" tone="muted">Details</UiText>
+        </template>
+        <UiCode block wrap max-height="320px">{{ turn.detail }}</UiCode>
+      </UiDisclosure>
 
       <Row v-if="turn.images.length" gap="2" wrap>
         <template v-for="(image, i) in turn.images" :key="`${ i }-${ image.slice(0, 40) }`">

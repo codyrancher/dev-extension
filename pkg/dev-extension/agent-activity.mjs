@@ -22,7 +22,31 @@
 const WORKING_WINDOW_SECONDS = 90;
 
 /** The hooks that speak last, so a recent one outranks a transcript that is still settling. */
-const SPEAKS_LAST_EVENTS = new Set(['Stop', 'SessionEnd', 'Notification']);
+const SPEAKS_LAST_EVENTS = new Set(['Stop', 'StopFailure', 'SessionEnd', 'Notification', 'PermissionRequest', 'Elicitation', 'AgyWaiting']);
+
+/**
+ * The Notification types that mean claude is waiting for the person.
+ *
+ * Every type but `idle_prompt` used to count, and the CLI has grown types that are news rather
+ * than asks: "Usage limit reset — Claude is continuing your task" (`quota_auto_resume_fired`),
+ * "Claude Code login successful" (`auth_success`), `agent_completed`, `push_notification`. Each
+ * read as "Claude is waiting for you" exactly while it was working. `idle_prompt` is the caller's
+ * to weigh: it is an ask only inside an open turn.
+ */
+const HOOK_ASK_TYPES = new Set(['permission_prompt', 'elicitation_dialog', 'elicitation_url_dialog', 'worker_permission_prompt', 'agent_needs_input']);
+
+/**
+ * Whether a hook firing is claude asking the person for something: a Notification of one of the
+ * types above, a PermissionRequest (chat-hook.mjs records the tool it is about), or an MCP server's
+ * Elicitation, or agy waiting on its person (`AgyWaiting`, which its `title` hook writes as an event
+ * of its own so that a page from before agy's dialogs does not draw it as one of claude's).
+ *
+ * @param {{ event?: string, notification?: string }|null} hook
+ * @returns {boolean}
+ */
+export function hookAsks(hook) {
+  return !!hook && (hook.event === 'PermissionRequest' || hook.event === 'Elicitation' || hook.event === 'AgyWaiting' || (hook.event === 'Notification' && HOOK_ASK_TYPES.has(String(hook.notification || ''))));
+}
 
 /**
  * Two minutes: how long after the agent pod changes its panes are legitimately absent.
@@ -95,7 +119,9 @@ export function activityBucket(a, podStartedMs = 0, now = Date.now()) {
    * case for Stop: the conversation read `idle` for the five seconds until the margin expired,
    * then `working` again. A dot that changes colour twice a minute says nothing.
    */
-  const overruled = SPEAKS_LAST_EVENTS.has(a.event) && hookAgo <= mainAgo + 5;
+  // News (a Notification that is not an ask or an idle prompt) says nothing about the turn.
+  const speaks = SPEAKS_LAST_EVENTS.has(a.event) && (a.event !== 'Notification' || hookAsks(a) || a.notification === 'idle_prompt');
+  const overruled = speaks && hookAgo <= mainAgo + 5;
 
   /*
    * The main agent asked something and stopped. First, because it is the one state that is
@@ -103,7 +129,7 @@ export function activityBucket(a, podStartedMs = 0, now = Date.now()) {
    * a question raised while six of them are still running is still a question, and it was
    * being drawn as "working" the moment the hook stopped overruling.
    */
-  if (overruled && a.event === 'Notification' && a.notification && a.notification !== 'idle_prompt') {
+  if (overruled && hookAsks(a)) {
     return 'input';
   }
 
@@ -125,17 +151,29 @@ export function activityBucket(a, podStartedMs = 0, now = Date.now()) {
   if (a.event === 'SessionEnd') {
     return 'finished';
   }
-  if (a.event === 'Notification' && a.notification && a.notification !== 'idle_prompt') {
+  if (hookAsks(a)) {
     return 'input';
   }
   switch (a.event) {
   case 'UserPromptSubmit':
+  case 'PreCompact':
   case 'PreToolUse':
   case 'PostToolUse':
   case 'SubagentStop':
+  // agy's (seed/chat-hook.mjs): a turn agy began itself (a timer, a task, a subagent's report), and the
+  // model calls inside a turn. Without them a busy agy conversation read idle once its transcript was
+  // quiet for ninety seconds - a long command, a long thought.
+  case 'TurnStart':
+  case 'PreInvocation':
+  case 'PostInvocation':
     return 'working';
+  // agy waiting on its person: a plan to review, a permission, a sign-in (chat-hook.mjs `title`). Its own
+  // event rather than a Notification, which a page from before agy's dialogs would draw as claude's.
+  case 'AgyWaiting':
+    return 'input';
   case 'Notification':
-    return a.notification === 'idle_prompt' ? 'idle' : 'input';
+    // An idle prompt, or news (a usage limit reset, a login): neither is the person being asked.
+    return 'idle';
   default:
     return 'idle';
   }

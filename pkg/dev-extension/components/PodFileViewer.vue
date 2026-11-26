@@ -4,9 +4,8 @@ import { renderMarkdown } from '../chat';
 import { highlight, languageFor, looksLikeDiff } from '../highlight';
 import { readLook, writeLook } from '../look';
 import {
-  Box, Row, Stack, UiButton, UiCode, UiFrame, UiImage, UiMedia, UiModal, UiRichText, UiText,
+  Box, Row, Stack, UiButton, UiCode, UiFrame, UiImage, UiMedia, UiModal, UiRichText, UiText, UiZoomStage,
 } from '../ui';
-import ZoomStage from './ZoomStage.vue';
 import VideoPlayer from './VideoPlayer.vue';
 
 // What a browser can show inline. Anything else is named and sized rather than guessed at.
@@ -31,7 +30,7 @@ export default {
   name: 'PodFileViewer',
 
   components: {
-    Box, Row, Stack, UiButton, UiCode, UiFrame, UiImage, UiMedia, UiModal, UiRichText, UiText, VideoPlayer, ZoomStage,
+    Box, Row, Stack, UiButton, UiCode, UiFrame, UiImage, UiMedia, UiModal, UiRichText, UiText, VideoPlayer, UiZoomStage,
   },
 
   props: {
@@ -54,7 +53,7 @@ export default {
       loading: true, error: '',
       /** Rendered (markdown as a page, code and diffs highlighted) or raw: the shared look's choice. */
       mode: readLook().files,
-      // How far in an image is, as ZoomStage reports it: the whole reason to open a screenshot
+      // How far in an image is, as UiZoomStage reports it: the whole reason to open a screenshot
       // from a terminal is to read the small print in one corner of it.
       scale: 1,
     };
@@ -323,8 +322,8 @@ export default {
         </UiText>
       </Stack>
 
-      <!-- Keyed by the file, so each one opens fitted. See ZoomStage. -->
-      <ZoomStage
+      <!-- Keyed by the file, so each one opens fitted. See UiZoomStage. -->
+      <UiZoomStage
         v-else-if="isImage"
         :key="current"
         @zoom="scale = $event"
@@ -334,7 +333,7 @@ export default {
           :alt="baseName"
           draggable="false"
         />
-      </ZoomStage>
+      </UiZoomStage>
       <!-- The one player, as everywhere a recording plays. See VideoPlayer. -->
       <VideoPlayer
         v-else-if="isVideo"

@@ -664,291 +664,184 @@ export default {
 </script>
 
 <template>
-  <!-- One of the workspace page's strips: the caption, then a chip per thing. See WorkspaceRail. -->
-  <Section
-    boxed
-    inline
-    variant="label"
-    tone="raised"
-    title="Tools"
+  <!--
+    The static site share, as one of the "For review" row's chips (2026-11-26). It was one entry of a
+    Tools strip of its own, beside the dev server, Storybook and Rancher; the share is the one people
+    used, and a reviewer's link belongs with the rest of what is for review. The component stays on
+    the page for what it does unseen - the dev server released when the stage goes idle - and its
+    view below still opens on the share list.
+  -->
+  <UiChip
+    size="sm"
+    subtle
+    :selected="sharesEntry.up"
+    :title="sharesEntry.what"
+    data-testid="dev-for-review-share"
+    @click="openEntry(sharesEntry)"
   >
-    <!--
-      One chip per thing: what it is, and whether it is up. Everything that can be DONE to one
-      is behind the chip, in its own view - see `open`.
-    -->
-    <Row
-      gap="2"
-      wrap
+    <UiIcon
+      :name="sharesEntry.icon"
+      size="xs"
+    />
+    <UiText size="xs">
+      Static site
+    </UiText>
+    <UiText
+      size="xs"
+      tone="muted"
     >
-      <UiChip
-        v-for="entry in entries"
-        :key="entry.id"
-        subtle
-        :selected="entry.up"
-        :title="entry.what"
-        @click="openEntry(entry)"
+      {{ sharesEntry.state }}
+    </UiText>
+    <UiIcon
+      v-if="shareBusy"
+      name="icon-spinner"
+      spin
+      size="xs"
+    />
+    <UiIcon
+      v-else
+      name="icon-chevron-right"
+      size="xs"
+    />
+  </UiChip>
+
+  <!--
+    One thing, and what can be done to it. The actions are full buttons here rather than the
+    bar's small links: there is room for them, and a Release that takes a public address down
+    should not be the same weight as a label.
+  -->
+  <UiModal
+    v-if="opened"
+    :title="opened.label"
+    @close="closeEntry"
+  >
+    <!-- Picking the Rancher is a step inside this view, not a second window over it. -->
+    <Stack
+      v-if="picking"
+      gap="4"
+    >
+      <UiText
+        as="p"
+        size="sm"
+        tone="muted"
       >
-        <UiIcon
-          :name="entry.icon"
-          size="sm"
-        />
-        <UiText
-          size="sm"
-          :weight="entry.up ? 'semibold' : 'normal'"
+        Which Rancher should this build talk to?
+      </UiText>
+      <UiText
+        v-if="!ranchers.length"
+        as="p"
+        size="sm"
+        tone="muted"
+      >
+        No Rancher is ready to point at. This Rancher is always an option once the page has
+        read it; an instance appears here when it is up.
+      </UiText>
+      <Stack
+        v-else
+        gap="3"
+      >
+        <Card
+          v-for="r in ranchers"
+          :key="r.id"
+          as="button"
+          type="button"
+          interactive
+          tone="raised"
+          gap="1"
+          :disabled="!!shareBusy"
+          @click="chose(r.url)"
         >
-          {{ entry.label }}
-        </UiText>
-        <UiText
-          size="xs"
-          tone="muted"
+          <UiText weight="semibold">
+            {{ r.name }}
+          </UiText>
+          <UiText
+            size="sm"
+            tone="muted"
+            mono
+          >
+            {{ r.url }}
+          </UiText>
+        </Card>
+      </Stack>
+      <Row
+        gap="2"
+        wrap
+      >
+        <UiButton
+          variant="secondary"
+          size="small"
+          @click="picking = ''"
         >
-          {{ entry.state }}
-        </UiText>
-        <UiIcon
-          v-if="busy === entry.kind || (entry.shares ? !!shareBusy : shareBusy === entry.kind)"
-          name="icon-spinner"
-          spin
-          size="xs"
-        />
-      </UiChip>
-    </Row>
+          Cancel
+        </UiButton>
+      </Row>
+    </Stack>
 
     <!--
-      One thing, and what can be done to it. The actions are full buttons here rather than the
-      bar's small links: there is room for them, and a Release that takes a public address down
-      should not be the same weight as a label.
+      Every static site this workspace shares, one row each: what it is, whether it is up, where
+      it is and what it talks to, and what can be done to it. The two this panel builds can be
+      built, rebuilt, pointed at another Rancher and released here; an agent's is listed with
+      its address and managed where it was made.
     -->
-    <UiModal
-      v-if="opened"
-      :title="opened.label"
-      @close="closeEntry"
+    <Stack
+      v-else-if="opened.shares"
+      gap="4"
     >
-      <!-- Picking the Rancher is a step inside this view, not a second window over it. -->
-      <Stack
-        v-if="picking"
-        gap="4"
+      <UiText
+        as="p"
+        size="sm"
+        tone="muted"
       >
-        <UiText
-          as="p"
-          size="sm"
-          tone="muted"
+        {{ opened.what }}
+      </UiText>
+      <Stack gap="4">
+        <Section
+          v-for="site in shareRows"
+          :key="site.kind"
+          boxed
+          level="4"
+          :icon="site.icon"
+          :title="site.label"
+          :data-testid="`static-site-${ site.kind }`"
         >
-          Which Rancher should this build talk to?
-        </UiText>
-        <UiText
-          v-if="!ranchers.length"
-          as="p"
-          size="sm"
-          tone="muted"
-        >
-          No Rancher is ready to point at. This Rancher is always an option once the page has
-          read it; an instance appears here when it is up.
-        </UiText>
-        <Stack
-          v-else
-          gap="3"
-        >
-          <Card
-            v-for="r in ranchers"
-            :key="r.id"
-            as="button"
-            type="button"
-            interactive
-            tone="raised"
-            gap="1"
-            :disabled="!!shareBusy"
-            @click="chose(r.url)"
-          >
-            <UiText weight="semibold">
-              {{ r.name }}
-            </UiText>
+          <template #actions>
+            <UiBadge
+              :tone="siteTone(site.status)"
+              size="xs"
+            >
+              {{ site.statusText }}
+            </UiBadge>
+          </template>
+          <Stack gap="3">
+            <UiFacts
+              v-if="site.up"
+              :rows="siteFacts(site)"
+            >
+              <template #[`value:Address`]="{ row }">
+                <UiLink
+                  :href="row.v"
+                  external
+                >
+                  {{ row.v }}
+                </UiLink>
+              </template>
+            </UiFacts>
             <UiText
+              v-else
+              as="p"
               size="sm"
               tone="muted"
-              mono
             >
-              {{ r.url }}
+              {{ site.what }}.
             </UiText>
-          </Card>
-        </Stack>
-        <Row
-          gap="2"
-          wrap
-        >
-          <UiButton
-            variant="secondary"
-            size="small"
-            @click="picking = ''"
-          >
-            Cancel
-          </UiButton>
-        </Row>
-      </Stack>
-
-      <!--
-        Every static site this workspace shares, one row each: what it is, whether it is up, where
-        it is and what it talks to, and what can be done to it. The two this panel builds can be
-        built, rebuilt, pointed at another Rancher and released here; an agent's is listed with
-        its address and managed where it was made.
-      -->
-      <Stack
-        v-else-if="opened.shares"
-        gap="4"
-      >
-        <UiText
-          as="p"
-          size="sm"
-          tone="muted"
-        >
-          {{ opened.what }}
-        </UiText>
-        <Stack gap="4">
-          <Section
-            v-for="site in shareRows"
-            :key="site.kind"
-            boxed
-            level="4"
-            :icon="site.icon"
-            :title="site.label"
-            :data-testid="`static-site-${ site.kind }`"
-          >
-            <template #actions>
-              <UiBadge
-                :tone="siteTone(site.status)"
-                size="xs"
-              >
-                {{ site.statusText }}
-              </UiBadge>
-            </template>
-            <Stack gap="3">
-              <UiFacts
-                v-if="site.up"
-                :rows="siteFacts(site)"
-              >
-                <template #[`value:Address`]="{ row }">
-                  <UiLink
-                    :href="row.v"
-                    external
-                  >
-                    {{ row.v }}
-                  </UiLink>
-                </template>
-              </UiFacts>
-              <UiText
-                v-else
-                as="p"
-                size="sm"
-                tone="muted"
-              >
-                {{ site.what }}.
-              </UiText>
-              <Row
-                gap="2"
-                wrap
-              >
-                <template v-if="site.up">
-                  <UiLink
-                    v-if="site.href"
-                    :href="site.href"
-                    external
-                  >
-                    <UiButton
-                      variant="primary"
-                      size="small"
-                    >
-                      Open
-                    </UiButton>
-                  </UiLink>
-                  <UiButton
-                    variant="secondary"
-                    size="small"
-                    :disabled="!!shareBusy"
-                    title="Build it again from the branch as it is now."
-                    @click="rebuild(site.kind)"
-                  >
-                    {{ shareBusy === site.kind ? 'Working…' : 'Rebuild' }}
-                  </UiButton>
-                  <UiButton
-                    variant="secondary"
-                    size="small"
-                    :disabled="!!shareBusy"
-                    title="Point it at another Rancher. A build is routed for its target, so this rebuilds it."
-                    @click="picking = site.kind"
-                  >
-                    Point at another Rancher
-                  </UiButton>
-                  <UiButton
-                    variant="secondary"
-                    size="small"
-                    :disabled="!!shareBusy"
-                    title="Take this site down."
-                    @click="unshare(site.kind)"
-                  >
-                    Release
-                  </UiButton>
-                </template>
-                <UiButton
-                  v-else
-                  variant="primary"
-                  size="small"
-                  :disabled="!!shareBusy"
-                  @click="picking = site.kind"
-                >
-                  {{ shareBusy === site.kind ? 'Building…' : 'Build and share' }}
-                </UiButton>
-              </Row>
-            </Stack>
-          </Section>
-          <Section
-            v-for="a in agentMade"
-            :key="a.name"
-            boxed
-            level="4"
-            icon="icon-globe"
-            :title="a.suffix || a.name"
-            data-testid="static-site-agent"
-          >
-            <template #actions>
-              <UiBadge
-                tone="muted"
-                size="xs"
-              >
-                made by the agent
-              </UiBadge>
-            </template>
-            <Stack gap="3">
-              <UiFacts :rows="[{ k: 'Address', v: a.url || '' }]">
-                <template #[`value:Address`]="{ row }">
-                  <UiLink
-                    v-if="row.v"
-                    :href="row.v"
-                    external
-                  >
-                    {{ row.v }}
-                  </UiLink>
-                  <UiText
-                    v-else
-                    tone="muted"
-                  >
-                    no public name yet
-                  </UiText>
-                </template>
-              </UiFacts>
-              <UiText
-                as="p"
-                size="sm"
-                tone="muted"
-              >
-                Built with the rancher-share skill and managed where it was made: ask the agent to
-                rebuild it or take it down.
-              </UiText>
-              <Row
-                v-if="a.url"
-                gap="2"
-                wrap
-              >
+            <Row
+              gap="2"
+              wrap
+            >
+              <template v-if="site.up">
                 <UiLink
-                  :href="a.url"
+                  v-if="site.href"
+                  :href="site.href"
                   external
                 >
                   <UiButton
@@ -958,163 +851,261 @@ export default {
                     Open
                   </UiButton>
                 </UiLink>
-              </Row>
-            </Stack>
-          </Section>
-        </Stack>
-      </Stack>
-
-      <!-- The workspace's own dev server: the one thing that can be done to it. -->
-      <Stack
-        v-else-if="opened.self"
-        gap="4"
-      >
-        <UiText
-          as="p"
-          size="sm"
-          tone="muted"
+                <UiButton
+                  variant="secondary"
+                  size="small"
+                  :disabled="!!shareBusy"
+                  title="Build it again from the branch as it is now."
+                  @click="rebuild(site.kind)"
+                >
+                  {{ shareBusy === site.kind ? 'Working…' : 'Rebuild' }}
+                </UiButton>
+                <UiButton
+                  variant="secondary"
+                  size="small"
+                  :disabled="!!shareBusy"
+                  title="Point it at another Rancher. A build is routed for its target, so this rebuilds it."
+                  @click="picking = site.kind"
+                >
+                  Point at another Rancher
+                </UiButton>
+                <UiButton
+                  variant="secondary"
+                  size="small"
+                  :disabled="!!shareBusy"
+                  title="Take this site down."
+                  @click="unshare(site.kind)"
+                >
+                  Release
+                </UiButton>
+              </template>
+              <UiButton
+                v-else
+                variant="primary"
+                size="small"
+                :disabled="!!shareBusy"
+                @click="picking = site.kind"
+              >
+                {{ shareBusy === site.kind ? 'Building…' : 'Build and share' }}
+              </UiButton>
+            </Row>
+          </Stack>
+        </Section>
+        <Section
+          v-for="a in agentMade"
+          :key="a.name"
+          boxed
+          level="4"
+          icon="icon-globe"
+          :title="a.suffix || a.name"
+          data-testid="static-site-agent"
         >
-          {{ opened.what }}
-        </UiText>
-        <UiFacts :rows="[{ k: 'State', v: opened.state }]" />
-        <Row
-          gap="2"
-          wrap
-        >
-          <UiButton
-            :variant="opened.up ? 'secondary' : 'primary'"
-            size="small"
-            :disabled="busy === 'self'"
-            :title="opened.up
-              ? 'Stop this workspace\'s dev server and keep it stopped, freeing about 2 GB.'
-              : 'Let this workspace run its dev server again. It takes a minute or two to compile.'"
-            @click="toggleSelf"
-          >
-            {{ busy === 'self' ? 'Working…' : opened.up ? 'Stop the dev server' : 'Start the dev server' }}
-          </UiButton>
-        </Row>
-      </Stack>
-
-      <!--
-        The live build, on the workspace it runs on: what it is doing, and Open live tab. It is always on, so there is
-        nothing to start, stop or renew.
-      -->
-      <Stack
-        v-else-if="opened.live"
-        gap="4"
-        data-testid="live-slot"
-      >
-        <UiText
-          as="p"
-          size="sm"
-          tone="muted"
-        >
-          {{ opened.what }}
-        </UiText>
-        <UiFacts :rows="liveFacts(opened.live)">
-          <template #[`value:State`]="{ row }">
-            <UiText data-testid="live-slot-state">
-              {{ row.v }}
-            </UiText>
+          <template #actions>
+            <UiBadge
+              tone="muted"
+              size="xs"
+            >
+              made by the agent
+            </UiBadge>
           </template>
-          <template #value:firstError="{ row }">
+          <Stack gap="3">
+            <UiFacts :rows="[{ k: 'Address', v: a.url || '' }]">
+              <template #[`value:Address`]="{ row }">
+                <UiLink
+                  v-if="row.v"
+                  :href="row.v"
+                  external
+                >
+                  {{ row.v }}
+                </UiLink>
+                <UiText
+                  v-else
+                  tone="muted"
+                >
+                  no public name yet
+                </UiText>
+              </template>
+            </UiFacts>
             <UiText
+              as="p"
               size="sm"
-              mono
+              tone="muted"
             >
-              {{ row.v }}
+              Built with the rancher-share skill and managed where it was made: ask the agent to
+              rebuild it or take it down.
             </UiText>
-          </template>
-        </UiFacts>
-        <Row
-          gap="2"
-          wrap
-        >
-          <UiButton
-            v-if="opened.live.build.serving"
-            variant="primary"
-            size="small"
-            data-testid="live-slot-open"
-            @click="openLiveTab"
-          >
-            Open live tab
-          </UiButton>
-        </Row>
-      </Stack>
-
-      <!-- A leased tool: whether it is attached, and the lease. -->
-      <Stack
-        v-else-if="opened.tool"
-        gap="4"
-      >
-        <UiText
-          as="p"
-          size="sm"
-          tone="muted"
-        >
-          {{ opened.what }}
-        </UiText>
-        <UiFacts :rows="toolFacts(opened.tool)">
-          <template #[`value:Address`]="{ row }">
-            <UiLink
-              :href="row.v"
-              external
+            <Row
+              v-if="a.url"
+              gap="2"
+              wrap
             >
-              {{ row.v }}
-            </UiLink>
-          </template>
-        </UiFacts>
-        <Row
-          gap="2"
-          wrap
+              <UiLink
+                :href="a.url"
+                external
+              >
+                <UiButton
+                  variant="primary"
+                  size="small"
+                >
+                  Open
+                </UiButton>
+              </UiLink>
+            </Row>
+          </Stack>
+        </Section>
+      </Stack>
+    </Stack>
+
+    <!-- The workspace's own dev server: the one thing that can be done to it. -->
+    <Stack
+      v-else-if="opened.self"
+      gap="4"
+    >
+      <UiText
+        as="p"
+        size="sm"
+        tone="muted"
+      >
+        {{ opened.what }}
+      </UiText>
+      <UiFacts :rows="[{ k: 'State', v: opened.state }]" />
+      <Row
+        gap="2"
+        wrap
+      >
+        <UiButton
+          :variant="opened.up ? 'secondary' : 'primary'"
+          size="small"
+          :disabled="busy === 'self'"
+          :title="opened.up
+            ? 'Stop this workspace\'s dev server and keep it stopped, freeing about 2 GB.'
+            : 'Let this workspace run its dev server again. It takes a minute or two to compile.'"
+          @click="toggleSelf"
         >
+          {{ busy === 'self' ? 'Working…' : opened.up ? 'Stop the dev server' : 'Start the dev server' }}
+        </UiButton>
+      </Row>
+    </Stack>
+
+    <!--
+      The live build, on the workspace it runs on: what it is doing, and Open live tab. It is always on, so there is
+      nothing to start, stop or renew.
+    -->
+    <Stack
+      v-else-if="opened.live"
+      gap="4"
+      data-testid="live-slot"
+    >
+      <UiText
+        as="p"
+        size="sm"
+        tone="muted"
+      >
+        {{ opened.what }}
+      </UiText>
+      <UiFacts :rows="liveFacts(opened.live)">
+        <template #[`value:State`]="{ row }">
+          <UiText data-testid="live-slot-state">
+            {{ row.v }}
+          </UiText>
+        </template>
+        <template #value:firstError="{ row }">
+          <UiText
+            size="sm"
+            mono
+          >
+            {{ row.v }}
+          </UiText>
+        </template>
+      </UiFacts>
+      <Row
+        gap="2"
+        wrap
+      >
+        <UiButton
+          v-if="opened.live.build.serving"
+          variant="primary"
+          size="small"
+          data-testid="live-slot-open"
+          @click="openLiveTab"
+        >
+          Open live tab
+        </UiButton>
+      </Row>
+    </Stack>
+
+    <!-- A leased tool: whether it is attached, and the lease. -->
+    <Stack
+      v-else-if="opened.tool"
+      gap="4"
+    >
+      <UiText
+        as="p"
+        size="sm"
+        tone="muted"
+      >
+        {{ opened.what }}
+      </UiText>
+      <UiFacts :rows="toolFacts(opened.tool)">
+        <template #[`value:Address`]="{ row }">
           <UiLink
-            v-if="opened.tool.href && opened.tool.tool.ready"
-            :href="opened.tool.href"
+            :href="row.v"
             external
           >
-            <UiButton
-              variant="primary"
-              size="small"
-            >
-              Open
-            </UiButton>
+            {{ row.v }}
           </UiLink>
-          <!--
-            The shared browser has nothing to attach or release: it is one Chromium for every
-            workspace, and it costs nothing when nobody is driving it.
-          -->
-          <template v-if="opened.tool.tool.running && !opened.tool.tool.shared">
-            <UiButton
-              variant="secondary"
-              size="small"
-              :disabled="!!busy"
-              :title="`Another ${ leaseMinutes() } minutes, for work that is not finished.`"
-              @click="extend(opened.kind)"
-            >
-              Renew the lease
-            </UiButton>
-            <UiButton
-              variant="secondary"
-              size="small"
-              :disabled="!!busy"
-              title="Give it back now. Everything it was holding goes with it."
-              @click="release(opened.kind)"
-            >
-              Release
-            </UiButton>
-          </template>
+        </template>
+      </UiFacts>
+      <Row
+        gap="2"
+        wrap
+      >
+        <UiLink
+          v-if="opened.tool.href && opened.tool.tool.ready"
+          :href="opened.tool.href"
+          external
+        >
           <UiButton
-            v-else-if="!opened.tool.tool.running"
             variant="primary"
             size="small"
-            :disabled="!!busy"
-            @click="attach(opened.kind)"
           >
-            {{ busy === opened.kind ? 'Attaching…' : 'Attach' }}
+            Open
           </UiButton>
-        </Row>
-      </Stack>
-    </UiModal>
-  </Section>
+        </UiLink>
+        <!--
+          The shared browser has nothing to attach or release: it is one Chromium for every
+          workspace, and it costs nothing when nobody is driving it.
+        -->
+        <template v-if="opened.tool.tool.running && !opened.tool.tool.shared">
+          <UiButton
+            variant="secondary"
+            size="small"
+            :disabled="!!busy"
+            :title="`Another ${ leaseMinutes() } minutes, for work that is not finished.`"
+            @click="extend(opened.kind)"
+          >
+            Renew the lease
+          </UiButton>
+          <UiButton
+            variant="secondary"
+            size="small"
+            :disabled="!!busy"
+            title="Give it back now. Everything it was holding goes with it."
+            @click="release(opened.kind)"
+          >
+            Release
+          </UiButton>
+        </template>
+        <UiButton
+          v-else-if="!opened.tool.tool.running"
+          variant="primary"
+          size="small"
+          :disabled="!!busy"
+          @click="attach(opened.kind)"
+        >
+          {{ busy === opened.kind ? 'Attaching…' : 'Attach' }}
+        </UiButton>
+      </Row>
+    </Stack>
+  </UiModal>
 </template>

@@ -34,6 +34,8 @@
 //     `replyDraftsRerequest`;
 //   - the sign-in's driver (github-login.mjs: `GITHUB_LOGIN_TTL_MS` to the end of `githubLoginDriver`) and the
 //     contexts' pure half (browser-contexts.mjs: `BROWSER_CONTEXT_IDLE_MS` to the end of `browserContextsSweepPlan`).
+//   - an Antigravity conversation's last word and open question in the listing (2026-11-26): agy-listing.mjs,
+//     `agyPendingQuestion` to the end of `agyListingDetail`.
 //
 // The earlier steps' and phases' tests pin the size dev-api shipped at (tests/b4b-share.mjs says why); this measures
 // its own out as they did, so those pins keep saying what they were written to say. What these changed inside code that
@@ -73,9 +75,14 @@
  * factsOfGeneration (3,392): 23,773. Then each pane's CLI in the document's rows, and a new conversation's in the
  * workspace answer, so a chat is drawn as the CLI its pane runs (454): 24,227 in all. Then the fast release build,
  * live backend status in liveSlotBuild and test receipt on POST /live/shipped (2026-11-20, 1,920): 26,147 in all.
- * Held a little above.
+ * Then detailOf handing an Antigravity transcript to agyListingDetail (2026-11-26, 147): 26,294 in all.
+ * Then which hook firings ask the person (agent-activity.mjs's hookAsks: the Notification types that ask, a
+ * PermissionRequest, an Elicitation) where the listing, the fold and hookGap counted every Notification but an idle
+ * one, StopFailure counted as a turn's stop, and the keys route passing `literal` on to agents-api (2026-11-26,
+ * 1,088): 27,382 in all. Then agy's hook events in activityBucket's switch (TurnStart, PreInvocation and
+ * PostInvocation as working, AgyWaiting as input; 2026-11-26, 138): 27,520 in all. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 27_300;
+export const AFTER_P5B_SCATTERED = 28_400;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
@@ -140,7 +147,8 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'const LAUNCH_CLIS = ', 'function launchModels(')
     + afterP5bPiece(src, 'const AGENT_DEFAULTS_DOC = ', 'async function launchOfAsk(')
     + afterP5bPiece(src, 'const AUTOMATION_REPO_OMIT = ', 'async function automationRepoCommit(')
-    + afterP5bPiece(src, "let lastSyncedAutomationsSha = '';", 'async function syncAutomationsFromRepo(');
+    + afterP5bPiece(src, "let lastSyncedAutomationsSha = '';", 'async function syncAutomationsFromRepo(')
+    + afterP5bPiece(src, 'function agyPendingQuestion(', 'function agyListingDetail(');
 }
 
 // external-services-api grew too: the store reads each open pull request's review threads with its comments. Its whole

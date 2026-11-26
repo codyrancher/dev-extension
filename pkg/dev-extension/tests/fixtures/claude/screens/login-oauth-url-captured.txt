@@ -1,0 +1,24 @@
+Welcome to Claude Code v2.1.332
+
+ Browser didn't open? Use the URL below to sign in (c to copy)
+
+https://claude.ai/oauth/authorize?REDACTED
+
+ Hold Shift while selecting to use your terminal's native copy
+
+ Paste code here if prompted
+ ╭─────────────────────────────────────────────────────────────────────────────╮
+ │                                                                             │
+ ╰─────────────────────────────────────────────────────────────────────────────╯
+
+ Esc to go back
+
+
+
+
+
+
+
+
+
+

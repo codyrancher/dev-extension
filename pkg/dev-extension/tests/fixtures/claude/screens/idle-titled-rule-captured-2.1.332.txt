@@ -1,0 +1,24 @@
+
+  ⎿  /plan to preview
+
+● Approved Claude's plan
+  ⎿  Plan saved to: ~/.claude/plans/test-of-the-chat-vast-clock-of-2868d7d8-08b8
+     -4054-9436-79b650fd51d4.md · /plan to edit
+     Dummy plan (chat UI test)
+
+     There is no real work.
+
+     1. After approval, reply plan test done.
+     2. Reply with the word green.
+
+● plan test done
+
+  green
+
+✻ Baked for 9s · done 7:31 AM
+
+──────────────────────────────────────────────────────────── chat-ui-test-plan ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+
+  ⏸ manual mode on

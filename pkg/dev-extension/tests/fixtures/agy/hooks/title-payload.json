@@ -1,0 +1,12 @@
+{"_source":"https://antigravity.google/docs/cli/statusline (fields as documented; values illustrative). Sent on stdin to settings.statusLine.command AND settings.title.command on every agent-state change, at most every 300 ms.",
+ "cwd":"/workspaces/<ws>/dashboard","session_id":"<uuid>","conversation_id":"<uuid>","conversation_title":"Rancher Dashboard PR 19986 Review",
+ "transcript_path":"/workspace/.home/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript.jsonl",
+ "model":{"id":"gemini-4-neon-medium","display_name":"Gemini 4 Neon","effort":"medium"},
+ "workspace":{"current_dir":"…","project_dir":"…"},"version":"1.5.17",
+ "context_window":{"context_window_size":0,"used_percentage":0,"remaining_percentage":100,"current_usage":null},
+ "agent_state":"idle|working|tool_use|reviewing|authenticating|initializing|error",
+ "cycle_mode":"auto","sandbox":{"enabled":false},
+ "subagents":[{"name":"self","role":"Pre-existing Master Check","status":"running","model":"…"}],
+ "pending_input_count":1,"tool_confirmation_pending":true,"task_count":1,
+ "quota":{"<bucket>":{"remaining_fraction":0.4,"reset_time":"…","reset_in_seconds":3600}},
+ "cost":{"total_usd":0.61,"subagent_usd":0.12,"estimated":true},"terminal_width":80}

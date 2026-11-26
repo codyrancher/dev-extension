@@ -21,6 +21,9 @@ node e2e/run.mjs --channel live --record --out e2e/artifacts/demo
 
 # Also validate mobile layout (390x844)
 node e2e/run.mjs --channel live --mobile
+
+# Visual parity (desktop 1440x900 + mobile 390x844, stable vs live) + DOM invariants
+node e2e/visual-parity.mjs --route my-work,conversations
 ```
 
 ### Specs Included

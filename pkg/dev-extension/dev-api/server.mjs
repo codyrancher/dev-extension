@@ -69,10 +69,11 @@ import {
   reviewPrompt, reviewAgainPrompt, fixPrompt, ANSWER_FEEDBACK_TEMPLATE, expandTemplate
 } from '../review-prompt.mjs';
 import { pickConversation, isDiscussion } from '../conversation-pick.mjs';
+import { agyListingDetail } from '../agy-listing.mjs';
 import { locationSlug, conversationProject } from '../conversation-id.mjs';
 // How long after the agent container starts a missing pane is not news: the rules' own figure,
 // from the one copy of them, which agents-api runs to compute every conversation's state.
-import { POD_SETTLE_MS } from '../agent-activity.mjs';
+import { POD_SETTLE_MS, hookAsks } from '../agent-activity.mjs';
 import {
   agentsApiSupervisor, agentsApiPassRoute, agentsApiReason, agentsApiLacking, AGENTS_API_URL, AGENTS_API_PASS_READS, AGENTS_API_PASS_STREAMS,
 } from './agents-api.mjs';
@@ -3695,7 +3696,7 @@ const OPENAPI = {
       }],
       post: {
         operationId: 'pressConversationKeys',
-        summary:     'Press `{ keys }` in its pane: names tmux knows (`Escape`, `Enter`, `Left`) or literal strings, up to 16.',
+        summary:     'Press `{ keys }` in its pane: names tmux knows (`Escape`, `Enter`, `Left`) or literal strings, up to 16; `literal: true` types each as text.',
         responses:   { 200: { description: '`{ id, sent }`' }, 400: { description: 'Not a list of keys.' }, 409: { description: 'It has no pane running.' } },
       },
     },
@@ -9351,10 +9352,11 @@ function hookGap(id, fromAt, toAt, bornAt = '') {
       if (at >= to) {
         continue;
       }
-      if (event.event === 'Stop') {
+      // A turn that ended on an API error (a usage limit) ends with StopFailure instead of Stop.
+      if (event.event === 'Stop' || event.event === 'StopFailure') {
         out.stops++;
       }
-      if (event.event === 'Notification' && event.notification && event.notification !== 'idle_prompt') {
+      if (hookAsks(event)) {
         out.asks++;
       }
     }
@@ -9434,6 +9436,10 @@ function detailOf(row) {
     } catch { /* a line cut mid-write */ }
   }
 
+  // Antigravity's steps: its last reply and the ask_question it waits on (agy-listing.mjs).
+  if (entries.some((e) => typeof e?.step_index === 'number' && typeof e?.source === 'string')) {
+    return agyListingDetail(entries, SAID_MAX);
+  }
   const blocksOf = (e) => {
     const content = e?.message?.content;
 
@@ -16777,7 +16783,7 @@ async function conversationKeys(id, body) {
   if (!Array.isArray(body?.keys)) {
     throw failure(400, 'There are no keys: send {"keys": ["Escape"]}.');
   }
-  const pressed = await agentsApiWrite('/conversations/keys', { id, keys: body.keys });
+  const pressed = await agentsApiWrite('/conversations/keys', body.literal === true ? { id, keys: body.keys, literal: true } : { id, keys: body.keys });
 
   return { id, sent: Number(pressed?.sent) || 0 };
 }

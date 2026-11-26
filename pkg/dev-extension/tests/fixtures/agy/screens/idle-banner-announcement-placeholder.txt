@@ -1,0 +1,18 @@
+# fixture: Fresh session: banner (version, account, plan tier, model, cwd), "Introducing ..." announcement with "esc to dismiss", Auto-mode placeholder, idle footer.
+# (last 20 lines of a real tmux capture-pane, sanitized)
+
+      ▄▀▀▄        Antigravity CLI 1.5.17
+     ▀▀▀▀▀▀       <email> (Google AI Ultra)
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (Medium)
+   ▄▀▀    ▀▀▄     /workspaces/<ws>/dashboard
+  ▄▀▀      ▀▀▄
+
+
+ ┃ Introducing Gemini 4 Neon
+ ┃ Our best balance of intelligence, cost, and latency. Get building today
+ ┃ with Neon.
+ ┃ esc to dismiss
+────────────────────────────────────────────────────────────────────────────────
+> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                    auto · Gemini 4 Neon · medium

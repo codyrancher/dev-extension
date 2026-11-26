@@ -1,0 +1,11 @@
+● While it was busy the pane showed:
+
+  ✻ Compacting conversation… (48s)
+
+  and then it was done.
+
+✻ Worked for 12s · done 7:40 AM
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on
