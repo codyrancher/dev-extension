@@ -23,11 +23,10 @@ import {
 import { useStore } from 'vuex';
 import {
   Box, Divider, Grid, Row, Spacer, Stack, UiBadge, UiBanner, UiCheckbox, UiChip, UiCode, UiEmptyState, UiIcon, UiIconButton,
-  UiInput, UiSpinner, UiText, UiTextarea,
+  UiInput, UiSpinner, UiText, UiTextarea, UiToast,
+  UiButton, UiModalHead, UiSplitButton, // ── workspace design ── the header, one button set, the Ask split
 } from '../ui';
 import { PaneLayout, Sticky, UiPath } from '../ui/code';
-import PrButton from './pr/PrButton.vue';
-import PrBadge from './pr/PrBadge.vue';
 import { parseHunks, highlightRows, hl } from './pr/diff';
 import type { DiffRow } from './pr/diff';
 import CodeView from './code/CodeView.vue';
@@ -97,8 +96,19 @@ interface FileView { file: ChangedFile; rows: DiffRow[]; code: CodeRow[] }
 
 interface Lines { path: string; line: number; startLine: number | null; side: string; code: string }
 
+/**
+ * Said in this view rather than as a Rancher growl (the notification rules): an error stays where the change is drawn,
+ * in its error line, until the next read; what went somewhere else ("Sent to ...") is a toast with role=status.
+ */
+const sentNotice = ref('');
+
 function toast(message: string, kind: 'success' | 'error' = 'success') {
-  store.dispatch(`growl/${ kind }`, { title: kind === 'error' ? 'The change' : '', message, timeout: kind === 'error' ? 8000 : 4000 }, { root: true });
+  if (kind === 'error') {
+    error.value = message;
+
+    return;
+  }
+  sentNotice.value = message;
 }
 
 // ── Reading the change out of the checkout ──
@@ -879,6 +889,20 @@ function openTalk(at: DiscussionPlace, message: string, lines: Lines | null = nu
   };
 }
 
+// ── workspace design ── the toolbar's one Ask split: asking about the change, or the discussions.
+const askOptions = computed(() => [
+  { id: 'ask', label: 'Ask about the change', icon: 'icon-ai', what: 'A conversation with an agent about the whole change (a)' },
+  { id: 'discussions', label: `Discussions${ discussions.value.length ? ` (${ discussions.value.length })` : '' }`, icon: 'icon-comment', what: 'Show or hide the discussions (d)' },
+]);
+
+function pickAsk(id: string) {
+  if (id === 'discussions') {
+    dockOpen.value = !dockOpen.value;
+  } else {
+    askChange();
+  }
+}
+
 function askChange(fresh = false) {
   openTalk({ kind: 'change' }, '', null, fresh);
 }
@@ -1269,56 +1293,37 @@ defineExpose({ refresh });
     ref="rootEl"
     fill
   >
-    <!-- What this is, what it is between, and what can be done with it. -->
+    <!--
+      ── workspace design ── The change's name and size in the dialog's own header (UiModalHead), and one
+      toolbar row under it: what the diff is between, the search, fold, and the Ask split (asking about the
+      change, and the discussions). Stepping through changes and files is the diff column's own header.
+    -->
+    <UiModalHead
+      :label="`The change · ${ workspace.name }`"
+      compact
+    >
+      <template #title>
+        <UiText
+          truncate
+          :title="`${ repo }, read from the agent's checkout in ${ dir }`"
+        >
+          The change · {{ branch || workspace.name }}
+        </UiText>
+      </template>
+      <template #subtitle>
+        {{ files.length ? `${ files.length } file${ files.length === 1 ? '' : 's' } · +${ totals.additions } −${ totals.deletions }` : '' }}
+      </template>
+    </UiModalHead>
     <Box
-      pad="3"
+      pad="4"
       :shrink="false"
     >
       <Stack gap="2">
         <Row
-          gap="3"
+          gap="2"
           align="center"
           wrap
         >
-          <Row
-            gap="2"
-            align="center"
-          >
-            <PrBadge
-              :tone="files.length ? 'accent' : 'neutral'"
-              :title="`${ repo }, read from the agent's checkout in ${ dir }`"
-            >
-              {{ branch || 'no branch' }}
-            </PrBadge>
-          </Row>
-          <Row
-            v-if="files.length"
-            gap="1"
-            align="center"
-          >
-            <UiText
-              size="sm"
-              nowrap
-            >
-              {{ files.length }} file{{ files.length === 1 ? '' : 's' }}
-            </UiText>
-            <UiText
-              size="sm"
-              tone="done"
-              mono
-              nowrap
-            >
-              +{{ totals.additions }}
-            </UiText>
-            <UiText
-              size="sm"
-              tone="error"
-              mono
-              nowrap
-            >
-              −{{ totals.deletions }}
-            </UiText>
-          </Row>
           <UiChip
             size="sm"
             :selected="rangeOpen"
@@ -1360,46 +1365,84 @@ defineExpose({ refresh });
               tone="muted"
             />
           </UiChip>
-          <Spacer />
-          <Row
-            gap="2"
-            align="center"
+          <Box>
+            <UiInput
+              v-model="searchInput"
+              icon="icon-search"
+              clearable
+              placeholder="Search the diff (/)"
+              aria-label="Search the diff"
+              aria-keyshortcuts="/"
+              data-review-search
+              @keydown.enter.exact.prevent="stepHit(1)"
+              @keydown.enter.shift.prevent="stepHit(-1)"
+            />
+          </Box>
+          <!-- Always there, so a screen reader hears it change: a live region made with its words says nothing. -->
+          <UiText
+            size="xs"
+            :tone="!query.trim() || hits.length ? 'muted' : 'error'"
+            nowrap
+            aria-live="polite"
           >
-            <PrButton
+            {{ !query.trim() ? '' : hits.length ? `${ Math.min(hitAt, hits.length - 1) + 1 } of ${ hits.length }` : 'No matches' }}
+          </UiText>
+          <template v-if="!narrow || query.trim()">
+            <UiIconButton
+              icon="icon-chevron-up"
               size="sm"
-              variant="primary"
-              title="A conversation with an agent about the whole change (a)"
-              @click="askChange()"
-            >
-              {{ narrow ? 'Ask' : 'Ask about the change' }}
-            </PrButton>
-            <PrButton
+              :disabled="!hits.length"
+              aria-label="Previous match"
+              title="Previous match (Shift+Enter)"
+              @click="stepHit(-1)"
+            />
+            <UiIconButton
+              icon="icon-chevron-down"
               size="sm"
-              :variant="dockOpen ? 'accent' : 'default'"
-              :aria-pressed="dockOpen ? 'true' : 'false'"
-              aria-keyshortcuts="d"
-              title="Show or hide the discussions (d)"
-              @click="dockOpen = !dockOpen"
-            >
-              Discussions{{ discussions.length ? ` (${ discussions.length })` : '' }}
-            </PrButton>
-            <template v-if="!narrow">
-              <UiIconButton
-                icon="icon-refresh"
-                size="sm"
-                aria-label="Read the checkout again"
-                @click="refresh"
-              />
-              <UiIconButton
-                icon="icon-keyboard"
-                size="sm"
-                :active="showKeys"
-                aria-label="Keyboard shortcuts (?)"
-                aria-keyshortcuts="?"
-                @click="showKeys = !showKeys"
-              />
-            </template>
-          </Row>
+              :disabled="!hits.length"
+              aria-label="Next match"
+              title="Next match (Enter)"
+              @click="stepHit(1)"
+            />
+          </template>
+          <UiButton
+            v-if="!narrow"
+            size="small"
+            variant="tertiary"
+            aria-keyshortcuts="Shift+X"
+            :title="allFolded ? 'Unfold every file (Shift+X)' : 'Fold every file (Shift+X)'"
+            @click="foldAll(!allFolded)"
+          >
+            {{ allFolded ? 'Unfold all' : 'Fold all' }}
+          </UiButton>
+          <Spacer />
+          <UiSplitButton
+            variant="secondary"
+            small
+            label="Ask"
+            more-label="Ask, or the discussions"
+            :options="askOptions"
+            value="ask"
+            @pick="pickAsk"
+          >
+            Ask
+          </UiSplitButton>
+          <template v-if="!narrow">
+            <UiIconButton
+              icon="icon-refresh"
+              size="sm"
+              aria-label="Read the checkout again"
+              @click="refresh"
+            />
+            <UiIconButton
+              icon="icon-keyboard"
+              size="sm"
+              :active="showKeys"
+              aria-label="Keyboard shortcuts (?)"
+              aria-keyshortcuts="?"
+              @click="showKeys = !showKeys"
+            />
+          </template>
         </Row>
 
         <RangePanel
@@ -1454,16 +1497,23 @@ defineExpose({ refresh });
           color="error"
           :label="error"
         />
-        <UiBanner
+        <!-- What the diff is waiting on, said in place as a line rather than an info banner (the notification rules). -->
+        <UiText
           v-else-if="missing"
-          color="info"
-          :label="missing"
-        />
-        <UiBanner
+          size="sm"
+          tone="muted"
+          role="status"
+        >
+          {{ missing }}
+        </UiText>
+        <UiText
           v-else-if="deepening"
-          color="info"
-          label="Fetching history to find where this branch started… This checkout was cloned shallow; nothing in it is changed but its history."
-        />
+          size="sm"
+          tone="muted"
+          role="status"
+        >
+          Fetching history to find where this branch started… This checkout was cloned shallow; nothing in it is changed but its history.
+        </UiText>
         <!-- Said rather than shown as an empty diff: nothing found to compare with is not "no changes". -->
         <template v-else-if="noBase && fromId === BRANCH_START">
           <UiBanner
@@ -1474,19 +1524,21 @@ defineExpose({ refresh });
             v-if="shallow"
             gap="2"
           >
-            <PrButton
-              size="sm"
+            <UiButton
+              size="small"
               @click="fetchHistory"
             >
               Fetch more history and look again
-            </PrButton>
+            </UiButton>
           </Row>
         </template>
-        <UiBanner
+        <UiText
           v-if="untracked > UNTRACKED_MAX && !headSel"
-          color="info"
-          :label="`${ untracked } files are untracked; the diff shows the first ${ UNTRACKED_MAX } of them.`"
-        />
+          size="sm"
+          tone="muted"
+        >
+          {{ untracked }} files are untracked; the diff shows the first {{ UNTRACKED_MAX }} of them.
+        </UiText>
       </Stack>
     </Box>
     <Divider />
@@ -1608,92 +1660,73 @@ defineExpose({ refresh });
           >
             <!-- The tree's button, shown only where the tree is a sheet over the diff (PaneLayout). -->
             <Box data-pane-narrow>
-              <PrButton
-                size="sm"
+              <UiButton
+                size="small"
                 :aria-expanded="navOpen ? 'true' : 'false'"
                 @click="navOpen = !navOpen"
               >
                 Files ({{ shownFiles.length }})
-              </PrButton>
+              </UiButton>
             </Box>
-            <Box>
-              <UiInput
-                v-model="searchInput"
-                icon="icon-search"
-                clearable
-                placeholder="Search the diff (/)"
-                aria-label="Search the diff"
-                aria-keyshortcuts="/"
-                data-review-search
-                @keydown.enter.exact.prevent="stepHit(1)"
-                @keydown.enter.shift.prevent="stepHit(-1)"
-              />
-            </Box>
-            <!-- Always there, so a screen reader hears it change: a live region made with its words says nothing. -->
-            <UiText
-              size="xs"
-              :tone="!query.trim() || hits.length ? 'muted' : 'error'"
-              nowrap
-              aria-live="polite"
+            <!-- ── workspace design ── two labeled pairs, each key in its title. -->
+            <Row
+              gap="1"
+              align="center"
+              role="group"
+              aria-label="Change"
             >
-              {{ !query.trim() ? '' : hits.length ? `${ Math.min(hitAt, hits.length - 1) + 1 } of ${ hits.length }` : 'No matches' }}
-            </UiText>
-            <template v-if="!narrow || query.trim()">
-              <UiIconButton
-                icon="icon-chevron-up"
+              <UiText
                 size="sm"
-                :disabled="!hits.length"
-                aria-label="Previous match (Shift+Enter)"
-                @click="stepHit(-1)"
+                tone="muted"
+              >
+                Change
+              </UiText>
+              <UiIconButton
+                icon="icon-chevron-left"
+                size="sm"
+                aria-label="Previous change"
+                aria-keyshortcuts="k"
+                title="Previous change (k)"
+                @click="stepChange(-1)"
               />
               <UiIconButton
-                icon="icon-chevron-down"
+                icon="icon-chevron-right"
                 size="sm"
-                :disabled="!hits.length"
-                aria-label="Next match (Enter)"
-                @click="stepHit(1)"
+                aria-label="Next change"
+                aria-keyshortcuts="j"
+                title="Next change (j)"
+                @click="stepChange(1)"
               />
-            </template>
-            <Divider
-              v-if="!narrow"
-              orientation="vertical"
-            />
-            <PrButton
-              size="sm"
-              variant="ghost"
-              aria-keyshortcuts="k"
-              title="Previous change (k)"
-              @click="stepChange(-1)"
+            </Row>
+            <Row
+              gap="1"
+              align="center"
+              role="group"
+              aria-label="File"
             >
-              ↑ Change
-            </PrButton>
-            <PrButton
-              size="sm"
-              variant="ghost"
-              aria-keyshortcuts="j"
-              title="Next change (j)"
-              @click="stepChange(1)"
-            >
-              ↓ Change
-            </PrButton>
-            <PrButton
-              size="sm"
-              variant="ghost"
-              aria-keyshortcuts="["
-              title="Previous file ([)"
-              @click="stepFile(-1)"
-            >
-              ↑ File
-            </PrButton>
-            <PrButton
-              size="sm"
-              variant="ghost"
-              aria-keyshortcuts="]"
-              title="Next file (])"
-              @click="stepFile(1)"
-            >
-              ↓ File
-            </PrButton>
+              <UiText
+                size="sm"
+                tone="muted"
+              >
+                File
+              </UiText>
+              <UiIconButton
+                icon="icon-chevron-left"
+                size="sm"
+                aria-label="Previous file"
+                aria-keyshortcuts="["
+                title="Previous file ([)"
+                @click="stepFile(-1)"
+              />
+              <UiIconButton
+                icon="icon-chevron-right"
+                size="sm"
+                aria-label="Next file"
+                aria-keyshortcuts="]"
+                title="Next file (])"
+                @click="stepFile(1)"
+              />
+            </Row>
             <UiText
               size="xs"
               tone="muted"
@@ -1702,17 +1735,6 @@ defineExpose({ refresh });
             >
               {{ position }}
             </UiText>
-            <Spacer />
-            <PrButton
-              v-if="!narrow"
-              size="sm"
-              variant="ghost"
-              aria-keyshortcuts="Shift+X"
-              :title="allFolded ? 'Unfold every file (Shift+X)' : 'Fold every file (Shift+X)'"
-              @click="foldAll(!allFolded)"
-            >
-              {{ allFolded ? 'Unfold all' : 'Fold all' }}
-            </PrButton>
           </Row>
         </Box>
         <Divider />
@@ -1850,23 +1872,23 @@ defineExpose({ refresh });
                         −{{ view.file.deletions }}
                       </UiText>
                     </template>
-                    <PrButton
+                    <UiButton
                       v-if="canOpenWhole(view)"
-                      size="sm"
-                      variant="ghost"
+                      size="xs"
+                      variant="tertiary"
                       :title="`See all of ${ view.file.path }, with this change marked (o)`"
                       @click="openWhole(view)"
                     >
                       Whole file
-                    </PrButton>
-                    <PrButton
-                      size="sm"
-                      variant="ghost"
+                    </UiButton>
+                    <UiButton
+                      size="xs"
+                      variant="tertiary"
                       :title="`Ask an agent about ${ view.file.path }`"
                       @click="askFile(view)"
                     >
                       Ask
-                    </PrButton>
+                    </UiButton>
                   </Row>
                 </Box>
               </Sticky>
@@ -1885,12 +1907,12 @@ defineExpose({ refresh });
                   >
                     A large diff, folded so the rest can be read.
                   </UiText>
-                  <PrButton
-                    size="sm"
+                  <UiButton
+                    size="xs"
                     @click="toggleFile(view.file.path)"
                   >
                     Show it
-                  </PrButton>
+                  </UiButton>
                 </Row>
               </Box>
               <template v-else-if="!collapsed.has(view.file.path)">
@@ -1955,39 +1977,39 @@ defineExpose({ refresh });
                             align="center"
                             wrap
                           >
-                            <PrButton
-                              size="sm"
+                            <UiButton
+                              size="xs"
                               variant="primary"
                               :disabled="!draft.trim()"
                               @click="askPicked()"
                             >
                               Ask
-                            </PrButton>
-                            <PrButton
-                              size="sm"
+                            </UiButton>
+                            <UiButton
+                              size="small"
                               @click="askPicked(EXPLAIN)"
                             >
                               Explain these lines
-                            </PrButton>
-                            <PrButton
+                            </UiButton>
+                            <UiButton
                               v-if="workingConversation"
-                              size="sm"
+                              size="small"
                               :disabled="!draft.trim() || sending"
-                              :waiting="sending"
+                              :busy="sending"
                               :title="`Say this to the conversation working on the branch, ${ workingConversation.title }, rather than start a discussion`"
                               @click="sendToWorking"
                             >
                               Send to "{{ workingConversation.title }}"
-                            </PrButton>
+                            </UiButton>
                             <Spacer />
-                            <PrButton
-                              size="sm"
-                              variant="ghost"
+                            <UiButton
+                              size="small"
+                              variant="tertiary"
                               title="Put the lines down (Esc)"
                               @click="clearPick"
                             >
                               Cancel
-                            </PrButton>
+                            </UiButton>
                           </Row>
                         </Stack>
                       </Box>
@@ -2047,5 +2069,12 @@ defineExpose({ refresh });
       :at="headSel ? `at ${ shortSha(headSel) }` : 'in the working tree'"
       @close="wholeFile = null"
     />
+    <UiToast
+      v-if="sentNotice"
+      :key="sentNotice"
+      @close="sentNotice = ''"
+    >
+      {{ sentNotice }}
+    </UiToast>
   </Box>
 </template>

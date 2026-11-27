@@ -836,7 +836,9 @@ test('the page asks whoami through Rancher\'s proxy to the apiserver, not dev-ap
   const calling = pageFiles.filter((f) => /from '\.\.?\/ui-aggregator'/.test(read(f)));
 
   // Since C4b also the modules whose Kubernetes writes it makes as the person (the plan's C4b).
-  assert.deepEqual(naming.sort(), ['api.ts', 'apps.ts', 'credential.ts', 'ranchers.ts', 'ui-aggregator.ts']);
+  // Since the onboarding work also the two that ask whether its APIService is there (install-gate.ts, whether Dev was set up;
+  // install-readiness.ts, the setup row), and the two that name it to an administrator (the setup card and DevShell's banner).
+  assert.deepEqual(naming.sort(), ['api.ts', 'apps.ts', 'components/setup/ClusterSetup.vue', 'credential.ts', 'install-gate.ts', 'install-readiness.ts', 'ranchers.ts', 'ui-aggregator.ts']);
   assert.deepEqual(calling, ['pages/Settings.vue']);
 });
 

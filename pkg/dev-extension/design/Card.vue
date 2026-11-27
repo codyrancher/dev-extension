@@ -78,6 +78,15 @@ export default {
       type:    Boolean,
       default: false,
     },
+    /**
+     * ── workspace design ── A row of a list rather than a box: no border, radius or ground of its own, so a
+     * list of them reads as one list with dividers (the pull request's threads) and not as a box per item
+     * inside a boxed column. Selected, it takes the current row's ground and the accent bar.
+     */
+    flat: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   computed: {
@@ -95,7 +104,7 @@ export default {
   <component
     :is="as"
     class="dev-card"
-    :class="[`dev-card--${ tone }`, { 'dev-card--row': row, 'dev-card--interactive': interactive, 'dev-card--selected': selected, 'dev-card--fill': fill }]"
+    :class="[`dev-card--${ tone }`, { 'dev-card--row': row, 'dev-card--interactive': interactive, 'dev-card--selected': selected, 'dev-card--fill': fill, 'dev-card--flat': flat }]"
     :style="style"
   >
     <slot />
@@ -123,8 +132,10 @@ export default {
 }
 
 // A button as a card keeps none of the button: Rancher gives every button a 40px floor and
-// centres its text, and a card is as tall as what is in it.
+// centres its text, and a card is as tall as what is in it. Its edge is a control's, 3:1 (WCAG 1.4.11):
+// a card that can be pressed is a control, and a divider's edge left it at 1.2-1.6:1.
 button.dev-card {
+  border-color:  var(--dev-control-border);
   width:         100%;
   min-height:    0;
   align-items:   stretch;
@@ -170,5 +181,18 @@ button.dev-card {
   border-color: var(--dev-accent);
   box-shadow:   0 0 0 1px var(--dev-accent);
   background:   color-mix(in srgb, var(--dev-accent) 6%, transparent);
+}
+
+/* ── workspace design ── a list's row: no box of its own. */
+.dev-card--flat {
+  border:        0;
+  border-radius: 0;
+  background:    transparent;
+
+  &.dev-card--selected {
+    border:     0;
+    background: var(--dev-row-current, var(--nav-hover));
+    box-shadow: inset 3px 0 0 var(--dev-accent);
+  }
 }
 </style>

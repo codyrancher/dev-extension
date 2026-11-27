@@ -881,7 +881,8 @@ test('the page reads each row\'s identity: the nav group, the search, My Work\'s
   assert.match(read('api.ts'), /identity: instance \? identityRow\(identityOf\(instance\)\) : workspaceIdentity\(name\)/);
   assert.match(read('api.ts'), /identity:  identityRow\(identityOf\(instance\)\),/);
   assert.match(read('workspace-status.ts'), /return isFixWorkspace\(workspaceIdentity\(name\), roles\[name\]\);/);
-  assert.match(read('pages/MyWork.vue'), /identityIs\(identityOf\(w\), w\.repo \|\| '', \{ repo: repo \|\| this\.repo, \.\.\.context \}\)/);
+  // My Work's rows find their workspace in the page's one store since the editable home (home/home-data.ts).
+  assert.match(read('home/home-data.ts'), /identityIs\(identityOf\(w\), w\.repo \|\| '', \{ repo: repo \|\| homeRepo\(\), \.\.\.context \}\)/);
   assert.match(read('reviews.ts'), /context: \{ bug: key \},/, 'a bug\'s workspace is labelled with its key, any project\'s');
   assert.match(read('reviews.ts'), /return answer\.name \|\| name;/, 'ensureWorkspace answers the name dev-api made');
   assert.match(read('components/CreateWorkspaceModal.vue'), /this\.made = made;/);

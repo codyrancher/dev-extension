@@ -20,6 +20,7 @@ import {
   computed, nextTick, onBeforeUnmount, onMounted, ref, watch,
 } from 'vue';
 import ChatTurn from './ChatTurn.vue';
+import SubagentStrip from './SubagentStrip.vue';
 import {
   Box, Row, Stack, UiButton, UiChip, UiSpinner, UiText,
 } from '../../ui';
@@ -34,6 +35,10 @@ const props = defineProps<{
   status?: string;
   /** Subagents at work, each said under claude's own working row: `{ id, description, last }`. */
   agents?: { id: string; description: string; last?: string }[];
+  /** Everything running beside the conversation, as rows (subagents.mjs): the live strip's. */
+  subagents?: any[];
+  /** When the person's current turn began: what ended before it is the panel's, not the strip's list. */
+  turnAt?: string;
   /** What to say when there is nothing yet, which depends on why there is nothing. */
   empty?: string;
   times?: boolean;
@@ -59,6 +64,8 @@ const emit = defineEmits<{
   (e: 'discard', turn: ConversationTurn): void;
   (e: 'path', path: string): void;
   (e: 'stop'): void;
+  /** "+N more" in the live strip: the host's panel of everything running, hung from that control. */
+  (e: 'subagents', from: Element | null): void;
 }>();
 
 const log = ref<HTMLElement | { $el?: HTMLElement } | null>(null);
@@ -283,6 +290,7 @@ defineExpose({ scrollToEnd, atBottom });
           :thoughts="thoughts"
           :commands="commands"
           :agent="agent || 'Claude'"
+          :subagents="subagents"
           @resend="emit('resend', $event)"
           @discard="emit('discard', $event)"
         />
@@ -292,9 +300,8 @@ defineExpose({ scrollToEnd, atBottom });
           <UiSpinner size="sm" :label="status || 'Working'" />
           <UiButton variant="link" size="small" @click="emit('stop')">Stop</UiButton>
         </Row>
-        <Row v-for="a in agents || []" :key="`working-${ a.id }`" gap="3" align="center" data-testid="chat-subagent-working">
-          <UiSpinner size="sm" :label="`${ a.description || 'A subagent' }${ a.last ? `: ${ a.last }` : '' }`" />
-        </Row>
+        <!-- What is still going beside it: a row each for one or two, else one line that opens to three (SubagentStrip). -->
+        <SubagentStrip v-if="subagents?.length" :rows="subagents" :waiting="!working" :turn-at="turnAt" listed @all="emit('subagents', $event)" />
       </Stack>
     </Box>
 

@@ -82,7 +82,8 @@ test('UiCopyText copies its text on press, set off as a quote rather than boxed;
   const item = source('ui/base/UiNavItem.vue');
 
   assert.match(copy, /navigator\.clipboard\.writeText\(this\.text\)/);
-  assert.match(copy, /border:\s+none;\n\s+border-left:\s+2px solid var\(--border\);\n\s+border-radius:\s+0;\n\s+background:\s+transparent;/, 'a quote bar, not a box');
+  // The bar is a control's edge since 2026-11-27 (WCAG 1.4.11): `--dev-control-border`, 3:1 on its ground.
+  assert.match(copy, /border:\s+none;\n(\s+\/\/[^\n]*\n)?\s+border-left:\s+2px solid var\(--dev-control-border\);\n\s+border-radius:\s+0;\n\s+background:\s+transparent;/, 'a quote bar, not a box');
   assert.match(copy, /role="status"\n\s*>\{\{ copied \? 'Copied' : '' \}\}/);
   assert.match(source('ui/base/index.ts'), /UiCopyText/);
   assert.match(source('ui/catalog.json'), /"UiCopyText": \{/);
@@ -107,31 +108,45 @@ test('a fix\'s Code stage offers only its own action, not Verify the fix or Demo
   assert.doesNotMatch(rail, /'Verify the fix'|'Demonstrate it'/);
 });
 
-test('no Tools row: the static site share is a For review chip, after the change it serves', () => {
+test('no Tools row: the static site share is a review link, after the change it serves', () => {
+  // ── workspace design (2026-11-27) ── the review links are WorkspaceLinks, drawn in the actions row on a
+  // desktop and last on a phone; the share is one of them, after what came back and before GitHub's links.
   const rail = source('components/WorkspaceRail.vue');
-  const forReview = rail.slice(rail.indexOf("'For review' : 'Reading…'"));
-  const tools = forReview.indexOf('<WorkspaceTools');
+  const links = source('components/WorkspaceLinks.vue');
+  const tools = links.indexOf('<WorkspaceTools');
 
-  assert.equal((rail.match(/<WorkspaceTools\b/g) || []).length, 1, 'mounted once');
-  assert.ok(tools > 0 && tools < forReview.indexOf('v-for="link in linkedItems"'), 'in the For review row, before the issue and PR links');
-  assert.ok(forReview.indexOf('v-for="section in forReviewEvidence"') < tools, 'after Pull request and The change');
-  assert.match(forReview, /v-if="workspace\.preview && !forReviewEvidence\.length/);
+  assert.equal((rail.match(/<WorkspaceTools\b/g) || []).length, 0, 'not on the rail itself');
+  assert.equal((links.match(/<WorkspaceTools\b/g) || []).length, 1, 'mounted once, in the links');
+  assert.equal((rail.match(/<WorkspaceLinks\b/g) || []).length, 2, 'the links in one place or the other, by width');
+  assert.match(rail, /<WorkspaceLinks\n\s*v-if="narrow"/);
+  assert.ok(tools > 0 && tools < links.indexOf('v-for="link in linked"'), 'before the issue and PR links');
+  assert.ok(links.indexOf('v-for="link in links"') < tools, 'after Pull request and The change');
+  assert.match(links, /!!this\.workspace\.preview && !this\.sections\.length/);
 
   const own = source('components/WorkspaceTools.vue');
 
   assert.match(own, /data-testid="dev-for-review-share"\n\s*@click="openEntry\(sharesEntry\)"/);
-  assert.match(own, /Static site\n\s*<\/UiText>/);
+  assert.match(own, /Static site\n\s*<\/UiLinkAction>/);
 });
 
 test('the workspace page has no info banner: an action\'s result is on its button, and only an error takes the banner\'s place', () => {
   const rail = source('components/WorkspaceRail.vue');
 
-  assert.doesNotMatch(rail, /<Banner\n\s*v-if="notice"/);
-  assert.match(rail, /<Banner\n\s*v-if="error"\n\s*:color="errorTone"\n\s*:label="error"/);
+  assert.doesNotMatch(rail, /<(?:Ui)?Banner\n\s*v-if="notice"/);
+  // ── workspace design (2026-11-27) ── the library's UiBanner, not Rancher's Banner imported round it.
+  assert.match(rail, /<UiBanner\n\s*v-if="error"\n\s*:color="errorTone"\n\s*:label="error"/);
   assert.match(rail, /<UiText\n\s*sr-only\n\s*role="status"\n\s*>\n\s*\{\{ notice \}\}/, 'still said to a screen reader');
   assert.match(rail, /await this\[action\.run\]\(action\.arg\);\n\s*this\.finished\(action\.run\);/);
   assert.match(rail, /await this\.say\(title, text, !button\.fresh, title, button\.label\);\n\s*this\.finished\(button\.skill\);/);
   assert.match(rail, /v-else-if="done && done\.key === \(a\.skill \|\| a\.run\)"\n\s*name="icon-checkmark"/);
   assert.match(rail, /\{\{ done && done\.key === \(a\.skill \|\| a\.run\) \? doneLabel\(\) : a\.label \}\}/);
   assert.match(source('ui/base/UiText.vue'), /&--sr-only \{[\s\S]*?clip:\s+rect\(0 0 0 0\);/);
+});
+
+test('a workspace conversation on a phone is a full-screen sheet over the page and its header', () => {
+  const rail = source('components/WorkspaceRail.vue');
+  const box = source('ui/layout/Box.vue');
+
+  assert.match(rail, /<Box\n\s*v-if="narrow && phoneChat"\n\s*tone="surface"\n\s*sheet\n\s*role="dialog"/);
+  assert.match(box, /&--sheet \{\n\s*position:\s+fixed;\n\s*inset:\s+0;\n\s*z-index:\s+200;/, 'above the shell header (100), under the drawer and modals');
 });

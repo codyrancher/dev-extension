@@ -42,6 +42,19 @@ export const PREFS_PATCH_FIELDS = {
   setupDone:        'value',
   githubUser:       'value',
   notesBackup:      'value',
+  // Optional integrations put off with "Later" (setup-status.ts).
+  setupLater:       'list',
+  // The inbox's read and dismissed marks, by item id (inbox.ts): `{ fp, read?, dismissed? }`, so they follow the person.
+  inbox:            'map',
+  // ── Next up's interrupt duty (My Work, 2026-11-27) ──
+  // Whether the person is on interrupt duty: Next up shows Jira bugs only while it is 'on' (home/interrupt-duty.ts).
+  interruptDuty:    'value',
+  // ── end ──
+};
+
+/** The values a `value` field may be set to, where it is a choice rather than any string (a typo is refused, not kept). */
+export const PREFS_PATCH_CHOICES = {
+  interruptDuty: ['on', 'off'],
 };
 
 /** The operations, in the order a reader meets them. */
@@ -103,6 +116,9 @@ export function prefsPatchCheck(ops) {
       (kind === 'list' && !(Array.isArray(o.value) && o.value.every((v) => typeof v === 'string'))) ||
       (kind === 'map' && !prefsPatchObject(o.value)))) {
       return `ops[${ i }]: set ${ o.path } takes ${ { value: 'a string or a number', list: 'a list of strings', map: 'an object', member: 'a value' }[kind] }`;
+    }
+    if (o.op === 'set' && !at.key && PREFS_PATCH_CHOICES[at.field] && !PREFS_PATCH_CHOICES[at.field].includes(o.value)) {
+      return `ops[${ i }]: set ${ o.path } takes one of ${ PREFS_PATCH_CHOICES[at.field].join(', ') }`;
     }
   }
 

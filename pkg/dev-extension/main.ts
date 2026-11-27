@@ -25,20 +25,29 @@ import { openBuilder, toggleBuilder, restoreBuilder } from './builder/overlay';
 import { initPageMarks } from './builder/page-marks';
 import { ADD_TO_APP_ACTION } from './config/types';
 import { ensureAgent } from './agent';
-import { setInstallStep } from './install-state';
+import { setInstallStep, verifyInstallNow } from './install-state';
+import { whenInstallAllowed } from './install-gate';
 import { registerAgentOverlay } from './overlay';
 import { installBrowserApi } from './public-api';
 import { countPageCalls } from './page-calls';
-import { keepThemeLocal } from './theme-local';
+import { guardThemeWrites } from './theme-guard';
 import { installScrollbars } from './scrollbars';
 import { whenLoggedIn } from './dashboard-app';
 import { startLiveFeed } from './live-feed';
 import { CHANNEL } from './channel';
+import { hideLivePillEarly } from './live-pill';
 
 // Init the package
 export default function(plugin: IPlugin): void {
   // Counting what the page calls, before anything calls anything: see page-calls.ts.
   countPageCalls();
+
+  // ── onboarding: a live tab on a Dev page shows "Dev Live" in its switcher, so an earlier release's gate's floating
+  // Live pill is taken out at once rather than once the Dev bar mounts (live-pill.ts). ──
+  if (CHANNEL === 'live') {
+    hideLivePillEarly();
+  }
+  // ── end onboarding ──
 
   // ── Agents ────────────────────────────────────────────────────────────────────────────────
   //
@@ -55,14 +64,20 @@ export default function(plugin: IPlugin): void {
 
   // The one agent pod, and what it needs to exist first. Not until somebody is signed in: this
   // bundle is served to the login page too (`rancher.noAuth`), and a local login does not load it
-  // again. Still caught, because not every person who signs in may create it.
-  whenLoggedIn(() => {
+  // again.
+  // ── onboarding: only an administrator's page creates it, and on a cluster that never had Dev only
+  // once they said "Set up now" (install-gate.ts). Its row is ready when its pod runs (install-readiness.ts). ──
+  whenInstallAllowed(() => {
     setInstallStep('agent', 'running');
     ensureAgent().then(
-      () => setInstallStep('agent', 'ready'),
+      () => {
+        setInstallStep('agent', 'running', 'Created; waiting for the pod to run…');
+        verifyInstallNow();
+      },
       (e) => setInstallStep('agent', 'failed', String(e?.message || e).slice(0, 160)),
     );
   });
+  // ── end onboarding ──
 
   // And the chord that opens a terminal into it, from any page in Rancher.
   registerAgentOverlay();
@@ -72,10 +87,9 @@ export default function(plugin: IPlugin): void {
   // the login page has nobody to ask for.
   whenLoggedIn(startLiveFeed);
 
-  // The theme belongs to this browser, not to the account every agent is signed in as. See
-  // theme-pref.mjs: without this, an agent checking a bug in light mode turns the person's own
-  // dashboard light, hours later, with nothing to point at.
-  keepThemeLocal();
+  // The theme is the person's, saved to their account as Rancher saves it; a theme write from script
+  // alone (an agent checking a bug in light mode) stops at its own tab. See theme-pref.mjs.
+  guardThemeWrites();
 
   // Scrollbars that show only while something scrolls, without arrow buttons (design/scrollbars.css).
   installScrollbars();

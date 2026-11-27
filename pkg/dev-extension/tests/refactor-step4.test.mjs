@@ -437,6 +437,8 @@ export function watch(path, listener, opts) { globalThis.prefsRig.watched.push({
 export const pushed = () => globalThis.prefsRig.up;
 `);
   fs.copyFileSync(path.join(here, '..', 'prefs-patch.mjs'), path.join(dir, 'prefs-patch.mjs'));
+  // prefsOf is its own module since the onboarding work (F46).
+  fs.copyFileSync(path.join(here, '..', 'prefs-of.mjs'), path.join(dir, 'prefs-of.mjs'));
   fs.writeFileSync(path.join(dir, 'api-stub.mjs'), `
 import { prefsPatchApply } from './prefs-patch.mjs';
 export const DEV_SYSTEM_NAMESPACE = 'dev-system';

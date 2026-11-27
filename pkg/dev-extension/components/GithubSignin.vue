@@ -60,6 +60,8 @@ export default {
       attempt:  null,
       busy:     false,
       error:    '',
+      /** Signed in, as whom: the button says so for a moment before the prompt closes. */
+      signedInAs: '',
       poll:     null,
       /** Closed: an approval asked after while it closed schedules nothing more. */
       gone:     false,
@@ -146,9 +148,10 @@ export default {
     answer(step) {
       if (step?.state === 'done') {
         this.attempt = null;
-        this.$store.dispatch('growl/success', { title: 'Signed in to GitHub', message: `The shared browser is signed in as ${ step.user || 'you' }, for every workspace.` }, { root: true });
+        // Said on the button that did it, for a moment, rather than as a Rancher growl (the notification rules).
+        this.signedInAs = step.user || 'you';
         notifyGithubSigninDone();
-        this.$emit('close');
+        setTimeout(() => this.$emit('close'), 1500);
 
         return;
       }
@@ -314,19 +317,25 @@ export default {
         :label="error"
         data-testid="github-signin-error"
       />
+      <!-- Approved in GitHub Mobile there is no submit button to say it on, so it is said here. -->
+      <UiText
+        v-if="signedInAs && step === 'mobile'"
+        role="status"
+      >
+        Signed in as {{ signedInAs }}.
+      </UiText>
     </Stack>
     <template #footer>
       <UiButton
         v-if="step !== 'mobile'"
         variant="primary"
-        :disabled="!canSubmit"
+        :disabled="!canSubmit || !!signedInAs"
+        :busy="busy"
+        :done="!!signedInAs"
+        :done-label="`Signed in as ${ signedInAs }`"
         data-testid="github-signin-submit"
         @click="submit"
       >
-        <UiSpinner
-          v-if="busy"
-          size="sm"
-        />
         {{ busy ? (step === 'code' ? 'Checking…' : 'Signing in…') : (step === 'code' ? 'Verify' : 'Sign in') }}
       </UiButton>
       <UiButton

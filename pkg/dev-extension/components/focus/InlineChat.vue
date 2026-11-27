@@ -22,6 +22,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import AppIcon from './AppIcon.vue';
 import ChatTurns from '../chat/ChatTurns.vue';
+import SubagentPanel from '../chat/SubagentPanel.vue';
 import ChatComposer from '../chat/ChatComposer.vue';
 import ChatQuestion from '../chat/ChatQuestion.vue';
 import { useConversation } from '../../chat-conversation';
@@ -45,11 +46,17 @@ const props = withDefaults(defineProps<{
   draftText?: string;
   /** Buttons that fill the box with a ready-made question. */
   shortcuts?: { label: string; prompt: string }[];
+  /**
+   * Only the answer: the question card, the quick replies and the box, no history (Next up's cards,
+   * 2026-11-27): the card already says what the agent last said, and a transcript there grew it to 4,000px.
+   */
+  compact?: boolean;
 }>(), {
-  command: null, live: true, title: '', draftText: '', shortcuts: () => [],
+  command: null, live: true, title: '', draftText: '', shortcuts: () => [], compact: false,
 });
 
-const emit = defineEmits<{ (e: 'sent', text: string): void }>();
+// `chose`: an answer to the question card went in (Next up's context modal closes on it, 2026-11-27).
+const emit = defineEmits<{ (e: 'sent', text: string): void; (e: 'chose', option: unknown): void }>();
 
 const chat = useConversation(() => ({
   session:   props.session || '',
@@ -71,7 +78,15 @@ const {
 } = chat;
 
 /** Subagents at work, said under claude's own working row (ChatTurns). */
-const workingSubagents = computed(() => chat.agentRows.value.filter((a) => a.working));
+// Everything running beside the conversation (subagents.mjs), for the capped live strip and its panel.
+const subagentRows = computed(() => chat.subagents.value);
+const subagentsAt = ref<Element | null>(null);
+const subagentsOpen = ref(false);
+
+function openSubagents(from: Element | null): void {
+  subagentsAt.value = from;
+  subagentsOpen.value = true;
+}
 
 /*
  * A message that went in and was never recorded, which means something in the pane ate it.
@@ -146,6 +161,15 @@ function onPaste(event: ClipboardEvent): void {
   images.forEach((item) => chat.attachImage(item.getAsFile()));
 }
 
+/** An answer to the question card: sent, then said, so a host can move on (Next up's context modal). */
+async function onChoose(option: Parameters<typeof chat.choose>[0]): Promise<void> {
+  await chat.choose(option);
+  // A row that opens a text field ("No, keep planning") sends nothing yet: the box below does.
+  if (!error.value && !(option as { input?: boolean })?.input) {
+    emit('chose', option);
+  }
+}
+
 function onCode(text: string): void {
   chat.code.value = text;
   chat.submitCode();
@@ -168,13 +192,17 @@ function onCode(text: string): void {
         >{{ shortcut.label }}</UiChip>
       </Row>
 
-      <Box scroll="y">
+      <Box
+        v-if="!compact"
+        scroll="y"
+      >
         <ChatTurns
           ref="turnsView"
           :turns="turns"
           :working="working"
           :status="pane.status"
-          :agents="workingSubagents"
+          :subagents="subagentRows"
+          :turn-at="chat.turnAt.value"
           :empty="nothing"
           :times="look.times"
           :tool-io="look.toolIo"
@@ -186,6 +214,15 @@ function onCode(text: string): void {
           @resend="chat.resend($event)"
           @discard="chat.discard($event)"
           @stop="chat.stop()"
+          @subagents="openSubagents"
+        />
+        <SubagentPanel
+          :open="subagentsOpen"
+          :anchor="subagentsAt"
+          :rows="subagentRows"
+          :turn-at="chat.turnAt.value"
+          :viewable="false"
+          @close="subagentsOpen = false"
         />
       </Box>
 
@@ -193,7 +230,7 @@ function onCode(text: string): void {
       <ChatQuestion
         v-if="pane.dialog"
         :dialog="pane.dialog"
-        @choose="chat.choose($event)"
+        @choose="onChoose($event)"
         @next="chat.nextQuestion()"
         @code="onCode"
       />

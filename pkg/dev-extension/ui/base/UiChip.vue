@@ -138,7 +138,8 @@ export default {
   align-items:     center;
   gap:             var(--dev-space-1);
   min-height:      0;
-  border:          1px solid var(--border);
+  // A control's boundary, 3:1 on what it sits on (WCAG 1.4.11); `--border` is a divider's.
+  border:          1px solid var(--dev-control-border);
   border-radius:   var(--dev-r-ctl);
   background:      transparent;
   color:           var(--body-text);
@@ -148,8 +149,12 @@ export default {
   text-decoration: none;
   cursor:          pointer;
 
-  &--xs { font-size: 11px; padding: 2px 7px; }
-  &--sm { font-size: 12px; padding: 4px 10px; }
+  // ── workspace design ── no chip under 24 tall (WCAG 2.5.8): xs 11/14 and sm 12/16, both 24.
+  &--xs { font-size: 11px; padding: 0 7px; min-height: 24px; }
+  &--sm { font-size: 12px; line-height: 16px; padding: 3px 10px; min-height: 24px; }
+  // Words set inside a chip take its line, so a chip of UiTexts is as tall as a chip of plain words.
+  &--xs :deep(.ui-text),
+  &--sm :deep(.ui-text) { line-height: inherit; }
   &--md { font-size: 13px; padding: 6px 12px; }
 
   &--tone-attention { border-color: var(--status-attention); color: var(--status-attention); }
@@ -161,8 +166,11 @@ export default {
     background: var(--default-hover-bg, var(--sortable-table-header-bg));
   }
 
+  // Selected: the selected tint, opaque, with an accent edge (design/tokens.css). A quieter word inside it
+  // (a count) takes the secondary tier: muted text is 4.2:1 on dark's selected tint.
   &--selected {
-    background:   color-mix(in srgb, var(--dev-accent) 16%, transparent);
+    --muted:      var(--dev-text-secondary);
+    background:   var(--dev-tint-selected);
     border-color: var(--dev-accent);
     color:        var(--dev-accent);
     font-weight:  600;
@@ -170,8 +178,9 @@ export default {
 
   &--tinted {
     background:   color-mix(in srgb, var(--ui-chip-tint) 16%, transparent);
-    border-color: color-mix(in srgb, var(--ui-chip-tint) 55%, var(--border));
-    color:        color-mix(in srgb, var(--ui-chip-tint) 75%, var(--body-text));
+    // Whatever color was chosen, its words at 4.5:1 and its edge at 3:1, per theme (design/tokens.css).
+    border-color: color-mix(in srgb, var(--ui-chip-tint) var(--dev-tint-edge), var(--dev-control-border));
+    color:        color-mix(in srgb, var(--ui-chip-tint), var(--body-text) var(--dev-tint-ink-mix));
   }
 
   &--subtle {
@@ -186,7 +195,7 @@ export default {
 
     &.ui-chip--selected {
       border-color: transparent;
-      background:   color-mix(in srgb, var(--dev-accent) 12%, transparent);
+      background:   var(--dev-tint-selected);
       color:        var(--dev-accent);
     }
   }

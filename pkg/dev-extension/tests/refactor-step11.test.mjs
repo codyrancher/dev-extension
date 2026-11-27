@@ -1110,7 +1110,8 @@ test('the presence route takes a page\'s word; the workspace page says it for a 
   assert.match(detail, /const SHOWING_MS = 5 \* 60_000;/);
   // Since step 17 once the workspace is read and its identity says it is not leased, not by its name.
   assert.match(detail, /fromBeforeLeasing\(\) \{\n\s+return !!this\.workspace && !identityOf\(this\.workspace\)\.leased;/);
-  assert.match(detail, /fromBeforeLeasing: \{\n\s+handler\(legacy\) \{\n\s+if \(legacy && !this\.stopShowing && !this\.gone\) \{\n\s+const showing = \(\) => sayShowing\(this\.name\)\.catch\(\(\) => \{\}\);\n\n\s+showing\(\);\n\s+this\.stopShowing = everyWhileShown\(showing, SHOWING_MS\);/);
+  // ── workspace design (2026-11-27) ── said from a person's visit (visit-gate.mjs), then every five minutes.
+  assert.match(detail, /fromBeforeLeasing: \{\n\s+handler\(legacy\) \{\n\s+if \(legacy && !this\.stopShowing && !this\.gone\) \{\n\s+const showing = \(\) => sayShowing\(this\.name\)\.catch\(\(\) => \{\}\);\n[\s\S]{0,300}this\.stopShowingWait = pageVisit\(\)\.onVisit\(\(\) => \{\n\s+if \(!this\.gone\) \{\n\s+showing\(\);\n\s+this\.stopShowing = everyWhileShown\(showing, SHOWING_MS\);/);
   assert.match(detail, /this\.stopShowing\?\.\(\);/);
   assert.doesNotMatch(detail, /setViewing/);
   const ws = read('workspace-service.ts');

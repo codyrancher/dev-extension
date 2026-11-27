@@ -42,7 +42,6 @@
   --text:          #e8eaf2;
   --text-dim:      #a6adc2;
   --text-muted:    #6f7897;
-  --text-faint:    #4d5572;
 
   /* ── The one accent, and the states ──────────────────────────────────── */
   --accent:        var(--dev-accent, #5b8cff);
@@ -55,22 +54,6 @@
   --success-wash:  rgba(72, 199, 142, 0.14);
   --warning-wash:  rgba(240, 180, 41, 0.14);
   --danger-wash:   rgba(242, 85, 90, 0.14);
-
-  /*
-   * The ink that goes on a solid fill, which is a property of the fill and not of the page.
-   *
-   * It was `color: var(--ground)` on `.btn--kind`, `.btn--primary` and `.u-badge--solid` - correct
-   * on this ground and catastrophic on the light one, where `--ground` is #f4f6fb: measured on the
-   * bumps card in `body.theme-light`, the primary came out #F4F6FB on the issue hue #7FD7C4 at
-   * 1.56:1, and the agent hue was 1.3:1. Every card in the deck had a near-white button on a
-   * pastel, which the screenshots show as "Merge" and "Is any of them risky? ->" as mint ghosts.
-   *
-   * The card hues and the accent are pastels in *both* themes - the light theme redefines their
-   * washes and leaves the hues alone - so one dark ink reads on all six of them either way:
-   * 10.8:1 on this ground, 9.7:1 on the light one. It is therefore declared once here and NOT
-   * redefined under `body.theme-light`; a fill's foreground does not follow the page behind it.
-   */
-  --ink-on-kind:   #0d0f16;
 
   /* ── The deck: one hue per kind of task ──────────────────────────────── */
   /* review: a pull request waiting on your eyes */
@@ -206,7 +189,6 @@ body.theme-light .cv {
   --text:          #131826;
   --text-dim:      #3f485f;
   --text-muted:    #6b7590;
-  --text-faint:    #98a1b8;
 
   --accent-wash:   color-mix(in srgb, var(--dev-accent, #5b8cff) 12%, transparent);
   --kind-review-wash:   rgba(141, 116, 255, 0.10);

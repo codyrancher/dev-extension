@@ -216,6 +216,12 @@ export interface Comment {
    * discussed with the agent or dropped, the way the PR panel's cards can.
    */
   local?: boolean;
+  /**
+   * Replies drafted to what has no thread - a review's own summary - held in a card of their own, which
+   * draws only them (ThreadCard's `bare`) with `label` saying what they answer.
+   */
+  reviewReply?: boolean;
+  label?: string;
   status?: string;
   /** What the agent attached to it: the evidence, shown the way the PR panel shows it. */
   attachments?: Json[];
@@ -673,6 +679,33 @@ export function threads(d: Json, since = 0, kinds: Record<string, string> = {}, 
 
   for (const c of ((d.discussion || []) as Json[]).filter((c) => bots || !isBot(c.author))) {
     out.push(card(c, [c], 'discussion', '', 0, [], 10000, m.url ? `${ m.url }#issuecomment-${ c.id }` : ''));
+  }
+  /*
+   * A reply drafted to what is in no card - a review's own summary, which has no thread (2026-11-26).
+   * It was in none, so every section dropped it and its counts and "Send the replies" left it out, while
+   * the send waited on it being marked good. A card of its own per review it answers, holding only the
+   * drafts: GitHub has no reply to a summary, so the send quotes it in the review's body instead. The
+   * drafts are this person's own replies, so the card is theirs (`mine`) for a reviewer's sections too.
+   */
+  const held = new Set(out.flatMap((c) => (c.drafts || []).map((r) => r.id)));
+  const loose = new Map<number, Json[]>();
+
+  for (const r of (d.replyDrafts || []) as Json[]) {
+    if (!held.has(Number(r.id))) {
+      loose.set(Number(r.in_reply_to), [...(loose.get(Number(r.in_reply_to)) || []), r]);
+    }
+  }
+  for (const [to, list] of loose) {
+    const drafts = list.map((r: Json) => ({
+      id: Number(r.id), inReplyTo: to, body: String(r.body || ''), html: renderBody(String(r.body || ''), kinds, undefined, repo), who: r.author || 'agent', at: r.created_at || '', status: r.status === 'approved' ? 'approved' as const : 'pending' as const,
+    }));
+    const at = drafts.map((r) => r.at).sort().pop() || '';
+
+    out.push({
+      id: `review-${ to }`, who: drafts[0].who, where: 'review', path: '', line: 0, body: '', at, answered: false, lastBy: drafts[0].who, lastByAuthor: false, thread: [],
+      fresh: false, drafts, replied: false, mine: true, pending: false, sent: false, headSha: m.headSha || '', position: 0, context: '', rows: [], noPatch: false,
+      url: m.url ? `${ m.url }#pullrequestreview-${ to }` : '', order: 10001, reviewReply: true, label: "Drafted in answer to a review's summary",
+    } as Comment);
   }
 
   return out;

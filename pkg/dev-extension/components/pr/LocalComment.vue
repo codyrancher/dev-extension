@@ -13,7 +13,7 @@ import { ref } from 'vue';
 import {
   Box, Row, Spacer, Stack, UiBadge, UiButton, UiRichText, UiText, UiTextarea
 } from '../../ui';
-import PrButton from './PrButton.vue';
+// ── workspace design ── PrButton is retired: UiButton with its own variants (danger, tertiary, secondary).
 import PrBadge from './PrBadge.vue';
 import CommentDiscussion from './CommentDiscussion.vue';
 import CommentAttachments from './CommentAttachments.vue';
@@ -127,34 +127,36 @@ function save() {
             >
               In the diff
             </UiButton>
-            <PrButton
-              size="mini"
-              :variant="comment.status === 'approved' ? 'success' : 'primary'"
+            <UiButton
+              size="xs"
+              :variant="comment.status === 'approved' ? 'secondary' : 'primary'"
               @click="emit('approve')"
             >
               {{ comment.status === 'approved' ? 'Unmark' : 'Mark good' }}
-            </PrButton>
-            <PrButton
-              size="mini"
+            </UiButton>
+            <!-- At least 44px wide, a phone's touch target (Next up's findings sheet, 2026-11-27). -->
+            <UiButton
+              size="xs"
+              min-width="44px"
               @click="startEdit"
             >
               Edit
-            </PrButton>
-            <PrButton
+            </UiButton>
+            <UiButton
               v-if="discussable"
-              size="mini"
-              :variant="discussing ? 'accent' : 'default'"
+              size="xs"
+              variant="secondary"
               @click="emit('discuss')"
             >
               {{ discussing ? 'Discussing' : 'Discuss' }}
-            </PrButton>
-            <PrButton
-              size="mini"
+            </UiButton>
+            <UiButton
+              size="xs"
               variant="danger"
               @click="emit('delete')"
             >
               Delete
-            </PrButton>
+            </UiButton>
           </Row>
         </Row>
         <UiCodeLines
@@ -173,20 +175,20 @@ function save() {
             @keydown.esc.prevent="editing = false"
           />
           <Row gap="2">
-            <PrButton
-              size="mini"
-              variant="success"
+            <UiButton
+              size="xs"
+              variant="secondary"
               :disabled="!draft.trim()"
               @click="save"
             >
               Save
-            </PrButton>
-            <PrButton
-              size="mini"
+            </UiButton>
+            <UiButton
+              size="xs"
               @click="editing = false"
             >
               Cancel
-            </PrButton>
+            </UiButton>
           </Row>
         </Stack>
         <UiRichText

@@ -665,6 +665,70 @@ async function chatReader() {
   return (await seedImport('chat-read.mjs', '/chat is not served'))?.chatReadScript || null;
 }
 
+/*
+ * The subagents beside a claude conversation, as rows (subagents.mjs), sent with each chat read in a
+ * block of their own before the pane's: the page draws its chip, live strip and panel from them.
+ * One follower for the process, which keeps each file's offset, so a read reads what was appended
+ * since the last and not 24 transcripts again. A seed without the module sends reads as they were.
+ */
+let subagentFollower = null;
+const SUBAGENT_TOTALS = `${ os.tmpdir() }/agents-api-subagent-totals.json`;
+const subagentIo = {
+  stat: async(path) => fs.promises.stat(path).then((st) => ({ size: st.size, mtimeMs: st.mtimeMs }), () => null),
+  read: async(path, from, length) => {
+    const fh = await fs.promises.open(path, 'r');
+
+    try {
+      const buf = Buffer.alloc(length);
+      const { bytesRead } = await fh.read(buf, 0, length, from);
+
+      return buf.subarray(0, bytesRead).toString('utf8');
+    } finally {
+      await fh.close();
+    }
+  },
+  list: (dir) => fs.promises.readdir(dir),
+  // What a backfill of a subagent's history counted, kept across this process being replaced, so a
+  // transcript's history is read once (subagents.mjs, subagentReader).
+  load: async() => JSON.parse(await fs.promises.readFile(SUBAGENT_TOTALS, 'utf8')),
+  save: async(kept) => {
+    await fs.promises.writeFile(`${ SUBAGENT_TOTALS }.tmp`, JSON.stringify(kept));
+    await fs.promises.rename(`${ SUBAGENT_TOTALS }.tmp`, SUBAGENT_TOTALS);
+  },
+};
+
+/** A row as it goes on the wire: a report's whole text is the page's to fold, and is cut to a few lines here. */
+function subagentWireRow(row) {
+  return row.result ? { ...row, result: { ...row.result, full: row.result.full.slice(0, 1500) } } : row;
+}
+
+async function withSubagents(text, nonce, cli) {
+  if (typeof text !== 'string') {
+    return text;
+  }
+  const lib = await seedImport('subagents.mjs', 'subagent rows are not sent');
+  const file = new RegExp(`@@FILE-${ nonce }(.*)`).exec(text)?.[1]?.trim() || '';
+  const pane = text.indexOf(`@@PANE-${ nonce }\n`);
+
+  if (!lib?.subagentReader || !file || pane < 0) {
+    return text;
+  }
+  if (!subagentFollower) {
+    // agy's per-step estimate, the same one its conversation's cost is made of.
+    const costs = await seedImport('agent-conversations.mjs', 'agy subagents are not priced');
+
+    subagentFollower = lib.subagentReader(subagentIo, { agyCost: costs?.agyStepCostUsd || (() => 0) });
+  }
+  try {
+    const rows = await subagentFollower.rows(file, { cli: cli === 'agy' ? 'agy' : 'claude' });
+    const block = JSON.stringify({ rows: rows.map(subagentWireRow), turnAt: subagentFollower.turnAt(file) });
+
+    return `${ text.slice(0, pane) }@@SUBAGENTS-${ nonce }\n${ block }\n@@ENDSUBAGENTS-${ nonce }\n${ text.slice(pane) }`;
+  } catch {
+    return text;
+  }
+}
+
 /** The same lazy, remembered import for the two reads that moved off exec. See chatReader. */
 function agentReads() {
   return seedImport('agent-reads.mjs', '/queued and /report are not served');
@@ -1552,7 +1616,7 @@ const ROUTES = [
       const { out } = await runScript(asPane(at.home, chatReadScript(at)), 25_000);
 
       return {
-        version: VERSION, ok: true, text: await chatOfGeneration(at.id, at.nonce, out), age: 0, stale: false, error: '',
+        version: VERSION, ok: true, text: await withSubagents(await chatOfGeneration(at.id, at.nonce, out), at.nonce, at.cli), age: 0, stale: false, error: '',
       };
     } catch (e) {
       // The browser falls back to its own exec on this, which is the path it used before.
@@ -3467,7 +3531,7 @@ function openChat(socket, head, {
           id, off: from.off, sub: from.sub, soff: from.soff, nonce, projKey: proj, cli,
         })), CHAT_READ_MS);
 
-        text = await chatOfGeneration(id, nonce, out);
+        text = await withSubagents(await chatOfGeneration(id, nonce, out), nonce, cli);
       } catch (e) {
         // The read is the one command this runs, so its reason alone says it: "the read did not finish in 25 s".
         return failed(e?.reason ? `the read ${ e.reason }` : String(e?.message || e), asked);

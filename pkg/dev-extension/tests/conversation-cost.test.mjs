@@ -206,8 +206,9 @@ test('agents-api: each identity read takes the status line\'s file and the trans
 test('the page: the chat line and the sidebar\'s workspace card read the document\'s cost', () => {
   const pane = read('components/ChatPane.vue');
 
-  // Compact cost on the left of the conversation footer without status text or "this session".
-  assert.match(pane, /v-else-if="sessionCost"[\s\S]*?>\s*\$\{\{ sessionCost\.toFixed\(2\) \}\}\s*<\/UiText>/);
+  // Compact cost at the end of the conversation's one status row (workspace spec, criterion 8), whatever else
+  // the row says, without "this session". It was said only when nothing else was.
+  assert.match(pane, /data-testid="chat-status-row"[\s\S]*?<UiText\n\s*v-if="sessionCost"[\s\S]*?>\s*\$\{\{ sessionCost\.toFixed\(2\) \}\}\s*<\/UiText>/);
   assert.doesNotMatch(pane, /state\.cost\.totalCostUSD\.toFixed/);
   assert.match(read('chat-conversation.ts'), /const raw = chatCost\(\n\s+heardList\.value \? conversationCostIn\(heardList\.value, paneId\.value\) : null,\n\s+state\.value\?\.cost\?\.totalCostUSD,/);
 

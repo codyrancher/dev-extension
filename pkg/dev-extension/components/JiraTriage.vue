@@ -12,7 +12,6 @@
 // Everything offered here is something Jira will accept: the statuses are that ticket's own legal
 // transitions and the versions, teams and resolutions are its `editmeta` allowed values, read
 // through `/options`. A free-text box that 400s on submit is not a choice.
-import { RcButton } from '@components/RcButton';
 import AsyncButton from '@shell/components/AsyncButton';
 import LabeledSelect from '@shell/components/form/LabeledSelect';
 import {
@@ -29,7 +28,6 @@ import CommentAttachments from './pr/CommentAttachments.vue';
 import ArtifactThumb from './pr/ArtifactThumb.vue';
 import { TRIAGE_MOVES, answeredBy } from '../jira-steps.mjs';
 import CommentDiscussion from './pr/CommentDiscussion.vue';
-import PrButton from './pr/PrButton.vue';
 
 /** A blank form: nothing ticked, nothing to send. */
 function blank() {
@@ -49,7 +47,7 @@ export default {
   name: 'JiraTriage',
 
   components: {
-    RcButton, AsyncButton, LabeledSelect, Box, Grid, Stack, Row, Section, Facts, CommentDiscussion, PrButton, CommentAttachments, ArtifactThumb, UiBadge, UiBanner, UiButton, UiField, UiInput, UiLink, UiSpinner, UiText, UiTextarea,
+    AsyncButton, LabeledSelect, Box, Grid, Stack, Row, Section, Facts, CommentDiscussion, CommentAttachments, ArtifactThumb, UiBadge, UiBanner, UiButton, UiField, UiInput, UiLink, UiSpinner, UiText, UiTextarea,
   },
 
   props: {
@@ -779,21 +777,21 @@ export default {
             gap="2"
             align="center"
           >
-            <PrButton
-              size="sm"
+            <UiButton
+              size="small"
               @click="startEdit"
             >
               Edit
-            </PrButton>
-            <PrButton
+            </UiButton>
+            <UiButton
               v-if="workspace"
-              size="sm"
-              :variant="talking ? 'accent' : 'default'"
+              size="small"
+              variant="secondary"
               data-testid="jira-conclusion-discuss"
               @click="toggleDiscuss"
             >
               {{ talking ? 'Discussing' : 'Discuss' }}
-            </PrButton>
+            </UiButton>
           </Row>
           <template v-if="editing">
             <UiTextarea
@@ -814,12 +812,13 @@ export default {
                 size="sm"
                 @click="(done) => saveEdit(done)"
               />
-              <RcButton
-                small
+              <UiButton
+                variant="primary"
+                size="small"
                 @click="editing = false"
               >
                 Cancel
-              </RcButton>
+              </UiButton>
               <UiText
                 size="sm"
                 tone="muted"
@@ -838,15 +837,15 @@ export default {
             @close="talking = false"
           >
             <template #actions>
-              <PrButton
-                size="mini"
-                variant="ghost"
+              <UiButton
+                size="xs"
+                variant="tertiary"
                 :disabled="rereading"
                 title="Read the conclusion again, with whatever the discussion corrected"
                 @click="reread()"
               >
                 {{ rereading ? 'Reading…' : 'Re-read it' }}
-              </PrButton>
+              </UiButton>
             </template>
           </CommentDiscussion>
 
@@ -855,13 +854,13 @@ export default {
             align="center"
             wrap
           >
-            <RcButton
-              small
-              :primary="preset === 'recommendation'"
+            <UiButton
+              size="small"
+              :variant="preset === 'recommendation' ? 'primary' : 'secondary'"
               @click="choose('recommendation')"
             >
               {{ preset === 'recommendation' ? 'Filled in below' : 'Fill the form in with it' }}
-            </RcButton>
+            </UiButton>
             <UiLink
               v-if="recommendation.github && recommendation.github.url"
               :href="recommendation.github.url"
@@ -899,16 +898,16 @@ export default {
           gap="3"
           wrap
         >
-          <RcButton
+          <UiButton
             v-for="p in presets"
             :key="p.id"
-            small
-            :primary="preset === p.id"
+            size="small"
+            :variant="preset === p.id ? 'primary' : 'secondary'"
             :title="p.about"
             @click="choose(p.id)"
           >
             {{ p.label }}
-          </RcButton>
+          </UiButton>
         </Row>
         <UiText
           v-if="preset && preset !== 'recommendation'"
@@ -961,13 +960,14 @@ export default {
             :options="[{ label: 'leave as it is', value: null }, { label: 'nobody', value: '' }, ...options.assignees.map((u) => ({ label: u.label, value: u.name }))]"
             :clearable="false"
           />
-          <RcButton
+          <UiButton
+            variant="primary"
             v-if="shows('assignee')"
-            small
+            size="small"
             @click="assignToMe"
           >
             {{ options.defaults.assigneeLabel }}
-          </RcButton>
+          </UiButton>
         </Row>
 
         <Row
@@ -1075,8 +1075,9 @@ export default {
             align="center"
             wrap
           >
-            <RcButton
-              small
+            <UiButton
+              variant="primary"
+              size="small"
               :disabled="!!busy"
               @click="$refs.file?.$el?.querySelector('input')?.click()"
             >
@@ -1085,7 +1086,7 @@ export default {
                 size="sm"
               />
               From this machine&hellip;
-            </RcButton>
+            </UiButton>
             <UiInput
               ref="file"
               type="file"
@@ -1143,11 +1144,14 @@ export default {
         </Section>
       </Section>
 
-      <UiBanner
+      <!-- What Apply did, in place: the Apply button (the rail's) says it is done itself (the notification rules). -->
+      <UiText
         v-if="done"
-        color="success"
-        :label="`${ bug }: ${ done }`"
-      />
+        size="sm"
+        role="status"
+      >
+        {{ bug }}: {{ done }}
+      </UiText>
     </template>
   </Stack>
 </template>

@@ -59,6 +59,9 @@ export function markers(nonce) {
     endSData: tag('ENDSDATA'),
     tail:   tag('TAIL'),
     endTails: tag('ENDTAILS'),
+    // The subagents as rows, which agents-api adds after the script's read (subagents.mjs).
+    subagents: tag('SUBAGENTS'),
+    endSubagents: tag('ENDSUBAGENTS'),
     hook:   tag('HOOK'),
     endHook: tag('ENDHOOK'),
     // ── agy (agy implementer, 2026-11-26) ──
@@ -147,6 +150,19 @@ export function readFrames(out, nonce) {
     }
   }
 
+  // undefined from an agents-api that does not send them, or a block caught short; the page then
+  // makes its own rows from the tails (chat-conversation.ts).
+  let subagents;
+  const subagentText = between(out, m.subagents, m.endSubagents);
+
+  if (subagentText !== null) {
+    try {
+      const parsed = JSON.parse(subagentText.trim());
+
+      subagents = Array.isArray(parsed?.rows) ? { rows: parsed.rows, turnAt: String(parsed.turnAt || '') } : undefined;
+    } catch { /* cut short; the next read has a whole one */ }
+  }
+
   // ── agy: status (agy implementer, 2026-11-26) ──
   // agy's `title` status, `<pane>.agy.json` (agy-state.mjs, agyStatusOf's shape): undefined when the
   // read carried no block (claude, or a seed before it) or caught it half-written, null when empty.
@@ -173,6 +189,7 @@ export function readFrames(out, nonce) {
     ssize: value(out, m.ssize),
     sdata: between(out, m.sdata, m.endSData),
     tails: readTails(out, m),
+    subagents,
     hook,
     agy,
     // Before the pane's own text, so a terminal showing the word cannot claim claude is running.

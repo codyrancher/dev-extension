@@ -14,8 +14,8 @@ import {
   Box, Stack, UiBanner, UiButton, UiIcon, UiLink, UiModal, UiText,
 } from '../ui';
 import { vpnLogin, vpnDismiss } from '../vpn';
+import { promptForSecret } from '../secret-prompt';
 import { stamp } from '../automations';
-import { DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE } from '../config/constants';
 
 export default {
   name: 'VpnLogin',
@@ -36,6 +36,8 @@ export default {
 
   data() {
     return {
+      /** Logged in: the button says so for a moment before the prompt closes. */
+      connected: false,
       otp: '', busy: false, error: '',
     };
   },
@@ -49,10 +51,6 @@ export default {
     missing() {
       return this.status?.configured === false ? this.status.missing || [] : [];
     },
-
-    settingsTo() {
-      return { name: SETTINGS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER }, hash: '#tokens' };
-    },
   },
 
   mounted() {
@@ -61,6 +59,11 @@ export default {
 
   methods: {
     stamp,
+
+    /** The VPN's keys, saved in place; the login form stays open behind the prompt. */
+    async connectVpn() {
+      await promptForSecret('vpn', 'A VPN login needs your SUSE username, password and the two files below the form.');
+    },
 
     async submit() {
       const otp = this.otp.trim();
@@ -74,9 +77,10 @@ export default {
         const state = await vpnLogin(otp);
 
         if (state?.phase === 'connected') {
-          this.$store.dispatch('growl/success', { title: 'VPN connected', message: 'Workspaces can reach the ECM lab.' }, { root: true });
+          // Said on the button that did it, for a moment, rather than as a Rancher growl (the notification rules).
+          this.connected = true;
           this.$emit('connected', state);
-          this.$emit('close');
+          setTimeout(() => this.$emit('close'), 1500);
 
           return;
         }
@@ -143,10 +147,15 @@ export default {
       >
         <UiText>
           A login needs {{ missing.join(', ') }} in your secret store.
-          <UiLink
-            :to="settingsTo"
-            @click="$emit('close')"
-          >Open Settings</UiLink>
+          <!-- onboarding: connected in place rather than in Settings (install-onboarding F20) -->
+          <UiButton
+            variant="link"
+            size="small"
+            data-testid="vpn-login-connect"
+            @click="connectVpn"
+          >
+            Add them now
+          </UiButton>
         </UiText>
       </UiBanner>
       <Box
@@ -172,16 +181,13 @@ export default {
     <template #footer>
       <UiButton
         variant="primary"
-        :disabled="busy || !otp.trim()"
+        :disabled="busy || connected || !otp.trim()"
+        :busy="busy"
+        :done="connected"
+        done-label="Connected: workspaces can reach the lab"
         data-testid="vpn-login-submit"
         @click="submit"
       >
-        <UiIcon
-          v-if="busy"
-          name="icon-spinner"
-          spin
-          size="sm"
-        />
         {{ busy ? 'Connecting…' : 'Log in' }}
       </UiButton>
       <UiButton

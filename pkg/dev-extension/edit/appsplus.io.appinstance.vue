@@ -6,7 +6,7 @@ import LabeledSelect from '@shell/components/form/LabeledSelect';
 import { LabeledInput } from '@components/Form/LabeledInput';
 import Tabbed from '@shell/components/Tabbed';
 import Tab from '@shell/components/Tabbed/Tab';
-import { Banner } from '@components/Banner';
+import { UiBanner as Banner } from '../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
 import { Checkbox } from '@components/Form/Checkbox';
 import Section from '../design/Section.vue';
 import {

@@ -41,7 +41,7 @@ import {
 } from './chat';
 import {
   ago, deriveState, foldModel, noModelEvidence, parseEntries, reconcilePending, unwrapPasted,
-  questionStep, isPreviewQuestion, chatAboutKey, paneAsk,
+  questionStep, isPreviewQuestion, chatAboutKey, paneAsk, isCliText,
 } from './chat-state.mjs';
 import {
   dialogFromState, sendRoute, choiceKeys, stillShowing, highlighted,
@@ -64,6 +64,9 @@ import {
   chatSocketQuery, chatSocketRetry, CHAT_SOCKET_OPEN_MS, CHAT_SOCKET_SILENCE_MS,
 } from './chat-socket.mjs';
 import { wasStable } from './events-retry.mjs';
+import {
+  subagentRows, newFold, foldLine, newLedger, ledgerLine, agySubs, isLive,
+} from './subagents.mjs';
 import { uiAggStreamProbe } from './ui-aggregator-stream.mjs';
 import { notePageStream } from './page-calls';
 import {
@@ -591,7 +594,9 @@ export function useConversation(source: () => ConversationSource) {
     offset: 0, lines: [], remainder: '', messages: [],
   });
   // The subagents' last words and when they last wrote, read on every poll.
-  const tails = ref<Record<string, { at: number; last: string; name: string }>>({});
+  const tails = ref<Record<string, { at: number; last: string; name: string; raw?: string }>>({});
+  /** The subagents as rows, as agents-api sends them with a read (subagents.mjs); null from one that does not. */
+  const sentSubagents = ref<{ rows: any[]; turnAt: string } | null>(null);
 
   /* ── What is on its way ───────────────────────────────────────────────────────────────────── */
 
@@ -705,21 +710,138 @@ export function useConversation(source: () => ConversationSource) {
     return Object.entries(tails.value).map(([id, t]) => ({ id, description: t.name || id.slice(0, 8) }));
   });
 
-  /** The subagents with what each last said, the ones still writing first. */
-  const agentRows = computed<ChatAgentRow[]>(() => {
-    // The clock, not Date.now() alone: a pushed chat is not read again while nothing changes, so
-    // "still writing" has to be asked again as time passes (see retime), not only as reads land.
-    const now = clock.value / 1000;
+  /** The main transcript's launches, notifications and stops, as the view holds it: for rows made here. */
+  const ledger = computed(() => {
+    const held = newLedger();
 
-    return agents.value.map((a) => {
-      const tail = tails.value[a.id] || ({} as any);
-      const working = !!tail.at && now - tail.at < 45;
+    for (const e of entries.value) {
+      ledgerLine(held, e);
+    }
+
+    return held;
+  });
+
+  /** Subagent ids a hook names as asking: the permission prompt or question a subagent put up. */
+  const asking = computed<Record<string, boolean>>(() => {
+    const h = hook.value;
+    const id = h?.permission?.agentId || h?.agentId || '';
+
+    return id && (h.event === 'PermissionRequest' || h.event === 'Elicitation' || h.notification === 'worker_permission_prompt' || h.notification === 'permission_prompt') ? { [id]: true } : {};
+  });
+
+  /**
+   * Everything running beside the conversation, as rows (subagents.mjs): its subagents, background
+   * shells and Monitors, each with its state, what it is doing, how long it has run and what it cost.
+   *
+   * agents-api's rows when its read carries them: it follows every subagent's file and the main
+   * transcript from offsets it keeps. Otherwise the same rules over what the view has - the main
+   * transcript it holds and each subagent's last line - which know less (no names from `.meta.json`,
+   * no nesting) and say the same states. agy's are always made here, from its files' roles, its
+   * title status and its notes.
+   */
+  const subagents = computed<any[]>(() => {
+    const now = clock.value;
+
+    if (cli.value === 'agy') {
+      const list = Object.entries(tails.value).map(([id, t]) => ({ id, name: t.name, at: t.at, last: t.last }));
+      const notes = messages.value.filter((m) => m.role === 'note').map((m) => ({ text: m.text, detail: m.detail, at: m.at }));
+      const rows = subagentRows({ cli: 'agy', subs: agySubs(list, state.value.agySubagents || [], notes, agyLaunches.value.at), ledger: ledger.value }, now);
+      const sent = new Map((sentSubagents.value?.rows || []).map((r) => [r.id, r]));
+
+      // agents-api's rows say what only a subagent's own transcript can: when it started, what it is
+      // doing, what it has cost. Whether it is still going is agy's own status and notes, read here.
+      return sent.size ? rows.map((r: any) => {
+        const s = sent.get(r.id);
+
+        return s ? {
+          ...r,
+          startedAt:    s.startedAt || r.startedAt,
+          runFrom:      s.runFrom || r.runFrom,
+          tokens:       s.tokens,
+          usd:          s.usd,
+          usdEstimated: s.usdEstimated,
+          toolUses:     s.toolUses,
+          activity:     isLive(r) ? s.activity || r.activity : r.activity,
+          endedAt:      r.endedAt || (isLive(r) ? '' : s.lastAt),
+        } : r;
+      }) : rows;
+    }
+    if (sentSubagents.value) {
+      return sentSubagents.value.rows.map((r) => (asking.value[r.id] && isLive(r) ? { ...r, state: 'waiting' } : r));
+    }
+    const ids = new Set([
+      ...Object.values(ledger.value.launches).filter((l: any) => l.kind === 'agent' && l.id).map((l: any) => l.id),
+      ...Object.keys(tails.value),
+    ]);
+    const subs = [...ids].map((id) => {
+      const t = tails.value[id];
+      const fold: any = newFold();
+
+      if (t?.raw) {
+        foldLine(fold, t.raw);
+      }
+      const wrote = t?.at ? new Date(t.at * 1000).toISOString() : '';
+
+      fold.lastAt = wrote > fold.lastAt ? wrote : fold.lastAt;
+      // A line cut short has lost its timestamp: what it is doing has gone on since the file was last written.
+      if (fold.activity && !fold.activity.since) {
+        fold.activity.since = wrote;
+      }
 
       return {
-        ...a, working, last: tail.last || '', when: tail.at ? when(new Date(tail.at * 1000).toISOString()) : '',
+        id, meta: { description: t?.name || '' }, fold, exists: !!t, tailOnly: true,
       };
-    }).sort((x, y) => Number(y.working) - Number(x.working));
+    });
+
+    return subagentRows({
+      cli: 'claude', subs, ledger: ledger.value, waits: asking.value,
+    }, now);
   });
+
+  /**
+   * agy's subagents by when their parent started them: the invoke_subagent call's step, by the id its
+   * result names and by its role. `call` is the call's id by the same keys, for a note to point at.
+   */
+  const agyLaunches = computed(() => {
+    const at: Record<string, string> = {};
+    const call: Record<string, string> = {};
+
+    if (cli.value === 'agy') {
+      for (const m of messages.value) {
+        for (const t of m.tools || []) {
+          if (t.name !== 'invoke_subagent') {
+            continue;
+          }
+          const id = /"conversationId":\s*"([^"]+)"/.exec(String(t.result || ''))?.[1];
+          const role = String((t.input as any)?.Role || '');
+
+          for (const k of [id, role].filter(Boolean) as string[]) {
+            at[k] = at[k] || m.at || '';
+            call[k] = t.id;
+          }
+        }
+      }
+    }
+
+    return { at, call };
+  });
+
+  /** When the person's current turn began, for the panel's Earlier group: agy's, its last prompt. */
+  const turnAt = computed(() => {
+    if (cli.value === 'agy') {
+      return [...messages.value].reverse().find((m) => m.role === 'user')?.at || '';
+    }
+
+    return sentSubagents.value?.turnAt || ledger.value.turnAt || '';
+  });
+
+  /**
+   * The subagents in the older shape - id, description, working, last line, when - for what still
+   * reads it, the ones still going first. Made from the rows above, so both say the same.
+   */
+  const agentRows = computed<ChatAgentRow[]>(() => subagents.value.filter((r) => r.kind === 'agent').map((r) => ({
+    id: r.id, description: r.name, working: isLive(r), last: r.activity?.label || r.result?.summary || r.error || '', when: r.lastAt ? when(r.lastAt) : '',
+  })).sort((x, y) => Number(y.working) - Number(x.working)));
 
   const workingAgents = computed(() => agentRows.value.filter((a) => a.working).length);
 
@@ -747,7 +869,9 @@ export function useConversation(source: () => ConversationSource) {
     const queued = (state.value.queue || []).map((raw: string, i: number) => {
       const text = unwrapPasted(raw);
 
-      return noteFrom(text) !== null ? null : {
+      // Only what the person typed. Another agent's message is queued like anything typed
+      // (`<agent-message from="…">`) and was drawn as "You · in Claude's queue" (2026-11-26).
+      return isCliText(text) || noteFrom(text) !== null ? null : {
         key: `queue-${ i }-${ text.slice(0, 24) }`, role: 'user', text, tools: [], thinking: '', images: [], at: '', queued: true, inQueue: true,
       };
     }).filter((m: any) => m?.text);
@@ -758,8 +882,22 @@ export function useConversation(source: () => ConversationSource) {
   });
 
   /** Every turn as something to draw. The one place a message becomes HTML. */
+  /**
+   * An agy subagent's "Report from <role>" (or "<role> went idle" with its words): one line that points
+   * at where it was started, whose row holds the report, rather than the report said a second time.
+   */
+  function agyReportNote(m: ChatMessage): Partial<ChatMessage> {
+    const role = cli.value === 'agy' && m.role === 'note' ? (/^Report from (.+)$/.exec(m.text) || /^(?:Subagent )?(.+?) went idle$/.exec(m.text))?.[1] : '';
+    const launch = role ? agyLaunches.value.call[role] : '';
+
+    return launch ? {
+      text: `${ role } reported`, tone: 'quiet', detail: undefined, launch,
+    } : {};
+  }
+
   const turns = computed<ConversationTurn[]>(() => shown.value.map((m) => ({
     ...m,
+    ...agyReportNote(m),
     html:     m.role === 'user' ? renderPlain(m.text, m.parts) : linkPaths(renderMarkdown(m.text)),
     queued:   !!m.queued,
     inQueue:  !!m.inQueue,
@@ -1277,7 +1415,7 @@ export function useConversation(source: () => ConversationSource) {
     }
 
     if (frame.tails.length) {
-      const next: Record<string, { at: number; last: string; name: string }> = {};
+      const next: Record<string, { at: number; last: string; name: string; raw?: string }> = {};
 
       for (const { id, at, name, raw } of frame.tails) {
         let last = '';
@@ -1300,9 +1438,13 @@ export function useConversation(source: () => ConversationSource) {
           at,
           last: (last || tails.value[id]?.last || '').split('\n')[0].slice(0, 140),
           name: name || tails.value[id]?.name || '',
+          raw:  cli.value === 'agy' ? '' : raw,
         };
       }
       tails.value = next;
+    }
+    if (frame.subagents !== undefined) {
+      sentSubagents.value = frame.subagents;
     }
 
     // undefined is "this read did not carry one", which is not the same as a state file that is
@@ -3246,6 +3388,7 @@ export function useConversation(source: () => ConversationSource) {
     hook.value = null;
     paneText.value = '';
     tails.value = {};
+    sentSubagents.value = null;
     view.value = 'main';
     sub.value = {
       offset: 0, lines: [], remainder: '', messages: [],
@@ -3368,6 +3511,8 @@ export function useConversation(source: () => ConversationSource) {
     agents,
     agentRows,
     workingAgents,
+    subagents,
+    turnAt,
     grew,
     restarted,
     atStart,

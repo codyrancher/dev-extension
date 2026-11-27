@@ -14,7 +14,7 @@
  * A DevModal in the Focus look with prose in it, and nothing more: the name and its props are kept
  * because card modules held in ConfigMaps ask for `TextModal` by name (see card-api.ts).
  */
-import DevModal from '../DevModal.vue';
+import { UiModal as DevModal } from '../../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
 import Markdown from './Markdown.vue';
 import { Box } from '../../ui';
 

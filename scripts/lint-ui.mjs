@@ -11,7 +11,10 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..', 'pkg', 'dev-extension');
-const { checkAppVueFile, checkUiLibraryFile } = require(path.join(PKG, 'eslint', 'ui-library-rules.cjs'));
+const { checkAppVueFile, checkUiLibraryFile, checkLibraryImports } = require(path.join(PKG, 'eslint', 'ui-library-rules.cjs'));
+// ── workspace design ── the catalog's own sources are the library, and may import what they wrap.
+const catalog = JSON.parse(fs.readFileSync(path.join(PKG, 'ui', 'catalog.json'), 'utf8'));
+const librarySources = new Set(Object.values({ ...catalog.layout, ...catalog.base }).map((entry) => entry.source));
 
 function walk(dir, out = []) {
   if (!fs.existsSync(dir)) {
@@ -37,8 +40,60 @@ const targets = explicit.length
   : [
     ...walk(path.join(PKG, 'ui')),
     ...walk(path.join(PKG, 'pages')).filter((f) => f.endsWith('.vue')),
-    ...walk(path.join(PKG, 'components')).filter((f) => f.endsWith('.vue')),
+    ...walk(path.join(PKG, 'components')).filter((f) => f.endsWith('.vue') || f.endsWith('.ts')),
+    // ── workspace design ── the resource views are feature files too, for the import rule.
+    ...['edit', 'list', 'detail'].flatMap((dir) => walk(path.join(PKG, dir)).filter((f) => f.endsWith('.vue'))),
   ];
+
+/**
+ * No info or success banners (the notification rules: no info banners, and an action's result shows on its own
+ * button): a UiBanner in a page or a feature component may only warn or report an error. Every file, allowlisted or
+ * not. A banner with no color is UiBanner's default, info; a bound color counts when any literal it can take is
+ * info or success.
+ */
+export function bannerColorIssues(src) {
+  const issues = [];
+  const open = /<UiBanner\b/g;
+  let m;
+
+  while ((m = open.exec(src))) {
+    // The tag's attributes up to its closing `>`, skipping any `>` inside a quoted value (`length > 1`, `() => x`).
+    let at = m.index + m[0].length;
+    let quote = '';
+
+    for (; at < src.length; at++) {
+      const ch = src[at];
+
+      if (quote) {
+        quote = ch === quote ? '' : quote;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '>') {
+        break;
+      }
+    }
+    const attrs = src.slice(m.index + m[0].length, at);
+    const line = src.slice(0, m.index).split('\n').length;
+    const fixed = /(?:^|\s)color="([^"]*)"/.exec(attrs);
+    const bound = /(?:^|\s):color="([^"]*)"/.exec(attrs);
+    let bad = '';
+
+    if (fixed) {
+      bad = ['info', 'success'].includes(fixed[1].trim()) ? fixed[1].trim() : '';
+    } else if (bound) {
+      bad = (/'(info|success)'/.exec(bound[1]) || [])[1] || '';
+    } else {
+      bad = 'info (no color, the default)';
+    }
+    if (bad) {
+      issues.push({
+        line, col: 1, rule: 'dev/no-info-banner', message: `UiBanner colored ${ bad }: an info or success banner is not allowed; say it on the button, in place, or in the inbox`,
+      });
+    }
+  }
+
+  return issues;
+}
 
 let total = 0;
 
@@ -49,8 +104,15 @@ for (const abs of targets) {
 
   if (rel.startsWith('ui/')) {
     issues = checkUiLibraryFile(rel, src);
-  } else if (rel.endsWith('.vue') && (explicit.length || !allowlist.has(rel))) {
+  } else if (rel.endsWith('.vue') && /^(components|pages)\//.test(rel) && (explicit.length || !allowlist.has(rel))) {
     issues = checkAppVueFile(rel, src);
+  }
+  // Every feature file, allowlisted or not: no way round the library by import (workspace design).
+  if (!rel.startsWith('ui/')) {
+    issues = [...issues, ...checkLibraryImports(rel, src, librarySources)];
+  }
+  if (/^(components|pages)\//.test(rel) && rel.endsWith('.vue')) {
+    issues = [...issues, ...bannerColorIssues(src)];
   }
 
   for (const v of issues) {

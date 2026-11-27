@@ -46,6 +46,8 @@ import { terminalRetry } from '../terminal-socket.mjs';
 import { uiAggStreamProbe } from '../ui-aggregator-stream.mjs';
 import { notePageStream } from '../page-calls';
 import { readPrefs } from '../prefs';
+// ── theme (2026-11-27): the terminal's colors follow Rancher's light and dark, live ──
+import { pageTerminalTheme, watchTerminalTheme, TERMINAL_MIN_CONTRAST } from '../terminal-theme.mjs';
 import ChatPane from './ChatPane.vue';
 import {
   Box, Row, UiButton, UiChip, UiText,
@@ -53,6 +55,8 @@ import {
 
 /** Which face of a pane somebody last chose, per conversation. */
 const VIEW_KEY = (session) => `agents.view.${ session }`;
+/** The two faces, for the switch: drawn in two places (see the template), from one list. */
+const VIEWS = [{ view: 'terminal', title: 'Terminal', label: '>_' }, { view: 'chat', title: 'Chat', label: '☰ Chat' }];
 
 /**
  * Chat, unless this conversation was explicitly put in the terminal.
@@ -286,6 +290,7 @@ export default {
 
   data() {
     return {
+      VIEWS,
       /** Which CLI this person holds conversations with, when the caller did not say. */
       prefCli: '',
       KEY_BAR,
@@ -376,7 +381,17 @@ export default {
     }
 
     await this.setupTerminal();
-    this.connectWhenPodIsUp();
+    /*
+     * Attached only when it is wanted: the terminal on show, or a pane the chat has found running.
+     *
+     * Attaching is what starts a pane (shell.sh's `new-session -A`), so a conversation resting with
+     * nobody in it was woken by being looked at - opening its tab, or its sheet on a phone, to read
+     * what it said resumed claude in it (2026-11-26, two conversations woken by a screenshot). The
+     * chat reads the transcript without a pane, and sending a message is what wakes it, as it says.
+     */
+    if (this.view === 'terminal') {
+      this.attachTerminal();
+    }
 
     // A socket that dropped while nobody was looking is the common case: a laptop sleeps, a tab
     // sits in the background for an hour, the pod restarts. Coming back to the tab is exactly
@@ -433,12 +448,29 @@ export default {
     // is the whole point of it: reopening the editor reattaches to it.
     this.detachClient();
     this.socket?.disconnect();
+    this.stopTheme?.(); // ── theme ──
     this.terminal?.dispose();
   },
 
   methods: {
     xtermEl() {
       return this.$refs.xterm?.$el || this.$refs.xterm;
+    },
+
+    /** The terminal's connection, once: see mounted for when it is wanted. */
+    attachTerminal() {
+      if (this.attachAsked || this.unmounted) {
+        return;
+      }
+      this.attachAsked = true;
+      this.connectWhenPodIsUp();
+    },
+
+    /** The chat's word on the pane: `open` once it is running, which is when the terminal follows. */
+    onChatState(state) {
+      if (state === 'open') {
+        this.attachTerminal();
+      }
     },
 
     /** Terminal or chat: two faces of one tmux session; the choice is kept per conversation. */
@@ -448,6 +480,8 @@ export default {
         localStorage.setItem(VIEW_KEY(this.session), view);
       } catch { /* a browser without storage forgets, which is fine */ }
       if (view === 'terminal') {
+        // The terminal asked for: attached now, which starts a resting pane (and says so by doing it).
+        this.attachTerminal();
         this.$nextTick(() => {
           this.scheduleFit?.();
           this.terminal?.focus?.();
@@ -518,9 +552,6 @@ export default {
     },
 
     async setupTerminal() {
-      const style = getComputedStyle(document.body);
-      const color = (name) => style.getPropertyValue(name).trim() || undefined;
-
       const xterm = await import(/* webpackChunkName: "xterm" */ '@xterm/xterm');
       const addons = await allHash({
         fit:    import(/* webpackChunkName: "xterm" */ '@xterm/addon-fit'),
@@ -535,15 +566,11 @@ export default {
         // rest of the list is what a browser has anyway, for the moment before
         // the webfont loads and for the case where it failed to.
         fontFamily:       '"Harness Terminal", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-        // Rancher's own terminal colours, so this matches the dashboard's theme
-        // and follows it between light and dark.
-        theme:            {
-          background:          color('--terminal-bg'),
-          foreground:          color('--terminal-text'),
-          cursor:              color('--terminal-cursor'),
-          selectionBackground: color('--terminal-selection'),
-        },
+        // ── theme: the dashboard's light or dark, with an ANSI palette for each (terminal-theme.mjs) ──
+        theme:            pageTerminalTheme(),
       });
+      // ── theme: any foreground lifted to 4.5:1 against its cell, whatever a program paints ──
+      terminal.options.minimumContrastRatio = TERMINAL_MIN_CONTRAST;
 
       this.fitAddon = new addons.fit.FitAddon();
       terminal.loadAddon(this.fitAddon);
@@ -656,6 +683,13 @@ export default {
       pane.addEventListener('drop', (event) => this.onImages(event, event.dataTransfer));
 
       this.terminal = terminal;
+      // ── theme: and again whenever Rancher switches the body between light and dark ──
+      this.stopTheme = watchTerminalTheme((theme) => {
+        terminal.options.theme = theme;
+      });
+      if (this.unmounted) {
+        this.stopTheme();
+      }
 
       // Paths and URLs the session prints become links. xterm's own provider is what the
       // harness terminal uses and it activates fine with tmux mouse reporting on - an overlay
@@ -1462,9 +1496,12 @@ export default {
       Terminal or chat, on hover at the top right. Both are the same tmux session: the chat
       reads the transcript claude writes and the pane's own prompts, and types into the pane.
       On a touch screen there is no hover, so the switch was always shown and floated over the
-      chat's first line (a discussion sheet on a phone, 2026-11-26): there it is a row of its own.
+      chat's first line (a discussion sheet on a phone, 2026-11-26): there it is a row of its own
+      over the terminal. Over the chat it is in the chat's own row above the composer, on every
+      screen: nothing is laid over the transcript (design consult, section 6, 2026-11-27).
     -->
     <Box
+      v-if="view === 'terminal'"
       :anchor="coarse ? '' : 'top-right'"
       :hover-reveal="!coarse"
       :compact="coarse"
@@ -1475,20 +1512,14 @@ export default {
         :justify="coarse ? 'end' : 'start'"
       >
         <UiChip
+          v-for="v in VIEWS"
+          :key="v.view"
           size="xs"
-          :selected="view === 'terminal'"
-          title="Terminal"
-          @click="setView('terminal')"
+          :selected="view === v.view"
+          :title="v.title"
+          @click="setView(v.view)"
         >
-          &gt;_
-        </UiChip>
-        <UiChip
-          size="xs"
-          :selected="view === 'chat'"
-          title="Chat"
-          @click="setView('chat')"
-        >
-          &#9776; Chat
+          {{ v.label }}
         </UiChip>
       </Row>
     </Box>
@@ -1506,7 +1537,23 @@ export default {
       :home="home"
       :label="label"
       @view="setView"
-    />
+      @state="onChatState"
+    >
+      <template #views>
+        <Row gap="1">
+          <UiChip
+            v-for="v in VIEWS"
+            :key="v.view"
+            size="xs"
+            :selected="view === v.view"
+            :title="v.title"
+            @click="setView(v.view)"
+          >
+            {{ v.label }}
+          </UiChip>
+        </Row>
+      </template>
+    </ChatPane>
     <Box
       v-show="view === 'terminal'"
       ref="xterm"
@@ -1583,8 +1630,13 @@ export default {
       :home="home"
       @close="viewerPath = ''"
     />
+    <!--
+      The terminal's own connection, over the terminal. Not over the chat: there the terminal is not
+      attached until it is wanted, so it said "Waiting for the agent pod" for ever, hanging over the
+      composer; the chat says what it is doing in its own rows.
+    -->
     <Box
-      v-if="state !== 'open'"
+      v-if="state !== 'open' && view === 'terminal'"
       anchor="bottom-right"
       pad="2"
       tone="surface"

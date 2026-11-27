@@ -233,8 +233,9 @@ test('the operations: set, delete, add and remove, on a field, a list, a map and
 });
 
 test('what is refused, before anything is read: an op not one of four, a path not in the table, add or remove off a list or of a non-string, a set of the wrong kind, too many, `__proto__`', () => {
-  // And the open discussions since 2026-11-19, the person's rather than a browser's (open-discussions.ts).
-  assert.deepEqual(Object.keys(PREFS_PATCH_FIELDS), ['defaultRancher', 'cli', 'seenSince', 'trackedIssues', 'seen', 'focus.pinned', 'focus.snoozed', 'focus.done', 'focus.awaiting', 'discussions', 'setupDone', 'githubUser', 'notesBackup']);
+  // And the open discussions since 2026-11-19, the person's rather than a browser's (open-discussions.ts), and Next
+  // up's interrupt duty since 2026-11-27 (home/interrupt-duty.ts).
+  assert.deepEqual(Object.keys(PREFS_PATCH_FIELDS), ['defaultRancher', 'cli', 'seenSince', 'trackedIssues', 'seen', 'focus.pinned', 'focus.snoozed', 'focus.done', 'focus.awaiting', 'discussions', 'setupDone', 'githubUser', 'notesBackup', 'setupLater', 'inbox', 'interruptDuty']);
   // A map's key is whatever follows its name: Focus's keys have colons, slashes and dots.
   assert.deepEqual(prefsPatchPath('focus.awaiting.github:rancher/ui.plugins#12'), { field: 'focus.awaiting', key: 'github:rancher/ui.plugins#12' });
   assert.deepEqual(prefsPatchPath('seen.lte-pr-1'), { field: 'seen', key: 'lte-pr-1' });
@@ -579,6 +580,8 @@ export function watch(path, listener, opts) { globalThis.prefs13.watched.push({ 
 export const pushed = () => globalThis.prefs13.up;
 `);
   fs.copyFileSync(path.join(PKG, 'prefs-patch.mjs'), path.join(dir, 'prefs-patch.mjs'));
+  // prefsOf is its own module since the onboarding work (F46), so a node test can hold it to the patch table.
+  fs.copyFileSync(path.join(PKG, 'prefs-of.mjs'), path.join(dir, 'prefs-of.mjs'));
   fs.writeFileSync(path.join(dir, 'api-stub.mjs'), `
 import { prefsPatchApply } from './prefs-patch.mjs';
 export const DEV_SYSTEM_NAMESPACE = 'dev-system';
@@ -802,7 +805,14 @@ test('every page site that writes the preferences makes one patchPrefs per save,
   const sites = {
     'ranchers.ts': [/export async function setDefaultRancher\(url: string\): Promise<void> \{\n\s+await patchPrefs\(\[\{ op: 'set', path: 'defaultRancher', value: url\.replace\(\/\\\/\$\/, ''\) \}\]\);\n\}/],
     'pages/Settings.vue': [/await patchPrefs\(\[\{ op: 'set', path: 'cli', value: id \}\]\)\.catch\(/],
-    'pages/MyWork.vue': [/await patchPrefs\(\[\{ op: 'add', path: 'trackedIssues', value: key \}\]\);/, /await patchPrefs\(\[\{ op: 'remove', path: 'trackedIssues', value: issue\.key \}\]\)\.catch\(/],
+    // My Work since 2026-11-26 (its layout is a ConfigMap an agent edits, not prefs): a follow from the
+    // issues widget, and the row actions' unfollow and Next up's Snooze and Done (Focus's own marks).
+    'components/home/widgets/IssueListWidget.vue': [/await patchPrefs\(\[\{ op: 'add', path: 'trackedIssues', value: key \}\]\);/],
+    'home/run-action.ts': [
+      /await patchPrefs\(\[\{ op: 'remove', path: 'trackedIssues', value: row\.key \}\]\);/,
+      /await patchPrefs\(\[\{ op: 'set', path: `focus\.snoozed\.\$\{ item\.key \}`, value: new Date\(Date\.now\(\) \+ 24 \* 3600 \* 1000\)\.toISOString\(\) \}\]\);/,
+      /await patchPrefs\(\[\{ op: 'set', path: `focus\.done\.\$\{ item\.key \}`, value: new Date\(\)\.toISOString\(\) \}\]\);/,
+    ],
     'workspace-status.ts': [/patchPrefs\(\[\{ op: 'set', path: 'seenSince', value: seenSince \}\]\)/, /return patchPrefs\(names\.map\(\(n\) => \(\{ op: 'set' as const, path: `seen\.\$\{ n \}`, value: seen\[n\] \}\)\)\)\.catch\(/],
     'focus.ts': [/await patchPrefs\(\[\.\.\.ops, \.\.\.sweepOps\(state\)\]\);/],
     // The open discussions, by key (2026-11-19): a browser's old list moved in, one remembered, one forgotten.
@@ -811,11 +821,25 @@ test('every page site that writes the preferences makes one patchPrefs per save,
       /return patchPrefs\(\[\{ op: 'set', path: `discussions\.\$\{ keyOf\(repo, pr, comment\) \}`, value: \{ session, at: new Date\(\)\.toISOString\(\) \} \}\]\)\.then\(\(\) => true, \(\) => false\);/,
       /patchPrefs\(\[\{ op: 'delete', path: `discussions\.\$\{ keyOf\(repo, pr, comment\) \}` \}\]\)\.catch\(/,
     ],
-    'components/QuickSetupModal.vue': [
-      /await patchPrefs\(\[\n\s+\{ op: 'set', path: 'setupDone', value: 'done' \},/,
-    ],
+    // The onboarding work: the CLI chosen in the coding-agent step (Quick Start writes nothing of its own now), and an
+    // optional integration put off with "Later".
+    'components/setup/AgentStep.vue': [/await patchPrefs\(\[\{ op: 'set', path: 'cli', value: this\.cli \}\]\);/],
+    // Kept in this browser first (answered.ts); a dev-api older than `setupLater` refuses the PATCH, which changes nothing.
+    'setup-status.ts': [/await patchPrefs\(\[\{ op: 'add', path: 'setupLater', value: id \}\]\)\.catch\(\(\) => undefined\);/],
+    // The inbox's marks, one key each (the notifications work), and this browser's carried over once after the release.
+    'inbox.ts': [/patchPrefs\(\[\{ op: 'set', path: `inbox\.\$\{ item\.id \}`, value: next \}\]\)\.catch\(/, /patchPrefs\(ops\)\.catch\(\(\) => \{/],
     'pages/Strata.vue': [
       /await patchPrefs\(\[\{ op: 'set', path: 'notesBackup', value: enable \? 'enabled' : 'disabled' \}\]\)\.catch\(/,
+    ],
+    // Next up's interrupt duty (2026-11-27): the toggle's press, one key; a dev-api that refuses it keeps it in this browser.
+    'home/interrupt-duty.ts': [/const prefs = await patchPrefs\(\[\{ op: 'set', path: 'interruptDuty', value \}\]\);/],
+    // Next up's Done, Snooze and Unsnooze (2026-11-27): Focus's own marks, by key, each only on a press.
+    'home/next-up-run.ts': [
+      /await patchPrefs\(\[\{ op: 'set', path: `focus\.done\.\$\{ item\.key \}`, value: new Date\(\)\.toISOString\(\) \}\]\);/,
+      /await patchPrefs\(\[\{ op: 'set', path: `focus\.snoozed\.\$\{ item\.key \}`, value: mark\.snoozeUntil \}\]\);/,
+      /await patchPrefs\(\[\{ op: 'delete', path: `focus\.snoozed\.\$\{ item\.key \}` \}\]\)/,
+      // Undo of a Done, on its own press (2026-11-27).
+      /await patchPrefs\(\[\{ op: 'delete', path: `focus\.done\.\$\{ item\.key \}` \}\]\)/,
     ],
   };
   const files = [];

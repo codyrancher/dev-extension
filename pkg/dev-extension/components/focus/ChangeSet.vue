@@ -34,6 +34,7 @@ import { requestWorkspace } from '../../workspace-service';
 import { startAgentSession, queueSessionPrompt, stageSessionContext } from '../../agent';
 import { focusConversation } from '../../chat-focus';
 import type { ConversationOrigin } from '../../agent';
+import { requireSetup } from '../../setup-status';
 import { linesPrompt, discussPrompt, quietContext } from '../../reviews';
 
 const props = withDefaults(defineProps<{
@@ -518,6 +519,11 @@ async function conversationFor(title: string, from: ConversationOrigin = ''): Pr
    * find them by, so this is one per press rather than one per comment for ever.
    */
   if (!props.workspace) {
+    // ── onboarding: the coding agent, asked for here if it is not set up ──
+    if (!await requireSetup(['agent'], 'Discussing these lines starts your coding agent.')) {
+      throw new Error('Not started: your coding agent is not set up yet.');
+    }
+    // ── end onboarding ──
     const id = await startAgentSession('panel', from);
 
     return { id, attach: { session: id } };

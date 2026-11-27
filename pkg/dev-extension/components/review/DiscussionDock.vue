@@ -14,9 +14,8 @@
  */
 import { ref, watch } from 'vue';
 import {
-  Box, Row, Spacer, Stack, UiBadge, UiDisclosure, UiEmptyState, UiIcon, UiIconButton, UiNavItem, UiText,
+  Box, Row, Spacer, Stack, UiBadge, UiButton, UiDisclosure, UiEmptyState, UiIcon, UiIconButton, UiNavItem, UiText,
 } from '../../ui';
-import PrButton from '../pr/PrButton.vue';
 import CodeDiscussion from '../code/CodeDiscussion.vue';
 import type { DiscussionItem, OpenDiscussion } from './types';
 
@@ -75,13 +74,13 @@ watch(() => props.active?.key, () => {
             {{ items.length }}
           </UiBadge>
           <Spacer />
-          <PrButton
-            size="sm"
+          <UiButton
+            size="small"
             title="Start a conversation about the whole change"
             @click="emit('ask-change')"
           >
             New question
-          </PrButton>
+          </UiButton>
           <UiIconButton
             icon="icon-close"
             size="sm"

@@ -48,6 +48,8 @@ export default {
       error:     '',
       // The app the last Save went into, so the banner can offer somewhere to go next.
       saved:     null,
+      /** The Save button says it is done for two seconds after a save. */
+      savedJustNow: false,
       drag:      null,
       // A restored selection that no longer exists, kept so the banner can say which one.
       gone:      '',
@@ -331,6 +333,10 @@ export default {
         await app.save();
 
         this.saved = { app: this.builder.app, message: this.t('appsPlus.builder.saved', { count: added.length, app: this.builder.app }) };
+        this.savedJustNow = true;
+        setTimeout(() => {
+          this.savedJustNow = false;
+        }, 2000);
         clearStaged();
         await this.loadApps();
       } catch (e) {
@@ -452,11 +458,13 @@ export default {
         color="warning"
         :label="t('appsPlus.builder.appGone', { app: gone })"
       />
-      <UiBanner
+      <UiText
         v-else-if="!builder.app"
-        color="info"
-        :label="t('appsPlus.builder.pickFirst')"
-      />
+        size="sm"
+        tone="muted"
+      >
+        {{ t('appsPlus.builder.pickFirst') }}
+      </UiText>
       <UiBanner
         v-if="error"
         color="error"
@@ -470,28 +478,31 @@ export default {
         :label="t('appsPlus.builder.skipped', notice)"
         @close="dismissNotice(notice.skipped)"
       />
-      <UiBanner
+      <!--
+        What was saved, and the two things to do next, in place rather than as a success banner: the Save button
+        says it is done (the notification rules).
+      -->
+      <Stack
         v-if="saved"
-        color="success"
+        gap="2"
+        role="status"
       >
-        <Stack gap="2">
-          <UiText>{{ saved.message }}</UiText>
-          <Row gap="2">
-            <UiButton
-              variant="tertiary"
-              @click="openApp"
-            >
-              {{ t('appsPlus.builder.openApp') }}
-            </UiButton>
-            <UiButton
-              variant="tertiary"
-              @click="installApp"
-            >
-              {{ t('appsPlus.action.createInstance') }}
-            </UiButton>
-          </Row>
-        </Stack>
-      </UiBanner>
+        <UiText>{{ saved.message }}</UiText>
+        <Row gap="2">
+          <UiButton
+            variant="tertiary"
+            @click="openApp"
+          >
+            {{ t('appsPlus.builder.openApp') }}
+          </UiButton>
+          <UiButton
+            variant="tertiary"
+            @click="installApp"
+          >
+            {{ t('appsPlus.action.createInstance') }}
+          </UiButton>
+        </Row>
+      </Stack>
 
       <Box
         pad="3"
@@ -650,6 +661,9 @@ export default {
           <UiButton
             variant="primary"
             :disabled="!canSave"
+            :busy="saving"
+            :done="savedJustNow"
+            done-label="Saved"
             @click="save"
           >
             {{ t('appsPlus.builder.save', { count: builder.templates.length }) }}

@@ -12,12 +12,42 @@
 // floating in a 94vw margin with its own rounded corners, on a screen with no room to spare.
 // Now there is one, and on a phone it is the screen.
 import { RcButton } from '@components/RcButton';
+import { markRaw } from 'vue';
 import { depthOf, openLayer, pressBegan } from './layers';
+import SMenu from './ui/SMenu.vue';
+
+/**
+ * ── workspace design ── One slot of the view that holds this dialog's header (UiModalHead), drawn here.
+ * Its own component so the view's state the slot reads is tracked by this render and redraws it.
+ */
+const HeadSlot = {
+  name:  'DevModalHeadSlot',
+  props: { slots: { type: Object, required: true }, name: { type: String, required: true } },
+  render() {
+    return this.slots[this.name]?.();
+  },
+};
 
 export default {
   name: 'DevModal',
 
-  components: { RcButton },
+  components: { RcButton, SMenu, HeadSlot },
+
+  // ── workspace design ── a view inside claims the header with UiModalHead (its subject and decisions).
+  provide() {
+    return {
+      devModalHead: {
+        claim: (uid, slots, props) => {
+          this.headOwner = markRaw({ uid, slots, props });
+        },
+        release: (uid) => {
+          if (this.headOwner?.uid === uid) {
+            this.headOwner = null;
+          }
+        },
+      },
+    };
+  },
 
   props: {
     title: {
@@ -91,6 +121,46 @@ export default {
       default: true,
     },
 
+    // ── A sheet's header on a phone (Next up's decision sources, 2026-11-27) ──
+    /**
+     * At 760px and below, draw the header as a sheet's: ‹ back at the left (it closes, as the system
+     * back does), the title with the subtitle under it, and a ⋯ menu of `menu` at the right, in place
+     * of × and the head slot's links. Wider, nothing changes. Off by default: every other dialog is as it was.
+     */
+    sheetHeader: {
+      type:    Boolean,
+      default: false,
+    },
+    /** The back control's name, e.g. "Back to Next up". */
+    backLabel: {
+      type:    String,
+      default: 'Back',
+    },
+    /** The ⋯ menu's items, `{ id, label, href?, external? }`: one with `href` opens it in a new tab; every pick emits `menu`. */
+    menu: {
+      type:    Array,
+      default: () => [],
+    },
+    /** The ⋯ menu at every width, not a phone's only (a sheet whose head links all live in it); × stays on a desktop. */
+    menuAlways: {
+      type:    Boolean,
+      default: false,
+    },
+    // ── end of the sheet header ──
+
+    // ── Next up's decision sheets (decision-sources.md §1) ──
+    /**
+     * A sheet's width, by what the decision reads: `sm` 560 (a yes or no with a few facts), `md` 720 (prose
+     * and choices), `lg` 900 (code or logs). Its height fits the content up to min(860px, 100vh - 72px), and
+     * a flush view, which fills its box, takes that height. Empty leaves `size` in charge, as before.
+     */
+    width: {
+      type:      String,
+      default:   '',
+      validator: (v) => ['', 'sm', 'md', 'lg'].includes(v),
+    },
+    // ── end of the decision sheets ──
+
     /** A test id for the dialog, and `<id>-close` for its close button. */
     testid: {
       type:    String,
@@ -102,13 +172,17 @@ export default {
    * `close`, with why: 'escape', 'veil' or 'button'. A caller that treats them alike ignores it;
    * the media viewer goes back to its grid on Escape rather than out.
    */
-  emits: ['close'],
+  emits: ['close', 'menu'],
 
   data() {
     return {
+      /** ── workspace design ── the UiModalHead that holds this header, `{ uid, slots, props }`, or null. */
+      headOwner: null,
       depth: 0,
       /** Whether the last press began on the veil itself: see onVeilPress. */
       pressedOnVeil: false,
+      /** ── decision sheets ── its enter animation is over: see `entered` in mounted. */
+      entered: false,
     };
   },
 
@@ -181,6 +255,16 @@ export default {
     this.closeLayer = openLayer(this.layer);
     // Its place in the pile, for the z-index: see `layerStyle`.
     this.depth = depthOf(this.layer);
+    // ── decision sheets ── A sheet is opaque and in place once its enter animation's time is up, whether or
+    // not the animation ran: a tab that draws no frames (in the background, or under automation) held a
+    // phone sheet at its first frame, see-through and 24px low, for as long as it was looked at.
+    if (this.width) {
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+
+      this.enterTimer = setTimeout(() => {
+        this.entered = true;
+      }, reduced ? 120 : 240);
+    }
     this.returnTo = document.activeElement;
     // After paint, because the panel and everything in it has to exist to be focused. Focus
     // stays on an explicit [autofocus] field or a child that already claimed focus; otherwise
@@ -199,6 +283,7 @@ export default {
   },
 
   beforeUnmount() {
+    clearTimeout(this.enterTimer);
     this.closeLayer?.();
     /*
      * Back where it came from, if that is still somewhere.
@@ -212,6 +297,16 @@ export default {
   },
 
   methods: {
+    /** The sheet header's ⋯ menu: a link opens in a new tab, and the host hears every pick. */
+    pickMenu(id) {
+      const item = this.menu.find((one) => one.id === id);
+
+      if (item?.href) {
+        window.open(item.href, '_blank', 'noopener');
+      }
+      this.$emit('menu', id);
+    },
+
     /** Everything inside the panel a person can Tab to, in document order. */
     focusable() {
       const panel = this.$refs.panel;
@@ -276,7 +371,7 @@ export default {
   <Teleport to="body">
     <div
       class="dev-modal"
-      :class="{ 'dev-focus': focus, 'dev-modal--focus': focus, [`dev-modal--${ size }`]: true }"
+      :class="{ 'dev-focus': focus, 'dev-modal--focus': focus, [`dev-modal--${ size }`]: true, 'dev-modal--wsheet': !!width, [`dev-modal--w-${ width }`]: !!width, 'dev-modal--entered': !!width && entered }"
       :style="layerStyle"
       :data-testid="testid || null"
       @pointerdown="onVeilPress"
@@ -292,29 +387,116 @@ export default {
         :class="{ 'dev-modal__panel--flush': flush }"
         role="dialog"
         aria-modal="true"
-        :aria-label="title || 'Dialog'"
+        :aria-label="(headOwner && headOwner.props.label) || title || 'Dialog'"
         tabindex="-1"
       >
         <!--
           One header for every dialog: what it is on the left, anything it wants to say or offer
           about itself after that, and the way out in the same corner on all of them.
         -->
-        <div class="dev-modal__head">
-          <div class="dev-modal__title">
+        <div
+          class="dev-modal__head"
+          :class="{ 'dev-modal__head--sheet': sheetHeader, 'dev-modal__head--menu': sheetHeader && menuAlways, 'dev-modal__head--owned': !!(headOwner && headOwner.slots.title) && flush, 'dev-modal__head--compact': !!(headOwner && headOwner.props.compact) }"
+        >
+          <RcButton
+            v-if="sheetHeader"
+            variant="secondary"
+            type="button"
+            class="dev-modal__back"
+            :aria-label="backLabel"
+            :data-testid="testid ? `${ testid }-back` : null"
+            @click="$emit('close', 'back')"
+          >
+            <svg
+              viewBox="0 0 16 16"
+              width="16"
+              height="16"
+              aria-hidden="true"
+            ><path
+              d="M10 3L5 8l5 5"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              fill="none"
+            /></svg>
+          </RcButton>
+          <div
+            class="dev-modal__title"
+            :class="{ 'dev-modal__title--subject': headOwner && headOwner.slots.title }"
+          >
             <slot name="title">
-              {{ title }}
+              <HeadSlot
+                v-if="headOwner && headOwner.slots.title"
+                :slots="headOwner.slots"
+                name="title"
+              />
+              <template v-else>
+                {{ title }}
+              </template>
             </slot>
           </div>
           <div
-            v-if="subtitle || $slots.head"
+            v-if="subtitle || $slots.head || (headOwner && (headOwner.slots.head || headOwner.slots.subtitle))"
             class="dev-modal__extra"
           >
             <span
-              v-if="subtitle"
+              v-if="subtitle || (headOwner && headOwner.slots.subtitle)"
               class="dev-modal__subtitle"
-            >{{ subtitle }}</span>
+            ><HeadSlot
+              v-if="headOwner && headOwner.slots.subtitle"
+              :slots="headOwner.slots"
+              name="subtitle"
+            /><template v-else>{{ subtitle }}</template></span>
             <slot name="head" />
+            <HeadSlot
+              v-if="headOwner && headOwner.slots.head"
+              :slots="headOwner.slots"
+              name="head"
+            />
           </div>
+          <SMenu
+            v-if="sheetHeader && menu.length"
+            class="dev-modal__menu"
+            :items="menu"
+            value=""
+            @select="pickMenu"
+          >
+            <template #toggle="{ open, toggle }">
+              <RcButton
+                variant="secondary"
+                type="button"
+                class="dev-modal__menu-toggle"
+                :aria-label="`More for ${ title || 'this' }`"
+                aria-haspopup="menu"
+                :aria-expanded="open ? 'true' : 'false'"
+                :data-testid="testid ? `${ testid }-menu` : null"
+                @click="toggle"
+              >
+                <svg
+                  viewBox="0 0 16 16"
+                  width="16"
+                  height="16"
+                  aria-hidden="true"
+                ><circle
+                  cx="3"
+                  cy="8"
+                  r="1.4"
+                  fill="currentColor"
+                /><circle
+                  cx="8"
+                  cy="8"
+                  r="1.4"
+                  fill="currentColor"
+                /><circle
+                  cx="13"
+                  cy="8"
+                  r="1.4"
+                  fill="currentColor"
+                /></svg>
+              </RcButton>
+            </template>
+          </SMenu>
           <RcButton
             v-if="closable"
             variant="secondary"
@@ -349,10 +531,15 @@ export default {
           passes no footer and draws no row.
         -->
         <div
-          v-if="$slots.footer"
+          v-if="$slots.footer || (headOwner && headOwner.props.footer && headOwner.slots.footer)"
           class="dev-modal__foot"
         >
           <slot name="footer" />
+          <HeadSlot
+            v-if="headOwner && headOwner.props.footer && headOwner.slots.footer"
+            :slots="headOwner.slots"
+            name="footer"
+          />
         </div>
       </div>
     </div>
@@ -369,10 +556,11 @@ export default {
   --dm-edge:    var(--border);
   --dm-head:    transparent;
   --dm-radius:  var(--r-md);
-  --dm-shadow:  0 10px 40px rgba(0, 0, 0, .4);
-  --dm-veil:    rgba(0, 0, 0, .55);
+  // Per theme (design/tokens.css): black shadows read as a smudge on white.
+  --dm-shadow:  var(--dev-shadow-modal);
+  --dm-veil:    var(--dev-scrim);
   --dm-blur:    none;
-  --dm-full-bg: rgba(0, 0, 0, .86);
+  --dm-full-bg: var(--dev-veil-full);
 
   position:        fixed;
   inset:           0;
@@ -396,7 +584,7 @@ export default {
     --dm-head:    var(--surface-sunk);
     --dm-radius:  var(--r-xl);
     --dm-shadow:  var(--shadow-3);
-    --dm-veil:    rgba(6, 8, 14, .62);
+    --dm-veil:    var(--dev-veil-deck);
     --dm-blur:    blur(4px);
     --dm-full-bg: color-mix(in srgb, var(--ground-deep) 88%, transparent);
 
@@ -429,9 +617,10 @@ export default {
     height: min(760px, 86vh);
   }
 
+  // ── workspace design ── the window less 20px a side, so a view's content starts by y 170 at 1440×900.
   &--large &__panel {
     width:  1500px;
-    height: 92vh;
+    height: calc(100vh - 2 * var(--dev-space-5));
   }
 
   // The frame is what is being looked at: no panel, no edge, the whole window.
@@ -476,6 +665,16 @@ export default {
     white-space:   nowrap;
   }
 
+  /* ── workspace design ── a flush view that holds the header starts its title on its own left edge (10). */
+  &__head--owned { padding-left: 10px; }
+
+  /* ── workspace design ── a view's own subject as the title ("#19204 <title>"): 16/22 600, one line. */
+  &__title--subject {
+    font-size:   var(--dev-font-xl, 16px);
+    line-height: var(--dev-font-xl-lh, 22px);
+    font-weight: 600;
+  }
+
   &__extra {
     display:     flex;
     align-items: center;
@@ -507,6 +706,31 @@ export default {
    * kept for the keyboard only: the dialog focuses its first control when it opens, which is
    * usually this one, and a close button that opens already lit reads as pressed.
    */
+  /* The sheet header's controls are a phone's only: wider, the dialog keeps × and its head links. */
+  &__back,
+  &__menu { display: none; }
+
+  /* `menuAlways`: the ⋯ menu at a desktop's width too, before ×, and a title that is the subject (16/22). */
+  &__head--menu &__menu { display: inline-flex; }
+
+  &__head--menu &__title {
+    font-size:   var(--dev-font-xl, 16px);
+    line-height: var(--dev-font-xl-lh, 22px);
+    font-weight: 600;
+  }
+
+  &__head &__back.btn-medium,
+  &__head &__menu-toggle.btn-medium {
+    flex:          0 0 auto;
+    width:         44px;
+    height:        44px;
+    min-width:     44px;
+    padding:       0;
+    border:        0;
+    background:    none;
+    border-radius: var(--dev-r-ctl, 4px);
+  }
+
   &__head &__close.btn-medium {
     flex:          0 0 auto;
     width:         32px;
@@ -521,6 +745,9 @@ export default {
       color:      var(--on-secondary, var(--primary));
     }
   }
+
+  /* ── workspace design ── a toolbar dialog's close is its controls' height, 28 (after the 32 above). */
+  &__head--compact &__close.btn-medium { width: var(--dev-control-sm); height: var(--dev-control-sm); }
 
   &__body {
     flex:           1 1 auto;
@@ -574,6 +801,45 @@ export default {
    * size takes the whole of it, clear of the notch and the home bar, and the veil has nothing
    * left to show.
    */
+  // ── Next up's decision sheets (`width`): S/M/L, the height of what is in them, a 56 header with ⋯ and ×
+  // at 32, a padded body and a footer on the popover ground (decision-sources.md §1). Before the phone
+  // rules, which make every sheet the screen.
+  &--w-sm &__panel { width: var(--dev-modal-sm); }
+  &--w-md &__panel { width: var(--dev-modal); }
+  &--w-lg &__panel { width: var(--dev-modal-lg); }
+
+  &--wsheet &__panel {
+    height:     auto;
+    max-width:  calc(100vw - 32px);
+    max-height: min(860px, calc(100vh - 72px));
+  }
+
+  &--wsheet &__panel--flush { height: min(860px, calc(100vh - 72px)); }
+
+  &--wsheet &__head {
+    min-height: 56px;
+    padding:    12px 12px 12px 24px;
+  }
+
+  &--wsheet &__head &__menu-toggle.btn-medium {
+    width:      32px;
+    height:     32px;
+    min-width:  0;
+    min-height: 0;
+  }
+
+  &--wsheet &__panel:not(.dev-modal__panel--flush) &__body { padding: 24px; }
+
+  &--wsheet &__foot {
+    padding:    12px 24px;
+    background: var(--popover-bg);
+  }
+
+  // Its enter animation's time is up: the sheet and its veil at their final state, the animation dropped.
+  &--wsheet#{&}--entered,
+  &--wsheet#{&}--entered &__panel { animation: none; }
+  // ── end of the decision sheets ──
+
   @media (max-width: 760px) {
     & { align-items: stretch; }
 
@@ -597,6 +863,32 @@ export default {
       min-height:  52px;
     }
 
+    /*
+     * A sheet's header (`sheetHeader`): back, the title over its subtitle, and the ⋯ menu, each control
+     * 44px square; the × and the head slot's links give way to them. Nothing in it clips: the title and
+     * subtitle shrink and end in an ellipsis.
+     */
+    &__head--sheet {
+      flex-wrap: wrap;
+      padding:   calc(6px + env(safe-area-inset-top, 0px)) 4px 6px 4px;
+      gap:       0 4px;
+
+      .dev-modal__back,
+      .dev-modal__menu { display: inline-flex; }
+
+      .dev-modal__close,
+      .dev-modal__extra > :not(.dev-modal__subtitle) { display: none; }
+
+      .dev-modal__title { flex: 1 1 0; min-width: 0; }
+
+      .dev-modal__extra {
+        order:      5;
+        flex:       1 1 100%;
+        padding:    0 48px;
+        min-width:  0;
+      }
+    }
+
     // Top-left on phones so every full-screen modal has its close button in the same leading
     // corner, clear of the top-right Live badge.
     &__head &__close.btn-medium {
@@ -613,9 +905,50 @@ export default {
 
     &__foot { padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); }
 
+    // ── workspace design ── a sheet's pinned decision is 48 tall, the sheet's own primary (nextup-mobile §7).
+    // Important only to meet design/mobile.css's 44px touch backstop for every dialog control, which is.
+    &__head--sheet ~ &__foot :deep(.ui-button.ui-button--large.btn-large:not(.btn-sm)) { min-height: 48px !important; }
+
     // With no footer the body is the last thing on the screen, so it keeps clear of the home bar.
     &__body:last-child { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
     &__panel--flush &__body:last-child { padding-bottom: env(safe-area-inset-bottom, 0px); }
+
+    // ── Next up's decision sheets: the whole screen, a phone's header (‹ 44, the title at 15/20, ⋯ 44) ──
+    // The visible height (dvh), not the largest one a browser's bars can leave (vh): the footer's bottom is
+    // the screen's, with the home bar's inset inside the footer's own padding.
+    &--wsheet {
+      bottom: auto;
+      height: 100vh;
+      height: 100dvh;
+    }
+
+    &--wsheet &__panel,
+    &--wsheet &__panel--flush {
+      width:      100%;
+      max-width:  none;
+      height:     100%;
+      max-height: none;
+    }
+
+    &--wsheet &__head {
+      min-height: 56px;
+      padding:    calc(6px + env(safe-area-inset-top, 0px)) 4px 6px 4px;
+    }
+
+    &--wsheet &__head &__menu-toggle.btn-medium {
+      width:  44px;
+      height: 44px;
+    }
+
+    &--wsheet &__head--menu &__title {
+      font-size:   var(--dev-font-lg, 15px);
+      line-height: var(--dev-font-lg-lh, 20px);
+    }
+
+    &--wsheet &__panel:not(.dev-modal__panel--flush) &__body { padding: 16px; }
+
+    &--wsheet &__foot { padding: 8px 16px calc(8px + env(safe-area-inset-bottom, 0px)); }
+    // ── end of the decision sheets ──
   }
 }
 

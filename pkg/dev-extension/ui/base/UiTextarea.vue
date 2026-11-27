@@ -90,7 +90,8 @@ export default {
 .ui-textarea {
   width:         100%;
   padding:       var(--dev-space-2) var(--dev-space-3);
-  border:        1px solid var(--border);
+  // A control's boundary, 3:1 on what it sits on (WCAG 1.4.11); `--border` is a divider's.
+  border:        1px solid var(--dev-control-border);
   border-radius: var(--dev-r-ctl);
   background:    var(--input-bg, var(--body-bg));
   color:         var(--body-text);
@@ -138,9 +139,13 @@ export default {
     overflow:   hidden;
   }
 
-  &:focus {
-    outline:      none;
-    border-color: var(--dev-accent);
+  // Dev's one ring (design/tokens.css), offset onto the page, and the field's edge in the accent. A borderless
+  // one's ring is its container's (a composer's `focus-ring`). Important, because Rancher's
+  // `TEXTAREA:focus:not(...):not(...):not(...)` outranks any class and sets `outline: none`.
+  &:focus:not(.ui-textarea--borderless) {
+    outline:        var(--dev-focus-ring) !important;
+    outline-offset: var(--dev-focus-offset) !important;
+    border-color:   var(--dev-accent) !important;
   }
 
   &:disabled {
@@ -172,7 +177,8 @@ export default {
   min-height:    0;
   padding:       0;
   margin:        0;
-  border:        0;
+  // A control's edge (WCAG 1.4.11): it is a button over the box, not a mark in it.
+  border:        1px solid var(--dev-control-border);
   border-radius: var(--dev-r-ctl);
   background:    var(--dev-card-bg, var(--body-bg));
   color:         var(--muted);

@@ -304,8 +304,9 @@ export default {
 
     &:hover { background: var(--nav-hover, var(--accent-btn)); }
 
+    // Dev's one ring (design/tokens.css): Rancher's `--outline` is 2.9:1 on dark's page.
     &:focus-visible {
-      outline:        2px solid var(--outline);
+      outline:        var(--dev-focus-ring);
       outline-offset: -2px;
     }
   }

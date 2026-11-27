@@ -370,6 +370,10 @@ if (payload.notification_type) {
   event.notification = payload.notification_type;
   event.message = String(payload.message || '').slice(0, 500);
 }
+// A subagent's own hook call (a worker's permission prompt among them) names it: see agentId below.
+if (!isAgyHook && payload.agent_id) {
+  event.agentId = String(payload.agent_id);
+}
 if (payload.reason) {
   event.reason = payload.reason;
 }
@@ -407,6 +411,9 @@ if (!isAgyHook && mappedEvent === 'PermissionRequest' && payload.tool_name) {
     input:     boundedInput(payload.tool_input),
     toolUseId: String(payload.tool_use_id || ''),
     agent:     String(payload.agent_type || payload.agent_id || ''),
+    // Which subagent is asking, by the id its transcript is named for: the chat's subagent rows say
+    // "Needs you" on that one (subagents.mjs).
+    agentId:   String(payload.agent_id || ''),
   };
 }
 if (!isAgyHook && mappedEvent === 'StopFailure') {

@@ -124,6 +124,13 @@ export function unmargin(lines) {
  * @param {string[]} lines
  * @returns {{ rows: { key: string, label: string, description: string, selected: boolean, line: number }[], numbered: boolean, start: number, end: number } | null}
  */
+/**
+ * Where a preview drawn beside the options starts in a row: its first box-drawing character, and the
+ * rest of the line. A question with previews draws each answer's preview to the right of the list, so
+ * a row read whole was "Cards on desktop too ┌──────┐", a chip 900 pixels wide on a phone (2026-11-27).
+ */
+const BESIDE = /\s*[│┃┌┐└┘├┤┬┴┼╭╮╰╯─━═║╔╗╚╝][\s\S]*$/;
+
 export function optionRows(lines) {
   let rows = [];
   let run = [];
@@ -139,21 +146,23 @@ export function optionRows(lines) {
       }
       // A row's hint after " · " (the login select's "· API usage billing", a permission's "· auto mode
       // handles these prompts for you") is its description, not part of what it is called.
-      const [name, ...hint] = m[4].replace(/\s{2,}.*$/, '').trim().split(' · ');
+      const said = m[4].replace(BESIDE, '');
+      const [name, ...hint] = said.replace(/\s{2,}.*$/, '').trim().split(' · ');
 
       run.push({
-        key: m[3], label: name.trim(), description: [hint.join(' · '), (/\s{2,}(\S.*)$/.exec(m[4])?.[1] || '')].filter(Boolean).join(' · ').trim(), selected: !!m[2], line: i, col: lines[i].indexOf(m[4]),
+        key: m[3], label: name.trim(), description: [hint.join(' · '), (/\s{2,}(\S.*)$/.exec(said)?.[1] || '')].filter(Boolean).join(' · ').trim(), selected: !!m[2], line: i, col: lines[i].indexOf(m[4]),
       });
       rows = run;
       continue;
     }
     const last = run[run.length - 1];
+    const more = lines[i].replace(BESIDE, '').trim();
 
-    if (last && lines[i].trim() && !RULE.test(lines[i]) && !HINT.test(lines[i]) && lines[i].length - lines[i].trimStart().length >= last.col && i - last.line <= 3) {
+    if (last && more && !RULE.test(lines[i]) && !HINT.test(lines[i]) && lines[i].length - lines[i].trimStart().length >= last.col && i - last.line <= 3) {
       if (i === last.line + 1 && !last.description && lines[last.line].length >= width - 8 && width >= 60) {
-        last.label = `${ last.label } ${ lines[i].trim() }`;
+        last.label = `${ last.label } ${ more }`;
       } else {
-        last.description = `${ last.description } ${ lines[i].trim() }`.trim();
+        last.description = `${ last.description } ${ more }`.trim();
       }
     }
   }

@@ -29,27 +29,40 @@ import { GITHUB_SIGNIN_PATH, notifyGithubSigninDone } from '../github-signin';
 import CreateWorkspaceModal from '../components/CreateWorkspaceModal.vue';
 import QuickSetupModal from '../components/QuickSetupModal.vue';
 import SecretPromptModal from '../components/SecretPromptModal.vue';
+import InboxBell from '../components/InboxBell.vue';
+import ClusterSetup from '../components/setup/ClusterSetup.vue';
+import SetupPromptModal from '../components/setup/SetupPromptModal.vue';
+import { setupPromptState, registerSetupPromptHost } from '../setup-prompt';
+import { watchSetupStatus } from '../setup-status';
+import { answeredState, loadAnswered, markAnswered, answeredStored } from '../answered';
+import { askToPrompt, askId } from '../ask-prompt.mjs';
+import {
+  inboxState, liveDiffNow, inboxAsks,
+} from '../inbox';
+import { hideLivePillWhileMounted } from '../live-pill';
+import { duty, watchInterruptDuty, setInterruptDuty, DUTY_LOCAL_NOTE } from '../home/interrupt-duty';
+import { isNarrow, onNarrowChange } from '../design/narrow';
+import { CHANNEL, LIVE_NOTE_EVENT, liveNoteNow } from '../channel'; // ── theme ── the live note on "Dev Live"
 import LiveMenu from '../components/LiveMenu.vue';
 import {
-  AppShell, Box, Card, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiButton, UiCode, UiDot, UiHeading, UiIcon, UiIconButton, UiLink, UiMenuItem, UiPopover, UiProgressBar, UiSpinner, UiText
+  AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
 } from '../ui';
 import { createWorkspaceAsk, closeCreateWorkspace } from '../create-workspace';
 import { secretPromptState, promptForSecret } from '../secret-prompt';
-import { setSecretKeys, probeDevApiHealth } from '../api';
-import { installState, retryClusterInstall } from '../install-state';
-import { readPrefs } from '../prefs';
+import { probeDevApiHealth, currentOwner } from '../api';
+import { installState } from '../install-state';
 import { watch as watchApi } from '../events';
 import { VPN_PATH } from '../vpn';
 import { socketsWork, rancherOwnAddress } from '../sockets';
 import {
-  DEV_PRODUCT, BLANK_CLUSTER, WORKSPACES_ROUTE, FOCUS_ROUTE
+  DEV_PRODUCT, BLANK_CLUSTER, FOCUS_ROUTE, HOME_ROUTE
 } from '../config/constants';
 
 export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, GlobalConversations, ClaudeLogo, FocusMark, VpnLogin, GithubSignin, CreateWorkspaceModal, QuickSetupModal, SecretPromptModal, LiveMenu, AppShell, Box, Card, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiButton, UiCode, UiDot, UiHeading, UiIcon, UiIconButton, UiLink, UiMenuItem, UiPopover, UiProgressBar, UiSpinner, UiText
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, GlobalConversations, ClaudeLogo, FocusMark, VpnLogin, GithubSignin, CreateWorkspaceModal, QuickSetupModal, SecretPromptModal, InboxBell, ClusterSetup, SetupPromptModal, LiveMenu, AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
   },
 
   data() {
@@ -57,6 +70,33 @@ export default {
       drawer: false, menu: false, socketsBlocked: false, ownAddress: '',
       showQuickSetup: false,
       secretPrompt:   secretPromptState,
+      /** The focused GitHub or coding-agent prompt requireSetup opens (setup-prompt.ts). */
+      setupPrompt:    setupPromptState,
+      stopSetupHost:  null,
+      stopSetup:      null,
+      /** The setup status, so the admin-only APIService banner can read the health document. */
+      setup:          null,
+      owner:          '',
+      /** Whether this tab can be seen: an ask is prompted for in a tab the person is looking at. */
+      visible:        typeof document === 'undefined' || document.visibilityState === 'visible',
+      /** This person's remembered answers (answered.ts): what has been asked, dismissed or put off. */
+      answered:       answeredState,
+      /** The inbox (inbox.ts): its prompt requests, and whether live differs from stable. */
+      inbox:          inboxState,
+      /** This tab runs the live build: the switcher reads "Dev Live", and the floating pill is taken out. */
+      liveTab:        CHANNEL === 'live',
+      // ── theme ── a newer build waiting or a failed one, said on the "Dev Live" label (channel.ts noteOnBadge)
+      liveNote:       liveNoteNow(),
+      stopPill:       null,
+      /** Interrupt duty, the person's Dev-wide state (home/interrupt-duty.ts): the menu sets it, the bar says it. */
+      duty,
+      dutyNote:       DUTY_LOCAL_NOTE,
+      stopDuty:       null,
+      narrow:         isNarrow(),
+      stopNarrow:     null,
+      /** The VPN and shared-browser sign-in prompts this tab claimed for the newest ask (one tab, once). */
+      vpnOpen:        false,
+      signinOpen:     false,
       install:        installState,
       healthTimer:    null,
       /**
@@ -72,14 +112,9 @@ export default {
       vpn:           null,
       /** dev-api's /github/signin, watched on every page: whether something is waiting for the shared browser's GitHub sign-in. */
       githubSignin:  null,
-      /** The newest sign-in ask this page's prompt was closed on, so it comes back only for a newer one. */
-      githubClosedOn: '',
-      /** The newest ask the prompt was closed on: it stays down until a newer one comes. */
-      vpnClosedOn:   '',
       stopVpn:       null,
       /** Create Workspace, opened from anywhere by openCreateWorkspace (create-workspace.ts). */
       createAsk:     createWorkspaceAsk,
-      degradedDismissed: false,
     };
   },
 
@@ -98,14 +133,14 @@ export default {
       return asks.length ? asks[asks.length - 1].at : '';
     },
 
-    /** The sign-in prompt, as the VPN's: something found the browser signed out, and it was not closed on that ask. */
-    githubPrompt() {
-      return !!this.githubLatestAsk && this.githubLatestAsk > this.githubClosedOn;
+    /** The VPN prompt: claimed by this tab for the newest ask, or asked for from the inbox. */
+    vpnPrompt() {
+      return this.vpnOpen || this.inbox.forced === 'vpn';
     },
 
-    /** The login prompt: something asked for the VPN while it was down, and it was not closed on that ask. */
-    vpnPrompt() {
-      return !!this.vpnLatestAsk && this.vpnLatestAsk > this.vpnClosedOn;
+    /** The shared browser's sign-in prompt, the same way. */
+    githubPrompt() {
+      return this.signinOpen || this.inbox.forced === 'github-signin';
     },
 
     /**
@@ -126,9 +161,11 @@ export default {
     },
 
     /** This product's own home, for the wordmark to lead back to. */
+    // ── My Work landing: pages/Home.vue decides where Dev opens ──
     homeTo() {
-      return { name: WORKSPACES_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
+      return { name: HOME_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
     },
+    // ── end My Work landing ──
 
     /**
      * The deck.
@@ -142,25 +179,66 @@ export default {
       return { name: FOCUS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
     },
 
-    /** True when the cluster is on a cold fresh install and dev-api is not serving yet. */
+    /**
+     * Dev cannot be used on this page yet: an administrator has not said "Set up now", it is being set
+     * up and its API does not answer, or (for anyone else) it is not set up, they have no access, or it
+     * is down. ClusterSetup says which, instead of the page.
+     */
+    /**
+     * Whether live has something the installed release does not, for an administrator (the Live section is
+     * theirs, decision 5): from /live, which their tab follows anyway, against the release Rancher installed.
+     */
+    liveDiff() {
+      return liveDiffNow();
+    },
+
+    /** The slow pulse: in a stable tab while live differs (the person: it stops in live tabs, where you already are). */
+    pulse() {
+      return !this.liveTab && this.liveDiff.differs;
+    },
+
+    /** The switcher's accessible name: what it is, which build, and why it pulses. */
+    switcherLabel() {
+      if (this.liveTab) {
+        return 'Dev menu, Live build';
+      }
+
+      return this.pulse ? `Dev menu. ${ this.liveDiff.why }` : undefined;
+    },
+
+    /** The ask to prompt for in this tab, if any (ask-prompt.mjs has the rules: once, one visible tab, not put off). */
+    pendingAsk() {
+      if (!this.answered.ready || !this.setup?.checked) {
+        return null;
+      }
+
+      return askToPrompt(inboxAsks(), {
+        visible: this.visible, steps: this.setup.steps, answered: (key) => !!this.answered.map[key],
+      });
+    },
+
+    /** The newest VPN or sign-in ask this tab may prompt for: seen, and not prompted for in any tab before. */
+    pendingVpn() {
+      const at = this.vpnLatestAsk;
+
+      return at && this.visible && this.answered.ready && !this.answered.map[`ask:vpn:${ at }`] ? at : '';
+    },
+
+    pendingSignin() {
+      const at = this.githubLatestAsk;
+
+      return at && this.visible && this.answered.ready && !this.answered.map[`ask:github-signin:${ at }`] ? at : '';
+    },
+
     blockingSetup() {
-      return this.$route?.query?.['setup-gate'] === '1' || this.install.phase === 'bootstrapping' || this.install.phase === 'needs-admin';
+      return !!this.setupPreview || ['bootstrapping', 'needs-admin', 'no-access', 'needs-consent'].includes(this.install.phase);
     },
 
-    installReadyCount() {
-      return this.install.steps.filter((s) => s.status === 'ready').length;
-    },
+    /** `?setup-gate=` draws the gate in one of its states for a visual check ('1' is the progress card), and changes nothing else. */
+    setupPreview() {
+      const asked = String(this.$route?.query?.['setup-gate'] || '');
 
-    installProgressPct() {
-      const total = this.install.steps.length || 1;
-
-      return Math.round((this.installReadyCount / total) * 100);
-    },
-
-    installProblemsList() {
-      return Object.entries(this.install.problems || {})
-        .filter(([, why]) => why && !/^(?:waiting for |starting |restarting |rollout )/i.test(String(why).trim()))
-        .map(([what, why]) => ({ what, why }));
+      return asked === '1' ? 'progress' : asked;
     },
 
     host() {
@@ -182,14 +260,56 @@ export default {
       this.checkQuickSetup();
     },
 
-    'install.devApiReachable'(ok) {
-      if (ok) {
-        this.checkQuickSetup();
+    /**
+     * Something needed an integration this person has not connected: ask now, once, in one tab. The ask is
+     * marked answered with this tab's token before the prompt opens, and the prompt opens only if this
+     * tab's mark is still the one stored a moment later: of two tabs seen at once, the last to write wins.
+     */
+    async pendingAsk(ask) {
+      if (!ask || this.secretPrompt.open || this.setupPrompt.open) {
+        return;
+      }
+      if (await this.claim(`ask:${ askId(ask) }`)) {
+        void promptForSecret(ask.service, ask.reason);
+      }
+    },
+
+    /** The VPN login asked for: prompted once, in one visible tab, the way an integration's ask is (pendingAsk). */
+    async pendingVpn(at) {
+      if (at && await this.claim(`ask:vpn:${ at }`)) {
+        this.vpnOpen = true;
+      }
+    },
+
+    async pendingSignin(at) {
+      if (at && await this.claim(`ask:github-signin:${ at }`)) {
+        this.signinOpen = true;
       }
     },
   },
 
   async mounted() {
+    this.stopSetupHost = registerSetupPromptHost();
+    loadAnswered();
+    if (this.liveTab) {
+      this.stopPill = hideLivePillWhileMounted();
+      // ── theme ── the live note follows the badge's
+      this.onLiveNote = (e) => {
+        this.liveNote = String(e?.detail || '');
+      };
+      window.addEventListener(LIVE_NOTE_EVENT, this.onLiveNote);
+    }
+    this.stopDuty = watchInterruptDuty(() => undefined);
+    this.stopNarrow = onNarrowChange((narrow) => {
+      this.narrow = narrow;
+    });
+    currentOwner().then((owner) => {
+      this.owner = owner;
+    }).catch(() => {});
+    document.addEventListener('visibilitychange', this.onVisibility);
+    this.stopSetup = watchSetupStatus((s) => {
+      this.setup = s;
+    });
     this.stopVpn = watchApi(VPN_PATH, (value) => {
       this.vpn = value || null;
     }, { every: 5000 });
@@ -209,8 +329,15 @@ export default {
     if (!this.install.checked) {
       await probeDevApiHealth();
     }
+    let ticks = 0;
+
     this.healthTimer = setInterval(() => {
-      if (this.blockingSetup || this.install.phase === 'upgrading' || this.install.phase === 'degraded') {
+      ticks++;
+      // Somebody told Dev is for administrators is asked about every half minute rather than every five
+      // seconds: it lifts only if an administrator gives them rights by hand, which takes longer than that.
+      const waitingOnAdmin = this.install.phase === 'needs-admin' || this.install.phase === 'no-access';
+
+      if ((this.blockingSetup && (!waitingOnAdmin || ticks % 6 === 0)) || this.install.phase === 'upgrading' || this.install.phase === 'degraded') {
         probeDevApiHealth();
       }
     }, 5000);
@@ -218,6 +345,13 @@ export default {
   },
 
   beforeUnmount() {
+    this.stopSetupHost?.();
+    this.stopSetup?.();
+    this.stopPill?.();
+    window.removeEventListener(LIVE_NOTE_EVENT, this.onLiveNote); // ── theme ──
+    this.stopDuty?.();
+    this.stopNarrow?.();
+    document.removeEventListener('visibilitychange', this.onVisibility);
     clearInterval(this.healthTimer);
     this.stopVpn?.();
     this.stopGithubSignin?.();
@@ -229,7 +363,13 @@ export default {
       closeCreateWorkspace();
     },
 
-    async checkQuickSetup() {
+    /**
+     * Only what the address asks for. Nothing opens by itself on a first visit (the person's decision):
+     * a credential is asked for when something that needs it is used (setup-status.ts, requireSetup), and
+     * the status chip and the setup page are where the rest is. `?setup=1` still opens Quick Start's
+     * shell, which e2e/specs/09-first-run.mjs renders, and `?prompt-secret=<id>` one integration's prompt.
+     */
+    checkQuickSetup() {
       const q = this.$route?.query || {};
 
       if (q['prompt-secret']) {
@@ -239,30 +379,49 @@ export default {
       }
       if (q.setup === '1') {
         this.showQuickSetup = true;
-
-        return;
-      }
-      // Never lock the user in Quick Start while cluster services are still bootstrapping or down.
-      if (!this.install.devApiReachable) {
-        return;
-      }
-      let keys = null;
-
-      try {
-        keys = await setSecretKeys();
-      } catch {
-        return;
-      }
-      const prefs = await readPrefs().catch(() => null);
-
-      if (Array.isArray(keys) && !keys.includes('GH_TOKEN') && prefs && !prefs.setupDone) {
-        this.showQuickSetup = true;
       }
     },
 
-    async retrySetup() {
-      await retryClusterInstall();
-      await probeDevApiHealth();
+    /**
+     * Claim an ask for this tab: marked answered with this tab's token, and this tab's only if its mark is still the
+     * one stored a moment later. Of two tabs seen at once, the last to write wins, and no tab asks again after a reload.
+     */
+    async claim(key) {
+      const mine = `${ Date.now() }-${ Math.random().toString(36).slice(2, 8) }`;
+
+      markAnswered(key, mine);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+
+      return answeredStored()[key]?.fp === mine;
+    },
+
+    closeVpn() {
+      this.vpnOpen = false;
+      if (this.inbox.forced === 'vpn') {
+        this.inbox.forced = '';
+      }
+    },
+
+    closeSignin() {
+      this.signinOpen = false;
+      if (this.inbox.forced === 'github-signin') {
+        this.inbox.forced = '';
+      }
+    },
+
+    /** The menu's switch: the one place interrupt duty is set. The menu stays open and focus stays on the switch. */
+    async toggleDuty(on) {
+      await setInterruptDuty(on).catch(() => undefined);
+    },
+
+    /** The bar's "On interrupt duty": open the menu with focus on its switch. */
+    openDutyMenu() {
+      this.menu = true;
+      setTimeout(() => this.$refs.dutySwitch?.focus?.(), 60);
+    },
+
+    onVisibility() {
+      this.visible = document.visibilityState === 'visible';
     },
 
     /** The drawer goes as the list comes: it is a nav entry, and a nav entry leaves the drawer. */
@@ -317,9 +476,17 @@ export default {
           previous control was a bare ... at the far right, which is where a person looks last.
         -->
         <Box ref="brandWrap">
+          <!--
+            "Dev Live" in a live tab, in the live colour, in place of the floating Live pill (the person,
+            2026-11-27). The slow pulse is the stable tab's alone, while live differs.
+          -->
           <UiBrandButton
-            label="Dev"
+            :label="liveTab ? 'Dev Live' : 'Dev'"
+            :live="liveTab"
+            :live-note="liveNote"
             :open="menu"
+            :pulse="pulse"
+            :aria-label="switcherLabel"
             data-testid="dev-menu-toggle"
             @click="menu = !menu"
           >
@@ -358,11 +525,38 @@ export default {
                   </template>
                   Focus
                 </UiMenuItem>
+                <!-- Interrupt duty: the person's Dev-wide state, set here and nowhere else (home/interrupt-duty.ts). -->
+                <UiSwitch
+                  ref="dutySwitch"
+                  label="Interrupt duty"
+                  :model-value="duty.on"
+                  :busy="duty.saving"
+                  data-testid="dev-menu-duty"
+                  @update:model-value="toggleDuty"
+                />
+                <UiText
+                  v-if="duty.local"
+                  size="xs"
+                  tone="muted"
+                >
+                  {{ dutyNote }}
+                </UiText>
+                <UiText
+                  v-if="duty.error"
+                  size="xs"
+                  tone="error"
+                  role="alert"
+                >
+                  {{ duty.error }}
+                </UiText>
                 <!--
                   Live dev, for an admin (decision 5): where the always-on build on lte-live stands, and switching this
                   tab to it. Nothing to start or stop. It draws nothing for anyone else; the Live badge is the way back.
                 -->
-                <LiveMenu @close="menu = false" />
+                <LiveMenu
+                  :live-diff="liveDiff"
+                  @close="menu = false"
+                />
                 <Divider />
                 <Box
                   v-if="principal && principal.loginName"
@@ -393,7 +587,18 @@ export default {
             </Box>
           </UiPopover>
         </Box>
+        <!-- While on interrupt duty, said between the switcher and the bell; it opens the menu at its switch. -->
+        <UiBarPill
+          v-if="duty.on"
+          icon="icon-user-check"
+          label="On interrupt duty"
+          hint="Interrupt duty is on. Opens the Dev menu to turn it off."
+          data-testid="dev-duty-indicator"
+          @click="openDutyMenu"
+        />
         <Spacer />
+        <!-- The inbox, the last control on the right (the notifications spec, B2). -->
+        <InboxBell />
       </Row>
     </template>
 
@@ -418,43 +623,6 @@ export default {
         </template>
       </UiText>
     </UiBanner>
-    <UiBanner
-      v-if="!blockingSetup && (install.phase === 'upgrading' || (install.phase === 'degraded' && installProblemsList.length && !degradedDismissed))"
-      :color="install.phase === 'upgrading' ? 'info' : 'warning'"
-      :closable="install.phase === 'degraded'"
-      data-testid="dev-upgrade-banner"
-      @close="degradedDismissed = true"
-    >
-      <Row
-        gap="3"
-        align="center"
-        wrap
-      >
-        <UiSpinner
-          v-if="install.phase === 'upgrading'"
-          size="sm"
-        />
-        <UiText>
-          <template v-if="install.phase === 'upgrading'">
-            Updating cluster services… Some actions may pause briefly until rollout completes.
-          </template>
-          <template v-else>
-            Some cluster services reported an issue ({{ installProblemsList.length }}).
-            <template v-if="installProblemsList[0]">
-              {{ installProblemsList[0].what }}: {{ installProblemsList[0].why }}
-            </template>
-          </template>
-        </UiText>
-        <UiButton
-          variant="secondary"
-          size="small"
-          :disabled="install.retrying"
-          @click="retrySetup"
-        >
-          {{ install.retrying ? 'Retrying…' : 'Retry' }}
-        </UiButton>
-      </Row>
-    </UiBanner>
 
     <Stack
       v-if="blockingSetup"
@@ -463,123 +631,9 @@ export default {
     >
       <Box
         pad="6"
-        max-width="560px"
-        data-testid="dev-bootstrap-gate"
+        max-width="640px"
       >
-          <Card
-            pad="5"
-            gap="4"
-            tone="raised"
-          >
-            <UiHeading :level="2">
-              {{ install.phase === 'needs-admin' ? 'Waiting for cluster setup' : 'Setting up Dev Extension…' }}
-            </UiHeading>
-            <UiText
-              v-if="install.phase === 'needs-admin'"
-              as="p"
-              tone="muted"
-            >
-              A Rancher administrator needs to open the Dev Extension once to bootstrap its in-cluster services. This page will unlock automatically once setup completes.
-            </UiText>
-            <Stack
-              v-else
-              gap="4"
-            >
-              <UiText
-                as="p"
-                tone="muted"
-              >
-                Initializing in-cluster services before opening Quick Start. Nothing can fail while we wait for everything to become healthy.
-              </UiText>
-              <Row
-                justify="between"
-                align="center"
-              >
-                <UiText
-                  size="sm"
-                  tone="muted"
-                >
-                  {{ installReadyCount }} of {{ install.steps.length }} ready
-                </UiText>
-                <UiText
-                  size="sm"
-                  tone="muted"
-                >
-                  {{ installProgressPct }}%
-                </UiText>
-              </Row>
-              <UiProgressBar :value="installProgressPct" />
-              <Stack gap="3">
-                <Row
-                  v-for="s in install.steps"
-                  :key="s.id"
-                  gap="2"
-                  align="start"
-                >
-                  <UiDot
-                    :tone="s.status === 'ready' ? 'done' : s.status === 'failed' ? 'error' : s.status === 'running' ? 'accent' : 'muted'"
-                    :pulse="s.status === 'running'"
-                  />
-                  <Stack
-                    gap="1"
-                    fill
-                  >
-                    <Row
-                      gap="2"
-                      align="baseline"
-                      wrap
-                    >
-                      <UiText weight="medium">
-                        {{ s.label }}
-                      </UiText>
-                      <Spacer />
-                      <UiLink
-                        v-if="s.href"
-                        :href="s.href"
-                        external
-                        :title="`Open ${ s.resourceLabel } in Rancher`"
-                      >
-                        <Row
-                          gap="1"
-                          align="center"
-                        >
-                          <UiText
-                            size="xs"
-                            mono
-                            tone="accent"
-                          >
-                            {{ s.resourceLabel }}
-                          </UiText>
-                          <UiIcon
-                            name="icon-external-link"
-                            size="xs"
-                            tone="accent"
-                          />
-                        </Row>
-                      </UiLink>
-                    </Row>
-                    <UiText
-                      v-if="s.detail"
-                      size="sm"
-                      :tone="s.status === 'failed' ? 'error' : 'muted'"
-                    >
-                      {{ s.detail }}
-                    </UiText>
-                  </Stack>
-                </Row>
-              </Stack>
-              <Row justify="end">
-                <UiButton
-                  variant="secondary"
-                  size="small"
-                  :disabled="install.retrying"
-                  @click="retrySetup"
-                >
-                  {{ install.retrying ? 'Retrying…' : 'Retry setup' }}
-                </UiButton>
-              </Row>
-            </Stack>
-          </Card>
+        <ClusterSetup :preview="setupPreview" />
       </Box>
     </Stack>
     <RouterView v-else />
@@ -604,17 +658,23 @@ export default {
       <VpnLogin
         v-if="vpnPrompt"
         :status="vpn"
-        @close="vpnClosedOn = vpnLatestAsk"
+        @close="closeVpn"
       />
       <GithubSignin
         v-if="githubPrompt && !vpnPrompt"
         :status="githubSignin"
-        @close="githubClosedOn = githubLatestAsk"
+        @close="closeSignin"
       />
       <QuickSetupModal
         v-if="showQuickSetup"
         @close="showQuickSetup = false"
         @done="showQuickSetup = false"
+      />
+      <SetupPromptModal
+        v-if="setupPrompt.open"
+        :key="`setup-${ setupPrompt.seq }`"
+        :step="setupPrompt.step"
+        :why="setupPrompt.why"
       />
       <SecretPromptModal
         v-if="secretPrompt.open"

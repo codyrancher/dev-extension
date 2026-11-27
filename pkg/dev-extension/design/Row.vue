@@ -44,6 +44,16 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /**
+     * ── workspace design ── The gap between wrapped lines, when it is not `gap`: a run of links that wraps
+     * keeps its lines together (0) while the links stay `gap` apart.
+     */
+    rowGap: {
+      type:      [String, Number],
+      default:   null,
+      validator: (value) => value === null || Number(value) === 0 || SPACE.includes(Number(value)),
+    },
   },
 
   computed: {
@@ -57,6 +67,7 @@ export default {
 
       return {
         gap:            spaceVar(this.gap),
+        ...(this.rowGap === null ? {} : { rowGap: Number(this.rowGap) === 0 ? '0px' : spaceVar(this.rowGap) }),
         justifyContent: justify,
         alignItems:     align,
         flexWrap:       this.wrap ? 'wrap' : 'nowrap',

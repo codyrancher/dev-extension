@@ -128,6 +128,76 @@ demo on v2.15.1".
   header of `/seed/rancher-ec2.mjs` says what this kind of Rancher gives up beside an Apps Plus
   `rancher-single`.
 
+## Changing My Work
+
+My Work (`/dashboard/dev/c/_/my-work`, where Dev opens) is a column of widgets, and nobody edits it on
+the page. Its layout is YAML under the key `layout.yaml` of the ConfigMap `dev-system/dev-my-work` on the
+local cluster. Its Customize card suggests asking you for changes, like "On My Work, move Dependabot
+above Next up". With no ConfigMap the page draws its default; an open page reads the ConfigMap every
+few seconds, so a change shows without a reload. A mistake is shown on the page in one quiet line, and
+only the part it is in falls back to its default. One layout serves the whole cluster. Each person's
+page reads it with their own Rancher access, so someone who cannot read ConfigMaps in `dev-system` (a
+403) gets the default; writing it needs the right to create and update ConfigMaps there. Keep a `README`
+key beside `layout.yaml` with the reference a conversation started from the page's card carries, so the
+next change can be made from the ConfigMap alone.
+
+```bash
+kubectl -n dev-system get configmap dev-my-work -o jsonpath='{.data.layout\.yaml}'   # NotFound: the default
+kubectl -n dev-system create configmap dev-my-work --from-file=layout.yaml=/tmp/layout.yaml \
+  --from-file=README=/tmp/README --dry-run=client -o yaml | kubectl apply -f -         # write it whole
+kubectl -n dev-system delete configmap dev-my-work                                     # back to the default
+```
+
+The shape:
+
+```yaml
+v: 1
+landing: my-work          # where pressing Dev opens: my-work, or last-workspace
+widgets:                  # top to bottom
+  - id: next              # optional: letters, digits, dashes; /my-work#next scrolls to it
+    type: next-up
+  - id: review
+    type: pr-list
+    title: PRs assigned to me   # optional: the type's own title otherwise
+    size: full            # full, or half (two halves share a row on a wide screen)
+    collapsed: false      # starts collapsed; the person can still open it
+    config:               # any key left out takes its default
+      source: review
+      columns: [repo, author, ci, updated, issue]
+```
+
+The default is these widgets, in this order: `setup` (shown first by itself while a required setup
+step is open), `next-up`, `pr-list` with `source: review`, `pr-list` with `source: mine`, `issue-list`,
+`workspaces`, `dependabot` (`collapsed: true`), and `jira` with `hideUntilConnected: true`. Write the
+whole list when you change it: a layout that names widgets draws only those.
+
+The types and their `config` (defaults first):
+
+- `setup` (one only): Get set up and the connections. `hideWhenReady: false|true`.
+- `pr-list`: pull requests. `source: review|mine` (waiting on the person, or theirs); `include:
+  [requested, assigned, reviewed]` (what "waiting on me" counts); `hideDrafts: false`;
+  `hideApproved` (true for review, false for mine); `repos: []` and `without: []` (owner/name);
+  `sort: desk|updated|oldest`; `columns:` any of `repo, author, ci, updated, issue, draft, approved,
+  reviewed, commented, size` (default `[repo, author, ci, updated, issue]` for review, `[repo, ci,
+  updated, issue, draft]` for mine); `rows: 5` (3, 5, 10 or 25); `actions:` which row actions are
+  offered (default: all of the source's; review has `review`, mine has `fix-ci`, `merge` and
+  `mark-ready`; `open-github` is always offered). Leave a key out and it takes its source's default.
+- `next-up` (one only): the ranked queue, first by default. `rows: 5`; `useFocusScope: true` (the Focus
+  deck's repositories), else `repos` and `without`; `showWhy: true`; `respectFocus: true` (leave out what
+  is snoozed or done on the deck); `hideRules: []` (Next up rule names, such as `bot-green`).
+- `issue-list`: issues. `source: assigned-followed|assigned|followed|unassigned`; `status: ''` and
+  `milestone: ''` (a board status or milestone name to keep); `showStages: true`; `columns:` any of
+  `repo, status, milestone, age, assigned, labels`; `rows: 5`; `actions`.
+- `workspaces` (one only): recent workspaces. `rows: 5`; `showStage: true`; `includeStopped: false`.
+- `dependabot`: advisories and Dependabot pull requests. `repo: ''` (the default app's);
+  `show: [alerts, prs]`; `minSeverity: low|medium|high|critical`; `rows: 5`.
+- `jira`: SURE bugs. `queues: [new, review, waiting, todo]` (and `all`); `hideUntilConnected: false`;
+  `rows: 5`.
+
+A widget for something none of these lists (say, open pull requests in rancher/rancher that mention the
+person) is a change to the extension rather than to the layout: say so, and say which type comes
+closest.
+
 ## The live build of the Dev extension
 
 The Dev extension - the pages you were opened from, this drawer included - has a live build that is

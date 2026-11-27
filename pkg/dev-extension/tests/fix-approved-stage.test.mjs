@@ -50,9 +50,13 @@ test('Restart CI reruns the runs behind the failing checks; an approval\'s words
 test('For review shows the CI and the approval, and an approved fix lets its dev server go like a merged one', () => {
   const rail = read('components/WorkspaceRail.vue');
 
-  assert.match(rail, /data-testid="dev-for-review-ci"/);
-  assert.match(rail, /data-testid="dev-for-review-approval"/);
-  assert.match(rail, /label: `CI \$\{ ci\.failing \} failing\$\{ read\?\.flakesOnly \? ' · known flake' : '' \}`,\n\s+tone:  'error',/);
+  // ── workspace design (2026-11-27) ── the review links are WorkspaceLinks, fed the rail's chips.
+  const links = read('components/WorkspaceLinks.vue');
+
+  assert.match(links, /data-testid="dev-for-review-ci"/);
+  assert.match(links, /data-testid="dev-for-review-approval"/);
+  assert.match(rail, /:ci="ciChip"\n\s*:approval="approvalChip"/);
+  assert.match(rail, /label: `CI \$\{ ci\.failing \} failing\$\{ read\?\.flakesOnly \? ' · known flake' : '' \}`,\n\s+badge: `\$\{ ci\.failing \} failing\$\{ read\?\.flakesOnly \? ' · flake' : '' \}`,\n\s+tone:  'error',/);
   assert.match(rail, /return this\.status\?\.kind === 'fix' && \['review', 'approved', 'merged'\]\.includes\(this\.status\?\.stage\);/);
   assert.match(rail, /const idle = \['review', 'approved', 'merged'\];/);
 });

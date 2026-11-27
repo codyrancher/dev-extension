@@ -5,6 +5,8 @@
 //   - dev-ui/no-component-styles  : forbids <style> blocks outside ui/
 //   - dev-ui/no-inline-style      : forbids style/:style/class/:class attributes outside ui/
 //   - dev-ui/no-domain-in-ui      : forbids domain imports and hardcoded colors inside ui/
+//   - dev-ui/import-from-ui       : forbids a feature file importing Rancher's RcButton or Banner, or the
+//                                   library's SplitButton.vue or DevModal.vue by path (workspace design, 2026-11-27)
 
 const HTML_REPLACEMENTS = {
   div:      'Stack, Row, Grid, or Box',
@@ -241,7 +243,55 @@ function makeEslintRule(ruleName, checker) {
   };
 }
 
+// ── workspace design (2026-11-27) ──
+// A feature file that imports Rancher's button or banner, or a library component by its file, passes every
+// markup rule and still bypasses the catalog: PrButton grew out of that, and the rail drew ten RcButtons the
+// library could not restyle. Feature files take UiButton, UiBanner, UiSplitButton and UiModal from '../ui'.
+const LIBRARY_BYPASS = [
+  { re: /from\s+['"]@components\/RcButton['"]/, use: 'UiButton' },
+  { re: /from\s+['"]@components\/Banner['"]/, use: 'UiBanner' },
+  { re: /from\s+['"][^'"]*\/SplitButton\.vue['"]/, use: 'UiSplitButton' },
+  { re: /from\s+['"][^'"]*\/DevModal\.vue['"]/, use: 'UiModal' },
+];
+
+/**
+ * Inspect a feature file's imports (pages/, components/ and the resource views; .vue or .ts) for a way
+ * round the library. `librarySources` are the catalog's own sources (components/DevModal.vue, ...), which
+ * are the library and may import what they wrap.
+ * @returns {Array<{ rule: string, line: number, col: number, message: string }>}
+ */
+function checkLibraryImports(relPath, source, librarySources = new Set()) {
+  if (relPath.startsWith('ui/') || librarySources.has(relPath)) {
+    return [];
+  }
+  const violations = [];
+  const lines = source.split('\n');
+
+  lines.forEach((text, i) => {
+    if (!/^\s*import\b/.test(text) && !/^\s*\}\s*from\b/.test(text)) {
+      return;
+    }
+    // A shim that must hand out Rancher's own module under its own name says why, on the line.
+    if (/\/\/ ui-lint-allow: \S/.test(text)) {
+      return;
+    }
+    for (const { re, use } of LIBRARY_BYPASS) {
+      if (re.test(text)) {
+        violations.push({
+          rule:    'dev-ui/import-from-ui',
+          line:    i + 1,
+          col:     1,
+          message: `${ relPath } imports around the component library; import ${ use } from '../ui' instead.`,
+        });
+      }
+    }
+  });
+
+  return violations;
+}
+
 module.exports = {
+  checkLibraryImports,
   HTML_REPLACEMENTS,
   checkAppVueFile,
   checkUiLibraryFile,

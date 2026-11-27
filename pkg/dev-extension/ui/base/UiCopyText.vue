@@ -85,7 +85,8 @@ export default {
   margin:        0;
   padding:       2px 0 2px 10px;
   border:        none;
-  border-left:   2px solid var(--border);
+  // It is a button: its one edge is a control's, 3:1 on what it sits on (WCAG 1.4.11).
+  border-left:   2px solid var(--dev-control-border);
   border-radius: 0;
   background:    transparent;
   color:         var(--body-text);
@@ -123,7 +124,7 @@ export default {
   }
 
   &:focus-visible {
-    outline:        2px solid var(--primary);
+    outline:        var(--dev-focus-ring);
     outline-offset: 2px;
   }
 }

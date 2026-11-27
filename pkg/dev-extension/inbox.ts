@@ -1,0 +1,503 @@
+// The inbox: one place for what is not about what is on screen (the notifications spec, 3.2 and its addenda). The bell
+// at the right of the Dev bar draws it (components/InboxBell.vue); any page may read it.
+//
+//   inboxView()                 `{ shown, dismissed, badge, fyi, fyiUnread, blocking, heading }` now (inbox-items.mjs)
+//   watchInbox(cb)              cb now and on every change; answers the stop
+//   openInbox(itemId?)          open the panel, at one item when named
+//   closeInbox()                close it; resolves once the phone sheet's history entry is gone
+//   runInboxAction(item)        do what the item's button says; resolves true when it is done
+//   dismissInboxItem(item), restoreInboxItem(item), markInboxRead()
+//
+// Item ids are stable: dev-api, apiservice, service-<id>, setup-<row>, github, github-default, cli, credential,
+// ask-<service>, vpn, github-signin, upgrading, github-scope, release, release-next, pin, live-differs,
+// announcement-<id>. Which items exist is inbox-items.mjs's; what was read and dismissed is inbox-state.mjs's, kept in
+// the person's preferences (`prefs.inbox`) and in this browser until dev-api keeps that field.
+import { reactive, watch as vueWatch } from 'vue';
+import { installState, retryClusterInstall } from './install-state';
+import { probeDevApiHealth, currentOwner, releasePin, OUR_VERSION } from './api';
+import { watchSetupStatus, setupHealth } from './setup-status';
+import { releaseNotice, watchReleaseNotice } from './release-notice';
+import { readAgentCredential, renewAgentCredential } from './credential';
+import { openSetupPrompt } from './setup-prompt';
+import { promptForSecret } from './secret-prompt';
+import { onPrefs, readPrefs, patchPrefs, PrefsOp } from './prefs';
+import { watch as watchApi } from './events';
+import { readKept, writeKept } from './page-memory.mjs';
+import { inboxItems, inboxView as viewOf, inboxLater } from './inbox-items.mjs';
+import { inboxStateMerge, inboxStateMark, inboxStateCarryOver, inboxSeen } from './inbox-state.mjs';
+import { liveDiffers } from './live-differs.mjs';
+import { releasePinLine, releasePinStops } from './release-pin.mjs';
+import { onReleaseNews } from './release-install';
+import { LIVE_FEED_EVERY_MS } from './live-feed.mjs';
+import { VPN_PATH } from './vpn';
+import { GITHUB_SIGNIN_PATH } from './github-signin';
+import { ANNOUNCEMENTS } from './announcements.generated';
+import { CHANNEL, openLiveTab } from './channel';
+import { dashboardApp } from './dashboard-app';
+import { DEV_PRODUCT, BLANK_CLUSTER, SETUP_ROUTE } from './config/constants';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any;
+type Mark = { fp: string; read?: number; dismissed?: number; at?: number };
+
+/** What the bell draws, and the requests for the prompts DevShell owns. */
+export const inboxState = reactive<{
+  /** The person's marks are read: nothing is listed before, so a dismissed item never shows for a frame. */
+  ready: boolean;
+  open: boolean;
+  /** The item the panel was opened at. */
+  focusId: string;
+  /** A prompt an item's button asked DevShell to open: 'vpn' or 'github-signin'. */
+  forced: string;
+  view: Json;
+}>({
+  ready: false, open: false, focusId: '', forced: '', view: viewOf([], {}),
+});
+
+const src = reactive<{
+  setup: Json; credential: Json; live: Json; asks: Json[]; vpnStatus: Json; signinStatus: Json; pin: string;
+  owner: string; local: Record<string, Mark>; prefs: Record<string, Mark> | null; asked: Record<string, { at: string; reason: string }>; now: number;
+  releaseNews: Json[];
+}>({
+  setup: null, credential: null, live: null, asks: [], vpnStatus: null, signinStatus: null, pin: '', owner: '', local: {}, prefs: null, asked: {}, now: Date.now(), releaseNews: [],
+});
+
+const listeners = new Set<(view: Json) => void>();
+let started = false;
+let carried = false;
+
+function localKey(): string {
+  return `inbox.${ src.owner || 'anyone' }`;
+}
+
+/** When each timeless item was first seen at its fingerprint (inboxSeen). Not reactive: recompute writes it. */
+let seen: Record<string, { fp: string; at: string }> = {};
+
+function seenKey(): string {
+  return `inbox-seen.${ src.owner || 'anyone' }`;
+}
+
+function askedKey(): string {
+  return `inbox-asked.${ src.owner || 'anyone' }`;
+}
+
+function readJson(key: string): Json {
+  try {
+    const value = JSON.parse(readKept(key) || '{}');
+
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+/** The version the person's Rancher runs, or this tab's when that is unread. */
+function installedVersion(): string {
+  return releaseNotice.installed || OUR_VERSION;
+}
+
+/** Announcements this release or an earlier one shipped: a live build's next one shows in its own tab only. */
+function shippedAnnouncements(): Json[] {
+  const newest = inboxLater(OUR_VERSION, installedVersion()) ? OUR_VERSION : installedVersion();
+
+  return ANNOUNCEMENTS.filter((a) => !inboxLater(a.since, newest));
+}
+
+/** The live build against the installed release (live-differs.mjs), for the pulse, the menu and the item. */
+export function liveDiffNow(): { differs: boolean; why: string } {
+  return src.live ? liveDiffers(src.live, installedVersion()) : { differs: false, why: '' };
+}
+
+function recompute(): void {
+  const vpnAsk = src.asked.vpn;
+  const signinAsk = src.asked.signin;
+  const items = inboxItems({
+    install:       installState,
+    setup:         src.setup,
+    health:        src.setup ? setupHealth() : null,
+    update:        { ours: OUR_VERSION, installed: releaseNotice.installed, release: releaseNotice.release },
+    credential:    src.credential,
+    asks:          src.asks.filter((a: Json) => (src.setup?.steps || []).find((s: Json) => s.id === a.service)?.state !== 'done'),
+    vpn:           vpnAsk && src.vpnStatus?.phase !== 'connected' ? vpnAsk : null,
+    signin:        signinAsk && !src.signinStatus?.signedIn ? signinAsk : null,
+    pin:           src.pin,
+    releaseNews:   src.releaseNews,
+    live:          CHANNEL === 'live',
+    liveDiff:      liveDiffNow(),
+    announcements: shippedAnnouncements(),
+    now:           src.now,
+  });
+
+  // Nothing is listed before this browser's marks are read: a dismissed item must not show for even a frame (criterion 16).
+  if (!inboxState.ready) {
+    inboxState.view = viewOf([], {});
+  } else {
+    const timed = inboxSeen(items, seen, Date.now());
+
+    if (timed.changed) {
+      seen = timed.seen as Record<string, { fp: string; at: string }>;
+      writeKept(seenKey(), JSON.stringify(seen));
+    }
+    inboxState.view = viewOf(timed.items, inboxStateMerge(src.prefs || {}, src.local), src.now);
+  }
+  for (const listener of [...listeners]) {
+    try {
+      listener(inboxState.view);
+    } catch {
+      // A listener's own failure is its business.
+    }
+  }
+}
+
+/** Remember an ask the server will forget on "Not now": the item stays until the thing it asks for is done or dismissed. */
+function rememberAsk(kind: 'vpn' | 'signin', asks: Json[], done: boolean): void {
+  const latest = Array.isArray(asks) && asks.length ? asks[asks.length - 1] : null;
+  let next = src.asked;
+
+  if (done) {
+    if (!next[kind]) {
+      return;
+    }
+    const { [kind]: _gone, ...rest } = next;
+
+    next = rest;
+  } else if (latest && latest.at !== next[kind]?.at) {
+    next = { ...next, [kind]: { at: String(latest.at || ''), reason: String(latest.reason || '') } };
+  } else {
+    return;
+  }
+  src.asked = next;
+  writeKept(askedKey(), JSON.stringify(next));
+}
+
+/** Write one mark here at once, and to the person's preferences, which a dev-api older than `prefs.inbox` refuses. */
+function mark(item: Json, kind: 'read' | 'dismissed' | 'restored'): void {
+  const merged = inboxStateMerge(src.prefs || {}, src.local) as Record<string, Mark>;
+  const next = inboxStateMark(merged[item.id], item, kind, Date.now());
+
+  src.local = { ...src.local, [item.id]: next };
+  writeKept(localKey(), JSON.stringify(src.local));
+  patchPrefs([{ op: 'set', path: `inbox.${ item.id }`, value: next }]).catch(() => undefined);
+}
+
+/** On the first load that can, the marks kept in this browser go into the person's preferences once (criterion 13c). */
+function carryOver(): void {
+  if (carried || src.prefs === null) {
+    return;
+  }
+  const ops = inboxStateCarryOver(src.prefs, src.local) as PrefsOp[];
+
+  carried = true;
+  if (ops.length) {
+    patchPrefs(ops).catch(() => {
+      // A dev-api older than the field: kept here, and tried again on the next load.
+      carried = false;
+    });
+  }
+}
+
+function start(): void {
+  if (started) {
+    return;
+  }
+  started = true;
+  watchReleaseNotice();
+  // The release hand-off's news, which used to be a growl (release-install.ts).
+  onReleaseNews((news: Json) => {
+    src.releaseNews = [...src.releaseNews.filter((n: Json) => n.kind !== news.kind), news];
+  });
+  watchSetupStatus((s) => {
+    src.setup = s;
+  });
+  onPrefs((prefs: Json) => {
+    src.prefs = prefs?.inbox && typeof prefs.inbox === 'object' ? prefs.inbox : {};
+  });
+  // Nothing is listed until both copies of the marks are read (criterion 16): the person's preferences, or their
+  // failure (a dev-api older than the field), within 4 s, and this browser's.
+  const prefsRead = Promise.race([
+    readPrefs().then((prefs: Json) => {
+      src.prefs = prefs?.inbox && typeof prefs.inbox === 'object' ? prefs.inbox : {};
+    }).catch(() => undefined),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
+  const ownerRead = currentOwner().catch(() => '').then((owner) => {
+    src.owner = owner;
+    src.local = readJson(localKey());
+    src.asked = readJson(askedKey());
+    seen = readJson(seenKey());
+  });
+
+  Promise.all([prefsRead, ownerRead]).then(() => {
+    inboxState.ready = true;
+    recompute();
+  });
+  // A reload with the phone's sheet up keeps its history entry: step off it once the router is up, so the next Back
+  // leaves the page as it should.
+  try {
+    window.addEventListener('popstate', onStaleSheetEntry);
+  } catch {
+    // No window: no history.
+  }
+  Promise.resolve(router()?.isReady?.()).catch(() => undefined).then(() => setTimeout(onStaleSheetEntry, 0));
+  ownerRead.then(() => {
+    try {
+      window.addEventListener('storage', (event) => {
+        if (event.key === `dev-extension.${ localKey() }`) {
+          src.local = readJson(localKey());
+        } else if (event.key === `dev-extension.${ askedKey() }`) {
+          src.asked = readJson(askedKey());
+        }
+      });
+    } catch {
+      // No window: nothing to follow.
+    }
+  });
+  // dev-api's documents are watched once it answers: for somebody it refuses they would only be a 403 a minute.
+  let watching = false;
+  const whenUp = (up: boolean) => {
+    if (!up || watching) {
+      return;
+    }
+    watching = true;
+    watchApi('/secrets/asks', (value: Json) => {
+      src.asks = Array.isArray(value?.asks) ? value.asks : [];
+    }, { every: 60_000 });
+    watchApi(VPN_PATH, (value: Json) => {
+      src.vpnStatus = value || null;
+      rememberAsk('vpn', value?.asks, value?.phase === 'connected');
+    }, { every: 5000 });
+    watchApi(GITHUB_SIGNIN_PATH, (value: Json) => {
+      src.signinStatus = value || null;
+      rememberAsk('signin', value?.asks, !!value?.signedIn);
+    }, { every: 30000 });
+    // The live slot: an administrator's tab follows it anyway (live-feed.ts), so this shares that watch.
+    watchApi('/live', (record: Json) => {
+      src.live = record || null;
+    }, { every: LIVE_FEED_EVERY_MS });
+    releasePin().then((pin: Json) => {
+      src.pin = releasePinStops(pin, OUR_VERSION) ? releasePinLine(pin, OUR_VERSION) : '';
+    }).catch(() => undefined);
+  };
+
+  vueWatch(() => installState.devApiReachable, whenUp, { immediate: true });
+  const readCredential = () => {
+    readAgentCredential().then((c) => {
+      src.credential = c;
+    }).catch(() => undefined);
+  };
+
+  vueWatch(() => installState.admin, (admin) => {
+    if (admin) {
+      readCredential();
+    }
+  }, { immediate: true });
+  setInterval(readCredential, 10 * 60_000);
+  setInterval(() => {
+    src.now = Date.now();
+  }, 60_000);
+  vueWatch([() => installState.phase, () => installState.devApiReachable, () => installState.steps.map((s) => `${ s.status }${ s.stuck }`).join(), () => releaseNotice.installed, () => releaseNotice.release, src], recompute, { deep: true });
+  vueWatch(() => src.prefs, carryOver);
+  recompute();
+}
+
+export function inboxView(): Json {
+  start();
+
+  return inboxState.view;
+}
+
+/** `cb` now and on every change; answers the stop. */
+export function watchInbox(cb: (view: Json) => void): () => void {
+  start();
+  listeners.add(cb);
+  Promise.resolve().then(() => {
+    if (listeners.has(cb)) {
+      cb(inboxState.view);
+    }
+  });
+
+  return () => {
+    listeners.delete(cb);
+  };
+}
+
+/** Open the panel, at one item when named (My Work's Get set up links here instead of repeating a problem). */
+export function openInbox(itemId = ''): void {
+  start();
+  inboxState.focusId = itemId;
+  inboxState.open = true;
+}
+
+/*
+ * On a phone the panel is a full-screen sheet, and a phone's Back closes a sheet (criterion 57): one history entry at
+ * the same URL while it is up, as CodeDiscussion's and Next up's sheets do. Back pops it and the sheet closes on the
+ * page it was opened on; any other close takes the entry away again, so none pile up.
+ */
+let sheetEntry = false;
+
+function onSheetPop(): void {
+  if (sheetEntry && !window.history.state?.devInboxSheet) {
+    sheetEntry = false;
+    window.removeEventListener('popstate', onSheetPop);
+    inboxState.open = false;
+    inboxState.focusId = '';
+  }
+}
+
+/**
+ * On a sheet's entry with no sheet up: after a reload with it open, or Forward after Back closed it. The entry under
+ * it is the same page, so stepping back to it changes nothing on screen and leaves Back meaning "leave this page".
+ */
+function onStaleSheetEntry(): void {
+  if (!sheetEntry && !inboxState.open && window.history.state?.devInboxSheet) {
+    window.history.back();
+  }
+}
+
+/** The bell opened the panel as the phone's sheet. */
+export function inboxSheetShown(): void {
+  if (sheetEntry || !inboxState.open) {
+    return;
+  }
+  try {
+    window.history.pushState({ ...(window.history.state || {}), devInboxSheet: true }, '');
+    sheetEntry = true;
+    window.addEventListener('popstate', onSheetPop);
+  } catch {
+    // A browser that will not take the entry still has the sheet's close button.
+  }
+}
+
+/**
+ * Take the sheet's entry away, if it is still the current one, and resolve once the browser has: a fix that goes to
+ * another page waits for this, or the late Back would undo its navigation.
+ */
+function dropSheetEntry(): Promise<void> {
+  if (!sheetEntry) {
+    return Promise.resolve();
+  }
+  sheetEntry = false;
+  window.removeEventListener('popstate', onSheetPop);
+  if (!window.history.state?.devInboxSheet) {
+    return Promise.resolve();
+  }
+
+  return new Promise((resolve) => {
+    const done = () => {
+      window.removeEventListener('popstate', done);
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(done, 600);
+
+    window.addEventListener('popstate', done);
+    window.history.back();
+  });
+}
+
+export function closeInbox(): Promise<void> {
+  inboxState.open = false;
+  inboxState.focusId = '';
+
+  return dropSheetEntry();
+}
+
+export function dismissInboxItem(item: Json): void {
+  if (item?.dismissible) {
+    mark(item, 'dismissed');
+  }
+}
+
+export function restoreInboxItem(item: Json): void {
+  mark(item, 'restored');
+}
+
+/** Opening the panel reads its FYI items; Needs you and Blocking stay unread until fixed or dismissed. */
+export function markInboxRead(): void {
+  for (const item of inboxState.view.shown || []) {
+    if (item.group === 'fyi' && item.unread) {
+      mark(item, 'read');
+    }
+  }
+}
+
+function router(): Json {
+  return dashboardApp()?.config?.globalProperties?.$router;
+}
+
+/** Do what an item's button says. Resolves true when it is done, so the bell can say "Done" before the item goes. */
+export async function runInboxAction(item: Json): Promise<boolean> {
+  const action = item?.action || {};
+
+  switch (action.id) {
+  case 'retry':
+    await retryClusterInstall();
+    await probeDevApiHealth();
+
+    return true;
+  case 'setup':
+  case 'setup-github':
+    await closeInbox();
+    await router()?.push({
+      name: SETUP_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER }, ...(action.id === 'setup-github' ? { hash: '#queue' } : {}),
+    }).catch(() => undefined);
+
+    return false;
+  case 'github':
+    await closeInbox();
+
+    return openSetupPrompt('github');
+  case 'signin': {
+    await closeInbox();
+    const { openAgentPanel } = await import('./overlay');
+
+    await openAgentPanel();
+
+    return false;
+  }
+  case 'renew':
+    await renewAgentCredential();
+    src.credential = await readAgentCredential().catch(() => null);
+
+    return true;
+  case 'connect':
+    await closeInbox();
+
+    return promptForSecret(action.service, item.why);
+  case 'vpn':
+  case 'github-signin':
+    await closeInbox();
+    inboxState.forced = action.id;
+
+    return false;
+  case 'reload':
+    window.location.reload();
+
+    return true;
+  case 'open-live':
+    openLiveTab();
+
+    return true;
+  case 'route':
+    await closeInbox();
+    await router()?.push({ name: action.route, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } }).catch(() => undefined);
+
+    return false;
+  default:
+    return false;
+  }
+}
+
+/** The integration asks as last read, for DevShell's one-tab prompt (ask-prompt.mjs). */
+export function inboxAsks(): Json[] {
+  start();
+
+  return src.asks;
+}
+
+/** The newest VPN and sign-in asks remembered, for DevShell's one-tab prompt of each. */
+export function inboxRemembered(): { vpn: Json; signin: Json } {
+  start();
+
+  return { vpn: src.asked.vpn || null, signin: src.asked.signin || null };
+}

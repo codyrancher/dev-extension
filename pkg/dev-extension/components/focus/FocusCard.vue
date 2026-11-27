@@ -58,6 +58,7 @@ import type {
   CardArtifacts, CardComment, PoolIssue, BumpRow
 } from '../../focus-artifacts';
 import type { ReviewNote } from '../../focus-review';
+import { requireSetup } from '../../setup-status';
 
 const props = defineProps<{
   task: FocusTask;
@@ -851,6 +852,11 @@ async function conversationFor(title: string, from: ConversationOrigin = ''): Pr
   const workspace = props.task.workspace;
 
   if (!workspace) {
+    // ── onboarding: the coding agent, asked for here if it is not set up ──
+    if (!await requireSetup(['agent'], 'Asking about this card starts your coding agent.')) {
+      throw new Error('Not started: your coding agent is not set up yet.');
+    }
+    // ── end onboarding ──
     return { id: await startAgentSession('panel', from) };
   }
 

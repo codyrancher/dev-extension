@@ -1,5 +1,15 @@
 <script>
-// Fixed bottom-center floating toast notification container on the token scale.
+// Fixed bottom-center floating toast on the token scale: an outcome that landed somewhere other than where the person
+// pressed ("Reviewing #19961 in lte-pr-19961 · Open"). Never an error: an error stays where the work was, until the
+// person retries or dismisses it.
+//
+// The rules live here so every caller gets them (the notification spec, 3.1): a polite status for a screen reader;
+// six seconds, paused while the pointer is over it or focus is inside it; and one at a time, so a newer toast
+// replaces the one on screen. A caller that keeps a toast up for longer passes `duration: 0` and closes it itself.
+
+/** The toast on screen now, so a newer one can put it away. */
+let current = null;
+
 export default {
   name: 'UiToast',
 
@@ -7,7 +17,7 @@ export default {
     tone: {
       type:      String,
       default:   'default',
-      validator: (v) => ['default', 'info', 'error'].includes(v),
+      validator: (v) => ['default', 'info', 'success'].includes(v),
     },
 
     /** Vertical placement: `bottom` at standard safe-area offset, or `bar` above a bottom bar. */
@@ -16,14 +26,90 @@ export default {
       default:   'bottom',
       validator: (v) => ['bottom', 'bar'].includes(v),
     },
+
+    /** How long it stays, in ms, not counting time under the pointer or with focus inside; 0 stays until closed. */
+    duration: {
+      type:    Number,
+      default: 6000,
+    },
+  },
+
+  emits: ['close'],
+
+  data() {
+    return {
+      shown: true, left: this.duration, startedAt: 0, timer: null, held: false,
+    };
+  },
+
+  mounted() {
+    if (current && current !== this) {
+      current.dismiss();
+    }
+    current = this;
+    this.run();
+  },
+
+  beforeUnmount() {
+    clearTimeout(this.timer);
+    if (current === this) {
+      current = null;
+    }
+  },
+
+  methods: {
+    run() {
+      if (!this.duration || this.held || !this.shown) {
+        return;
+      }
+      this.startedAt = Date.now();
+      this.timer = setTimeout(() => this.dismiss(), this.left);
+    },
+
+    /** Hover or focus: the clock stops, so the person can read it or reach its action. */
+    hold() {
+      if (this.held) {
+        return;
+      }
+      this.held = true;
+      clearTimeout(this.timer);
+      this.left = Math.max(1000, this.left - (Date.now() - this.startedAt));
+    },
+
+    release(event) {
+      // Focus moving within the toast is not leaving it.
+      if (event?.relatedTarget && this.$el?.contains?.(event.relatedTarget)) {
+        return;
+      }
+      this.held = false;
+      this.run();
+    },
+
+    dismiss() {
+      clearTimeout(this.timer);
+      if (this.shown) {
+        this.shown = false;
+        this.$emit('close');
+      }
+      if (current === this) {
+        current = null;
+      }
+    },
   },
 };
 </script>
 
 <template>
   <div
+    v-if="shown"
     class="ui-toast"
     :class="[`ui-toast--tone-${ tone }`, `ui-toast--offset-${ offset }`]"
+    role="status"
+    aria-live="polite"
+    @mouseenter="hold"
+    @mouseleave="release"
+    @focusin="hold"
+    @focusout="release"
   >
     <slot />
   </div>
@@ -45,7 +131,8 @@ export default {
   background:    var(--body-bg);
   color:         var(--body-text);
   font-size:     13px;
-  box-shadow:    0 8px 24px color-mix(in srgb, var(--body-text) 20%, transparent);
+  // Per theme (design/tokens.css): the body text's color made a white glow under it in dark.
+  box-shadow:    var(--dev-shadow-toast);
   transform:     translateX(-50%);
 
   &--offset-bar {
@@ -56,9 +143,8 @@ export default {
     border-color: var(--dev-accent);
   }
 
-  &--tone-error {
-    border-color: var(--status-error);
-    color:        var(--status-error);
+  &--tone-success {
+    border-color: var(--status-done);
   }
 }
 </style>

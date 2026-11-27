@@ -13,6 +13,7 @@
 import { agentLabel } from '../../workspace-status';
 import { cliMark } from '../../agent-clis.mjs';
 import CliMark from '../CliMark.vue';
+import { onConversations } from '../../conversations';
 import SMenu from '../ui/SMenu.vue';
 import {
   Row, UiDot, UiIconButton, UiInput, UiText,
@@ -84,7 +85,21 @@ export default {
     return {
       renaming: false,
       draft:    '',
+      /** Its subagents writing now, from dev-api's document (`subagents`, agent-conversations.mjs): "⧉3". */
+      subagentCount: 0,
     };
+  },
+
+  mounted() {
+    this.stopCounts = onConversations((answer) => {
+      const row = (answer?.conversations || []).find((c) => c?.id === this.conversation?.id);
+
+      this.subagentCount = Math.max(0, Number(row?.subagents) || 0);
+    });
+  },
+
+  beforeUnmount() {
+    this.stopCounts?.();
   },
 
   computed: {
@@ -250,6 +265,18 @@ export default {
         @dblclick.stop.prevent="startRename"
       >
         {{ title }}
+      </UiText>
+      <!-- Its subagents at work, while there are any: the tab's "working" may be theirs rather than its own. -->
+      <UiText
+        v-if="subagentCount"
+        size="xs"
+        tone="muted"
+        nowrap
+        :title="`${ subagentCount } subagent${ subagentCount === 1 ? '' : 's' } working`"
+        :aria-label="`${ subagentCount } subagent${ subagentCount === 1 ? '' : 's' } working`"
+        data-testid="dev-conversation-tab-subagents"
+      >
+        ⧉{{ subagentCount }}
       </UiText>
 
       <!-- The tab's menu, on hover or focus, in reserved trailing space so the tab holds its width. -->

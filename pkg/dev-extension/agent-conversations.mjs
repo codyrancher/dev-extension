@@ -42,7 +42,7 @@ export function parseStates(text) {
       continue;
     }
 
-    const [id, alive, wrote, head, sub] = line.split('\t');
+    const [id, alive, wrote, head, sub, live] = line.split('\t');
 
     if (!id || !isConversationId(id)) {
       continue;
@@ -58,6 +58,8 @@ export function parseStates(text) {
       resting:      alive === 'rest',
       wroteAgo:     Number.isFinite(Number(wrote)) ? Number(wrote) : -1,
       ...(sub !== undefined && Number.isFinite(Number(sub)) ? { subAgo: Number(sub) } : {}),
+      // How many subagents are writing now (sessions.sh's 6th column): the tab's count.
+      ...(live !== undefined && Number.isFinite(Number(live)) ? { subLive: Number(live) } : {}),
       event:        String(hook.event || ''),
       notification: String(hook.notification || ''),
       message:      String(hook.message || '').slice(0, MESSAGE_MAX),
@@ -333,11 +335,12 @@ export function foldConversation(held, dir, found, { podStartedMs = 0, at, now }
   const bucket = agyWaiting ? 'input' : activityBucket(signals, podStartedMs, at);
   const state = bucket || (same ? before.state : '');
   const cost = Number.isFinite(dir.cost) ? dir.cost : null;
-  const moved = !same || before.state !== state || before.title !== dir.title || (before.cost ?? null) !== cost;
+  const subagents = fact?.alive ? Math.max(0, Number(fact?.subLive) || 0) : 0;
+  const moved = !same || before.state !== state || before.title !== dir.title || (before.cost ?? null) !== cost || (before.subagents || 0) !== subagents;
   const rev = moved ? nextRev(before?.rev, now) : before.rev;
 
   held.set(dir.id, {
-    born: dir.born, state, title: dir.title, cost, rev,
+    born: dir.born, state, title: dir.title, cost, rev, subagents,
   });
 
   const workspace = conversationProject(dir.id);
@@ -361,6 +364,8 @@ export function foldConversation(held, dir, found, { podStartedMs = 0, at, now }
       alive:        !!fact?.alive,
       resting:      !!fact?.resting,
       wroteAgo:     fact ? fact.wroteAgo : -1,
+      // Subagents writing now, for the tab: "⧉3" beside its state.
+      subagents,
       event:        fact?.event || '',
       notification: fact?.notification || '',
       message:      fact?.message || '',

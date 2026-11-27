@@ -470,7 +470,7 @@ export default {
 
     <UiBanner
       v-if="editing && (conflict || saveError)"
-      tone="error"
+      color="error"
     >
       <Row
         v-if="conflict"

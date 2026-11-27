@@ -5,7 +5,7 @@
 import {
   Box, Row, Spacer, SplitLayout, Stack, UiBadge, UiButton, UiHeading, UiText,
 } from '../../ui';
-import DevModal from '../DevModal.vue';
+import { UiModal as DevModal } from '../../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
 
 export interface ModalSection {
   id: string;

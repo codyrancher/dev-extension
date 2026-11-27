@@ -77,6 +77,8 @@ export function workOfQueue(answer) {
     reviewing:          Array.isArray(answer?.reviewing) ? answer.reviewing : [],
     mine:               Array.isArray(answer?.mine) ? answer.mine : [],
     issues:             Array.isArray(answer?.issues) ? answer.issues : [],
+    // The pull requests assigned to the person (a dev-api from before 2026-11-26 has none to say).
+    assignedPrs:        Array.isArray(answer?.assignedPrs) ? answer.assignedPrs : [],
     unassigned:         Array.isArray(answer?.unassigned) ? answer.unassigned : [],
   };
 }

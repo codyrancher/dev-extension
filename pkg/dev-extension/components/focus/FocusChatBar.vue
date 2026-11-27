@@ -32,6 +32,7 @@ import {
 } from '../../ui';
 import AppIcon from './AppIcon.vue';
 import ChatTurns from '../chat/ChatTurns.vue';
+import SubagentPanel from '../chat/SubagentPanel.vue';
 import ChatComposer from '../chat/ChatComposer.vue';
 import ChatQuestion from '../chat/ChatQuestion.vue';
 import { useConversation } from '../../chat-conversation';
@@ -101,7 +102,15 @@ const {
 } = chat;
 
 /** Subagents at work, said under claude's own working row (ChatTurns). */
-const workingSubagents = computed(() => chat.agentRows.value.filter((a) => a.working));
+// Everything running beside the conversation (subagents.mjs), for the capped live strip and its panel.
+const subagentRows = computed(() => chat.subagents.value);
+const subagentsAt = ref<Element | null>(null);
+const subagentsOpen = ref(false);
+
+function openSubagents(from: Element | null): void {
+  subagentsAt.value = from;
+  subagentsOpen.value = true;
+}
 
 /** The log's own preferences, shared with every other chat in the dashboard. See look.ts. */
 const look = ref(readLook());
@@ -402,7 +411,8 @@ defineExpose({ ask, focus: focusBox });
               :turns="turns"
               :working="working"
               :status="pane.status"
-              :agents="workingSubagents"
+              :subagents="subagentRows"
+              :turn-at="chat.turnAt.value"
               :empty="nothing"
               :times="look.times"
               :tool-io="look.toolIo"
@@ -415,6 +425,15 @@ defineExpose({ ask, focus: focusBox });
               @discard="chat.discard($event)"
               @path="onPath"
               @stop="chat.stop()"
+              @subagents="openSubagents"
+            />
+            <SubagentPanel
+              :open="subagentsOpen"
+              :anchor="subagentsAt"
+              :rows="subagentRows"
+              :turn-at="chat.turnAt.value"
+              :viewable="false"
+              @close="subagentsOpen = false"
             />
           </Box>
 

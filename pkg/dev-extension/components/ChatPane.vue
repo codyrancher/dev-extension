@@ -34,9 +34,18 @@ import { AGY_MODES } from '../agy-model.mjs';
 import { takeConversationFocus, onConversationFocus, focusUnlessBusy } from '../chat-focus';
 import PodFileViewer from './PodFileViewer.vue';
 import DevDialog from './DevDialog.vue';
-import DevModal from './DevModal.vue';
+import { UiModal as DevModal } from '../ui'; // ── workspace design ── the library's modal from its index, never by file
 import MediaViewer from './focus/MediaViewer.vue';
 import ChatQuestion from './chat/ChatQuestion.vue';
+import SubagentStrip from './chat/SubagentStrip.vue';
+import SubagentPanel from './chat/SubagentPanel.vue';
+import SubagentLaunch from './chat/SubagentLaunch.vue';
+import SubagentAnnouncer from './chat/SubagentAnnouncer.vue';
+import CredentialWait from './chat/CredentialWait.vue';
+import { credentialWaits } from '../chat-transcript.mjs';
+import {
+  STATE_WORD, rowElapsed, costText, launchRow, LAUNCH_TOOLS, stripLine,
+} from '../subagents.mjs';
 import ask from './ask';
 import './hljs-theme.scss';
 import {
@@ -54,7 +63,7 @@ export default {
   name: 'ChatPane',
 
   components: {
-    Box, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiText, UiTextarea, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion
+    Box, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiText, UiTextarea, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion, SubagentStrip, SubagentPanel, SubagentLaunch, SubagentAnnouncer, CredentialWait
   },
 
   mixins: [ask],
@@ -155,15 +164,35 @@ export default {
        * nothing else, so a preference is a line of CSS rather than a branch in the template.
        */
       look:           readLook(),
-      notice:         '',
-      noticeTimer:    null,
+      /**
+       * A click in the log that failed (a path no longer in the workspace), said under the message it
+       * was clicked in, until it is closed or clicked again. It was a 5-second banner over the composer.
+       */
+      pathError:      null,
+      /** What the "mine" buttons found (or did not), beside them, for a few seconds. */
+      mineNote:       '',
+      mineNoteTimer:  null,
       hydrating:      false,
       atBottom:       true,
       mineIndex:      -1,
       /** A "mine" button is reading earlier pages for a message of yours. */
       seekingMine:    false,
-      /** Whether the list of subagents is open. */
-      showAgents:     false,
+      /** Whether the background work panel is open, and how tall it may be. */
+      panelOpen:      false,
+      panelHeight:    '60vh',
+      /** What the panel hangs from: the control that opened it. */
+      panelAnchor:    null,
+      /** How tall the status line's list may be: see sizeStripList. */
+      stripListMax:   '200px',
+      /** Whether the status row's list of subagents is open, and its id, for Show's aria-controls. */
+      stripOpen:      false,
+      stripListId:    `subagent-strip-list-${ Math.random().toString(36).slice(2, 9) }`,
+      /** Where the main log was scrolled when a subagent's transcript took its place. */
+      mainScroll:     null,
+      /** That place, on the way back, until the main log has been drawn again and put there. */
+      restoreTo:      null,
+      /** The panel's element id, for the chip's aria-controls. */
+      panelId:        `subagent-panel-${ Math.random().toString(36).slice(2, 9) }`,
       slashIndex:     0,
       slashDismissed: false,
       /** The skill a marked name was clicked on, and what has been read about each. */
@@ -211,6 +240,38 @@ export default {
      * Claude is continuing your task"), an update waiting for a restart, an agy error or queue.
      * A line above the composer, because it is about what happens next, not about what was said.
      */
+    /** What each message was refused for want of, by its key: what the agent said and what its tools answered. */
+    credentialWaitsByKey() {
+      const out = {};
+
+      for (const m of this.rendered) {
+        if (m.role !== 'assistant' && m.role !== 'note') {
+          continue;
+        }
+        const waits = credentialWaits([m.text, ...(m.tools || []).map((t) => (typeof t.result === 'string' ? t.result : ''))].join('\n'));
+
+        if (waits.length) {
+          out[m.key] = waits;
+        }
+      }
+
+      return out;
+    },
+
+    /** The status row's words about the subagents (stripLine): said once, there. */
+    stripWords() {
+      return stripLine(this.subagents, !this.working && !this.pane.dialog);
+    },
+    /** The subagent whose transcript is on show. */
+    viewedRow() {
+      return this.view === 'main' ? null : this.subagents.find((r) => r.id === this.view) || null;
+    },
+    viewedLine() {
+      const r = this.viewedRow;
+
+      return r ? [STATE_WORD[r.state], rowElapsed(r, Date.now()), costText(r)].filter(Boolean).join(' · ') : '';
+    },
+
     statusLine() {
       const s = this.state || {};
 
@@ -313,6 +374,12 @@ export default {
 
     restarted() {
       this.mineIndex = -1;
+      // Back from a subagent's transcript: the main log where it was left, not its bottom.
+      if (this.restoreTo) {
+        this.$nextTick(() => requestAnimationFrame(() => this.applyRestore()));
+
+        return;
+      }
       this.atBottom = true;
       this.$nextTick(() => this.scrollToEnd(true));
     },
@@ -372,6 +439,13 @@ export default {
       });
       this.logObserver.observe(logNode);
     }
+    // Escape in a subagent's transcript goes back to the main one, unless something open above it takes it.
+    this.onEscape = (event) => {
+      if (event.key === 'Escape' && this.view !== 'main' && !event.defaultPrevented && !this.panelOpen && this.$el?.contains?.(event.target)) {
+        this.backToMain();
+      }
+    };
+    this.$el?.addEventListener?.('keydown', this.onEscape);
   },
 
   updated() {
@@ -379,12 +453,174 @@ export default {
   },
 
   beforeUnmount() {
-    clearTimeout(this.noticeTimer);
+    clearTimeout(this.mineNoteTimer);
+    clearTimeout(this.restoreTimer);
     this.logObserver?.disconnect();
     this.stopFocus?.();
+    this.$el?.removeEventListener?.('keydown', this.onEscape);
   },
 
   methods: {
+    /* ── Background work: the chip, its panel, a subagent's own transcript ───────────────────── */
+
+    /**
+     * The status line's list at most 200 pixels, and less when the chat has not the room: what is left
+     * of it after the composer, the row above it, the line itself and the few lines of history kept
+     * (the log's 120). A 200-pixel list in a 420-pixel drawer pushed the composer off the bottom.
+     */
+    sizeStripList() {
+      const root = this.$el;
+      const log = this.logEl();
+      const strip = this.$refs.stripBox?.$el || this.$refs.stripBox;
+
+      if (!root || !log || !strip) {
+        return;
+      }
+      const dialog = root.querySelector('[data-testid="chat-dialog-box"]');
+      const fixed = [...root.children].filter((c) => c !== log && c !== strip && c !== dialog).reduce((n, c) => n + c.getBoundingClientRect().height, 0);
+      // The link to the whole panel under the list; the status row is with the rest of what is fixed.
+      const room = root.clientHeight - fixed - 120 - 28;
+
+      this.stripListMax = `${ Math.max(56, Math.min(200, Math.floor(room))) }px`;
+    },
+
+    toggleStrip() {
+      if (!this.stripOpen) {
+        this.sizeStripList();
+      }
+      this.stripOpen = !this.stripOpen;
+    },
+
+    /** Closed from the list with Escape: the focus back on Show. */
+    closeStrip(open) {
+      this.stripOpen = open;
+      if (!open) {
+        this.$nextTick(() => this.stripToggleEl()?.focus?.({ preventScroll: true }));
+      }
+    },
+
+    /** The status line's Show, which is where the focus goes when what opened something is gone. */
+    stripToggleEl() {
+      return this.$el?.querySelector?.('[data-testid="subagent-strip-open"]') || null;
+    },
+
+    /** The panel, at most 60% as tall as this chat. */
+    openPanel(from = null) {
+      const top = this.logEl()?.getBoundingClientRect().top;
+      const bottom = this.boxEl()?.getBoundingClientRect().bottom;
+      // The chat's body: from the top of the transcript down to the composer.
+      const body = Number.isFinite(top) && Number.isFinite(bottom) && bottom > top ? bottom - top : this.$el?.clientHeight || 0;
+
+      this.panelHeight = body ? `${ Math.max(160, Math.floor(body * 0.6)) }px` : '60vh';
+      this.panelAnchor = from || this.stripToggleEl();
+      this.panelOpen = true;
+    },
+
+    closePanel() {
+      this.panelOpen = false;
+    },
+
+    /** A subagent's transcript in the log's place, with where the main log was kept for the way back. */
+    viewSubagent(id) {
+      if (id === this.view) {
+        return;
+      }
+      if (this.view === 'main') {
+        const el = this.logEl();
+        const top = el?.getBoundingClientRect().top || 0;
+        // The message at the top of the view, and how far down it sat: thumbnails and reads draw the log
+        // again on the way back, and a message stays put where a pixel offset does not.
+        const anchor = el ? [...el.querySelectorAll('[data-turn-key]')].find((n) => n.getBoundingClientRect().bottom > top) : null;
+
+        this.mainScroll = el ? {
+          top: el.scrollTop, bottom: this.atBottom, from: document.activeElement, id, key: anchor?.dataset.turnKey || '', offset: anchor ? anchor.getBoundingClientRect().top - top : 0,
+        } : null;
+      }
+      this.show(id);
+      this.$nextTick(() => this.$refs.backToMain?.$el?.focus?.({ preventScroll: true }));
+    },
+
+    /** Back to the main log, where it was left (±1 row), and focus where it was. */
+    backToMain() {
+      if (this.view === 'main') {
+        return;
+      }
+      this.restoreTo = this.mainScroll || { top: 0, bottom: true, from: null };
+      this.mainScroll = null;
+      // Not "at the bottom" in between, or the main log's redraw is followed down to its end.
+      this.atBottom = this.restoreTo.bottom;
+      this.show('main');
+      this.$nextTick(() => requestAnimationFrame(() => this.applyRestore(true)));
+      // Whichever comes later - this, or the view's restart - puts it back; after a moment nothing does.
+      clearTimeout(this.restoreTimer);
+      this.restoreTimer = setTimeout(() => {
+        this.restoreTo = null;
+      }, 1500);
+    },
+
+    /**
+     * Put the main log back where it was, and focus back on what opened the subagent's transcript,
+     * else on the chip. The log is drawn again over a few frames, so a place further down than it is
+     * yet tall is tried again each frame, for up to a second.
+     */
+    applyRestore(focus = false, frames = 0) {
+      const was = this.restoreTo;
+      const el = this.logEl();
+
+      if (!was) {
+        return;
+      }
+      if (focus) {
+        was.focus = true;
+      }
+      const anchor = el && was.key ? el.querySelector(`[data-turn-key="${ CSS.escape(was.key) }"]`) : null;
+
+      if (el && was.bottom) {
+        el.scrollTop = el.scrollHeight;
+      } else if (el && anchor) {
+        el.scrollTop += anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - was.offset;
+      } else if (el) {
+        el.scrollTop = was.top;
+      }
+      if (el) {
+        this.atBottom = was.bottom;
+      }
+      // Held still for a few frames once the anchor is there: thumbnails above it fill in meanwhile.
+      const off = anchor ? Math.round(anchor.getBoundingClientRect().top - el.getBoundingClientRect().top) : null;
+
+      was.still = off !== null && off === was.lastOff ? (was.still || 0) + 1 : 0;
+      was.lastOff = off;
+      const short = !el || (!was.bottom && (anchor ? was.still < 5 : el.scrollHeight - el.clientHeight < was.top - 2));
+      // What opened it, drawn again since (the strip's View, a launch row's), else the chip.
+      const target = was.from?.isConnected ? was.from : (was.id && this.$el?.querySelector?.(`[data-subagent-open="${ CSS.escape(was.id) }"]`)) || this.stripToggleEl();
+
+      if (was.focus && target) {
+        target.focus?.({ preventScroll: true });
+        // Taken only once it is shown again: a hidden control does not take the focus.
+        was.focus = document.activeElement !== target;
+      }
+      if ((short || was.focus) && frames < 60) {
+        requestAnimationFrame(() => this.applyRestore(false, frames + 1));
+      }
+    },
+
+    /** The subagents a message's tool calls started, each with the row that says how it is doing. */
+    launchesIn(m) {
+      return (m.toolRows || []).filter((t) => LAUNCH_TOOLS.includes(t.name)).map((t) => ({ call: t, row: launchRow(this.subagents, t) })).filter((l) => l.row);
+    },
+
+    /** From a note about work that ended to where it was started; the panel when that is not in the view. */
+    toLaunch(id) {
+      const el = this.logEl()?.querySelector?.(`[data-launch="${ CSS.escape(id) }"]`);
+
+      if (el) {
+        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        el.querySelector?.('button')?.focus?.({ preventScroll: true });
+      } else {
+        this.openPanel();
+      }
+    },
+
     /** The cursor into the box, when this conversation was asked to have it; not on a touch screen, where it is a keyboard. */
     takeFocus() {
       if (takeConversationFocus(this.paneId) && !this.coarse) {
@@ -490,7 +726,7 @@ export default {
         }
         mine = held();
         if (mine.length === before && !this.atStart) {
-          this.flash('No earlier message of yours in what was read. Press again to read further back.');
+          this.sayMine('No earlier message of yours in what was read. Press again to read further back.');
         }
         if (!mine.length) {
           return;
@@ -546,12 +782,13 @@ export default {
       writeLook(this.look);
     },
 
-    flash(text) {
-      this.notice = text;
-      clearTimeout(this.noticeTimer);
-      this.noticeTimer = setTimeout(() => {
-        this.notice = '';
-      }, 5000);
+    /** A word beside the "mine" buttons about what they found: not an error, so it goes again by itself. */
+    sayMine(text) {
+      this.mineNote = text;
+      clearTimeout(this.mineNoteTimer);
+      this.mineNoteTimer = setTimeout(() => {
+        this.mineNote = '';
+      }, 6000);
     },
 
     /* ── The box: its size, its caret, and the layer that marks command names ────────────── */
@@ -854,16 +1091,19 @@ export default {
       }
       event.preventDefault();
       const path = hit.dataset.path;
+      const key = hit.closest('[data-turn-key]')?.dataset.turnKey || '';
 
+      // Clicked again: a retry, which clears what the last one said.
+      this.pathError = null;
       try {
         if (!await this.pathExists(path)) {
-          this.flash(`${ path } is not in the workspace (any more).`);
+          this.pathError = { key, text: `${ path } is not in the workspace (any more).` };
 
           return;
         }
         this.viewerPath = path;
       } catch (e) {
-        this.flash(e.message || String(e));
+        this.pathError = { key, text: `${ path } could not be opened: ${ e.message || String(e) }` };
       }
     },
 
@@ -886,158 +1126,67 @@ export default {
     @drop="onDrop"
     @dragover.prevent
   >
+    <!--
+      In a subagent's own transcript, the way back: "← Main", whose it is, its state, time and cost.
+      Nothing else sits above the transcript, and nothing is laid over it (design consult, section 6).
+    -->
     <Box
-      v-if="agents.length"
-      gutter
-      pad="2"
+      v-if="view !== 'main'"
+      gutter="transcript"
+      pad="1"
       compact
     >
       <Row
         gap="2"
         align="center"
-        wrap
+        data-testid="chat-subagent-bar"
       >
-        <UiChip
-          size="xs"
-          :selected="showAgents"
-          :aria-expanded="String(showAgents)"
-          data-testid="chat-subagents-toggle"
-          @click="showAgents = !showAgents"
-        >
-          <Row
-            gap="1"
-            align="center"
-          >
-            <UiDot
-              v-if="workingAgents"
-              size="sm"
-              tone="working"
-              pulse
-            />
-            <UiText size="xs">
-              {{ agents.length }} subagent{{ agents.length === 1 ? '' : 's' }}<template v-if="workingAgents"> · {{ workingAgents }} working</template>
-            </UiText>
-            <UiIcon
-              :name="showAgents ? 'icon-chevron-up' : 'icon-chevron-down'"
-              size="xs"
-              tone="muted"
-            />
-          </Row>
-        </UiChip>
-        <UiText
-          v-if="view !== 'main'"
-          size="xs"
-          tone="muted"
-        >
-          showing: {{ (agents.find((a) => a.id === view) || {}).description || view }}
-        </UiText>
         <UiButton
-          v-if="view !== 'main'"
+          ref="backToMain"
           variant="link"
           size="small"
-          @click="show('main')"
+          data-testid="chat-subagent-back"
+          @click="backToMain"
         >
-          back to main
+          ← Main
         </UiButton>
+        <UiText
+          size="sm"
+          weight="semibold"
+          truncate
+        >
+          {{ viewedRow ? viewedRow.name : view }}
+        </UiText>
+        <UiText
+          v-if="viewedRow"
+          size="xs"
+          tone="muted"
+          nowrap
+        >
+          {{ viewedLine }}
+        </UiText>
       </Row>
     </Box>
+    <SubagentAnnouncer :rows="subagents" />
     <!--
-      The subagents, one row each with what it is doing now: the ones at work first, lit and
-      moving, then the quiet ones. A row opens that subagent's transcript; the first goes back to
-      the main conversation (2026-11-26: it was a column of grey text that did not say which were
-      working).
+      Everything running beside the conversation (components/chat/SubagentPanel.vue): what needs
+      you, what is working, what is done, what was stopped or ended before this turn. Opened from the
+      status line's list, and never taller than 60% of this chat - on a phone too, where a sheet along
+      the bottom covered the composer.
     -->
-    <Box
-      v-if="agents.length && showAgents"
-      gutter
-      pad="1"
-      compact
-    >
-      <Box
-        bordered
-        radius="card"
-        tone="raised"
-        pad="1"
-        data-testid="chat-subagents"
-      >
-        <Stack gap="1">
-          <UiNavItem
-            as="button"
-            :current="view === 'main'"
-            data-testid="chat-subagent-main"
-            @click="show('main'); showAgents = false"
-          >
-            <template #glyph>
-              <UiIcon
-                name="icon-comment"
-                size="sm"
-                tone="muted"
-              />
-            </template>
-            <template #name>
-              <UiText
-                size="sm"
-                weight="semibold"
-              >
-                Main conversation
-              </UiText>
-            </template>
-          </UiNavItem>
-          <UiNavItem
-            v-for="a in agentRows"
-            :key="a.id"
-            as="button"
-            tall
-            :current="view === a.id"
-            data-testid="chat-subagent-row"
-            :data-working="String(a.working)"
-            @click="show(a.id); showAgents = false"
-          >
-            <template #glyph>
-              <UiDot
-                size="sm"
-                :tone="a.working ? 'working' : 'done'"
-                :pulse="a.working"
-              />
-            </template>
-            <template #name>
-              <UiText
-                size="sm"
-                weight="semibold"
-                truncate
-              >
-                {{ a.description }}
-              </UiText>
-            </template>
-            <template #detail>
-              <UiText
-                size="xs"
-                tone="muted"
-                truncate
-              >
-                {{ a.last || (a.working ? 'Starting…' : 'Nothing said yet') }}
-              </UiText>
-            </template>
-            <template #trail>
-              <UiBadge
-                size="xs"
-                :tone="a.working ? 'working' : 'muted'"
-              >
-                {{ a.working ? 'Working' : 'Idle' }}
-              </UiBadge>
-              <UiText
-                v-if="a.when"
-                size="xs"
-                tone="muted"
-                nowrap
-              >
-                {{ a.when }}
-              </UiText>
-            </template>
-          </UiNavItem>
-        </Stack>
-      </Box>
-    </Box>
+    <SubagentPanel
+      :open="panelOpen && subagents.length > 0"
+      :anchor="panelAnchor"
+      :rows="subagents"
+      :turn-at="turnAt"
+      :current="view === 'main' ? '' : view"
+      :sheet="false"
+      side="above"
+      :max-height="panelHeight"
+      :panel-id="panelId"
+      @close="closePanel"
+      @view="(id) => (id === 'main' ? backToMain() : viewSubagent(id))"
+    />
 
     <slot
       name="transcript"
@@ -1045,11 +1194,13 @@ export default {
       :working="working"
       :status="pane.status"
     >
+      <!-- At least a few lines of history while a question is up: the card gives way and scrolls first. -->
       <Box
         ref="log"
         scroll="y"
         fill
-        gutter="wide"
+        :min-height="pane.dialog ? '120px' : ''"
+        gutter="transcript"
         clearance
         @click="onLogClick"
         @keydown.enter="onLogClick"
@@ -1076,7 +1227,10 @@ export default {
             size="sm"
             tone="muted"
           >
-            <template v-if="!attached">
+            <template v-if="!attached && !polledAt">
+              Reading this conversation…
+            </template>
+            <template v-else-if="!attached">
               Nothing is running in this conversation yet. Say something to start it.
             </template>
             <template v-else-if="!file">
@@ -1095,15 +1249,77 @@ export default {
               :turn="m"
               :when="when"
             >
+              <!--
+                What is addressed to the model rather than the person (another agent's message, a
+                background task's notice): one muted line saying what it is, its words folded under
+                it. Never "You", never prose (chat-transcript.mjs, tone `quiet`).
+              -->
               <Box
+                v-if="m.role === 'note' && m.tone === 'quiet'"
+                pad="1"
+                bleed
+                compact
+                data-turn-role="note"
+                :data-turn-key="m.key"
+                data-turn-tone="quiet"
+              >
+                <UiDisclosure
+                  v-if="m.detail"
+                  :open="thoughtOpen(`detail:${ m.key }`)"
+                  @toggle="toggleThought(`detail:${ m.key }`)"
+                >
+                  <template #summary>
+                    <UiText
+                      size="xs"
+                      tone="muted"
+                      truncate
+                    >
+                      {{ m.text }}
+                    </UiText>
+                  </template>
+                  <UiCode
+                    block
+                    wrap
+                    max-height="320px"
+                  >
+                    {{ m.detail }}
+                  </UiCode>
+                </UiDisclosure>
+                <Row
+                  v-else
+                  gap="2"
+                  align="center"
+                >
+                  <UiText
+                    size="xs"
+                    tone="muted"
+                    truncate
+                  >
+                    {{ m.text }}
+                  </UiText>
+                  <UiButton
+                    v-if="m.launch"
+                    variant="link"
+                    size="small"
+                    data-testid="chat-note-launch"
+                    @click="toLaunch(m.launch)"
+                  >
+                    see launch ↑
+                  </UiButton>
+                </Row>
+              </Box>
+              <Box
+                v-else
                 :pad="msgPad"
                 :tone="m.role === 'user' ? (look.bubbles ? 'accent' : 'transparent') : m.role === 'summary' ? 'warning' : m.role === 'assistant' ? 'subtle' : (m.tone === 'error' || m.tone === 'warning') ? 'warning' : 'transparent'"
                 :bordered="m.role === 'user' ? !!look.bubbles : (m.role === 'assistant' || m.role === 'summary' || m.tone === 'error' || m.tone === 'warning')"
                 :border-style="m.queued ? 'dashed' : 'solid'"
                 :indent="m.role === 'user' && look.bubbles ? 'start' : 'none'"
+                :bleed="!(m.role === 'user' && look.bubbles)"
                 radius="card"
                 compact
                 :data-turn-role="m.role"
+                :data-turn-key="m.key"
               >
                 <Stack gap="2">
                   <Row
@@ -1185,15 +1401,20 @@ export default {
                       {{ openSummaries[m.key] ? 'Hide' : 'Show' }}
                     </UiButton>
                   </Row>
-                  <UiText
+                  <!-- Prose, so no wider than the rest of it (--dev-prose-max): it ran the transcript's width, 1,100 pixels. -->
+                  <Box
                     v-if="m.role === 'summary' && !openSummaries[m.key]"
-                    as="p"
-                    size="sm"
-                    tone="muted"
-                    truncate
+                    max-width="var(--dev-prose-max)"
                   >
-                    {{ firstLine(m.text) }}
-                  </UiText>
+                    <UiText
+                      as="p"
+                      size="sm"
+                      tone="muted"
+                      truncate
+                    >
+                      {{ firstLine(m.text) }}
+                    </UiText>
+                  </Box>
                   <UiDisclosure
                     v-if="m.thinking"
                     :open="thoughtOpen(m.key)"
@@ -1439,6 +1660,15 @@ export default {
                       </template>
                     </Stack>
                   </Stack>
+                  <!-- The subagents this message started, each said where it was started and kept live (SubagentLaunch). -->
+                  <SubagentLaunch
+                    v-for="l in launchesIn(m)"
+                    :key="`launch-${ l.call.id }`"
+                    :row="l.row"
+                    :data-launch="l.call.id"
+                    viewable
+                    @view="viewSubagent"
+                  />
                   <UiRichText
                     v-if="(m.role === 'assistant' || m.role === 'note' || (m.role === 'summary' && openSummaries[m.key])) && m.html"
                     :html="m.html"
@@ -1501,7 +1731,66 @@ export default {
                 </Stack>
               </Box>
             </slot>
+            <!-- What failed here, in place, until closed or tried again (it was a 5-second banner). -->
+            <Row
+              v-if="pathError && pathError.key === m.key"
+              gap="2"
+              align="center"
+              role="alert"
+              data-testid="chat-inline-error"
+            >
+              <UiIcon
+                name="icon-error"
+                size="sm"
+                tone="error"
+              />
+              <UiText
+                size="xs"
+                tone="error"
+              >
+                {{ pathError.text }}
+              </UiText>
+              <UiButton
+                variant="link"
+                size="small"
+                @click="pathError = null"
+              >
+                Close
+              </UiButton>
+            </Row>
+            <!-- A credential this message was refused for, with a way to connect it: the inbox item's copy in place. -->
+            <CredentialWait
+              v-for="w in (credentialWaitsByKey[m.key] || [])"
+              :key="`wait-${ m.key }-${ w.service }`"
+              :wait="w"
+            />
           </template>
+          <Row
+            v-if="pathError && !pathError.key"
+            gap="2"
+            align="center"
+            role="alert"
+            data-testid="chat-inline-error"
+          >
+            <UiIcon
+              name="icon-error"
+              size="sm"
+              tone="error"
+            />
+            <UiText
+              size="xs"
+              tone="error"
+            >
+              {{ pathError.text }}
+            </UiText>
+            <UiButton
+              variant="link"
+              size="small"
+              @click="pathError = null"
+            >
+              Close
+            </UiButton>
+          </Row>
           <Row
             v-if="working"
             gap="2"
@@ -1526,51 +1815,10 @@ export default {
               Stop
             </UiButton>
           </Row>
-          <!--
-            A subagent at work, said the way claude's own work is: claude can be idle, waiting on
-            them, while the only sign anything was happening was a count in the chip up top (2026-11-26).
-          -->
-          <Row
-            v-for="a in (view === 'main' ? agentRows.filter((row) => row.working) : [])"
-            :key="`working-${ a.id }`"
-            gap="2"
-            align="center"
-            data-testid="chat-subagent-working"
-          >
-            <UiDot
-              tone="working"
-              pulse
-            />
-            <UiText
-              size="sm"
-              tone="muted"
-              truncate
-            >
-              {{ a.description || 'A subagent' }}<template v-if="a.last">: {{ a.last }}</template>
-            </UiText>
-            <UiButton
-              variant="link"
-              size="small"
-              @click="show(a.id)"
-            >
-              View
-            </UiButton>
-          </Row>
         </Stack>
       </Box>
     </slot>
 
-    <Box
-      v-if="notice"
-      gutter
-      pad="1"
-      compact
-    >
-      <UiBanner
-        color="info"
-        :label="notice"
-      />
-    </Box>
 
     <PodFileViewer
       v-if="viewerPath && media"
@@ -1603,12 +1851,13 @@ export default {
 
     <Box
       v-if="statusLine"
-      gutter
+      gutter="transcript"
       pad="1"
       compact
     >
       <Box
         pad="2"
+        bleed
         :tone="state.limit || state.error ? 'warning' : 'subtle'"
         bordered
         radius="ctl"
@@ -1641,9 +1890,11 @@ export default {
     -->
     <Box
       v-if="pane.dialog"
-      gutter
+      gutter="transcript"
       pad="2"
-      compact
+      scroll="y"
+      max-height="50%"
+      data-testid="chat-dialog-box"
     >
       <ChatQuestion
         :dialog="pane.dialog"
@@ -1654,74 +1905,166 @@ export default {
       />
     </Box>
 
+    <!--
+      What is running beside the conversation, opened: its list, directly above the status row that
+      says it (components/chat/SubagentStrip.vue, drawn here without its own line). Kept while a
+      subagent's transcript is shown, so the View that opened it is there to take the focus back.
+    -->
     <Box
-      gutter="wide"
-      pad="4"
+      v-show="subagents.length && view === 'main'"
+      ref="stripBox"
+      gutter="transcript"
       compact
     >
+      <SubagentStrip
+        :rows="subagents"
+        :waiting="!working && !pane.dialog"
+        :turn-at="turnAt"
+        :max-list="stripListMax"
+        :open="stripOpen"
+        :list-id="stripListId"
+        lineless
+        viewable
+        listed
+        @view="viewSubagent"
+        @all="openPanel"
+        @update:open="closeStrip"
+      />
+    </Box>
+
+    <!--
+      The status row: what the conversation is doing, on one line of one control row, as one
+      role="status" - the subagents' line, resting or not running, the cost - then its links, then the
+      controls (workspace spec, criterion 8). The cost was said only when nothing else was.
+    -->
+    <Box
+      gutter="transcript"
+      pad="1"
+      compact
+    >
+      <!-- Wraps on a phone: its touch-sized controls under the status, not off the side of the screen. -->
       <Row
         gap="2"
         align="center"
         justify="between"
+        wrap
       >
         <Row
           gap="2"
           align="center"
+          fill
         >
-          <UiText
-            v-if="error"
-            size="xs"
-            tone="error"
+          <Box
+            fill
+            min-width="0"
+            min-height="24px"
+            role="status"
+            data-testid="chat-status-row"
           >
-            {{ error }}
-          </UiText>
-          <UiText
-            v-else-if="pasting"
+            <Row
+              gap="2"
+              align="center"
+            >
+              <UiIcon
+                v-if="view === 'main' && stripWords.live"
+                name="icon-spinner"
+                size="sm"
+                tone="accent"
+                spin
+              />
+              <Box
+                v-if="view === 'main' && subagents.length"
+                fill
+                min-width="0"
+              >
+                <UiText
+                  size="xs"
+                  tone="muted"
+                  truncate
+                  :title="stripWords.text"
+                  data-testid="subagent-strip-summary"
+                >
+                  {{ stripWords.text }}
+                </UiText>
+              </Box>
+              <UiText
+                v-if="error"
+                size="xs"
+                tone="error"
+              >
+                {{ error }}
+              </UiText>
+              <UiText
+                v-else-if="pasting"
+                size="xs"
+                tone="muted"
+              >
+                {{ pasting }}
+              </UiText>
+              <!--
+                Resting: no pane, everything said is above, and the box below wakes it. Reading it does
+                not (PodTerminal attaches only when the terminal is wanted or the pane is running).
+              -->
+              <UiText
+                v-else-if="state.phase === 'absent' && messages.length"
+                size="xs"
+                tone="muted"
+                data-testid="chat-resting"
+              >
+                {{ agentName }} is resting. Sending a message wakes it.
+              </UiText>
+              <UiText
+                v-else-if="pane.gone"
+                size="xs"
+                tone="muted"
+              >
+                {{ agentName }} is not running.
+              </UiText>
+              <UiText
+                v-if="sessionCost"
+                size="xs"
+                tone="muted"
+                mono
+                nowrap
+                title="Estimated cost for this session"
+              >
+                ${{ sessionCost.toFixed(2) }}
+              </UiText>
+            </Row>
+          </Box>
+          <UiButton
+            v-if="!error && !pasting && !(state.phase === 'absent' && messages.length) && pane.gone && isClaude"
+            variant="link"
             size="xs"
-            tone="muted"
+            @click="login"
           >
-            {{ pasting }}
-          </UiText>
-          <template v-else-if="pane.gone">
-            <UiText
-              size="xs"
-              tone="muted"
-            >
-              {{ agentName }} is not running.
-            </UiText>
-            <UiButton
-              v-if="isClaude"
-              variant="link"
-              size="small"
-              @click="login"
-            >
-              /login
-            </UiButton>
-          </template>
-          <template v-else-if="state.phase === 'waiting'">
-            <UiButton
-              variant="link"
-              size="small"
-              title="Answer it in the terminal"
-              @click="$emit('view', 'terminal')"
-            >
-              open the terminal
-            </UiButton>
-          </template>
-          <UiText
-            v-else-if="sessionCost"
+            /login
+          </UiButton>
+          <UiButton
+            v-else-if="!error && !pasting && state.phase === 'waiting'"
+            variant="link"
             size="xs"
-            tone="muted"
-            mono
-            title="Estimated cost for this session"
+            title="Answer it in the terminal"
+            @click="$emit('view', 'terminal')"
           >
-            ${{ sessionCost.toFixed(2) }}
-          </UiText>
+            open the terminal
+          </UiButton>
         </Row>
         <Row
           gap="1"
           align="center"
         >
+          <UiButton
+            v-if="subagents.length && view === 'main'"
+            variant="link"
+            size="xs"
+            :aria-expanded="String(stripOpen)"
+            :aria-controls="stripListId"
+            data-testid="subagent-strip-open"
+            @click="toggleStrip"
+          >
+            {{ stripOpen ? 'Hide ▴' : 'Show ▾' }}
+          </UiButton>
           <template v-if="coarse">
             <UiChip
               size="xs"
@@ -1740,6 +2083,15 @@ export default {
               &#8594;
             </UiChip>
           </template>
+          <UiText
+            v-if="mineNote"
+            size="xs"
+            tone="muted"
+            role="status"
+            data-testid="chat-mine-note"
+          >
+            {{ mineNote }}
+          </UiText>
           <UiChip
             size="xs"
             :title="seekingMine ? 'Reading earlier for a message of yours…' : 'Your previous message'"
@@ -1765,18 +2117,21 @@ export default {
           >
             &#8681; bottom
           </UiChip>
+          <!-- The host's view switch (PodTerminal's terminal/chat): in this row, not over the transcript. -->
+          <slot name="views" />
         </Row>
       </Row>
     </Box>
 
     <Box
       v-if="takenOver"
-      gutter="wide"
+      gutter="transcript"
       pad="1"
       compact
     >
       <Box
         pad="2"
+        bleed
         tone="warning"
         bordered
         radius="ctl"
@@ -1820,12 +2175,13 @@ export default {
 
     <Box
       v-if="details"
-      gutter="wide"
+      gutter="transcript"
       pad="1"
       compact
     >
       <Box
         pad="2"
+        bleed
         tone="raised"
         bordered
         radius="ctl"
@@ -1866,6 +2222,7 @@ export default {
       </Box>
     </Box>
 
+
     <slot
       name="composer"
       :draft="draft"
@@ -1875,7 +2232,7 @@ export default {
       :send="send"
     >
       <Box
-        gutter="wide"
+        gutter="transcript"
         pad="4"
         flush-top
         compact
@@ -2383,6 +2740,8 @@ export default {
           <Box
             tone="surface"
             bordered
+            pad="2"
+            bleed
             :focus-ring="focused"
             radius="ctl"
           >
@@ -2400,7 +2759,7 @@ export default {
                 borderless
                 data-testid="chat-input"
                 :rows="1"
-                :placeholder="working ? 'Queue the next message…' : `Message ${ agentName } — / for commands`"
+                :placeholder="view !== 'main' ? 'Messages go to the main conversation' : working ? 'Queue the next message…' : `Message ${ agentName } — / for commands`"
                 :title="'Enter to send, Shift+Enter for a new line, / for commands, paste an image to attach it'"
                 @keydown="onKeydown"
                 @keyup="syncCaret"
@@ -2413,7 +2772,7 @@ export default {
                 @blur="focused = false"
               />
             </Box>
-            <Box pad="2">
+            <Box>
               <Row
                 gap="1"
                 align="center"

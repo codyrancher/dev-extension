@@ -794,8 +794,8 @@
 .dev-root :focus-visible,
 .dev-modal :focus-visible,
 .dev-popover :focus-visible {
-  outline:        2px solid var(--primary, #3d98d3);
-  outline-offset: 2px;
+  outline:        var(--dev-focus-ring);
+  outline-offset: var(--dev-focus-offset);
   border-radius:  2px;
 }
 

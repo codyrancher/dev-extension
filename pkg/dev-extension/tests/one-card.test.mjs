@@ -123,14 +123,20 @@ test('an option card is a Card that is interactive and selected', () => {
   assert.match(note, /data-testid="strata-note-card"/);
 });
 
-test('the workspace page\'s strips are inline Sections, and the phone stylesheet has one page class', () => {
+test('the workspace page has one actions row, not captioned strips, and the phone stylesheet has one page class', () => {
   const rail = template('components/WorkspaceRail.vue');
 
-  assert.equal((rail.match(/<Section\n\s*(v-if="[^"]*"\n\s*)?boxed\n\s*inline\n\s*variant="label"/g) || []).length, 3, 'Actions, For review, Conversations on a phone');
-  assert.match(rail, /title="Actions"\n\s*>\n\s*<(?:Row\b|component\n\s*:is="narrow \? 'Stack' : 'Row'")/, 'the Actions strip lays out its buttons in a Row (Stack on narrow)');
-  // No Tools strip (2026-11-26): the static site share is a chip in "For review", and nothing else of it is drawn.
+  // ── workspace design (2026-11-27) ── "ACTIONS" and "FOR REVIEW" were two captioned cards of chrome
+  // before the conversation; the actions and the review links are one row now, and a phone's
+  // conversations are a list of rows rather than a captioned box of split buttons.
+  assert.equal((rail.match(/<Section\n\s*(v-if="[^"]*"\n\s*)?boxed\n\s*inline\n\s*variant="label"/g) || []).length, 0, 'no captioned strips');
+  assert.match(rail, /<Stack\n\s*v-if="narrow"\n\s*gap="0"\n\s*role="list"\n\s*aria-label="Conversations"/);
+  assert.doesNotMatch(rail, /title="Actions"/);
+  assert.doesNotMatch(rail, /'For review' : 'Reading…'/);
+  assert.match(rail, /:is="narrow \? 'Stack' : 'Row'"\n\s*:gap="narrow \? 4 : 5"[\s\S]{0,200}data-testid="dev-stage-row"/, 'the row lays out in a Row (a Stack on a phone)');
+  // No Tools strip (2026-11-26): the static site share is one of the review links, and nothing else of it is drawn.
   assert.doesNotMatch(template('components/WorkspaceTools.vue'), /title="Tools"/);
-  assert.match(template('components/WorkspaceTools.vue'), /^<template>\n(?:\s*<!--[\s\S]*?-->\n)?\s*<UiChip\n\s*size="sm"\n\s*subtle\n\s*:selected="sharesEntry\.up"/);
+  assert.match(template('components/WorkspaceTools.vue'), /^<template>\n(?:\s*<!--[\s\S]*?-->\n)?\s*<UiLinkAction\n\s*:title="sharesEntry\.what"/);
 
   for (const file of ['components/WorkspaceRail.vue', 'components/WorkspaceTools.vue', 'design/mobile.css']) {
     assert.doesNotMatch(source(file), /group-label|came-back-label|workspace-tools__label|workspace-tools--inline/, file);
@@ -144,7 +150,8 @@ test('the workspace page\'s strips are inline Sections, and the phone stylesheet
 
 test('a heading over part of a page is a Section, not an h3 or a span with a class of its own', () => {
   const gone = {
-    'pages/MyWork.vue':                         /<h3\b|dev-my-work__count/,
+    // My Work's headings are its widgets' frames since the editable home (2026-11-26).
+    'components/home/HomeFrame.vue':            /<h3\b|dev-my-work__count/,
     'components/automations/AutomationsTab.vue': /<h4\b/,
     'components/automations/EventsTab.vue':      /<h4\b/,
     'components/automations/RunLog.vue':         /run-log__label/,
@@ -161,12 +168,16 @@ test('a heading over part of a page is a Section, not an h3 or a span with a cla
   assert.doesNotMatch(source('components/WorkspaceRail.vue'), /workspace-rail__section-title/);
 });
 
-test('the strips\' chips set their own line height, not Rancher\'s 40px for every button', () => {
+test('the page\'s chips and links set their own line height, not Rancher\'s 40px for every button', () => {
   const rail = template('components/WorkspaceRail.vue');
   const tools = template('components/WorkspaceTools.vue');
   const chip = source('ui/base/UiChip.vue');
+  const link = source('ui/base/UiLinkAction.vue');
 
   assert.match(rail, /<UiChip\b/);
-  assert.match(tools, /<UiChip\b/);
+  // ── workspace design (2026-11-27) ── the review links are UiLinkAction: 28 tall, 13/18.
+  assert.match(tools, /<UiLinkAction\b/);
   assert.match(chip, /line-height:\s+1\.3;/);
+  assert.match(link, /min-height:\s+var\(--dev-control-sm\);/);
+  assert.match(link, /line-height:\s+var\(--dev-font-md-lh\);/);
 });

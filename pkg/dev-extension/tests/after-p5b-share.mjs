@@ -36,6 +36,12 @@
 //     contexts' pure half (browser-contexts.mjs: `BROWSER_CONTEXT_IDLE_MS` to the end of `browserContextsSweepPlan`).
 //   - an Antigravity conversation's last word and open question in the listing (2026-11-26): agy-listing.mjs,
 //     `agyPendingQuestion` to the end of `agyListingDetail`.
+//   - GET /system/health, the status chip's source (the onboarding work, 2026-11-26): system-health.mjs,
+//     `SYSTEM_HEALTH_HOLD_MS` to the end of `systemHealthOf`; the readiness rules it shares with the page,
+//     service-readiness.mjs, `SERVICE_READINESS_BROKEN` to the end of `serviceReadinessApiService`; and server.mjs's
+//     reader, `UI_AGG_HEALTH_GROUP` to the end of `readSystemHealth`; and the asks a page prompts for at first use,
+//     credential-asks.mjs, `CREDENTIAL_ASK_SERVICES` to the end of `credentialAskList`, with server.mjs's
+//     `credentialAskNote`.
 //
 // The earlier steps' and phases' tests pin the size dev-api shipped at (tests/b4b-share.mjs says why); this measures
 // its own out as they did, so those pins keep saying what they were written to say. What these changed inside code that
@@ -80,9 +86,16 @@
  * PermissionRequest, an Elicitation) where the listing, the fold and hookGap counted every Notification but an idle
  * one, StopFailure counted as a turn's stop, and the keys route passing `literal` on to agents-api (2026-11-26,
  * 1,088): 27,382 in all. Then agy's hook events in activityBucket's switch (TurnStart, PreInvocation and
- * PostInvocation as working, AgyWaiting as input; 2026-11-26, 138): 27,520 in all. Held a little above.
+ * PostInvocation as working, AgyWaiting as input; 2026-11-26, 138): 27,520 in all. Then the onboarding work
+ * (2026-11-26), measured against the share as it stood with this checkout's other work beside it: /system/health's
+ * import, route, OpenAPI entry, hub floor and held reader, each workspace's `owner` in GET /workspaces, and
+ * prefs-patch.mjs's `setupLater` and `home` fields (1,659): 29,179 in all. Then the integrations asked for at first
+ * use: GET and POST /secrets/asks and their OpenAPI entry, the hub floor, and confluenceCall noting a missing token
+ * (1,886): 31,065 in all. Then Next up (2026-11-27): the queue rows' `mergeState`, and the interrupt-duty pref,
+ * prefs-patch.mjs's `interruptDuty` field with PREFS_PATCH_CHOICES and its check (319): about 31,750 in all. Held a
+ * little above.
  */
-export const AFTER_P5B_SCATTERED = 28_400;
+export const AFTER_P5B_SCATTERED = 32_100;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
@@ -148,7 +161,12 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'const AGENT_DEFAULTS_DOC = ', 'async function launchOfAsk(')
     + afterP5bPiece(src, 'const AUTOMATION_REPO_OMIT = ', 'async function automationRepoCommit(')
     + afterP5bPiece(src, "let lastSyncedAutomationsSha = '';", 'async function syncAutomationsFromRepo(')
-    + afterP5bPiece(src, 'function agyPendingQuestion(', 'function agyListingDetail(');
+    + afterP5bPiece(src, 'function agyPendingQuestion(', 'function agyListingDetail(')
+    + afterP5bPiece(src, 'const SYSTEM_HEALTH_HOLD_MS = ', 'function systemHealthOf(')
+    + afterP5bPiece(src, 'const SERVICE_READINESS_BROKEN = ', 'function serviceReadinessApiService(')
+    + afterP5bPiece(src, 'const UI_AGG_HEALTH_GROUP = ', 'async function readSystemHealth(')
+    + afterP5bPiece(src, 'const CREDENTIAL_ASK_SERVICES = ', 'function credentialAskList(')
+    + afterP5bPiece(src, 'function credentialAskNote(', 'function credentialAskNote(');
 }
 
 // external-services-api grew too: the store reads each open pull request's review threads with its comments. Its whole

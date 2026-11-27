@@ -955,7 +955,9 @@ test('the probe: window.__devCalls.prFrames() says, per pull request held, its f
   assert.match(read('reviews.ts'), /\nsetPrFramesProbe\(\(\) => prFrames\.report\(\)\);\n/);
   assert.match(read('components/StageSteps.vue'), /<UiStepper\b/);
   assert.match(read('ui/base/UiStepper.vue'), /:data-step="step\.key"/);
-  assert.match(read('components/WorkspaceRail.vue'), /<UiChip[\s\S]{0,200}:data-section="section\.id"\n\s+@click="openCameBack\(section\)"/);
+  // ── workspace design (2026-11-27) ── a section is one of the review links (WorkspaceLinks), opened by the rail.
+  assert.match(read('components/WorkspaceLinks.vue'), /<UiLinkAction[\s\S]{0,200}:data-section="link\.section\.id"\n\s+@click="\$emit\('open', link\.section\)"/);
+  assert.match(read('components/WorkspaceRail.vue'), /@open="openCameBack"/);
   // A review's findings are the `findings` stage's section, counted in its title (what the check reads).
   assert.match(read('workspace-rail.ts'), /sections\.push\(\{ id: 'findings', title: `Findings \(\$\{ pending\.length \} to go through\)`/);
   assert.match(read('workspace-rail.ts'), /export const REVIEW_STEPS: RailStep\[\] = \['agent', 'findings', 'submitted', 'response', 'approved', 'merged'\]/);

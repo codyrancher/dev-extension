@@ -47,6 +47,16 @@ export const STRATA_NOTE_ROUTE = `${ STRATA_ROUTE }-note`;
 export const STRATA_LABEL_ROUTE = `${ STRATA_ROUTE }-label`;
 export const AGENT_EDIT_PAGE = 'automations/edit';
 export const AGENT_EDIT_ROUTE = `${ DEV_PRODUCT }-c-cluster-agent-edit`;
+// ── My Work: the landing route (pages/Home.vue) ──
+// Where pressing Dev arrives. It draws nothing of its own: it decides between the setup page, My Work
+// and the last workspace, and replaces itself with the answer.
+export const HOME_PAGE = 'home';
+export const HOME_ROUTE = `${ DEV_PRODUCT }-c-cluster-${ HOME_PAGE }`;
+// ── end My Work landing route ──
+// ── onboarding: the setup page (pages/Setup.vue) ──
+export const SETUP_PAGE = 'setup';
+export const SETUP_ROUTE = `${ DEV_PRODUCT }-c-cluster-${ SETUP_PAGE }`;
+// ── end onboarding ──
 
 /**
  * The pod this dashboard is served from, which is what the global terminal attaches to.

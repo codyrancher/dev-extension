@@ -194,6 +194,30 @@ test('dev-api or agents-api not answering opens the circuit, and nothing is aske
   await assert.rejects(podStateText('/origins'), /dev-api could not be reached/);
 });
 
+test('a 401 is asked once more, quietly; one that stays is said for whose it is, never as "dev-api answered 401"', async() => {
+  const it = network();
+  let refusals = 1;
+
+  globalThis.fetch = async(url) => {
+    it.asked.push(String(url));
+    if (refusals-- > 0) {
+      // Rancher's cluster proxy refusing the tab's session: a Kubernetes Status, no version.
+      return new Response(JSON.stringify({ kind: 'Status', status: 'Failure', message: 'Unauthorized', reason: 'Unauthorized', code: 401 }), { status: 401 });
+    }
+
+    return text('read after all');
+  };
+  assert.equal(await podStateText('/sessions'), 'read after all', 'a session renewed in a moment is read, and nothing is said');
+  assert.equal(it.asked.length, 2);
+
+  resetPodState();
+  refusals = 2;
+  await assert.rejects(podStateText('/sessions'), (e) => e instanceof PodStateUnavailable && /^Rancher did not accept this tab's session/.test(e.message) && !/dev-api answered 401/.test(e.message));
+  resetPodState();
+  globalThis.fetch = async() => service(401, { error: 'No.' });
+  await assert.rejects(podStateText('/sessions'), /agents-api did not accept dev-api's token, which dev-api is renewing/);
+});
+
 test('an answer that is not ok, or too old, is that read\'s exec and not the service\'s', async() => {
   network();
   globalThis.fetch = async(url) => (String(url).includes('/sessions') ? service(200, { ok: false, error: 'The script failed.' }) : service(200, { ok: true, text: 'old', age: 61_000 }));

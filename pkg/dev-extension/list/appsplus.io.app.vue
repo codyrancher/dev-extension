@@ -1,7 +1,7 @@
 <script>
 import ResourceTable from '@shell/components/ResourceTable';
 import { STATE, AGE } from '@shell/config/table-headers';
-import { RcButton } from '@components/RcButton';
+import { UiButton as RcButton } from '../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
 import ActionMenu from '@shell/components/ActionMenuShell.vue';
 import {
   APP, APP_INSTANCE, FLEET_BUNDLE, PROVISIONING_CLUSTER

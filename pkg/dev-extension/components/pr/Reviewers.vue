@@ -13,6 +13,7 @@
 // through `changed` rather than re-reading the pull request itself: the page that owns the detail
 // decides when to read GitHub again.
 import { requestReviewers, removeReviewers, reviewerPool, topReviewers } from '../../github';
+import { requireSetup } from '../../setup-status';
 import {
   Box,
   Card,
@@ -320,6 +321,9 @@ export default {
       if (!remove && this.full) {
         this.$emit('error', `A pull request takes at most ${ MAX } reviewers.`);
 
+        return;
+      }
+      if (!await requireSetup(['github'], `Asking for a review on #${ this.pr } is done on GitHub as you.`)) {
         return;
       }
       this.busy = login;

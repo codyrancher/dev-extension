@@ -42,6 +42,12 @@ export default {
     Box, Divider, Row, Stack, UiButton, UiDot, UiIcon, UiMenuItem, UiText,
   },
 
+  // ── onboarding: live differs from stable (live-differs.mjs), from DevShell, which follows /live whether this is open or not ──
+  props: {
+    liveDiff: { type: Object, default: null },
+  },
+  // ── end onboarding ──
+
   /** `close`: something here took the person elsewhere (the live workspace's page), so the menu goes. */
   emits: ['close'],
 
@@ -251,6 +257,15 @@ export default {
               {{ view.title }}
             </UiText>
           </Row>
+          <!-- ── onboarding: why the stable tab's "Dev" pulses, in words (the notifications spec, 3.4 and criterion 25) ── -->
+          <UiText
+            v-if="liveDiff && liveDiff.differs && tab.active !== 'live'"
+            size="xs"
+            data-testid="dev-menu-live-why"
+          >
+            {{ liveDiff.why }}
+          </UiText>
+          <!-- ── end onboarding ── -->
           <UiText
             v-if="view.pin && view.pinStops"
             size="xs"
@@ -321,7 +336,9 @@ export default {
       <UiMenuItem
         v-if="has('switch')"
         data-testid="dev-menu-live-switch"
-        title="This tab runs the live build after one reload. Back to stable, here or on the Live badge, undoes it."
+        title="This tab runs Dev Live after one reload. Back to Dev, in this menu, undoes it."
+        :pulse="!!(liveDiff && liveDiff.differs)"
+        :aria-label="liveDiff && liveDiff.differs ? `Switch this tab to Dev Live. ${ liveDiff.why }` : undefined"
         @click="switchHere"
       >
         <template #icon>
@@ -331,11 +348,13 @@ export default {
             tone="muted"
           />
         </template>
-        Switch this tab to live
+        Switch this tab to Dev Live
       </UiMenuItem>
       <UiMenuItem
         v-if="has('open')"
         data-testid="dev-menu-live-open"
+        :pulse="!!(liveDiff && liveDiff.differs)"
+        :aria-label="liveDiff && liveDiff.differs ? `Open Dev Live in a new tab. ${ liveDiff.why }` : undefined"
         @click="openTab"
       >
         <template #icon>
@@ -345,7 +364,7 @@ export default {
             tone="muted"
           />
         </template>
-        Open live tab
+        Open Dev Live in a new tab
       </UiMenuItem>
       <UiMenuItem
         v-if="has('reload')"
@@ -374,7 +393,7 @@ export default {
             tone="muted"
           />
         </template>
-        Back to stable
+        Back to Dev
       </UiMenuItem>
       <UiMenuItem
         v-if="has('workspace')"

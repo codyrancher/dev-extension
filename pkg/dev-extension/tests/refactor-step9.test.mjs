@@ -596,8 +596,12 @@ test('the page has no stage writer but the route: no store, no copy of it, no de
   assert.doesNotMatch(rail, /this\.manual = |isManual\(/);
   assert.match(rail, /async chooseStage\(key\) \{[\s\S]*?await setManualStage\(this\.workspace\.name, key\);\n\s+\} catch \(e\) \{/);
   assert.doesNotMatch(fnOf(rail, '    async chooseStage(key) {').split('async stageToAuto')[0], /refreshStatus/);
-  // My Work reads the stored stages from the status document.
-  assert.match(read('pages/MyWork.vue'), /workspaceStatuses, readStatusNow, agentOf, storedStages\n\} from '\.\.\/workspace-status';/);
+  // My Work reads the stored stages from the status document: its issues widget for an issue's stages,
+  // Next up for the ranking (the editable home).
+  assert.match(read('components/home/widgets/IssueListWidget.vue'), /import \{ knownStatus, storedStages \} from '\.\.\/\.\.\/\.\.\/workspace-status';/);
+  // Next up's reads moved to home/next-up-data.ts (2026-11-27), which takes the statuses dev-api pushed.
+  // It watches the document's arrival too (statusDoc), to rank once it lands (criterion 137); it writes none of it.
+  assert.match(read('home/next-up-data.ts'), /import \{ workspaceStatuses, statusDoc \} from '\.\.\/workspace-status';/);
   // The aggregator forwards the route and no longer the store's merge.
   assert.equal(uiAggDevApiAllowed('PUT', '/workspaces/lte-issue-1/stage'), true);
   assert.equal(uiAggDevApiAllowed('PUT', '/workspaces/stages'), false);

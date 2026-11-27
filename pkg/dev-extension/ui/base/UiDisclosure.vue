@@ -27,6 +27,16 @@ export default {
       default:   'default',
       validator: (v) => ['default', 'accent', 'error'].includes(v),
     },
+    /** On the left edge of the text around it, with a full-size chevron: a disclosure inside a block of text. */
+    flush: {
+      type:    Boolean,
+      default: false,
+    },
+    /** A row of a list a decision is read from (a review thread, a changed file): a control's height, its text at 13/18. */
+    row: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   emits: ['toggle', 'update:open'],
@@ -45,7 +55,7 @@ export default {
     class="ui-disclosure"
     :class="[
       `ui-disclosure--tone-${ tone }`,
-      { 'ui-disclosure--bordered': bordered, 'ui-disclosure--open': open },
+      { 'ui-disclosure--bordered': bordered, 'ui-disclosure--open': open, 'ui-disclosure--flush': flush, 'ui-disclosure--row': row },
     ]"
   >
     <button
@@ -54,7 +64,14 @@ export default {
       :aria-expanded="open ? 'true' : 'false'"
       @click="onToggle"
     >
+      <i
+        v-if="flush"
+        class="icon ui-disclosure__icon"
+        :class="open ? 'icon-chevron-down' : 'icon-chevron-right'"
+        aria-hidden="true"
+      />
       <span
+        v-else
         class="ui-disclosure__chev"
         aria-hidden="true"
       >{{ open ? '▾' : '▸' }}</span>
@@ -94,9 +111,11 @@ export default {
     gap:           var(--dev-space-2);
     width:         100%;
     min-width:     0;
-    min-height:    0;
+    // A target at least a control row tall (WCAG 2.5.8): "▸ Thinking" and "▸ 3 commands" were 20.
+    min-height:    var(--dev-control-row);
     margin:        0;
-    padding:       2px var(--dev-space-1);
+    // No left padding: the chevron starts on the text's own rail, not 2px inside it.
+    padding:       2px var(--dev-space-1) 2px 0;
     border:        0;
     border-radius: var(--dev-r-xs);
     background:    transparent;
@@ -114,9 +133,54 @@ export default {
     }
   }
 
+  &--flush &__head {
+    align-items:  center;
+    gap:          var(--dev-space-1);
+    width:        auto;
+    padding-left: 0;
+    padding-right: 0;
+    color:        var(--link);
+
+    &:hover {
+      background:      transparent;
+      color:           var(--link);
+      text-decoration: underline;
+    }
+
+    &:focus-visible {
+      outline:        var(--dev-focus-ring);
+      outline-offset: var(--dev-focus-offset);
+    }
+  }
+
+  // `row`: 32px at least (44 on a phone), the body text's color and size, the chevron centered on the first line.
+  &--row &__head {
+    align-items: flex-start;
+    min-height:  32px;
+    padding:     6px var(--dev-space-1);
+    color:       var(--body-text);
+    font-size:   var(--dev-font-md);
+    line-height: var(--dev-font-md-lh);
+  }
+
+  &--row &__summary {
+    flex-direction: column;
+    align-items:    stretch;
+    gap:            2px;
+  }
+
+  @media (max-width: 760px) {
+    &--row &__head { min-height: 44px; }
+  }
+
+  &__icon {
+    flex:      0 0 auto;
+    font-size: var(--dev-font-sm);
+  }
+
   &__chev {
     flex:      0 0 auto;
-    font-size: 9px;
+    font-size: 12px; /* the chevron at a readable size: 9px was below the type floor (desktop.md §7) */
     color:     var(--muted);
   }
 

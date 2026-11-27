@@ -58,3 +58,60 @@ test('the panel: Mark good on each draft, no Send it, the count and Send the rep
   assert.match(rail, /if \(c\.drafts\?\.length\) \{\n\s+return c\.drafts\.every\(\(d\) => d\.status === 'approved'\) \? 'sent' : 'pending';/);
   assert.match(read('workspace-rail.ts'), /status: r\.status === 'approved' \? 'approved' as const : 'pending' as const,/);
 });
+
+// A draft answering what has no thread (2026-11-26): rancher/dashboard#19956 had one reply drafted to a review's own
+// summary and no inline comments at all, and the send refused it as answering "a thread no longer on the pull request".
+const planSource = server.slice(server.indexOf('function replyDraftsPlan('), server.indexOf('/** POST /my-work/pr/{n}/reply-drafts/send'));
+// eslint-disable-next-line no-new-func
+const { replyDraftsPlan, replyDraftsQuoted } = new Function(`${ planSource }\nreturn { replyDraftsPlan, replyDraftsQuoted };`)();
+
+test('the send places each draft: in its thread, quoted under a review summary or a PR comment it answers, or refused as gone', () => {
+  const pr = {
+    reviewThreads: { nodes: [{ id: 'T1', comments: { nodes: [{ databaseId: 11 }, { databaseId: 12 }] } }] },
+    reviews:       { nodes: [{ databaseId: 6043251896, url: 'https://github.com/r/pull/1#pullrequestreview-6043251896', body: 'Two things left:\r\n\r\n- one\n- two\n- three', author: { login: 'aalves08' } }] },
+    comments:      { nodes: [{ databaseId: 77, url: 'https://github.com/r/pull/1#issuecomment-77', body: 'Retried the run.', author: { login: 'github-actions' } }] },
+  };
+  const drafts = [
+    { id: 1, in_reply_to: 6043251896, body: 'The reload test now waits for the save.' },
+    { id: 2, in_reply_to: 12, body: 'Fixed in the thread.' },
+    { id: 3, in_reply_to: 77, body: 'Thanks.' },
+    { id: 4, in_reply_to: 999, body: 'Gone.' },
+  ];
+  const plan = replyDraftsPlan(drafts, pr);
+
+  assert.deepEqual(plan.inThreads.map((p) => [p.draft.id, p.thread]), [[2, 'T1']]);
+  assert.deepEqual(plan.quoted.map((p) => [p.draft.id, p.to.kind]), [[1, 'review'], [3, 'comment']]);
+  assert.deepEqual(plan.lost.map((d) => d.id), [4]);
+
+  const body = replyDraftsQuoted('Thanks for the review.', plan.quoted);
+
+  assert.equal(body, [
+    'Thanks for the review.',
+    '',
+    "> [aalves08's review](https://github.com/r/pull/1#pullrequestreview-6043251896):",
+    '> Two things left:',
+    '> - one',
+    '> - two',
+    '> …',
+    '',
+    'The reload test now waits for the save.',
+    '',
+    "> [github-actions's comment](https://github.com/r/pull/1#issuecomment-77):",
+    '> Retried the run.',
+    '',
+    'Thanks.',
+  ].join('\n'));
+  assert.equal(replyDraftsQuoted('', []), '', 'nothing to say is no body, as before');
+});
+
+test('#19956: a review-summary draft on a pull request with no inline comments is sent, not refused', () => {
+  const pr = { reviewThreads: { nodes: [] }, reviews: { nodes: [{ databaseId: 6043251896, url: 'u', body: 'Changes', author: { login: 'aalves08' } }] }, comments: { nodes: [] } };
+  const plan = replyDraftsPlan([{ id: 1, in_reply_to: 6043251896, body: 'Done.' }], pr);
+
+  assert.equal(plan.lost.length, 0);
+  assert.equal(plan.inThreads.length, 0);
+  assert.equal(plan.quoted.length, 1);
+  assert.match(send, /const \{ inThreads, quoted, lost \} = replyDraftsPlan\(drafts, pr\);/);
+  assert.match(send, /const said = replyDraftsQuoted\(body, quoted\);/);
+  assert.match(server, /reviews\(last: 100\) \{ nodes \{ databaseId url body author \{ login \} \} \}/);
+});

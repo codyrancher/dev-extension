@@ -26,15 +26,15 @@ import {
   computed, nextTick, onBeforeUnmount, onMounted, ref,
 } from 'vue';
 import {
-  Box, Row, Spacer, Stack, UiBanner, UiIconButton, UiModal, UiSpinner, UiText, UiTextarea,
+  Box, Row, Spacer, Stack, UiBanner, UiButton, UiIconButton, UiModal, UiSpinner, UiText, UiTextarea,
 } from '../../ui';
 import StudioTerminal from '../StudioTerminal.vue';
-import PrButton from '../pr/PrButton.vue';
 import { focusConversation } from '../../chat-focus';
 import { paneCommand, listConversations } from '../../conversations';
 import { startDiscussion } from '../../reviews';
 import { isNarrow, onNarrowChange } from '../../design/narrow';
 import type { ConversationOrigin } from '../../agent';
+import { requireSetup } from '../../setup-status';
 
 const props = withDefaults(defineProps<{
   /** The workspace whose conversations this joins. */
@@ -91,6 +91,11 @@ async function start(message = props.initialMessage || '') {
   if (starting.value) {
     return;
   }
+  // ── onboarding: a discussion starts the coding agent, asked for here if it is not set up ──
+  if (!await requireSetup(['agent'], 'A discussion starts your coding agent.')) {
+    return;
+  }
+  // ── end onboarding ──
   starting.value = true;
   error.value = '';
   const title = props.titleFor ? props.titleFor(message) : props.title;
@@ -217,15 +222,15 @@ onBeforeUnmount(() => {
           <Spacer />
           <!-- What a caller adds beside the close: a Jira conclusion's Re-read, for one. -->
           <slot name="actions" />
-          <PrButton
+          <UiButton
             v-if="narrow && !sheet"
             variant="primary"
-            size="sm"
+            size="small"
             data-testid="discussion-sheet-open"
             @click="openSheet"
           >
             Open
-          </PrButton>
+          </UiButton>
           <UiIconButton
             icon="icon-close"
             size="sm"
@@ -260,14 +265,14 @@ onBeforeUnmount(() => {
                 @keydown.enter.meta.prevent="send"
               />
               <Row gap="2">
-                <PrButton
-                  size="sm"
+                <UiButton
+                  size="small"
                   variant="primary"
                   :disabled="!draft.trim()"
                   @click="send"
                 >
                   Ask
-                </PrButton>
+                </UiButton>
               </Row>
             </Stack>
           </Box>
@@ -285,14 +290,14 @@ onBeforeUnmount(() => {
                 size="sm"
                 :label="`Opening a conversation about ${ where }…`"
               />
-              <PrButton
+              <UiButton
                 v-else-if="error"
                 variant="primary"
-                size="sm"
+                size="small"
                 @click="start()"
               >
                 Try again
-              </PrButton>
+              </UiButton>
             </Row>
           </Box>
           <StudioTerminal
@@ -352,14 +357,14 @@ onBeforeUnmount(() => {
           @keydown.enter.ctrl.prevent="send"
         />
         <Row gap="2">
-          <PrButton
-            size="sm"
+          <UiButton
+            size="small"
             variant="primary"
             :disabled="!draft.trim()"
             @click="send"
           >
             Ask
-          </PrButton>
+          </UiButton>
         </Row>
       </Stack>
     </Box>
@@ -377,14 +382,14 @@ onBeforeUnmount(() => {
           size="sm"
           :label="`Opening a conversation about ${ where }…`"
         />
-        <PrButton
+        <UiButton
           v-else-if="error"
           variant="primary"
-          size="sm"
+          size="small"
           @click="start()"
         >
           Try again
-        </PrButton>
+        </UiButton>
       </Row>
     </Box>
     <StudioTerminal

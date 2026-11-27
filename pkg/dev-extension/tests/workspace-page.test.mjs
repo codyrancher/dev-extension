@@ -30,7 +30,8 @@ test('a workspace with no stages draws the rail without the stepper and the Acti
 
   assert.match(rail, /<template v-if="status">/, 'the body is not gated on there being stages');
   assert.match(rail, /<StageSteps\n\s*v-if="steps\.length"/);
-  assert.match(rail, /<Stack\n\s*v-if="action && steps\.length"/);
+  // ── workspace design (2026-11-27) ── the one actions row, drawn only where there are stages.
+  assert.match(rail, /v-if="actionLayout\.lead && steps\.length"/);
   assert.match(rail, /if \(!this\.status \|\| \(!this\.shown && this\.steps\.length\)\) \{/, 'its column is read all the same');
   assert.doesNotMatch(rail, /This workspace is not named for an issue or a PR, so it has no stages\./);
   // What it holds: the change on its branch, its pull request if it has one, and its artifacts.

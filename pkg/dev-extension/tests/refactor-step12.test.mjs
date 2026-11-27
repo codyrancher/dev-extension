@@ -1090,6 +1090,8 @@ const WRITES = [
   ['POST /automations/events/poll', true], ['PUT /automations/mutes', true],
   ['POST /vpn/request', true], ['POST /vpn/login', true], ['POST /vpn/logout', true], ['POST /vpn/dismiss', true],
   ['POST /github/signin/request', true], ['POST /github/signin/dismiss', true],
+  // An integration something found unset, for the person's page to prompt (credential-asks.mjs): kept by the holder.
+  ['POST /secrets/asks', true],
   ['POST /github/signin/login', true], ['POST /github/signin/otp', true], ['POST /github/signin/cancel', true],
   ['POST /browser/contexts/w-1', true], ['DELETE /browser/contexts/w-1', true], ['DELETE /browser/tabs/ABC123', true],
   ['PUT /automations/team', true], ['POST /workspaces/w-1/status/refresh', true],

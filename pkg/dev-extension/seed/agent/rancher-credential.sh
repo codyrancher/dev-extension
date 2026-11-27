@@ -116,4 +116,13 @@ if [ "$(id -u)" = 0 ]; then
   chown -R node:node "$HOME_DIR/.kube" "$HOME_DIR/.rancher" 2>/dev/null || true
 fi
 
-say "acting as ${USER_NAME:-the signed-in user}"
+# Asked rather than assumed (install-onboarding F25): a token past its twelve hours, or revoked, is still in
+# the Secret, and saying "acting as" over it sent agents into 401s with nothing pointing at why. One short
+# request; without curl, or with Rancher not answering, the old line stands.
+ANSWER=$(command -v curl >/dev/null 2>&1 && curl -sk -o /dev/null -w '%{http_code}' --max-time 5 \
+  -H "Authorization: Bearer $TOKEN" "$RANCHER_URL/v3/users?me=true" 2>/dev/null || true)
+if [ "$ANSWER" = 401 ]; then
+  say "the credential for ${USER_NAME:-the signed-in user} has expired or was revoked; press Renew in Dev's status chip, or open the agent drawer, then start this conversation again"
+else
+  say "acting as ${USER_NAME:-the signed-in user}"
+fi

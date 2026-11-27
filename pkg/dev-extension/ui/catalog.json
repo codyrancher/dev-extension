@@ -9,19 +9,19 @@
     "Row": {
       "source": "design/Row.vue",
       "purpose": "Horizontal flex row on the spacing token scale",
-      "props": ["gap", "align", "justify", "wrap", "fill"],
+      "props": ["gap", "align", "justify", "wrap", "fill", "rowGap"],
       "replaces": ["div (display: flex)"]
     },
     "Grid": {
       "source": "ui/layout/Grid.vue",
       "purpose": "Responsive CSS grid on the spacing token scale",
-      "props": ["cols", "minColWidth", "gap", "align"],
+      "props": ["cols", "minColWidth", "maxCols", "gap", "align"],
       "replaces": ["div (display: grid)"]
     },
     "Box": {
       "source": "ui/layout/Box.vue",
       "purpose": "Generic padded, bordered, surfaced, or scrollable container",
-      "props": ["as", "pad", "flushTop", "gutter", "clearance", "tone", "bordered", "radius", "fill", "scroll", "inset", "minWidth", "maxWidth", "maxHeight", "sheet", "center", "viewport", "backdrop", "elevated"],
+      "props": ["as", "pad", "flushTop", "flushBottom", "safeBottom", "gutter", "clearance", "tone", "bordered", "radius", "fill", "scroll", "inset", "minWidth", "maxWidth", "maxHeight", "sheet", "center", "viewport", "backdrop", "elevated"],
       "replaces": ["div", "section", "article", "aside", "main", "nav", "form"]
     },
     "Spacer": {
@@ -35,6 +35,24 @@
       "purpose": "Horizontal or vertical hairline rule",
       "props": ["orientation", "space"],
       "replaces": ["hr"]
+    },
+    "Tiles": {
+      "source": "ui/layout/Tiles.vue",
+      "purpose": "Wrapping run of full- and half-width Tiles; a half with no partner grows to the whole row",
+      "props": ["gap"],
+      "replaces": ["div (display: flex; flex-wrap: wrap)"]
+    },
+    "Tile": {
+      "source": "ui/layout/Tile.vue",
+      "purpose": "One item of Tiles, full or half width (half goes full below 420px of room and on phones)",
+      "props": ["size"],
+      "replaces": ["div (flex-basis: 50%)"]
+    },
+    "StickyBar": {
+      "source": "ui/layout/StickyBar.vue",
+      "purpose": "A heading row that stays at the top of its scroller while its section scrolls under it, with a rule under it only while stuck (sticky group headers); sticky=false is a plain row",
+      "props": ["sticky"],
+      "replaces": ["div (position: sticky)"]
     },
     "SplitLayout": {
       "source": "ui/layout/SplitLayout.vue",
@@ -78,8 +96,8 @@
     },
     "Card": {
       "source": "design/Card.vue",
-      "purpose": "Bordered surface card with optional interactive and selected states",
-      "props": ["as", "row", "interactive", "selected", "pad", "gap", "tone", "fill"],
+      "purpose": "Bordered surface card with optional interactive and selected states; `flat` is a list's row instead (no border or ground; selected takes the current row's ground and accent bar)",
+      "props": ["as", "row", "interactive", "selected", "pad", "gap", "tone", "fill", "flat"],
       "replaces": ["article", "div.card"]
     }
   },
@@ -92,8 +110,8 @@
     },
     "UiHeading": {
       "source": "ui/base/UiHeading.vue",
-      "purpose": "Semantic heading h1-h6 on the type scale",
-      "props": ["level", "tone"],
+      "purpose": "Semantic heading h1-h6 on the type scale; `focusTarget` makes it the place a panel puts focus on open, with a ring only when `focus({ ring: true })` says the person came by keyboard",
+      "props": ["level", "tone", "focusTarget"],
       "replaces": ["h1", "h2", "h3", "h4", "h5", "h6"]
     },
     "UiLink": {
@@ -104,14 +122,14 @@
     },
     "UiButton": {
       "source": "ui/base/UiButton.vue",
-      "purpose": "Standard action button wrapping Rancher's RcButton",
-      "props": ["variant", "size", "leftIcon", "rightIcon", "disabled"],
+      "purpose": "Standard action button wrapping Rancher's RcButton; carries the result of what it started (busy, then done with an optional doneLabel). Heights from the tokens: xs 24, small 28, medium 32, large 44; `variant=\"danger\"` for a destructive action",
+      "props": ["variant", "size", "leftIcon", "rightIcon", "disabled", "minWidth", "busy", "done", "doneLabel"],
       "replaces": ["button"]
     },
     "UiIconButton": {
       "source": "ui/base/UiIconButton.vue",
-      "purpose": "Accessible square icon-only button, router-link or external link",
-      "props": ["icon", "ariaLabel", "to", "href", "size", "tone", "active", "bleed", "disabled"],
+      "purpose": "Accessible square icon-only button, router-link or external link; `size=\"bar\"` is a top-bar control (44px on a phone), `badge` a small count on its corner",
+      "props": ["icon", "ariaLabel", "to", "href", "size", "tone", "active", "bleed", "disabled", "badge", "badgeTone"],
       "slots": ["default"],
       "replaces": ["button (icon-only)"]
     },
@@ -197,6 +215,27 @@
       "props": ["modelValue", "placeholder", "rows", "disabled", "ariaLabel"],
       "replaces": ["textarea"]
     },
+    "UiNoticeRow": {
+      "source": "ui/base/UiNoticeRow.vue",
+      "purpose": "One notice in a short list of things wrong or new: a 16px severity icon, one clamped sentence, and at most one text action and a muted Dismiss word (never an icon), on three distinct type steps; the unseen dot on the icon; severity and time said, not drawn",
+      "props": ["as", "icon", "tone", "message", "quietMessage", "label", "description", "unread", "action", "quietAction", "actionExpanded", "busy", "done", "dismiss", "actionTestid", "dismissTestid"],
+      "slots": ["default"],
+      "replaces": ["li", "div"]
+    },
+    "UiBarPill": {
+      "source": "ui/base/UiBarPill.vue",
+      "purpose": "A state the person turned on, said in the Dev bar as a pill that opens where it is turned off (interrupt duty); accent ink on an accent wash, 28px inside a 44px target, a short label on a phone and the icon alone under 360px",
+      "props": ["icon", "label", "shortLabel", "hint"],
+      "slots": [],
+      "replaces": []
+    },
+    "UiSwitch": {
+      "source": "ui/base/UiSwitch.vue",
+      "purpose": "On/off switch with the switch role, its label, and On or Off in words; `busy` while the change saves",
+      "props": ["modelValue", "label", "busy", "disabled"],
+      "slots": [],
+      "replaces": ["input[type=checkbox][role=switch]"]
+    },
     "UiCheckbox": {
       "source": "ui/base/UiCheckbox.vue",
       "purpose": "Accessible checkbox with label",
@@ -217,8 +256,8 @@
     },
     "UiTabBar": {
       "source": "ui/base/UiTabBar.vue",
-      "purpose": "Accessible tab strip with counts that only switches (v-model); the caller draws the panel, and nothing touches the URL",
-      "props": ["modelValue", "tabs", "ariaLabel", "idPrefix"],
+      "purpose": "Accessible tab strip with counts that only switches (v-model); the caller draws the panel, and nothing touches the URL; `size=\"sm\"` draws the tabs 32 tall (the desktop control scale), the default 36, both 44 on a phone",
+      "props": ["modelValue", "tabs", "ariaLabel", "idPrefix", "size"],
       "events": ["update:modelValue"],
       "replaces": ["div[role=tablist]", "Tabbed inside a dialog"]
     },
@@ -284,8 +323,8 @@
     },
     "UiFacts": {
       "source": "components/ui/Facts.vue",
-      "purpose": "Key-value summary strip",
-      "props": ["items"],
+      "purpose": "Labelled facts as one <dl>: `aside` (label beside value), `tiles`, or `strip` (one wrapping line, \"label value · label value\", 12/16, a `bare` row's label for a screen reader only)",
+      "props": ["rows", "layout", "boxed"],
       "replaces": ["dl"]
     },
     "UiMenu": {
@@ -296,8 +335,8 @@
     },
     "UiModal": {
       "source": "components/DevModal.vue",
-      "purpose": "Modal dialog with header, body, and footer slots",
-      "props": ["title", "size"],
+      "purpose": "Modal dialog with header, body, and footer slots; `width` (sm 560, md 720, lg 900) is a decision sheet's size, as tall as its content up to min(860px, 100vh - 72px); `head` carries header actions before ×, `subtitle` a quieter word after the title, and a view inside can hold the header with UiModalHead",
+      "props": ["title", "size", "width", "subtitle", "sheetHeader", "menu"],
       "replaces": ["dialog"]
     },
     "UiDialog": {
@@ -308,56 +347,117 @@
     },
     "UiPopover": {
       "source": "components/DevPopover.vue",
-      "purpose": "Anchored floating popover",
-      "props": ["open", "anchor", "pointer"],
+      "purpose": "Anchored floating popover; `width` fixes its width (never past the window), `gap` its distance from the anchor; `sheet` is a phone's bottom sheet with a scrim (a tap closes), a grabber (a swipe down closes) and rounded top corners",
+      "props": ["open", "anchor", "pointer", "width", "gap", "sheet"],
       "replaces": ["div.popover"]
     },
     "UiSplitButton": {
       "source": "components/SplitButton.vue",
       "purpose": "Primary action with secondary dropdown menu",
-      "props": ["label", "items", "disabled"],
+      "props": ["label", "options", "value", "variant", "disabled", "block", "busy", "done", "doneLabel", "moreSheet", "moreLabel", "small"],
       "replaces": ["div.split-btn"]
     },
     "UiNavItem": {
       "source": "ui/base/UiNavItem.vue",
       "purpose": "Borderless navigation or list row with glyph, name, optional detail line, and trailing slot",
-      "props": ["as", "to", "tall", "current", "hint", "compact"],
+      "props": ["as", "to", "tall", "current", "hint", "compact", "pulse", "listRow"],
       "slots": ["glyph", "name", "detail", "trail"],
       "replaces": ["a.nav-row", "button.nav-row", "div.nav-row"]
     },
     "UiStepper": {
       "source": "ui/base/UiStepper.vue",
-      "purpose": "Horizontal progress stepper with numbered/checked circular nodes, connecting lines, and per-step action slot",
-      "props": ["steps", "interactive", "tight"],
+      "purpose": "Horizontal progress stepper with numbered/checked circular nodes, connecting lines, and per-step action slot; `tight` is one 32px line of nodes beside their labels; below 760px it is one 44px line (\"Stage 5 of 7 · Feedback ▾\") that opens the list",
+      "props": ["steps", "interactive", "tight", "noun"],
       "slots": ["after"],
       "replaces": ["ol.stepper"]
     },
     "UiToast": {
       "source": "ui/base/UiToast.vue",
-      "purpose": "Fixed bottom-center floating toast notification container",
-      "props": ["tone", "offset"],
+      "purpose": "Fixed bottom-center floating toast for an outcome that landed elsewhere: a polite status, one at a time, six seconds paused on hover and focus, never an error",
+      "props": ["tone", "offset", "duration"],
       "replaces": ["div.toast"]
     },
     "UiDisclosure": {
       "source": "ui/base/UiDisclosure.vue",
-      "purpose": "Compact, left-aligned disclosure row with chevron toggle and optional indented body",
-      "props": ["open", "bordered", "indented", "tone"],
+      "purpose": "Compact, left-aligned disclosure row with chevron toggle and optional indented body; `flush` puts it on the surrounding text's left edge with a full-size chevron, for a disclosure inside a block of text; `row` is a list row at a control's height (32, 44 on a phone) with its summary stacked at 13/18",
+      "props": ["open", "bordered", "indented", "tone", "flush", "row"],
       "slots": ["summary", "default"],
       "replaces": ["details", "button.disclosure"]
     },
     "UiMenuItem": {
       "source": "ui/base/UiMenuItem.vue",
-      "purpose": "Compact, full-width, left-aligned menu or picker row (button or router-link) for floating popovers and command lists",
-      "props": ["to", "selected", "disabled"],
+      "purpose": "Compact, full-width, left-aligned menu or picker row (button or router-link) for floating popovers and command lists; `pulse` draws attention with a slow accent pulse (a steady tint under reduced motion)",
+      "props": ["to", "selected", "disabled", "pulse"],
       "slots": ["icon", "default"],
       "replaces": ["button.menu-item"]
     },
     "UiBrandButton": {
       "source": "ui/base/UiBrandButton.vue",
-      "purpose": "Top-bar product or brand switcher trigger with a 24px icon slot, semibold label, and optional chevron",
-      "props": ["label", "open", "showChevron"],
+      "purpose": "Top-bar product or brand switcher trigger with a 24px icon slot, semibold label, and optional chevron; `pulse` draws attention with a slow accent pulse (a steady tint under reduced motion)",
+      "props": ["label", "open", "showChevron", "pulse", "live"],
       "slots": ["icon", "default"],
       "replaces": ["button.brand", "button.wordmark"]
+    },
+    "UiList": {
+      "source": "ui/base/UiList.vue",
+      "purpose": "Unstyled semantic list (ul, role=list) holding UiListRows, or with `grid` a wrapping grid of UiItemCards (as many columns as fit at minCard, one on a phone, equal heights per row)",
+      "props": ["label", "grid", "minCard", "maxCols"],
+      "slots": ["default"],
+      "replaces": ["ul", "ol"]
+    },
+    "UiListRow": {
+      "source": "ui/base/UiListRow.vue",
+      "purpose": "Actionable list row: a title, a meta line of small facts, trailing actions that stay in view at every width, and an optional full-width detail",
+      "props": ["as", "muted", "card", "pad", "marker"],
+      "slots": ["lead", "title", "meta", "actions", "detail"],
+      "replaces": ["li", "table row with an actions column"]
+    },
+    "UiActionSheet": {
+      "source": "ui/base/UiActionSheet.vue",
+      "purpose": "A bottom sheet of actions over a scrim (a card's caret on a phone): title, why, 48px rows (a row with children swaps them in place with Back), Cancel",
+      "props": ["title", "description", "items"],
+      "replaces": ["div.action-sheet", "a menu opened as a sheet"]
+    },
+    "UiItemCard": {
+      "source": "ui/base/UiItemCard.vue",
+      "purpose": "One work item as a card: title, one-line context, a status state line with the age, chips, an excerpt, and its action the card's full width at its foot; a hero variant; stack, row or decision layout; `outcome` turns it into a 40px outcome row that keeps the card's height until `gone` collapses it over 200ms",
+      "props": ["as", "hero", "layout", "tone", "flat", "outcome", "gone"],
+      "slots": ["eyebrow", "title", "context", "state", "age", "chips", "excerpt", "detail", "footer", "menu", "outcome"],
+      "replaces": ["li.card", "div.card with an action row"]
+    },
+    "UiLinkAction": {
+      "source": "ui/base/UiLinkAction.vue",
+      "purpose": "One link in a run of them (a page's review links): accent text, no glyph for a view that opens over the page, the external mark for an address that leaves, a count or state as a small badge after the label; 28px on a desktop, a 44px list row with a trailing chevron on a phone",
+      "props": ["href", "badge", "badgeTone", "busy", "disabled"],
+      "events": ["click"],
+      "replaces": ["a.review-link", "UiChip used as a link"]
+    },
+    "UiModalHead": {
+      "source": "ui/base/UiModalHead.vue",
+      "purpose": "What a view inside a UiModal says in the modal's own header: its `title`, `subtitle` and `head` (decisions) slots are drawn by the modal round it, and `footer` in its pinned footer while `footer` is true; draws nothing where it stands",
+      "props": ["label", "footer", "compact"],
+      "slots": ["title", "subtitle", "head", "footer"],
+      "replaces": ["a title card repeated under a generic modal title"]
+    },
+    "UiQuote": {
+      "source": "ui/base/UiQuote.vue",
+      "purpose": "A quoted passage in a quiet --box-bg box at 13/18: an optional muted `cite` line above it, the passage clamped to `lines` (whole text kept in the DOM), `mono` for a code or log line at 12/18, and one small `trail` control at its right (a toggle)",
+      "props": ["cite", "lines", "mono"],
+      "slots": ["default", "cite", "trail"],
+      "replaces": ["blockquote", "div.quote"]
+    },
+    "UiDecisionStack": {
+      "source": "ui/base/UiDecisionStack.vue",
+      "purpose": "A card's decision column: the primary first, at most one `secondary`, a `link` (Look closer) last, full width at 32 and 6 apart on a desktop; on a phone the primary is 44 and the secondary and the link share one 44 row",
+      "props": [],
+      "slots": ["default", "secondary", "link"],
+      "replaces": ["div.decisions"]
+    },
+    "UiSkeleton": {
+      "source": "ui/base/UiSkeleton.vue",
+      "purpose": "Placeholder bar where text or a control will be while it loads (hidden from assistive technology)",
+      "props": ["width", "size"],
+      "replaces": ["span.skeleton", "spinner sentence in place of rows"]
     }
   }
 }

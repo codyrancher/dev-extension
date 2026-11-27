@@ -186,7 +186,9 @@ function isTurnStart(entry) {
  * @returns {''|'scheduled'|'auto-continuation'|'peer'|'idle-notice'}
  */
 export function metaTurnStart(entry) {
-  if (entry?.type !== 'user' || entry.isMeta !== true || entry.promptSource !== 'system') {
+  // `promptSource: system` on most; a peer's message delivered between turns carries only its
+  // `origin` (2.1.332).
+  if (entry?.type !== 'user' || entry.isMeta !== true || (entry.promptSource !== 'system' && !entry.origin?.kind)) {
     return '';
   }
   const kind = String(entry.origin?.kind || '');
@@ -198,7 +200,7 @@ export function metaTurnStart(entry) {
   if (kind === 'auto-continuation' || /^Your claude\.ai usage limit has reset/i.test(said)) {
     return 'auto-continuation';
   }
-  if (kind === 'peer' || /^Another Claude session sent a message/i.test(said)) {
+  if (kind === 'peer' || kind === 'coordinator' || /^Another Claude session sent a message/i.test(said) || /^\s*<(agent-message|cross-session-message|teammate-message)\b/.test(said)) {
     return 'peer';
   }
   if (/^\[Cross-session idle notice\]/.test(said)) {
@@ -1205,8 +1207,18 @@ function isCliPrompt(entry) {
  * @returns {boolean}
  */
 export function isCliText(text) {
-  return /^\s*<(task-notification|system-reminder)>/.test(String(text || ''));
+  return MODEL_ONLY.test(String(text || ''));
 }
+
+/**
+ * What is addressed to the model rather than said by the person: a background task's notice, a
+ * system reminder, and a message from another agent or session - `<agent-message from="…">`, which
+ * claude delivers as a queued prompt, `<cross-session-message>`, `<teammate-message>` - with the
+ * prefix claude writes in front of one it delivers between turns. The queue lists these like
+ * anything typed, and a list that drew them drew another agent's report as "You · in Claude's
+ * queue" (2026-11-26).
+ */
+export const MODEL_ONLY = /^\s*(?:Another Claude session sent a message:\s*)?<(task-notification|system-reminder|agent-message|cross-session-message|teammate-message)\b/;
 
 /**
  * Every record of a prompt having reached claude, oldest first.
@@ -1225,7 +1237,11 @@ export function promptRecords(entries, hook, queue = [], now = Date.now()) {
     const at = Date.parse(entry.timestamp || '') || 0;
 
     if (entry.type === 'queue-operation' && entry.operation === 'enqueue') {
-      records.push({ key: promptKey(entry.content), at });
+      // Another agent's message, a task's notice: queued like anything typed, and no record that
+      // something the person sent has landed (the order pass below would retire their copy with it).
+      if (!isCliText(entry.content)) {
+        records.push({ key: promptKey(entry.content), at });
+      }
     } else if (entry.type === 'attachment' && entry.attachment?.type === 'queued_command' && !['peer', 'coordinator'].includes(String(entry.attachment.origin?.kind || ''))) {
       // Another session's message or a coordinator's is not one of the person's arriving.
       records.push({ key: promptKey(entry.attachment.prompt), at });
@@ -1417,5 +1433,36 @@ export function toolGroup(rows) {
     failed,
     running,
     images,
+  };
+}
+
+/** Up to this many subagents at work get a row each under claude's own working row. */
+export const AGENTS_EACH = 2;
+/** At most this many rows when the summary line is opened; the rest are in the subagents list. */
+export const AGENTS_OPEN = 5;
+
+/**
+ * How the subagents at work are said under claude's own working row.
+ *
+ * A row each while there are a few; past that, one line that names the first two and opens in
+ * place to a handful, with the rest left to the subagents list. One row each for every subagent
+ * filled the bottom of the history with fifteen of them, up to the composer (2026-11-27).
+ *
+ * @param {{ id: string, description?: string, last?: string }[]} agents The ones at work.
+ * @param {boolean} open Whether the summary line has been opened.
+ * @returns {{ summary: string, rows: typeof agents, more: number }} `summary` is '' while each
+ *   has a row; `more` is how many an opened line leaves out.
+ */
+export function workingAgentsLine(agents, open = false) {
+  if (agents.length <= AGENTS_EACH) {
+    return { summary: '', rows: agents, more: 0 };
+  }
+
+  const names = agents.slice(0, 2).map((a) => a.description || 'A subagent');
+
+  return {
+    summary: `${ agents.length } subagents working · ${ names.join(', ') }, …`,
+    rows:    open ? agents.slice(0, AGENTS_OPEN) : [],
+    more:    open ? Math.max(0, agents.length - AGENTS_OPEN) : 0,
   };
 }

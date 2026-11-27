@@ -275,7 +275,7 @@ type Worth = (rule: string) => number;
  */
 const FIX_NEEDS: Record<string, { needs: string; why: string; rule: string }> = {
   feedback: {
-    needs: 'Answer the review comments',
+    needs: 'Address the review feedback',
     why:   'reviewers asked for changes and nothing has gone back yet',
     rule:  'fix-feedback',
   },

@@ -15,7 +15,7 @@ import {
 } from '../tools';
 import { DEFAULT_LEASE_MINUTES } from '../config/constants';
 import {
-  Card, Row, Section, Stack, UiBadge, UiButton, UiChip, UiFacts, UiIcon, UiLink, UiModal, UiText,
+  Card, Row, Section, Stack, UiBadge, UiButton, UiFacts, UiLink, UiLinkAction, UiModal, UiText,
 } from '../ui';
 import {
   previewState, shareWorkspace, rebuildPreview, removePreview, retargetPreview, preferredShareHost, agentShares,
@@ -33,7 +33,7 @@ export default {
   name: 'WorkspaceTools',
 
   components: {
-    Card, Row, Section, Stack, UiBadge, UiButton, UiChip, UiFacts, UiIcon, UiLink, UiModal, UiText,
+    Card, Row, Section, Stack, UiBadge, UiButton, UiFacts, UiLink, UiLinkAction, UiModal, UiText,
   },
 
   props: {
@@ -180,6 +180,9 @@ export default {
         what:   'Static builds of this branch - its dashboard and its Storybook, and any an agent made - served on public addresses.',
         up:     shared > 0,
         state:  building ? 'building' : shared ? `${ shared } shared` : 'none shared',
+        // ── workspace design ── the link's badge: how many are shared, or that one is building; none says nothing.
+        badge:    building ? 'building' : shared || '',
+        building,
         shares: true,
       };
     },
@@ -671,39 +674,17 @@ export default {
     the page for what it does unseen - the dev server released when the stage goes idle - and its
     view below still opens on the share list.
   -->
-  <UiChip
-    size="sm"
-    subtle
-    :selected="sharesEntry.up"
+  <!-- ── workspace design ── one of the page's review links: no glyph (it opens over the page), the count as a badge. -->
+  <UiLinkAction
     :title="sharesEntry.what"
+    :badge="sharesEntry.badge"
+    :badge-tone="sharesEntry.building ? 'working' : 'default'"
+    :busy="!!shareBusy"
     data-testid="dev-for-review-share"
     @click="openEntry(sharesEntry)"
   >
-    <UiIcon
-      :name="sharesEntry.icon"
-      size="xs"
-    />
-    <UiText size="xs">
-      Static site
-    </UiText>
-    <UiText
-      size="xs"
-      tone="muted"
-    >
-      {{ sharesEntry.state }}
-    </UiText>
-    <UiIcon
-      v-if="shareBusy"
-      name="icon-spinner"
-      spin
-      size="xs"
-    />
-    <UiIcon
-      v-else
-      name="icon-chevron-right"
-      size="xs"
-    />
-  </UiChip>
+    Static site
+  </UiLinkAction>
 
   <!--
     One thing, and what can be done to it. The actions are full buttons here rather than the

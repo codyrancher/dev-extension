@@ -23,6 +23,7 @@ import {
 } from '../reviews';
 import { threads as railThreads, renderBody, assetUrls } from '../workspace-rail';
 import { reviewWords, threadStates, reviewThreadRoots } from './pr/pr-view.mjs';
+import { requireSetup } from '../setup-status';
 import {
   openDiscussions, rememberDiscussion, forgetDiscussion
 } from '../open-discussions';
@@ -192,7 +193,11 @@ export default {
       });
     },
 
-    setDiscussing(key, open) {
+    async setDiscussing(key, open) {
+      // A new discussion is a conversation with the coding agent; one it had before is only opened again.
+      if (open && !this.sessions[key] && !await requireSetup(['agent'], 'Discussing a thread starts a conversation with your coding agent.')) {
+        return;
+      }
       this.discussing = { ...this.discussing, [key]: open };
       if (open) {
         rememberDiscussion(this.repo, this.pr, key, this.sessions[key] || '');

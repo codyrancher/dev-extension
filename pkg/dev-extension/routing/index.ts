@@ -17,6 +17,14 @@ import Tools from '../pages/Tools.vue';
 import Focus from '../pages/Focus.vue';
 import Settings from '../pages/Settings.vue';
 import Agents from '../pages/Agents.vue';
+// ── My Work: the landing route ──
+import { HOME_PAGE, HOME_ROUTE } from '../config/constants';
+import Home from '../pages/Home.vue';
+// ── end My Work landing route ──
+// ── onboarding: the setup page ──
+import { SETUP_PAGE, SETUP_ROUTE } from '../config/constants';
+import Setup from '../pages/Setup.vue';
+// ── end onboarding ──
 
 const devMeta = { product: DEV_PRODUCT, cluster: BLANK_CLUSTER };
 
@@ -105,6 +113,19 @@ const devRoutes: PluginRouteRecordRaw[] = [
         {
           name: STRATA_LABEL_ROUTE, path: `${ STRATA_LABEL_PAGE }/:id`, component: StrataLabel, meta: devMeta
         },
+        // ── My Work: the landing route ──
+        // Where pressing Dev arrives: it sends an admin with setup to finish to the setup page, and
+        // everyone else to My Work or their last workspace, as they chose (pages/Home.vue).
+        {
+          name: HOME_ROUTE, path: HOME_PAGE, component: Home, meta: devMeta
+        },
+        // ── end My Work landing route ──
+        // ── onboarding: the setup page ──
+        // Setting Dev up on this Rancher, who can use it, and each person's connections (install-onboarding 3.3).
+        {
+          name: SETUP_ROUTE, path: SETUP_PAGE, component: Setup, meta: devMeta
+        },
+        // ── end onboarding ──
       ],
     }
   }

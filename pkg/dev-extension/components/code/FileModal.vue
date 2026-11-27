@@ -20,7 +20,7 @@ import {
   onMounted, nextTick, ref, watch
 } from 'vue';
 import CodeView from './CodeView.vue';
-import DevModal from '../DevModal.vue';
+import { UiModal as DevModal } from '../../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
 import { Box, UiCode, UiText } from '../../ui';
 import { fromText, fromFileWithPatch } from './rows';
 import type { CodeRow } from './rows';

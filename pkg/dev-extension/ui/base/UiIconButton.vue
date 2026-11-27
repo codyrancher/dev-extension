@@ -25,10 +25,27 @@ export default {
       default: '',
     },
 
+    /** `bar`: a control in a page's top bar, 34px on a desktop and a 44px touch target on a phone. */
     size: {
       type:      String,
       default:   'md',
-      validator: (v) => ['sm', 'md', 'lg'].includes(v),
+      validator: (v) => ['sm', 'md', 'lg', 'bar'].includes(v),
+    },
+
+    /** A small count on the button's corner, inside its target: '' or 0 draws none. Say the count in `ariaLabel` too. */
+    badge: {
+      type:    [String, Number],
+      default: '',
+    },
+
+    /**
+     * The badge's tone: `error` when something is broken, `attention` for something to do, `neutral` for news only.
+     * Its text, not its color, is the count.
+     */
+    badgeTone: {
+      type:      String,
+      default:   'attention',
+      validator: (v) => ['error', 'attention', 'accent', 'neutral'].includes(v),
     },
 
     tone: {
@@ -84,6 +101,12 @@ export default {
       :class="`icon ${ icon }`"
     />
     <slot v-else />
+    <span
+      v-if="badge !== '' && badge !== 0"
+      class="ui-icon-btn__badge"
+      :class="`ui-icon-btn__badge--${ badgeTone }`"
+      aria-hidden="true"
+    >{{ badge }}</span>
   </component>
 </template>
 
@@ -109,9 +132,38 @@ export default {
     display: block;
   }
 
-  &--sm { width: 22px; height: 22px; font-size: 12px; .icon { font-size: 12px; } --ui-icon-btn-inset: 5px; }
+  // ── workspace design ── 24, the smallest target WCAG 2.2 allows (2.5.8); it was 22.
+  &--sm { width: 24px; height: 24px; font-size: 12px; .icon { font-size: 12px; } --ui-icon-btn-inset: 6px; }
   &--md { width: 28px; height: 28px; font-size: 14px; .icon { font-size: 14px; } --ui-icon-btn-inset: 7px; }
   &--lg { width: 34px; height: 34px; font-size: 16px; .icon { font-size: 16px; } --ui-icon-btn-inset: 9px; }
+  &--bar { width: 34px; height: 34px; font-size: 18px; .icon { font-size: 18px; } --ui-icon-btn-inset: 8px; }
+
+  @media (max-width: 760px) {
+    &--bar { width: 44px; height: 44px; }
+  }
+
+  position: relative;
+
+  &__badge {
+    position:      absolute;
+    top:           1px;
+    right:         1px;
+    min-width:     16px;
+    height:        16px;
+    padding:       0 4px;
+    border-radius: 8px;
+    font-size:     var(--dev-font-xs);
+    font-weight:   700;
+    line-height:   var(--dev-font-xs-lh);
+    text-align:    center;
+    box-sizing:    border-box;
+    pointer-events: none;
+
+    &--error     { background: var(--dev-badge-error-bg); color: var(--dev-badge-error-text); }
+    &--attention { background: var(--dev-badge-attention-bg); color: var(--dev-badge-attention-text); }
+    &--accent    { background: var(--dev-accent); color: var(--dev-on-accent); }
+    &--neutral   { background: var(--dev-badge-neutral-bg); color: var(--dev-badge-neutral-text); }
+  }
 
   &--bleed:first-child { margin-left: calc(-1 * var(--ui-icon-btn-inset)); }
   &--bleed:last-child  { margin-right: calc(-1 * var(--ui-icon-btn-inset)); }

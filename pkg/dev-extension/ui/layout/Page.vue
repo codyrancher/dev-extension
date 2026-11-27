@@ -23,6 +23,23 @@ export default {
       type:    Boolean,
       default: false,
     },
+    /**
+     * `content`: the page is one column of at most `--dev-content-max` (1200px), left-aligned at the
+     * inset beside the sidebar and never centered (the desktop audit's §1, 2026-11-27). `full`: edge to edge.
+     */
+    width: {
+      type:      String,
+      default:   'full',
+      validator: (v) => ['full', 'content'].includes(v),
+    },
+    /**
+     * A page of boxed card widgets (My Work): on a phone each boxed section gives up its side padding and
+     * side borders, so the page's own inset is the only one and a card is the screen less 10px a side.
+     */
+    cards: {
+      type:    Boolean,
+      default: false,
+    },
   },
 };
 </script>
@@ -30,7 +47,7 @@ export default {
 <template>
   <div
     class="dev-page ui-page"
-    :class="{ 'ui-page--fill': fill }"
+    :class="{ 'ui-page--fill': fill, 'ui-page--content': width === 'content', 'ui-page--cards': cards }"
   >
     <PageHeader
       :title="title"
@@ -63,6 +80,11 @@ export default {
     height:     100%;
     min-height: 0;
   }
+
+  /* Each of the page's blocks, its header included, stops at the column's width; nothing centers them. */
+  &--content > * {
+    max-width: var(--dev-content-max, 1200px);
+  }
 }
 
 @media (max-width: 760px) {
@@ -72,6 +94,23 @@ export default {
 
   .ui-page--fill {
     height: auto;
+  }
+
+  /*
+   * A content page's widgets on a phone (the cards-grid addendum, 2026-11-27): the page's 10px inset is
+   * the only side inset, so a card is the screen less 10px a side (370 at 390). Each boxed section keeps
+   * its header and its top and bottom room, and gives up its side padding and side borders, the same for
+   * every widget on the page.
+   */
+  .ui-page--cards :deep(.dev-section--boxed) {
+    padding-inline:     0 !important;
+    border-inline-width: 0;
+    border-radius:      0;
+  }
+
+  .ui-page--cards :deep(.dev-section--boxed > .dev-section__head--press) {
+    margin-inline:  0;
+    padding-inline: 0;
   }
 }
 </style>

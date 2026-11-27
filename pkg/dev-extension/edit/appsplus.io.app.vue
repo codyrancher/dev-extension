@@ -9,8 +9,7 @@ import ImportResourceModal from '../components/ImportResourceModal';
 import YamlEditor from '@shell/components/YamlEditor';
 import Tabbed from '@shell/components/Tabbed';
 import Tab from '@shell/components/Tabbed/Tab';
-import { Banner } from '@components/Banner';
-import { RcButton } from '@components/RcButton';
+import { UiBanner as Banner, UiButton as RcButton } from '../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
 import { DEFAULT_CLUSTER_TEMPLATE } from '../config/cluster-template';
 import {
   requiredValues, appVariables, undeclaredWarnings, referencedVariables, DOCUMENTED_VALUES, BUILT_IN_VALUES

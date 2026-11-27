@@ -58,6 +58,10 @@ import { useStore } from 'vuex';
 import { priorityQueue, rankInputs } from '../priority';
 import type { PriorityItem } from '../priority';
 import { listAllWorkspaces, currentOwner, workspaceProxyUrl } from '../api';
+// ── onboarding: the just-in-time setup gate, and the status chip ──
+import { requireSetup } from '../setup-status';
+import InboxBell from '../components/InboxBell.vue';
+// ── end onboarding ──
 import type { DevWorkspace } from '../api';
 import { listRanchers, deleteRancherInstance } from '../ranchers';
 import {
@@ -581,7 +585,7 @@ async function actOnRow(row: DockRow, action: string) {
       const ws = spaces.value.find((entry) => entry.name === row.id);
 
       if (ws?.state !== 'running') {
-        say('Start the dev server first; then this opens the running build.');
+        refuse('Start the dev server first; then this opens the running build.');
       } else {
         window.open(workspaceProxyUrl(ws.name, ws.port, ws.scheme), '_blank', 'noopener');
       }
@@ -874,7 +878,7 @@ async function openChatOn(task: FocusTask | null): Promise<string> {
   const where = await conversationFor(task).catch(() => ({ id: '', workspace: '' }));
 
   if (!where.id) {
-    say('Nothing here can hold a conversation yet.');
+    refuse('Nothing here can hold a conversation yet.');
 
     return '';
   }
@@ -1552,14 +1556,21 @@ function remember(ops: PrefsOp[]): Promise<void> {
   });
 }
 
+// ── notifications: an outcome is a toast (six seconds, paused on hover, one at a time: UiToast's rules); a refusal or
+// a failure is `refuse`, an error kept in place above the deck until the next action or the person closes it ──
+/** Counts each notice, so the same words said twice are a new toast. */
+const noticeSeq = ref(0);
+
 function say(message: string) {
   notice.value = message;
-  setTimeout(() => {
-    if (notice.value === message) {
-      notice.value = '';
-    }
-  }, 3200);
+  noticeSeq.value++;
 }
+
+/** What could not be done, said where the card is, not in a toast that goes away. */
+function refuse(message: string) {
+  error.value = message;
+}
+// ── end notifications ──
 
 /**
  * Pin, or put it back.
@@ -1660,7 +1671,7 @@ async function runStage(task: FocusTask, action: CardAction) {
   const status = (name ? spaceStatus.value[name] : null) as WorkspaceStatus | null;
 
   if (!name || !status) {
-    say('This card has no workspace at a stage to act on.');
+    refuse('This card has no workspace at a stage to act on.');
 
     return;
   }
@@ -1716,7 +1727,7 @@ async function runStage(task: FocusTask, action: CardAction) {
     const request = String(action.prompt || '').trim();
 
     if (!request) {
-      say('Say what should change first.');
+      refuse('Say what should change first.');
       break;
     }
     await tell('', request, true);
@@ -1828,7 +1839,7 @@ async function act({ task, action }: { task: FocusTask; action: CardAction }) {
       } else if (task.url) {
         window.open(task.url, '_blank', 'noopener');
       } else {
-        say('There is nowhere to open this: it has no workspace and no link.');
+        refuse('There is nowhere to open this: it has no workspace and no link.');
       }
     } else if (action.verb === 'ask') {
       // `askHere` answers with the conversation it put the prompt in, which is the one this card
@@ -1880,7 +1891,7 @@ function openWholeFile(task: FocusTask, value: { path: string; mark: [number, nu
   const { pr } = subjectOf(task);
 
   if (!pr || !value.path) {
-    say('There is no file behind this one to open.');
+    refuse('There is no file behind this one to open.');
 
     return;
   }
@@ -2020,6 +2031,11 @@ async function describeIt(task: FocusTask) {
 
 /** Take an issue out of the pool: assign it, then start the fix the way the Create page would. */
 async function takeIssue(task: FocusTask, issue: PoolIssue) {
+  // ── onboarding: GitHub and the coding agent, asked for here if they are not set up ──
+  if (!await requireSetup(['github', 'agent'], `Fixing #${ issue.number } needs GitHub and your coding agent.`)) {
+    return;
+  }
+  // ── end onboarding ──
   busy.value = true;
   try {
     await assignToMe(issue.repo || DEFAULT_REPO, issue.number, me.value);
@@ -2085,7 +2101,7 @@ async function openTheBuild(task: FocusTask, kind: 'dashboard' | 'storybook') {
 
     return;
   }
-  say(`Nothing is serving ${ kind === 'storybook' ? 'Storybook' : 'a build' } for this yet.`);
+  refuse(`Nothing is serving ${ kind === 'storybook' ? 'Storybook' : 'a build' } for this yet.`);
 }
 
 /** Pick up a review: the workspace, the checkout and the agent, as the Create page would. */
@@ -2093,10 +2109,15 @@ async function pickUpTheReview(task: FocusTask): Promise<string> {
   const { pr, repo } = subjectOf(task);
 
   if (!pr) {
-    say('Nothing here to review.');
+    refuse('Nothing here to review.');
 
     return '';
   }
+  // ── onboarding: the just-in-time setup gate ──
+  if (!await requireSetup(['github', 'agent'], `Reviewing #${ pr } needs GitHub and your coding agent.`)) {
+    return '';
+  }
+  // ── end onboarding ──
   const started = await startPrReview(store, { number: pr, title: task.title }, repo);
 
   say(`Review started in ${ started.workspace }.`);
@@ -2110,10 +2131,15 @@ async function pickUpTheIssue(task: FocusTask): Promise<string> {
   const { issue, repo } = subjectOf(task);
 
   if (!issue) {
-    say('Nothing here to fix.');
+    refuse('Nothing here to fix.');
 
     return '';
   }
+  // ── onboarding: the just-in-time setup gate ──
+  if (!await requireSetup(['github', 'agent'], `Fixing #${ issue } needs GitHub and your coding agent.`)) {
+    return '';
+  }
+  // ── end onboarding ──
   const started = await startIssueFix(store, { number: issue, title: task.title }, repo);
 
   say(`Fix started in ${ started.workspace }.${ started.boardError ? ` Its board status could not be set to Working: ${ started.boardError }` : '' }`);
@@ -2377,7 +2403,7 @@ async function makeWorkspaceFor(task: FocusTask) {
   } else if (verbs.includes('fix')) {
     await pickUpTheIssue(task);
   } else {
-    say('There is nothing here to make a workspace from.');
+    refuse('There is nothing here to make a workspace from.');
   }
 }
 
@@ -2729,6 +2755,7 @@ async function onChatOpen(open: boolean) {
           <template v-else-if="snoozedCount">{{ snoozedCount }} put off</template>
         </UiText>
 
+
         <Spacer />
 
         <!--
@@ -2743,6 +2770,9 @@ async function onChatOpen(open: boolean) {
           @open="openFromStatus"
           @act="({ row, action }) => actOnRow(row, action)"
         />
+        <!-- ── onboarding: the inbox, the last control on the right, as in the Dev bar this view hides ── -->
+        <InboxBell />
+        <!-- ── end onboarding ── -->
       </Row>
     </Box>
 
@@ -2826,6 +2856,20 @@ async function onChatOpen(open: boolean) {
             and the cards it is holding stay held: a busy cluster is exactly when an exec times out,
             which is the worst moment to release everything somebody set working.
           -->
+          <!-- ── notifications: what could not be done, in place above the card, until the next action or Close ── -->
+          <UiBanner
+            v-if="error"
+            color="error"
+            closable
+            role="alert"
+            data-testid="focus-error"
+            @close="error = ''"
+          >
+            <UiText size="sm">
+              {{ error }}
+            </UiText>
+          </UiBanner>
+          <!-- ── end notifications ── -->
           <UiBanner
             v-if="agents && !agents.ok"
             color="warning"
@@ -2915,25 +2959,13 @@ async function onChatOpen(open: boolean) {
       @close="whole = null"
     />
 
-    <UiToast
-      v-if="error"
-      tone="error"
-      offset="bar"
-      role="alert"
-    >
-      <UiText
-        size="sm"
-        tone="error"
-      >
-        {{ error }}
-      </UiText>
-    </UiToast>
     <Transition name="notice">
       <UiToast
         v-if="notice && !error"
+        :key="noticeSeq"
         tone="info"
         offset="bar"
-        role="status"
+        @close="notice = ''"
       >
         <UiText size="sm">
           {{ notice }}

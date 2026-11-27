@@ -51,23 +51,27 @@ export default {
   &--size-md { width: 8px;  height: 8px; }
   &--size-lg { width: 10px; height: 10px; }
 
-  &--tone-default   { background: var(--body-text); }
-  &--tone-muted     { background: var(--status-idle); }
-  &--tone-accent    { background: var(--dev-accent); }
-  &--tone-done      { background: var(--status-done); }
-  &--tone-working   { background: var(--status-working); }
-  &--tone-attention { background: var(--status-attention); }
-  &--tone-asking    { background: var(--status-asking); }
-  &--tone-waiting   { background: var(--status-waiting); }
-  &--tone-error     { background: var(--status-error); }
+  // The tone is the dot's color and its halo's (`currentColor`, see `--pulse`).
+  &--tone-default   { background: var(--body-text);        color: var(--body-text); }
+  &--tone-muted     { background: var(--status-idle);      color: var(--status-idle); }
+  &--tone-accent    { background: var(--dev-accent);       color: var(--dev-accent); }
+  &--tone-done      { background: var(--status-done);      color: var(--status-done); }
+  &--tone-working   { background: var(--status-working);   color: var(--status-working); }
+  &--tone-attention { background: var(--status-attention); color: var(--status-attention); }
+  &--tone-asking    { background: var(--status-asking);    color: var(--status-asking); }
+  &--tone-waiting   { background: var(--status-waiting);   color: var(--status-waiting); }
+  &--tone-error     { background: var(--status-error);     color: var(--status-error); }
 
+  // Something running: the dot stays solid and a halo breathes around it (`dev-halo`, design/tokens.css).
+  // It faded to 35% opacity before, which left a working dot at 1.7:1 on white, under the 3:1 a graphic needs.
   &--pulse {
-    animation: ui-dot-pulse 1.4s ease-in-out infinite;
+    animation: dev-halo 1.4s ease-out infinite;
   }
 }
 
-@keyframes ui-dot-pulse {
-  0%, 100% { opacity: 1; }
-  50%      { opacity: 0.35; }
+@media (prefers-reduced-motion: reduce) {
+  .ui-dot--pulse {
+    animation: none;
+  }
 }
 </style>

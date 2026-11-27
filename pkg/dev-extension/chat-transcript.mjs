@@ -16,11 +16,24 @@
 //   - an API error as an error note of its own, never as more of the reply before it: the chat
 //     read "Partial answer API Error: Connection lost mid-response…" as one bubble.
 import { splitPasted, promptTextOf, metaTurnStart } from './chat-state.mjs';
+import { elapsedText } from './subagents.mjs';
+
+/*
+ * Who the log is for.
+ *
+ * The chat shows what the person wrote, what the agent says to them, and what they must act on or
+ * know: a question, a permission, an error, a usage limit, a slash command they typed and what it
+ * printed, the agent's tool activity. What is addressed to the model - another agent's report, a
+ * background task's notice, a reminder - is never the person's message and never prose: it is
+ * hidden, or, when it is why the agent started working on its own, ONE muted line saying what it
+ * is (tone `quiet`), with its words folded under it. The person asked for exactly this after an
+ * agent's report was drawn as "You" (2026-11-26).
+ */
 
 /**
  * @typedef {{ kind: 'text'|'paste', text: string }} PromptPart
  * @typedef {{ id: string, name: string, input: unknown, result?: string, resultIsError?: boolean, images?: string[] }} ToolCall
- * @typedef {{ key: string, role: 'user'|'assistant'|'summary'|'note', text: string, tools: ToolCall[], thinking: string, images: string[], parts?: PromptPart[], at: string, tone?: 'info'|'warning'|'error', detail?: string }} TranscriptMessage
+ * @typedef {{ key: string, role: 'user'|'assistant'|'summary'|'note', text: string, tools: ToolCall[], thinking: string, images: string[], parts?: PromptPart[], at: string, tone?: 'info'|'warning'|'error'|'quiet', detail?: string }} TranscriptMessage
  */
 
 const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
@@ -52,11 +65,16 @@ export function noteFrom(text) {
  * background agent's report, a command's output).
  *
  * @param {string} text
- * @returns {{ text: string, tone?: 'info'|'warning'|'error', detail?: string } | null}
+ * @returns {{ text: string, tone?: 'info'|'warning'|'error'|'quiet', detail?: string } | null}
  */
 export function noteOf(text) {
   if (/^\[Request interrupted by user/.test(text)) {
     return { text: 'Interrupted' };
+  }
+  const peer = crossSession(text);
+
+  if (peer) {
+    return peerNote(peer.from, peer.body);
   }
   if (/^\s*<task-notification>/.test(text)) {
     const summary = tag(text, 'summary');
@@ -67,20 +85,43 @@ export function noteOf(text) {
     if (!status && (event || /^Monitor event/i.test(summary))) {
       const name = /^Monitor event:\s*"?([\s\S]*?)"?$/.exec(summary)?.[1] || summary;
 
-      return { text: short(`Monitor · ${ name }${ event ? `: ${ event }` : '' }`), tone: 'info' };
+      return { text: short(`Monitor · ${ name }${ event ? `: ${ event }` : '' }`), tone: 'quiet' };
     }
     const quoted = /Background command "([\s\S]*?)" (?:completed|failed|was stopped)/.exec(summary)?.[1] || '';
     const result = tag(text, 'result');
     const said = status || 'completed';
+    const launch = tag(text, 'tool-use-id');
+    const agent = /^Agent "([\s\S]*?)" (?:finished|failed|was stopped|stopped|completed)/.exec(summary)?.[1];
 
+    // A subagent ending: one line that points back to where it was started, where its state and its
+    // report are (SubagentLaunch.vue). The report is not said twice; a failure keeps its words here
+    // too, in case the launch is further back than the view holds.
+    if (agent) {
+      const usage = tag(text, 'usage');
+      const ms = Number(tag(usage, 'duration_ms')) || 0;
+      const tools = Number(tag(usage, 'tool_uses')) || 0;
+      const how = said === 'completed' ? 'finished' : said === 'killed' ? 'was stopped' : said;
+
+      return {
+        text:   [`${ short(agent, 80) } ${ how }`, ms && elapsedText(ms), tools && `${ tools } tool${ tools === 1 ? '' : 's' }`].filter(Boolean).join(' · '),
+        tone:   said === 'failed' ? 'warning' : 'quiet',
+        launch: launch || undefined,
+        detail: said === 'failed' ? result || undefined : undefined,
+      };
+    }
+
+    // Addressed to claude (it is how a finished task reaches it), and why it started a turn: one
+    // quiet line, with the report folded. A failure is still a failure, said as one.
     return {
       text:   `Background task ${ said }: ${ short(quoted || summary) }`,
-      tone:   said === 'failed' || said === 'killed' ? 'warning' : 'info',
+      tone:   said === 'failed' || said === 'killed' ? 'warning' : 'quiet',
       detail: result || undefined,
+      launch: launch || undefined,
     };
   }
+  // Addressed to the model, and no reason a turn started that the person needs: not drawn.
   if (/^\s*<system-reminder>/.test(text)) {
-    return { text: 'System reminder' };
+    return { text: '' };
   }
   if (/^\s*<bash-input>/.test(text)) {
     return { text: `Ran \`${ short(tag(text, 'bash-input'), 120) }\` in the terminal` };
@@ -155,17 +196,27 @@ export function promptParts(prompt) {
   return { text, images };
 }
 
-/** A message from another session (`<cross-session-message from="…">…`): who, and what. */
+/**
+ * A message from another agent or session, whichever wrapper carries it - `<agent-message
+ * from="pr-implementer">`, `<cross-session-message from="uds:…" name="…">`, `<teammate-message
+ * teammate_id="…">` - with what claude writes in front of one it delivers between turns: who, and
+ * what. Only at the start of the text: a person's message that mentions one is the person's.
+ */
 function crossSession(text) {
-  const m = /<cross-session-message\b([^>]*)>([\s\S]*?)(?:<\/cross-session-message>|$)/.exec(text);
+  const m = /^\s*(?:Another Claude session sent a message:\s*)?<(cross-session-message|agent-message|teammate-message)\b([^>]*)>([\s\S]*?)(?:<\/\1>|$)/.exec(String(text || ''));
 
   if (!m) {
     return null;
   }
-  const from = /\bfrom="([^"]*)"/.exec(m[1])?.[1] || '';
-  const name = /\bname="([^"]*)"/.exec(m[1])?.[1] || from.replace(/^uds:.*\//, '').replace(/\.sock$/, '');
+  const attr = (n) => new RegExp(`\\b${ n }="([^"]*)"`).exec(m[2])?.[1] || '';
+  const from = attr('name') || attr('from') || attr('teammate_id');
 
-  return { from: name, body: m[2].trim() };
+  return { from: from.replace(/^uds:.*\//, '').replace(/\.sock$/, ''), body: m[3].trim() };
+}
+
+/** Another agent's message to claude, as the one quiet line it is drawn as: who, with its words folded. */
+function peerNote(from, body) {
+  return { text: `Claude received a message from ${ from || 'another agent' }`, tone: 'quiet', detail: body || undefined };
 }
 
 /** What a system line says, as a note, or null for the ones that are plumbing. */
@@ -176,7 +227,7 @@ function systemNote(entry) {
   case 'local_command':
     return noteOf(said) || (said ? { text: short(said) } : null);
   case 'informational':
-    return said ? { text: said, tone: entry.level === 'warning' || entry.level === 'error' || /usage limit/i.test(said) ? 'warning' : 'info' } : null;
+    return said ? { text: said, tone: entry.level === 'warning' || entry.level === 'error' || /usage limit reached/i.test(said) ? 'warning' : 'info' } : null;
   case 'away_summary':
     return said ? { text: `Recap: ${ short(said, 300) }`, tone: 'info', detail: said.length > 300 ? said : undefined } : null;
   case 'compact_boundary': {
@@ -265,7 +316,7 @@ export function parseClaudeTranscript(lines) {
   const note = (entry, n) => {
     if (n && n.text) {
       messages.push({
-        key: entry.uuid || `${ messages.length }`, role: 'note', text: n.text, tools: [], thinking: '', images: [], at: entry.timestamp || '', ...(n.tone ? { tone: n.tone } : {}), ...(n.detail ? { detail: n.detail } : {}),
+        key: entry.uuid || `${ messages.length }`, role: 'note', text: n.text, tools: [], thinking: '', images: [], at: entry.timestamp || '', ...(n.tone ? { tone: n.tone } : {}), ...(n.detail ? { detail: n.detail } : {}), ...(n.launch ? { launch: n.launch } : {}),
       });
     }
   };
@@ -334,10 +385,11 @@ export function parseClaudeTranscript(lines) {
 
         if (peer || origin === 'peer' || origin === 'coordinator') {
           const body = peer ? peer.body : prompt;
+          const who = peer?.from || attachment.origin?.name || attachment.origin?.from || '';
 
-          note(entry, {
-            text: origin === 'coordinator' ? `From the parent agent: ${ short(body) }` : `Message from ${ peer?.from || 'another session' }: ${ short(body) }`, tone: 'info', detail: body.length > 160 ? body : undefined,
-          });
+          note(entry, origin === 'coordinator' && !peer
+            ? { text: 'Claude received instructions from the agent that started it', tone: 'quiet', detail: body || undefined }
+            : peerNote(who, body));
           continue;
         }
         // A background task's completion arrives this way too when a turn is running - the CLI
@@ -370,16 +422,16 @@ export function parseClaudeTranscript(lines) {
       const first = said.split('\n').find((l) => l.trim())?.trim() || '';
 
       if (why === 'scheduled' && first) {
-        note(entry, { text: `Woke on schedule: ${ short(first) }` });
+        note(entry, { text: `Woke on schedule: ${ short(first) }`, tone: 'quiet' });
       } else if (why === 'auto-continuation') {
-        note(entry, { text: 'Usage limit reset: continuing the task', tone: 'info' });
+        // Not drawn: the CLI's own "Usage limit reset · Continuing automatically" line, which is
+        // the person's to read, says the same thing just before it (13 of 13 in the corpus).
       } else if (why === 'peer') {
         const peer = crossSession(said);
-        const body = peer ? peer.body : said.replace(/^Another Claude session sent a message:\s*/i, '');
 
-        note(entry, { text: `Message from ${ peer?.from || 'another session' }: ${ short(body) }`, tone: 'info', detail: body.length > 160 ? body : undefined });
+        note(entry, peerNote(peer?.from || entry.origin?.name || entry.origin?.from || '', peer ? peer.body : said.replace(/^Another Claude session sent a message:\s*/i, '')));
       } else if (why === 'idle-notice') {
-        note(entry, { text: short(first.replace(/^\[Cross-session idle notice\]\s*/, ''), 200), tone: 'info' });
+        note(entry, { text: short(first.replace(/^\[Cross-session idle notice\]\s*/, ''), 200), tone: 'quiet' });
       }
       continue;
     }
@@ -428,12 +480,6 @@ export function parseClaudeTranscript(lines) {
 
       if (n !== null) {
         note(entry, n);
-        continue;
-      }
-      const peer = crossSession(text);
-
-      if (peer) {
-        note(entry, { text: `Message from ${ peer.from || 'another session' }: ${ short(peer.body) }`, tone: 'info', detail: peer.body.length > 160 ? peer.body : undefined });
         continue;
       }
       // A compact's summary arrives as a user line, because that is how it is fed back to the
@@ -510,4 +556,33 @@ export function parseClaudeTranscript(lines) {
   }
 
   return messages;
+}
+
+/**
+ * What a conversation was refused for want of: a token an integration needs, the VPN, or the shared
+ * browser's GitHub sign-in. Each is already an inbox item; the chat says it where it happened too, with
+ * a way to connect (notifications spec, criterion 20). `action` is the inbox action that opens the
+ * prompt for one that is not a stored secret.
+ */
+export const CREDENTIAL_WAITS = [
+  { re: /No Confluence token/i, service: 'confluence', label: 'a Confluence token' },
+  { re: /No Jira token/i, service: 'jira', label: 'a Jira token' },
+  { re: /No Figma (?:token|API key|key)/i, service: 'figma', label: 'a Figma key' },
+  {
+    re: /VPN (?:is )?not connected|needs? (?:the |a )?VPN|connect (?:to )?the VPN|VPN (?:login|sign[- ]in)/i, service: 'vpn', label: 'the VPN', action: 'vpn',
+  },
+  {
+    re: /signed in to GitHub\?|not signed in to GitHub|GitHub sign[- ]in (?:is )?(?:needed|required)|sign in to GitHub in the shared browser/i, service: 'github-signin', label: 'GitHub sign-in in the shared browser', action: 'github-signin',
+  },
+];
+
+/** The waits a stretch of what the agent said or a tool answered shows, each once. */
+export function credentialWaits(text) {
+  const s = String(text || '');
+
+  if (!/token|VPN|GitHub|Figma/i.test(s)) {
+    return [];
+  }
+
+  return CREDENTIAL_WAITS.filter((w) => w.re.test(s)).map(({ service, label, action }) => ({ service, label, action: action || '' }));
 }

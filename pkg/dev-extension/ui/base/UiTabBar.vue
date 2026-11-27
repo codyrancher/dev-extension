@@ -35,6 +35,16 @@ export default {
       type:    String,
       default: '',
     },
+
+    /**
+     * `sm` draws the tabs 32 tall, on the desktop control scale (24, 28, 32) that a sheet's controls keep
+     * (decision-sources.md §3.8); the default stays 36. A phone's tabs are 44 either way.
+     */
+    size: {
+      type:      String,
+      default:   '',
+      validator: (v) => ['', 'sm'].includes(v),
+    },
   },
 
   emits: ['update:modelValue'],
@@ -66,6 +76,7 @@ export default {
 <template>
   <div
     class="ui-tab-bar"
+    :class="size ? `ui-tab-bar--${ size }` : ''"
     role="tablist"
     :aria-label="ariaLabel || undefined"
   >
@@ -85,7 +96,12 @@ export default {
       @click="pick(tab.id)"
       @keydown="onKey($event, i)"
     >
-      {{ tab.label }}
+      <!-- ── workspace design ── a tab's `short` label is a phone's, where the strip is one row that scrolls. -->
+      <span :class="tab.short ? 'ui-tab-bar__label--long' : ''">{{ tab.label }}</span>
+      <span
+        v-if="tab.short"
+        class="ui-tab-bar__label--short"
+      >{{ tab.short }}</span>
       <span
         v-if="tab.count !== undefined && tab.count !== null && tab.count !== ''"
         class="ui-tab-bar__count"
@@ -111,9 +127,11 @@ export default {
   flex:          0 0 auto;
   align-items:   center;
   gap:           var(--dev-space-2);
-  min-height:    0;
+  /* ── workspace design ── 36 tall, 13/18: a tab strip is a control row, not a 32px one. */
+  min-height:    36px;
   margin-bottom: -1px;
-  padding:       var(--dev-space-3) var(--dev-space-4);
+  padding:       0 var(--dev-space-4);
+  line-height:   18px;
   border:        0;
   border-bottom: 2px solid transparent;
   background:    transparent;
@@ -149,17 +167,34 @@ export default {
   line-height:   18px;
   text-align:    center;
 
-  &--error     { background: color-mix(in srgb, var(--status-error) 22%, transparent); color: var(--status-error); }
-  &--attention { background: color-mix(in srgb, var(--status-attention) 22%, transparent); color: var(--status-attention); }
-  &--done      { background: color-mix(in srgb, var(--status-done) 22%, transparent); color: var(--status-done); }
+  // A status color on an opaque fill of itself, as a badge is drawn (design/tokens.css).
+  &--error,
+  &--attention,
+  &--done {
+    background: color-mix(in srgb, var(--ui-tab-bar-tint) var(--dev-badge-fill), var(--body-bg));
+    color:      var(--ui-tab-bar-tint);
+  }
+
+  &--error     { --ui-tab-bar-tint: var(--status-error); }
+  &--attention { --ui-tab-bar-tint: var(--status-attention); }
+  &--done      { --ui-tab-bar-tint: var(--status-done); }
 }
 
+.ui-tab-bar__label--short { display: none; }
+
+// `size="sm"`: 32 tall on a desktop (the media rule below makes every tab 44 on a phone).
+.ui-tab-bar--sm .ui-tab-bar__tab { min-height: 32px; }
+
 @media (max-width: 760px) {
-  // On a phone the tabs wrap rather than scroll: a strip that scrolled sideways put the last tab off
-  // the screen with nothing to say it was there.
-  .ui-tab-bar { flex-wrap: wrap; overflow-x: visible; }
+  // ── workspace design ── On a phone the strip is one row that scrolls inside itself, with the short
+  // labels ("Files", not "Files changed"), so four tabs fit 390px and none wraps to a second row alone.
+  .ui-tab-bar { flex-wrap: nowrap; overflow-x: auto; }
+
+  .ui-tab-bar__label--long { display: none; }
+  .ui-tab-bar__label--short { display: inline; }
 
   // A tab is a finger's width tall on a phone.
-  .ui-tab-bar__tab { min-height: 40px; }
+  .ui-tab-bar__tab { min-height: 44px; padding: 0 var(--dev-space-4); }
+  .ui-tab-bar--sm .ui-tab-bar__tab { min-height: 44px; }
 }
 </style>

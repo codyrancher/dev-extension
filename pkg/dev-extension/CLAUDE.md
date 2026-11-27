@@ -67,8 +67,9 @@ seven.
 | `agent-seed/` | `node scripts/gen-agent-seed.mjs` | `agent-seed.generated.ts` |
 | `cards/` | `node scripts/gen-cards.mjs` | `cards.generated.ts` |
 | `certs/control.mjs` | `node scripts/gen-certs.mjs` | `certs.generated.ts` |
+| `announcements/` | `node scripts/gen-announcements.mjs` | `announcements.generated.ts` |
 
-The first four take `--check`, which writes nothing and fails when the committed file is stale; the
+The first four, and announcements, take `--check`, which writes nothing and fails when the committed file is stale; the
 tests run it.
 
 The three services are packed by `scripts/server-bundle.mjs`, which pastes each local module into the
@@ -117,6 +118,27 @@ methods, which Chrome refuses ("Illegal invocation") and node allows (refactor-p
 - A page change is checked in Chrome, first showing the changed view with real content in it: in a live
   tab of your own once the slot serves your build (below), else after the owner ships it, so say what you
   could not check. Services and the seed are never live: they change by shipping.
+
+## A page writes only on a person's visit (`visit-gate.mjs`)
+
+Opening a workspace page used to POST `prepare` (which starts its pod), `presence` and `status/refresh`,
+and PATCH the person's preferences (the seen mark), so every capture of a workspace started pods and wrote
+presence as the person; and every page load in a fresh context minted the agent credential (a token and a
+rewritten Secret, `ensureAgentCredential`). Those writes, the start of a stopped workspace, the dev server's
+idle stop and the unforced credential mint now wait for `pageVisit()`: a tab in view that has had a real pointer or key press (or arrived by one, through
+`navigator.userActivation`), and that nothing marked as automation. Until then the page draws from reads.
+- **Mark every automated tab.** A tab driven over CDP reports focus and no `navigator.webdriver`, and its
+  synthesized clicks count as presses, so only the marker tells it apart. Any one of: `window.__devAutomation
+  = true` before the page's scripts (`Page.addScriptToEvaluateOnNewDocument`), `sessionStorage['dev.automation']
+  = '1'`, or `?dev-automation=1` on the address (kept for the tab). With it, nothing the tab does opens the
+  gate. `e2e/lib/cdp-driver.mjs` sets it for every e2e and visual-parity tab; a spec that needs a visit
+  deletes it. A headless or WebDriver browser counts as marked.
+- `window.__devVisit` says `{ open, reason, automation, pressed }` in a live tab.
+- A new write a page makes by itself on load goes behind `pageVisit().onVisit(...)` too;
+  `tests/visit-gate.test.mjs` holds the four above and the mint to it. A write a person presses for needs
+  nothing (a forced mint, the panel opened by hand, is the person's).
+- Rancher's own `PUT /v1/userpreferences` on every load is stock (the cluster explorer does it too) and not
+  Dev's to gate.
 
 ## UI changes: component library & visual verification
 
@@ -231,6 +253,19 @@ for two seconds after a key or click; the badge reads "Live ↻" while a wait la
 measure** in your own live tab, or it reloads under you when the next save lands. The Dev dropdown's Live section
 (`LiveMenu.vue`, admins only) says `#n ready` while a reload waits (its Reload goes now), switches a tab to live,
 opens a live tab and goes back to stable. It starts and stops nothing.
+
+**Announcements** are how a release tells people something (the notifications work, 2026-11-27): short files in
+`pkg/dev-extension/announcements/`, shipped with the release that makes them true, and shown only as "For your
+information" items in the bell's inbox. Never a banner, never a modal. When a release changes something people will
+notice, the agent shipping it adds one, in the same commit:
+- **One file**, `announcements/<yyyy-mm-dd>-<slug>.md`, with front matter `id` (a lowercase word with dashes that never
+  changes: dismissals are kept against it), `title` (one sentence), `since` (the version this release ships, which is
+  the one the Ship checklist bumps to), and optionally `until` (a date after which it shows nowhere), `audience`
+  (`everyone` or `admins`, ignored while Dev has one person) and `action` (`Label -> <route name>`).
+- **A body** of one to three short paragraphs: what changed and what it means for the person, in plain words.
+- **At most one per release.** The release's own "Dev <v> is installed / What changed" item is automatic and shows that
+  announcement's text under "What changed". Run `node scripts/gen-announcements.mjs`; it refuses a second file with the
+  same `since`, a bad name or missing fields, and `--check` fails on a stale generated file.
 
 **Ship** is the owner's, and only when the person asks for it: there is no Ship button. Follow the release checklist
 in order, and stop at the first step that fails: rebase on origin/main, every generator with nothing stale, the

@@ -1,7 +1,7 @@
 <script>
 import ResourceTabs from '@shell/components/form/ResourceTabs';
 import Tab from '@shell/components/Tabbed/Tab';
-import { Banner } from '@components/Banner';
+import { UiBanner as Banner } from '../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
 import {
   FLEET_BUNDLE, FLEET_BUNDLE_DEPLOYMENT, APP, PROVISIONING_CLUSTER, REGISTRATION_TOKEN, steveType
 } from '../config/types';

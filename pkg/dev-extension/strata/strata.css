@@ -13,28 +13,8 @@
   --strata-code-bg:  color-mix(in srgb, var(--body-text) 6%, var(--body-bg));
   --strata-quote-bg: color-mix(in srgb, var(--body-text) 4%, var(--body-bg));
 
-  /* Code colours, GitHub's in each theme: they read on these grounds. */
-  --hl-text:    var(--body-text);
-  --hl-comment: #59636e;
-  --hl-keyword: #cf222e;
-  --hl-string:  #0a3069;
-  --hl-number:  #0550ae;
-  --hl-title:   #8250df;
-  --hl-attr:    #953800;
-  --hl-meta:    #116329;
-
   color:         var(--body-text);
   overflow-wrap: anywhere;
-}
-
-body.theme-dark .strata-rich {
-  --hl-comment: #9ea7b3;
-  --hl-keyword: #ff7b72;
-  --hl-string:  #a5d6ff;
-  --hl-number:  #79c0ff;
-  --hl-title:   #d2a8ff;
-  --hl-attr:    #ffa657;
-  --hl-meta:    #7ee787;
 }
 
 .strata-rich p { margin: 0; }
@@ -59,7 +39,7 @@ body.theme-dark .strata-rich {
   border:        1px solid var(--border);
   border-radius: var(--r-sm);
   background:    var(--strata-code-bg);
-  color:         var(--hl-text);
+  color:         var(--dev-code-text);
   line-height:   1.4;
   white-space:   pre;
 }
@@ -244,14 +224,16 @@ body.theme-dark .strata-rich {
 }
 
 /* Highlighted code */
-.strata-rich .hljs-comment, .strata-rich .hljs-quote { color: var(--hl-comment); font-style: italic; }
-.strata-rich .hljs-keyword, .strata-rich .hljs-selector-tag, .strata-rich .hljs-literal, .strata-rich .hljs-doctag { color: var(--hl-keyword); }
-.strata-rich .hljs-string, .strata-rich .hljs-regexp, .strata-rich .hljs-addition { color: var(--hl-string); }
-.strata-rich .hljs-number, .strata-rich .hljs-symbol, .strata-rich .hljs-bullet, .strata-rich .hljs-variable, .strata-rich .hljs-template-variable { color: var(--hl-number); }
-.strata-rich .hljs-title, .strata-rich .hljs-section, .strata-rich .hljs-title\.function_, .strata-rich .hljs-title\.class_ { color: var(--hl-title); }
-.strata-rich .hljs-attr, .strata-rich .hljs-attribute, .strata-rich .hljs-built_in, .strata-rich .hljs-type, .strata-rich .hljs-params { color: var(--hl-attr); }
-.strata-rich .hljs-meta, .strata-rich .hljs-name, .strata-rich .hljs-tag, .strata-rich .hljs-selector-class, .strata-rich .hljs-selector-id { color: var(--hl-meta); }
-.strata-rich .hljs-deletion { color: var(--error); }
+/* Code in the one syntax palette (design/code-tokens.css): the same class-to-token mapping as components/hljs-theme.scss. */
+.strata-rich .hljs-comment, .strata-rich .hljs-quote { color: var(--dev-code-comment); font-style: italic; }
+.strata-rich .hljs-keyword, .strata-rich .hljs-selector-tag, .strata-rich .hljs-doctag, .strata-rich .hljs-section { color: var(--dev-code-keyword); }
+.strata-rich .hljs-string, .strata-rich .hljs-regexp, .strata-rich .hljs-template-variable { color: var(--dev-code-string); }
+.strata-rich .hljs-number, .strata-rich .hljs-literal, .strata-rich .hljs-symbol, .strata-rich .hljs-bullet, .strata-rich .hljs-link { color: var(--dev-code-number); }
+.strata-rich .hljs-title, .strata-rich .hljs-name, .strata-rich .hljs-type, .strata-rich .hljs-built_in, .strata-rich .hljs-selector-id, .strata-rich .hljs-selector-class { color: var(--dev-code-title); }
+.strata-rich .hljs-variable, .strata-rich .hljs-attribute, .strata-rich .hljs-property, .strata-rich .hljs-params, .strata-rich .hljs-tag { color: var(--dev-code-attr); }
+.strata-rich .hljs-meta, .strata-rich .hljs-attr { color: var(--dev-code-meta); }
+.strata-rich .hljs-addition { color: var(--dev-code-add-ink); }
+.strata-rich .hljs-deletion { color: var(--dev-code-del-ink); }
 .strata-rich .hljs-emphasis { font-style: italic; }
 .strata-rich .hljs-strong { font-weight: 600; }
 

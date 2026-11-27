@@ -1,6 +1,12 @@
 <script>
 // Horizontal progress stepper with numbered/checked circular nodes, connecting lines,
-// active/done/repeated/selected states, optional round badge, and per-step corner action slot.
+// active/done/repeated/selected states, optional round badge, and per-step action slot.
+//
+// ── workspace design (2026-11-27) ── `tight` is one 32px line: each node beside its label, the lines
+// between them, the `after` slot inline after the label. The current step is said by its node and a
+// 600 label, never by an underline, which is a link's. Below 760px the stepper is one 44px line,
+// "Stage 5 of 7 · Feedback ▾", that opens the vertical list (the phone's first screen is the stage and
+// its next action, not seven rows of steps).
 export default {
   name: 'UiStepper',
 
@@ -19,70 +25,138 @@ export default {
       default: false,
     },
 
-    /** Compact density for embedded table rows. */
+    /** One 32px line: nodes beside their labels (the workspace page's stepper). */
     tight: {
       type:    Boolean,
       default: false,
     },
+
+    /** What a step is called in the phone's summary line ("Stage 5 of 7 · Feedback"). */
+    noun: {
+      type:    String,
+      default: 'Step',
+    },
   },
 
   emits: ['select'],
+
+  data() {
+    return { open: false };
+  },
+
+  computed: {
+    /** The step that is now, and its place in the list, for the phone's summary line. */
+    now() {
+      const index = this.steps.findIndex((step) => step.state === 'active');
+
+      return index >= 0 ? { index, step: this.steps[index] } : null;
+    },
+
+    summary() {
+      return this.now ? `${ this.noun } ${ this.now.index + 1 } of ${ this.steps.length }` : `${ this.steps.length } ${ this.noun.toLowerCase() }s`;
+    },
+  },
 };
 </script>
 
 <template>
-  <ol
-    class="ui-stepper"
-    :class="{ 'ui-stepper--tight': tight }"
+  <div
+    class="ui-stepper-frame"
+    :class="{ 'ui-stepper-frame--open': open }"
   >
-    <li
-      v-for="(step, index) in steps"
-      :key="step.key"
-      class="ui-stepper__step"
-      :class="{
-        'ui-stepper__step--done':     step.state === 'done',
-        'ui-stepper__step--active':   step.state === 'active',
-        'ui-stepper__step--upcoming': !step.state || step.state === 'upcoming',
-        'ui-stepper__step--repeated': step.state === 'repeated',
-        'ui-stepper__step--selected': !!step.selected,
-      }"
+    <button
+      type="button"
+      class="ui-stepper__summary"
+      :aria-expanded="open ? 'true' : 'false'"
+      @click="open = !open"
     >
-      <button
-        type="button"
-        class="ui-stepper__btn"
-        :data-step="step.key"
-        :disabled="!interactive"
-        :title="step.title || undefined"
-        @click="$emit('select', { step, index })"
-      >
-        <span class="ui-stepper__dot">
-          <i
-            v-if="step.state === 'done' || step.state === 'repeated'"
-            class="icon icon-checkmark"
-          />
-          <span v-else>{{ index + 1 }}</span>
-        </span>
-        <span class="ui-stepper__label">{{ step.label }}</span>
+      <span class="ui-stepper__summary-count">{{ summary }}</span>
+      <template v-if="now">
         <span
-          v-if="step.badge"
-          class="ui-stepper__badge"
-        >{{ step.badge }}</span>
-      </button>
-      <span
-        v-if="$slots.after"
-        class="ui-stepper__after"
+          class="ui-stepper__summary-sep"
+          aria-hidden="true"
+        >·</span>
+        <span class="ui-stepper__summary-label">{{ now.step.label }}</span>
+      </template>
+      <i
+        class="icon ui-stepper__summary-caret"
+        :class="open ? 'icon-chevron-up' : 'icon-chevron-down'"
+        aria-hidden="true"
+      />
+    </button>
+    <ol
+      class="ui-stepper"
+      :class="{ 'ui-stepper--tight': tight }"
+    >
+      <li
+        v-for="(step, index) in steps"
+        :key="step.key"
+        class="ui-stepper__step"
+        :class="{
+          'ui-stepper__step--done':     step.state === 'done',
+          'ui-stepper__step--active':   step.state === 'active',
+          'ui-stepper__step--upcoming': !step.state || step.state === 'upcoming',
+          'ui-stepper__step--repeated': step.state === 'repeated',
+          'ui-stepper__step--selected': !!step.selected,
+        }"
       >
-        <slot
-          name="after"
-          :step="step"
-          :index="index"
-        />
-      </span>
-    </li>
-  </ol>
+        <button
+          type="button"
+          class="ui-stepper__btn"
+          :data-step="step.key"
+          :disabled="!interactive"
+          :title="step.title || undefined"
+          :aria-current="step.state === 'active' ? 'step' : undefined"
+          @click="$emit('select', { step, index })"
+        >
+          <!--
+            In a tight stepper the number and the label are the dot's and the button's own words, not
+            spans of their own: the row's text then starts on the column's edge, the one rail it shares
+            with the title and the actions under it.
+          -->
+          <span class="ui-stepper__dot">
+            <i
+              v-if="step.state === 'done' || step.state === 'repeated'"
+              class="icon icon-checkmark"
+            />
+            <template v-else-if="tight">{{ index + 1 }}</template>
+            <span v-else>{{ index + 1 }}</span>
+          </span>
+          <template v-if="tight">{{ step.label }}</template>
+          <span
+            v-else
+            class="ui-stepper__label"
+          >{{ step.label }}</span>
+          <span
+            v-if="step.badge"
+            class="ui-stepper__badge"
+          >{{ step.badge }}</span>
+        </button>
+        <span
+          v-if="$slots.after"
+          class="ui-stepper__after"
+        >
+          <slot
+            name="after"
+            :step="step"
+            :index="index"
+          />
+        </span>
+      </li>
+    </ol>
+  </div>
 </template>
 
 <style lang="scss" scoped>
+.ui-stepper-frame {
+  min-width: 0;
+}
+
+/* The phone's one line; a desktop never draws it. */
+.ui-stepper__summary {
+  display: none;
+}
+
 .ui-stepper {
   display:    flex;
   list-style: none;
@@ -128,21 +202,28 @@ export default {
   cursor:         pointer;
 
   &:disabled { cursor: default; }
+
+  &:focus-visible {
+    outline:        var(--dev-focus-ring);
+    outline-offset: var(--dev-focus-offset);
+    border-radius:  var(--dev-r-ctl);
+  }
 }
 
 .ui-stepper__dot {
   display:         flex;
   align-items:     center;
   justify-content: center;
+  flex:            0 0 auto;
   width:           26px;
   height:          26px;
   border-radius:   50%;
   border:          2px solid var(--border);
   background:      var(--body-bg);
-  font-size:       12px;
+  font-size:       var(--dev-font-sm);
   font-weight:     700;
 
-  .icon { font-size: 12px; }
+  .icon { font-size: var(--dev-font-sm); }
 }
 
 .ui-stepper__step--done .ui-stepper__dot {
@@ -163,14 +244,23 @@ export default {
 }
 
 .ui-stepper__label {
-  font-size:   12px;
-  line-height: 1.3;
+  font-size:   var(--dev-font-sm);
+  line-height: var(--dev-font-sm-lh);
   text-align:  center;
 }
 
 .ui-stepper__step--done .ui-stepper__label { color: var(--input-label, var(--body-text)); }
-.ui-stepper__step--active .ui-stepper__label { color: var(--body-text); font-weight: 700; }
-.ui-stepper__step--selected .ui-stepper__label { color: var(--body-text); text-decoration: underline; text-underline-offset: 3px; }
+.ui-stepper__step--active .ui-stepper__label { color: var(--body-text); font-weight: 600; }
+
+/*
+ * A step being looked at that is not the current one: its node takes the accent ring and its label the
+ * body color. No underline anywhere: an underline is a link's, and the current step read as one.
+ */
+.ui-stepper__step--selected:not(.ui-stepper__step--active) {
+  .ui-stepper__label { color: var(--body-text); font-weight: 600; }
+  .ui-stepper__dot { box-shadow: 0 0 0 2px var(--body-bg), 0 0 0 4px var(--dev-accent); }
+}
+
 .ui-stepper__step--done .ui-stepper__btn:hover:not(:disabled) .ui-stepper__label { color: var(--body-text); }
 
 .ui-stepper__badge {
@@ -178,10 +268,9 @@ export default {
   border:         1px solid var(--status-attention);
   border-radius:  var(--r-md, var(--dev-r-ctl));
   color:          var(--status-attention);
-  font-size:      10px;
+  font-size:      var(--dev-font-xs);
+  line-height:    var(--dev-font-xs-lh);
   font-weight:    700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   white-space:    nowrap;
 }
 
@@ -201,59 +290,169 @@ export default {
   opacity: 1;
 }
 
+/* ── tight: one 32px line, each node beside its label and a line to the next ── */
 .ui-stepper--tight {
-  margin:  var(--dev-space-1) 0;
-  padding: 0;
+  align-items: center;
+  min-height:  var(--dev-control);
+  margin:      0;
+  padding:     0;
 
-  .ui-stepper__dot { width: 20px; height: 20px; font-size: 11px; }
-  .ui-stepper__step::after { top: 10px; }
-  .ui-stepper__btn { gap: var(--dev-space-2); }
-  .ui-stepper__label { font-size: 11px; }
+  .ui-stepper__step {
+    display:     flex;
+    align-items: center;
+    flex:        1 1 auto;
+    height:      var(--dev-control);
+
+    &::after {
+      position:  static;
+      flex:      1 1 auto;
+      min-width: var(--dev-space-4);
+      height:    2px;
+      margin:    0 var(--dev-space-3);
+    }
+
+    &:last-child { flex: 0 0 auto; }
+  }
+
+  .ui-stepper__btn {
+    flex-direction: row;
+    flex:           0 0 auto;
+    gap:            var(--dev-space-3);
+    width:          auto;
+    height:         var(--dev-control);
+    padding:        0;
+    font-size:      var(--dev-font-sm);
+    line-height:    var(--dev-font-sm-lh);
+    white-space:    nowrap;
+  }
+
+  /* The label is the button's own text here, so its states are the button's. */
+  .ui-stepper__step--done .ui-stepper__btn { color: var(--input-label, var(--body-text)); }
+  .ui-stepper__step--active .ui-stepper__btn,
+  .ui-stepper__step--selected .ui-stepper__btn { color: var(--body-text); font-weight: 600; }
+  .ui-stepper__step--done .ui-stepper__btn:hover:not(:disabled) { color: var(--body-text); }
+
+  .ui-stepper__dot {
+    width:     20px;
+    height:    20px;
+    font-size: var(--dev-font-xs);
+
+    .icon { font-size: var(--dev-font-xs); }
+  }
+
+  .ui-stepper__step--active .ui-stepper__dot { box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-attention) 18%, transparent); }
+
+  .ui-stepper__label {
+    white-space: nowrap;
+    text-align:  left;
+  }
+
+  /* The current step's own control (the stage pencil) sits right after its label, always shown. */
+  .ui-stepper__after {
+    position:    static;
+    display:     inline-flex;
+    align-items: center;
+    margin-left: var(--dev-space-1);
+    opacity:     1;
+  }
+
+  .ui-stepper__after:empty { display: none; }
 }
 
 @media (max-width: 760px) {
-  .ui-stepper {
+  /* One line, "Stage 5 of 7 · Feedback ▾", 44 tall; the list opens under it on demand. */
+  .ui-stepper__summary {
+    display:       flex;
+    align-items:   center;
+    gap:           var(--dev-space-3);
+    width:         100%;
+    min-height:    44px;
+    padding:       0;
+    border:        0;
+    background:    transparent;
+    color:         var(--muted);
+    font-size:     var(--dev-font-base);
+    line-height:   var(--dev-font-base-lh);
+    text-align:    left;
+    cursor:        pointer;
+
+    &:focus-visible {
+      outline:        var(--dev-focus-ring);
+      outline-offset: var(--dev-focus-offset);
+      border-radius:  var(--dev-r-ctl);
+    }
+  }
+
+  .ui-stepper__summary-label {
+    color:       var(--body-text);
+    font-weight: 600;
+    min-width:   0;
+    overflow:    hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ui-stepper__summary-caret {
+    margin-left: var(--dev-space-1);
+    color:       var(--body-text);
+  }
+
+  .ui-stepper-frame:not(.ui-stepper-frame--open) > .ui-stepper {
+    display: none;
+  }
+
+  .ui-stepper,
+  .ui-stepper--tight {
     flex-direction: column;
     align-items:    stretch;
     gap:            0;
+    margin:         0 0 var(--dev-space-2);
     padding:        0;
   }
 
-  .ui-stepper__step {
+  .ui-stepper__step,
+  .ui-stepper--tight .ui-stepper__step {
     display:        flex;
     align-items:    center;
     flex:           0 0 auto;
     width:          100%;
+    height:         auto;
     padding-bottom: 8px;
 
-    &:last-child { padding-bottom: 0; }
+    &:last-child { padding-bottom: 0; flex: 0 0 auto; }
 
     &::after {
-      top:    34px;
-      bottom: -2px;
-      left:   12px;
-      right:  auto;
-      width:  2px;
-      height: auto;
+      position: absolute;
+      top:      34px;
+      bottom:   -2px;
+      left:     12px;
+      right:    auto;
+      width:    2px;
+      height:   auto;
+      margin:   0;
+      min-width: 0;
     }
   }
 
   .ui-stepper--tight .ui-stepper__step::after {
-    top:  22px;
-    left: 9px;
+    top:  32px;
+    left: 13px;
   }
 
-  .ui-stepper__btn {
+  .ui-stepper__btn,
+  .ui-stepper--tight .ui-stepper__btn {
     flex-direction:  row;
     align-items:     center;
     justify-content: flex-start;
+    flex:            1 1 auto;
     gap:             12px;
     width:           100%;
-    min-height:      36px;
+    height:          auto;
+    min-height:      44px;
     text-align:      left;
 
     &:disabled {
-      min-height: 30px !important;
+      min-height: 36px !important;
     }
   }
 

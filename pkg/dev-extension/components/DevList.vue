@@ -23,7 +23,7 @@ import HoverCard from './HoverCard.vue';
 import CliMark from './CliMark.vue';
 import hoverCard from './hover-card';
 import {
-  Box, Row, Stack, UiBadge, UiDot, UiIcon, UiIconButton, UiInput, UiNavItem, UiSpinner, UiText,
+  Box, Row, Stack, UiDot, UiIcon, UiIconButton, UiInput, UiNavItem, UiSpinner, UiText,
 } from '../ui';
 
 // A status tone to the dot colour that matches its status text. The same palette the detail line
@@ -42,7 +42,7 @@ export default {
   name: 'DevList',
 
   components: {
-    Box, CliMark, HoverCard, NavHead, Row, Stack, UiBadge, UiDot, UiIcon, UiIconButton, UiInput, UiNavItem, UiSpinner, UiText,
+    Box, CliMark, HoverCard, NavHead, Row, Stack, UiDot, UiIcon, UiIconButton, UiInput, UiNavItem, UiSpinner, UiText,
   },
 
   mixins: [hoverCard],
@@ -417,6 +417,7 @@ export default {
           :to="renaming === row.key ? null : row.to"
           :tall="!!(row.detail || row.reserveDetail)"
           :current="row.key === current"
+          :pulse="!!row.unread"
           @click="renaming !== row.key && !row.to && $emit('select', row.key)"
           @mouseenter="showCard(row, $event)"
           @mouseleave="hideCard"
@@ -451,17 +452,24 @@ export default {
                 :size="12"
               />
               <UiText
-                :weight="row.unread ? 'bold' : (row.key === current ? 'semibold' : 'normal')"
+                :weight="row.key === current ? 'semibold' : 'normal'"
                 truncate
                 :title="row.card ? null : (row.title || row.label)"
                 @dblclick.prevent="renamable && !row.fixed && startRename(row)"
               >
                 {{ row.label }}
               </UiText>
+              <!-- The pulse says it to the eye (2026-11-27: it replaced a "new" badge); this says it aloud. -->
+              <UiText
+                v-if="row.unread"
+                sr-only
+              >
+                , something new you have not seen
+              </UiText>
             </Row>
           </template>
           <template
-            v-if="row.detail || row.unread"
+            v-if="row.detail"
             #detail
           >
             <UiText
@@ -471,14 +479,6 @@ export default {
             >
               {{ row.detail }}
             </UiText>
-            <UiBadge
-              v-if="row.unread"
-              tone="accent"
-              size="xs"
-              title="Something happened on the pull request since you last spoke on it or opened it"
-            >
-              new
-            </UiBadge>
           </template>
           <template
             v-if="isDeleting(row) || (renamable && !row.fixed && renaming !== row.key)"

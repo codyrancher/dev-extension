@@ -115,6 +115,9 @@ export class CdpPage {
     await this.send('Runtime.enable');
     await this.send('Network.enable');
     await this.send('Security.setIgnoreCertificateErrors', { ignore: true }).catch(() => {});
+    // This tab is automation: a Dev page loaded here makes none of the writes a person's visit makes
+    // (visit-gate.mjs), whatever it clicks. A spec that needs a visit deletes window.__devAutomation.
+    await this.send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__devAutomation = true;' }).catch(() => {});
     await this.setViewport(width, height, { isMobile });
 
     this.on('Runtime.exceptionThrown', (p) => {

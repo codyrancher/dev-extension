@@ -5,8 +5,6 @@
 // Every agent action here is a conversation in the agents extension - started with a prompt, or
 // a prompt queued into the newest one - so it shows in the Conversations tab and can be talked
 // to afterwards. Nothing runs an agent any other way.
-import { Banner } from '@components/Banner';
-import { RcButton } from '@components/RcButton';
 import Tab from '@shell/components/Tabbed/Tab';
 // The conversation tabs carry the agent status and the open-larger/close controls in the tab
 // header itself (see ConversationTabbed), which is why there is no ConversationHeader bar below.
@@ -18,11 +16,10 @@ import WorkspacePr from './WorkspacePr.vue';
 import WorkspaceBrowser from './WorkspaceBrowser.vue';
 import WorkspaceShare from './WorkspaceShare.vue';
 import { createApp } from 'vue';
-import DevModal from './DevModal.vue';
+// ── workspace design ── the library's own components from '../ui', never by file or from Rancher.
+import { UiModal as DevModal, UiDialog as DevDialog, UiSplitButton as SplitButton, UiBanner } from '../ui';
 import ApprovalDetails from './ApprovalDetails.vue';
 import VideoPlayer from './VideoPlayer.vue';
-import DevDialog from './DevDialog.vue';
-import SplitButton from './SplitButton.vue';
 import { CLI_CHOICES, NEW_CONVERSATION_CHOICES } from '../agent-clis.mjs';
 import NewConversationModal from './NewConversationModal.vue';
 import { focusConversation } from '../chat-focus';
@@ -32,7 +29,6 @@ import PromptEditor from './PromptEditor.vue';
 import Facts from './ui/Facts.vue';
 import Pager from './ui/Pager.vue';
 import { swipeDirection, isSwipeExcluded } from '../design/swipe-page.mjs';
-import PrButton from './pr/PrButton.vue';
 import CommentDiscussion from './pr/CommentDiscussion.vue';
 import CommentAttachments from './pr/CommentAttachments.vue';
 import Reviewers from './pr/Reviewers.vue';
@@ -49,14 +45,18 @@ import {
   stepsFor, gatherEvidence, recomposeEvidence, forgetBranch, ago, commitFiles, combinedFiles, skillsFor, skillPrompt, skillTemplate, promptVars, expandPrompt, ACTION_TEMPLATES
 } from '../workspace-rail';
 import { openConversation } from '../reviews';
+// ── onboarding: the just-in-time setup gate (setup-status.ts) ──
+import { requireSetup } from '../setup-status';
+// ── end onboarding ──
 import { stageAction, sayInWorkspace } from '../stage-actions';
-import { setTask, tickAllTasks } from '../pr-body.mjs';
+import { setTask } from '../pr-body.mjs';
 import { isProjectConversationId } from '../conversation-id.mjs';
 // Which conversation an action's prompt goes to, and what counts as a discussion rather than one
 // of the workspace's own. Pure and tested, because this has been wrong three times and each time
 // it looked like the button doing nothing. See conversation-pick.mjs.
 import { isDiscussion } from '../conversation-pick.mjs';
 import { closingRefs } from '../linked-refs.mjs';
+import { markPrReady } from '../mark-ready'; // Mark ready, shared with My Work (2026-11-27)
 import {
   listConversations, startPaneDetached, workspaceAgentStates, renameConversation, endConversation, forkConversation, createConversation,
 } from '../conversations';
@@ -65,13 +65,16 @@ import {
   prepareWorkspaceNow, workspaceSetups, setupActive, watchSetup, retrySetup
 } from '../workspace-service';
 import { everyWhileShown } from '../read-pacing.mjs';
-import WorkspaceTools from './WorkspaceTools.vue';
+import { pageVisit } from '../visit-gate.mjs'; // ── workspace design ── the page writes only on a person's visit
+
+import WorkspaceLinks from './WorkspaceLinks.vue'; // ── workspace design ── the review links, one look
 import { watchPopouts } from '../md-popout.mjs';
 import { identityOf } from '../workspace-identity.mjs';
 import {
   openDiscussions, discussionsOf, onDiscussions, rememberDiscussion as rememberOpenDiscussion, forgetDiscussion
 } from '../open-discussions';
 import { readKept, writeKept } from '../page-memory.mjs';
+import { linkOf, linkedConversation, LINK_WAIT_MS } from '../workspace-link.mjs';
 import { readTabOrder, writeTabOrder, orderedBy } from '../tab-order.mjs';
 import { readCommentStyle } from '../comment-style';
 import {
@@ -82,7 +85,7 @@ import {
   readSkill, saveSkill, readPrompts, savePromptTemplate, resetPromptTemplate
 } from '../skills';
 import {
-  markReadyForReview, describePr, setIssueStatus, prBodyNow
+  describePr, setIssueStatus, prBodyNow
 } from '../github';
 import { TRIAGE_ACTIONS, JIRA_BASE } from '../jira';
 import { TRIAGE_MOVES, jiraStageOf, actionForStatus } from '../jira-steps.mjs';
@@ -97,7 +100,8 @@ import { DEV_PRODUCT, BLANK_CLUSTER, WORKSPACES_ROUTE } from '../config/constant
 // which is not something a media query can express.
 import { NarrowMixin } from '../design/narrow';
 import {
-  Box, Card, Grid, Row, Section, Spacer, Stack, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea
+  Box, Card, Grid, Row, Section, Spacer, Stack, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea,
+  Divider, UiMenu, UiNavItem, // ── workspace design ── a phone's conversations as rows
 } from '../ui';
 
 const STATUS_MS = 15000;
@@ -161,7 +165,7 @@ export default {
   name: 'WorkspaceRail',
 
   components: {
-    Box, Card, Grid, Row, Section, Spacer, Stack, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, Banner, RcButton, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, PrButton, CommentDiscussion, CommentAttachments, Reviewers, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceTools, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, Pager,
+    Box, Card, Grid, Row, Section, Spacer, Stack, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, PromptEditor, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, Reviewers, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, Pager,
   },
 
   // Every question this rail asks goes through DevDialog (components/ask.ts). The browser's
@@ -256,6 +260,9 @@ export default {
       readying:      false,
       /** Where the pull request view opens: an index key from WorkspacePr, or '' for the top. */
       prFocus:       '',
+      /** A section or conversation an address asked for, until it has arrived (workspace-link.mjs). */
+      linkWant:      null,
+      linkUntil:     0,
       /** A box being written back, by its index, so it cannot be pressed twice. */
       // The task-box writes, one after another: see onBodyClick.
       taskWrites:    null,
@@ -698,6 +705,7 @@ export default {
       if (assigned.length) {
         return {
           label: `${ assigned.length === 1 ? 'Reviewer' : 'Reviewers' }: ${ assigned.join(', ') }`,
+          badge: assigned.length === 1 ? assigned[0] : String(assigned.length),
           tone:  '',
           title: `Assigned for review: ${ assigned.join(', ') } — click to manage reviewers`,
         };
@@ -705,6 +713,7 @@ export default {
 
       return {
         label: 'No reviewers',
+        badge: 'none',
         tone:  'attention',
         title: 'No reviewer assigned yet — click to add reviewers',
       };
@@ -781,6 +790,7 @@ export default {
 
         return {
           label: `CI ${ ci.failing } failing${ read?.flakesOnly ? ' · known flake' : '' }`,
+          badge: `${ ci.failing } failing${ read?.flakesOnly ? ' · flake' : '' }`,
           tone:  'error',
           url:   ci.failingUrl || checks,
           title: [`${ ci.failing } of ${ ci.total } checks failed${ ci.pending ? `, ${ ci.pending } still running` : '' }`, ...said].join('\n'),
@@ -788,12 +798,12 @@ export default {
       }
       if (ci.pending) {
         return {
-          label: `CI ${ ci.pending } running`, tone: 'working', url: checks, title: `${ ci.pending } of ${ ci.total } checks still running`,
+          label: `CI ${ ci.pending } running`, badge: `${ ci.pending } running`, tone: 'working', url: checks, title: `${ ci.pending } of ${ ci.total } checks still running`,
         };
       }
 
       return {
-        label: 'CI passing', tone: 'done', url: checks, title: `All ${ ci.total } checks passed`,
+        label: 'CI passing', badge: 'passing', tone: 'done', url: checks, title: `All ${ ci.total } checks passed`,
       };
     },
 
@@ -813,6 +823,7 @@ export default {
 
       return {
         label: by.length ? `Approved by ${ by.join(', ') }` : 'Approved',
+        badge: by.length > 2 ? String(by.length) : by.join(', '),
         url:   notes[0]?.url || m.url || '',
         title: said.length ? said.map((n) => `${ n.author }: ${ n.body }`).join('\n\n') : 'Approved with no message',
       };
@@ -951,6 +962,65 @@ export default {
       const rest = ordered.filter((a) => !GITHUB_VERDICTS.includes(a.run));
 
       return [...rest.slice(0, at), split, ...rest.slice(at)];
+    },
+
+    // ── workspace design ──
+    /**
+     * The row as it is drawn: one lead, the stage's next step, as the primary split, and at most two
+     * secondary buttons after it. The lead is the stage's primary when it has one, else the agent's
+     * action (the stage's work), else the first; whatever is left past two goes behind the lead's caret,
+     * so the row never grows a fourth button.
+     */
+    actionLayout() {
+      const row = this.actionRow;
+
+      if (!row.length) {
+        return { lead: null, rest: [] };
+      }
+      const primary = row.findIndex((a) => a.isPrimary);
+      const agent = row.findIndex((a) => a.ai);
+      const at = primary >= 0 ? primary : agent >= 0 ? agent : 0;
+      const lead = row[at];
+      const others = row.filter((_, i) => i !== at);
+      const rest = others.slice(0, 2);
+      const asActions = (a) => (a.split ? (a.actions || a.options.map((o) => ({
+        key: o.id, run: o.id, label: o.label, icon: o.icon
+      }))) : [a]);
+      const actions = [...asActions(lead), ...others.slice(2).flatMap(asActions)];
+      const chosen = lead.split ? lead.chosen : lead;
+
+      return {
+        lead: {
+          key:       `lead:${ lead.key }`,
+          split:     true,
+          isPrimary: true,
+          chosen,
+          value:     lead.split ? lead.value : lead.key,
+          actions,
+          options:   actions.map((a) => ({
+            id: a.key, label: a.label, icon: a.icon || (a.ai ? 'icon-ai' : ''), what: a.title || '',
+          })),
+        },
+        rest,
+      };
+    },
+
+    /** What the workspace is, at the title's right: "Fix · #19204 · issue-18062". */
+    identityLine() {
+      const kind = { fix: 'Fix', review: 'Review', jira: 'Bug' }[this.status?.kind] || '';
+      const pr = this.status?.pr ? `#${ this.status.pr }` : this.issue ? `#${ this.issue }` : '';
+
+      return [kind, pr, this.workspace?.name].filter(Boolean).join(' · ');
+    },
+    // ── end workspace design ──
+
+    /** What a pending deep link waits on, as one string a watcher hears change (workspace-link.mjs). */
+    linkProgress() {
+      if (!this.linkWant) {
+        return '';
+      }
+
+      return `${ this.evidence.map((e) => e.id).join() }|${ this.railConversations.map((c) => `${ c.id }:${ c.agent }`).join() }`;
     },
 
     /**
@@ -1194,6 +1264,10 @@ export default {
         }
       },
     },
+    // A view an address asked for (workspace-link.mjs), opened once what it names has arrived.
+    linkProgress() {
+      this.followLink();
+    },
     // ── end of the kept view ──
 
     /** An approval with words: read them once, for the approval chip's title. */
@@ -1330,6 +1404,8 @@ export default {
     // The view that was open over this workspace before a reload, open again (see the `modal` watcher).
     this.modal = readKept(`modal.${ this.workspace?.name || '' }`, 'session');
     this.prFocus = this.modal === 'pr' ? readKept(`pr-focus.${ this.workspace?.name || '' }`, 'session') : '';
+    // An address that names a view opens it over the kept one (workspace-link.mjs).
+    this.takeLink();
     if (readKept(`approval-open.${ this.workspace?.name || '' }`, 'session')) {
       // Now if the status already says which pull request, else once it does: openApproval reads that one.
       if (this.status?.pr) {
@@ -1400,6 +1476,7 @@ export default {
   },
 
   beforeUnmount() {
+    this.stopVisitWait?.();
     this.stopDiscussions?.();
     const main = document.querySelector('.dev-root .dashboard-content > main');
 
@@ -1530,7 +1607,9 @@ export default {
       // draws rather than a beat later; the PR number is already known from the cached status.
       this.restoreDiscussions();
       this.refreshEvidence();
-      this.ensureTunnel();
+      // ── workspace design ── prepare (and what a read deferred) once a person is here, never for a capture.
+      this.stopVisitWait?.();
+      this.stopVisitWait = pageVisit().onVisit(() => this.onVisited());
       await this.refreshStatus();
       // And again once the status is fresh: a column opened on a workspace whose PR was not
       // yet known had nothing to key the discussions by the first time.
@@ -1660,6 +1739,12 @@ export default {
         kept = !!sessionStorage.getItem(`dev-extension.dev-server-kept.${ this.workspace.name }`);
       } catch { /* no storage: the stop applies, which is the old behaviour */ }
 
+      // ── workspace design ── a stop is a write: not until a person is here.
+      if (!pageVisit().visited()) {
+        this.stopDeferred = true;
+
+        return;
+      }
       // Never against a person who has just started it, and never twice in one visit.
       if (kept || this.autoStopped || !this.devServer.running || this.status?.kind !== 'fix' || !idle.includes(this.status?.stage)) {
         return;
@@ -1686,6 +1771,29 @@ export default {
      * Free when the workspace's stamp says everything is in place, and never in the way: it does
      * not block the draw, and a failure is a line in the page rather than an empty page.
      */
+    // ── workspace design ──
+    /**
+     * A person is here (visit-gate.mjs): the writes the page held back go now. Preparing the
+     * workspace (which starts its pod), asking dev-api to read GitHub again, the seen mark and the
+     * stop of an idle dev server each waited, so a capture or an agent's tab never makes them.
+     */
+    onVisited() {
+      this.ensureTunnel();
+      if (this.statusDeferred) {
+        this.statusDeferred = false;
+        this.refreshStatus(true);
+      }
+      if (this.seenDeferred && this.workspace?.name) {
+        this.seenDeferred = false;
+        markSeen(this.workspace.name);
+      }
+      if (this.stopDeferred) {
+        this.stopDeferred = false;
+        this.stopForStage();
+      }
+    },
+    // ── end workspace design ──
+
     async ensureTunnel() {
       if (this.tunnelChecked || !this.workspace?.name) {
         return;
@@ -1719,9 +1827,15 @@ export default {
       this.errorTone = 'error';
     },
 
-    async refreshStatus(github = true) {
+    async refreshStatus(asked = true) {
       if (this.statusBusy) {
         return;
+      }
+      // ── workspace design ── dev-api's read of GitHub is a write (status/refresh): a visit's, not a capture's.
+      const github = asked && pageVisit().visited();
+
+      if (asked && !github) {
+        this.statusDeferred = true;
       }
       const seq = ++this.statusSeq;
 
@@ -1777,7 +1891,12 @@ export default {
       // Open and on screen is seen: what is on the pull request now is on this page. A tab in the
       // background is not somebody reading it.
       if (this.workspace?.name && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
-        markSeen(this.workspace.name);
+        // ── workspace design ── the seen mark is a prefs PATCH: only on a person's visit.
+        if (pageVisit().visited()) {
+          markSeen(this.workspace.name);
+        } else {
+          this.seenDeferred = true;
+        }
       }
       // Every call is a new read; an older one still in flight lands and is ignored. So a step
       // clicked during a read gets its own read at once rather than waiting the read out.
@@ -2048,6 +2167,68 @@ export default {
       return /\bsent to\b/i.test(this.done?.text || '') ? 'Sent' : 'Done';
     },
 
+    // ── Deep links: a view named in the address (workspace-link.mjs), for buttons elsewhere such as My Work's ──
+
+    /**
+     * Read `?open=` and `?focus=` once, on arrival: a view by name opens now (and the kept view's
+     * watchers keep it for a reload); a section or a conversation opens when it has arrived. Taken off
+     * the address either way, so a reload or a link copied from here does not open it again.
+     */
+    takeLink() {
+      const link = linkOf(this.$route?.query);
+
+      if (!link) {
+        return;
+      }
+      if (link.modal) {
+        this.modal = link.modal;
+        this.prFocus = link.prFocus || '';
+      } else {
+        this.linkWant = link;
+        this.linkUntil = Date.now() + LINK_WAIT_MS;
+        setTimeout(() => this.followLink(), LINK_WAIT_MS + 50);
+        this.followLink();
+      }
+      const query = { ...this.$route.query };
+
+      delete query.open;
+      delete query.focus;
+      this.$router.replace({ query, hash: this.$route.hash }).catch(() => {});
+    },
+
+    /** Open what a pending link names, if it is here; once its wait is over, the nearest thing there is. */
+    followLink() {
+      const want = this.linkWant;
+
+      if (!want) {
+        return;
+      }
+      const late = Date.now() >= this.linkUntil;
+
+      if (want.section) {
+        const section = this.evidence.find((e) => e.id === want.section);
+
+        if (section || late) {
+          this.linkWant = null;
+          if (section) {
+            this.openCameBack(section);
+          }
+        }
+
+        return;
+      }
+      const id = linkedConversation(this.railConversations, want.conversation, late);
+
+      if (id || late) {
+        this.linkWant = null;
+        if (id) {
+          this.showConversation(id);
+          this.popped = true;
+        }
+      }
+    },
+    // ── end of the deep links ──
+
     /** The conversation is on the page; every other view opens over it. */
     /**
      * One of "what came back", pressed.
@@ -2119,6 +2300,11 @@ export default {
      */
     async focusAsk() {
       if (!this.conversations.length) {
+        // ── onboarding: a first conversation starts the coding agent, asked for here if it is not set up ──
+        if (!await requireSetup(['agent'], 'Talking to the agent starts your coding agent.')) {
+          return;
+        }
+        // ── end onboarding ──
         this.busy = 'focusAsk';
         this.error = '';
         try {
@@ -2401,6 +2587,15 @@ export default {
       return action.skill ? this.runSkill(action.button) : this.run(action);
     },
 
+    /** ── workspace design ── Whether what a split entry offers has just finished, for its check. */
+    splitDone(entry) {
+      if (!this.done) {
+        return false;
+      }
+
+      return (entry.actions || []).some((a) => (a.skill || a.run) === this.done.key) || (entry.options || []).some((o) => o.id === this.done.key);
+    },
+
     /** Whether something a split entry offers is running now, for its spinner. */
     splitBusy(entry) {
       if (!this.busy) {
@@ -2516,7 +2711,11 @@ export default {
      * the card says which, and the column keeps it, because what is open is the person's on every
      * device and not the card's.
      */
-    setDiscussing(key, open) {
+    async setDiscussing(key, open) {
+      // A new discussion is a conversation with the coding agent; one it had before is only opened again.
+      if (open && !this.discussSession[key] && !await requireSetup(['agent'], 'Discussing a thread starts a conversation with your coding agent.')) {
+        return;
+      }
       this.discussing = { ...this.discussing, [key]: open };
       if (open) {
         this.saveDiscussion(key, this.discussSession[key] || '');
@@ -3361,6 +3560,8 @@ export default {
       this.forking = conversation.id;
       this.error = '';
       try {
+        // Not gated on setup: a fork continues a conversation whose CLI already ran, so it passed setup then,
+        // and asking again would interrupt somebody in the middle of their work.
         const forked = await forkConversation(conversation.workspace || this.workspace.name, conversation);
 
         await this.loadConversations();
@@ -3406,6 +3607,11 @@ export default {
       if (this.starting) {
         return;
       }
+      // ── onboarding: the coding agent, asked for here if it is not set up ──
+      if (!await requireSetup(['agent'], 'A new conversation starts with your coding agent.')) {
+        return;
+      }
+      // ── end onboarding ──
       this.starting = true;
       this.error = '';
       try {
@@ -3607,6 +3813,11 @@ export default {
       if (!this.issue) {
         throw new Error('This workspace is not named for an issue.');
       }
+      // ── onboarding: GitHub and the coding agent, asked for here if they are not set up ──
+      if (!await requireSetup(['github', 'agent'], `Fixing #${ this.issue } needs GitHub and your coding agent.`)) {
+        return;
+      }
+      // ── end onboarding ──
       const edited = this.prompts.startFix;
 
       let board = null;
@@ -3665,6 +3876,11 @@ export default {
       if (!await this.reviewWorthStarting(this.pr)) {
         return;
       }
+      // ── onboarding: the just-in-time setup gate ──
+      if (!await requireSetup(['github', 'agent'], `Reviewing #${ this.pr } needs GitHub and your coding agent.`)) {
+        return;
+      }
+      // ── end onboarding ──
       const editedReview = this.prompts.startReview;
 
       if (editedReview) {
@@ -3680,35 +3896,16 @@ export default {
     },
 
     async markReady() {
-      const pr = this.status?.pr;
+      // ── Mark ready, shared with My Work's Next up (mark-ready.ts, 2026-11-27): the same three steps from both ──
+      const done = await markPrReady(this.$store, {
+        repo: this.repo, number: this.status?.pr || 0, issue: this.issue || 0, workspace: this.workspace?.name || '',
+      });
 
-      if (!pr) {
-        throw new Error('There is no PR to mark ready yet.');
+      if (!done.ok) {
+        throw new Error(done.error);
       }
-      const body = await prBodyNow(this.repo, pr);
-      const checked = tickAllTasks(body);
-
-      if (checked !== body) {
-        await describePr(this.repo, pr, { body: checked });
-        amendPrBody(pr, checked, this.repo);
-      }
-      await markReadyForReview(this.repo, pr);
-      const issueRef = this.issue ? { repo: this.repo, number: this.issue } : closingRefs(body, this.repo)[0] || null;
-      let board = null;
-      let boardError = '';
-
-      if (issueRef) {
-        board = await setIssueStatus(issueRef.repo, issueRef.number, ['review', 'in review']).catch((e) => {
-          boardError = e?.message || String(e);
-
-          return null;
-        });
-      }
-      this.notice = [
-        `PR #${ pr } checklist checked and marked ready for review.`,
-        board?.changed ? `#${ issueRef.number } is now ${ board.name } on ${ board.project || 'its board' }.` : '',
-        boardError ? `Issue #${ issueRef.number } board status could not be set to Review: ${ boardError }` : '',
-      ].filter(Boolean).join(' ');
+      this.notice = done.notice;
+      // ── end ──
       await this.settle();
     },
 
@@ -4069,11 +4266,18 @@ export default {
     :fill="!narrow"
     :scroll="narrow ? 'none' : 'y'"
   >
+    <!-- ── workspace design ── the page is one column of at most 1200px, left-aligned, as My Work is. -->
+    <Box
+      :fill="!narrow"
+      max-width="var(--dev-content-max)"
+      data-ws-column
+    >
+    <!-- ── workspace design ── 6px between the page's rows: the conversation starts by y 200 at 1440. -->
     <Stack
-      gap="4"
+      :gap="narrow ? 4 : 3"
       :fill="!narrow"
     >
-    <Banner
+    <UiBanner
       v-if="error"
       :color="errorTone"
       :label="error"
@@ -4085,7 +4289,7 @@ export default {
     >
       {{ notice }}
     </UiText>
-    <Banner
+    <UiBanner
       v-if="setupBanner"
       :color="setupBanner.color"
       data-testid="dev-setup-banner"
@@ -4108,7 +4312,7 @@ export default {
           {{ retryingSetup ? 'Retrying…' : 'Retry now' }}
         </UiButton>
       </Row>
-    </Banner>
+    </UiBanner>
     <Row
       v-if="loading && !status"
       gap="2"
@@ -4121,6 +4325,7 @@ export default {
     </Row>
 
     <template v-if="status">
+      <!-- ── workspace design ── the title, and at its right what the workspace is ("Fix · #19204 · issue-18062"). -->
       <Row
         gap="3"
         align="center"
@@ -4157,6 +4362,15 @@ export default {
             </UiText>
           </UiChip>
         </Row>
+        <Spacer v-if="!narrow" />
+        <UiText
+          v-if="identityLine"
+          size="sm"
+          tone="muted"
+          data-testid="dev-workspace-identity"
+        >
+          {{ identityLine }}
+        </UiText>
       </Row>
 
       <StageSteps
@@ -4167,6 +4381,7 @@ export default {
         :shown="shown"
         :repeated="repeatedSteps"
         interactive
+        tight
         @look="look($event.step)"
       >
         <template #after="{ index }">
@@ -4240,66 +4455,235 @@ export default {
         {{ staleLine }}
       </UiText>
 
-      <Section
+      <!--
+        ── workspace design ── One row: the stage's next step as the primary split, up to two secondary
+        buttons, then the review links. It was two captioned cards ("ACTIONS", "FOR REVIEW") of chrome
+        before the conversation. On a phone the actions come first, full width, then the conversations,
+        and the links last as a list.
+      -->
+      <Row
+        v-if="lookingBack"
+        gap="2"
+        align="center"
+      >
+        <UiText
+          size="sm"
+          tone="muted"
+        >
+          Looking {{ lookingAhead ? 'ahead to' : 'back at' }} {{ shownLabel }} ·
+        </UiText>
+        <UiButton
+          variant="link"
+          size="small"
+          @click="backToNow"
+        >
+          back to now
+        </UiButton>
+      </Row>
+      <component
+        :is="narrow ? 'Stack' : 'Row'"
+        :gap="narrow ? 4 : 5"
+        :align="narrow ? 'stretch' : 'center'"
+        :wrap="!narrow"
+        data-testid="dev-stage-row"
+      >
+        <component
+          :is="narrow ? 'Stack' : 'Row'"
+          v-if="actionLayout.lead && steps.length"
+          :gap="narrow ? 3 : 3"
+          :align="narrow ? 'stretch' : 'center'"
+          role="group"
+          :aria-label="action ? action.headline : 'Actions'"
+        >
+          <SplitButton
+            :options="actionLayout.lead.options"
+            :value="actionLayout.lead.value"
+            :label="actionLayout.lead.chosen.label"
+            :disabled="!!busy"
+            variant="primary"
+            :block="narrow"
+            data-testid="dev-stage-primary"
+            @pick="(id) => pickSplit(actionLayout.lead, id)"
+          >
+            <UiSpinner
+              v-if="splitBusy(actionLayout.lead)"
+              size="sm"
+            />
+            <UiIcon
+              v-else-if="splitDone(actionLayout.lead)"
+              name="icon-checkmark"
+              size="sm"
+            />
+            <UiIcon
+              v-else-if="actionLayout.lead.chosen.ai"
+              name="icon-ai"
+              size="sm"
+            />
+            {{ splitDone(actionLayout.lead) ? doneLabel() : actionLayout.lead.chosen.label }}
+          </SplitButton>
+          <template
+            v-for="a in actionLayout.rest"
+            :key="a.key"
+          >
+            <SplitButton
+              v-if="a.split"
+              :options="a.options"
+              :value="a.value"
+              :label="a.chosen.label"
+              :disabled="!!busy"
+              variant="secondary"
+              :block="narrow"
+              @pick="(id) => pickSplit(a, id)"
+            >
+              <UiSpinner
+                v-if="splitBusy(a)"
+                size="sm"
+              />
+              <UiIcon
+                v-else-if="splitDone(a)"
+                name="icon-checkmark"
+                size="sm"
+              />
+              {{ splitDone(a) ? doneLabel() : a.chosen.label }}
+            </SplitButton>
+            <UiButton
+              v-else
+              variant="secondary"
+              :disabled="!!busy"
+              :title="done && done.key === (a.skill || a.run) && done.text ? done.text : a.title"
+              @click="a.skill ? runSkill(a.button) : run(a)"
+              @mousedown="a.ai ? onAux(a.button || a, $event) : undefined"
+              @auxclick="a.ai ? onAux(a.button || a, $event) : undefined"
+            >
+              <UiSpinner
+                v-if="busy === (a.skill || a.run)"
+                size="sm"
+              />
+              <UiIcon
+                v-else-if="done && done.key === (a.skill || a.run)"
+                name="icon-checkmark"
+                size="sm"
+              />
+              <UiIcon
+                v-else-if="a.ai"
+                name="icon-ai"
+                size="sm"
+              />
+              {{ done && done.key === (a.skill || a.run) ? doneLabel() : a.label }}
+            </UiButton>
+          </template>
+        </component>
+        <!-- The links take what the actions leave and wrap inside it, rather than dropping to a line of their own. -->
+        <Box
+          v-if="!narrow"
+          fill
+          min-width="240px"
+        >
+        <WorkspaceLinks
+          :sections="forReviewEvidence"
+          :workspace="workspace"
+          :idle-stage="idleStage"
+          :server="!leased"
+          :repo="repo"
+          :linked="linkedItems"
+          :ci="ciChip"
+          :approval="approvalChip"
+          :reviewers="reviewersChip"
+          :reading="reading"
+          :empty="steps.length ? 'Nothing to show for this stage yet.' : 'Nothing to show yet.'"
+          @open="openCameBack"
+          @approval="openApproval"
+          @reviewers="openAddReviewer"
+          @notice="notice = $event"
+          @error="noteError"
+        />
+        </Box>
+      </component>
+
+      <!--
+        ── workspace design ── On a phone, one row per conversation, each opening its sheet, its other
+        actions behind ⋯, and New as the last row (it asks which agent). It was a captioned box of split
+        buttons.
+      -->
+      <Stack
         v-if="narrow"
-        boxed
-        inline
-        variant="label"
-        tone="raised"
-        title="Conversations"
+        gap="0"
+        role="list"
+        aria-label="Conversations"
         data-ask="live"
       >
-        <Stack gap="2">
+        <Box
+          v-for="(c, n) in railConversations"
+          :key="c.id"
+          role="listitem"
+        >
+          <Divider v-if="n" />
           <Row
-            v-for="c in railConversations"
-            :key="c.id"
+            v-if="phoneRenaming === c.id"
             gap="2"
             align="center"
           >
-            <template v-if="phoneRenaming === c.id">
-              <UiInput
-                ref="phoneRenameInput"
-                v-model="phoneRenameDraft"
-                type="text"
-                :aria-label="`Rename ${ c.title || 'conversation' }`"
-                @keyup.enter="savePhoneRename(c)"
-                @keyup.esc="phoneRenaming = ''"
-              />
-              <RcButton
-                variant="secondary"
-                @click="savePhoneRename(c)"
-              >
-                Save
-              </RcButton>
-            </template>
-            <SplitButton
-              v-else
-              :label="c.title || 'Conversation'"
-              :options="CONVERSATION_ACTIONS"
-              value="open"
-              @pick="(what) => conversationAction(c, what)"
+            <UiInput
+              ref="phoneRenameInput"
+              v-model="phoneRenameDraft"
+              type="text"
+              :aria-label="`Rename ${ c.title || 'conversation' }`"
+              @keyup.enter="savePhoneRename(c)"
+              @keyup.esc="phoneRenaming = ''"
+            />
+            <UiButton
+              variant="secondary"
+              @click="savePhoneRename(c)"
             >
-              <UiDot
-                size="xs"
-                :tone="c.state === 'working' ? 'working' : c.state === 'waiting' ? 'waiting' : c.state === 'error' ? 'error' : 'muted'"
-              />
-              <UiText truncate>
-                {{ c.title || 'Conversation' }}
-              </UiText>
-              <UiIcon
-                name="icon-chevron-right"
-                size="xs"
-              />
-            </SplitButton>
+              Save
+            </UiButton>
           </Row>
-          <SplitButton
-            label="New conversation"
-            testid="dev-conversation-new-phone"
-            :value="defaultCli"
-            :options="NEW_CONVERSATION_CHOICES"
-            :disabled="starting"
-            @pick="newConversation"
+          <Row
+            v-else
+            gap="1"
+            align="center"
           >
+            <Box fill>
+              <UiNavItem
+                as="button"
+                list-row
+                :title="`Open ${ c.title || 'this conversation' }`"
+                data-testid="dev-conversation-row-phone"
+                @click="conversationAction(c, 'open')"
+              >
+                <template #glyph>
+                  <UiDot
+                    size="sm"
+                    :tone="c.state === 'working' ? 'working' : c.state === 'waiting' ? 'waiting' : c.state === 'error' ? 'error' : 'muted'"
+                  />
+                </template>
+                <template #name>
+                  {{ c.title || 'Conversation' }}
+                </template>
+                <template #trail>
+                  <UiIcon
+                    name="icon-chevron-right"
+                    size="sm"
+                  />
+                </template>
+              </UiNavItem>
+            </Box>
+            <UiMenu
+              :items="CONVERSATION_ACTIONS.filter((a) => a.id !== 'open')"
+              :aria-label="`More for ${ c.title || 'this conversation' }`"
+              @select="(what) => conversationAction(c, what)"
+            />
+          </Row>
+        </Box>
+        <Divider v-if="railConversations.length" />
+        <UiNavItem
+          as="button"
+          list-row
+          data-testid="dev-conversation-new-phone"
+          :disabled="starting"
+          @click="newConversation('choose')"
+        >
+          <template #glyph>
             <UiSpinner
               v-if="starting"
               size="sm"
@@ -4309,271 +4693,45 @@ export default {
               name="icon-plus"
               size="sm"
             />
+          </template>
+          <template #name>
             New conversation
-          </SplitButton>
-        </Stack>
-      </Section>
-
-      <Stack
-        v-if="action && steps.length"
-        gap="2"
-        role="group"
-        :aria-label="action.headline"
-      >
-        <Row
-          v-if="lookingBack"
-          gap="2"
-          align="center"
-        >
-          <UiText
-            size="sm"
-            tone="muted"
-          >
-            Looking {{ lookingAhead ? 'ahead to' : 'back at' }} {{ shownLabel }} ·
-          </UiText>
-          <UiButton
-            variant="link"
-            size="small"
-            @click="backToNow"
-          >
-            back to now
-          </UiButton>
-        </Row>
-        <Section
-          v-if="actionRow.length"
-          boxed
-          inline
-          variant="label"
-          tone="raised"
-          title="Actions"
-        >
-          <component
-            :is="narrow ? 'Stack' : 'Row'"
-            :gap="narrow ? 2 : 3"
-            :align="narrow ? 'stretch' : 'center'"
-            :wrap="!narrow"
-          >
-            <template
-              v-for="a in actionRow"
-              :key="a.key"
-            >
-              <SplitButton
-                v-if="a.split"
-                :options="a.options"
-                :value="a.value"
-                :label="a.chosen.label"
-                :disabled="!!busy"
-                :variant="a.variant || 'secondary'"
-                @pick="(id) => pickSplit(a, id)"
-              >
-                <UiSpinner
-                  v-if="splitBusy(a)"
-                  size="sm"
-                />
-                <UiIcon
-                  v-else-if="done && (a.options || []).some((o) => o.id === done.key)"
-                  name="icon-checkmark"
-                  size="sm"
-                />
-                {{ done && (a.options || []).some((o) => o.id === done.key) ? doneLabel() : a.chosen.label }}
-              </SplitButton>
-              <UiButton
-                v-else
-                variant="secondary"
-                min-width="150px"
-                :disabled="!!busy"
-                :title="done && done.key === (a.skill || a.run) && done.text ? done.text : a.title"
-                @click="a.skill ? runSkill(a.button) : run(a)"
-                @mousedown="a.ai ? onAux(a.button || a, $event) : undefined"
-                @auxclick="a.ai ? onAux(a.button || a, $event) : undefined"
-              >
-                <UiSpinner
-                  v-if="busy === (a.skill || a.run)"
-                  size="sm"
-                />
-                <UiIcon
-                  v-else-if="done && done.key === (a.skill || a.run)"
-                  name="icon-checkmark"
-                  size="sm"
-                />
-                <UiIcon
-                  v-else-if="a.ai"
-                  name="icon-ai"
-                  size="sm"
-                />
-                {{ done && done.key === (a.skill || a.run) ? doneLabel() : a.label }}
-              </UiButton>
-            </template>
-          </component>
-        </Section>
+          </template>
+        </UiNavItem>
       </Stack>
 
-      <Section
-        boxed
-        inline
-        variant="label"
-        tone="raised"
-        :title="lookingAhead ? `Ahead: ${ shownLabel }` : lookingBack ? `From ${ shownLabel }` : current || !steps.length ? 'For review' : 'Reading…'"
-      >
-        <!-- A workspace that is not a preview always has its static site share here, so never this line. -->
-        <UiText
-          v-if="workspace.preview && !forReviewEvidence.length && !linkedItems.length && !ciChip && !approvalChip && !reviewersChip"
-          size="sm"
-          tone="muted"
-        >
-          {{ reading ? 'Reading…' : steps.length ? 'Nothing to show for this stage yet.' : 'Nothing to show yet.' }}
-        </UiText>
-        <Row
-          v-else
-          gap="2"
-          align="center"
-          wrap
-        >
-          <UiChip
-            v-for="section in forReviewEvidence"
-            :key="section.title"
-            size="sm"
-            subtle
-            :data-section="section.id"
-            @click="openCameBack(section)"
-          >
-            <template v-if="section.parts">
-              <UiText
-                v-for="(part, p) in section.parts"
-                :key="p"
-                size="xs"
-                :tone="part.tone || 'default'"
-              >
-                {{ part.text }}
-              </UiText>
-            </template>
-            <UiText
-              v-else
-              size="xs"
-            >
-              {{ section.title }}
-            </UiText>
-            <UiIcon
-              name="icon-chevron-right"
-              size="xs"
-            />
-          </UiChip>
-          <!-- The static site share, after the change it serves; it was a Tools strip of its own (WorkspaceTools). -->
-          <WorkspaceTools
-            v-if="!workspace.preview"
-            :workspace="workspace.name"
-            :idle-stage="idleStage"
-            :server="!leased"
-            :repo="repo"
-            @notice="notice = $event"
-            @error="noteError"
-          />
-          <UiChip
-            v-for="link in linkedItems"
-            :key="link.key"
-            size="sm"
-            subtle
-            :href="link.url"
-            external
-            data-testid="dev-for-review-link"
-            :title="`Open ${ link.label } on GitHub`"
-          >
-            <UiText size="xs">
-              {{ link.label }}
-            </UiText>
-            <UiIcon
-              name="icon-external-link"
-              size="xs"
-            />
-          </UiChip>
-          <UiChip
-            v-if="ciChip"
-            size="sm"
-            subtle
-            :tone="ciChip.tone || 'default'"
-            :href="ciChip.url || ''"
-            external
-            data-testid="dev-for-review-ci"
-            :title="ciChip.title"
-          >
-            <UiText
-              size="xs"
-              :tone="ciChip.tone || 'default'"
-            >
-              {{ ciChip.label }}
-            </UiText>
-            <UiIcon
-              name="icon-external-link"
-              size="xs"
-            />
-          </UiChip>
-          <UiChip
-            v-if="approvalChip"
-            size="sm"
-            subtle
-            tone="done"
-            data-testid="dev-for-review-approval"
-            :title="approvalChip.title"
-            @click="openApproval"
-          >
-            <UiText
-              size="xs"
-              tone="done"
-            >
-              {{ approvalChip.label }}
-            </UiText>
-            <UiIcon
-              name="icon-chevron-right"
-              size="xs"
-            />
-          </UiChip>
-          <ApprovalDetails
-            v-if="approvalOpen"
-            :approvals="approvalNotes && approvalNotes.key === `${ repo }#${ status && status.pr }` ? approvalNotes.notes : []"
-            :loading="approvalOpen.loading"
-            :error="approvalOpen.error"
-            :pr-url="(prMeta && prMeta.url) || ''"
-            :pr="(status && status.pr) || 0"
-            :repo="repo"
-            :workspace="workspace.name"
-            @shot="openShot"
-            @close="approvalOpen = null"
-          />
-          <UiChip
-            v-if="reviewersChip"
-            size="sm"
-            subtle
-            :tone="reviewersChip.tone || 'default'"
-            data-testid="dev-for-review-reviewers"
-            :title="reviewersChip.title"
-            @click="openAddReviewer"
-          >
-            <UiText
-              size="xs"
-              :tone="reviewersChip.tone || 'default'"
-            >
-              {{ reviewersChip.label }}
-            </UiText>
-            <UiIcon
-              name="icon-chevron-right"
-              size="xs"
-            />
-          </UiChip>
-        </Row>
-        <Spacer v-if="lookingBack || reading" />
-        <UiButton
-          v-if="lookingBack"
-          variant="link"
-          size="small"
-          @click="backToNow"
-        >
-          Back to now
-        </UiButton>
-        <UiSpinner
-          v-else-if="reading"
-          size="sm"
-        />
-      </Section>
+      <!-- ── workspace design ── on a phone the review links come last, as a list of rows. -->
+      <WorkspaceLinks
+        v-if="narrow"
+        :sections="forReviewEvidence"
+        :workspace="workspace"
+        :idle-stage="idleStage"
+        :server="!leased"
+        :repo="repo"
+        :linked="linkedItems"
+        :ci="ciChip"
+        :approval="approvalChip"
+        :reviewers="reviewersChip"
+        :reading="reading"
+        :empty="steps.length ? 'Nothing to show for this stage yet.' : 'Nothing to show yet.'"
+        @open="openCameBack"
+        @approval="openApproval"
+        @reviewers="openAddReviewer"
+        @notice="notice = $event"
+        @error="noteError"
+      />
+      <ApprovalDetails
+        v-if="approvalOpen"
+        :approvals="approvalNotes && approvalNotes.key === `${ repo }#${ status && status.pr }` ? approvalNotes.notes : []"
+        :loading="approvalOpen.loading"
+        :error="approvalOpen.error"
+        :pr-url="(prMeta && prMeta.url) || ''"
+        :pr="(status && status.pr) || 0"
+        :repo="repo"
+        :workspace="workspace.name"
+        @shot="openShot"
+        @close="approvalOpen = null"
+      />
 
       <Box
         v-if="!narrow"
@@ -4626,6 +4784,10 @@ export default {
                   name="icon-plus"
                   size="sm"
                 />
+                <!-- ── workspace design ── a word beside the glyph: "+ New", 28 tall. -->
+                <UiText size="md">
+                  New
+                </UiText>
               </SplitButton>
             </Box>
           </template>
@@ -4647,8 +4809,8 @@ export default {
               description="This conversation is not running right now. Open it to start the agent here; anything already said in it is kept."
             >
               <template #actions>
-                <RcButton
-                  primary
+                <UiButton
+                  variant="primary"
                   :disabled="resuming === c.id"
                   @click="resumeConversation(c)"
                 >
@@ -4657,7 +4819,7 @@ export default {
                     size="sm"
                   />
                   {{ resuming === c.id ? 'Opening…' : 'Open conversation' }}
-                </RcButton>
+                </UiButton>
               </template>
             </UiEmptyState>
           </Tab>
@@ -4668,14 +4830,14 @@ export default {
           fill
         >
           <template #actions>
-            <RcButton
-              primary
+            <UiButton
+              variant="primary"
               data-testid="dev-conversation-new-first"
               :disabled="starting"
               @click="newConversation"
             >
               {{ starting ? 'Starting…' : 'New conversation' }}
-            </RcButton>
+            </UiButton>
           </template>
         </UiEmptyState>
       </Box>
@@ -4919,13 +5081,13 @@ export default {
               </Stack>
             </template>
             <Row v-if="item.kind === 'review'">
-              <PrButton
-                size="sm"
+              <UiButton
+                size="small"
                 variant="primary"
                 @click="openTab('review')"
               >
                 {{ item.label }}
-              </PrButton>
+              </UiButton>
             </Row>
             <WorkspaceArtifacts
               v-if="item.kind === 'artifacts'"
@@ -5003,6 +5165,7 @@ export default {
                 v-for="(c, j) in shownThreads(shownSection, item)"
                 :key="c.id || j"
                 :thread="c"
+                :bare="!!c.reviewReply"
                 :pr="(status && status.pr) || 0"
                 :repo="repo"
                 :workspace="workspace.name"
@@ -5031,20 +5194,20 @@ export default {
                       :rows="6"
                     />
                     <Row gap="2">
-                      <PrButton
-                        size="sm"
+                      <UiButton
+                        size="small"
                         variant="primary"
                         :disabled="commentBusy === c.id"
                         @click="saveEdit(c)"
                       >
                         Save
-                      </PrButton>
-                      <PrButton
-                        size="sm"
+                      </UiButton>
+                      <UiButton
+                        size="small"
                         @click="cancelEdit"
                       >
                         Cancel
-                      </PrButton>
+                      </UiButton>
                     </Row>
                   </Stack>
                   <Row
@@ -5052,35 +5215,35 @@ export default {
                     gap="2"
                     wrap
                   >
-                    <PrButton
-                      size="sm"
-                      :variant="c.status === 'approved' ? 'success' : 'primary'"
+                    <UiButton
+                      size="small"
+                      :variant="c.status === 'approved' ? 'secondary' : 'primary'"
                       :disabled="commentBusy === c.id"
                       @click="markGood(c)"
                     >
                       {{ c.status === 'approved' ? 'Approved' : 'Mark good' }}
-                    </PrButton>
-                    <PrButton
-                      size="sm"
+                    </UiButton>
+                    <UiButton
+                      size="small"
                       @click="startEdit(c)"
                     >
                       Edit
-                    </PrButton>
-                    <PrButton
-                      size="sm"
-                      :variant="discussing[c.id] ? 'accent' : 'default'"
+                    </UiButton>
+                    <UiButton
+                      size="small"
+                      variant="secondary"
                       @click="toggleDiscuss(c)"
                     >
                       {{ discussing[c.id] ? 'Discussing' : 'Discuss' }}
-                    </PrButton>
-                    <PrButton
-                      size="sm"
+                    </UiButton>
+                    <UiButton
+                      size="small"
                       variant="danger"
                       :disabled="commentBusy === c.id"
                       @click="dropFinding(c)"
                     >
                       Delete
-                    </PrButton>
+                    </UiButton>
                   </Row>
                   <CommentDiscussion
                     v-if="c.local && discussing[c.id]"
@@ -5139,21 +5302,21 @@ export default {
         @close="fill = null"
       >
         <template #head>
-          <RcButton
+          <UiButton
             variant="secondary"
             size="small"
             data-testid="dev-fill-together"
             @click="fillPlay(true)"
           >
             Play together
-          </RcButton>
-          <RcButton
+          </UiButton>
+          <UiButton
             variant="secondary"
             size="small"
             @click="fillPlay(false)"
           >
             Pause
-          </RcButton>
+          </UiButton>
         </template>
         <Grid
           ref="fillGrid"
@@ -5187,12 +5350,12 @@ export default {
         @close="approving = null"
       >
         <Stack gap="3">
-          <Banner
+          <UiBanner
             v-if="approving.error"
             color="error"
             :label="approving.error"
           />
-          <Banner
+          <UiBanner
             v-if="findingCount"
             color="warning"
             :label="`${ findingCount } finding${ findingCount === 1 ? '' : 's' } here ${ findingCount === 1 ? 'has' : 'have' } not been submitted. Approving drops ${ findingCount === 1 ? 'it' : 'them' }; to send ${ findingCount === 1 ? 'it' : 'them' } instead, close this and use Ship it with comments.`"
@@ -5209,7 +5372,7 @@ export default {
           </Section>
         </Stack>
         <template #footer>
-          <RcButton
+          <UiButton
             variant="primary"
             :disabled="!!approveBusy"
             @click="approve"
@@ -5219,14 +5382,14 @@ export default {
               size="sm"
             />
             Approve
-          </RcButton>
-          <RcButton
+          </UiButton>
+          <UiButton
             variant="tertiary"
             :disabled="!!approveBusy"
             @click="approving = null"
           >
             Cancel
-          </RcButton>
+          </UiButton>
         </template>
       </DevModal>
 
@@ -5254,10 +5417,17 @@ export default {
         />
       </DevModal>
 
+      <!--
+        ── workspace design ── On a phone the pull request is a sheet: ‹ back, its title over "#n · workspace",
+        and ⋯ (Open on GitHub); its decisions are the pinned footer the view puts there (UiModalHead).
+      -->
       <DevModal
         v-if="modal"
         size="large"
         :title="modalTitle()"
+        :sheet-header="modal === 'pr'"
+        back-label="Back to the workspace"
+        :menu="modal === 'pr' && prMeta && prMeta.url ? [{ id: 'github', label: 'Open on GitHub', href: prMeta.url, external: true }] : []"
         @close="modal = ''; loadConversations()"
       >
         <WorkspaceReview
@@ -5312,12 +5482,12 @@ export default {
             :disabled="!triageState.hasChange"
             @click="(done) => $refs.triage.apply(done)"
           />
-          <RcButton
+          <UiButton
             variant="tertiary"
             @click="triaging = false"
           >
             Close
-          </RcButton>
+          </UiButton>
           <UiText
             size="xs"
             tone="muted"
@@ -5362,13 +5532,13 @@ export default {
         </UiText>
       </Stack>
       <template #footer>
-        <RcButton
+        <UiButton
           variant="primary"
           size="small"
           @click="reviewerModal = false"
         >
           Done
-        </RcButton>
+        </UiButton>
       </template>
     </DevModal>
 
@@ -5401,10 +5571,15 @@ export default {
     </Stack>
   </Box>
 
+  <!--
+    A sheet over the page (Box sheet: fixed, full screen), as it was before the 0.3.861 migration
+    turned it into a box in the page's flow - where the rail above took all the height and the
+    conversation opened 0px tall below the screen (2026-11-26).
+  -->
   <Box
     v-if="narrow && phoneChat"
     tone="surface"
-    fill
+    sheet
     role="dialog"
     aria-modal="true"
     :aria-label="`Conversation: ${ phoneChatName }`"
@@ -5438,16 +5613,17 @@ export default {
         description="This conversation is not running right now. Its history is kept — open it to read it and carry on."
       >
         <template #actions>
-          <RcButton
-            primary
+          <UiButton
+            variant="primary"
             :disabled="resuming === phoneChat"
             @click="resumeConversation(phoneChatConversation)"
           >
             {{ resuming === phoneChat ? 'Opening…' : 'Open conversation' }}
-          </RcButton>
+          </UiButton>
         </template>
       </UiEmptyState>
     </Stack>
+    </Box>
   </Box>
 
   <NewConversationModal

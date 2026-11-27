@@ -134,7 +134,9 @@ test('what was open comes back: the phone\'s list and its conversation, a worksp
 test('"Approved by" opens the approvals: each one\'s words or "No message", and a link to it on GitHub', () => {
   const rail = read('components/WorkspaceRail.vue');
 
-  assert.match(rail, /<UiChip\n\s+v-if="approvalChip"[\s\S]*?data-testid="dev-for-review-approval"[\s\S]*?@click="openApproval"/);
+  // ── workspace design (2026-11-27) ── one of the review links (WorkspaceLinks), which says it to the rail.
+  assert.match(read('components/WorkspaceLinks.vue'), /<UiLinkAction\n\s+v-if="approval"[\s\S]*?data-testid="dev-for-review-approval"[\s\S]*?@click="\$emit\('approval'\)"/);
+  assert.match(rail, /:approval="approvalChip"[\s\S]*?@approval="openApproval"/);
   assert.match(rail, /const notes = await approvalsOf\(pr, this\.repo\);/);
   assert.match(rail, /error: `The approvals could not be read from GitHub: \$\{ e\?\.message \|\| e \}`/);
 

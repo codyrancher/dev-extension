@@ -18,14 +18,14 @@
 //   - the eye is a toggle on the box rather than a second copy of the value: once something has
 //     been typed it is what the eye shows, because it is what Save will write.
 //
-// The claude login is on this page too, as an identity rather than a secret: who it is and
-// whether it is still valid, never the token.
+// The coding agent's login is not here: the setup page (pages/Setup.vue) shows whether it is signed in
+// and says that it is one login shared by everybody, and the status chip says when it is signed out.
 import AsyncButton from '@shell/components/AsyncButton';
 import { LabeledInput } from '@components/Form/LabeledInput';
 import LabeledSelect from '@shell/components/form/LabeledSelect';
 import {
   setSecretKeys, saveSecrets, secretValue,
-  listCloudCredentials, setCloudCredentialPropagate, installProblems, OUR_VERSION, releasePin, pinnedInstalls,
+  listCloudCredentials, setCloudCredentialPropagate, OUR_VERSION, releasePin, pinnedInstalls,
 } from '../api';
 import { releasePinLine, releasePinStops } from '../release-pin.mjs';
 import { whoami as askWhoami } from '../ui-aggregator';
@@ -60,13 +60,6 @@ export default {
 
   data() {
     return {
-      /*
-       * What the install could not create, read once when this page opens.
-       *
-       * Not reactive, and it does not need to be: the install runs on page load, well before
-       * anybody navigates here, so by the time this is read it has finished trying.
-       */
-      installTrouble: installProblems(),
       /** Which CLI new conversations are held with. '' reads as claude. */
       cli:          '',
       /** What each CLI starts with when a conversation's creator does not say (launch-options.mjs), and what each offers. */
@@ -131,7 +124,8 @@ export default {
       // being typed into has nothing to fetch and still has something to show.
       shown:    {},
       error:    '',
-      saved:    false,
+      /** Which Save the error is from (a section's id, `creds`, `team`), so it shows under that button; '' for none. */
+      errorAt:  '',
       /**
        * Who the cluster says this person is, from ui-aggregator-api's whoami (step C1), or why it
        * could not be read. Read once when the page opens, after it has drawn: nothing else on the
@@ -337,6 +331,7 @@ export default {
 
     async saveTeam(done) {
       this.error = '';
+      this.errorAt = '';
 
       try {
         this.teamSaved = await setTeam(this.teamList());
@@ -345,6 +340,7 @@ export default {
         done(true);
       } catch (e) {
         this.error = e.message || String(e);
+        this.errorAt = 'team';
         done(false);
       }
     },
@@ -474,7 +470,7 @@ export default {
     /** Write only the credentials whose default status changed, so this touches nothing else. */
     async saveCreds(done) {
       this.error = '';
-      this.saved = false;
+      this.errorAt = '';
 
       const nextSet = new Set(this.selectedCredIds());
       const was = Object.fromEntries(this.credsSaved.map((cred) => [cred.id, !!cred.propagate]));
@@ -487,10 +483,10 @@ export default {
         this.credentials = this.credentials.map((cred) => ({ ...cred, propagate: nextSet.has(cred.id) }));
         this.credsSaved = this.credentials.map((cred) => ({ ...cred }));
         this.propagatedCredRows = this.selectedCredIds();
-        this.saved = true;
         done(true);
       } catch (e) {
         this.error = e.message || String(e);
+        this.errorAt = 'creds';
         done(false);
       }
     },
@@ -696,7 +692,7 @@ export default {
      */
     async save(section, done) {
       this.error = '';
-      this.saved = false;
+      this.errorAt = '';
 
       const keys = section.secrets.map((secret) => secret.storeKey);
       const writes = Object.fromEntries(Object.entries(this.writes).filter(([key]) => keys.includes(key)));
@@ -709,10 +705,10 @@ export default {
         this.revealed = {};
         this.shown = {};
         await this.refresh();
-        this.saved = true;
         done(true);
       } catch (e) {
         this.error = e.message || String(e);
+        this.errorAt = section.id;
         done(false);
       }
     },
@@ -729,77 +725,14 @@ export default {
   >
     <Stack gap="5">
       <!--
-        What the install could not create.
-
-        Everything this extension needs is made on every dashboard load, quietly, because it runs
-        for every user including ones who may create none of it - so a failure cannot be a toast.
-        Quiet is right; invisible is not: a cluster can be missing its API with nothing anywhere
-        saying so, and the symptom is a workspace that waits forever on a service that was never
-        created. This is where somebody looking for the reason would look.
+        Nothing here announces anything (the notification rules): what the install could not create and the release
+        pin are in the bell's inbox, the setup page is in the Dev menu, and each Save says its result on itself.
       -->
+      <!-- An error with no button of its own: reading the page. A Save's error is under that Save. -->
       <UiBanner
-        v-if="installTrouble.length"
-        color="warning"
-      >
-        <Stack gap="2">
-          <UiText as="p">
-            Some of what this extension installs could not be created on this cluster. Workspaces
-            and the queue need these; the most likely reason is that your account cannot create
-            them.
-          </UiText>
-          <Stack gap="1">
-            <Row
-              v-for="problem in installTrouble"
-              :key="problem.what"
-              gap="2"
-              align="baseline"
-              wrap
-            >
-              <UiCode>{{ problem.what }}</UiCode>
-              <UiText>&mdash; {{ problem.why }}</UiText>
-            </Row>
-          </Stack>
-        </Stack>
-      </UiBanner>
-
-      <!--
-        The release pin (live dev Phase 5a). While it names another release this tab's installers write nothing, and
-        this is where the install step says so, beside what it could not create: a person who pinned a release, or
-        who wonders why a release did not take, looks here.
-      -->
-      <UiBanner
-        v-if="pinStops"
-        color="warning"
-        data-testid="settings-pin-banner"
-      >
-        <Stack gap="2">
-          <UiText as="p">
-            {{ pinLine }}
-          </UiText>
-          <Stack
-            v-if="pinSkipped.length"
-            gap="1"
-          >
-            <Row
-              v-for="what in pinSkipped"
-              :key="what"
-              gap="2"
-            >
-              <UiCode>{{ what }}</UiCode>
-            </Row>
-          </Stack>
-        </Stack>
-      </UiBanner>
-
-      <UiBanner
-        v-if="error"
+        v-if="error && !errorAt"
         color="error"
         :label="error"
-      />
-      <UiBanner
-        v-else-if="saved"
-        color="success"
-        label="Saved."
       />
 
       <!--
@@ -916,14 +849,26 @@ export default {
           </Section>
         </template>
 
-        <Row>
-          <AsyncButton
-            mode="apply"
-            action-label="Save keys"
-            :disabled="!changedIn(section)"
-            @click="(done) => save(section, done)"
-          />
-        </Row>
+        <Stack gap="1">
+          <Row>
+            <AsyncButton
+              mode="apply"
+              action-label="Save keys"
+              :disabled="!changedIn(section)"
+              :aria-describedby="errorAt === section.id ? `settings-error-${ section.id }` : undefined"
+              @click="(done) => save(section, done)"
+            />
+          </Row>
+          <UiText
+            v-if="error && errorAt === section.id"
+            :id="`settings-error-${ section.id }`"
+            size="sm"
+            tone="error"
+            role="alert"
+          >
+            {{ error }}
+          </UiText>
+        </Stack>
       </Section>
 
       <!--
@@ -987,14 +932,26 @@ export default {
                 />
               </template>
             </ArrayList>
-            <Row>
-              <AsyncButton
-                mode="apply"
-                action-label="Save defaults"
-                :disabled="!credsChanged()"
-                @click="saveCreds"
-              />
-            </Row>
+            <Stack gap="1">
+              <Row>
+                <AsyncButton
+                  mode="apply"
+                  action-label="Save defaults"
+                  :disabled="!credsChanged()"
+                  :aria-describedby="errorAt === 'creds' ? 'settings-error-creds' : undefined"
+                  @click="saveCreds"
+                />
+              </Row>
+              <UiText
+                v-if="error && errorAt === 'creds'"
+                id="settings-error-creds"
+                size="sm"
+                tone="error"
+                role="alert"
+              >
+                {{ error }}
+              </UiText>
+            </Stack>
           </template>
         </Section>
       </Section>
@@ -1086,14 +1043,26 @@ export default {
             />
           </template>
         </ArrayList>
-        <Row>
-          <AsyncButton
-            mode="apply"
-            action-label="Save team"
-            :disabled="!teamChanged()"
-            @click="saveTeam"
-          />
-        </Row>
+        <Stack gap="1">
+          <Row>
+            <AsyncButton
+              mode="apply"
+              action-label="Save team"
+              :disabled="!teamChanged()"
+              :aria-describedby="errorAt === 'team' ? 'settings-error-team' : undefined"
+              @click="saveTeam"
+            />
+          </Row>
+          <UiText
+            v-if="error && errorAt === 'team'"
+            id="settings-error-team"
+            size="sm"
+            tone="error"
+            role="alert"
+          >
+            {{ error }}
+          </UiText>
+        </Stack>
       </Section>
 
       <!-- Skills lives here rather than as a rail shortcut of its own: it is something you set up,
@@ -1161,6 +1130,19 @@ export default {
         >
           {{ pinLine }}
         </UiText>
+        <!-- While the pin keeps this tab from installing, what it held back: the inbox says so, this names them. -->
+        <Stack
+          v-if="pinStops && pinSkipped.length"
+          gap="1"
+        >
+          <Row
+            v-for="what in pinSkipped"
+            :key="what"
+            gap="2"
+          >
+            <UiCode>{{ what }}</UiCode>
+          </Row>
+        </Stack>
         <UiText
           as="p"
           size="sm"

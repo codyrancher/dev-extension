@@ -28,6 +28,7 @@ import {
 } from '../agent';
 import { conversationLabel } from '../conversation-id.mjs';
 import { ensureAgentCredential } from '../credential';
+import { requireSetup } from '../setup-status';
 import { arrange, readDrawerState } from '../drawer';
 import { readKept, writeKept } from '../page-memory.mjs';
 
@@ -241,6 +242,11 @@ export default {
       if (this.starting) {
         return;
       }
+      // ── onboarding: the coding agent, asked for here if it is not set up ──
+      if (!await requireSetup(['agent'], 'A new conversation starts with your coding agent.')) {
+        return;
+      }
+      // ── end onboarding ──
       this.starting = true;
       this.error = '';
       try {
@@ -267,6 +273,7 @@ export default {
       this.forking = session.id;
       this.error = '';
       try {
+        // Not gated on setup: a fork continues a conversation whose CLI already ran (see WorkspaceRail's fork).
         const id = await forkAgentSession(session);
 
         await this.refresh();

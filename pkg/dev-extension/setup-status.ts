@@ -1,0 +1,365 @@
+// Setup, as one derived source, and the just-in-time gate every action that needs a credential calls
+// (install-onboarding 3.3a; the person's rule: "open them as needed. If something is activated that
+// needs creds open something then to set it up").
+//
+//   setupStatus()                     the steps as they stand now (synchronous; `checked` false until read)
+//   watchSetupStatus(cb)              cb now and on every change; answers the stop
+//   refreshSetupStatus(fresh?)        read the sources again, after a save
+//   requireSetup(steps, why)          true when every step listed is done, asking in place for each that is
+//                                     not; false when the person cancels. Never throws, never navigates.
+//
+// The rules are setup-status.mjs's. This file reads the sources: the install's state, the person's
+// secret keys, GitHub's word on their token (asked from the browser), dev-api's GET /system/health,
+// their preferences, who may use Dev (administrators only) and their workspaces. It writes nothing
+// itself; the prompts it opens write, and only once dev-api answers (`canAct`).
+import { reactive, watch as vueWatch } from 'vue';
+import { installState } from './install-state';
+import {
+  setSecretKeys, secretValue, currentOwner, devFetch, DEV_API,
+} from './api';
+import { readPrefs, onPrefs, patchPrefs } from './prefs';
+import { watch as watchApi } from './events';
+import { watchMyWorkQueue, readMyWorkQueue } from './github';
+import { queueLoginOnce } from './queue-login.mjs';
+import { setupStatusOf } from './setup-status.mjs';
+import { checkSavedGithubToken, GithubTokenVerdict } from './github-token-check';
+import { answeredState, loadAnswered, markAnswered } from './answered';
+import { openSetupPrompt, setupPromptHosted } from './setup-prompt';
+import { promptForSecret } from './secret-prompt';
+import { dashboardApp } from './dashboard-app';
+import { DEV_PRODUCT, BLANK_CLUSTER, SETUP_ROUTE } from './config/constants';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any;
+
+export type SetupNeed = 'github' | 'agent' | 'jira' | 'figma' | 'confluence' | 'vpn';
+export type SetupState = 'done' | 'todo' | 'running' | 'blocked' | 'failed';
+/** Who can use Dev: administrators only, until per-person access ships (the person's decision). */
+export type AccessChoice = 'admins';
+export type SetupStepId = 'cluster' | 'github' | 'agent' | 'access' | 'first-work' | 'jira' | 'figma' | 'confluence' | 'vpn' | 'notes-backup';
+
+export interface SetupStep {
+  id: SetupStepId;
+  label: string;
+  /** One sentence: why it is needed, and where it is stored. */
+  why: string;
+  required: boolean;
+  state: SetupState;
+  detail?: string;
+  /** cluster: install rows ready of all. */
+  progress?: { done: number; total: number };
+  tokenUrl?: string;
+  /** The person chose "Later" (prefs.setupLater). */
+  later?: boolean;
+  /** Open this step's prompt (or the setup page, for cluster and access); answers whether it was finished. */
+  start?(): Promise<boolean>;
+}
+
+export interface SetupStatus {
+  /** False until the install was probed and whether the person is an admin is known: draw nothing setup-ish before. */
+  checked: boolean;
+  phase: string;
+  admin: boolean;
+  /** dev-api answers and nothing is being set up: buttons that write may be pressed. */
+  canAct: boolean;
+  /** Every required step is done. */
+  ready: boolean;
+  steps: SetupStep[];
+  /** Who may use Dev: administrators only, for now. */
+  access: AccessChoice;
+  /** An admin's cluster waits on their "Set up now", is being set up, or is broken: the home route goes to the setup page. */
+  adminSetupNeeded: boolean;
+  /** Whose token the My Work queue is polled with. */
+  queueLogin: string;
+  /** This person's GitHub login, from their own token. */
+  viewerLogin: string;
+  /** Two stores hold GH_TOKEN and nobody is named for calls nobody can place, or the one named holds none (F38). */
+  sharedStoreConflict: boolean;
+}
+
+/** The sources, as last read. `null` is "not read yet". */
+const sources = reactive<{
+  keys: string[] | null;
+  github: GithubTokenVerdict | null;
+  queue: { login: string } | null;
+  health: Json;
+  prefs: Json;
+  workspaces: { owner: string }[] | null;
+  owner: string;
+  store: string;
+  /** The sources were read once: setup says nothing before (`checked`). */
+  read: boolean;
+}>({
+  keys: null, github: null, queue: null, health: null, prefs: null, workspaces: null, owner: '', store: '', read: false,
+});
+
+const listeners = new Set<(s: SetupStatus) => void>();
+let started = false;
+let current: SetupStatus = withStarts(setupStatusOf({ install: installState }));
+let lastRead = 0;
+let reading: Promise<void> | null = null;
+
+/** How often the sources that nothing pushes are read again while a page is open. */
+const READ_EVERY_MS = 5 * 60_000;
+/** A refresh asked for within this of the last one is answered with what was read. */
+const FRESH_MS = 30_000;
+
+function goToSetup(hash = ''): Promise<boolean> {
+  const router = dashboardApp()?.config?.globalProperties?.$router;
+
+  router?.push({ name: SETUP_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER }, ...(hash ? { hash } : {}) }).catch(() => {});
+
+  return Promise.resolve(false);
+}
+
+function withStarts(status: Json): SetupStatus {
+  const starts: Record<string, () => Promise<boolean>> = {
+    cluster:    () => goToSetup(),
+    github:     () => openSetupPrompt('github'),
+    agent:      () => openSetupPrompt('agent'),
+    jira:       () => promptForSecret('jira'),
+    figma:      () => promptForSecret('figma'),
+    confluence: () => promptForSecret('confluence'),
+    vpn:        () => promptForSecret('vpn'),
+  };
+
+  return {
+    ...status,
+    steps: status.steps.map((step: Json) => (starts[step.id] ? { ...step, start: starts[step.id] } : step)),
+  };
+}
+
+function recompute(): void {
+  current = withStarts(setupStatusOf({
+    install: installState,
+    keys:    sources.keys,
+    github:  sources.github,
+    queue:   sources.queue,
+    health:  sources.health,
+    prefs:   sources.prefs,
+    laterHere:  laterHere(),
+    workspaces: sources.workspaces,
+    owner:      sources.owner,
+    read:       sources.read,
+  }));
+  for (const listener of [...listeners]) {
+    try {
+      listener(current);
+    } catch {
+      // A listener's own failure is its business.
+    }
+  }
+}
+
+let learning = false;
+
+/**
+ * Whose token the My Work queue runs with, from the page's one watch of the queue rather than a read of its own
+ * (queue-login.mjs says why). An empty answer (no token, no answer) is not kept, so the next read asks again.
+ */
+function learnQueueLogin(): void {
+  if (learning || sources.queue) {
+    return;
+  }
+  learning = true;
+  queueLoginOnce({ watch: watchMyWorkQueue, read: readMyWorkQueue }).then((login: string) => {
+    if (login) {
+      sources.queue = { login };
+    }
+  }).finally(() => {
+    learning = false;
+  });
+}
+
+/** Read everything nothing pushes: the keys, GitHub's word on the token, the queue's login, access, workspaces. */
+function readSources(): Promise<void> {
+  if (!reading) {
+    reading = (async() => {
+      const owner = await currentOwner().catch(() => '');
+
+      sources.owner = owner;
+      sources.store = owner ? `dev-secrets-${ owner }` : '';
+      const keys = await setSecretKeys().catch(() => null);
+
+      sources.keys = keys;
+      if (keys?.includes('GH_TOKEN')) {
+        const token = await secretValue('GH_TOKEN').catch(() => '');
+
+        sources.github = token ? await checkSavedGithubToken(token) : null;
+      } else {
+        sources.github = null;
+      }
+      if (installState.devApiReachable) {
+        learnQueueLogin();
+        const workspaces = await devFetch(`${ DEV_API }/workspaces`, { timeoutMs: 15_000 }).catch(() => null);
+
+        if (Array.isArray(workspaces?.workspaces)) {
+          sources.workspaces = workspaces.workspaces.map((w: Json) => ({ owner: String(w?.owner || '') }));
+        }
+      }
+      lastRead = Date.now();
+      sources.read = true;
+    })().finally(() => {
+      reading = null;
+    });
+  }
+
+  return reading;
+}
+
+function start(): void {
+  if (started) {
+    return;
+  }
+  started = true;
+  vueWatch(() => [installState.phase, installState.checked, installState.admin, installState.devApiReachable, installState.steps.map((s) => s.status).join()], recompute);
+  vueWatch(sources, recompute, { deep: true });
+  vueWatch(() => answeredState.map, recompute);
+  loadAnswered().then(recompute).catch(() => {});
+  // dev-api's own documents are watched once it answers this person: for somebody it refuses they would
+  // only be a 403 every minute.
+  let healthWatched = false;
+  const whenUp = (up: boolean) => {
+    if (!up) {
+      return;
+    }
+    readSources().catch(() => {});
+    if (!healthWatched) {
+      healthWatched = true;
+      watchApi('/system/health', (value: Json) => {
+        sources.health = value && typeof value === 'object' ? value : null;
+      }, { every: 60_000 });
+    }
+  };
+
+  vueWatch(() => installState.devApiReachable, whenUp);
+  whenUp(installState.devApiReachable);
+  onPrefs((prefs) => {
+    sources.prefs = prefs;
+  });
+  readPrefs().then((prefs) => {
+    sources.prefs = prefs;
+  }).catch(() => {});
+  readSources().catch(() => {});
+  setInterval(() => {
+    if (Date.now() - lastRead >= READ_EVERY_MS && typeof document !== 'undefined' && !document.hidden) {
+      readSources().catch(() => {});
+    }
+  }, 60_000);
+  recompute();
+}
+
+/** The steps as they stand now. */
+export function setupStatus(): SetupStatus {
+  start();
+
+  return current;
+}
+
+/** `cb` now, and on every change; answers the stop. */
+export function watchSetupStatus(cb: (s: SetupStatus) => void): () => void {
+  start();
+  listeners.add(cb);
+  Promise.resolve().then(() => {
+    if (listeners.has(cb)) {
+      cb(current);
+    }
+  });
+
+  return () => {
+    listeners.delete(cb);
+  };
+}
+
+/** Read the sources again (only if the last read is older than half a minute, unless `fresh`), and answer the status. */
+export async function refreshSetupStatus(fresh = false): Promise<SetupStatus> {
+  start();
+  if (fresh || Date.now() - lastRead > FRESH_MS) {
+    await readSources().catch(() => {});
+  } else if (reading) {
+    await reading.catch(() => {});
+  }
+  recompute();
+
+  return current;
+}
+
+/** The dev-api health document as last heard, for the status chip. */
+export function setupHealth(): Json {
+  start();
+
+  return sources.health;
+}
+
+/** The person's own store's name, `dev-secrets-<owner>`: the one an administrator names to make their own token the default. */
+export function setupStoreName(): string {
+  return sources.store;
+}
+
+/** Whether the person's own store holds a GitHub token: replacing it never adds a second store. */
+export function setupHoldsToken(): boolean {
+  return !!sources.keys?.includes('GH_TOKEN');
+}
+
+/** The integrations put off in this browser (answered.ts): `later:<id>`. */
+function laterHere(): string[] {
+  return Object.keys(answeredState.map).filter((k) => k.startsWith('later:')).map((k) => k.slice('later:'.length));
+}
+
+/**
+ * Put an optional integration off: it stops being offered, and still prompts when something needs it.
+ * Kept in this browser at once, so it holds across a refresh whatever dev-api does, and in the person's
+ * preferences too, which a dev-api older than `setupLater` refuses: that refusal changes nothing here.
+ */
+export async function setupLater(id: SetupStepId): Promise<void> {
+  markAnswered(`later:${ id }`);
+  recompute();
+  if (current.canAct) {
+    await patchPrefs([{ op: 'add', path: 'setupLater', value: id }]).catch(() => undefined);
+  }
+}
+
+/**
+ * The gate. Every listed step that is not done gets its own prompt, in order: GitHub and the coding
+ * agent their focused prompts, an integration its keys. True once all are done; false the moment the
+ * person cancels one. With no page mounted that can draw a prompt (the drawer opened on a Rancher page),
+ * the action goes ahead as it did before the gate.
+ */
+export async function requireSetup(needs: SetupNeed[], why: string): Promise<boolean> {
+  try {
+    start();
+    if (!setupPromptHosted()) {
+      return true;
+    }
+    if (!current.checked || sources.keys === null) {
+      await refreshSetupStatus();
+    }
+    for (const need of needs) {
+      const step = current.steps.find((s) => s.id === need);
+
+      if (!step || step.state === 'done') {
+        continue;
+      }
+      if (need === 'github' || need === 'agent') {
+        if (!await openSetupPrompt(need, why)) {
+          return false;
+        }
+        await refreshSetupStatus(true);
+        // The agent prompt decides for itself: a new sign-in takes minutes to be read, and the person saw it.
+        if (need === 'github' && current.steps.find((s) => s.id === 'github')?.state !== 'done') {
+          return false;
+        }
+      } else {
+        if (!await promptForSecret(need, why)) {
+          return false;
+        }
+        await refreshSetupStatus(true);
+      }
+    }
+
+    return true;
+  } catch {
+    // The gate must never be why an action fails: a fault here lets it run as it did before.
+    return true;
+  }
+}

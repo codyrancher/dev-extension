@@ -67,6 +67,8 @@ export default {
       busy:          '',
       error:         '',
       notice:        '',
+      /** Which button just finished (`save`, `commit`, `reset`): it says so on itself for two seconds. */
+      doneWhat:      '',
       commitMessage: '',
     };
   },
@@ -198,8 +200,15 @@ export default {
       this.busy = what;
       this.error = '';
       this.notice = '';
+      this.doneWhat = '';
       try {
         await action();
+        this.doneWhat = what;
+        setTimeout(() => {
+          if (this.doneWhat === what) {
+            this.doneWhat = '';
+          }
+        }, 2000);
       } catch (e) {
         this.error = e?.message || String(e);
       } finally {
@@ -267,11 +276,15 @@ export default {
         color="error"
         :label="error"
       />
-      <UiBanner
+      <!-- What the save reached, in place under its buttons' header rather than as a banner: the button says it is done. -->
+      <UiText
         v-if="notice"
-        color="info"
-        :label="notice"
-      />
+        size="sm"
+        tone="muted"
+        role="status"
+      >
+        {{ notice }}
+      </UiText>
       <SplitLayout
         side-width="280px"
         gap="5"
@@ -385,6 +398,9 @@ export default {
                 v-if="file && file.overridden"
                 variant="tertiary"
                 :disabled="!!busy"
+                :busy="busy === 'reset'"
+                :done="doneWhat === 'reset'"
+                done-label="Back to shipped"
                 @click="reset"
               >
                 Back to shipped
@@ -392,27 +408,21 @@ export default {
               <UiButton
                 variant="secondary"
                 :disabled="!!busy || !dirty"
+                :busy="busy === 'save'"
+                :done="doneWhat === 'save'"
+                done-label="Saved"
                 @click="save(false)"
               >
-                <UiIcon
-                  v-if="busy === 'save'"
-                  name="icon-spinner"
-                  size="sm"
-                  spin
-                />
                 Save to all workspaces
               </UiButton>
               <UiButton
                 variant="primary"
                 :disabled="!!busy || (!dirty && !(file && file.overridden))"
+                :busy="busy === 'commit'"
+                :done="doneWhat === 'commit'"
+                done-label="Saved and committed"
                 @click="save(true)"
               >
-                <UiIcon
-                  v-if="busy === 'commit'"
-                  name="icon-spinner"
-                  size="sm"
-                  spin
-                />
                 Save and commit
               </UiButton>
             </template>

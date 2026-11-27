@@ -30,7 +30,7 @@
 // @ts-ignore - Rancher's own, shipped without declarations this build can see. Same reason as
 // the `@ts-ignore` over marked in components/pr/diff.ts. The import shapes match how the rest of
 // this extension already imports them: Banner is named, the three @shell ones are default.
-import { Banner } from '@components/Banner';
+import { Banner } from '@components/Banner'; // ui-lint-allow: the module a Focus card asks for by Rancher's own name
 // @ts-ignore
 import AsyncButton from '@shell/components/AsyncButton';
 // @ts-ignore

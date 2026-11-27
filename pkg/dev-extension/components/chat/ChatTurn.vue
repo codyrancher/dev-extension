@@ -17,6 +17,10 @@
 import { computed, ref } from 'vue';
 import { ago, fullTime, toolGroup } from '../../chat-state.mjs';
 import ChatToolRow from './ChatToolRow.vue';
+import SubagentLaunch from './SubagentLaunch.vue';
+import CredentialWait from './CredentialWait.vue';
+import { credentialWaits } from '../../chat-transcript.mjs';
+import { launchRow, LAUNCH_TOOLS } from '../../subagents.mjs';
 import {
   Box, Row, Stack, UiButton, UiCode, UiDisclosure, UiImage, UiRichText, UiText,
 } from '../../ui';
@@ -34,10 +38,17 @@ const props = defineProps<{
   commands?: boolean;
   /** Whose conversation it is: "Claude", "Antigravity". */
   agent?: string;
+  /** Everything running beside the conversation (subagents.mjs): a launching call's row says how its subagent is doing. */
+  subagents?: any[];
 }>();
 
 /** Its tool calls, folded once there are two or more: see toolGroup in chat-state.mjs. */
 const group = computed(() => toolGroup(props.turn.toolRows));
+// A credential this turn was refused for, with a way to connect it: the inbox item's copy in place.
+const waits = computed(() => (props.turn.role === 'assistant' || props.turn.role === 'note'
+  ? credentialWaits([props.turn.text, ...(props.turn.toolRows || []).map((t: any) => (typeof t.result === 'string' ? t.result : ''))].join('\n'))
+  : []));
+const launches = computed(() => (props.subagents?.length ? (props.turn.toolRows || []).filter((t: any) => LAUNCH_TOOLS.includes(t.name)).map((t: any) => ({ call: t, row: launchRow(props.subagents || [], t) })).filter((l: any) => l.row) : []));
 
 /** Followed from the `<details>` itself, so the images a call returned show while it is folded. */
 const cmdsOpen = ref(!!props.commands);
@@ -101,7 +112,28 @@ const firstLine = computed(() => (props.turn.text || '').split('\n').find((l) =>
 </script>
 
 <template>
+  <!--
+    Addressed to the model rather than the person (another agent's message, a background task's
+    notice): one muted line saying what it is, its words folded. Never "You", never prose.
+  -->
   <Box
+    v-if="turn.role === 'note' && turn.tone === 'quiet'"
+    as="article"
+    pad="1"
+    compact
+    data-turn-role="note"
+    data-turn-tone="quiet"
+  >
+    <UiDisclosure v-if="turn.detail" v-model:open="detailOpen">
+      <template #summary>
+        <UiText size="xs" tone="muted" truncate>{{ turn.text }}</UiText>
+      </template>
+      <UiCode block wrap max-height="320px">{{ turn.detail }}</UiCode>
+    </UiDisclosure>
+    <UiText v-else size="xs" tone="muted">{{ turn.text }}</UiText>
+  </Box>
+  <Box
+    v-else
     as="article"
     pad="3"
     :tone="turn.failed || turn.tone === 'error' || turn.tone === 'warning' ? 'warning' : turn.role === 'user' ? 'accent' : (turn.role === 'note' || turn.role === 'summary') ? 'transparent' : 'subtle'"
@@ -205,6 +237,9 @@ const firstLine = computed(() => (props.turn.text || '').split('\n').find((l) =>
         :call="call"
         :tool-io="toolIo"
       />
+      <!-- The subagents this turn started, said where they were started and kept live (SubagentLaunch). -->
+      <SubagentLaunch v-for="l in launches" :key="`launch-${ l.call.id }`" :row="l.row" :data-launch="l.call.id" />
+      <CredentialWait v-for="w in waits" :key="`wait-${ w.service }`" :wait="w" />
 
       <!--
         A summary folds; everything else is the body. `UiRichText` styles markdown, links, code

@@ -129,6 +129,38 @@ export function checkRows(runs = []) {
   }).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 
+/**
+ * The replies drafted for the person that no thread holds (2026-11-26). A draft answering a comment in
+ * a thread, or a comment under the pull request, is in that thread's card already (workspace-rail.ts
+ * `threads`); one answering a review's own summary has no thread to be in, and was dropped from every
+ * view and count - on #19956, the only draft there was. Those go under their review (`byReview`, by
+ * GitHub's review id); one answering nothing on the pull request any more is `unplaced`, to be seen and
+ * discarded. Each in the shape the cards draw a draft in.
+ */
+export function draftsBeyondThreads(replyDrafts = [], threads = [], reviews = []) {
+  const held = new Set(threads.flatMap((c) => (c.drafts || []).map((d) => Number(d.id))));
+  const reviewIds = new Set(reviews.map((r) => Number(r.id)).filter(Boolean));
+  const byReview = new Map();
+  const unplaced = [];
+
+  for (const r of replyDrafts) {
+    if (held.has(Number(r.id))) {
+      continue;
+    }
+    const draft = {
+      id: Number(r.id), inReplyTo: Number(r.in_reply_to), body: String(r.body || ''), who: r.author || 'agent', at: r.created_at || '', status: r.status === 'approved' ? 'approved' : 'pending',
+    };
+
+    if (reviewIds.has(draft.inReplyTo)) {
+      byReview.set(draft.inReplyTo, [...(byReview.get(draft.inReplyTo) || []), draft]);
+    } else {
+      unplaced.push(draft);
+    }
+  }
+
+  return { byReview, unplaced };
+}
+
 /** Resolved and outdated, by the id of the comment that starts each thread (dev-api's `/threads`). */
 export function threadStates(threads = []) {
   const out = {};
@@ -157,7 +189,7 @@ const at = (iso) => Date.parse(iso || '') || 0;
  * review behind a reply, and the reply is in its thread already.
  */
 export function timeline({
-  threads = [], reviews = [], commits = [], author = '', comments = [], events = [],
+  threads = [], reviews = [], commits = [], author = '', comments = [], events = [], reviewDrafts = new Map(),
 } = {}) {
   const items = [];
   const byId = new Map(threads.map((c) => [Number(c.id), c]));
@@ -171,13 +203,14 @@ export function timeline({
       continue;
     }
     const own = reviewStartedRoots(r, reviews, comments).map((id) => byId.get(id)).filter(Boolean);
+    const drafts = reviewDrafts.get(Number(r.id)) || [];
 
-    if (state === 'COMMENTED' && !body && !own.length) {
+    if (state === 'COMMENTED' && !body && !own.length && !drafts.length) {
       continue;
     }
     own.forEach((c) => held.add(Number(c.id)));
     items.push({
-      kind: 'review', key: `r:${ r.id }`, at: r.submittedAt || '', review: { ...r, body, ...reviewWords(state), author: r.author || '', byAuthor: !!author && r.author === author }, threads: own,
+      kind: 'review', key: `r:${ r.id }`, at: r.submittedAt || '', review: { ...r, body, ...reviewWords(state), author: r.author || '', byAuthor: !!author && r.author === author }, threads: own, drafts,
     });
   }
   for (const c of threads) {
@@ -271,7 +304,9 @@ export function eventWords(e = {}) {
  * drafted for them. The order is the timeline's for the threads, then the local comments in the
  * order they were filed, so the list reads like the page.
  */
-export function indexEntries({ threads = [], states = {}, local = [] } = {}) {
+export function indexEntries({
+  threads = [], states = {}, local = [], reviews = [], reviewDrafts = new Map(), unplaced = [],
+} = {}) {
   // The words, not the markup: an attachment marker or a picture is not something to read in a list.
   const flat = (text) => String(text || '')
     .replace(/\[\[attach:[^\]]*\]\]/g, ' ')
@@ -305,6 +340,36 @@ export function indexEntries({ threads = [], states = {}, local = [] } = {}) {
       pending:    !!c.pending || drafts.length > 0,
       drafts:     drafts.length,
       draftsGood: drafts.filter((d) => d.status === 'approved').length,
+      // The thread's last word, for "Since your review" (Next up, 2026-11-27).
+      lastAt:     (c.thread || []).slice(-1)[0]?.at || first.at || c.at || '',
+      lastWho:    (c.thread || []).slice(-1)[0]?.who || first.who || c.who || '',
+    });
+  }
+  for (const r of reviews) {
+    const drafts = reviewDrafts.get(Number(r.id)) || [];
+
+    if (drafts.length) {
+      out.push({
+        key:        `r:${ r.id }`,
+        kind:       'review',
+        where:      `${ r.author || 'Somebody' }'s review`,
+        path:       '',
+        who:        drafts[0].who,
+        preview:    flat(drafts[0].body),
+        messages:   1,
+        at:         r.submittedAt || '',
+        resolved:   false,
+        outdated:   false,
+        unresolved: false,
+        pending:    true,
+        drafts:     drafts.length,
+        draftsGood: drafts.filter((d) => d.status === 'approved').length,
+      });
+    }
+  }
+  for (const d of unplaced) {
+    out.push({
+      key: `u:${ d.id }`, kind: 'draft', where: 'A reply to nothing here now', path: '', who: d.who, preview: flat(d.body), messages: 1, at: d.at, resolved: false, outdated: false, unresolved: false, pending: true, drafts: 1, draftsGood: d.status === 'approved' ? 1 : 0,
     });
   }
   for (const c of local) {
@@ -329,16 +394,54 @@ export function indexEntries({ threads = [], states = {}, local = [] } = {}) {
 }
 
 /** The entries one filter keeps: `all`, `unresolved` or `pending`. */
-export function filterEntries(entries, filter = 'all') {
+export function filterEntries(entries, filter = 'all', since = null) {
   if (filter === 'unresolved') {
     return entries.filter((e) => e.unresolved);
   }
   if (filter === 'pending') {
     return entries.filter((e) => e.pending);
   }
+  if (filter === 'since-review') {
+    return saidSinceReview(entries, since);
+  }
 
   return entries;
 }
+
+// ── Since your last review (Next up's findings modal, 2026-11-27) ──
+
+/**
+ * Where the person's last review of a pull request stands: when it was submitted, the commit it was
+ * of when that is known, and the commits pushed after it. The commits after `commitId` when the review
+ * names one, else those dated after the review: what "the code since your review" is.
+ */
+export function sinceReviewOf({ reviews = [], commits = [], viewer = '' } = {}) {
+  const me = String(viewer || '').toLowerCase();
+  const mine = reviews.filter((r) => me && String(r.author || '').toLowerCase() === me && (r.submittedAt || r.submitted_at))
+    .sort((a, b) => at(a.submittedAt || a.submitted_at) - at(b.submittedAt || b.submitted_at)).pop();
+
+  if (!mine) {
+    return null;
+  }
+  const when = mine.submittedAt || mine.submitted_at;
+  const commitId = String(mine.commitId || mine.commit_id || '');
+  const index = commitId ? commits.findIndex((c) => c.sha === commitId) : -1;
+  const after = index >= 0 ? commits.slice(index + 1) : commits.filter((c) => at(c.date || c.at) > at(when));
+
+  return { at: when, commitId, viewer: me, shas: after.map((c) => c.sha) };
+}
+
+/** The index entries somebody other than the person added to after their last review: "Since your review". */
+export function saidSinceReview(entries, since) {
+  if (!since?.at) {
+    return [];
+  }
+
+  return entries.filter((e) => ['thread', 'discussion'].includes(e.kind) && at(e.lastAt || e.at) > at(since.at) &&
+    String(e.lastWho || e.who || '').toLowerCase() !== since.viewer);
+}
+
+// ── end of since your last review ──
 
 /**
  * The entry after (or before, `step` -1) the current one, wrapping round; the first when nothing is

@@ -77,9 +77,10 @@ export default {
   overflow-wrap: anywhere;
   word-break:    break-word;
 
-  &--size-sm { font-size: 12px; }
-  &--size-md { font-size: 13px; }
-  &--size-lg { font-size: 14px; }
+  // ── workspace design ── each size on its own line height (design/tokens.css): 12/16, 13/18 (the chat), 14/20 (a description).
+  &--size-sm { font-size: var(--dev-font-sm); line-height: var(--dev-font-sm-lh); }
+  &--size-md { font-size: var(--dev-font-md); line-height: var(--dev-font-md-lh); }
+  &--size-lg { font-size: var(--dev-font-base); line-height: var(--dev-font-base-lh); }
 
   &--clipped {
     overflow: hidden;
@@ -124,6 +125,9 @@ export default {
 
   :deep(p) { margin: 0 0 var(--dev-space-2); }
   :deep(p:last-child) { margin-bottom: 0; }
+  // Prose no wider than --dev-prose-max: on a wide screen a transcript's line ran to about 270
+  // characters. Code, tables and diffs are not capped, and scroll sideways in their own box.
+  :deep(p), :deep(li), :deep(blockquote), :deep(h1), :deep(h2), :deep(h3), :deep(h4), :deep(h5), :deep(h6) { max-width: var(--dev-prose-max); }
   // Headings with a hierarchy: a description's "### Summary" drawn at body size and weight read as one
   // more paragraph, and the sections of a pull request template could not be told from their text.
   :deep(h1), :deep(h2), :deep(h3), :deep(h4), :deep(h5), :deep(h6) {
@@ -131,13 +135,15 @@ export default {
     font-weight: 600;
     line-height: 1.3;
   }
-  :deep(h1) { font-size: 1.45em; }
-  :deep(h2) { font-size: 1.3em; padding-bottom: var(--dev-space-2); border-bottom: 1px solid var(--border); }
-  :deep(h3) { font-size: 1.15em; }
-  // Never smaller or fainter than the text around them: the chat demotes a message's headings two
-  // levels (chat.ts), so its `###` arrives here as h5 and is still a heading.
+  // ── workspace design ── One heading map for every rendered markdown, the chat's and a pull request's, on
+  // the type tokens rather than ems of whatever the body is (1.15em of 13 was 14.95px): h1 16/22, h2 15/20,
+  // h3 to h5 14/20, h6 13/18. The chat demotes a message's headings two levels (chat.ts), so its `###`
+  // arrives as h5, and is 14 here as a description's `###` (h3) is.
   // Rancher's global h6 is upper case, which in a message reads as shouting rather than as a heading.
-  :deep(h4), :deep(h5), :deep(h6) { font-size: 1em; color: inherit; text-transform: none; }
+  :deep(h1) { font-size: var(--dev-font-xl); line-height: var(--dev-font-xl-lh); }
+  :deep(h2) { font-size: var(--dev-font-lg); line-height: var(--dev-font-lg-lh); padding-bottom: var(--dev-space-2); border-bottom: 1px solid var(--border); }
+  :deep(h3), :deep(h4), :deep(h5) { font-size: var(--dev-font-base); line-height: var(--dev-font-base-lh); color: inherit; text-transform: none; }
+  :deep(h6) { font-size: var(--dev-font-md); line-height: var(--dev-font-md-lh); color: inherit; text-transform: none; }
   :deep(:is(h1, h2, h3, h4, h5, h6):first-child) { margin-top: 0; }
   :deep(ul), :deep(ol) { margin: var(--dev-space-1) 0 var(--dev-space-2); padding-left: 22px; }
   :deep(blockquote) {
@@ -228,7 +234,8 @@ export default {
     height:        24px;
     min-height:    0;
     padding:       0 8px;
-    border:        1px solid var(--border);
+    // A button over a picture: its edge is a control's, 3:1 (WCAG 1.4.11), whatever frame is behind it.
+    border:        1px solid var(--dev-control-border);
     border-radius: var(--dev-r-ctl);
     background:    color-mix(in srgb, var(--body-bg) 78%, transparent);
     color:         var(--body-text);

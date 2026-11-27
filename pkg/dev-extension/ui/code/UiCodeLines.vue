@@ -345,18 +345,10 @@ export default {
 
 <style lang="scss" scoped>
 .ui-cl {
-  // The highlighter's colours, mixed from the theme's own so they follow light and dark. A theme
-  // that wants its own sets these.
+  // The code's colors are the one syntax palette (design/code-tokens.css), per theme.
   --ui-cl-accent:  var(--kind, var(--dev-accent));
-  --ui-cl-keyword: var(--ui-code-keyword, color-mix(in srgb, var(--error) 45%, var(--link)));
-  --ui-cl-string:  var(--ui-code-string, color-mix(in srgb, var(--success) 70%, var(--body-text)));
-  --ui-cl-number:  var(--ui-code-number, color-mix(in srgb, var(--warning) 62%, var(--body-text)));
-  --ui-cl-title:   var(--ui-code-title, var(--link));
-  --ui-cl-attr:    var(--ui-code-attr, color-mix(in srgb, var(--error) 62%, var(--body-text)));
-  --ui-cl-add:     color-mix(in srgb, var(--success) 15%, transparent);
-  --ui-cl-del:     color-mix(in srgb, var(--error) 15%, transparent);
 
-  color:     var(--body-text);
+  color:     var(--dev-code-text);
   min-width: 0;
 }
 
@@ -390,13 +382,13 @@ export default {
   // the line is drawn (see `--flagged`), and an empty span is no height at all.
   min-height:    calc(1em * 1.6);
   padding-right: var(--dev-space-4);
-  color:         var(--muted);
+  color:         var(--dev-code-lineno);
   text-align:    right;
   user-select:   none;
 }
 
 .ui-cl__sign {
-  color:       var(--muted);
+  color:       var(--dev-code-lineno);
   text-align:  center;
   user-select: none;
 }
@@ -453,12 +445,10 @@ export default {
   white-space: nowrap;
 }
 
-.ui-cl__row--add { background: var(--ui-cl-add); }
-.ui-cl__row--add .ui-cl__sign { color: var(--success); }
-.ui-cl__row--add .ui-cl__no { background: var(--ui-cl-add); }
-.ui-cl__row--del { background: var(--ui-cl-del); }
-.ui-cl__row--del .ui-cl__sign { color: var(--error); }
-.ui-cl__row--del .ui-cl__no { background: var(--ui-cl-del); }
+.ui-cl__row--add { background: var(--dev-code-add-bg); }
+.ui-cl__row--add .ui-cl__sign { color: var(--dev-code-add-ink); }
+.ui-cl__row--del { background: var(--dev-code-del-bg); }
+.ui-cl__row--del .ui-cl__sign { color: var(--dev-code-del-ink); }
 
 // A `@@` header or an expand control: the whole width, no numbers.
 .ui-cl__span {
@@ -524,9 +514,9 @@ export default {
   }
 }
 
-// The run being pointed at, marked down its edge the way a selection is.
+// The run being pointed at, marked down its edge the way a selection is, on the highlighted line's ground.
 .ui-cl .ui-cl__row--picked {
-  background: color-mix(in srgb, var(--ui-cl-accent) 16%, transparent);
+  background: var(--dev-code-hl-bg);
   box-shadow: inset 3px 0 0 var(--ui-cl-accent);
 
   .ui-cl__no { color: color-mix(in srgb, var(--ui-cl-accent) 60%, var(--body-text)); }
@@ -546,33 +536,34 @@ export default {
   box-shadow: 0 0 0 2px var(--warning);
 }
 
-// highlight.js, in the theme's colours.
+// highlight.js in the one syntax palette: the same class-to-token mapping as components/hljs-theme.scss.
 .ui-cl :deep(.hljs-comment),
-.ui-cl :deep(.hljs-quote) { color: var(--muted); font-style: italic; }
+.ui-cl :deep(.hljs-quote) { color: var(--dev-code-comment); font-style: italic; }
 .ui-cl :deep(.hljs-keyword),
 .ui-cl :deep(.hljs-selector-tag),
-.ui-cl :deep(.hljs-meta),
 .ui-cl :deep(.hljs-doctag),
-.ui-cl :deep(.hljs-section) { color: var(--ui-cl-keyword); }
+.ui-cl :deep(.hljs-section) { color: var(--dev-code-keyword); }
 .ui-cl :deep(.hljs-string),
 .ui-cl :deep(.hljs-regexp),
-.ui-cl :deep(.hljs-template-variable) { color: var(--ui-cl-string); }
+.ui-cl :deep(.hljs-template-variable) { color: var(--dev-code-string); }
 .ui-cl :deep(.hljs-number),
 .ui-cl :deep(.hljs-literal),
 .ui-cl :deep(.hljs-symbol),
 .ui-cl :deep(.hljs-bullet),
-.ui-cl :deep(.hljs-link) { color: var(--ui-cl-number); }
+.ui-cl :deep(.hljs-link) { color: var(--dev-code-number); }
 .ui-cl :deep(.hljs-title),
 .ui-cl :deep(.hljs-name),
-.ui-cl :deep(.hljs-selector-id),
-.ui-cl :deep(.hljs-selector-class),
 .ui-cl :deep(.hljs-type),
-.ui-cl :deep(.hljs-built_in) { color: var(--ui-cl-title); }
-.ui-cl :deep(.hljs-attr),
+.ui-cl :deep(.hljs-built_in),
+.ui-cl :deep(.hljs-selector-id),
+.ui-cl :deep(.hljs-selector-class) { color: var(--dev-code-title); }
 .ui-cl :deep(.hljs-variable),
 .ui-cl :deep(.hljs-attribute),
 .ui-cl :deep(.hljs-property),
-.ui-cl :deep(.hljs-params) { color: var(--ui-cl-attr); }
+.ui-cl :deep(.hljs-params),
+.ui-cl :deep(.hljs-tag) { color: var(--dev-code-attr); }
+.ui-cl :deep(.hljs-meta),
+.ui-cl :deep(.hljs-attr) { color: var(--dev-code-meta); }
 .ui-cl :deep(.hljs-emphasis) { font-style: italic; }
 .ui-cl :deep(.hljs-strong) { font-weight: 700; }
 </style>

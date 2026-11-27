@@ -29,7 +29,8 @@ export const MY_WORK_QUEUE_SHAPE = 1;
  * Which fields an item's `show` was built with. An item held with an older one is read whole on the
  * next poll (`myWorkShowStale`), which is how the items held before B4b got theirs.
  */
-export const MY_WORK_SHOW_VERSION = 1;
+// 2 (2026-11-27): `mergeState`, which every held row needs read once more to have.
+export const MY_WORK_SHOW_VERSION = 2;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
@@ -65,7 +66,7 @@ export const MY_WORK_POOL_PAGE = 100;
  * of thirty commits would be most of a query's budget. No backticks: this lives in a template literal.
  */
 export const MY_WORK_PR_FIELDS = `
-    reviewDecision changedFiles additions deletions bodyText
+    reviewDecision mergeStateStatus changedFiles additions deletions bodyText
     closingIssuesReferences(first: 1) { nodes { number url } }
     latestReviews(first: 20) { nodes { author { login } submittedAt } }
     myWorkHead: commits(last: 1) {
@@ -232,6 +233,8 @@ export function myWorkShow(node, me = '') {
       author:         String(node.author?.login || ''),
       createdAt:      String(node.createdAt || ''),
       reviewDecision: String(node.reviewDecision || ''),
+      // Whether it can merge as it stands: DIRTY is a conflict with the base, BEHIND is stale (Next up).
+      mergeState:     String(node.mergeStateStatus || ''),
       issue:          myWorkNodes(node.closingIssuesReferences)[0] ? { number: Number(myWorkNodes(node.closingIssuesReferences)[0].number), url: String(myWorkNodes(node.closingIssuesReferences)[0].url || '') } : null,
       stat:           node.changedFiles === undefined || node.changedFiles === null
         ? null
@@ -356,6 +359,7 @@ export function myWorkPollState(status, polledAt, members, now = Date.now()) {
  *
  * - `reviewing`: asked to review (`requested`) then reviewed and still open (`reviewed`), each once,
  *   the request first, none of the person's own; `reviewRequested` says which search it came from.
+ * - `assignedPrs`: the pull requests of `assigned` that are not the person's own, for My Work.
  * - `mine`: `authored`. `issues`: the issues of `assigned`, each with its board status.
  * - `unassigned`: the pool. `counts`: what each search said it held, for comparing with GitHub.
  * - `missing`: members drawn without their row fields (an item the poll has not read whole yet), or
@@ -396,6 +400,7 @@ export function myWorkQueue({
       stat:           show.stat ?? null,
       approved:       show.reviewDecision === 'APPROVED',
       reviewDecision: show.reviewDecision || '',
+      mergeState:     show.mergeState || '',
       issue:          show.issue ?? null,
       checks:         show.checks ?? null,
       runs:           show.runs || [],
@@ -426,6 +431,12 @@ export function myWorkQueue({
       }
     }
   }
+  // Pull requests assigned to the person, not their own: My Work's "PRs assigned to me" reads them
+  // beside `reviewing`. A list of their own, so Focus's ranking of `reviewing` is as it was. The
+  // assigned set's members not read are counted once, with the issues below.
+  const assignedPrs = ids('assigned').map((id) => items[id])
+    .filter((s) => s && s.kind === 'pr' && !(login && myWorkSame(s.show?.author, login)))
+    .map((s) => ({ ...prRow(s, false), assigned: true }));
   const mine = ids('authored').map(held).filter((s) => s && s.kind === 'pr').map((s) => prRow(s, false));
   const issues = ids('assigned').map((id) => items[id]).filter((s) => s && s.kind === 'issue').map((s) => {
     if (myWorkShowStale(s)) {
@@ -462,6 +473,7 @@ export function myWorkQueue({
     reviewing,
     mine,
     issues,
+    assignedPrs,
     unassigned:         Array.isArray(pool.list) ? pool.list : [],
     unassignedError:    pool.error || '',
     projectStatusError: boards.error || '',

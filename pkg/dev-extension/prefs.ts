@@ -12,6 +12,7 @@ import {
 import { watch as watchPath, pushed } from './events';
 import { setPrefsProbe } from './page-calls';
 import { prefsPatchApply, prefsPatchGet } from './prefs-patch.mjs';
+import { prefsFromStored } from './prefs-of.mjs';
 
 /**
  * What the Focus view keeps per person: what has been pulled out of the deck, what has been put
@@ -80,22 +81,20 @@ export interface DevPrefs {
    * (open-discussions.ts).
    */
   discussions?: Record<string, { session: string; at: string }>;
+  /** Quick Start's old completion mark. Read by nothing that gates setup now: setup-status.ts derives it. */
+  setupDone?: string | number;
+  /** The GitHub login the person prefers to be shown as, when their token's own cannot be read. */
+  githubUser?: string;
+  /** The Notes backup choice, 'enabled' or 'disabled' (Strata.vue): asked once, then kept. */
+  notesBackup?: string;
+  /** Optional integrations the person put off with "Later" (setup-status.ts): the one setup state that cannot be derived. */
+  setupLater?: string[];
+  /** The inbox's read and dismissed marks, by item id (inbox.ts), so they follow the person across browsers. */
+  inbox?: Record<string, { fp: string; read?: number; dismissed?: number }>;
+  /** Next up's interrupt duty (home/interrupt-duty.ts): Jira bugs are in Next up only while 'on'. Never set is off. */
+  interruptDuty?: 'on' | 'off';
 }
 
-const EMPTY_FOCUS: FocusPrefs = { pinned: [], snoozed: {}, done: {} };
-const EMPTY: DevPrefs = {
-  defaultRancher: '', trackedIssues: [], cli: '', focus: EMPTY_FOCUS,
-};
-
-/** A record of strings, or an empty one: what came out of JSON is whatever was written. */
-function strings(value: unknown): Record<string, string> {
-  if (!value || typeof value !== 'object') {
-    return {};
-  }
-
-  return Object.fromEntries(Object.entries(value as Record<string, unknown>)
-    .filter(([, at]) => typeof at === 'string')) as Record<string, string>;
-}
 
 /** One change to the preferences, by key. prefs-patch.mjs has the paths and what each operation does. */
 export interface PrefsOp {
@@ -244,27 +243,12 @@ export async function readPrefs(): Promise<DevPrefs> {
   return view(await readStored(name).catch(() => ({})));
 }
 
-/** The preferences in a stored document, every field checked; a fresh object each time, so nobody edits the kept copy. */
+/**
+ * The preferences in a stored document: every field checked, and every key this build does not know
+ * kept as stored (prefs-of.mjs); a fresh object each time, so nobody edits the kept copy.
+ */
 function prefsOf(stored: Json): DevPrefs {
-  return {
-    ...EMPTY,
-    defaultRancher: typeof stored.defaultRancher === 'string' ? stored.defaultRancher : '',
-    trackedIssues:  Array.isArray(stored.trackedIssues) ? stored.trackedIssues.filter((key: unknown) => typeof key === 'string') : [],
-    cli:            typeof stored.cli === 'string' ? stored.cli : '',
-    focus:          {
-      pinned:  Array.isArray(stored.focus?.pinned) ? stored.focus.pinned.filter((key: unknown) => typeof key === 'string') : [],
-      snoozed: strings(stored.focus?.snoozed),
-      done:    strings(stored.focus?.done),
-      ...(stored.focus?.awaiting && typeof stored.focus.awaiting === 'object' ? { awaiting: { ...stored.focus.awaiting } } : {}),
-    },
-    ...(stored.seen && typeof stored.seen === 'object' ? { seen: Object.fromEntries(Object.entries(stored.seen).filter(([, v]) => typeof v === 'number')) as Record<string, number> } : {}),
-    ...(typeof stored.seenSince === 'number' ? { seenSince: stored.seenSince } : {}),
-    ...(stored.discussions && typeof stored.discussions === 'object' ? {
-      discussions: Object.fromEntries(Object.entries(stored.discussions as Record<string, Json>)
-        .filter(([, d]) => d && typeof d === 'object')
-        .map(([key, d]) => [key, { session: typeof d.session === 'string' ? d.session : '', at: typeof d.at === 'string' ? d.at : '' }])),
-    } : {}),
-  };
+  return prefsFromStored(stored) as DevPrefs;
 }
 
 /**

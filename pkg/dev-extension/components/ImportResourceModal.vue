@@ -209,10 +209,12 @@ export default {
     @close="$emit('close')"
   >
     <Stack gap="3">
-      <UiBanner
-        color="info"
-        :label="t('appsPlus.import.hint')"
-      />
+      <UiText
+        size="sm"
+        tone="muted"
+      >
+        {{ t('appsPlus.import.hint') }}
+      </UiText>
 
       <LabeledSelect
         v-model:value="cluster"

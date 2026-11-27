@@ -63,10 +63,12 @@ export default {
     stepperSteps() {
       return this.steps.map((step, index) => ({
         key:      step.key,
-        label:    step.label,
+        // ── workspace design ── the round is part of the current step's name ("Your pass · round 5"),
+        // not a badge under it that made one step 71px tall against the others' 48.
+        label:    index === this.currentIndex && this.round > 1 ? `${ step.label } · round ${ this.round }` : step.label,
         state:    index < this.currentIndex ? 'done' : index === this.currentIndex ? 'active' : this.again(step, index) ? 'repeated' : 'upcoming',
         selected: !!this.shown && step.key === this.shown,
-        badge:    index === this.currentIndex && this.round > 1 ? `round ${ this.round }` : '',
+        badge:    '',
         title:    this.title(step, index),
       }));
     },
@@ -103,6 +105,7 @@ export default {
     :steps="stepperSteps"
     :interactive="interactive"
     :tight="tight"
+    noun="Stage"
     @select="$emit('look', { step: steps[$event.index], index: $event.index })"
   >
     <template

@@ -108,7 +108,7 @@ body {
   --studio-border:        var(--border, #DCDDE3);
   --studio-border-subtle: color-mix(in srgb, var(--border, #DCDDE3) 55%, var(--body-bg, #FFFFFF));
   --studio-border-strong: color-mix(in srgb, var(--border, #DCDDE3) 62%, var(--body-text, #141419));
-  --studio-border-focus:  var(--outline, #3D98D3);
+  --studio-border-focus:  var(--dev-accent, #3D98D3);
 
   /* ----------------------------------------------------------------- Text */
   --studio-text:           var(--body-text, #141419);

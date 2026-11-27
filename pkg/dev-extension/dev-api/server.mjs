@@ -121,6 +121,8 @@ import {
   reviewDocsFor, reviewDocKeyed, reviewDocAlias, reviewDocTopic,
 } from './review-docs.mjs';
 import { reviewSubmitFor } from './review-submit.mjs';
+import { SYSTEM_HEALTH_HOLD_MS, SYSTEM_HEALTH_DEPLOYMENTS, systemHealthOf } from './system-health.mjs';
+import { CREDENTIAL_ASK_MISSING, credentialAskAdd, credentialAskList } from './credential-asks.mjs';
 import { stageWriterFor, stageWriteNewer, stageWriteRouteFor } from './stage-writes.mjs';
 import { informerFor, informerSoon } from './informer.mjs';
 import { automationWritesFor } from './automation-writes.mjs';
@@ -782,7 +784,30 @@ function jiraOr(fallback) {
  * or `/confluence/rest?path=` for the rest of its API. Read-only, as it always was.
  */
 async function confluenceCall(path) {
-  return atlassianCall('confluence', path);
+  try {
+    return await atlassianCall('confluence', path);
+  } catch (e) {
+    // No token: the person is asked on their Dev page (credential-asks.mjs), and the caller still gets the 400.
+    if (CREDENTIAL_ASK_MISSING.test(String(e?.message || ''))) {
+      credentialAskNote({ service: 'confluence', owner: await ownerOfCaller(callerRequest.getStore()).catch(() => ''), reason: 'A conversation tried to search Confluence, and no Confluence token is set.' });
+    }
+    throw e;
+  }
+}
+
+/** The integrations something found unset, newest last (credential-asks.mjs). */
+let credentialAsks = [];
+
+function credentialAskNote(ask) {
+  const next = credentialAskAdd(credentialAsks, ask, Date.now());
+
+  if (!next) {
+    return false;
+  }
+  credentialAsks = next;
+  hubPublish((p) => p === '/secrets/asks');
+
+  return true;
 }
 
 // The lab before an agent tries it (lab-status.mjs says why): the VPN, the shared instances the Confluence page
@@ -1959,9 +1984,69 @@ const REPLY_THREADS_QUERY = `
       pullRequest(number: $num) {
         id
         reviewThreads(first: 100) { nodes { id comments(first: 100) { nodes { databaseId } } } }
+        reviews(last: 100) { nodes { databaseId url body author { login } } }
+        comments(last: 100) { nodes { databaseId url body author { login } } }
       }
     }
   }`;
+
+/*
+ * Where each drafted reply goes (2026-11-26). One answering a comment in a thread goes into that
+ * thread. One answering what has no thread - a review's own summary ("two things left:"), or a comment
+ * under the pull request - has nowhere on GitHub to be a reply, and was refused as answering "a thread no
+ * longer on the pull request" even though what it answers is right there; it goes into the review's own
+ * body instead, under a quote of what it answers, as GitHub's Quote reply writes one. Only a reply to
+ * something gone is refused.
+ */
+function replyDraftsPlan(drafts, pr) {
+  const threadOf = new Map();
+
+  for (const t of pr?.reviewThreads?.nodes || []) {
+    for (const c of t.comments?.nodes || []) {
+      threadOf.set(Number(c.databaseId), t.id);
+    }
+  }
+  const said = new Map([
+    ...(pr?.reviews?.nodes || []).map((r) => [Number(r.databaseId), { ...r, kind: 'review' }]),
+    ...(pr?.comments?.nodes || []).map((c) => [Number(c.databaseId), { ...c, kind: 'comment' }]),
+  ]);
+  const inThreads = [];
+  const quoted = [];
+  const lost = [];
+
+  for (const d of drafts) {
+    const to = Number(d.in_reply_to);
+
+    if (threadOf.has(to)) {
+      inThreads.push({ draft: d, thread: threadOf.get(to) });
+    } else if (said.has(to)) {
+      quoted.push({ draft: d, to: said.get(to) });
+    } else {
+      lost.push(d);
+    }
+  }
+
+  return { inThreads, quoted, lost };
+}
+
+/** The review's body: the person's own words first, then each answer under the start of what it answers, linked. */
+function replyDraftsQuoted(body, quoted) {
+  const parts = body ? [body] : [];
+
+  for (const { draft, to } of quoted) {
+    const lines = String(to.body || '').replace(/\r/g, '').split('\n').map((l) => l.trimEnd()).filter(Boolean);
+    const shown = lines.slice(0, 3).map((l) => `> ${ l }`);
+
+    if (lines.length > 3) {
+      shown.push('> …');
+    }
+    const who = to.author?.login || 'somebody';
+
+    parts.push([`> [${ who }'s ${ to.kind === 'review' ? 'review' : 'comment' }](${ to.url })${ shown.length ? ':' : '' }`, ...shown, '', String(draft.body || '').trim()].join('\n'));
+  }
+
+  return parts.join('\n\n');
+}
 
 /** POST /my-work/pr/{n}/reply-drafts/send: `{ rerequest?: true | 'only', body? }`. */
 async function replyDraftsSend(repo, num, asked = {}) {
@@ -2011,20 +2096,13 @@ async function replyDraftsSend(repo, num, asked = {}) {
 /** The replies as one review of the person's: started, each added to its thread, submitted; deleted if any of it fails. */
 async function replyDraftsReview(data, drafts, body) {
   const pr = data.repository?.pullRequest;
-  const threadOf = new Map();
-
-  for (const t of pr?.reviewThreads?.nodes || []) {
-    for (const c of t.comments?.nodes || []) {
-      threadOf.set(Number(c.databaseId), t.id);
-    }
-  }
-  const lost = drafts.filter((d) => !threadOf.has(Number(d.in_reply_to)));
+  const { inThreads, quoted, lost } = replyDraftsPlan(drafts, pr);
 
   if (!pr?.id) {
     throw failure(404, 'GitHub has no such pull request.');
   }
   if (lost.length) {
-    throw failure(409, `${ lost.length === 1 ? 'A drafted reply answers a thread' : `${ lost.length } drafted replies answer threads` } no longer on the pull request: discard ${ lost.length === 1 ? 'it' : 'them' } first.`);
+    throw failure(409, `${ lost.length === 1 ? 'A drafted reply answers a comment' : `${ lost.length } drafted replies answer comments` } no longer on the pull request: discard ${ lost.length === 1 ? 'it' : 'them' } first.`);
   }
   let review = '';
 
@@ -2035,13 +2113,14 @@ async function replyDraftsReview(data, drafts, body) {
     throw failure(409, `GitHub would not start the review: ${ e.message }. A review of yours already pending on this pull request (one begun on GitHub) blocks a new one: submit or discard it there first.`);
   }
   try {
-    for (const d of drafts) {
+    for (const { draft, thread } of inThreads) {
       await graphql('mutation($review: ID!, $thread: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewId: $review, pullRequestReviewThreadId: $thread, body: $body }) { comment { id } } }', {
-        review, thread: threadOf.get(Number(d.in_reply_to)), body: d.body,
+        review, thread, body: draft.body,
       });
     }
+    const said = replyDraftsQuoted(body, quoted);
     const done = await graphql('mutation($review: ID!, $body: String) { submitPullRequestReview(input: { pullRequestReviewId: $review, event: COMMENT, body: $body }) { pullRequestReview { url } } }', {
-      review, body: body || null,
+      review, body: said || null,
     });
 
     return done?.submitPullRequestReview?.pullRequestReview?.url || '';
@@ -3466,6 +3545,23 @@ const OPENAPI = {
         responses: { 200: { description: 'Totals and used bytes.' } },
       },
     },
+    '/system/health': {
+      get: {
+        operationId: 'readSystemHealth',
+        summary:     'What is running and what needs attention: the status chip\'s source.',
+        description: [
+          '`services`: dev-api, external-services-api and ui-aggregator-api by their Deployments and pods,',
+          'the aggregator\'s APIService (from its discovery: while it is unavailable no namespace finishes',
+          'deleting) and the agent pod, each `{ id, label, state, reason }` with `state` ready, starting, down,',
+          'missing or unknown (could not be read). `github`: how many secret stores hold GH_TOKEN (`holding`),',
+          'whether DEV_SECRET_OWNER names one (`named`), and `conflict` when two hold it and nobody is named, which',
+          'makes every such call 409; never a store\'s name. `cli`: whether the shared Claude login is',
+          'signed in and Antigravity installed, from the last /system/usage read. `attention` counts what a',
+          'person should act on. Never a value from a store. Read at most every 15 seconds for everyone.',
+        ].join('\n'),
+        responses: { 200: { description: '`{ at, release, services, github, cli, attention }`' } },
+      },
+    },
     '/system/usage': {
       get: {
         operationId: 'readPlanUsage',
@@ -4258,6 +4354,10 @@ const OPENAPI = {
     },
     '/vpn/logout': {
       post: { operationId: 'vpnLogout', summary: 'End the VPN session now.', responses: { 200: { description: '{ phase }' } } },
+    },
+    '/secrets/asks': {
+      get:  { operationId: 'credentialAsks', summary: 'Integrations something found unset, for the person\'s Dev page to prompt for once: { asks: [{ service, owner, reason, from, at }] }, each kept a day. owner is whose workspace asked, \'\' for a call nobody can place, which is kept all the same while Dev has one person.', responses: { 200: { description: 'The asks.' } } },
+      post: { operationId: 'credentialAsk', summary: 'Ask the person for an integration\'s token, as an agent that needs it (a design review needing Figma): body { service: confluence|figma|jira|vpn, reason?, from? }. Their Dev page opens that integration\'s prompt.', responses: { 200: { description: '{ asked, note }' }, 400: { description: 'An unknown service.' } } },
     },
     '/github/signin': {
       get: { operationId: 'githubSigninStatus', summary: 'Whether the shared browser is signed in to GitHub, and who is waiting for it to be: { signedIn, reachable, detail, asks: [{ who, reason, at }] }. Signed in, the asks are cleared.', responses: { 200: { description: 'The sign-in and its asks.' } } },
@@ -10006,6 +10106,8 @@ const routes = [
    * vouched for. The probe reads the status only, so the field costs it nothing.
    */
   ['GET', /^\/$/, async() => ({ api: 'ok', release: releaseCopyState.release })],
+  // What is running and what needs a person's attention, for every page's status chip (system-health.mjs).
+  ['GET', /^\/system\/health$/, async() => systemHealth.get()],
   // -- Conversations -------------------------------------------------------------------------
   //
   // What every claude in the agent pod is doing, and how many times each has stopped
@@ -10497,6 +10599,8 @@ const routes = [
         // ask GitHub about the wrong one.
         repo:      String(instance.spec?.values?.repo || '') || DEFAULT_REPO,
         createdAt: instance.metadata.creationTimestamp,
+        // Who made it (LABEL_OWNER), so a page can tell a person's first workspace from anybody's (setup-status).
+        owner:     String(instance.metadata.labels['dev.rancher.io/owner'] || ''),
       })),
     };
   }],
@@ -10729,6 +10833,20 @@ const routes = [
   }],
   // Whether evidence can be uploaded at all, before a review is submitted rather than after.
   ['GET', /^\/github\/session$/, () => githubBrowserSession()],
+  // Integrations something found unset, for the person's page to prompt (credential-asks.mjs). An agent asks for one
+  // itself with { service, reason }; the person is its workspace's owner, as the store a call is answered from is.
+  ['GET', /^\/secrets\/asks$/, async() => credentialAskList(credentialAsks, Date.now())],
+  ['POST', /^\/secrets\/asks$/, async(m, url, body, req) => {
+    const asked = credentialAskNote({
+      service: body?.service, owner: await ownerOfCaller(req).catch(() => ''), reason: body?.reason, from: body?.from,
+    });
+
+    if (!asked) {
+      throw failure(400, 'service is one of confluence, figma, jira, vpn');
+    }
+
+    return { asked: true, note: 'The person is asked on their Dev page; their token is used from the next call.' };
+  }],
   ['GET', /^\/github\/signin$/, async() => githubSigninStatus()],
   ['POST', /^\/github\/signin\/request$/, async(m, url, body, req) => githubSigninRequest(req, body || {}, url.searchParams.get('wait'))],
   ['POST', /^\/github\/signin\/dismiss$/, async() => {
@@ -12635,6 +12753,8 @@ const WATCHABLE = [
   // The plan's usage: dev-api reads it at most every five minutes whoever asks, so this is only
   // how soon a new number reaches the sidebar.
   [/^\/system\/usage$/, 60_000],
+  // Read by every page's status chip; one reading shared by every tab, pushed when it changes.
+  [/^\/system\/health$/, 30_000],
   // Pushed as each workspace is prepared; the floor is for another replica's.
   [/^\/agent-seed\/rollout$/, 30_000],
   [/^\/workspaces$/, 5_000],
@@ -12667,6 +12787,8 @@ const WATCHABLE = [
   [/^\/vpn$/, (status) => vpnWatchEvery(status, vpnLoggingIn > 0)],
   // Read often while somebody is waiting for a sign-in, so the prompt goes as soon as the browser is signed in.
   [/^\/github\/signin$/, (status) => (status?.asks?.length ? 10_000 : 60_000)],
+  // Pushed by every ask (credentialAskNote); the floor is only for another dev-api process's.
+  [/^\/secrets\/asks$/, 60_000],
   [/^\/browser\/contexts$/, 15_000],
   [/^\/workspaces\/status$/, 3_000],
   [/^\/automations\/runs\/r[0-9a-z]{10,24}$/, 2_000],
@@ -19496,6 +19618,41 @@ const PLAN_USAGE_DOC = 'dev-plan-usage';
 const PLAN_USAGE_KEY = 'usage.json';
 const PLAN_USAGE_EVERY_MS = 5 * 60_000;
 const planUsage = { at: 0, value: null, reading: null, loaded: false };
+
+/** The aggregator's group and version, whose discovery answers whether its APIService is Available. */
+const UI_AGG_HEALTH_GROUP = 'ui.dev-extension.ourhome.dev/v1alpha1';
+
+/**
+ * GET /system/health, read for everybody at most every SYSTEM_HEALTH_HOLD_MS. Each read that fails is
+ * passed as undefined, which the document says is unknown rather than down. The usage is the last one
+ * held, never a fresh exec: this is read every half minute and the CLI's own /usage is not.
+ */
+async function readSystemHealth() {
+  const maybe = (promise) => promise.catch(() => undefined);
+  const [deployments, pods, apiServiceStatus, agentDeployment, agentPods, stores] = await Promise.all([
+    maybe(k8s(`/apis/apps/v1/namespaces/${ NAMESPACE }/deployments`).then((l) => (l.items || []).filter((d) => SYSTEM_HEALTH_DEPLOYMENTS.some((s) => s.id === d.metadata?.name)))),
+    maybe(k8s(`/api/v1/namespaces/${ NAMESPACE }/pods`).then((l) => l.items || [])),
+    k8s(`/apis/${ UI_AGG_HEALTH_GROUP }`).then(() => 200, (e) => Number(e?.status) || 0),
+    k8s(`/apis/apps/v1/namespaces/${ AGENT_NAMESPACE }/deployments/${ AGENT_APP }`).catch((e) => (e?.status === 404 ? null : undefined)),
+    maybe(k8s(`/api/v1/namespaces/${ AGENT_NAMESPACE }/pods?labelSelector=app%3D${ AGENT_APP }`).then((l) => l.items || [])),
+    maybe(secretStores.get().then((l) => l.items || [])),
+  ]);
+
+  return systemHealthOf({
+    at:      new Date().toISOString(),
+    release: releaseCopyState.release,
+    deployments,
+    pods,
+    apiServiceStatus,
+    agentDeployment,
+    agentPods,
+    stores,
+    owner:   process.env.DEV_SECRET_OWNER || '',
+    usage:   planUsage.value,
+  });
+}
+
+const systemHealth = heldFor(SYSTEM_HEALTH_HOLD_MS, readSystemHealth);
 
 /**
  * The plan's usage, read in the agent pod by its seed script, kept when it cannot be read again.

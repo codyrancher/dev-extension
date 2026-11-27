@@ -91,6 +91,8 @@ export const EXCEPTIONS = {
   'apps-plus':    'an Apps Plus store model\'s save, which is an install and its render together (the model\'s reconcile writes the Fleet Bundle, and for a Rancher the provisioning Cluster) of an App\'s arbitrary manifests or an Installation\'s arbitrary values: no narrow body exists. Since step 11 dev-api renders every Installation that provisions no cluster again on its own events, so such a save\'s render is a person\'s own, which dev-api then finds already made and only stamps',
   'downstream':   'a write on a downstream cluster, which the local aggregator cannot reach',
   'trusted-code': 'a Job with a host mount of the node\'s workspaces, tuned with the build: as an aggregator resource its pod template would join the cluster\'s trust base and every tuning would roll the process, for a write Rancher already makes as the person',
+  // The onboarding work (install-onboarding 3.3a and 3.6): choices only an administrator can make, which Rancher authorizes as them.
+  'admin-choice': 'an administrator\'s choice made as that administrator through the apiserver: whose GitHub token answers calls nobody can place (DEV_SECRET_OWNER on dev-api). No release orders it by version and no aggregator route could authorize it more narrowly than the apiserver already does',
 };
 export const SITES = {
   'agent-defs.ts:deleteAgent':                        ['dev-api'],
@@ -207,8 +209,11 @@ export const SITES = {
   'reviews.ts:markReplyDraft':                        ['dev-api'],
   'reviews.ts:sendReplyDrafts':                       ['dev-api'],
   'reviews.ts:rerunPrCi':                             ['dev-api'],
+  // Next up's "Rerun flaky checks" / "Rerun failed jobs" in its context modal (2026-11-27): dev-api's ci/rerun, on a press.
+  'home/next-up-run.ts:decideNextUp':                ['dev-api'],
   'comment-style.ts:saveCommentStyle':                ['dev-api'],
   'launch-defaults.ts:saveAgentDefaults':             ['dev-api'],
+  'secret-owner.ts:setSecretOwner':                   ['admin-choice'],
   'skills.ts:resetPromptTemplate':                    ['dev-api'],
   'skills.ts:resetSkill':                             ['dev-api'],
   'skills.ts:savePromptTemplate':                     ['dev-api'],

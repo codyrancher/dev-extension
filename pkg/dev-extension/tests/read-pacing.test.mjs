@@ -252,12 +252,13 @@ test('"For review" ends with the linked pull requests and issues, as buttons tha
 
   assert.match(linked, /closingRefs\(body, this\.repo\)/, 'a review: the issues its pull request closes');
   assert.ok(linked.includes('/^PR #\\d+/.test(link.label)'), 'a fix: the pull request it became');
-  const at = rail.indexOf('v-for="section in forReviewEvidence"');
-  const row = rail.slice(at, rail.indexOf('v-if="lookingBack"', at));
+  // ── workspace design (2026-11-27) ── the review links are WorkspaceLinks, fed the rail's linked items.
+  const row = source('components/WorkspaceLinks.vue');
 
-  assert.ok(row.indexOf('v-for="link in linkedItems"') > row.indexOf('openCameBack(section)'), 'after the sections');
-  assert.match(row, /<Ui(?:Link|Chip)\n\s+v-for="link in linkedItems"[\s\S]{0,200}\bexternal\b/);
-  assert.match(source('ui/base/UiChip.vue'), /:target="external \? '_blank' : undefined"/);
+  assert.match(rail, /:linked="linkedItems"/);
+  assert.ok(row.indexOf('v-for="link in linked"') > row.indexOf("$emit('open', link.section)"), 'after the sections');
+  assert.match(row, /<UiLinkAction\n\s+v-for="link in linked"\n\s+:key="link\.key"\n\s+:href="link\.url"/);
+  assert.match(source('ui/base/UiLinkAction.vue'), /target="_blank"\n\s+rel="noopener noreferrer"/);
 });
 
 test('the nav and the workspace page read one live status store, and neither keeps a copy', () => {

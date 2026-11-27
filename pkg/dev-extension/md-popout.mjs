@@ -49,10 +49,10 @@ const CSS = `
   gap:           4px;
   min-height:    0;
   padding:       2px 6px;
-  border:        1px solid var(--border, #444);
+  border:        1px solid var(--border);
   border-radius: var(--dev-r-xs, 4px);
-  background:    var(--box-bg, #222);
-  color:         var(--body-text, #eee);
+  background:    var(--box-bg);
+  color:         var(--body-text);
   font-size:     10px;
   font-weight:   600;
   letter-spacing: .04em;
@@ -61,13 +61,13 @@ const CSS = `
   opacity:       .65;
 }
 .md-pop__btn:hover,
-.md-pop__btn:focus-visible { opacity: 1; border-color: var(--link, #3d98d3); color: var(--link, #3d98d3); }
+.md-pop__btn:focus-visible { opacity: 1; border-color: var(--link); color: var(--link); }
 
 /* The thing itself, at whatever width it wants now that it has the page. */
 .md-popover__body table { border-collapse: collapse; }
 .md-popover__body th,
 .md-popover__body td {
-  border:  1px solid var(--border, #444);
+  border:  1px solid var(--border);
   padding: 4px 10px;
 }
 .md-popover__body pre {

@@ -366,6 +366,8 @@ case "$VERB" in
       mtime=0
 
       sub_mtime=0
+      # How many subagents wrote within the working window (agent-activity.mjs's 90 s): a tab's count of them.
+      sub_live=0
       if [ -n "$transcript" ] && [ -f "$transcript" ]; then
         mtime=$(stat -c %Y "$transcript" 2>/dev/null || echo 0)
 
@@ -393,6 +395,7 @@ case "$VERB" in
           sm=$(stat -c %Y "$sub" 2>/dev/null || echo 0)
           [ "$sm" -gt "$mtime" ] && mtime=$sm
           [ "$sm" -gt "$sub_mtime" ] && sub_mtime=$sm
+          [ $((now - sm)) -le 90 ] && sub_live=$((sub_live + 1))
         done
 
         # agy subagents live in brain/<sub-id>/.system_generated/logs/transcript.jsonl, indexed by
@@ -409,6 +412,7 @@ case "$VERB" in
               [ -f "$st" ] || continue
               sm=$(stat -c %Y "$st" 2>/dev/null || echo 0)
               [ "$sm" -gt "$sub_mtime" ] && sub_mtime=$sm
+              [ $((now - sm)) -le 90 ] && sub_live=$((sub_live + 1))
             done
             if [ "$alive" = yes ]; then
               tail_screen=$(tmux capture-pane -p -S -6 -t "mc-$id" 2>/dev/null || true)
@@ -424,8 +428,11 @@ case "$VERB" in
       if [ "$sub_mtime" -gt 0 ]; then sub_wrote=$((now - sub_mtime)); else sub_wrote=-1; fi
 
       # Tabs and newlines out of the state head, because this listing is tab separated and one
-      # line per conversation. Optional 5th column carries subagent / background-task recency.
-      if [ "$sub_wrote" -ge 0 ]; then
+      # line per conversation. Optional 5th column carries subagent / background-task recency, and on
+      # `states-all` and `state` a 6th how many subagents are writing; `states` stays byte for byte.
+      if [ "$sub_wrote" -ge 0 ] && [ "$VERB" != states ]; then
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$alive" "$wrote" "$(head -c 800 "$state" | tr -d '\n\t')" "$sub_wrote" "$sub_live"
+      elif [ "$sub_wrote" -ge 0 ]; then
         printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$alive" "$wrote" "$(head -c 800 "$state" | tr -d '\n\t')" "$sub_wrote"
       else
         printf '%s\t%s\t%s\t%s\n' "$id" "$alive" "$wrote" "$(head -c 800 "$state" | tr -d '\n\t')"

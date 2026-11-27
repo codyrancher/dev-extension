@@ -33,7 +33,7 @@ export const SECRET_GROUPS: SecretGroup[] = [
   {
     id:    'services',
     title: 'Services',
-    help:  'GitHub needs repo, read:user and read:project.',
+    help:  'GitHub needs repo, read:user and project (moving a card on a project board writes). The setup page checks a token with GitHub before saving it.',
   },
   {
     id:    'rancher',

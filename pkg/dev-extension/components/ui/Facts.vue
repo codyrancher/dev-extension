@@ -24,10 +24,15 @@ export default {
       default: null,
     },
 
+    /**
+     * ── workspace design ── `strip`: one line of facts that wraps (at most once, in a dialog's header),
+     * "label value · label value", 12/16, the label muted and the value in the text color. A row with
+     * `bare` keeps its label for a screen reader only ("issue-18062 → master", "+641 −211").
+     */
     layout: {
       type:      String,
       default:   'aside',
-      validator: (value) => ['aside', 'tiles'].includes(value),
+      validator: (value) => ['aside', 'tiles', 'strip'].includes(value),
     },
 
     boxed: {
@@ -47,7 +52,7 @@ export default {
       v-for="row in rows || []"
       :key="row.k"
     >
-      <dt>{{ row.k }}</dt>
+      <dt :class="row.bare ? 'dev-facts__bare' : ''">{{ row.k }}</dt>
       <dd :class="row.tone ? `dev-facts__tone--${ row.tone }` : ''">
         <slot
           :name="`value:${ row.slot || row.k }`"
@@ -97,11 +102,55 @@ export default {
     :deep(dd) { margin-top: 2px; }
   }
 
+  /* ── workspace design ── one wrapping line: "label value · label value" */
+  &--strip {
+    display:     flex;
+    flex-wrap:   wrap;
+    align-items: center;
+    gap:         2px 0;
+    font-size:   var(--dev-font-sm, 12px);
+    line-height: var(--dev-font-sm-lh, 16px);
+
+    > :deep(div) {
+      display:     inline-flex;
+      align-items: center;
+      gap:         4px;
+      height:      var(--dev-font-sm-lh, 16px);
+      white-space: nowrap;
+    }
+
+    > :deep(div + div)::before {
+      content: '·';
+      margin:  0 8px;
+      color:   var(--muted);
+    }
+
+    :deep(dt) {
+      font-size:      inherit;
+      letter-spacing: 0;
+      text-transform: none;
+    }
+
+    :deep(dd) { display: inline-flex; align-items: center; gap: 4px; color: var(--body-text); overflow-wrap: normal; }
+
+    /* Inline code (a branch) without a box of its own: the line stays 16 tall. */
+    :deep(code) { padding: 0; border: 0; background: none; line-height: inherit; }
+  }
+
   &--boxed {
     padding:       12px 14px;
     border:        1px solid var(--border);
     border-radius: var(--dev-r-ctl, 4px);
   }
+}
+
+.dev-facts__bare {
+  position:    absolute;
+  width:       1px;
+  height:      1px;
+  overflow:    hidden;
+  clip:        rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 .dev-facts__tone--ok { color: var(--status-done); }

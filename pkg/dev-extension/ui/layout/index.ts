@@ -11,3 +11,6 @@ export { default as Divider } from './Divider.vue';
 export { default as SplitLayout } from './SplitLayout.vue';
 export { default as AppShell } from './AppShell.vue';
 export { default as DockPanel } from './DockPanel.vue';
+export { default as Tiles } from './Tiles.vue';
+export { default as Tile } from './Tile.vue';
+export { default as StickyBar } from './StickyBar.vue';

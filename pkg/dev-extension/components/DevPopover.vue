@@ -112,6 +112,18 @@ export default {
       type:    String,
       default: 'menu',
     },
+
+    /** A fixed width (e.g. '380px'), still never wider than the window. Empty: as wide as its content. */
+    width: {
+      type:    String,
+      default: '',
+    },
+
+    /** Room between the anchor and the panel, in px: e.g. to hang it clear of the bar the anchor sits in. */
+    gap: {
+      type:    Number,
+      default: null,
+    },
   },
 
   /** `close`, with why: 'escape' or 'outside'. Opening and closing are the caller's state. */
@@ -127,6 +139,8 @@ export default {
       /** Where the pointer is: the edge it is on ('' for none) and how far down the panel. */
       point:  { edge: '', y: 0 },
       depth:  0,
+      /** A sheet being dragged down by its grabber: how far, in px. */
+      dragY:  0,
     };
   },
 
@@ -135,10 +149,11 @@ export default {
       const z = `calc(var(--dev-z-popover) + ${ this.depth })`;
 
       if (this.sheet) {
-        return { zIndex: z };
+        return { zIndex: z, transform: this.dragY ? `translateY(${ this.dragY }px)` : null };
       }
 
       return {
+        width:                   this.width || null,
         top:                     `${ this.at.top }px`,
         left:                    `${ this.at.left }px`,
         maxHeight:               this.at.maxHeight ? `${ this.at.maxHeight }px` : null,
@@ -180,7 +195,8 @@ export default {
       this.placed = false;
       this.layer = {
         holds:     this.holds,
-        contains:  (node) => !!(this.$refs.panel?.contains(node) || this.anchorEl()?.contains(node)),
+        // The sheet's scrim is its own: a tap there closes it on the click, so the click lands on nothing underneath.
+        contains:  (node) => !!(this.$refs.panel?.contains(node) || this.anchorEl()?.contains(node) || this.$refs.scrim?.contains(node)),
         onOutside: () => this.$emit('close', 'outside'),
         onKey:     (event) => {
           // Tab from inside closes it back to its control, as a menu does: the dialog under it
@@ -231,6 +247,29 @@ export default {
       return this.anchor instanceof Element ? this.anchor : null;
     },
 
+    /** The sheet's grabber: drag it down past 64px and the sheet closes, as a phone's sheets do. */
+    dragStart(event) {
+      const startY = event.clientY;
+      const grabber = event.currentTarget;
+      const move = (e) => {
+        this.dragY = Math.max(0, e.clientY - startY);
+      };
+      const end = () => {
+        grabber.removeEventListener('pointermove', move);
+        grabber.removeEventListener('pointerup', end);
+        grabber.removeEventListener('pointercancel', end);
+        if (this.dragY > 64) {
+          this.$emit('close', 'swipe');
+        }
+        this.dragY = 0;
+      };
+
+      grabber.setPointerCapture?.(event.pointerId);
+      grabber.addEventListener('pointermove', move);
+      grabber.addEventListener('pointerup', end);
+      grabber.addEventListener('pointercancel', end);
+    },
+
     anchorRect() {
       const el = this.anchorEl();
 
@@ -270,7 +309,7 @@ export default {
       const height = Math.max(box.height, panel.scrollHeight + panel.offsetHeight - panel.clientHeight);
 
       this.at = placeMenu(anchor, { width: box.width, height }, { width: window.innerWidth, height: window.innerHeight }, {
-        align: this.align, side: this.side, ...(this.pointer ? { gap: POINT_GAP } : {}),
+        align: this.align, side: this.side, ...(this.pointer ? { gap: POINT_GAP } : {}), ...(this.gap !== null ? { gap: this.gap } : {}),
       });
       this.point = this.pointer && this.side === 'right' ? pointAt(anchor, this.at, box.width, this.at.maxHeight || height) : { edge: '', y: 0 };
       this.placed = true;
@@ -281,6 +320,15 @@ export default {
 
 <template>
   <Teleport to="body">
+    <!-- A sheet's scrim: the page under it is out of reach until the sheet goes, and a tap on it closes the sheet. -->
+    <div
+      v-if="open && sheet"
+      ref="scrim"
+      class="dev-popover-scrim"
+      :style="{ zIndex: placement.zIndex }"
+      aria-hidden="true"
+      @click="$emit('close', 'scrim')"
+    />
     <!-- The Focus view's popovers ease in; the dashboard's menus are simply there. -->
     <Transition
       name="dev-popover"
@@ -302,6 +350,12 @@ export default {
         :role="role"
         :style="placement"
       >
+        <div
+          v-if="sheet"
+          class="dev-popover__grabber"
+          aria-hidden="true"
+          @pointerdown="dragStart"
+        />
         <slot />
       </div>
     </Transition>
@@ -326,10 +380,11 @@ export default {
   color:               var(--body-text);
   border:              1px solid var(--border);
   border-radius:       var(--dev-r-ctl);
-  box-shadow:          0 8px 24px rgba(0, 0, 0, .3);
+  // Per theme (design/tokens.css): black shadows read as a smudge on white.
+  box-shadow:          var(--dev-shadow-popover);
 
   // Flipped above its control: the shadow falls the other way, or it hangs from nothing.
-  &--above { box-shadow: 0 -8px 24px rgba(0, 0, 0, .3); }
+  &--above { box-shadow: var(--dev-shadow-popover-above); }
 
   &--capped,
   &--sheet {
@@ -382,8 +437,32 @@ export default {
     max-height:    80vh;
     padding-bottom: env(safe-area-inset-bottom, 0px);
     border-width:  1px 0 0;
-    border-radius: var(--r-sm) var(--r-sm) 0 0;
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
   }
+
+  // The sheet's grabber: a 36 by 4 bar in a 24px strip, dragged down to close.
+  &__grabber {
+    display:         flex;
+    justify-content: center;
+    align-items:     center;
+    height:          24px;
+    touch-action:    none;
+    cursor:          grab;
+
+    &::after {
+      content:       '';
+      width:         36px;
+      height:        4px;
+      border-radius: var(--r-pill);
+      background:    var(--border);
+    }
+  }
+}
+
+.dev-popover-scrim {
+  position:   fixed;
+  inset:      0;
+  background: var(--dev-scrim);
 }
 
 .dev-popover-enter-active { transition: opacity var(--fast) var(--ease-out), transform var(--fast) var(--ease-out); }

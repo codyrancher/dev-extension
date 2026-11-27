@@ -101,7 +101,12 @@ export default {
   &--weight-semibold { font-weight: 600; }
   &--weight-bold     { font-weight: 700; }
 
-  &--tone-default   { color: var(--body-text); }
+  // The text color of whatever it is in: a label inside a filled button takes the button's ink (2026-11-27,
+  // "Ask for changes" was the page's text on the accent fill, 2.7:1 in light and 1.8:1 in dark). A page's own
+  // text is `--body-text`, which is what it inherits on a page.
+  &--tone-default   { color: inherit; }
+  // A step quieter than the text: an excerpt, a description, an agent's last words.
+  &--tone-secondary { color: var(--dev-text-secondary); }
   &--tone-muted     { color: var(--muted); }
   &--tone-accent    { color: var(--dev-accent); }
   &--tone-done      { color: var(--status-done); }

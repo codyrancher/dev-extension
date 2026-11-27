@@ -110,7 +110,7 @@ export default {
   &__label {
     width:          32px;
     flex-shrink:    0;
-    font-size:      10px;
+    font-size:      var(--dev-font-xs); // ── workspace design ── 11, the type floor; it was 10
     letter-spacing: 0.06em;
     color:          var(--muted);
     white-space:    nowrap;
@@ -120,7 +120,7 @@ export default {
     width:                54px;
     flex-shrink:          0;
     text-align:           right;
-    font-size:            10px;
+    font-size:            var(--dev-font-xs);
     color:                var(--muted);
     font-variant-numeric: tabular-nums;
     white-space:          nowrap;

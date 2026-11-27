@@ -6,9 +6,10 @@
 // open, and what of mine is not sent yet - as three filters over one list, so the counts on them are
 // the answer before anything is pressed. The entries come from pr-view.mjs `indexEntries`; this only
 // draws them and says which was pressed.
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
+import { isNarrow, onNarrowChange } from '../../design/narrow';
 import {
-  Box, Card, Row, Spacer, Stack, UiBadge, UiChip, UiText
+  Box, Divider, Stack, UiBadge, UiChip, UiHeading, UiNavItem, UiText
 } from '../../ui';
 import { UiPath } from '../../ui/code';
 import { filterEntries } from './pr-view.mjs';
@@ -23,7 +24,16 @@ const props = withDefaults(defineProps<{
   current?: string;
   /** Discussions with an agent found for this pull request: `{ key, anchor, where, open }`. */
   discussions?: Json[];
-}>(), { filter: 'all', current: '', discussions: () => [] });
+  /** The person's last review (pr-view.mjs sinceReviewOf), for the "Since your review" filter; null hides it. */
+  since?: Json | null;
+  /**
+   * Next up's findings sheet (2026-11-27): the list alone. Its tabs and segments already choose what is
+   * listed, so no filter chips, no "nothing here" line and no keyboard help.
+   */
+  compact?: boolean;
+}>(), {
+  filter: 'all', current: '', discussions: () => [], since: null, compact: false,
+});
 
 const emit = defineEmits<{
   (e: 'update:filter', filter: string): void;
@@ -31,24 +41,36 @@ const emit = defineEmits<{
   (e: 'reopen', discussion: Json): void;
 }>();
 
+// A phone's filter chips are touch targets: the larger chip, at least 44px wide (Next up's findings sheet, 2026-11-27).
+const narrow = ref(isNarrow());
+const stopNarrow = onNarrowChange((now) => {
+  narrow.value = now;
+});
+
+onBeforeUnmount(stopNarrow);
+
 const filters = computed(() => [
   { id: 'all', label: 'All', count: props.entries.length },
   { id: 'unresolved', label: 'Unresolved', count: filterEntries(props.entries, 'unresolved').length },
   { id: 'pending', label: 'Pending', count: filterEntries(props.entries, 'pending').length },
+  // Next up's findings modal (2026-11-27): what others said after your last review.
+  ...(props.since ? [{ id: 'since-review', label: 'Since your review', count: filterEntries(props.entries, 'since-review', props.since).length }] : []),
 ]);
 
-const shown = computed(() => filterEntries(props.entries, props.filter));
+const shown = computed(() => filterEntries(props.entries, props.filter, props.since));
 
 const EMPTY: Record<string, string> = {
   all:        'Nobody has commented yet.',
   unresolved: 'Every thread on the diff is resolved.',
   pending:    'Nothing of yours is waiting to be sent.',
+  'since-review': 'Nobody has said anything since your last review.',
 };
 </script>
 
 <template>
   <Stack gap="3">
     <Row
+      v-if="!compact"
       gap="1"
       wrap
       role="group"
@@ -57,7 +79,7 @@ const EMPTY: Record<string, string> = {
       <UiChip
         v-for="f in filters"
         :key="f.id"
-        size="xs"
+        :size="narrow ? 'md' : 'sm'"
         :selected="filter === f.id"
         :aria-pressed="filter === f.id ? 'true' : 'false'"
         :data-testid="`pr-index-${ f.id }`"
@@ -67,64 +89,73 @@ const EMPTY: Record<string, string> = {
       </UiChip>
     </Row>
     <UiText
-      v-if="!shown.length"
+      v-if="!shown.length && !compact"
       size="sm"
       tone="muted"
     >
       {{ EMPTY[filter] || EMPTY.all }}
     </UiText>
+    <!--
+      ── workspace design ── Flat rows with a divider between them, not a bordered card per thread inside a
+      bordered column: the path in mono 12/16 (its directory gives way first), the latest words 12/16 muted,
+      a state as a small badge, and the current row on its own ground with the accent bar.
+    -->
     <Stack
-      gap="1"
+      gap="0"
       role="list"
       aria-label="Comments"
     >
       <!-- A list of buttons: each item holds its button, so the button stays a button to a screen reader. -->
       <Box
-        v-for="e in shown"
+        v-for="(e, n) in shown"
         :key="e.key"
         role="listitem"
       >
-        <Card
+        <Divider v-if="n" />
+        <UiNavItem
           as="button"
-          interactive
-          pad="2"
-          gap="1"
-          :selected="current === e.key"
+          tall
+          list-row
+          :current="current === e.key"
           :aria-current="current === e.key ? 'true' : undefined"
           :data-index-entry="e.key"
           @click="emit('pick', e)"
         >
-          <Row
-            gap="1"
-            align="center"
-          >
-            <!-- A file's name and line stay and its directory gives way; a label is only a label. -->
-            <Box>
-              <UiPath
-                v-if="e.path"
-                :path="e.path"
-                mono
-                size="xs"
-              />
-              <UiText
-                v-else
-                size="xs"
-                weight="semibold"
-              >
-                {{ e.where }}
-              </UiText>
-            </Box>
-            <Spacer />
+          <template #name>
+            <UiPath
+              v-if="e.path"
+              :path="e.path"
+              mono
+              size="sm"
+            />
+            <UiText
+              v-else
+              size="sm"
+              weight="semibold"
+            >
+              {{ e.where }}
+            </UiText>
+          </template>
+          <template #detail>
+            <UiText
+              size="sm"
+              tone="muted"
+              truncate
+            >
+              {{ e.who }}{{ e.messages > 1 ? ` (+${ e.messages - 1 })` : '' }}: {{ e.preview }}
+            </UiText>
+          </template>
+          <template #trail>
             <UiBadge
               v-if="e.kind === 'local'"
-              size="xs"
+              size="sm"
               :tone="e.status === 'approved' ? 'done' : 'attention'"
             >
               {{ e.status === 'approved' ? 'yours · good' : 'yours · pending' }}
             </UiBadge>
             <UiBadge
               v-else-if="e.drafts"
-              size="xs"
+              size="sm"
               :tone="e.draftsGood === e.drafts ? 'done' : 'attention'"
               title="Replies drafted for you, marked good / drafted"
             >
@@ -132,7 +163,7 @@ const EMPTY: Record<string, string> = {
             </UiBadge>
             <UiBadge
               v-else-if="e.pending"
-              size="xs"
+              size="sm"
               tone="attention"
               title="A reply of yours in a review you have not submitted"
             >
@@ -140,88 +171,77 @@ const EMPTY: Record<string, string> = {
             </UiBadge>
             <UiBadge
               v-if="e.resolved"
-              size="xs"
+              size="sm"
               tone="done"
             >
               resolved
             </UiBadge>
             <UiBadge
               v-else-if="e.outdated"
-              size="xs"
+              size="sm"
               tone="muted"
             >
               outdated
             </UiBadge>
-          </Row>
-          <UiText
-            size="xs"
-            tone="muted"
-            truncate
-          >
-            {{ e.who }}{{ e.messages > 1 ? ` (+${ e.messages - 1 })` : '' }}: {{ e.preview }}
-          </UiText>
-        </Card>
+          </template>
+        </UiNavItem>
       </Box>
     </Stack>
     <Stack
       v-if="discussions.length"
       gap="1"
     >
-      <UiText
-        size="xs"
-        weight="semibold"
-        tone="muted"
-        uppercase
-      >
+      <UiHeading :level="5">
         Discussions with the agent
-      </UiText>
-      <Card
-        v-for="d in discussions"
-        :key="d.key"
-        as="button"
-        interactive
-        pad="2"
-        gap="1"
-        :title="d.open ? 'Open under its comment: go to it' : 'Open it again under its comment'"
-        @click="emit('reopen', d)"
-      >
-        <Row
-          gap="1"
-          align="center"
+      </UiHeading>
+      <Stack gap="0">
+        <template
+          v-for="(d, n) in discussions"
+          :key="d.key"
         >
-          <Box>
-            <UiPath
-              v-if="d.path"
-              :path="d.path"
-              mono
-              size="xs"
-            />
-            <UiText
-              v-else
-              size="xs"
-              weight="semibold"
-            >
-              {{ d.kind === 'comment' ? 'Review summary' : 'Conversation' }}
-            </UiText>
-          </Box>
-          <UiText
-            size="xs"
-            tone="muted"
-            nowrap
+          <Divider v-if="n" />
+          <UiNavItem
+            as="button"
+            list-row
+            :title="d.open ? 'Open under its comment: go to it' : 'Open it again under its comment'"
+            @click="emit('reopen', d)"
           >
-            {{ d.kind }}
-          </UiText>
-          <Spacer />
-          <UiBadge
-            size="xs"
-            :tone="d.open ? 'accent' : 'muted'"
-          >
-            {{ d.open ? 'open' : 'reopen' }}
-          </UiBadge>
-        </Row>
-      </Card>
+            <template #name>
+              <UiPath
+                v-if="d.path"
+                :path="d.path"
+                mono
+                size="sm"
+              />
+              <UiText
+                v-else
+                size="sm"
+                weight="semibold"
+              >
+                {{ d.kind === 'comment' ? 'Review summary' : 'Conversation' }}
+              </UiText>
+            </template>
+            <template #trail>
+              <UiText
+                size="sm"
+                tone="muted"
+                nowrap
+              >
+                {{ d.kind }}
+              </UiText>
+              <UiBadge
+                size="sm"
+                :tone="d.open ? 'accent' : 'muted'"
+              >
+                {{ d.open ? 'open' : 'reopen' }}
+              </UiBadge>
+            </template>
+          </UiNavItem>
+        </template>
+      </Stack>
     </Stack>
     <UiText
+      v-if="!compact"
       size="xs"
       tone="muted"
     >

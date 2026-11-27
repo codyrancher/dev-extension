@@ -39,10 +39,16 @@ export interface ChatMessage {
   key: string;
   /** `note` is the CLI talking: a local command and what it printed, an interrupt. */
   role: 'user' | 'assistant' | 'summary' | 'note';
-  /** A note's weight: an API error is `error`, a hook failure or a usage limit `warning`. */
-  tone?: 'info' | 'warning' | 'error';
+  /**
+   * A note's weight: an API error is `error`, a hook failure or a usage limit `warning`. `quiet` is
+   * one addressed to the model rather than the person (another agent's message, a background task's
+   * notice), drawn as one muted line with its words folded: never as the person's, never as prose.
+   */
+  tone?: 'info' | 'warning' | 'error' | 'quiet';
   /** What a note carries under its line, folded: a background agent's report, a command's output. */
   detail?: string;
+  /** A note about work that ended: the id of the tool call that started it, whose row says the rest. */
+  launch?: string;
   /** Text, as written (markdown). */
   text: string;
   /** Tool calls in this assistant turn, results attached as they arrive. */

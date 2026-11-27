@@ -12,7 +12,7 @@
 // addressed by the hash. Each of those is on the rail now, so the tabs went with the last
 // workspaces that used them.
 import {
-  Box, Row, Stack, UiBanner, UiButton, UiCode, UiLoading, UiText
+  Box, Row, Stack, UiBanner, UiButton, UiCode, UiEmptyState, UiLoading, UiText
 } from '../ui';
 import WorkspacePreview from '../components/WorkspacePreview.vue';
 import WorkspaceRail from '../components/WorkspaceRail.vue';
@@ -28,6 +28,7 @@ import { noteRole } from '../workspace-status';
 import { sayShowing } from '../workspace-service';
 import { watch } from '../events';
 import { everyWhileShown } from '../read-pacing.mjs';
+import { pageVisit } from '../visit-gate.mjs'; // ── workspace design ── writes only on a person's visit
 
 const REFRESH_MS = 5000;
 
@@ -38,7 +39,7 @@ export default {
   name: 'DevWorkspaceDetail',
 
   components: {
-    Box, Row, Stack, UiBanner, UiButton, UiCode, UiLoading, UiText, WorkspacePreview, WorkspaceRail
+    Box, Row, Stack, UiBanner, UiButton, UiCode, UiEmptyState, UiLoading, UiText, WorkspacePreview, WorkspaceRail
   },
 
   async fetch() {
@@ -185,8 +186,14 @@ export default {
         if (legacy && !this.stopShowing && !this.gone) {
           const showing = () => sayShowing(this.name).catch(() => {});
 
-          showing();
-          this.stopShowing = everyWhileShown(showing, SHOWING_MS);
+          // ── workspace design ── presence is a write as the person: said from a visit (visit-gate.mjs), never from a capture.
+          this.stopShowing = () => this.stopShowingWait?.();
+          this.stopShowingWait = pageVisit().onVisit(() => {
+            if (!this.gone) {
+              showing();
+              this.stopShowing = everyWhileShown(showing, SHOWING_MS);
+            }
+          });
         }
       },
       immediate: true,
@@ -229,6 +236,7 @@ export default {
     this.startPoll = null;
     this.stopRegistrar?.();
     this.stopShowing?.();
+    this.startWait?.();
     /*
      * Put it back, but only if this page is still the one that moved it.
      *
@@ -401,12 +409,18 @@ export default {
       // Opening a stopped workspace starts it: the spin-down (dev-api's idle stop) leaves idle ones
       // stopped, and this is the "spin up" half - a workspace is here because someone came to
       // use it. Once per open; the next poll reads it as `starting`.
-      if (!this.autoStarted && this.workspace?.state === 'stopped') {
-        this.autoStarted = true;
-        setWorkspaceRunning(this.name, true, this.workspace.cluster)
-          .then(() => this.refresh())
-          .then(() => this.pollWhileStarting())
-          .catch(() => {});
+      // ── workspace design ── Starting a pod is a write: only once a person is here (visit-gate.mjs).
+      if (!this.autoStarted && this.workspace?.state === 'stopped' && !this.startWait) {
+        this.startWait = pageVisit().onVisit(() => {
+          if (this.gone || this.autoStarted || this.workspace?.state !== 'stopped') {
+            return;
+          }
+          this.autoStarted = true;
+          setWorkspaceRunning(this.name, true, this.workspace.cluster)
+            .then(() => this.refresh())
+            .then(() => this.pollWhileStarting())
+            .catch(() => {});
+        });
       }
 
       // Only ask for the pod when there could be one: a stopped workspace has none.
@@ -481,10 +495,12 @@ export default {
     pad="5"
     fill
   >
-    <UiBanner
+    <!-- In place of the page it cannot draw yet, rather than a banner over nothing (the notification rules). -->
+    <UiEmptyState
       v-if="restarting"
-      color="info"
-      :label="`${ name } is restarting, or this Rancher is - its pod is not answering right now. Conversations carry on; this page catches up in a moment.`"
+      icon="icon-refresh"
+      :title="`${ name } is restarting`"
+      description="Its pod is not answering right now, or this Rancher is restarting. Conversations carry on, and this page catches up in a moment."
     />
     <UiBanner
       v-else
@@ -522,37 +538,47 @@ export default {
     />
 
     <!--
-      A stopped workspace is a banner and nothing else.
+      A stopped workspace is one line and the button that fixes it, and nothing else.
 
       Everything below it needs a pod: one sentence and the button that fixes it is better than a
-      page of controls that each say the workspace is stopped in its own way.
+      page of controls that each say the workspace is stopped in its own way. In place, not a banner.
     -->
-    <UiBanner
+    <Box
       v-if="stopped"
-      color="info"
+      pad="3"
+      bordered
+      radius="card"
     >
-      <Row gap="4">
+      <Row
+        gap="4"
+        align="center"
+        wrap
+      >
         <UiText>This workspace is stopped, so there is nothing to talk to.</UiText>
         <UiButton
           variant="secondary"
           size="small"
           :disabled="busy"
+          :busy="busy"
           @click="startStopped"
         >
           Start it
         </UiButton>
       </Row>
-    </UiBanner>
+    </Box>
 
     <!--
       Up, but the dev server is not serving yet. A line, not a wall: everything on the page
       works while webpack finishes, which takes one to three minutes after a restart.
     -->
-    <UiBanner
+    <UiText
       v-if="serverComing"
-      color="info"
-      :label="`${ name } is up and its dev server is still compiling, so anything that opens the app in a browser will not answer for a minute or two. Everything else works now.`"
-    />
+      size="sm"
+      tone="muted"
+      role="status"
+    >
+      {{ name }} is up and its dev server is still compiling, so anything that opens the app in a browser will not answer for a minute or two. Everything else works now.
+    </UiText>
 
     <!--
       Not ready: the state, what the container last said, and the two things that help. The
@@ -564,27 +590,31 @@ export default {
       inset
     >
       <Stack gap="2">
-        <UiBanner color="info">
-          <Row gap="4">
-            <UiText>{{ notReadyLabel }}</UiText>
-            <UiButton
-              variant="secondary"
-              size="small"
-              :disabled="busy"
-              @click="refresh"
-            >
-              Look again
-            </UiButton>
-            <UiButton
-              variant="secondary"
-              size="small"
-              :disabled="busy"
-              @click="restartWorkspace"
-            >
-              Restart it
-            </UiButton>
-          </Row>
-        </UiBanner>
+        <Row
+          gap="4"
+          align="center"
+          wrap
+        >
+          <UiText weight="medium">
+            {{ notReadyLabel }}
+          </UiText>
+          <UiButton
+            variant="secondary"
+            size="small"
+            :disabled="busy"
+            @click="refresh"
+          >
+            Look again
+          </UiButton>
+          <UiButton
+            variant="secondary"
+            size="small"
+            :disabled="busy"
+            @click="restartWorkspace"
+          >
+            Restart it
+          </UiButton>
+        </Row>
         <UiCode
           v-if="logTail"
           block

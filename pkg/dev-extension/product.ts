@@ -1,9 +1,8 @@
 import { IPlugin } from '@shell/core/types';
-import { isAdminUser } from '@shell/store/type-map';
 import { installDevResources, probeDevApiHealth } from './api';
-import { markNeedsAdmin } from './install-state';
-import { whenLoggedIn } from './dashboard-app';
-import { BLANK_CLUSTER, DEV_PRODUCT, WORKSPACES_ROUTE } from './config/constants';
+import { installState, markNeedsAdmin } from './install-state';
+import { whenAdminKnown, whenInstallAllowed, devRegistered } from './install-gate';
+import { BLANK_CLUSTER, DEV_PRODUCT, HOME_ROUTE } from './config/constants';
 
 // `store` is the raw Vuex store the extension manager hands to every product init, and
 // $plugin.DSL takes it as `any`. There is no narrower type to reach for.
@@ -36,10 +35,12 @@ function devProduct($plugin: IPlugin, store: any) {
     inStore:             'management',
     weight:              99,
     showClusterSwitcher: false,
+    // ── My Work landing: pages/Home.vue decides between the setup page, My Work and the last workspace ──
     to:                  {
-      name:   WORKSPACES_ROUTE,
+      name:   HOME_ROUTE,
       params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER }
     }
+    // ── end My Work landing ──
   };
 
   product(devOpts);
@@ -56,33 +57,24 @@ function devProduct($plugin: IPlugin, store: any) {
    * `dev-system` and only one created it, so on a cluster that did not have it already the order
    * they happened to run in decided whether the other two worked. See installDevResources.
    *
-   * Once somebody is signed in: products are initialized on the login page too now that the
-   * extension is served there, and a local login does not initialize them again.
+   * Only on an administrator's page, asked once the shell has loaded its management store, and on a
+   * cluster that never had Dev only once that administrator has said "Set up now" (install-gate.ts).
+   * Everybody else only asks whether dev-api answers them, and is told which of three things is in
+   * the way when it does not: nobody set Dev up, they have no access, or it is not answering.
    */
-  whenLoggedIn(() => {
-    const run = () => {
-      let admin = true;
-
-      try {
-        if (store?.state?.managementReady) {
-          admin = !!isAdminUser(store.getters);
-        }
-      } catch {
-        admin = true;
-      }
-      if (!admin) {
-        probeDevApiHealth().then((ok) => {
-          if (!ok) {
-            markNeedsAdmin();
-          }
-        }).catch(() => {});
-
-        return;
-      }
-      installDevResources(store).catch(() => {});
-    };
-
-    run();
+  whenInstallAllowed(() => {
+    installDevResources(store).catch(() => {});
   });
+  whenAdminKnown().then(async(admin) => {
+    if (admin) {
+      return;
+    }
+    const ok = await probeDevApiHealth();
 
+    // A refusal (403) is no access only where Dev is set up; a service that is not answering is said as such
+    // by the gate from the probe's status.
+    if (!ok) {
+      markNeedsAdmin(installState.devApiStatus === 403 && await devRegistered() ? 'no-access' : 'needs-admin');
+    }
+  }).catch(() => {});
 }

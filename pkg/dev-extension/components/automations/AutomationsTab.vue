@@ -132,6 +132,11 @@ export default {
       /** The automation whose runs are open: its definition, every run once read, its attempts. */
       open:     null,
       runId:    '',
+      /**
+       * Run now's result, per automation, shown in its own row (the notification rules: a result on the thing that
+       * did it): `started` for two seconds, or the error, which stays until the next press.
+       */
+      ran:      {},
       removing: null,
       starting: '',
       /** The automation being switched on or off, while that is saved. */
@@ -296,14 +301,22 @@ export default {
     },
 
     async run(row) {
-      this.starting = row.name;
-      this.error = '';
+      const name = row.name;
+
+      this.starting = name;
+      this.ran = { ...this.ran, [name]: { started: false, error: '' } };
       try {
-        const run = await runAutomation(row.name, { trigger: 'manual' });
+        const run = await runAutomation(name, { trigger: 'manual' });
 
         this.runId = run?.id || '';
+        this.ran = { ...this.ran, [name]: { started: true, error: '' } };
+        setTimeout(() => {
+          if (this.ran[name]?.started) {
+            this.ran = { ...this.ran, [name]: { started: false, error: '' } };
+          }
+        }, 2000);
       } catch (e) {
-        this.error = e.message || String(e);
+        this.ran = { ...this.ran, [name]: { started: false, error: e.message || String(e) } };
       } finally {
         this.starting = '';
       }
@@ -444,23 +457,21 @@ export default {
 
     <!--
       Automations start agents for your team's work ($TEAM to a script), so until there is a team
-      there is nothing here to run: the banner says what to do, in place of the list.
+      there is nothing here to run: a line says what to do, in place, rather than an info banner.
     -->
-    <UiBanner
+    <UiText
       v-if="teamUnset"
-      color="info"
+      size="sm"
       data-testid="automation-team"
     >
-      <UiText size="sm">
-        Set your team before using automations: they start an agent for the work of the people on it.
-        <UiLink
-          :to="teamTo()"
-          data-testid="automation-team-edit"
-        >
-          Set your team in Settings
-        </UiLink>
-      </UiText>
-    </UiBanner>
+      Set your team before using automations: they start an agent for the work of the people on it.
+      <UiLink
+        :to="teamTo()"
+        data-testid="automation-team-edit"
+      >
+        Set your team in Settings
+      </UiLink>
+    </UiText>
 
     <UiTable
       v-if="!teamUnset"
@@ -585,10 +596,44 @@ export default {
         </UiText>
       </template>
       <template #cell:actions="{ row }">
-        <Row justify="end">
+        <Row
+          justify="end"
+          align="center"
+          gap="2"
+        >
+          <!-- Run now's result, in its own row: starting, started, or the error until the next press. -->
+          <UiText
+            v-if="starting === row.name"
+            size="xs"
+            tone="muted"
+            role="status"
+            data-testid="automation-run-state"
+          >
+            Starting…
+          </UiText>
+          <UiText
+            v-else-if="ran[row.name] && ran[row.name].started"
+            size="xs"
+            tone="done"
+            role="status"
+            data-testid="automation-run-state"
+          >
+            Started ✓
+          </UiText>
+          <UiText
+            v-else-if="ran[row.name] && ran[row.name].error"
+            :id="`automation-run-error-${ row.name }`"
+            size="xs"
+            tone="error"
+            role="alert"
+            data-testid="automation-run-error"
+          >
+            Not started: {{ ran[row.name].error }}
+          </UiText>
           <UiMenu
             :items="rowMenu(row)"
             :aria-label="`Actions for ${ row.name }`"
+            :aria-describedby="ran[row.name] && ran[row.name].error ? `automation-run-error-${ row.name }` : undefined"
             data-testid="automation-actions"
             @select="onRowMenu(row, $event)"
           >

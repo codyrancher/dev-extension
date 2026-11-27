@@ -38,6 +38,8 @@ test('the pages that drew their own tables and fact lists use DevTable and Facts
     'pages/MyWork.vue', 'pages/Tools.vue', 'pages/Workspaces.vue', 'pages/AgentEdit.vue',
     'components/automations/AutomationsTab.vue', 'components/automations/EventsTab.vue',
     'detail/appsplus.io.app.vue', 'detail/appsplus.io.appinstance.vue',
+    // My Work's lists are UiList rows since the editable home, and none of them is a table either.
+    'components/home/WorkList.vue', 'components/home/WorkRow.vue',
   ];
   const facts = [
     'components/WorkspaceShare.vue', 'components/WorkspacePreview.vue', 'components/WorkspaceTools.vue',

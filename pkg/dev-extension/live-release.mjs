@@ -55,7 +55,8 @@ export function liveReleaseView(release) {
     title = `${ version } installed · checking`;
     tone = 'busy';
   } else if (state === 'verified') {
-    title = `${ version } is in: every check passed`;
+    // Plain words (the notifications spec, 3.4): what stable is, and that it checked out.
+    title = `Stable is ${ version }. All checks passed.`;
     tone = 'ok';
   } else if (state === 'rolling-back') {
     title = `${ version } failed its checks: rolling back to ${ r.rollback?.to || 'the last good release' }`;

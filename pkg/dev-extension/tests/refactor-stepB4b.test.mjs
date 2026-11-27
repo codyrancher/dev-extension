@@ -326,6 +326,8 @@ test('a row draws what the page drew: the decision, the closing issue, the size,
     stat:            { files: 3, added: 10, removed: 2 },
     approved:        false,
     reviewDecision:  'REVIEW_REQUIRED',
+    // Since 2026-11-27, for Next up's conflict and behind tasks; '' where the fixture's GitHub says nothing.
+    mergeState:      '',
     issue:           { number: 10, url: 'https://github.com/o/r/issues/10' },
     // The red run was superseded by its green re-run, so it is not counted.
     checks:          {
@@ -564,13 +566,18 @@ test('Focus\'s repositories narrow the queue, the pool aside; and both pages ran
   assert.equal(scopeWork(null, ['a/b']), null);
 
   const focus = read('pages/Focus.vue');
-  const page = read('pages/MyWork.vue');
+  // My Work's Priority tab is the Next up widget since the editable home: Focus's weights and tasks, and
+  // Focus's repositories unless the widget is set to its own.
+  const page = read('components/home/widgets/NextUpWidget.vue');
 
   assert.match(focus, /priorityQueue\(rankInputs\(\{[\s\S]{0,400}agentOf,\n\s+weights:\s+cfg\.weights,\n\s+tasks:\s+cfg\.tasks,\n\s+repos:\s+cfg\.repos,\n\s+without:\s+cfg\.without,/);
-  assert.match(page, /priorityQueue\(rankInputs\(\{[\s\S]{0,400}agentOf,\n\s+weights:\s+focus\?\.weights,\n\s+tasks:\s+focus\?\.tasks,\n\s+repos:\s+focus\?\.repos,\n\s+without:\s+focus\?\.without,/);
-  for (const text of [focus, page]) {
-    assert.equal((text.match(/priorityQueue\(/g) || []).length, 1, 'one call, through rankInputs');
-  }
+  // Since Next up's Order v2 (2026-11-27) its order is next-up.mjs's one table, not Focus's weights (the spec's A4):
+  // it keeps Focus's repositories and tasks, and the deck alone ranks through rankInputs.
+  assert.match(page, /\.\.\.this\.scope, hideRules: this\.config\.hideRules \|\| \[\]/);
+  assert.match(page, /\{ repos: focus\.repos \|\| \[\], without: focus\.without \|\| \[\] \}/);
+  assert.match(page, /tasks: this\.data\.focus\?\.tasks \|\| \[\]/);
+  assert.doesNotMatch(page, /priorityQueue\(|weights/);
+  assert.equal((focus.match(/priorityQueue\(/g) || []).length, 1, 'one call, through rankInputs');
   assert.match(read('focus.ts'), /released\(item, state, agents, config\.weights\)/);
 });
 
@@ -1084,10 +1091,15 @@ test('the browser calls GitHub nowhere and reads the token nowhere but Settings'
   const api = read('api.ts');
   // Settings may hold the token to show it. Nothing else may: since C4b not even the migration that
   // folded the old `github-token` Secret into the store, which is gone with it (the plan's C4b).
-  const elsewhere = sites.filter((site) => site.file !== 'pages/Settings.vue');
+  // Since the onboarding work, one exception, by the person's decision: the setup step checks a token with GitHub
+  // before it is saved, and the saved one when setup is read, with two reads (GET /user, GET /user/orgs) and the
+  // person's own token, so a refused token is said rather than saved (install-onboarding F14, F43). Nothing writes.
+  const VERIFY = ['github-token-check.ts GitHub\'s API', 'setup-status.ts the token'];
+  const elsewhere = sites.filter((site) => site.file !== 'pages/Settings.vue' && !VERIFY.includes(`${ site.file } ${ site.what }`));
 
   assert.deepEqual(elsewhere, [], 'a direct GitHub call or token read outside Settings');
-  assert.deepEqual(sites.map((s) => `${ s.file } ${ s.what }`), [], 'what is left: nothing outside Settings\' own reads');
+  assert.deepEqual(sites.map((s) => `${ s.file } ${ s.what }`), VERIFY, 'what is left: the setup step\'s check of a token');
+  assert.doesNotMatch(read('github-token-check.ts'), /method:/, 'the check only reads');
   for (const [, text] of pageSources()) {
     assert.doesNotMatch(text, /\bmigrateGithubToken\b|\bGITHUB_SECRET\b/, 'nothing reads or migrates the old Secret');
   }
@@ -1146,21 +1158,32 @@ test('how an answer stands: fresh, stale with what it last read, setup for no to
 
 test('the pages: a queue that cannot be had is a reason over what was drawn, never an empty table or deck', () => {
   const github = read('github.ts');
+  // My Work since the editable home: the page, its one store, and the widgets that draw the queue.
   const page = read('pages/MyWork.vue');
+  const store = read('home/home-data.ts');
+  const prs = read('components/home/widgets/PrListWidget.vue');
+  const next = read('components/home/widgets/NextUpWidget.vue');
   const focus = read('pages/Focus.vue');
   const deck = read('components/focus/FocusDeck.vue');
 
   // The read never throws: a failure is `unavailable` with the reason.
   assert.match(slice('export async function readMyWorkQueue(', github), /try \{\n\s+return queueOf\(await devApi\(MY_WORK_QUEUE_PATH\)\);\n\s+\} catch \(e\) \{\n\s+return queueOf\(null, e\);/);
   assert.match(slice('function queueOf(', github), /const none = standing\.state === 'unavailable' \|\| \(standing\.state === 'setup' && !answer\?\.checkedAt\);\n\n\s+return \{\n\s+work:\s+none \? null : workOfQueue\(answer\)/);
-  // My Work keeps what it drew, says why, and its Priority tab does not call a missing half finished.
-  const take = page.slice(page.indexOf('    takeQueue(queue) {'), page.indexOf('\n    },\n', page.indexOf('    takeQueue(queue) {')));
+  // My Work keeps what it drew, says why, and Next up does not call a missing half finished.
+  const take = store.slice(store.indexOf('export function takeQueue('), store.indexOf('\n}\n', store.indexOf('export function takeQueue(')));
 
-  assert.match(take, /this\.queueStanding = queue\.standing;[\s\S]*if \(!queue\.work\) \{\n\s+return;\n\s+\}/);
-  assert.match(page, /<UiBanner\n\s+v-if="queueNote"\n\s+color="warning"\n\s+data-testid="my-work-queue-standing"/);
-  assert.match(page, /:empty="queueMissing \? '[^']*could not be read[^']*' : 'Nothing is waiting on you\.'"/);
-  assert.match(page, /this\.unwatchQueue = watchMyWorkQueue\(\(queue\) => this\.takeQueue\(queue\)\);/);
-  assert.doesNotMatch(page, /import \{[^}]*\bmyWork\b[^}]*\} from '\.\.\/github'/, 'the page\'s own searches are not read');
+  assert.match(take, /home\.queue\.standing = queue\.standing;[\s\S]*if \(!queue\.work\) \{\n\s+return;\n\s+\}/);
+  // Context for what is shown, so a quiet line, not a notice (the notifications rules, 2026-11-27).
+  assert.match(page, /<UiText\n\s+v-if="queueNote"\n\s+size="sm"\n\s+tone="muted"\n\s+data-testid="my-work-queue-standing"/);
+  // Next up's agents and workspaces are listed without GitHub (2026-11-27), so the reason is a line over them, not instead of them.
+  // Since the cards (2026-11-27): an error card in the GitHub groups, over what was there, with Retry (the designer's §10).
+  // One ordered list since 2026-11-27: the error card sits over it, agents still listed.
+  assert.match(next, /v-if="queueMissing"[\s\S]{0,300}Couldn't read GitHub\.[\s\S]{0,200}Agents and workspaces are still listed\./);
+  assert.match(prs, /v-else-if="unavailable"\n\s+icon="icon-warning"\n\s+title="GitHub could not be read"/);
+  assert.match(store, /const unwatch = watchMyWorkQueue\(\(queue\) => \{\n\s+heard = true;\n\s+takeQueue\(queue\);/);
+  for (const text of [page, store, prs, next]) {
+    assert.doesNotMatch(text, /import \{[^}]*\bmyWork\b[^}]*\} from '[./]+\/github'/, 'the page\'s own searches are not read');
+  }
   // Focus: no token is the setup it asks for; anything else is said where the empty state would be.
   assert.match(focus, /setupNeeded\.value = queue\.standing\.state === 'setup' \? queue\.standing\.note : '';\n\s+queueUnavailable\.value = queue\.standing\.state === 'unavailable' \? queue\.standing\.note : '';/);
   assert.match(focus, /:unavailable="queueUnavailable"/);

@@ -538,6 +538,12 @@ const server = http.createServer(async(req, res) => {
       res.writeHead(data ? 200 : 404, { 'content-type': 'application/json' });
       res.end(JSON.stringify(data ? { id: 'dev-system/dev-release', metadata: { namespace: 'dev-system', name: 'dev-release', resourceVersion: String(rigReleaseRv) }, data } : { error: 'no pin here' }));
     }
+  } else if (req.method === 'GET' && p === '/k8s/clusters/local/v1/apps.deployments/dev-system/dev-api') {
+    // Dev was set up on this cluster before (install-gate.ts): an admin's page brings it up to date without asking
+    // "Set up now", which only a cluster with no dev-api Deployment does. The installers run once loadManagement
+    // has said the person is an admin, which every signed-in scenario does 150 ms after sign-in.
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ id: 'dev-system/dev-api', metadata: { namespace: 'dev-system', name: 'dev-api' } }));
   } else if (req.method === 'POST' && p === '/k8s/clusters/local/v1/configmaps') {
     // A ConfigMap made through Steve: dev-release's create is the hand-off's claim (Phase 5c), and two tabs' creates are
     // one 201 and one 409; any other is an installer's, kept and answered as the rest are.

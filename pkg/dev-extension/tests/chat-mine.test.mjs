@@ -18,7 +18,7 @@ test('with none of yours held, or going up from the earliest, it reads earlier u
   // The latest of yours when there was none; the one just above the earliest otherwise.
   assert.match(step, /next = !before \? mine\.length - 1 : Math\.max\(0, came - 1\);/);
   // Said, not silent, when a bounded search found nothing short of the beginning.
-  assert.match(step, /if \(mine\.length === before && !this\.atStart\) \{\n\s+this\.flash\(/);
+  assert.match(step, /if \(mine\.length === before && !this\.atStart\) \{\n\s+this\.sayMine\(/);
 });
 
 test('one search at a time: the buttons wait while it reads', () => {

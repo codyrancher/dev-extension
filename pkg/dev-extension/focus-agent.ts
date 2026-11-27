@@ -21,11 +21,12 @@
 // behaviour, kept for the one case the new one cannot cover: a conversation whose pane will not
 // take a paste yet, where a queued prompt is read when it finally starts. See pages/Focus.vue.
 
-import { openConversation, sayInConversation } from './reviews';
+import { openConversation, sayInConversation, listConversations } from './reviews';
 import {
   agentSessions, startAgentSession, queueSessionPrompt
 } from './agent';
 import type { FocusTask } from './focus';
+import { requireSetup } from './setup-status';
 
 /** A conversation to put something in: its id, and the workspace it belongs to if it has one. */
 export interface AskTarget {
@@ -52,13 +53,29 @@ export async function conversationFor(task: FocusTask | null): Promise<AskTarget
     // 'focus' is where it was started, and it goes into the id: a workspace full of
     // `p-<ws>-<n>` gave no way to tell the deck's conversation from a review's. See
     // conversation-id.mjs.
-    const conversation = await openConversation(task.workspace, 'Focus', undefined, 'focus');
+    const conversation = await workspaceConversation(task.workspace);
 
     return { id: conversation.id, workspace: task.workspace };
   }
 
   return { id: await panelConversation(), workspace: '' };
 }
+
+// ── onboarding: the just-in-time setup gate ──
+/**
+ * A workspace's conversation for the deck: any it has, or a new one (openConversation's `find: 'any'`). Only a new one
+ * starts the coding agent, so only then is setup asked for; a list that cannot be read asks nothing, as before.
+ */
+async function workspaceConversation(workspace: string) {
+  const held = await listConversations(workspace).catch(() => null);
+
+  if (held && !held.length && !await requireSetup(['agent'], 'Asking about this card starts your coding agent.')) {
+    throw new Error('Not started: your coding agent is not set up yet.');
+  }
+
+  return openConversation(workspace, 'Focus', undefined, 'focus');
+}
+// ── end onboarding ──
 
 /**
  * The panel's conversation: the most recent one it owns, or a new one.
@@ -74,7 +91,16 @@ export async function conversationFor(task: FocusTask | null): Promise<AskTarget
 export async function panelConversation(): Promise<string> {
   const sessions = await agentSessions();
 
-  return sessions.length ? sessions[sessions.length - 1].id : startAgentSession('panel', 'focus');
+  if (sessions.length) {
+    return sessions[sessions.length - 1].id;
+  }
+  // ── onboarding: a new conversation starts the coding agent, asked for here if it is not set up ──
+  if (!await requireSetup(['agent'], 'Asking about this card starts your coding agent.')) {
+    throw new Error('Not started: your coding agent is not set up yet.');
+  }
+  // ── end onboarding ──
+
+  return startAgentSession('panel', 'focus');
 }
 
 /**
@@ -91,7 +117,7 @@ export async function queueForLater(task: FocusTask | null, prompt: string): Pro
     return;
   }
   if (task?.workspace) {
-    const conversation = await openConversation(task.workspace, 'Focus', undefined, 'focus');
+    const conversation = await workspaceConversation(task.workspace);
 
     await sayInConversation(conversation, prompt);
 

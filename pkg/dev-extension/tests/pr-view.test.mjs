@@ -251,3 +251,33 @@ test('the timeline\'s events, in GitHub\'s words, a run of them together, and th
   assert.equal(eventWords({ event: 'review_requested', requested_team: { name: 'ui' } }), 'requested a review from the ui team');
   assert.equal(eventWords({ event: 'mentioned' }), '');
 });
+
+test('#19956: a reply drafted to a review summary, on a pull request with no inline comments, is under its review, in the index and counted', async() => {
+  const { draftsBeyondThreads, timeline: tl, indexEntries: ix, filterEntries: fe } = await import('../components/pr/pr-view.mjs');
+  const reviews = [{ id: 6043251896, author: 'aalves08', state: 'CHANGES_REQUESTED', body: 'A few things.', submittedAt: '2026-11-24T10:00:00Z' }];
+  const replyDrafts = [
+    { id: 1, in_reply_to: 6043251896, body: 'The reload E2E test now waits for the replayed preference save.', author: 'agent', created_at: '2026-11-24T16:33:49Z' },
+    { id: 2, in_reply_to: 12345, body: 'Answers a comment since deleted.', status: 'approved' },
+  ];
+  const { byReview, unplaced } = draftsBeyondThreads(replyDrafts, [], reviews);
+
+  assert.deepEqual([...byReview.keys()], [6043251896]);
+  assert.equal(byReview.get(6043251896)[0].status, 'pending');
+  assert.deepEqual(unplaced.map((d) => d.id), [2]);
+
+  const items = tl({ reviews, reviewDrafts: byReview });
+
+  assert.deepEqual(items.map((i) => i.key), ['r:6043251896']);
+  assert.deepEqual(items[0].drafts.map((d) => d.id), [1]);
+
+  const entries = ix({ reviews, reviewDrafts: byReview, unplaced });
+
+  assert.deepEqual(fe(entries, 'pending').map((e) => [e.key, e.drafts, e.draftsGood]), [['r:6043251896', 1, 0], ['u:2', 1, 1]]);
+
+  // A draft a thread holds is that thread's, and not placed twice.
+  const held = draftsBeyondThreads(replyDrafts, [{ id: 9, drafts: [{ id: 1 }] }], reviews);
+
+  assert.equal(held.byReview.size, 0);
+  // A quiet "commented" review with a draft answering it is drawn, for the draft.
+  assert.equal(tl({ reviews: [{ ...reviews[0], state: 'COMMENTED', body: '' }], reviewDrafts: byReview }).length, 1);
+});

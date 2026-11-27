@@ -14,7 +14,7 @@ export async function run(ctx) {
 
   // Verify global nav entries in the sidebar (Notes, not Strata).
   const navLabels = await page.eval(`
-    Array.from(document.querySelectorAll('.dev-sidebar__globals a, .dev-sidebar__globals button'))
+    Array.from(document.querySelectorAll('nav a[aria-label], nav button[aria-label]'))
       .map((el) => el.getAttribute('aria-label') || el.textContent.trim())
   `);
 

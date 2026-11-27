@@ -866,11 +866,13 @@ test('dev-api reads neither token and calls neither service itself', () => {
 
 test('the page: a queue already drawn stays drawn when the service is not answering, and 5xx is not "no token"', () => {
   const jira = read('jira.ts');
-  const page = read('pages/MyWork.vue');
+  // My Work's Jira tab is the SURE bugs widget since the editable home: its read is the shared store's.
+  const page = read('components/home/widgets/JiraWidget.vue');
+  const store = read('home/home-data.ts');
   const api = read('api.ts');
-  const refresh = page.slice(page.indexOf('async refreshJira('), page.indexOf('\n    },\n', page.indexOf('async refreshJira(')));
+  const refresh = store.slice(store.indexOf('export async function readJira('), store.indexOf('\n}\n', store.indexOf('export async function readJira(')));
 
-  assert.ok(refresh.includes('jiraQueue('), 'the tab\'s read is found');
+  assert.ok(refresh.includes('jiraQueue('), 'the widget\'s read is found');
 
   // Since C4a the error also says whether ui-aggregator-api's 404 or 503 was dev-api's own answer.
   assert.match(api, /throw Object\.assign\(new Error\(data\.message \|\| data\.error \|\| `HTTP \$\{ resp\.status \}`\), \{ status: resp\.status, /);
@@ -878,8 +880,10 @@ test('the page: a queue already drawn stays drawn when the service is not answer
   // its route) in the page: a refusal of myself (4xx) is "no token", anything else is thrown.
   assert.match(read('jira-queue.mjs'), /if \(e\?\.unavailable \|\| !\(Number\(e\?\.status\) >= 400 && Number\(e\?\.status\) < 500\)\) \{\n\s+throw e;\n\s+\}\n\n\s+return null;/);
   assert.match(jira, /if \(Number\(\(e as \{ status\?: number \}\)\?\.status\) !== 404\) \{\n\s+throw e;\n\s+\}/);
-  assert.doesNotMatch(refresh, /this\.jira = null/, 'an error does not throw away what was drawn');
-  assert.match(page, /v-if="jiraError"\n\s+color="warning"\n\s+data-testid="my-work-jira-error"/);
+  assert.doesNotMatch(refresh, /home\.jira\.queue = null/, 'an error does not throw away what was drawn');
+  assert.match(refresh, /home\.jira\.error = \(e as Error\)\?\.message \|\| String\(e\);/);
+  assert.match(page, /v-if="jira\.error"\n\s+color="warning"\n\s+data-testid="my-work-jira-error"/);
+  assert.match(page, /data-testid="my-work-connect-jira"/);
   assert.match(page, /data-testid="my-work-jira-who"/);
   assert.match(read('components/JiraTriage.vue'), /data-testid="jira-triage-status"/);
 });

@@ -1,6 +1,9 @@
 <script setup lang="ts">
-/** "Note deleted · Undo" for five seconds after a delete; Undo brings the note back and opens it. */
-import { ref, watch, onBeforeUnmount } from 'vue';
+/**
+ * "Note deleted · Undo" after a delete; Undo brings the note back and opens it. How long it stays is UiToast's (six
+ * seconds, paused while the pointer or focus is on it, so Undo can be reached), and it says when it closed.
+ */
+import { ref, watch } from 'vue';
 import { useHostRouter } from '../../strata/router';
 import { useNotesStore } from '../../strata/stores';
 import { DEV_PRODUCT, BLANK_CLUSTER, STRATA_NOTE_ROUTE } from '../../config/constants';
@@ -11,20 +14,16 @@ import {
 const router = useHostRouter();
 const notesStore = useNotesStore();
 const show = ref(false);
-let timer: ReturnType<typeof setTimeout>;
 
 watch(() => notesStore.lastDeletedNoteId, (id) => {
-  clearTimeout(timer);
   show.value = !!id;
-  if (id) {
-    timer = setTimeout(() => {
-      show.value = false;
-      notesStore.lastDeletedNoteId = null;
-    }, 5000);
-  }
 }, { immediate: true });
 
-onBeforeUnmount(() => clearTimeout(timer));
+/** UiToast's own six seconds ran out. */
+function expired() {
+  show.value = false;
+  notesStore.lastDeletedNoteId = null;
+}
 
 async function undo() {
   const id = notesStore.lastDeletedNoteId;
@@ -32,7 +31,6 @@ async function undo() {
   if (!id) {
     return;
   }
-  clearTimeout(timer);
   show.value = false;
   notesStore.lastDeletedNoteId = null;
   await notesStore.restoreNote(id);
@@ -40,7 +38,6 @@ async function undo() {
 }
 
 function dismiss() {
-  clearTimeout(timer);
   show.value = false;
   notesStore.lastDeletedNoteId = null;
 }
@@ -51,8 +48,9 @@ function dismiss() {
     <Transition name="strata-toast">
       <UiToast
         v-if="show"
-        role="status"
+        :key="notesStore.lastDeletedNoteId || ''"
         data-testid="strata-undo-toast"
+        @close="expired"
       >
         <Row
           gap="4"

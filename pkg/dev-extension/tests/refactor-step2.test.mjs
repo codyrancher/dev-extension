@@ -25,7 +25,10 @@ test('the timers that ran in every tab run only while the tab is seen', () => {
 
   assert.doesNotMatch(automations, /setInterval\(|everyWhileShown\(/, 'AutomationsTab has no timer of its own');
   assert.match(automations, /watch\(DEFS_PATH, /);
-  for (const file of ['components/DevSidebar.vue', 'components/WorkspaceRail.vue', 'pages/MyWork.vue', 'components/WorkspacePreview.vue']) {
+  // My Work's reads that are not pushed beat in its shared store and the widgets that read them (the
+  // editable home); the page itself has no timer.
+  assert.doesNotMatch(source('pages/MyWork.vue'), /setInterval\(|everyWhileShown\(/, 'MyWork has no timer of its own');
+  for (const file of ['components/DevSidebar.vue', 'components/WorkspaceRail.vue', 'home/home-data.ts', 'home/next-up-data.ts', 'components/WorkspacePreview.vue']) {
     const text = source(file);
 
     assert.doesNotMatch(text, /setInterval\(/, `${ file } has no ungated interval`);

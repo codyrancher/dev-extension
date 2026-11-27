@@ -29,11 +29,12 @@ test('the global terminal account is only asked for where a dev pod serves the p
   assert.ok(rbac.indexOf("ensure('namespaces', null, DEV_SYSTEM_NAMESPACE") < rbac.indexOf('if (!DEV_POD_SERVED) {'), 'and after everything else, which is always made');
 });
 
-test('Automations: no Start from or Team rows; a banner in place of the list until a team is set', () => {
+test('Automations: no Start from or Team rows; a line in place of the list until a team is set', () => {
   const tab = source('components/automations/AutomationsTab.vue');
 
   assert.doesNotMatch(tab, /Start from|automation-template|autos__templates/);
-  assert.match(tab, /<UiBanner\n\s*v-if="teamUnset"/);
+  // A line rather than an info banner since the notification work (no info banners).
+  assert.match(tab, /<UiText\n\s*v-if="teamUnset"/);
   assert.match(tab, /<UiTable\n\s*v-if="!teamUnset"/);
   assert.match(tab, /teamUnset\(\) \{\n\s*return Array\.isArray\(this\.status\?\.team\) && !this\.status\.team\.length;/, 'not before dev-api has answered');
 });

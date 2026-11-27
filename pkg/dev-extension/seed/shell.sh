@@ -114,8 +114,15 @@ done
 # /workspace/.home/.claude.json, from claude-defaults.mjs, killed every conversation in the
 # pod until the file was chowned by hand. So the repair covers the config and its lock as well
 # as the directory, and it runs on every pane start rather than only when something is wrong.
+#
+# Antigravity's ~/.gemini the same way: dev-api's usage poll ran agy as root before 0.3.862
+# (plan-usage.mjs's agyRunAs), which left cache/onboarding.json root-owned 0600 and brought the
+# onboarding wizard back in every agy pane. agyRunAs stops new root writes; this repairs the old
+# ones. chown -R acts on a symlink itself rather than its target, so cli.log is safe to include.
 if [ "$(id -u)" = 0 ]; then
-  [ -d "$HOME_DIR/.claude" ] && chown -R node:node "$HOME_DIR/.claude" 2>/dev/null || true
+  for d in "$HOME_DIR/.claude" "$HOME_DIR/.gemini"; do
+    [ -d "$d" ] && chown -R node:node "$d" 2>/dev/null || true
+  done
   for f in "$HOME_DIR/.claude.json" "$HOME_DIR/.claude.json.backup" "$HOME_DIR/.claude.json.lock"; do
     [ -e "$f" ] && chown -R node:node "$f" 2>/dev/null || true
   done

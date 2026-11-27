@@ -23,7 +23,6 @@
  */
 import { CHANNEL } from './channel';
 import { clusterBase, devFetch, OUR_VERSION } from './api';
-import { dashboardStore } from './dashboard-app';
 import { log } from './dev-log.mjs';
 import { setReleaseInstallProbe } from './page-calls';
 import { RELEASE_PIN_NAMESPACE, RELEASE_PIN_NAME } from './release-pin.mjs';
@@ -179,14 +178,37 @@ async function keepClaim(change: Json): Promise<boolean> {
   return false;
 }
 
-/** Say something to the person in this tab, once per key: the shell's growl, and the probe. */
+/** Who hears the hand-off's news: the inbox (inbox.ts), which lists it. No growl since the notifications work. */
+const newsListeners = new Set<(news: Json) => void>();
+
+/** Hear each piece of news once, as it happens; answers the stop. */
+export function onReleaseNews(listener: (news: Json) => void): () => void {
+  newsListeners.add(listener);
+  for (const news of told) {
+    listener(news);
+  }
+
+  return () => {
+    newsListeners.delete(listener);
+  };
+}
+
+/** Say something to the person in this tab, once per key: the inbox, and the probe. */
 function tell(news: Json): void {
   if (!news || toldKeys.has(news.key)) {
     return;
   }
   toldKeys.add(news.key);
-  told.push({ at: new Date().toISOString(), ...news });
-  dashboardStore()?.dispatch(`growl/${ news.kind || 'info' }`, { title: news.title, message: news.message, timeout: 0 }, { root: true })?.catch?.(() => undefined);
+  const said = { at: new Date().toISOString(), ...news };
+
+  told.push(said);
+  for (const listener of [...newsListeners]) {
+    try {
+      listener(said);
+    } catch {
+      // A listener's own failure is its business.
+    }
+  }
 }
 
 /**
@@ -303,7 +325,7 @@ async function handOff(wanted: Json, key: string): Promise<void> {
     });
   } else if (outcome.state === 'failed') {
     tell({
-      key: `failed ${ wanted.purpose } ${ wanted.version }`, kind: 'error', title: `${ wanted.version } was not installed`, message: `${ outcome.why }. Install it from the workstation: scripts/install-local.sh ${ wanted.version }.`,
+      key: `failed ${ wanted.purpose } ${ wanted.version }`, kind: 'error', title: `${ wanted.version } was not installed`, message: `${ outcome.why }. This Rancher stays on ${ OUR_VERSION }; an administrator's next Dev page tries again, or update Dev Extension from Rancher's Extensions page.`,
     });
   }
 }

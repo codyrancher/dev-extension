@@ -27,6 +27,7 @@ import InlineChat from './InlineChat.vue';
 import { paneCommand } from '../../conversations';
 import { startAgentSession, stageSessionContext } from '../../agent';
 import type { ConversationOrigin } from '../../agent';
+import { requireSetup } from '../../setup-status';
 import {
   Box, Card, Divider, Row, Spacer, SplitLayout, Stack, UiBadge, UiChip, UiText, UiTextarea,
 } from '../../ui';
@@ -344,6 +345,11 @@ const talking = ref<Record<string, { session: string; opening: boolean; error: s
  */
 async function conversationFor(title: string, from: ConversationOrigin = '', context = ''): Promise<{ id: string; attach: unknown }> {
   if (!props.workspace) {
+    // ── onboarding: the coding agent, asked for here if it is not set up ──
+    if (!await requireSetup(['agent'], 'Discussing this finding starts your coding agent.')) {
+      throw new Error('Not started: your coding agent is not set up yet.');
+    }
+    // ── end onboarding ──
     const id = await startAgentSession('panel', from);
 
     // The same quiet context, for a conversation with no workspace behind it: it waits beside the

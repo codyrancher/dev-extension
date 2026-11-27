@@ -54,6 +54,7 @@ import {
 } from '../ui';
 import { note } from '../dev-log.mjs';
 import { watch } from '../events';
+import { requireSetup } from '../setup-status';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE, WORKSPACES_ROUTE,
   MY_WORK_ROUTE, TOOLS_ROUTE, SETTINGS_ROUTE, AGENTS_ROUTE, STRATA_ROUTE
@@ -685,6 +686,11 @@ export default {
     /** "prompting an agent": a new conversation in the panel with the card's prompt in its box, ready to send. */
     async promptAgent(item) {
       this.dropCard();
+      // ── onboarding: the coding agent, asked for here if it is not set up ──
+      if (!await requireSetup(['agent'], 'Prompting an agent starts your coding agent.')) {
+        return;
+      }
+      // ── end onboarding ──
       try {
         await startAgentConversationWith(item.make.prompt, `new-${ item.kind }`);
       } catch (e) {
@@ -701,7 +707,8 @@ export default {
           this.copied = { ...this.copied, [rancher.id]: false };
         }, 1500);
       } catch {
-        this.$store.dispatch('growl/info', { title: rancher.url, message: 'Copy it from here.', timeout: 8000 }, { root: true });
+        // ── notifications: the browser refused the clipboard; said in the sidebar's own error line, not a growl ──
+        this.error = `This browser would not copy the address. Copy it from here: ${ rancher.url }`;
       }
     },
 
@@ -771,7 +778,7 @@ export default {
           this.defaultRancher = '';
           cache.defaultRancher = '';
         }
-        this.$store.dispatch('growl/success', { title: `Removing ${ rancher.name }`, message: 'Its cluster and EC2 node are being deleted with it.', timeout: 5000 }, { root: true });
+        // ── notifications: no growl; the row already says "Removing, with its cluster and node" where it is ──
       } catch (e) {
         this.error = e.message || String(e);
         await this.refresh();
@@ -1000,10 +1007,13 @@ export default {
 </script>
 
 <template>
+  <!-- Scrolls as a whole when it is shorter than its fixed parts (a short window, or the drawer open
+       under it) rather than letting the workspace section collapse under the Ranchers heading. -->
   <Box
     as="nav"
     :fill="!narrow"
     :compact="narrow"
+    :scroll="narrow ? 'none' : 'y'"
   >
     <RancherPicker />
     <Stack
@@ -1059,55 +1069,61 @@ export default {
       </template>
       <Divider />
     </Stack>
-    <Stack
-      gap="1"
+    <!-- Never shorter than its search, its heading and about two rows of the list. -->
+    <Box
       :fill="!narrow"
+      :min-height="narrow ? '' : '150px'"
     >
-      <UiInput
-        v-model="search"
-        variant="flush"
-        type="search"
-        icon="icon-search"
-        clearable
-        placeholder="Find a workspace"
-        aria-label="Find a workspace by title, issue or PR number"
-        @keydown.esc.prevent="search = ''"
-      />
-      <NavHead
-        label="Workspaces"
-        icon="icon-folder"
-        hint
-        :open="card?.item?.id === 'make:workspace'"
-        tabindex="0"
-        data-testid="dev-workspaces-head"
-        @mouseenter="showMakePrompt('workspace', $event)"
-        @mouseleave="hideCard"
-        @focus="showMakePrompt('workspace', $event)"
-        @blur="hideCard"
-      />
-      <Box
-        ref="scroll"
-        :scroll="narrow ? 'none' : 'y'"
+      <Stack
+        gap="1"
         :fill="!narrow"
       >
-        <UiText
-          v-if="noMatches"
-          as="p"
-          size="sm"
-          tone="muted"
-        >
-          No workspace matches “{{ search.trim() }}”.
-        </UiText>
-
-        <DevList
-          headless
-          :groups="roleGroups"
-          :current="currentWorkspace"
-          deletable
-          @delete="remove"
+        <UiInput
+          v-model="search"
+          variant="flush"
+          type="search"
+          icon="icon-search"
+          clearable
+          placeholder="Find a workspace"
+          aria-label="Find a workspace by title, issue or PR number"
+          @keydown.esc.prevent="search = ''"
         />
-      </Box>
-    </Stack>
+        <NavHead
+          label="Workspaces"
+          icon="icon-folder"
+          hint
+          :open="card?.item?.id === 'make:workspace'"
+          tabindex="0"
+          data-testid="dev-workspaces-head"
+          @mouseenter="showMakePrompt('workspace', $event)"
+          @mouseleave="hideCard"
+          @focus="showMakePrompt('workspace', $event)"
+          @blur="hideCard"
+        />
+        <Box
+          ref="scroll"
+          :scroll="narrow ? 'none' : 'y'"
+          :fill="!narrow"
+        >
+          <UiText
+            v-if="noMatches"
+            as="p"
+            size="sm"
+            tone="muted"
+          >
+            No workspace matches “{{ search.trim() }}”.
+          </UiText>
+
+          <DevList
+            headless
+            :groups="roleGroups"
+            :current="currentWorkspace"
+            deletable
+            @delete="remove"
+          />
+        </Box>
+      </Stack>
+    </Box>
 
     <Divider />
 

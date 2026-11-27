@@ -707,7 +707,6 @@ export default {
     A {
       display: flex;
       align-items: center;
-      padding: 10px 15px;
 
       &:hover {
         text-decoration: none;
@@ -888,9 +887,10 @@ export default {
 .tabs.horizontal {
   align-items: center;
 
+  // ── workspace design ── a tab's menu and the New split are 24 and 28, never under 24 (WCAG 2.5.8).
   :deep(.s-menu__trigger) {
-    width:           20px;
-    height:          20px;
+    width:           24px;
+    height:          24px;
     min-height:      0;
     padding:         0;
     justify-content: center;
@@ -904,7 +904,7 @@ export default {
 
   :deep(.split-btn__main),
   :deep(.split-btn__more) {
-    height:        24px;
+    height:        var(--dev-control-sm);
     min-height:    0;
     border:        none;
     background:    none;
@@ -918,12 +918,32 @@ export default {
     }
   }
 
-  :deep(.split-btn__main) { width: 22px; }
+  :deep(.split-btn__main) {
+    gap:       var(--dev-space-3);
+    padding:   0 var(--dev-space-3);
+    font-size: var(--dev-font-md);
+  }
 
   :deep(.split-btn__more) {
-    width:     14px;
+    width:     24px;
     padding:   0;
-    font-size: 9px;
+    font-size: var(--dev-font-xs);
   }
+}
+
+/*
+ * ── workspace design ── The conversation strip is a 36px row, and a tab's words start at the box's inner
+ * edge + 16, the transcript's own inset: the mark (13) and a 3px gap sit in that 16, with no padding before
+ * them. Written from the container down, so it outranks design/tokens.css's padding for every Rancher tab.
+ */
+.tabbed-container .tabs.horizontal li.tab a {
+  min-height: 36px;
+  height:     36px;
+  padding:    0 var(--dev-space-4) 0 0;
+}
+
+.tabbed-container .tabs.horizontal li.tab a :deep([data-testid='dev-conversation-tab']) {
+  // Over Row's own inline gap (4): the mark's 13 and 3 make the 16.
+  gap: 3px !important;
 }
 </style>

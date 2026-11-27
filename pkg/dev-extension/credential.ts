@@ -31,6 +31,7 @@ import { notePageWrite } from './page-calls';
 import { uiAggKubePath, uiAggKubeWriteOr } from './ui-aggregator-write.mjs';
 import { UI_AGG_AGENT_CREDENTIALS } from './ui-aggregator-api/names.mjs';
 import { readKept, writeKept } from './page-memory.mjs';
+import { pageVisit } from './visit-gate.mjs'; // ── workspace design ── no mint from an automated load
 
 /** The Secret the pod reads, in `dev-agents` beside it. One object, replaced, rather than one per person or per pane. */
 export const AGENT_CREDENTIAL_SECRET = 'agent-credential';
@@ -229,11 +230,30 @@ function replaceSecret(minted: MintedToken, resourceVersion: string): Promise<un
  * "there is a token here", which is not the question - the question is whether it still works,
  * and the cheapest honest answer to that is a fresh one.
  */
+/** The mint this page owes the person once they are here (see ensureAgentCredential), asked for once. */
+let mintOnVisit: (() => void) | null = null;
+
 export async function ensureAgentCredential({ force = false }: { force?: boolean } = {}): Promise<string> {
   const last = lastMint();
 
   if (!force && last && Date.now() - last.at < REMINT_AFTER_MS) {
     return last.userId;
+  }
+  /*
+   * ── workspace design ── A mint nobody asked for waits for a person's visit (visit-gate.mjs). Every
+   * capture is an isolated context with empty storage, so the claim above never held there and each one
+   * minted a token and rewrote the Secret, about once a minute while agents took screenshots. The page
+   * goes on without it and mints the moment a person is here; a forced mint (the panel opened by hand,
+   * the chip's Renew) is the person's and is not held.
+   */
+  if (!force && !pageVisit().visited()) {
+    if (!mintOnVisit) {
+      mintOnVisit = pageVisit().onVisit(() => {
+        ensureAgentCredential().catch(() => {});
+      });
+    }
+
+    return last?.userId || '';
   }
   // Said before the mint, so a second tab loading in the same moment sees it and leaves this one to it.
   writeKept(MINTED_KEY, JSON.stringify({ at: Date.now(), userId: last?.userId || '' }));
@@ -256,4 +276,45 @@ export async function ensureAgentCredential({ force = false }: { force?: boolean
   writeKept(MINTED_KEY, JSON.stringify({ at: Date.now(), userId: minted.userId }));
 
   return minted.userId;
+}
+
+/**
+ * Who the agents act as and until when, for an administrator's status chip (install-onboarding F25,
+ * AC 23): the Secret's user and token id, and that token's expiry as Rancher has it. `missing` is a
+ * Secret with no token, or a token Rancher no longer has (revoked); `expired` one past its time, which
+ * `expiresAt` dates; null when the Secret cannot be read,
+ * which for anybody but an administrator is always.
+ */
+export async function readAgentCredential(): Promise<{ user: string; userName: string; expiresAt: string; missing: boolean; expired: boolean } | null> {
+  const held = await devFetch(secretPath()).catch(() => null);
+
+  if (!held) {
+    return null;
+  }
+  const tokenId = held.data?.tokenId ? atob(held.data.tokenId) : '';
+  const user = held.data?.user ? atob(held.data.user) : '';
+
+  if (!tokenId) {
+    return {
+      user, userName: user, expiresAt: '', missing: true, expired: false,
+    };
+  }
+  const [token, who] = await Promise.all([
+    devFetch(`/v3/tokens/${ tokenId }`).catch((e: any) => (Number(e?.status) === 404 ? null : undefined)),
+    user ? devFetch(`/v3/users/${ user }`).catch(() => null) : Promise.resolve(null),
+  ]);
+
+  return {
+    user,
+    userName:  String(who?.username || who?.name || user),
+    expiresAt: String(token?.expiresAt || ''),
+    // Revoked (Rancher no longer has it) is told from expired (it has it, past its time), so the chip can say when.
+    missing:   token === null,
+    expired:   !!token?.expired,
+  };
+}
+
+/** Mint a new one now, whoever minted last: the chip's Renew. Panes read it when they next start. */
+export function renewAgentCredential(): Promise<string> {
+  return ensureAgentCredential({ force: true });
 }

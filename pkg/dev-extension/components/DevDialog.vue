@@ -145,7 +145,7 @@ export default {
 .dev-dialog__ok--danger.rc-button:hover {
   background:   var(--error);
   border-color: var(--error);
-  color:        var(--error-text, #fff);
+  color:        var(--error-text);
 }
 
 .dev-dialog__ok--danger.rc-button:hover { filter: brightness(1.08); }

@@ -11,13 +11,17 @@
 //
 // Usage:
 //   node e2e/visual-parity.mjs [--route my-work,conversations] [--channels stable,live]
-//                              [--desktop-only | --mobile-only] [--out e2e/artifacts/visual-parity]
+//                              [--desktop-only | --mobile-only] [--theme light|dark] [--out e2e/artifacts/visual-parity]
+//
+// `--theme` draws every page in Rancher's light or dark theme by committing it to this tab's memory
+// (`prefs/load`): nothing is written to a cookie or to the account, so the person's own theme is untouched.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openCdpBrowser } from './lib/cdp-driver.mjs';
 import { authenticateRancher } from './lib/rancher-auth.mjs';
+import { holdPreferenceWrites } from './lib/hold-prefs.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -84,6 +88,7 @@ function parseArgs(argv) {
     channels: ['stable', 'live'],
     viewports: ['desktop', 'mobile'],
     waitMs:   2500,
+    theme:    '',
     out:      path.join(here, 'artifacts', 'visual-parity'),
   };
 
@@ -101,8 +106,9 @@ function parseArgs(argv) {
     else if (a === '--mobile-only') { opts.viewports = ['mobile']; }
     else if (a === '--wait') { opts.waitMs = Number(argv[++i]) || 2500; }
     else if (a === '--out') { opts.out = path.resolve(argv[++i]); }
+    else if (a === '--theme') { opts.theme = argv[++i]; }
     else if (a === '--help' || a === '-h') {
-      console.log('Usage: node e2e/visual-parity.mjs [--route name|path,...] [--channels stable,live] [--desktop-only|--mobile-only] [--out DIR]');
+      console.log('Usage: node e2e/visual-parity.mjs [--route name|path,...] [--channels stable,live] [--desktop-only|--mobile-only] [--theme light|dark] [--out DIR]');
       process.exit(0);
     }
   }
@@ -176,6 +182,36 @@ async function auditDom(page, { isMobile }) {
   })()`);
 }
 
+/**
+ * Rancher's theme for this tab only: `prefs/load` commits it to the store's memory and writes nothing anywhere.
+ * Tried again after a pause when the page was not ready for it (a live tab reloading for a newer build).
+ */
+async function setTheme(page, theme) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const ok = await trySetTheme(page, theme).catch(() => false);
+
+    if (ok) {
+      return true;
+    }
+    await new Promise((r) => setTimeout(r, 4000));
+  }
+
+  return false;
+}
+
+async function trySetTheme(page, theme) {
+  const now = await page.eval(`(async () => {
+    const find = () => [...document.querySelectorAll('#__nuxt, #app, [data-v-app]')].map((el) => el.__vue_app__?.config?.globalProperties?.$store).find(Boolean);
+    let store = find();
+    for (let i = 0; i < 40 && !store; i++) { await new Promise((r) => setTimeout(r, 250)); store = find(); }
+    store.commit('prefs/load', { key: 'theme', value: ${ JSON.stringify(theme) } });
+    await new Promise((r) => setTimeout(r, 800));
+    return document.body.classList.contains('theme-' + ${ JSON.stringify(theme) });
+  })()`);
+
+  return !!now;
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
 
@@ -184,6 +220,8 @@ async function main() {
   }
   fs.mkdirSync(opts.out, { recursive: true });
   const { page, close } = await openCdpBrowser({ cdpUrl: opts.cdp, width: 1440, height: 900 });
+  // Nothing this capture's tab saves reaches the person's preferences (lib/hold-prefs.mjs).
+  await holdPreferenceWrites(page);
   const results = [];
 
   try {
@@ -206,12 +244,13 @@ async function main() {
 
           await page.goto(target, { waitMs: opts.waitMs });
           await page.waitFor('.dev-root', { timeoutMs: 15_000 }).catch(() => {});
+          const themed = opts.theme ? await setTheme(page, opts.theme) : true;
           const audit = await auditDom(page, { isMobile: vp.isMobile });
-          const shotName = `${ route.name }-${ vpName }-${ ch }.png`;
+          const shotName = `${ route.name }-${ vpName }-${ ch }${ opts.theme ? `-${ opts.theme }` : '' }.png`;
           const shotPath = path.join(opts.out, shotName);
 
           await page.screenshot(shotPath);
-          const issues = [...(audit.issues || [])];
+          const issues = [...(audit.issues || []), ...(themed ? [] : [`the page did not take the ${ opts.theme } theme`])];
 
           if (ch === 'live' && audit.channel?.active && audit.channel.active !== 'live') {
             issues.push(`expected live channel, got ${ audit.channel.active } (${ audit.channel.fallback || 'no fallback reason' })`);
@@ -236,6 +275,7 @@ async function main() {
     '',
     `Generated: ${ new Date().toISOString() }`,
     `Target: ${ opts.url }`,
+    ...(opts.theme ? [`Theme: ${ opts.theme } (this tab's memory only)`] : []),
     '',
     '| Route | Viewport | Channel | Status | Screenshot | Issues |',
     '| --- | --- | --- | --- | --- | --- |',

@@ -91,6 +91,16 @@ export const LIVE_WAIT_MS = 20_000;
 /** The live badge's element (the pill, before it said only "Live"). */
 export const PILL_ID = 'dev-channel-pill';
 
+// ── theme (2026-11-27): the live note as the Dev bar shows it ("Dev Live ↻", "Dev Live ⚠") ──
+export const LIVE_NOTE_EVENT = 'dev-live-note';
+let liveNote = '';
+
+/** The note on the live badge now ('' for none): a newer build waiting, or the last one failed. */
+export function liveNoteNow(): string {
+  return liveNote;
+}
+// ── end theme ──
+
 /** What the pill and `__devChannel.fallback` say when no live build is on the page. */
 export const NOT_RUNNING = 'the live build is not running';
 
@@ -719,6 +729,7 @@ export function stableStepsAside(internal: Any): boolean {
  */
 export function stableMayStart(internal?: Any): boolean {
   try {
+    followRoutesForPill(internal);
     if (wantedChannel(internal) === 'live' && stableStepsAside(internal)) {
       return false;
     }
@@ -835,6 +846,97 @@ function pillTop(): number {
 }
 
 /**
+ * How far from the right the badge sits: just left of Rancher's own header controls (its right-hand group), so it
+ * covers none of them (the notifications spec, criterion 39), and 8px in from the edge where there are none.
+ */
+function pillRight(): number {
+  const controls = document.querySelector?.('header .rd-header-right')?.getBoundingClientRect?.();
+
+  return controls?.width ? Math.ceil(window.innerWidth - controls.left + 8) : 8;
+}
+
+/** Whether a badge `width` wide at `right` and `top` covers nothing the header draws: a control, a logo, a word. */
+function headerFree(right: number, top: number, width: number): boolean {
+  const left = window.innerWidth - right - width;
+
+  if (left < 0) {
+    return false;
+  }
+  for (const x of [left + 1, left + width / 2, left + width - 1]) {
+    const hit = document.elementsFromPoint?.(x, top + PILL_HEIGHT / 2)?.find((e) => e.id !== PILL_ID);
+
+    if (hit && (hit.closest?.('img, svg, button, a, input, [role="button"]') || (hit.children.length === 0 && hit.textContent?.trim()))) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Where the badge goes: in the header just left of Rancher's controls when that spot is empty, and otherwise (a narrow
+ * header, where the brand runs up to the controls) just under the header at the right edge: never over the header's
+ * controls or its logo (criterion 39).
+ */
+function pillSpot(width = 40): { top: number; right: number } {
+  const top = pillTop();
+  const right = pillRight();
+
+  if (right === 8 || headerFree(right, top, width)) {
+    return { top, right };
+  }
+  const header = document.querySelector?.('header')?.getBoundingClientRect?.();
+
+  return { top: Math.ceil((header?.bottom || PILL_HEADER) + 6), right: 8 };
+}
+
+/**
+ * Dev's own pages, under the product's routes (`/dev/c/<cluster>/...`, after the dashboard's base): there the switcher
+ * reads "Dev Live" in place of the badge (the person, 2026-11-27), so the badge is never drawn on one, not even for the
+ * moment before the Dev bar mounts. Decided from the address the gate is drawing for, not from what is on screen.
+ */
+const DEV_PAGE = /(^|\/)dev\/c\/[^/]+(\/|$)/;
+
+/** Whether the badge is drawn: a live state, on a page that is not one of Dev's. */
+export function pillWanted(pill: string, path: string): boolean {
+  return (LIVE_STATES as string[]).includes(pill) && !DEV_PAGE.test(String(path || ''));
+}
+
+function currentPath(): string {
+  try {
+    return window.location.pathname || '';
+  } catch (e) {
+    return '';
+  }
+}
+
+/** The badge as the gate last drew it, so a move between pages can draw it again or take it away. */
+let pillNow: { pill: PillState; why: string } | null = null;
+let followingRoutes = false;
+
+/**
+ * Follow the shell's router: each navigation into Dev takes the badge away, and each one out of it draws the badge as
+ * it was. By the route being moved to, since the address bar may not have moved yet when the hook runs.
+ */
+export function followRoutesForPill(internal: Any): void {
+  const router = internal?.app?.router;
+
+  if (followingRoutes || !router || typeof router.afterEach !== 'function') {
+    return;
+  }
+  followingRoutes = true;
+  try {
+    router.afterEach((to: Any) => {
+      if (pillNow) {
+        drawPill(pillNow.pill, pillNow.why, `/dashboard${ to?.path || '' }`);
+      }
+    });
+  } catch (e) {
+    // No hook: the badge stays as the load drew it, which is how it always was.
+  }
+}
+
+/**
  * The live badge: "Live" in the top-right corner of a tab that runs the live build, and nothing at all in a
  * stable tab (the owner's word, 2026-11-16: it was a status pill in the bottom-left that every tab drew, with
  * the build's number and news in it). Clicking it goes back to stable, which is why it is drawn by the stable
@@ -843,11 +945,12 @@ function pillTop(): number {
  * Plain DOM with inline styles, no Vue and no stylesheet: it belongs to the gate, which must draw it without
  * starting the product, and without leaving a `<style>` on a page the live bundle runs.
  */
-function drawPill(pill: PillState, why = ''): void {
+function drawPill(pill: PillState, why = '', path = ''): void {
+  pillNow = { pill, why };
   const host = document.body || document.documentElement;
   let el = document.getElementById(PILL_ID);
 
-  if (!LIVE_STATES.includes(pill)) {
+  if (!pillWanted(pill, path || currentPath())) {
     el?.remove();
 
     return;
@@ -860,16 +963,22 @@ function drawPill(pill: PillState, why = ''): void {
     el.id = PILL_ID;
     el.setAttribute('type', 'button');
     el.textContent = 'Live';
+    // Its name says what the tab runs, not only the word on it; on a Dev page the switcher's "Dev Live" says it instead.
+    el.setAttribute('aria-label', 'Live build: this tab runs the live build. Press to go back to stable.');
     el.style.cssText = [
-      'all:unset', 'position:fixed', `top:${ pillTop() }px`, 'right:8px', 'z-index:2147483000', 'cursor:pointer', 'padding:0 8px',
-      'border-radius:9px', 'background:#b5179e', 'color:#fff', `font:600 11px/${ PILL_HEIGHT }px system-ui,sans-serif`, 'letter-spacing:.02em',
+      'all:unset', 'position:fixed', `top:${ pillSpot().top }px`, `right:${ pillSpot().right }px`, 'z-index:2147483000', 'cursor:pointer', 'padding:0 8px',
+      // ── theme ── tokens, with the gate's own values for a page that has not loaded them
+      'border-radius:9px', 'background:var(--dev-live-fill, #a21caf)', 'color:var(--dev-on-fill, #fff)', `font:600 11px/${ PILL_HEIGHT }px system-ui,sans-serif`, 'letter-spacing:.02em',
       'box-shadow:0 1px 3px rgba(0,0,0,.35)',
     ].join(';');
     el.addEventListener('click', () => backToStable());
     host.appendChild(el);
   } else {
     // Drawn first while the page is still starting, before its header is there to be measured.
-    el.style.top = `${ pillTop() }px`;
+    const spot = pillSpot(el.offsetWidth || 40);
+
+    el.style.top = `${ spot.top }px`;
+    el.style.right = `${ spot.right }px`;
   }
   el.dataset.state = pill;
   el.title = pill === 'stuck' ? `The live build did not start (${ why }). Click to go back to stable.` : LIVE_TITLE;
@@ -881,6 +990,12 @@ function drawPill(pill: PillState, why = ''): void {
  * draws none, and '' puts them back.
  */
 export function noteOnBadge(note: string): void {
+  // ── theme (2026-11-27): the Dev bar's "Dev Live" label says it too, ↻ or ⚠ (UiBrandButton `liveNote`) ──
+  liveNote = note;
+  try {
+    window.dispatchEvent(new CustomEvent(LIVE_NOTE_EVENT, { detail: note }));
+  } catch { /* no window: no Dev bar to tell */ }
+  // ── end theme ──
   const el = document.getElementById(PILL_ID);
 
   if (!el || el.dataset.state !== 'live') {
@@ -889,7 +1004,7 @@ export function noteOnBadge(note: string): void {
   const failed = /\bfailed\b/i.test(note);
 
   el.textContent = !note ? 'Live' : (failed ? 'Live ⚠' : 'Live ↻');
-  el.style.background = failed ? '#d90429' : '#b5179e';
+  el.style.background = failed ? 'var(--dev-failed-fill, #b13333)' : 'var(--dev-live-fill, #a21caf)'; // ── theme ── tokens
   el.title = note ? `${ note } Click to go back to stable.` : LIVE_TITLE;
 }
 

@@ -1,0 +1,441 @@
+// What My Work's widgets read, held once for the page however many widgets read it.
+//
+// Each widget names its sources (home/widgets.ts), and each source has one subscription while any
+// widget on the page uses it, counted, and stopped when the last one goes. The store is module-level,
+// so a return visit draws what was last read at once and refreshes behind it, as the old page's
+// cross-visit cache did.
+//
+// The queue is the one read that matters for load time: it is heard by `watchMyWorkQueue` alone,
+// whose subscription dev-api answers with the frame it holds, so opening the page asks for it once
+// rather than four times. Only when nothing is heard in a few seconds is it read directly, which is
+// also how a queue that cannot be had says why (a push carries only answers).
+import { reactive } from 'vue';
+import { everyWhileShown } from '../read-pacing.mjs';
+import { readMyWorkQueue, refreshMyWorkQueue, watchMyWorkQueue, issuesByNumber } from '../github';
+import { listAllWorkspaces, takeRegistrar } from '../api';
+import { watch as watchPath } from '../events';
+import { listApps } from '../apps';
+import { readPrefs, onPrefs } from '../prefs';
+import { identityOf, identityIs } from '../workspace-identity.mjs';
+import { DEFAULT_APP } from '../config/constants';
+import {
+  DEFAULT_REPO, dependabotData, dependabotReviews, refreshDependabotReview, listConversations,
+} from '../reviews';
+import { jiraQueue, watchJiraQueue } from '../jira';
+import { watchSetup } from './setup-gate';
+import type { SetupStatus } from './setup-gate';
+
+type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+/** The four sections dev-api's queue answers at once. */
+const QUEUE_SECTIONS = ['reviewing', 'mine', 'issues', 'unassigned'];
+
+/** How long the queue's push is waited for before it is read directly. */
+const QUEUE_HEAR_MS = 5000;
+
+/** How often what is not pushed is read again while the page is seen: the old page's 30 s. */
+export const REFRESH_MS = 30000;
+
+export interface HomeWorkspace {
+  name: string;
+  repo: string;
+  identity: Json;
+  createdAt: string;
+  state: string;
+  title: string;
+}
+
+export const home = reactive({
+  queue: {
+    work:     null as Json,
+    standing: null as Json,
+    checkedAt: '',
+    /** Whether anything has been heard this visit or before: until then widgets show skeletons. */
+    heard:    false,
+    reading:  false,
+  },
+  workspaces:       [] as HomeWorkspace[],
+  workspacesLoaded: false,
+  apps:             [] as Json[],
+  prefs:            null as Json,
+  setup:            null as SetupStatus | null,
+  /** Issues followed by number, read for the ones the queue does not hand over. */
+  followed:         [] as Json[],
+  /** Each repository's advisories and Dependabot pull requests, read on demand (dependabotOf). */
+  dependabot:       {} as Record<string, { groups: Json[]; prs: Json[]; error: string; loaded: boolean; loading: boolean }>,
+  /** The Dependabot reviews this person has started, by pull request number. */
+  botReviews:       {} as Record<string, Json>,
+  /** The SURE queue, read when a Jira widget is shown, and pushed while one is open. */
+  jira:             { queue: null as Json, error: '', loaded: false, loading: false },
+  /** Counts a widget worked out itself (Next up's ranking), kept for when it is collapsed. */
+  counts:           {} as Record<string, number>,
+  /** A notice for the page's toast after an action started something. */
+  notice:           null as { text: string; workspace?: string; open?: (() => void) | null } | null,
+  /** A question the page asks with its dialog before something is sent (Merge). */
+  asking:           null as { title: string; message: string; confirmLabel: string; answer: (yes: boolean) => void } | null,
+});
+
+/** The repository My Work is about: the default app's, or the first app that names one. */
+export function homeRepo(): string {
+  const preferred = home.apps.find((app: Json) => app.id === DEFAULT_APP && app.repo);
+
+  return (preferred || home.apps.find((app: Json) => !!app.repo))?.repo || DEFAULT_REPO;
+}
+
+// ── The workspace a row has ─────────────────────────────────────────────────────────────────────
+
+/** Lookups made against the current list, so a row's workspace is found once per list, not per render. */
+let found = new Map<string, string>();
+
+function takeWorkspaces(list: Json[]) {
+  home.workspaces = (list || []).map((w: Json) => ({
+    name: w.name, repo: w.repo || '', identity: w.identity, createdAt: w.createdAt || '', state: w.state || '', title: w.title || '',
+  }));
+  home.workspacesLoaded = true;
+  found = new Map();
+}
+
+/**
+ * The workspace that is this work, or '': the newest whose identity says it is that issue's fix or
+ * that pull request's review, in the row's repository (step 17).
+ */
+export function workspaceOf(context: { issue?: number; pr?: number; bug?: string }, repo = ''): string {
+  const key = `${ repo || homeRepo() }|${ context.issue || '' }|${ context.pr || '' }|${ context.bug || '' }`;
+
+  if (!found.has(key)) {
+    found.set(key, home.workspaces
+      .filter((w) => w && typeof w === 'object' && identityIs(identityOf(w), w.repo || '', { repo: repo || homeRepo(), ...context }))
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0]?.name || '');
+  }
+
+  return found.get(key) || '';
+}
+
+/** A pull request row's work: the fix of the issue it closes, else a review of it. */
+export function prWork(pr: Json): { base: string; context: { issue?: number; pr?: number } } {
+  return pr.issue ? { base: `issue-${ pr.issue.number }`, context: { issue: pr.issue.number } } : { base: `pr-${ pr.number }`, context: { pr: pr.number } };
+}
+
+/** Until the next list says so, the workspace an action just made: its row shows it at once. */
+export function noteWorkspace(row: HomeWorkspace) {
+  if (!home.workspaces.some((w) => w.name === row.name)) {
+    home.workspaces = [...home.workspaces, row];
+    found = new Map();
+  }
+}
+
+// ── Sources ─────────────────────────────────────────────────────────────────────────────────────
+
+/** dev-api's queue, as heard: drawn when there is one; a queue that cannot be had keeps what was drawn. */
+export function takeQueue(queue: Json) {
+  home.queue.standing = queue.standing;
+  home.queue.heard = true;
+  if (!queue.work) {
+    return;
+  }
+  home.queue.work = queue.work;
+  home.queue.checkedAt = queue.checkedAt || '';
+}
+
+function queueSource(): () => void {
+  let heard = false;
+  const unwatch = watchMyWorkQueue((queue) => {
+    heard = true;
+    takeQueue(queue);
+  });
+  const timer = setTimeout(() => {
+    if (!heard) {
+      readMyWorkQueue().then(takeQueue);
+    }
+  }, QUEUE_HEAR_MS);
+
+  return () => {
+    clearTimeout(timer);
+    unwatch();
+  };
+}
+
+function workspacesSource(): () => void {
+  listAllWorkspaces().then(takeWorkspaces).catch(() => {
+    home.workspacesLoaded = true;
+  });
+  if (!home.apps.length) {
+    listApps(storeRef).then((apps) => {
+      home.apps = apps;
+    }).catch(() => {});
+  }
+
+  return watchPath('/registrar', (doc: Json) => {
+    const rows = takeRegistrar(doc);
+
+    if (rows) {
+      takeWorkspaces(rows);
+    }
+  }, { every: 5000 });
+}
+
+function prefsSource(): () => void {
+
+  readPrefs().then((prefs) => {
+    home.prefs = prefs;
+  }).catch(() => {
+    home.prefs = home.prefs || {};
+  });
+
+  return onPrefs((prefs) => {
+    home.prefs = prefs;
+  });
+}
+
+function setupSource(): () => void {
+  return watchSetup((status) => {
+    home.setup = status;
+  });
+}
+
+/** The followed issues the queue does not hand over, read by number whenever the list changes. */
+let followedKeys = '';
+
+export async function readFollowed(force = false): Promise<void> {
+  const keys: string[] = home.prefs?.trackedIssues || [];
+  const text = keys.join('\n');
+
+  if (!force && text === followedKeys) {
+    return;
+  }
+  followedKeys = text;
+  const byRepo: Record<string, number[]> = {};
+
+  for (const key of keys) {
+    const [repo, number] = String(key).split('#');
+
+    if (repo && number) {
+      (byRepo[repo] = byRepo[repo] || []).push(Number(number));
+    }
+  }
+  const lists = await Promise.all(Object.entries(byRepo).map(([repo, numbers]) => issuesByNumber(repo, numbers).catch(() => [])));
+
+  home.followed = lists.flat();
+}
+
+function followedSource(): () => void {
+  readFollowed(true);
+
+  return everyWhileShown(() => {
+    readFollowed();
+  }, 5000);
+}
+
+const SOURCES: Record<string, () => () => void> = {
+  queue:      queueSource,
+  workspaces: workspacesSource,
+  prefs:      prefsSource,
+  setup:      setupSource,
+  followed:   followedSource,
+};
+
+const users = new Map<string, number>();
+const stops = new Map<string, () => void>();
+
+/**
+ * Use these sources until the returned release is called: each is started on its first user and
+ * stopped after its last. A name this file does not know is ignored.
+ */
+export function useSources(names: string[]): () => void {
+  const mine = names.filter((name) => SOURCES[name]);
+
+  for (const name of mine) {
+    const count = users.get(name) || 0;
+
+    users.set(name, count + 1);
+    if (!count) {
+      stops.set(name, SOURCES[name]());
+    }
+  }
+  let released = false;
+
+  return () => {
+    if (released) {
+      return;
+    }
+    released = true;
+    for (const name of mine) {
+      const count = (users.get(name) || 1) - 1;
+
+      users.set(name, count);
+      if (!count) {
+        stops.get(name)?.();
+        stops.delete(name);
+      }
+    }
+  };
+}
+
+/** The Rancher store, for the reads and actions that need it; set by the page on mount. */
+let storeRef: Json = null;
+
+export function setHomeStore(store: Json) {
+  storeRef = store;
+}
+
+export function homeStore(): Json {
+  return storeRef;
+}
+
+/**
+ * Refresh: read again what dev-api holds for every source in use. `github` also asks dev-api to read
+ * GitHub now, which waits for its poll (up to two minutes), so the page offers it on its own.
+ */
+export async function refreshHome(github = false): Promise<void> {
+  home.queue.reading = true;
+  try {
+    await Promise.all([
+      (github ? refreshMyWorkQueue() : readMyWorkQueue()).then(takeQueue),
+      users.get('workspaces') ? listAllWorkspaces().then(takeWorkspaces).catch(() => {}) : null,
+      users.get('followed') ? readFollowed(true) : null,
+    ]);
+  } finally {
+    home.queue.reading = false;
+  }
+}
+
+/** Every section of the queue was drawn: what the widgets wait on before they say "nothing". */
+export function queueDrawn(): boolean {
+  return !!home.queue.work && QUEUE_SECTIONS.every((section) => Array.isArray(home.queue.work[section]));
+}
+
+/** Say what an action started; the page shows it in a toast with a link to the workspace. */
+export function announce(text: string, workspace = '') {
+  home.notice = { text, workspace };
+}
+
+/** Ask before sending; the page draws the dialog. */
+export function confirmAction(question: { title: string; message: string; confirmLabel: string }): Promise<boolean> {
+  return new Promise((resolve) => {
+    home.asking?.answer(false);
+    home.asking = {
+      ...question,
+      answer: (yes: boolean) => {
+        home.asking = null;
+        resolve(yes);
+      },
+    };
+  });
+}
+
+/**
+ * Whether a credential a widget needs is there: `done`, `todo` (never connected), `failed` (refused),
+ * or `unknown` when nothing says. From the setup status when there is one; the queue's own "no token"
+ * otherwise.
+ */
+export function serviceState(id: 'github' | 'jira'): 'done' | 'todo' | 'failed' | 'unknown' {
+  // Nothing said before setup has read its sources: a connected person's token is still being checked.
+  if (home.setup && !home.setup.checked && !home.setup.untracked) {
+    return 'unknown';
+  }
+  const step = home.setup?.steps?.find((one) => one.id === id);
+
+  if (step) {
+    return step.state === 'done' ? 'done' : (step.state === 'failed' ? 'failed' : 'todo');
+  }
+  if (id === 'github' && home.queue.standing?.state === 'setup') {
+    return 'todo';
+  }
+
+  return 'unknown';
+}
+
+
+// ── Dependabot and Jira: read when a widget wants them, never on a timer of their own when collapsed ──
+
+/** A repository's Dependabot half as held, read once if it never was. */
+export function dependabotOf(repo: string) {
+  if (!home.dependabot[repo]) {
+    home.dependabot = {
+      ...home.dependabot,
+      [repo]: {
+        groups: [], prs: [], error: '', loaded: false, loading: false,
+      },
+    };
+  }
+
+  return home.dependabot[repo];
+}
+
+/**
+ * Read a repository's advisories and Dependabot pull requests, and the reviews started on them. The
+ * open reviews' panes are read one at a time for their verdict, as the old tab did.
+ */
+export async function readDependabot(repo: string): Promise<void> {
+  const held = dependabotOf(repo);
+
+  if (held.loading) {
+    return;
+  }
+  held.loading = true;
+  try {
+    const data = await dependabotData(repo);
+
+    held.groups = (data.groups || []).map((group: Json) => ({ ...group, key: group.slug }));
+    held.prs = (data.prs || []).map((pr: Json) => ({ ...pr, key: pr.number, repo }));
+    held.error = '';
+    home.botReviews = await dependabotReviews().catch(() => home.botReviews);
+    readBotVerdicts().catch(() => {});
+  } catch (e) {
+    held.error = (e as Error)?.message || String(e);
+  } finally {
+    held.loading = false;
+    held.loaded = true;
+  }
+}
+
+async function readBotVerdicts(): Promise<void> {
+  for (const review of Object.values(home.botReviews)) {
+    if (review.verdict) {
+      continue;
+    }
+    const conversations = await listConversations(review.workspace).catch(() => []);
+    const conversation = conversations.find((c: Json) => c.id === review.conversation);
+
+    if (conversation) {
+      const next = await refreshDependabotReview(review, conversation.attach).catch(() => review);
+
+      home.botReviews = { ...home.botReviews, [String(review.pr)]: next };
+    }
+  }
+}
+
+/** Read a repository's Dependabot half again every 30 s while the page is seen; stop with the answer. */
+export function liveDependabot(repo: string): () => void {
+  return everyWhileShown(() => {
+    readDependabot(repo);
+  }, REFRESH_MS);
+}
+
+/**
+ * The SURE queue. A queue already drawn stays drawn when a read fails, under the reason: Jira not
+ * answering for a rollout's few seconds is not an empty queue.
+ */
+export async function readJira(fresh = false): Promise<void> {
+  if (home.jira.loading) {
+    return;
+  }
+  home.jira.loading = true;
+  home.jira.error = '';
+  try {
+    home.jira.queue = await jiraQueue(fresh);
+  } catch (e) {
+    home.jira.error = (e as Error)?.message || String(e);
+  } finally {
+    home.jira.loading = false;
+    home.jira.loaded = true;
+  }
+}
+
+/** Hear the SURE queue while a Jira widget is open: dev-api reads it once a minute for a page that watches. */
+export function liveJira(): () => void {
+  return watchJiraQueue((queue) => {
+    home.jira.queue = queue;
+    home.jira.error = '';
+  });
+}

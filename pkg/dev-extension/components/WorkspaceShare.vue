@@ -467,13 +467,16 @@ export default {
         color="error"
         :label="error"
       />
-      <UiBanner
+      <!-- What the last press set going, in place as a line rather than an info banner (the notification rules). -->
+      <UiText
         v-if="notice"
-        color="info"
-        :closable="true"
-        :label="notice"
-        @close="notice = ''"
-      />
+        size="sm"
+        tone="muted"
+        role="status"
+        data-testid="share-notice"
+      >
+        {{ notice }}
+      </UiText>
 
       <Grid
         min-col-width="340px"

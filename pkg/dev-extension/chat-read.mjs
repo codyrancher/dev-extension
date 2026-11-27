@@ -176,7 +176,14 @@ export function chatReadScript({ id, off, sub, soff, nonce, projKey, cli }) {
       'if [ -n "$FILE" ] && [ -d "${FILE%.jsonl}/subagents" ]; then for f in "${FILE%.jsonl}"/subagents/agent-*.jsonl; do [ -f "$f" ] || continue; id=$(basename "$f" .jsonl); id=${id#agent-};',
       `  desc=$(sed -n 's/.*"description":"\\([^"]*\\)".*/\\1/p' "\${f%.jsonl}.meta.json" 2>/dev/null | head -1 | cut -c1-80)`,
       '  echo "@@TAIL-$N $id $(stat -c %Y "$f") $desc";',
-      `  tail -c 6000 "$f" | grep -F '"type":"assistant"' | tail -n 1 | cut -c1-3000`,
+      /*
+       * Its last whole assistant line, found by reading back further each time: 8 KB, 64 KB, then
+       * 512 KB. A transcript often ends in records much larger than a reply (an api-request record,
+       * a tool's long result), and the last 6 KB alone held no assistant line at all - the row then
+       * said "Starting" or nothing, and flickered as lines came and went. The first line of each
+       * window is dropped, since it starts mid-line unless the window is the whole file.
+       */
+      `  sz=$(stat -c %s "$f"); last=""; for n in 8192 65536 524288; do if [ "$n" -ge "$sz" ]; then last=$(grep -F '"type":"assistant"' "$f" | tail -n 1); break; fi; last=$(tail -c "$n" "$f" | tail -n +2 | grep -F '"type":"assistant"' | tail -n 1); [ -n "$last" ] && break; done; printf '%s\\n' "$last" | cut -c1-3000`,
       'done; echo "@@ENDTAILS-$N"; fi',
     ]),
     // The hook state file (seed/chat-hook.mjs): the last thing claude said it was doing.

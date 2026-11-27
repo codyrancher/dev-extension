@@ -23,6 +23,7 @@ import {
   DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE, DEFAULT_APP, LTE_APP, APP
 } from '../config/constants';
 import { identityLeasedName } from '../workspace-identity.mjs';
+import { requireSetup } from '../setup-status';
 
 /**
  * What the two kinds of workspace are, in the fewest words that say which to pick.
@@ -238,6 +239,13 @@ export default {
 
       const name = this.finalName;
 
+      // ── onboarding: a workspace clones its repository with the person's token, asked for here if it is not set ──
+      if (!await requireSetup(['github'], 'A workspace clones its repository with your GitHub token.')) {
+        done(false);
+
+        return;
+      }
+      // ── end onboarding ──
       try {
         // The name dev-api answers is the one it made, and the one the banner opens.
         const made = await createWorkspace(this.$store, name, this.app, this.cluster, this.rancherUrl.trim() ? { rancherUrl: this.rancherUrl.trim().replace(/\/$/, '') } : {}, '', this.chosenRole);
@@ -280,28 +288,24 @@ export default {
         is where one is made or changed.
       </UiText>
 
-      <UiBanner
+      <!-- What Create made and the way to it, in place: the Create button itself says it is done (the notification rules). -->
+      <Row
         v-if="made"
-        color="success"
-        :closable="true"
-        @close="made = ''"
+        justify="between"
+        align="center"
+        gap="3"
+        wrap
+        role="status"
       >
-        <Row
-          justify="between"
-          align="center"
-          gap="3"
-          wrap
+        <UiText>{{ made }} is starting. It is in the sidebar; this stayed open so you can make another.</UiText>
+        <UiButton
+          variant="secondary"
+          size="small"
+          @click="$router.push(madeTo); $emit('close')"
         >
-          <UiText>{{ made }} is starting. It is in the sidebar; this stayed open so you can make another.</UiText>
-          <UiButton
-            variant="secondary"
-            size="small"
-            @click="$router.push(madeTo); $emit('close')"
-          >
-            Open it
-          </UiButton>
-        </Row>
-      </UiBanner>
+          Open it
+        </UiButton>
+      </Row>
       <UiBanner
         v-if="error"
         color="error"
@@ -311,16 +315,16 @@ export default {
       <UiBanner
         v-if="!appsPlus"
         color="warning"
-        label="Apps Plus is not installed in this Rancher, and it is what holds workspace templates. Install the apps-plus extension and reload."
+        label="Workspace templates are not installed: Dev's setup could not register the Apps Plus types. An administrator can retry setup from the bell or the setup page."
       />
       <UiBanner
         v-else-if="appsError"
         color="error"
         :label="`Could not read the apps: ${ appsError }`"
       />
-      <UiBanner
+      <UiText
         v-else-if="!loading && !apps.length"
-        color="info"
+        size="sm"
       >
         There are no Apps Plus apps yet, so there is nothing to make a workspace from.
         <UiLink
@@ -329,7 +333,7 @@ export default {
         >
           Make one in Apps Plus
         </UiLink>.
-      </UiBanner>
+      </UiText>
 
       <Stack gap="4">
         <LabeledInput
@@ -385,11 +389,13 @@ export default {
         color="error"
         :label="shownNameError"
       />
-      <UiBanner
+      <UiText
         v-else-if="namespace && selected && !error"
-        color="info"
-        :label="`Installs ${ selected.label } as ${ finalName } on ${ cluster }, in the namespace ${ namespace }, under ${ roleLabel } in the nav.`"
-      />
+        size="sm"
+        tone="muted"
+      >
+        Installs {{ selected.label }} as {{ finalName }} on {{ cluster }}, in the namespace {{ namespace }}, under {{ roleLabel }} in the nav.
+      </UiText>
     </Stack>
 
     <template #footer>

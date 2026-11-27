@@ -330,6 +330,9 @@ async function tabOf(steve, { version = '0.3.899', channel = 'stable' } = {}) {
   const mod = await import(pathToFileURL(path.join(dir, 'release-install.mjs.ts.mjs')).href);
   const held = globalThis.__p5c[name];
 
+  // What the tab tells the person: since the notifications work it goes to the inbox (onReleaseNews), not a growl.
+  mod.onReleaseNews((news) => steve.growls.push([name, `growl/${ news.kind || 'info' }`, news.title]));
+
   return {
     name,
     mod,
@@ -1174,7 +1177,7 @@ test('the Live section draws each state after ready, the install, the checks, th
     ready:             ['0.3.900 ready: an admin page installs it', 'busy', true],
     installing:        ['Installing 0.3.900', 'busy', true],
     verifying:         ['0.3.900 installed · checking', 'busy', true],
-    verified:          ['0.3.900 is in: every check passed', 'ok', false],
+    verified:          ['Stable is 0.3.900. All checks passed.', 'ok', false],
     'rolling-back':    ['0.3.900 failed its checks: rolling back to 0.3.899', 'failed', true],
     'rolled-back':     ['Rolled back to 0.3.899', 'failed', false],
     unverified:        ['0.3.900 failed its checks: nothing to roll back to', 'failed', false],

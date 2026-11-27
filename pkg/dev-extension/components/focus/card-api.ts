@@ -68,7 +68,7 @@ import CardChecks from './CardChecks.vue';
 import CardSurface from './CardSurface.vue';
 import CodeView from '../code/CodeView.vue';
 import FileModal from '../code/FileModal.vue';
-import DevModal from '../DevModal.vue';
+import { UiModal as DevModal } from '../../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
 
 /**
  * The surfaces a card can build out of, rather than build again.

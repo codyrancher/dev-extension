@@ -542,7 +542,7 @@ test('the pin is read in one place, once a page load, on local, as the person th
       assert.doesNotMatch(text, /RELEASE_PIN_NAME|'dev-release'|releasePinOf\(/, `${ file } reads the pin through releasePin() alone`);
     }
   }
-  assert.deepEqual(functionsWith(/\breleasePin\(\)/, (line) => /^export function releasePin\(\)/.test(line)), ['api.ts:installPinned', 'components/LiveMenu.vue:handler', 'pages/Settings.vue:readPin']);
+  assert.deepEqual(functionsWith(/\breleasePin\(\)/, (line) => /^export function releasePin\(\)/.test(line)), ['api.ts:installPinned', 'components/LiveMenu.vue:handler', 'inbox.ts:start', 'pages/Settings.vue:readPin']);
   assert.equal(RELEASE_PIN_NAMESPACE, 'dev-system');
   assert.equal(RELEASE_PIN_NAME, 'dev-release');
   assert.equal(RELEASE_PIN_KEY, 'pin');
@@ -617,11 +617,13 @@ test('the Dev menu\'s Live section says the pin for an admin, whatever the slot 
   assert.match(vue, /handler\(admin\) \{\n\s+if \(!admin \|\| this\.stopLive\) \{\n\s+return;\n\s+\}[^]*?releasePin\(\)\.then\(\(pin\) => \{\n\s+this\.pin = pin;/);
 });
 
-test('Settings says the pin in About, and above everything while it keeps this tab from installing, naming what it held back', () => {
+test('Settings says the pin in About, naming what it held back while it keeps this tab from installing', () => {
   const vue = read('pages/Settings.vue');
 
   assert.match(vue, /data-testid="settings-pin"\n\s+:data-state="pin \? pin\.state : 'loading'"\n\s+:data-pin="pin \? pin\.pin : ''"/);
-  assert.match(vue, /<UiBanner\n\s+v-if="pinStops"\n\s+color="warning"\n\s+data-testid="settings-pin-banner"/);
+  // Since the notification work the banner above everything is the bell's inbox item; About keeps the list.
+  assert.doesNotMatch(vue, /data-testid="settings-pin-banner"/);
+  assert.match(vue, /v-if="pinStops && pinSkipped\.length"/);
   assert.match(vue, /v-for="what in pinSkipped"/);
   assert.match(vue, /async readPin\(\) \{\n\s+this\.pin = await releasePin\(\);\n\s+this\.pinSkipped = pinnedInstalls\(\);/);
   assert.match(vue, /return releasePinLine\(this\.pin, OUR_VERSION\);/);

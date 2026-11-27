@@ -28,17 +28,18 @@ import {
   parseHunks, highlightRows, hl
 } from './pr/diff';
 import type { DiffRow } from './pr/diff';
-import { Banner } from '@components/Banner';
 import {
-  Box, Row, Spacer, SplitLayout, Stack, UiBadge, UiButton, UiChip, UiCode, UiIcon, UiLink, UiRichText, UiSpinner, UiTabBar, UiText, UiTextarea
+  Box, Row, Spacer, SplitLayout, Stack, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiIcon, UiLink, UiRichText, UiSpinner, UiTabBar, UiText, UiTextarea, UiToast,
+  UiIconButton, UiMenu, UiRadioGroup, UiActionSheet, UiFacts, UiModal,
+  UiDot, UiModalHead, UiDisclosure, Divider, UiLinkAction // ── workspace design ── the dialog's own header, the state line, a phone's Details
 } from '../ui';
+// Aliased: this file already has an `isNarrow` ref (the Files tab's media query), which shadowed the import.
+import { isNarrow as viewportIsNarrow, onNarrowChange } from '../design/narrow';
 import { UiCodeLines, UiPath } from '../ui/code';
 import StudioTerminal from './StudioTerminal.vue';
-import SplitButton from './SplitButton.vue';
+import { UiSplitButton as SplitButton, UiDialog as DevDialog } from '../ui'; // ── workspace design ── from the library
 import CommentDiscussion from './pr/CommentDiscussion.vue';
-import PrButton from './pr/PrButton.vue';
 import { vGrow } from './pr/grow';
-import PrBadge from './pr/PrBadge.vue';
 import Reviewers from './pr/Reviewers.vue';
 import ThreadCard from './pr/ThreadCard.vue';
 import LocalComment from './pr/LocalComment.vue';
@@ -48,7 +49,6 @@ import { withGaps, gapLabel, GAP_CHUNK } from './code/diff-gaps.mjs';
 import { discussionTitle } from '../branch-review.mjs';
 import { closingRefs } from '../linked-refs.mjs';
 import ApprovalDetails from './ApprovalDetails.vue';
-import DevDialog from './DevDialog.vue';
 import { useAsk } from './ask';
 import {
   prDetail, holdPr, addComment, updateComment, deleteComment, approvePr, submitReview, mergePr,
@@ -64,12 +64,13 @@ import {
 import { numberTaskBoxes } from '../pr-body.mjs';
 import { readCommentStyle } from '../comment-style';
 import { takeConversationFocus } from '../chat-focus';
+import { requireSetup } from '../setup-status';
 import { readKept, writeKept } from '../page-memory.mjs';
 import {
   openDiscussions as sharedDiscussions, discussionsOf, onDiscussions, rememberDiscussion as shareDiscussion, forgetDiscussion as unshareDiscussion
 } from '../open-discussions';
 import {
-  prState, mergeability, reviewerStates, checkRows, threadStates, timeline, indexEntries, filterEntries, stepEntry, discussionsFound
+  prState, mergeability, reviewerStates, reviewWords, checkRows, threadStates, timeline, indexEntries, filterEntries, stepEntry, discussionsFound, draftsBeyondThreads, sinceReviewOf
 } from './pr/pr-view.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -91,6 +92,14 @@ const props = defineProps<{
    * that names one thread - the rail's "Since you last spoke" - so it opens on that thread.
    */
   focus?: string;
+  // ── Next up's findings sheet (2026-11-27, the designer's §7.1 and the PM's A7.1) ──
+  /**
+   * `findings`: the tab bar is Findings, Comments, Code and CI, over this view's own index, timeline,
+   * Files changed and Checks; Checks' runs are read when CI is first pressed. `full` (the default) is
+   * the view as the rail draws it.
+   */
+  layout?: 'full' | 'findings';
+  // ── end of Next up's ──
 }>();
 
 const emit = defineEmits<{
@@ -102,13 +111,28 @@ const emit = defineEmits<{
   (e: 'ready', done: (error: string) => void): void;
   /** `focus` has been gone to: it is spent, and a reload should bring back where the person is now instead. */
   (e: 'update:focus', key: string): void;
+  // ── Next up's context modal (My Work, 2026-11-27): a decision made here, so the modal can close ──
+  (e: 'done', message: string): void;
+  // ── end of Next up's ──
 }>();
 
 const store = useStore();
 
+// ── notifications: said in this view, not as a Rancher growl (the notification rules) ──
+/** An action's error, kept at the top of the view until the person closes it or the next one replaces it. */
+const prError = ref('');
+/** What an action did elsewhere ("Posted 3 comments to GitHub"), as a toast: one at a time, six seconds, role=status. */
+const prNotice = ref('');
+
 function toast(message: string, kind: 'success' | 'error' | 'info' = 'success', title = '') {
-  store.dispatch(`growl/${ kind }`, { title: title || (kind === 'error' ? 'Pull request' : ''), message, timeout: kind === 'error' ? 8000 : 4000 }, { root: true });
+  if (kind === 'error') {
+    prError.value = title ? `${ title }: ${ message }` : message;
+
+    return;
+  }
+  prNotice.value = message;
 }
+// ── end notifications ──
 
 // Every yes/no question this panel asks goes through DevDialog (see components/ask.ts): the
 // browser's own confirm() cannot be themed, blocks the event loop, and is suppressed outright
@@ -184,7 +208,7 @@ async function load() {
     detail.value = await prDetail(number.value, repo.value);
     localComments.value = detail.value.localComments || [];
     readExtras();
-    if (detail.value?.meta?.ci?.failing && !failures.value) {
+    if (detail.value?.meta?.ci?.failing && !failures.value && ciWanted()) {
       failures.value = await ciFailures(number.value, repo.value).catch(() => null);
     }
   } catch (e: Json) {
@@ -275,7 +299,7 @@ function readExtras() {
   const ci = d.meta?.ci || {};
   const runsKey = `${ d.meta?.headSha }:${ ci.total }:${ ci.pending }:${ ci.failing }`;
 
-  if (d.meta?.headSha && runsKey !== readKeys.runs) {
+  if (d.meta?.headSha && runsKey !== readKeys.runs && ciWanted()) {
     readKeys.runs = runsKey;
     checkRunsOf(repo.value, d.meta.headSha).then((got) => {
       runs.value = got;
@@ -346,6 +370,9 @@ async function begin() {
   begun = true;
   restoreUiState();
   await load();
+  if (findingsLayout.value) {
+    applySheetTab(); // Next up's findings sheet: its first tab over what the restored state left
+  }
   readCommentStyle().then((style: Json) => {
     commentStyle.value = style;
   }).catch(() => {});
@@ -585,6 +612,32 @@ function toggleCommit(sha: string, e: MouseEvent) {
   applySelection();
 }
 
+// ── Since your last review (Next up's findings modal, 2026-11-27): the index filter and the range preset ──
+/** Whose token dev-api reads GitHub with: the composed detail says it as a login (pr-frames.mjs prCompose). */
+function viewerLogin(): string {
+  const v = detail.value?.viewer;
+
+  return typeof v === 'string' ? v : String(v?.login || '');
+}
+
+const sinceReview = computed(() => sinceReviewOf({ reviews: reviewList.value, commits: detail.value?.commits || [], viewer: viewerLogin() }));
+
+/** The range picker's preset: the commits pushed after your last review, read as one diff. */
+function selectSinceReview() {
+  const shas = sinceReview.value?.shas || [];
+
+  if (!shas.length) {
+    selectAllCommits();
+
+    return;
+  }
+  tab.value = 'files';
+  selectedShas.value = new Set(shas);
+  lastPicked.value = shas[shas.length - 1];
+  applySelection();
+}
+// ── end of since your last review ──
+
 function selectAllCommits() {
   selectedShas.value = new Set();
   lastPicked.value = null;
@@ -604,7 +657,8 @@ const submittedComments = computed(() => localComments.value.filter((c) => !!c.s
  * Every thread and every comment under the pull request, as the rail draws them (workspace-rail.ts
  * `threads`): each with its messages, the replies drafted into it and the hunk it is on.
  */
-const threadCards = computed<Json[]>(() => (detail.value ? railThreads(detail.value, 0, kinds.value, true) : []));
+// Without the rail's cards of drafts alone: here such a draft is drawn under the review it answers.
+const threadCards = computed<Json[]>(() => (detail.value ? railThreads(detail.value, 0, kinds.value, true).filter((c: Json) => !c.reviewReply) : []));
 /** GitHub's review id for each review comment, once read (prReviewComments): which review a thread is in, exactly. */
 const reviewIds = ref<Record<string, number>>({});
 const reviewComments = computed<Json[]>(() => (detail.value?.reviewComments || []).map((c: Json) => (reviewIds.value[c.id] ? { ...c, reviewId: reviewIds.value[c.id] } : c)));
@@ -1083,6 +1137,10 @@ async function startReview() {
 
     return;
   }
+  // A review is the coding agent's work on GitHub's pull request: both are set up first, in place.
+  if (!await requireSetup(['github', 'agent'], `Reviewing #${ number.value } needs GitHub and your coding agent.`)) {
+    return;
+  }
   reviewSession.value = null;
   startingReview.value = true;
   try {
@@ -1139,6 +1197,9 @@ async function triageCi() {
   if (triaging.value) {
     return;
   }
+  if (!await requireSetup(['github', 'agent'], `Fixing #${ number.value }'s CI needs GitHub and your coding agent.`)) {
+    return;
+  }
   triaging.value = true;
   try {
     const started = await startCiTriage(store, { number: number.value, issue: props.issue ? { number: props.issue } : null }, repo.value, props.workspace.name);
@@ -1174,6 +1235,9 @@ async function doMerge() {
   if (merging.value || !detail.value) {
     return;
   }
+  if (!await requireSetup(['github'], `Merging #${ number.value } is done on GitHub as you.`)) {
+    return;
+  }
   if (!await ask({
     title: `Squash and merge #${ number.value }?`, message: detail.value.meta.title, confirmLabel: 'Squash and merge'
   })) {
@@ -1183,6 +1247,7 @@ async function doMerge() {
   try {
     await mergePr(number.value, repo.value);
     toast(`#${ number.value } squashed and merged. The workspace stays until you delete it.`);
+    emit('done', `#${ number.value } squashed and merged.`); // Next up's context modal
     await load();
   } catch (e: Json) {
     toast(`Merge failed: ${ e?.message || e }`, 'error');
@@ -1200,6 +1265,9 @@ async function shipIt() {
   if (shipping.value) {
     return;
   }
+  if (!await requireSetup(['github'], `Approving #${ number.value } is done on GitHub as you.`)) {
+    return;
+  }
   shipping.value = true;
   try {
     const r = await approvePr(number.value, shipBody.value.trim(), repo.value);
@@ -1207,6 +1275,7 @@ async function shipIt() {
     shipOpen.value = false;
     shipBody.value = '';
     toast(r.discarded ? `Approved - ${ r.discarded } pending comment${ r.discarded === 1 ? '' : 's' } discarded` : 'Approved');
+    emit('done', `#${ number.value } approved.`); // Next up's context modal
     await load();
   } catch (e: Json) {
     toast(`Approve failed: ${ e?.message || e }`, 'error');
@@ -1279,11 +1348,15 @@ const discussionSeeds = reactive(new Map<number, string>());
 // A conversation about the composer's line selection (no comment filed).
 const composerDiscussion = ref<{ path: string; line: number; startLine: number | null; side: string; code: string; seed: string; session?: string } | null>(null);
 
-function discuss(c: LocalComment) {
+async function discuss(c: LocalComment) {
   if (openDiscussions.has(c.id)) {
     openDiscussions.delete(c.id);
     unshareDiscussion(repo.value, number.value, c.id);
   } else {
+    // A new discussion is a conversation with the coding agent; one it had before is only opened again.
+    if (!discussionSessions.get(c.id) && !await requireSetup(['agent'], 'Discussing a comment starts a conversation with your coding agent.')) {
+      return;
+    }
     openDiscussions.add(c.id);
     saveShared(c.id, discussionSessions.get(c.id) || '');
   }
@@ -1386,7 +1459,10 @@ const threadSessions = reactive<Record<string, string>>({});
  */
 const raised = reactive<Record<string, boolean>>({});
 
-function pressDiscuss(key: string, open: boolean) {
+async function pressDiscuss(key: string, open: boolean) {
+  if (open && !threadSessions[key] && !earlierDiscussion(key) && !await requireSetup(['agent'], 'Discussing a thread starts a conversation with your coding agent.')) {
+    return;
+  }
   raised[key] = open;
   setThreadDiscussing(key, open);
 }
@@ -1702,6 +1778,9 @@ async function discussComposer() {
   if (!cmp) {
     return;
   }
+  if (!composerDiscussion.value?.session && !await requireSetup(['agent'], 'Discussing these lines starts a conversation with your coding agent.')) {
+    return;
+  }
   composerRaised.value = true;
   const seed = composerDraft.value.trim();
   let session = '';
@@ -1810,8 +1889,20 @@ async function removeComment(c: LocalComment) {
   }
 }
 
-async function doSubmit() {
+// The rail's verdicts (WorkspaceRail FINDING_VERDICTS), for the post at the foot of your review (Next up, 2026-11-27).
+const SUBMIT_VERDICTS = [
+  { id: 'postComments', label: 'Post comments', event: 'COMMENT', icon: 'icon-github' },
+  { id: 'requestChanges', label: 'Ask for changes', event: 'REQUEST_CHANGES', icon: 'icon-github' },
+  { id: 'shipWithComments', label: 'Ship it with comments', event: 'APPROVE', icon: 'icon-github' },
+];
+
+async function doSubmit(verdict = 'postComments') {
+  const event = (SUBMIT_VERDICTS.find((v) => v.id === verdict) || SUBMIT_VERDICTS[0]).event as 'COMMENT' | 'REQUEST_CHANGES' | 'APPROVE';
+
   if (!canSubmit.value || submitting.value) {
+    return;
+  }
+  if (!await requireSetup(['github'], `Submitting your review of #${ number.value } posts it on GitHub as you.`)) {
     return;
   }
   /*
@@ -1829,7 +1920,7 @@ async function doSubmit() {
     input:        true,
     optional:     true,
     placeholder:  'A word about the change as a whole - optional',
-    confirmLabel: 'Post comments',
+    confirmLabel: { COMMENT: 'Post comments', REQUEST_CHANGES: 'Ask for changes', APPROVE: 'Approve with comments' }[event],
   });
 
   if (note === null) {
@@ -1837,9 +1928,10 @@ async function doSubmit() {
   }
   submitting.value = true;
   try {
-    const r = await submitReview(number.value, repo.value, 'COMMENT', note);
+    const r = await submitReview(number.value, repo.value, event, note);
 
     toast(`Posted ${ r.posted } comment${ r.posted === 1 ? '' : 's' } to GitHub as one review.${ movedNote(r.moved) }${ r.url ? ` ${ r.url }` : '' }`);
+    emit('done', `Review posted on #${ number.value }: ${ r.posted } comment${ r.posted === 1 ? '' : 's' }.`); // Next up's context modal
     await load();
   } catch (e: Json) {
     toast(`Submit failed: ${ e?.message || e }`, 'error');
@@ -1878,11 +1970,98 @@ const description = computed(() => {
   };
 });
 
+/**
+ * The replies drafted for the person that no thread holds: one answering a review's own summary goes
+ * under that review, and one answering nothing here any more is listed under Your review to be
+ * discarded (pr-view.mjs, draftsBeyondThreads). The same objects everywhere they are drawn, so a mark
+ * made on one card shows on the other.
+ */
+const beyond = computed(() => {
+  const placed = draftsBeyondThreads(detail.value?.replyDrafts || [], threadCards.value, ghReviews.value || []);
+  const drawn = (d: Json) => ({ ...d, html: bodyHtml(d.body) });
+
+  return {
+    byReview: new Map([...placed.byReview].map(([id, list]) => [id, list.map(drawn)])),
+    unplaced: placed.unplaced.map(drawn),
+  };
+});
+const reviewsAnswered = computed(() => (ghReviews.value || []).filter((r: Json) => beyond.value.byReview.has(Number(r.id))));
+
+/** A review's drafted replies as the card that draws drafts takes them (ThreadCard, bare). */
+function draftsCard(id: number | string, list: Json[], url = ''): Json {
+  return {
+    id, where: 'discussion', path: '', line: 0, thread: [], drafts: list, url, rows: [], local: false, answered: true,
+  };
+}
+
 const timelineItems = computed(() => timeline({
-  threads: threadCards.value, reviews: reviewList.value, commits: detail.value?.commits || [], author: detail.value?.meta?.author || '', comments: reviewComments.value, events: events.value,
+  threads: threadCards.value, reviews: reviewList.value, commits: detail.value?.commits || [], author: detail.value?.meta?.author || '', comments: reviewComments.value, events: events.value, reviewDrafts: beyond.value.byReview,
 }));
 /** The issues the description says it closes ("Fixes #13537"), as GitHub links them. */
 const linkedIssues = computed(() => closingRefs(String(detail.value?.meta?.body || ''), repo.value));
+
+// ── workspace design (2026-11-27) ──
+// The pull request's number and title are the dialog's title, its decisions are in the dialog's header,
+// and what used to be a card of twelve facts in five looks is one UiFacts strip and, only when something
+// blocks or waits, one state line under it.
+const STATE_TONE: Record<string, string> = {
+  open: 'done', merged: 'accent', closed: 'error', neutral: 'muted',
+};
+const stateTone = computed(() => STATE_TONE[state.value.tone] || 'muted');
+const prStripFacts = computed(() => {
+  const m = detail.value?.meta;
+
+  if (!m) {
+    return [];
+  }
+  const rows: Json[] = [
+    {
+      k: 'Branches', v: `${ m.headRef } → ${ m.baseRef }`, slot: 'branches', bare: true
+    },
+    {
+      k: 'Changes', v: `+${ m.additions } −${ m.deletions }`, slot: 'changes', bare: true
+    },
+  ];
+
+  if (checklistDone.value.total) {
+    rows.push({ k: 'Checklist', v: `${ checklistDone.value.ticked }/${ checklistDone.value.total }` });
+  }
+  if (linkedIssues.value.length) {
+    rows.push({ k: 'Closes', v: linkedIssues.value.map((ref: Json) => `#${ ref.number }`).join(', '), slot: 'closes' });
+  }
+  if ((m.labels || []).length) {
+    rows.push({ k: 'Labels', v: m.labels.join(', ') });
+  }
+  if ((m.assignees || []).length) {
+    rows.push({ k: 'Assigned', v: m.assignees.join(', ') });
+  }
+  if (ghMeta.value?.milestone) {
+    rows.push({ k: 'Milestone', v: ghMeta.value.milestone.title, slot: 'milestone' });
+  }
+  rows.push({ k: 'Reviewers', v: 'none yet', slot: reviewerRows.value.length ? 'reviewers' : '' });
+
+  return rows;
+});
+/** The decision the stage leads with, filled: posting your marked comments, else merging an approved pull request. */
+const prLead = computed(() => {
+  const m = detail.value?.meta;
+
+  if (canSubmit.value) {
+    return 'submit';
+  }
+
+  return m?.approved && !m.merged && m.state === 'OPEN' ? 'merge' : '';
+});
+/** Whether anything blocks or waits, which is when the state line is drawn. */
+const prStateShown = computed(() => {
+  const m = detail.value?.meta;
+
+  return !!m && (!!(merge.value && merge.value.tone !== 'done') || !!m.ci?.failing || !!m.ci?.pending || !!drafts.value.length || !!pendingOnGithub.value || !!runLabel.value || !!openComments.value.length);
+});
+function openChecksTab() {
+  tab.value = 'checks';
+}
+// ── end workspace design ──
 
 function bodyHtml(body: string): string {
   return renderBody(body, kinds.value, undefined, repo.value);
@@ -1919,7 +2098,11 @@ const REPLY_SENDS = [
   { id: 'sendRerequest', label: 'Send and re-request review', icon: 'icon-github' },
   { id: 'rerequest', label: 'Only re-request review', icon: 'icon-github' },
 ];
-const drafts = computed<Json[]>(() => threadCards.value.flatMap((c) => c.drafts || []));
+const drafts = computed<Json[]>(() => [
+  ...threadCards.value.flatMap((c) => c.drafts || []),
+  ...[...beyond.value.byReview.values()].flat(),
+  ...beyond.value.unplaced,
+]);
 const draftsGood = computed(() => drafts.value.filter((d: Json) => d.status === 'approved').length);
 /** Comments of yours in a review on GitHub you have not submitted: only you can see them there. */
 const pendingOnGithub = computed(() => (detail.value?.reviewComments || []).filter((c: Json) => c.pending).length);
@@ -1933,6 +2116,21 @@ async function sendReplies(how = 'send') {
   if (sendingReplies.value || !number.value) {
     return;
   }
+  if (!await requireSetup(['github'], `Sending the replies on #${ number.value } posts them on GitHub as you.`)) {
+    return;
+  }
+  // ── Next up (2026-11-27): a send asks first, naming the PR, the count and who is asked again ──
+  const again = how === 'send' ? '' : ` and ask ${ [...new Set(reviewList.value.map((r: Json) => r.author).filter(Boolean))].map((a) => `@${ a }`).join(', ') || 'its reviewers' } to review again`;
+  const count = draftsGood.value;
+
+  if (!await ask({
+    title:        how === 'rerequest' ? `Re-request review on #${ number.value }?` : `Send ${ count } repl${ count === 1 ? 'y' : 'ies' } on #${ number.value }?`,
+    message:      how === 'rerequest' ? `This asks ${ again.replace(/^ and ask /, '').replace(/ to review again$/, '') } to review #${ number.value } again, on GitHub as you.` : `They go to GitHub as one review of yours${ again }. There is no unsending them.`,
+    confirmLabel: how === 'rerequest' ? 'Re-request review' : (how === 'send' ? 'Send' : 'Send and re-request'),
+  })) {
+    return;
+  }
+  // ── end of Next up's ──
   sendingReplies.value = how;
   try {
     const done = await sendReplyDrafts(number.value, repo.value, how === 'send' ? {} : { rerequest: how === 'rerequest' ? 'only' : true });
@@ -1942,6 +2140,9 @@ async function sendReplies(how = 'send') {
     ].filter(Boolean).join('; ');
 
     toast(`${ said ? `${ said[0].toUpperCase() }${ said.slice(1) }` : 'Nothing was sent' } on PR #${ number.value }.${ done.rerequestError ? ` The review was not asked for again: ${ done.rerequestError }` : '' }`);
+    if (said) {
+      emit('done', `${ said[0].toUpperCase() }${ said.slice(1) } on #${ number.value }.`); // Next up's context modal
+    }
   } catch (e: Json) {
     toast(`The replies were not sent: ${ e?.message || e }`, 'error');
   } finally {
@@ -1952,7 +2153,9 @@ async function sendReplies(how = 'send') {
 // ── The index, and going to what it lists ──
 const indexFilter = ref('all');
 const currentKey = ref('');
-const entries = computed(() => indexEntries({ threads: threadCards.value, states: states.value, local: openComments.value }));
+const entries = computed(() => indexEntries({
+  threads: threadCards.value, states: states.value, local: openComments.value, reviews: reviewsAnswered.value, reviewDrafts: beyond.value.byReview, unplaced: beyond.value.unplaced,
+}));
 const convEl = ref<Json>(null);
 
 /** Discussions this pull request has had, open or not, found by their conversations' titles. */
@@ -1969,22 +2172,176 @@ async function readConversations() {
   }
 }
 
+/** How many times a Next up focus has waited for its data (a draft, a finding, the PR) to arrive. */
+let retries = 0;
+
 /** Go to an index entry in the conversation: bring it to the top, mark it, and put focus on it. */
 function jumpToKey(key: string) {
   if (!key) {
     return;
   }
+  // ── Deep links (My Work's buttons, workspace-link.mjs): a tab, the index's filter, a failing check ──
+  // `tab:checks` opens the Checks tab on its first failing check; `tab:<name>` any other tab;
+  // `filter:unresolved` or `filter:pending` filters the index and goes to its first entry. Any other key
+  // is an index entry, as before.
+  if (key.startsWith('tab:')) {
+    const name = key.slice('tab:'.length);
+
+    if (['conversation', 'commits', 'checks', 'files'].includes(name)) {
+      tab.value = name as typeof tab.value;
+    }
+    if (name === 'checks') {
+      openFirstFailingCheck();
+    }
+
+    return;
+  }
+  if (key.startsWith('filter:')) {
+    const filter = key.slice('filter:'.length);
+
+    if (['all', 'unresolved', 'pending', 'since-review'].includes(filter)) {
+      indexFilter.value = filter;
+      const first = filterEntries(entries.value, filter, sinceReview.value)[0];
+
+      if (first?.key) {
+        jumpToKey(first.key);
+      } else {
+        tab.value = 'conversation';
+      }
+    }
+
+    return;
+  }
+  // Next up's decision sources (2026-11-27): the first finding not marked good, the first draft not
+  // marked good, the change request, and a place in the header or the description.
+  if (findingsLayout.value && (key === 'first:finding' || key === 'verdict' || key === 'your-review')) {
+    // The findings sheet shows one finding at a time: the first unmarked one, or the post.
+    if (!openComments.value.length && retries < 15) {
+      retries += 1;
+      setTimeout(() => jumpToKey(key), 400);
+
+      return;
+    }
+    pickSheetTab('findings');
+
+    return;
+  }
+  if (key === 'first:finding') {
+    const first = openComments.value.find((c) => c.status !== 'approved') || openComments.value[0];
+
+    if (!first && retries < 15) {
+      retries += 1;
+      setTimeout(() => jumpToKey(key), 400);
+
+      return;
+    }
+
+    jumpToKey(first ? `l:${ first.id }` : 'your-review');
+
+    return;
+  }
+  if (key === 'first:draft') {
+    const first = drafts.value.find((d: Json) => d.status !== 'approved') || drafts.value[0];
+
+    // The drafts come with the threads, a read after the PR's: wait for them rather than land on the page.
+    if (!first && retries < 15) {
+      retries += 1;
+      setTimeout(() => jumpToKey(key), 400);
+
+      return;
+    }
+
+    // A draft is drawn under its thread (or its review): that is the anchor to land on; `u:` is only a draft with no thread here.
+    const card = first && threadCards.value.find((t: Json) => (t.drafts || []).some((d: Json) => d.id === first.id));
+    const review = first && [...beyond.value.byReview].find(([, list]) => list.some((d: Json) => d.id === first.id))?.[0];
+
+    jumpToKey(card ? `t:${ card.id }` : (review ? `r:${ review }` : (first ? `u:${ first.id }` : 'your-review')));
+
+    return;
+  }
+  if (key === 'first:changes') {
+    const asked = reviewList.value.filter((r: Json) => r.state === 'CHANGES_REQUESTED').pop();
+
+    jumpToKey(asked?.id ? `r:${ asked.id }` : 'filter:unresolved');
+
+    return;
+  }
+  if (key === 'verdict') {
+    jumpToKey('your-review');
+
+    return;
+  }
+  if (key === 'since-review') {
+    // The code since your review, in view and focused (the PM, round 4): the range preset, else your review.
+    if (sinceReview.value?.shas?.length) {
+      selectSinceReview();
+      nextTick(() => setTimeout(() => {
+        const files = elOf(rootEl.value)?.querySelector?.('[aria-label="Files changed"]') as HTMLElement | null;
+
+        files?.setAttribute('tabindex', files.getAttribute('tabindex') || '-1');
+        files?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        files?.focus({ preventScroll: true });
+      }, 300));
+
+      return;
+    }
+    if (!detail.value && retries < 15) {
+      retries += 1;
+      setTimeout(() => jumpToKey(key), 400);
+
+      return;
+    }
+    const me = viewerLogin();
+    const mine = reviewList.value.filter((r: Json) => !!me && r.author === me).pop();
+
+    jumpToKey(mine?.id ? `r:${ mine.id }` : 'filter:since-review');
+
+    return;
+  }
+  const HEADER: Record<string, string> = {
+    summary: 'Description', checklist: 'Description', reviewers: 'Reviewers', approvals: 'Reviewers', mergeability: 'Reviewers',
+  };
+
+  if (HEADER[key]) {
+    tab.value = 'conversation';
+    nextTick(() => setTimeout(() => {
+      const target = elOf(rootEl.value)?.querySelector?.(`[aria-label="${ HEADER[key] }"]`) as HTMLElement | null;
+
+      if (target) {
+        target.setAttribute('tabindex', target.getAttribute('tabindex') || '-1');
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        target.focus({ preventScroll: true });
+      }
+    }));
+
+    return;
+  }
+  // ── end of the deep links ──
   tab.value = 'conversation';
   currentKey.value = key;
+  landOn(key);
+}
+
+/**
+ * Bring an anchor into view and give it the cursor. The conversation draws after the PR's read, and its
+ * pictures load after that and push what is below them down: so it waits for the anchor (Next up's focus
+ * targets, 2026-11-27), and lands once more when the layout has settled.
+ */
+function landOn(key: string, tries = 0) {
   nextTick(() => setTimeout(() => {
     const scroller = elOf(convEl.value);
     const target = scroller?.querySelector?.(`[data-anchor="${ key }"]`) as HTMLElement | null;
 
     if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      target.scrollIntoView({ behavior: tries ? 'auto' : 'smooth', block: 'start' });
       target.focus({ preventScroll: true });
+      if (tries < 2 && !interacted) {
+        setTimeout(() => landOn(key, 2), 1200);
+      }
+    } else if (tries < 15 && !unmounted && currentKey.value === key) {
+      landOn(key, tries + 1);
     }
-  }));
+  }, tries ? 300 : 0));
 }
 
 function reopen(d: Json) {
@@ -2142,6 +2499,377 @@ function onKey(event: KeyboardEvent) {
 
 // ── The tabs ──
 const checkList = computed(() => (runs.value ? checkRows(runs.value) : null));
+// ── Next up's findings sheet (2026-11-27): four tabs over this view's own pieces, not a viewer of its own ──
+const findingsLayout = computed(() => props.layout === 'findings');
+/** The findings sheet's tab: each one is a place in the view below, set by applySheetTab. */
+const sheetTab = ref<'findings' | 'comments' | 'code' | 'ci'>('findings');
+/** Comments and Code: since your last review, or all of it. Since is the default when there was a review. */
+const commentsSince = ref(true);
+const codeSince = ref(true);
+/** Checks' runs and the failing checks' details are read when CI is first pressed, not on open. */
+const ciOpened = ref(false);
+
+/** Whether Checks' own reads may run now: always in the full view; in the findings sheet once CI was pressed. */
+function ciWanted(): boolean {
+  return !findingsLayout.value || ciOpened.value;
+}
+
+const sinceCount = computed(() => filterEntries(entries.value, 'since-review', sinceReview.value).length);
+
+// ── Next up's findings sheet: its panels name the sheet's own tab, so every aria-labelledby and aria-controls resolves ──
+function panelId(view: string): string {
+  return findingsLayout.value ? `pr-sheet-${ sheetTab.value }` : `pr-view-${ view }`;
+}
+
+function panelLabel(view: string): string {
+  return findingsLayout.value ? `pr-sheet-tab-${ sheetTab.value }` : `pr-view-tab-${ view }`;
+}
+// ── end of the findings sheet's panel names ──
+
+const sheetTabs = computed(() => {
+  const d = detail.value;
+  const ci = d?.meta?.ci || {};
+  const toGo = openComments.value.filter((c) => c.status !== 'approved').length;
+  const since = sinceReview.value;
+
+  // A count only when it asks for something (findings.md): to go, new since your review, failing.
+  const fresh = since ? filterEntries(entries.value, 'since-review', since).length : 0;
+
+  return [
+    {
+      id: 'findings', label: 'Findings', count: toGo ? `${ toGo } to go` : (openComments.value.length ? '✓' : ''), tone: toGo ? 'attention' : 'done',
+    },
+    { id: 'comments', label: 'Comments', count: fresh ? `${ fresh } new` : '' },
+    { id: 'code', label: 'Code', count: since?.shas?.length ? `${ since.shas.length } new` : '' },
+    {
+      id: 'ci', label: 'CI', count: ci.failing ? `${ ci.failing } failing` : '', tone: ci.failing ? 'error' : '', title: ci.failing ? `${ ci.failing } failing` : '',
+    },
+  ];
+});
+
+/** Put the view where the sheet's tab says: the index's filter, the range, or Checks. */
+function applySheetTab() {
+  const since = sinceReview.value;
+
+  if (sheetTab.value === 'findings') {
+    tab.value = 'conversation';
+    indexFilter.value = 'pending';
+    openFindings();
+  } else if (sheetTab.value === 'comments') {
+    tab.value = 'conversation';
+    indexFilter.value = since && commentsSince.value ? 'since-review' : 'all';
+  } else if (sheetTab.value === 'code') {
+    if (since && codeSince.value && since.shas.length) {
+      selectSinceReview();
+    } else {
+      selectAllCommits();
+      tab.value = 'files';
+    }
+  } else {
+    if (!ciOpened.value) {
+      ciOpened.value = true;
+      readExtras();
+      if (detail.value?.meta?.ci?.failing && !failures.value) {
+        ciFailures(number.value, repo.value).then((got) => {
+          failures.value = got;
+        }).catch(() => {});
+      }
+    }
+    tab.value = 'checks';
+    openFirstFailingCheck();
+  }
+}
+
+/** A sheet tab pressed, or a segment: Since your review or All. */
+function pickSheetTab(id: string) {
+  sheetTab.value = id as typeof sheetTab.value;
+  applySheetTab();
+}
+
+function pickSince(which: 'comments' | 'code', since: boolean) {
+  if (which === 'comments') {
+    commentsSince.value = since;
+  } else {
+    codeSince.value = since;
+  }
+  applySheetTab();
+}
+
+// A deep link that moves the view (`tab:checks`, a thread) moves the sheet's tab with it.
+watch(tab, (now) => {
+  if (!findingsLayout.value) {
+    return;
+  }
+  const want = { checks: 'ci', files: 'code', commits: 'code' }[now as string] || (sheetTab.value === 'comments' ? 'comments' : 'findings');
+
+  if (want !== sheetTab.value) {
+    sheetTab.value = want as typeof sheetTab.value;
+    if (want === 'ci' && !ciOpened.value) {
+      applySheetTab();
+    }
+  }
+});
+
+// One finding at a time (the designer's findings.md, 2026-11-27): the decision per finding is post it as
+// written, change it, or drop it, then post the review with a verdict. Mark good is the dev-api PUT
+// (toggleApprove) and Discard the dev-api delete; neither writes to GitHub.
+const FINDING_MORE = [
+  { id: 'discard', label: 'Discard', icon: 'icon-trash' }, { id: 'discuss', label: 'Discuss', icon: 'icon-comment' }, { id: 'files', label: 'Open in Files', icon: 'icon-file' },
+];
+/** A phone: bare counts, 44px controls, and the verdict chosen when posting (findings.md §2). */
+const sheetNarrow = ref(viewportIsNarrow());
+const stopSheetNarrow = onNarrowChange((now) => {
+  sheetNarrow.value = now;
+});
+
+onBeforeUnmount(stopSheetNarrow);
+const findingAt = ref(0);
+const findingEditing = ref(false);
+const findingDraft = ref('');
+const findingVerdict = ref('postComments');
+/** "Marked good · Undo" and "Discarded · Undo": what the last press did, with its way back. */
+const findingNote = ref<{ text: string; undo: () => void; key: number } | null>(null);
+/** Findings discarded and not yet deleted: hidden at once, deleted when their Undo has gone. */
+const hiddenFindings = ref<number[]>([]);
+const pendingDiscards = new Map<number, ReturnType<typeof setTimeout>>();
+const DISCARD_UNDO_MS = 6000;
+const VERDICT_CHOICES = [
+  { value: 'postComments', label: 'Comment' }, { value: 'shipWithComments', label: 'Approve' }, { value: 'requestChanges', label: 'Request changes' },
+];
+
+const findingList = computed(() => openComments.value.filter((c) => !hiddenFindings.value.includes(c.id)));
+const findingsToGo = computed(() => findingList.value.filter((c) => c.status !== 'approved').length);
+const finding = computed(() => findingList.value[Math.min(findingAt.value, findingList.value.length - 1)] || null);
+const findingRows = computed(() => (finding.value ? linesAround(finding.value).slice(0, 6) : []));
+/** The picker's rows: each finding's place, a check when it is marked good. */
+const findingMenu = computed(() => findingList.value.map((c, i) => ({ id: String(i), label: `${ c.status === 'approved' ? '✓ ' : '' }${ localWhere(c) }` })));
+
+/** The first finding not marked good, from `from` round the list; -1 when every one is. */
+function firstUnmarked(from = 0): number {
+  const list = findingList.value;
+
+  for (let k = 0; k < list.length; k++) {
+    const i = (from + k) % list.length;
+
+    if (list[i].status !== 'approved') {
+      return i;
+    }
+  }
+
+  return -1;
+}
+
+function focusIn(selector: string) {
+  nextTick(() => (elOf(rootEl.value)?.querySelector?.(selector) as HTMLElement | null)?.focus());
+}
+
+/** Show finding `i`, its Mark good focused. Navigation only. */
+function showFinding(i: number) {
+  findingAt.value = Math.max(0, Math.min(i, findingList.value.length - 1));
+  findingEditing.value = false;
+  focusIn('[data-testid="pr-finding-mark"]');
+}
+
+/** Opening the Findings tab: the first finding not marked good, or the post when none is left. */
+function openFindings() {
+  const i = firstUnmarked(0);
+
+  if (i >= 0) {
+    showFinding(i);
+  } else {
+    focusIn('[data-testid="pr-findings-post"]');
+  }
+}
+
+/** Mark good (or Unmark): the PUT, then on to the next unmarked within 300ms, with an Undo. */
+function markFinding() {
+  const c = finding.value;
+
+  if (!c) {
+    return;
+  }
+  const marking = c.status !== 'approved';
+
+  toggleApprove(c);
+  if (!marking) {
+    return;
+  }
+  findingNote.value = {
+    text: 'Marked good',
+    undo: () => {
+      const now = findingList.value.find((x) => x.id === c.id);
+
+      if (now && now.status === 'approved') {
+        toggleApprove(now);
+        showFinding(findingList.value.indexOf(now));
+      }
+    },
+    key: Date.now(),
+  };
+  const next = firstUnmarked(findingAt.value + 1);
+
+  setTimeout(() => (next >= 0 ? showFinding(next) : focusIn('[data-testid="pr-findings-post"]')), 150);
+}
+
+async function commitDiscard(c: LocalComment) {
+  pendingDiscards.delete(c.id);
+  try {
+    await deleteComment(number.value, c.id, repo.value);
+    localComments.value = localComments.value.filter((x) => x.id !== c.id);
+  } catch (e: Json) {
+    toast(`Discard failed: ${ e?.message || e }`, 'error');
+  } finally {
+    hiddenFindings.value = hiddenFindings.value.filter((id) => id !== c.id);
+  }
+}
+
+/** Discard: asks first, hides it at once, and deletes it only once its Undo has passed. */
+async function discardFinding() {
+  const c = finding.value;
+
+  if (!c || !await ask({
+    title: 'Discard this finding?', message: 'It has not been posted, so it is only removed from here.', confirmLabel: 'Discard', danger: true,
+  })) {
+    return;
+  }
+  hiddenFindings.value = [...hiddenFindings.value, c.id];
+  pendingDiscards.set(c.id, setTimeout(() => commitDiscard(c), DISCARD_UNDO_MS));
+  findingNote.value = {
+    text: 'Discarded',
+    undo: () => {
+      clearTimeout(pendingDiscards.get(c.id));
+      pendingDiscards.delete(c.id);
+      hiddenFindings.value = hiddenFindings.value.filter((id) => id !== c.id);
+    },
+    key: Date.now(),
+  };
+  const next = firstUnmarked(Math.min(findingAt.value, Math.max(0, findingList.value.length - 1)));
+
+  showFinding(next >= 0 ? next : findingAt.value);
+}
+
+onBeforeUnmount(() => {
+  // A discard whose Undo is still showing when the sheet closes is meant: it goes now.
+  for (const [id, timer] of pendingDiscards) {
+    clearTimeout(timer);
+    const c = localComments.value.find((x) => x.id === id);
+
+    if (c) {
+      commitDiscard(c);
+    }
+  }
+});
+
+function editFinding() {
+  findingDraft.value = finding.value?.body || '';
+  findingEditing.value = true;
+  focusIn('[data-testid="pr-finding-draft"] textarea');
+}
+
+async function saveFinding() {
+  const c = finding.value;
+
+  if (c) {
+    await saveEdit(c, findingDraft.value);
+  }
+  findingEditing.value = false;
+}
+
+/** The finding's ⋯: Discard, Discuss, Open in Files. */
+function findingMore(id: string) {
+  const c = finding.value;
+
+  if (!c) {
+    return;
+  }
+  if (id === 'discard') {
+    discardFinding();
+  } else if (id === 'discuss') {
+    raised[String(c.id)] = true;
+    discuss(c);
+  } else if (id === 'files') {
+    pickSheetTab('code');
+    localInDiff(c);
+  }
+}
+
+/**
+ * The footer's one primary, never disabled: while findings remain it goes to the next one, then it
+ * posts. On a desktop the verdict is the footer's radios and a dialog confirms; on a phone the verdict
+ * sheet is the confirmation (`verdict` given).
+ */
+const postingFindings = ref(false);
+const verdictSheet = ref(false);
+
+async function findingsPrimary(verdict = '') {
+  if (findingsToGo.value) {
+    openFindings();
+
+    return;
+  }
+  if (postingFindings.value) {
+    return;
+  }
+  const chosen = SUBMIT_VERDICTS.find((v) => v.id === (verdict || findingVerdict.value)) || SUBMIT_VERDICTS[0];
+  const word = { COMMENT: 'Comment', APPROVE: 'Approve', REQUEST_CHANGES: 'Request changes' }[chosen.event];
+
+  if (!verdict && !await ask({
+    title: `Post ${ /^[AEIOU]/.test(word) ? 'an' : 'a' } ${ word } review with ${ approvedCount.value } comment${ approvedCount.value === 1 ? '' : 's' } on #${ number.value }?`,
+    message: 'Every finding marked good goes to GitHub as one review of yours. There is no unposting it.',
+    confirmLabel: 'Post review',
+  })) {
+    return;
+  }
+  if (!await requireSetup(['github'], `Posting your review of #${ number.value } posts it on GitHub as you.`)) {
+    return;
+  }
+  postingFindings.value = true;
+  try {
+    const r = await submitReview(number.value, repo.value, chosen.event as 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES', '');
+
+    emit('done', `Review posted on #${ number.value }: ${ r.posted } comment${ r.posted === 1 ? '' : 's' }.`);
+    await load();
+  } catch (e: Json) {
+    toast(`Posting the review failed: ${ e?.message || e }`, 'error');
+  } finally {
+    postingFindings.value = false;
+  }
+}
+
+// What the sheet's header ⋯ opens (the host's menu calls these): the PR's facts, its description, the agent.
+const detailsOpen = ref(false);
+const prFacts = computed(() => {
+  const m = detail.value?.meta || {};
+
+  return [
+    { k: 'Branches', v: `${ m.headRef || '' } → ${ m.baseRef || '' }` },
+    { k: 'Changes', v: `+${ m.additions ?? 0 } −${ m.deletions ?? 0 } in ${ m.changedFiles ?? (detail.value?.files || []).length } files` },
+    ...(checklistDone.value?.total ? [{ k: 'Checklist', v: `${ checklistDone.value.ticked } of ${ checklistDone.value.total }` }] : []),
+    { k: 'Reviewers', v: reviewerRows.value.map((r: Json) => `${ r.login } (${ r.label })`).join(', ') || 'Nobody asked' },
+    { k: 'Merge', v: merge.value?.label || '' },
+  ].filter((f) => f.v);
+});
+
+function openDetails() {
+  detailsOpen.value = true;
+}
+
+function openDescription() {
+  pickSheetTab('comments');
+  commentsSince.value = false;
+  applySheetTab();
+  nextTick(() => jumpToKey('summary'));
+}
+
+function showAgent() {
+  if (runActive.value || runIdle.value || reviewLive.value) {
+    startReview();
+  }
+}
+
+defineExpose({ openDetails, openDescription, showAgent });
+// ── end of Next up's findings sheet ──
+
 const tabs = computed(() => {
   const d = detail.value;
   const ci = d?.meta?.ci || {};
@@ -2156,7 +2884,7 @@ const tabs = computed(() => {
     {
       id: 'checks', label: 'Checks', count: ci.total ?? '', tone: ci.failing ? 'error' : ci.pending ? 'attention' : ci.total ? 'done' : '', title: ci.failing ? `${ ci.failing } failing` : ci.pending ? `${ ci.pending } running` : '',
     },
-    { id: 'files', label: 'Files changed', count: (d?.files || []).length },
+    { id: 'files', label: 'Files changed', short: 'Files', count: (d?.files || []).length },
   ];
 });
 
@@ -2165,6 +2893,42 @@ watch(tab, () => {
   nextTick(restoreScroll);
 });
 watch([indexFilter, currentKey], () => persistUiState());
+
+/**
+ * A deep link to the Checks tab (`tab:checks`): open the first failing check's failure once the list has
+ * been read, which is a few seconds on a cold view. Gives up after that, leaving the tab open.
+ */
+function openFirstFailingCheck(tries = 0) {
+  const rows = checkList.value || (failures.value?.checks || []).map((c: Json) => ({ ...c, state: 'failing' }));
+  const failing = rows.find((row: Json) => row.state === 'failing' && !String(row.id).startsWith('status:'));
+
+  if (failing) {
+    if (failureOpen.value !== failing.id) {
+      openFailure(failingCheck(failing));
+    }
+    // Next up's decision source (2026-11-27): the failing check itself in view and focused, not just the tab.
+    focusFailing(String(failing.id));
+
+    return;
+  }
+  if (tries < 20 && !unmounted) {
+    setTimeout(() => openFirstFailingCheck(tries + 1), 400);
+  }
+}
+
+/** The failing check's row, once drawn: brought into view and given the cursor (Next up's red CI, 2026-11-27). */
+function focusFailing(id: string, tries = 0) {
+  nextTick(() => setTimeout(() => {
+    const button = elOf(rootEl.value)?.querySelector?.(`[data-check-id="${ id }"]`) as HTMLElement | null;
+
+    if (button) {
+      button.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      button.focus({ preventScroll: true });
+    } else if (tries < 15 && !unmounted) {
+      focusFailing(id, tries + 1);
+    }
+  }, 200));
+}
 
 /** The failing check a row of the Checks tab is, for its failure: GitHub's check run id is dev-api's. */
 function failingCheck(row: Json): Json {
@@ -2184,9 +2948,11 @@ function commitUrl(sha: string): string {
     draw their own edges), and the element the keys are heard on, focused as it opens so J and K work
     without a press first.
   -->
+  <!-- The findings sheet: no bottom padding, so its pinned footer meets the sheet's bottom edge (findings.md §2). -->
   <Box
     ref="rootEl"
     pad="4"
+    :flush-bottom="findingsLayout"
     fill
     tabindex="-1"
     data-testid="pr-view"
@@ -2198,11 +2964,25 @@ function commitUrl(sha: string): string {
       gap="3"
       fill
     >
-      <Banner
-        v-if="resolveMessage"
-        color="info"
-        :label="resolveMessage"
+      <!-- ── notifications: an action's error, in place at the top of the view (see toast) ── -->
+      <UiBanner
+        v-if="prError"
+        color="error"
+        closable
+        :label="prError"
+        data-testid="pr-view-error"
+        @close="prError = ''"
       />
+      <!-- ── end notifications ── -->
+      <!-- ── workspace design ── said in place as a line, not an info banner (the notification rules). -->
+      <UiText
+        v-if="resolveMessage"
+        size="sm"
+        tone="muted"
+        role="status"
+      >
+        {{ resolveMessage }}
+      </UiText>
       <Row
         v-else-if="resolving"
         gap="2"
@@ -2214,336 +2994,303 @@ function commitUrl(sha: string): string {
         </UiText>
       </Row>
       <template v-else>
-        <!-- What the pull request is, where it stands, and what can be done with it. -->
-        <Box
-          as="section"
-          aria-label="The pull request"
-          pad="3"
-          tone="raised"
-          bordered
-          radius="card"
-          :shrink="false"
+        <!--
+          Next up's findings sheet (2026-11-27, the person: "Findings is also super noisy"): only what the
+          decision needs. One slim line in place of the PR's facts card: the findings left, and CI when failing.
+        -->
+        <Row
+          v-if="findingsLayout && detail"
+          gap="2"
+          align="center"
+          wrap
+          data-testid="pr-findings-line"
         >
-          <Stack gap="2">
+          <UiText size="sm">
+            {{ openComments.length }} finding{{ openComments.length === 1 ? '' : 's' }} · {{ openComments.filter((c) => c.status !== 'approved').length }} to go
+          </UiText>
+          <UiButton
+            v-if="detail.meta?.ci?.failing"
+            variant="link"
+            data-testid="pr-findings-ci"
+            @click="pickSheetTab('ci')"
+          >
+            CI failing
+          </UiButton>
+        </Row>
+        <!--
+          ── workspace design ── What the pull request is and what can be decided, in the dialog's own header
+          (UiModalHead): "#19204 <title>" and its state as the title, the decisions before ×. On a phone the
+          decisions are the sheet's pinned footer instead.
+        -->
+        <UiModalHead
+          v-if="!findingsLayout"
+          :label="`Pull request #${ number }${ detail ? `: ${ detail.meta.title }` : '' }`"
+          :footer="sheetNarrow && !!detail"
+        >
+          <template #title>
+            <UiText
+              truncate
+              :title="detail ? `#${ number } ${ detail.meta.title }` : ''"
+            >
+              {{ sheetNarrow ? '' : `#${ number } ` }}{{ detail?.meta.title || 'Loading…' }}
+            </UiText>
+            <UiBadge
+              v-if="detail"
+              size="sm"
+              :tone="stateTone"
+            >
+              {{ state.label }}
+            </UiBadge>
+            <UiBadge
+              v-if="detail?.meta.approved"
+              size="sm"
+              tone="done"
+              title="Approved, with no outstanding changes requested"
+            >
+              approved
+            </UiBadge>
+          </template>
+          <template #subtitle>
+            {{ sheetNarrow ? `#${ number } · ${ workspace.name }` : '' }}
+          </template>
+          <template #head>
+            <template v-if="detail && !sheetNarrow">
+              <UiLinkAction :href="detail.meta.url">
+                Open
+              </UiLinkAction>
+              <UiButton
+                v-if="pendingCount && openComments.length > 1"
+                variant="secondary"
+                title="Mark every pending comment good"
+                @click="approveAll"
+              >
+                Mark all good
+              </UiButton>
+              <UiButton
+                v-if="prLead === 'submit'"
+                variant="primary"
+                :disabled="submitting"
+                data-testid="pr-submit"
+                @click="doSubmit"
+              >
+                {{ submitting ? 'Posting…' : `Submit ${ approvedCount } to GitHub` }}
+              </UiButton>
+              <UiButton
+                v-if="prLead === 'merge'"
+                variant="primary"
+                :disabled="merging || !!mergeBlocker"
+                :title="mergeBlocker || 'Squash and merge this approved pull request'"
+                @click="doMerge"
+              >
+                {{ merging ? 'Merging…' : (mergeBlocker ? 'Waiting for CI' : 'Squash and merge') }}
+              </UiButton>
+              <UiButton
+                v-if="detail.meta.state === 'OPEN' && !detail.meta.approved"
+                variant="secondary"
+                :aria-expanded="shipOpen ? 'true' : 'false'"
+                title="Approve this pull request now (pending comments are discarded)"
+                @click="shipOpen = !shipOpen"
+              >
+                Ship it
+              </UiButton>
+              <UiButton
+                v-if="runActive || runIdle"
+                variant="secondary"
+                title="Stop the agent and all of its subagents"
+                @click="cancelRun"
+              >
+                Stop the agent
+              </UiButton>
+              <!-- The stage's own decision is filled: posting, else merging, else the agent's review. -->
+              <UiButton
+                :variant="prLead ? 'secondary' : 'primary'"
+                :disabled="startingReview"
+                data-testid="pr-review-agent"
+                @click="startReview()"
+              >
+                {{ startingReview ? 'Starting…' : (runActive || runIdle || reviewLive ? (showReviewPanel ? 'Hide the agent' : 'Show the agent') : 'Review') }}
+              </UiButton>
+            </template>
+          </template>
+          <template #footer>
             <Row
+              v-if="detail && sheetNarrow"
               gap="3"
-              align="center"
-              justify="between"
-              wrap
+              fill
             >
-              <Row
-                gap="2"
-                align="center"
-                wrap
+              <UiButton
+                v-if="prLead === 'submit'"
+                variant="primary"
+                size="large"
+                min-width="100%"
+                :disabled="submitting"
+                @click="doSubmit"
               >
-                <PrBadge
-                  v-if="detail"
-                  :tone="state.tone"
-                >
-                  {{ state.label }}
-                </PrBadge>
-                <UiLink
-                  v-if="detail"
-                  :href="detail.meta.url"
-                  external
-                >
-                  #{{ number }}
-                </UiLink>
-                <UiText
-                  v-else
-                  weight="semibold"
-                >
-                  #{{ number }}
-                </UiText>
-                <UiText weight="semibold">
-                  {{ detail?.meta.title || 'Loading…' }}
-                </UiText>
-                <PrBadge
-                  v-if="detail?.meta.approved"
-                  tone="success"
-                  title="Approved, with no outstanding changes requested"
-                >
-                  ✓ approved
-                </PrBadge>
-              </Row>
-              <Row
-                gap="2"
-                align="center"
-                wrap
+                {{ submitting ? 'Posting…' : `Submit ${ approvedCount } to GitHub` }}
+              </UiButton>
+              <UiButton
+                v-else-if="prLead === 'merge'"
+                variant="primary"
+                size="large"
+                min-width="100%"
+                :disabled="merging || !!mergeBlocker"
+                @click="doMerge"
               >
-                <PrButton
-                  v-if="detail && detail.meta.state === 'OPEN' && !detail.meta.approved"
-                  size="sm"
-                  :variant="shipOpen ? 'accent' : 'default'"
-                  title="Approve this PR now (pending comments are discarded)"
-                  @click="shipOpen = !shipOpen"
-                >
-                  Ship It
-                </PrButton>
-                <PrButton
-                  v-if="detail?.meta.approved && !detail.meta.merged && detail.meta.state === 'OPEN'"
-                  size="sm"
-                  variant="success"
-                  :disabled="merging || !!mergeBlocker"
-                  :title="mergeBlocker || 'Squash and merge this approved PR'"
-                  @click="doMerge"
-                >
-                  {{ merging ? 'Merging…' : (mergeBlocker ? 'Waiting for CI' : 'Squash & merge') }}
-                </PrButton>
-                <UiBadge
-                  v-if="runLabel"
-                  :tone="run?.state === 'failed' ? 'error' : runActive ? 'working' : 'muted'"
-                  :title="run?.note || ''"
-                >
-                  <UiSpinner
-                    v-if="runActive"
-                    size="sm"
-                  />
-                  {{ runLabel }}
-                </UiBadge>
-                <PrButton
-                  v-if="runActive || runIdle"
-                  size="sm"
-                  variant="danger"
-                  title="Stop the agent and all of its subagents"
-                  @click="cancelRun"
-                >
-                  Cancel
-                </PrButton>
-                <PrButton
-                  size="sm"
-                  :variant="showReviewPanel ? 'accent' : 'default'"
-                  :disabled="startingReview"
-                  data-testid="pr-review-agent"
-                  @click="startReview()"
-                >
-                  {{ startingReview ? 'Starting…' : (runActive || runIdle || reviewLive ? (showReviewPanel ? 'Hide agent' : 'Show agent') : 'Review / Respond') }}
-                </PrButton>
-                <PrButton
-                  v-if="pendingCount && openComments.length > 1"
-                  size="sm"
-                  title="Mark every pending comment good"
-                  @click="approveAll"
-                >
-                  Mark all good
-                </PrButton>
-                <PrButton
-                  v-if="canSubmit"
-                  size="sm"
-                  variant="primary"
-                  :disabled="submitting"
-                  data-testid="pr-submit"
-                  @click="doSubmit"
-                >
-                  {{ submitting ? 'Posting…' : `Submit ${ approvedCount } to GitHub` }}
-                </PrButton>
-              </Row>
+                {{ merging ? 'Merging…' : (mergeBlocker ? 'Waiting for CI' : 'Squash and merge') }}
+              </UiButton>
+              <UiButton
+                v-else
+                variant="primary"
+                size="large"
+                min-width="100%"
+                :disabled="startingReview"
+                @click="startReview()"
+              >
+                {{ startingReview ? 'Starting…' : (runActive || runIdle || reviewLive ? (showReviewPanel ? 'Hide the agent' : 'Show the agent') : 'Review') }}
+              </UiButton>
             </Row>
-            <Row
-              v-if="detail"
-              gap="2"
-              align="center"
-              wrap
+          </template>
+        </UiModalHead>
+        <!-- The facts, and what blocks or waits: in the header's column; on a phone, behind Details. -->
+        <component
+          :is="sheetNarrow ? UiDisclosure : Stack"
+          v-if="!findingsLayout && detail"
+          gap="1"
+          data-testid="pr-facts"
+        >
+          <template
+            v-if="sheetNarrow"
+            #summary
+          >
+            Details
+          </template>
+          <Stack gap="1">
+            <UiFacts
+              layout="strip"
+              :rows="prStripFacts"
             >
-              <UiText
-                size="xs"
-                tone="muted"
-              >
-                {{ detail.meta.author }} wants to merge into
-              </UiText>
-              <UiCode>{{ detail.meta.baseRef }}</UiCode>
-              <UiText
-                size="xs"
-                tone="muted"
-              >
-                from
-              </UiText>
-              <UiCode>{{ detail.meta.headRef }}</UiCode>
-              <UiText
-                size="xs"
-                tone="done"
-                mono
-              >
-                +{{ detail.meta.additions }}
-              </UiText>
-              <UiText
-                size="xs"
-                tone="error"
-                mono
-              >
-                −{{ detail.meta.deletions }}
-              </UiText>
-              <UiText
-                v-if="checklistDone.total"
-                size="xs"
-                tone="muted"
-              >
-                · checklist {{ checklistDone.ticked }}/{{ checklistDone.total }}
-              </UiText>
-              <UiBadge
-                v-for="label in (detail.meta.labels || [])"
-                :key="label"
-                size="xs"
-                tone="muted"
-              >
-                {{ label }}
-              </UiBadge>
-              <UiLink
-                v-for="ref in linkedIssues"
-                :key="`${ ref.repo }#${ ref.number }`"
-                :href="`https://github.com/${ ref.repo }/issues/${ ref.number }`"
-                external
-                :title="'The issue this closes when it merges'"
-              >
-                <UiText
-                  size="xs"
-                  tone="accent"
-                >
-                  closes {{ ref.repo === repo ? '' : ref.repo }}#{{ ref.number }}
-                </UiText>
-              </UiLink>
-              <UiText
-                v-if="(detail.meta.assignees || []).length"
-                size="xs"
-                tone="muted"
-              >
-                · assigned to {{ detail.meta.assignees.join(', ') }}
-              </UiText>
-              <UiLink
-                v-if="ghMeta?.milestone"
-                :href="ghMeta.milestone.url"
-                external
-                tone="muted"
-              >
-                <UiText
-                  size="xs"
-                  tone="muted"
-                >
-                  milestone {{ ghMeta.milestone.title }}
-                </UiText>
-              </UiLink>
-              <UiChip
-                v-if="detail.meta.ci"
-                size="xs"
-                :tone="detail.meta.ci.failing ? 'error' : detail.meta.ci.pending ? 'attention' : 'done'"
-                :title="'The checks, and what failed'"
-                @click="tab = 'checks'"
-              >
-                <template v-if="detail.meta.ci.failing">
-                  {{ detail.meta.ci.failing }} check{{ detail.meta.ci.failing === 1 ? '' : 's' }} failing
-                </template>
-                <template v-else-if="detail.meta.ci.pending">
-                  {{ detail.meta.ci.pending }} check{{ detail.meta.ci.pending === 1 ? '' : 's' }} running
-                </template>
-                <template v-else>
-                  CI green
-                </template>
-              </UiChip>
-              <UiBadge
-                v-if="merge"
-                size="xs"
-                :tone="merge.tone"
-              >
-                {{ merge.label }}
-              </UiBadge>
-            </Row>
-            <Row
-              v-if="detail"
-              gap="2"
-              align="center"
-              wrap
-              aria-label="Reviewers"
-              role="group"
-            >
-              <UiText
-                size="xs"
-                tone="muted"
-              >
-                Reviewers
-              </UiText>
-              <template
-                v-for="r in reviewerRows"
-                :key="r.login"
-              >
-                <UiChip
-                  v-if="r.state !== 'REQUESTED'"
-                  size="xs"
-                  :tone="r.tone === 'muted' ? undefined : r.tone"
-                  :title="`${ r.login }: ${ r.label }${ r.requested ? ', and asked to review again' : '' } — their reviews, whole`"
-                  :aria-label="`${ r.login } ${ r.label }: read their reviews and the threads they left`"
-                  @click="reviewOf = r"
-                >
-                  {{ r.login }} · {{ r.label }}
-                </UiChip>
-                <UiBadge
-                  v-else
-                  size="xs"
-                  :tone="r.tone"
-                  :title="`${ r.login }: asked to review, nothing submitted yet`"
-                >
-                  {{ r.login }} · {{ r.label }}
-                </UiBadge>
+              <template #value:branches>
+                <UiCode>{{ detail.meta.headRef }}</UiCode> → <UiCode>{{ detail.meta.baseRef }}</UiCode>
               </template>
-              <UiText
-                v-if="!reviewerRows.length"
-                size="xs"
-                tone="muted"
-              >
-                none yet
-              </UiText>
-            </Row>
+              <template #value:changes>
+                <UiText
+                  tone="done"
+                  mono
+                >
+                  +{{ detail.meta.additions }}
+                </UiText>
+                <UiText
+                  tone="error"
+                  mono
+                >
+                  −{{ detail.meta.deletions }}
+                </UiText>
+              </template>
+              <template #value:closes>
+                <UiLink
+                  v-for="ref in linkedIssues"
+                  :key="`${ ref.repo }#${ ref.number }`"
+                  :href="`https://github.com/${ ref.repo }/issues/${ ref.number }`"
+                  title="The issue this closes when it merges"
+                >
+                  {{ ref.repo === repo ? '' : ref.repo }}#{{ ref.number }}
+                </UiLink>
+              </template>
+              <template #value:milestone>
+                <UiLink :href="ghMeta.milestone.url">
+                  {{ ghMeta.milestone.title }}
+                </UiLink>
+              </template>
+              <template #value:reviewers>
+                <template
+                  v-for="(r, n) in reviewerRows"
+                  :key="r.login"
+                >
+                  <UiLink
+                    v-if="r.state !== 'REQUESTED'"
+                    :href="`https://github.com/${ r.login }`"
+                    :title="`${ r.login }: ${ r.label }${ r.requested ? ', and asked to review again' : '' } — their reviews, whole`"
+                    :aria-label="`${ r.login } ${ r.label }: read their reviews and the threads they left`"
+                    @click.prevent="reviewOf = r"
+                  >
+                    {{ r.login }}
+                  </UiLink>
+                  <UiText v-else>
+                    {{ r.login }}
+                  </UiText>
+                  <UiText tone="muted">
+                    ({{ r.label }}){{ n < reviewerRows.length - 1 ? ', ' : '' }}
+                  </UiText>
+                </template>
+              </template>
+            </UiFacts>
+            <!-- The state line: only when something blocks or waits. A sentence lives here, never in a badge. -->
             <Row
-              v-if="openComments.length || submittedComments.length || drafts.length || pendingOnGithub"
+              v-if="prStateShown"
               gap="2"
               align="center"
               wrap
+              role="status"
+              data-testid="pr-state-line"
             >
+              <template v-if="merge && merge.tone !== 'done'">
+                <UiDot :tone="merge.tone === 'error' ? 'error' : merge.tone === 'attention' ? 'attention' : 'muted'" />
+                <UiText
+                  size="sm"
+                  weight="semibold"
+                  :tone="merge.tone === 'error' ? 'error' : merge.tone === 'attention' ? 'attention' : 'muted'"
+                >
+                  {{ merge.label }}
+                </UiText>
+              </template>
+              <UiLink
+                v-if="detail.meta.ci && (detail.meta.ci.failing || detail.meta.ci.pending)"
+                :href="`${ detail.meta.url }/checks`"
+                title="The checks, and what failed"
+                @click.prevent="openChecksTab"
+              >
+                <UiText size="sm">
+                  {{ detail.meta.ci.failing ? `${ detail.meta.ci.failing } check${ detail.meta.ci.failing === 1 ? '' : 's' } failing` : `${ detail.meta.ci.pending } check${ detail.meta.ci.pending === 1 ? '' : 's' } running` }}
+                </UiText>
+              </UiLink>
+              <UiText
+                v-if="drafts.length"
+                size="sm"
+              >
+                · {{ drafts.length }} drafted repl{{ drafts.length === 1 ? 'y' : 'ies' }}, {{ draftsGood }} good
+              </UiText>
               <UiText
                 v-if="openComments.length"
                 size="sm"
-                weight="medium"
               >
-                {{ approvedCount }}/{{ openComments.length }} of your comments marked good
+                · {{ approvedCount }}/{{ openComments.length }} of your comments marked good
               </UiText>
               <UiText
-                v-if="pendingCount"
-                size="xs"
-                tone="muted"
-              >
-                — mark every one good to submit them
-              </UiText>
-              <UiBadge
-                v-if="drafts.length"
-                size="xs"
-                :tone="draftsGood === drafts.length ? 'done' : 'attention'"
-              >
-                {{ drafts.length }} drafted repl{{ drafts.length === 1 ? 'y' : 'ies' }}, {{ draftsGood }} marked good
-              </UiBadge>
-              <UiBadge
                 v-if="pendingOnGithub"
-                size="xs"
-                tone="attention"
+                size="sm"
+                tone="muted"
                 title="In a review of yours on GitHub that you have not submitted: only you can see them"
               >
-                {{ pendingOnGithub }} pending on GitHub
-              </UiBadge>
+                · {{ pendingOnGithub }} pending on GitHub
+              </UiText>
               <UiText
                 v-if="submittedComments.length"
-                size="xs"
+                size="sm"
                 tone="muted"
               >
                 · {{ submittedComments.length }} already submitted
               </UiText>
-              <UiButton
-                variant="link"
-                size="small"
-                @click="indexFilter = 'pending'; tab = 'conversation'"
+              <UiText
+                v-if="runLabel"
+                size="sm"
+                :tone="run?.state === 'failed' ? 'error' : runActive ? 'working' : 'muted'"
+                :title="run?.note || ''"
               >
-                Show what is pending
-              </UiButton>
+                · {{ runLabel }}
+              </UiText>
             </Row>
           </Stack>
-        </Box>
+        </component>
 
         <Box
           v-if="shipOpen"
@@ -2573,20 +3320,20 @@ function commitUrl(sha: string): string {
               >
                 {{ openComments.length }} pending comment{{ openComments.length === 1 ? '' : 's' }} will be discarded.
               </UiText>
-              <PrButton
-                size="mini"
+              <UiButton
+                size="xs"
                 @click="shipOpen = false"
               >
                 Cancel
-              </PrButton>
-              <PrButton
-                size="mini"
+              </UiButton>
+              <UiButton
+                size="xs"
                 variant="primary"
                 :disabled="shipping"
                 @click="shipIt"
               >
                 {{ shipping ? 'Approving…' : 'Approve & submit' }}
-              </PrButton>
+              </UiButton>
             </Row>
           </Stack>
         </Box>
@@ -2629,15 +3376,15 @@ function commitUrl(sha: string): string {
                 PR #{{ number }} — files pending comments as it works · conversation {{ reviewSession }} in {{ workspace.name }}
               </UiText>
               <Spacer />
-              <PrButton
-                variant="ghost"
-                size="mini"
+              <UiButton
+                variant="tertiary"
+                size="xs"
                 title="Close panel (agent keeps running)"
                 aria-label="Close the review agent's panel; the agent keeps running"
                 @click="showReviewPanel = false; persistUiState()"
               >
                 &times;
-              </PrButton>
+              </UiButton>
             </Row>
             <Box
               fill
@@ -2654,7 +3401,7 @@ function commitUrl(sha: string): string {
           </Stack>
         </Box>
 
-        <Banner
+        <UiBanner
           v-if="error"
           color="error"
           :label="error"
@@ -2671,36 +3418,75 @@ function commitUrl(sha: string): string {
         </Row>
 
         <UiTabBar
-          v-if="detail"
+          v-if="detail && !findingsLayout"
           v-model="tab"
           :tabs="tabs"
           aria-label="Views of the pull request"
           id-prefix="pr-view"
         />
+        <!-- Next up's findings sheet (2026-11-27): Findings, Comments, Code and CI over the same views below. -->
+        <template v-if="detail && findingsLayout">
+          <UiTabBar
+            size="sm"
+            :model-value="sheetTab"
+            :tabs="sheetTabs"
+            aria-label="What this review needs"
+            id-prefix="pr-sheet"
+            data-testid="pr-sheet-tabs"
+            @update:model-value="pickSheetTab"
+          />
+          <Row
+            v-if="sinceReview && (sheetTab === 'comments' || sheetTab === 'code')"
+            gap="2"
+            wrap
+            role="group"
+            :aria-label="sheetTab === 'comments' ? 'Which comments' : 'Which changes'"
+          >
+            <UiChip
+              size="xs"
+              :selected="sheetTab === 'comments' ? commentsSince : codeSince"
+              :aria-pressed="(sheetTab === 'comments' ? commentsSince : codeSince) ? 'true' : 'false'"
+              :data-testid="`pr-sheet-${ sheetTab }-since`"
+              @click="pickSince(sheetTab, true)"
+            >
+              Since your review · {{ sheetTab === 'comments' ? sinceCount : `${ sinceReview.shas.length } commit${ sinceReview.shas.length === 1 ? '' : 's' }` }}
+            </UiChip>
+            <UiChip
+              size="xs"
+              :selected="!(sheetTab === 'comments' ? commentsSince : codeSince)"
+              :aria-pressed="(sheetTab === 'comments' ? commentsSince : codeSince) ? 'false' : 'true'"
+              :data-testid="`pr-sheet-${ sheetTab }-all`"
+              @click="pickSince(sheetTab, false)"
+            >
+              All · {{ sheetTab === 'comments' ? entries.length : `${ (detail.files || []).length } files` }}
+            </UiChip>
+          </Row>
+        </template>
 
         <!-- ── Conversation: the index beside everything said, in order ── -->
         <SplitLayout
           v-if="detail && tab === 'conversation'"
-          id="pr-view-conversation"
+          :id="panelId('conversation')"
           role="tabpanel"
-          aria-labelledby="pr-view-tab-conversation"
-          side-width="280px"
-          gap="3"
+          :aria-labelledby="panelLabel('conversation')"
+          :side-width="findingsLayout ? '0px' : '280px'"
+          gap="4"
           fill
         >
           <template #side>
+            <!-- The findings sheet's Findings tab is the findings alone; its tabs and segments cover the index's filters. -->
+            <!-- ── workspace design ── the index on the header's left edge, not a box of its own. -->
             <Box
+              v-if="!findingsLayout"
               as="nav"
               aria-label="Comments index"
-              pad="2"
-              tone="raised"
-              bordered
-              radius="card"
               scroll="y"
               fill
             >
               <PrIndex
                 v-model:filter="indexFilter"
+                :compact="findingsLayout"
+                :since="sinceReview"
                 :entries="entries"
                 :current="currentKey"
                 :discussions="discussions"
@@ -2710,19 +3496,20 @@ function commitUrl(sha: string): string {
             </Box>
           </template>
 
+          <!-- ── workspace design ── the entries' text 16 past the index (gap 10, then 6 of its own). -->
           <Box
             ref="convEl"
             scroll="y"
+            pad="3"
+            flush-top
             fill
             @scroll.passive="noteScroll('conversation', $event)"
           >
             <Stack gap="4">
+              <!-- In the findings sheet the description is under Comments; Findings opens on the findings (2026-11-27). -->
               <Box
+                v-if="!(findingsLayout && sheetTab === 'findings')"
                 as="article"
-                pad="3"
-                tone="raised"
-                bordered
-                radius="card"
                 aria-label="Description"
               >
                 <Stack gap="2">
@@ -2760,6 +3547,7 @@ function commitUrl(sha: string): string {
                   </Row>
                   <UiRichText
                     :html="description.html"
+                    size="lg"
                     @click="emit('body-click', $event, description)"
                     @keydown.enter="emit('shot', $event)"
                   />
@@ -2767,7 +3555,7 @@ function commitUrl(sha: string): string {
               </Box>
 
               <Box
-                v-if="reviewers"
+                v-if="reviewers && !findingsLayout"
                 as="section"
                 pad="3"
                 tone="raised"
@@ -2793,14 +3581,14 @@ function commitUrl(sha: string): string {
                     align="center"
                     wrap
                   >
-                    <PrButton
-                      size="sm"
+                    <UiButton
+                      size="small"
                       variant="primary"
                       :disabled="readying"
                       @click="readyForReview"
                     >
                       {{ readying ? 'Marking…' : 'Ready for review' }}
-                    </PrButton>
+                    </UiButton>
                     <UiText
                       size="sm"
                       tone="muted"
@@ -2820,7 +3608,189 @@ function commitUrl(sha: string): string {
               </Box>
 
               <!-- What is yours and not on GitHub yet: the review you are writing, and the replies drafted for you. -->
+              <!-- Next up's findings view (findings.md, 2026-11-27): one finding at a time, and what to do with it. -->
+              <Stack
+                v-if="findingsLayout && sheetTab === 'findings'"
+                gap="3"
+                data-testid="pr-finding-view"
+              >
+                <Row
+                  gap="2"
+                  align="center"
+                  data-testid="pr-finding-status"
+                >
+                  <UiText
+                    size="sm"
+                    tone="muted"
+                  >
+                    {{ finding ? (sheetNarrow ? `${ findingAt + 1 } of ${ findingList.length } · ${ approvedCount } good` : `Finding ${ findingAt + 1 } of ${ findingList.length } · ${ approvedCount } marked good`) : 'No findings left to go through.' }}
+                  </UiText>
+                  <Spacer />
+                  <template v-if="findingList.length > 1">
+                    <UiIconButton
+                      icon="icon-chevron-left"
+                      :size="sheetNarrow ? 'md' : 'sm'"
+                      aria-label="Previous finding"
+                      data-testid="pr-finding-prev"
+                      @click="showFinding(findingAt ? findingAt - 1 : findingList.length - 1)"
+                    />
+                    <UiMenu
+                      v-if="!sheetNarrow"
+                      :items="findingMenu"
+                      :value="String(findingAt)"
+                      @select="showFinding(Number($event))"
+                    >
+                      <template #toggle="{ open, toggle }">
+                        <UiButton
+                          variant="secondary"
+                          size="small"
+                          aria-haspopup="menu"
+                          :aria-expanded="open ? 'true' : 'false'"
+                          data-testid="pr-finding-picker"
+                          @click="toggle"
+                        >
+                          {{ findingAt + 1 }} of {{ findingList.length }} ▾
+                        </UiButton>
+                      </template>
+                    </UiMenu>
+                    <UiIconButton
+                      icon="icon-chevron-right"
+                      :size="sheetNarrow ? 'md' : 'sm'"
+                      aria-label="Next finding"
+                      data-testid="pr-finding-next"
+                      @click="showFinding((findingAt + 1) % findingList.length)"
+                    />
+                  </template>
+                </Row>
+                <template v-if="finding">
+                  <Row
+                    gap="2"
+                    align="center"
+                  >
+                    <UiPath
+                      :path="localWhere(finding)"
+                      mono
+                      size="sm"
+                    />
+                    <UiBadge
+                      v-if="finding.status === 'approved'"
+                      tone="done"
+                    >
+                      Good
+                    </UiBadge>
+                  </Row>
+                  <UiCodeLines
+                    v-if="findingRows.length"
+                    :rows="findingRows"
+                    :label="localWhere(finding)"
+                    data-testid="pr-finding-code"
+                  />
+                  <Box
+                    v-if="!findingEditing"
+                    max-width="720px"
+                    data-testid="pr-finding-body"
+                  >
+                    <UiRichText :html="bodyHtml(finding.body)" />
+                  </Box>
+                  <Stack
+                    v-else
+                    gap="2"
+                    data-testid="pr-finding-draft"
+                  >
+                    <UiTextarea
+                      v-model="findingDraft"
+                      v-grow
+                      aria-label="Edit this finding"
+                      @keydown.esc.prevent="findingEditing = false"
+                    />
+                    <Row gap="2">
+                      <UiButton
+                        variant="primary"
+                        @click="saveFinding"
+                      >
+                        Save
+                      </UiButton>
+                      <UiButton
+                        variant="tertiary"
+                        @click="findingEditing = false"
+                      >
+                        Cancel
+                      </UiButton>
+                    </Row>
+                  </Stack>
+                  <Row
+                    v-if="!findingEditing"
+                    gap="2"
+                    align="center"
+                  >
+                    <UiButton
+                      variant="primary"
+                      data-testid="pr-finding-mark"
+                      @click="markFinding"
+                    >
+                      {{ finding.status === 'approved' ? 'Unmark' : '✓ Mark good' }}
+                    </UiButton>
+                    <UiButton
+                      variant="secondary"
+                      data-testid="pr-finding-edit"
+                      @click="editFinding"
+                    >
+                      Edit
+                    </UiButton>
+                    <UiMenu
+                      :items="FINDING_MORE"
+                      value=""
+                      @select="findingMore"
+                    >
+                      <template #toggle="{ open, toggle }">
+                        <UiIconButton
+                          icon="icon-actions"
+                          aria-label="More for this finding"
+                          aria-haspopup="menu"
+                          :aria-expanded="open ? 'true' : 'false'"
+                          data-testid="pr-finding-more"
+                          @click="toggle"
+                        />
+                      </template>
+                    </UiMenu>
+                  </Row>
+                  <CommentDiscussion
+                    v-if="openDiscussions.has(finding.id)"
+                    :pr="number"
+                    :repo="repo"
+                    :workspace="workspace.name"
+                    :comment="finding"
+                    :session="discussionSessions.get(finding.id) || ''"
+                    :initial-message="discussionSeeds.get(finding.id) || ''"
+                    :raise="!!raised[String(finding.id)]"
+                    @session="(s) => { rememberDiscussion(finding.id, s); readConversations(); }"
+                    @close="closeDiscussion(finding.id)"
+                  />
+                </template>
+                <UiToast
+                  v-if="findingNote"
+                  :key="findingNote.key"
+                  data-testid="pr-finding-toast"
+                  @close="findingNote = null"
+                >
+                  <Row
+                    gap="3"
+                    align="center"
+                  >
+                    <UiText>{{ findingNote.text }}</UiText>
+                    <UiButton
+                      variant="link"
+                      data-testid="pr-finding-undo"
+                      @click="findingNote.undo(); findingNote = null"
+                    >
+                      Undo
+                    </UiButton>
+                  </Row>
+                </UiToast>
+              </Stack>
+
               <Box
+                v-if="!findingsLayout"
                 as="section"
                 pad="3"
                 tone="raised"
@@ -2845,15 +3815,19 @@ function commitUrl(sha: string): string {
                       {{ openComments.length ? `${ openComments.length } comment${ openComments.length === 1 ? '' : 's' } not on GitHub yet; they go together as one review once each is marked good.` : 'Nothing of yours is waiting to be submitted.' }}
                     </UiText>
                     <Spacer />
-                    <PrButton
-                      v-if="canSubmit"
-                      size="sm"
-                      variant="primary"
+                    <!-- Next up's findings modal (2026-11-27): the rail's three verdicts, not COMMENT only. -->
+                    <SplitButton
+                      v-if="canSubmit && !findingsLayout"
+                      :options="SUBMIT_VERDICTS"
+                      value="postComments"
+                      :label="`Submit ${ approvedCount } to GitHub`"
                       :disabled="submitting"
-                      @click="doSubmit"
+                      variant="primary"
+                      data-testid="pr-submit-verdicts"
+                      @pick="doSubmit"
                     >
                       {{ submitting ? 'Posting…' : `Submit ${ approvedCount } to GitHub` }}
-                    </PrButton>
+                    </SplitButton>
                   </Row>
                   <LocalComment
                     v-for="c in openComments"
@@ -2902,14 +3876,14 @@ function commitUrl(sha: string): string {
                       placeholder="Context for the whole PR — testing notes, what the recordings show, anything that isn't a change request. It becomes the top of your review."
                     />
                     <Row>
-                      <PrButton
-                        size="sm"
+                      <UiButton
+                        size="small"
                         variant="primary"
                         :disabled="!prLevelDraft.trim() || prLevelSaving"
                         @click="addPrLevelComment"
                       >
                         {{ prLevelSaving ? 'Adding…' : 'Add a comment for the whole PR' }}
-                      </PrButton>
+                      </UiButton>
                     </Row>
                   </Stack>
                   <Row
@@ -2919,7 +3893,7 @@ function commitUrl(sha: string): string {
                     wrap
                   >
                     <UiText size="sm">
-                      {{ drafts.length }} repl{{ drafts.length === 1 ? 'y' : 'ies' }} drafted for you in the threads below, {{ draftsGood }} marked good.
+                      {{ drafts.length }} repl{{ drafts.length === 1 ? 'y' : 'ies' }} drafted for you, {{ draftsGood }} marked good: in the threads below{{ reviewsAnswered.length ? ', and to the reviews listed here' : '' }}.
                     </UiText>
                     <Spacer />
                     <SplitButton
@@ -2945,11 +3919,69 @@ function commitUrl(sha: string): string {
                       Mark each one good to send them together.
                     </UiText>
                   </Row>
+                  <Stack
+                    v-for="r in reviewsAnswered"
+                    :key="`yr${ r.id }`"
+                    gap="1"
+                  >
+                    <UiText
+                      size="xs"
+                      weight="semibold"
+                    >
+                      Your reply to {{ r.author }}'s review ({{ reviewWords(r.state).label }})
+                    </UiText>
+                    <ThreadCard
+                      bare
+                      :thread="draftsCard(r.id, beyond.byReview.get(Number(r.id)) || [], r.url)"
+                      :pr="number"
+                      :repo="repo"
+                      :workspace="workspace.name"
+                      :comment-style="commentStyle"
+                      :discussing="threadDiscussing"
+                      :sessions="threadSessions"
+                      :raised="raised"
+                      @discuss="pressDiscuss"
+                      @session="rememberThreadSession"
+                      @error="toast($event, 'error')"
+                      @shot="emit('shot', $event)"
+                    />
+                  </Stack>
+                  <Stack
+                    v-for="d in beyond.unplaced"
+                    :key="`yu${ d.id }`"
+                    gap="1"
+                    :data-anchor="`u:${ d.id }`"
+                    tabindex="-1"
+                  >
+                    <UiText
+                      size="xs"
+                      tone="attention"
+                    >
+                      A reply drafted to a comment that is no longer on the pull request: discard it, or it stops the replies from being sent.
+                    </UiText>
+                    <ThreadCard
+                      bare
+                      :thread="draftsCard(`u${ d.id }`, [d])"
+                      :pr="number"
+                      :repo="repo"
+                      :workspace="workspace.name"
+                      :comment-style="commentStyle"
+                      :discussing="threadDiscussing"
+                      :sessions="threadSessions"
+                      :raised="raised"
+                      @discuss="pressDiscuss"
+                      @session="rememberThreadSession"
+                      @error="toast($event, 'error')"
+                      @shot="emit('shot', $event)"
+                    />
+                  </Stack>
                 </Stack>
               </Box>
 
+              <!-- ── workspace design ── one list: the entries flat, a divider between them. -->
               <Stack
-                gap="3"
+                v-if="!(findingsLayout && sheetTab === 'findings')"
+                gap="0"
                 role="feed"
                 aria-label="The conversation, oldest first"
               >
@@ -2961,9 +3993,10 @@ function commitUrl(sha: string): string {
                   Nothing has been said on it yet.
                 </UiText>
                 <template
-                  v-for="item in timelineItems"
+                  v-for="(item, i) in timelineItems"
                   :key="item.key"
                 >
+                  <Divider v-if="i" />
                   <ThreadCard
                     v-if="item.kind === 'thread'"
                     :thread="item.thread"
@@ -2989,10 +4022,9 @@ function commitUrl(sha: string): string {
                     v-else-if="item.kind === 'review'"
                     as="article"
                     pad="3"
-                    :tone="item.review.state === 'CHANGES_REQUESTED' ? 'warning' : 'surface'"
-                    bordered
-                    radius="card"
                     :aria-label="`${ item.review.author } ${ item.review.label }`"
+                    :data-anchor="`r:${ item.review.id }`"
+                    tabindex="-1"
                   >
                     <Stack gap="2">
                       <Row
@@ -3062,14 +4094,28 @@ function commitUrl(sha: string): string {
                         @shot="emit('shot', $event)"
                         @in-diff="threadInDiff(t)"
                       />
+                      <!-- Replies drafted to the review itself: it has no thread, so they are under its words. -->
+                      <ThreadCard
+                        v-if="item.drafts.length"
+                        bare
+                        :thread="draftsCard(item.review.id, item.drafts, item.review.url)"
+                        :pr="number"
+                        :repo="repo"
+                        :workspace="workspace.name"
+                        :comment-style="commentStyle"
+                        :discussing="threadDiscussing"
+                        :sessions="threadSessions"
+                        :raised="raised"
+                        @discuss="pressDiscuss"
+                        @session="rememberThreadSession"
+                        @error="toast($event, 'error')"
+                        @shot="emit('shot', $event)"
+                      />
                     </Stack>
                   </Box>
                   <Box
                     v-else-if="item.kind === 'events'"
-                    pad="2"
-                    bordered
-                    border-style="dashed"
-                    radius="card"
+                    pad="3"
                   >
                     <Stack gap="1">
                       <UiText
@@ -3084,10 +4130,7 @@ function commitUrl(sha: string): string {
                   </Box>
                   <Box
                     v-else-if="item.kind === 'commits'"
-                    pad="2"
-                    bordered
-                    border-style="dashed"
-                    radius="card"
+                    pad="3"
                   >
                     <Stack gap="1">
                       <UiText
@@ -3127,9 +4170,9 @@ function commitUrl(sha: string): string {
         <!-- ── Commits: which of them Files changed shows ── -->
         <Box
           v-else-if="detail && tab === 'commits'"
-          id="pr-view-commits"
+          :id="panelId('commits')"
           role="tabpanel"
-          aria-labelledby="pr-view-tab-commits"
+          :aria-labelledby="panelLabel('commits')"
           scroll="y"
           fill
         >
@@ -3169,19 +4212,28 @@ function commitUrl(sha: string): string {
               >
                 Press a commit to pick it, Shift+press another for the run between.
               </UiText>
-              <PrButton
-                size="mini"
+              <UiButton
+                size="xs"
                 @click="selectAllCommits"
               >
                 All commits
-              </PrButton>
-              <PrButton
-                size="mini"
+              </UiButton>
+              <!-- Next up's findings modal (2026-11-27): the code since your last review, one press. -->
+              <UiButton
+                v-if="sinceReview && sinceReview.shas.length"
+                size="xs"
+                data-testid="pr-range-since-review"
+                @click="selectSinceReview"
+              >
+                Since your review ({{ sinceReview.shas.length }})
+              </UiButton>
+              <UiButton
+                size="xs"
                 variant="primary"
                 @click="tab = 'files'"
               >
                 Show in Files changed
-              </PrButton>
+              </UiButton>
             </Row>
             <Row
               v-for="(c, i) in (detail.commits || [])"
@@ -3246,9 +4298,9 @@ function commitUrl(sha: string): string {
         <!-- ── Checks: every check on the head, failures first and open to their logs ── -->
         <Box
           v-else-if="detail && tab === 'checks'"
-          id="pr-view-checks"
+          :id="panelId('checks')"
           role="tabpanel"
-          aria-labelledby="pr-view-tab-checks"
+          :aria-labelledby="panelLabel('checks')"
           scroll="y"
           fill
         >
@@ -3278,16 +4330,16 @@ function commitUrl(sha: string): string {
                 {{ detail.meta.ci.pending ? `${ detail.meta.ci.pending } of ${ detail.meta.ci.total } checks still running` : `All ${ detail.meta.ci.total } checks passed` }} on {{ detail.meta.headSha.slice(0, 7) }}
               </UiText>
               <Spacer />
-              <PrButton
+              <UiButton
                 v-if="detail.meta.ci?.failing"
-                size="mini"
-                variant="accent"
+                size="xs"
+                variant="secondary"
                 :disabled="triaging"
                 title="A conversation that decides whether the failures are this PR's and fixes or re-runs accordingly"
                 @click="triageCi"
               >
                 {{ triaging ? 'Opening…' : 'Fix CI with the agent' }}
-              </PrButton>
+              </UiButton>
             </Row>
             <UiText
               v-if="!checkList"
@@ -3315,6 +4367,7 @@ function commitUrl(sha: string): string {
                   v-if="row.state === 'failing' && !String(row.id).startsWith('status:')"
                   variant="tertiary"
                   size="small"
+                  :data-check-id="String(row.id)"
                   :aria-expanded="failureOpen === row.id ? 'true' : 'false'"
                   @click="openFailure(failingCheck(row))"
                 >
@@ -3393,9 +4446,9 @@ function commitUrl(sha: string): string {
         <!-- ── Files changed: the tree beside the diff, every thread at its line ── -->
         <Stack
           v-else-if="detail && tab === 'files'"
-          id="pr-view-files"
+          :id="panelId('files')"
           role="tabpanel"
-          aria-labelledby="pr-view-tab-files"
+          :aria-labelledby="panelLabel('files')"
           gap="2"
           fill
         >
@@ -3411,6 +4464,16 @@ function commitUrl(sha: string): string {
             >
               {{ commitLabel }} ({{ (detail.commits || []).length }} commits)
             </UiChip>
+            <!-- Next up's findings modal (2026-11-27): the code since your last review, one press. -->
+            <UiChip
+              v-if="sinceReview && sinceReview.shas.length"
+              size="xs"
+              data-testid="pr-files-since-review"
+              :title="'The commits pushed after your last review, as one diff'"
+              @click="selectSinceReview"
+            >
+              Changed since your review: {{ sinceReview.shas.length }} commit{{ sinceReview.shas.length === 1 ? '' : 's' }}
+            </UiChip>
             <UiText
               size="xs"
               tone="muted"
@@ -3418,29 +4481,29 @@ function commitUrl(sha: string): string {
               {{ detail.meta.changedFiles }} files · press a line number to comment, Shift+press for a range
             </UiText>
             <Spacer />
-            <PrButton
+            <UiButton
               v-if="isNarrow"
-              size="mini"
-              :variant="filesOpen ? 'accent' : 'default'"
+              size="xs"
+              variant="secondary"
               :aria-expanded="filesOpen ? 'true' : 'false'"
               @click="filesOpen = !filesOpen"
             >
               Files
-            </PrButton>
-            <PrButton
-              size="mini"
+            </UiButton>
+            <UiButton
+              size="xs"
               title="The previous file ([)"
               @click="stepFile(-1)"
             >
               ‹ Previous file
-            </PrButton>
-            <PrButton
-              size="mini"
+            </UiButton>
+            <UiButton
+              size="xs"
               title="The next file (])"
               @click="stepFile(1)"
             >
               Next file ›
-            </PrButton>
+            </UiButton>
           </Row>
           <UiText
             v-if="orphanedComments.length"
@@ -3734,29 +4797,29 @@ function commitUrl(sha: string): string {
                                     gap="2"
                                     wrap
                                   >
-                                    <PrButton
-                                      size="mini"
-                                      variant="success"
+                                    <UiButton
+                                      size="xs"
+                                      variant="secondary"
                                       :disabled="!composerDraft.trim() || composerSaving"
                                       @click="saveComposer"
                                     >
                                       {{ composerSaving ? 'Adding…' : 'Add comment' }}
-                                    </PrButton>
-                                    <PrButton
-                                      size="mini"
-                                      variant="accent"
+                                    </UiButton>
+                                    <UiButton
+                                      size="xs"
+                                      variant="secondary"
                                       :disabled="composerSaving"
                                       title="Start an AI conversation about these lines"
                                       @click="discussComposer"
                                     >
                                       Discuss with AI
-                                    </PrButton>
-                                    <PrButton
-                                      size="mini"
+                                    </UiButton>
+                                    <UiButton
+                                      size="xs"
                                       @click="cancelComposer"
                                     >
                                       Cancel
-                                    </PrButton>
+                                    </UiButton>
                                   </Row>
                                 </Stack>
                               </Box>
@@ -3821,6 +4884,66 @@ function commitUrl(sha: string): string {
             </Box>
           </SplitLayout>
         </Stack>
+        <!--
+          The findings sheet's footer (findings.md): pinned below the scrolling view. The verdict and one
+          primary that is never disabled: "Mark N more to post" goes to the next finding, then "Post review".
+          On a phone the verdict is chosen when posting, in a sheet that is the confirmation.
+        -->
+        <!-- Takes the room a short finding leaves, so the footer sits at the sheet's bottom edge on a phone too. -->
+        <Spacer v-if="findingsLayout && detail" />
+        <Box
+          v-if="findingsLayout && detail"
+          safe-bottom
+          :shrink="false"
+          data-testid="pr-findings-footer-box"
+        >
+          <Row
+            gap="3"
+            align="center"
+            wrap
+            data-testid="pr-findings-footer"
+          >
+            <template v-if="!sheetNarrow">
+              <UiText
+                size="sm"
+                tone="muted"
+              >
+                Verdict
+              </UiText>
+              <UiRadioGroup
+                v-model="findingVerdict"
+                :options="VERDICT_CHOICES"
+                direction="horizontal"
+                data-testid="pr-findings-verdict"
+              />
+            </template>
+            <Spacer />
+            <UiButton
+              variant="primary"
+              data-testid="pr-findings-post"
+              @click="sheetNarrow && !findingsToGo ? (verdictSheet = true) : findingsPrimary()"
+            >
+              {{ postingFindings ? 'Posting…' : (findingsToGo ? `Mark ${ findingsToGo } more to post` : 'Post review') }}
+            </UiButton>
+          </Row>
+        </Box>
+        <UiActionSheet
+          v-if="verdictSheet"
+          :title="`Post your review on #${ number }`"
+          description="Every finding marked good goes with it, as one review of yours."
+          :items="VERDICT_CHOICES.map((v) => ({ id: v.value, label: v.label }))"
+          @pick="verdictSheet = false; findingsPrimary($event)"
+          @close="verdictSheet = false"
+        />
+        <!-- The PR's facts, from the sheet header's ⋯ (findings.md §3): not in the view, one press away. -->
+        <UiModal
+          v-if="detailsOpen"
+          title="Pull request details"
+          testid="pr-findings-details"
+          @close="detailsOpen = false"
+        >
+          <UiFacts :rows="prFacts" />
+        </UiModal>
       </template>
       <ApprovalDetails
         v-if="reviewOf"
@@ -3840,5 +4963,14 @@ function commitUrl(sha: string): string {
       @confirm="asking.answer(true, $event)"
       @cancel="asking.answer(false)"
     />
+    <!-- ── notifications: an outcome that landed elsewhere (see toast) ── -->
+    <UiToast
+      v-if="prNotice"
+      :key="prNotice"
+      @close="prNotice = ''"
+    >
+      {{ prNotice }}
+    </UiToast>
+    <!-- ── end notifications ── -->
   </Box>
 </template>

@@ -70,6 +70,8 @@ const COOLDOWN_MS = 10_000;
  * replaced on the next release.
  */
 const ROUTE_RETRY_MS = 15_000;
+/** How long a 401 waits before it is asked once more: a session being renewed answers that for a moment. */
+const RETRY_401_MS = 800;
 /** A read that takes longer than this is not one a page can wait for. */
 const READ_TIMEOUT_MS = 10_000;
 /**
@@ -182,7 +184,22 @@ export async function podStateText(path: string): Promise<string> {
     watch(name);
   }
 
-  const { status, version, answer } = await ask(path);
+  let { status, version, answer } = await ask(path);
+
+  /*
+   * A 401 is asked once more before it is believed.
+   *
+   * Without a version it is not dev-api's at all: Rancher's cluster proxy refused this tab's
+   * session before the request reached dev-api (`{"kind":"Status","code":401}`, measured), and the
+   * chat said "Not read just now - dev-api answered 401" over a read nothing had made. A session
+   * being refreshed answers that for a moment, so it is asked again after a beat; one that stays
+   * refused is said for what it is. With a version it is agents-api not knowing dev-api's token,
+   * which dev-api renews as it relays (agents-api.mjs) - again, a moment.
+   */
+  if (status === 401) {
+    await new Promise((resolve) => setTimeout(resolve, RETRY_401_MS));
+    ({ status, version, answer } = await ask(path));
+  }
 
   // Before the status, because the status is only meaningful from a service this page knows.
   if (version && version !== WANT_VERSION) {
@@ -201,6 +218,11 @@ export async function podStateText(path: string): Promise<string> {
   if (status === 404) {
     it.missing.set(at, Date.now() + ROUTE_RETRY_MS);
     throw new PodStateUnavailable(version ? `agents-api does not serve ${ at } yet` : `dev-api does not pass ${ at } through`);
+  }
+  if (status === 401) {
+    throw down(version
+      ? 'agents-api did not accept dev-api\'s token, which dev-api is renewing: it should read again in a moment'
+      : 'Rancher did not accept this tab\'s session (it may have expired): reload the page if this stays');
   }
   if (status < 200 || status >= 300) {
     throw down(`${ version ? 'agents-api' : 'dev-api' } answered ${ status }${ answer?.error ? `: ${ answer.error }` : '' }`);

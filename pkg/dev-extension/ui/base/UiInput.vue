@@ -146,16 +146,21 @@ export default {
     width:         100%;
     height:        var(--dev-ctl-md, 38px);
     padding:       0 12px;
-    border:        1px solid var(--border);
+    // A control's boundary, 3:1 on what it sits on (WCAG 1.4.11); `--border` is a divider's.
+    border:        1px solid var(--dev-control-border);
     border-radius: var(--dev-r-ctl);
     background:    var(--input-bg, var(--body-bg));
     color:         var(--body-text);
     font-size:     13px;
     box-sizing:    border-box;
 
+    // Dev's one ring (design/tokens.css), offset onto the page, and the field's edge in the accent. Important,
+    // because Rancher's `INPUT[type='text']:focus:not(...):not(...):not(...)` outranks any class and sets
+    // `outline: none` with its own border: every field in Dev had no ring.
     &:focus {
-      outline:      none;
-      border-color: var(--dev-accent);
+      outline:        var(--dev-focus-ring) !important;
+      outline-offset: var(--dev-focus-offset) !important;
+      border-color:   var(--dev-accent) !important;
     }
 
     &:disabled {
@@ -173,11 +178,14 @@ export default {
     gap:           var(--dev-nav-gap, var(--dev-space-3));
     min-height:    var(--dev-row, 33px);
     padding:       0 var(--dev-nav-pad-r, 10px) 0 var(--dev-nav-pad-l, 20px);
-    border-bottom: 1px solid var(--border);
+    // The field's one edge, so it reads as a field: a control's boundary, not a divider.
+    border-bottom: 1px solid var(--dev-control-border);
     box-sizing:    border-box;
 
     &:focus-within {
       background: var(--default-hover-bg, transparent);
+      // The field's own ring: its edge turns the accent, 3:1 or more on every ground (WCAG 2.4.7).
+      box-shadow: inset 0 -2px 0 var(--dev-accent);
 
       .ui-input__trailing-icon { color: var(--dev-accent); }
     }

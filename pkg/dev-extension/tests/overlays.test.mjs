@@ -121,9 +121,12 @@ test('the deck is held while a dialog or a menu is open, and not by a hover card
 /* ── The components ────────────────────────────────────────────────────────────────────────── */
 
 test('only DevModal and DevPopover teleport, place and listen for outside presses', () => {
-  // A toast is not anchored to anything and closes itself; a card in flight is an animation.
+  // A toast is not anchored to anything and closes itself; a card in flight is an animation. The action
+  // sheet (2026-11-27, a card's caret on a phone) is a dialog over a scrim along the bottom: DevModal draws
+  // every size as the whole screen on a phone, and DevPopover's sheet has no scrim and closes on Tab, as a
+  // menu does. It goes on the same layer pile (openLayer, depthOf, pressBegan) and listens for nothing itself.
   const allowed = new Set([
-    'components/DevModal.vue', 'components/DevPopover.vue', 'components/strata/UndoToast.vue', 'components/focus/CardFlight.vue',
+    'components/DevModal.vue', 'components/DevPopover.vue', 'components/strata/UndoToast.vue', 'components/focus/CardFlight.vue', 'ui/base/UiActionSheet.vue',
   ]);
   const teleporting = vueFiles().filter((file) => /<Teleport\b/.test(source(file)));
 

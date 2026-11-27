@@ -19,6 +19,7 @@ import { reactive } from 'vue';
 import { CHANNEL } from './channel';
 import {
   setInstallStep, noteInstallStateProblem, markInstallStarted, markInstallCompleted, markDevApiReachable, registerInstallRetry,
+  markInstallWriting, verifyInstallNow,
 } from './install-state';
 import { WORKSPACE_API_FILES } from './workspace-api';
 import { EXT_API_SERVER } from './ext-api.generated';
@@ -1792,11 +1793,12 @@ export async function installDevResources(store: Store): Promise<void> {
   setInstallStep('extApi', 'running');
   setInstallStep('devApi', 'running');
   setInstallStep('uiAgg', 'running');
+  // ── onboarding: rows are settled by what the cluster says (install-readiness.ts), not by this returning ──
   await ensureWorkspaceApi().then(
     () => {
-      setInstallStep('extApi', 'ready');
-      setInstallStep('devApi', 'ready');
-      setInstallStep('uiAgg', 'ready');
+      setInstallStep('extApi', 'running', 'Created; waiting for it to run…');
+      setInstallStep('devApi', 'running', 'Created; waiting for it to run…');
+      setInstallStep('uiAgg', 'running', 'Created; waiting for it to run…');
     },
     (e) => {
       const msg = String(e?.message || e).slice(0, 160);
@@ -1811,12 +1813,14 @@ export async function installDevResources(store: Store): Promise<void> {
   const { ensureDefaultApp } = await import('./apps');
 
   await ensureDefaultApp(store).then(
-    () => setInstallStep('apps', 'ready'),
+    () => setInstallStep('apps', 'running', 'Created; checking its CRDs…'),
     (e) => setInstallStep('apps', 'failed', String(e?.message || e).slice(0, 160)),
   );
 
   await probeDevApiHealth();
+  await verifyInstallNow();
   markInstallCompleted();
+  // ── end onboarding ──
 }
 
 /** Check whether dev-api answers /health through Rancher's service proxy. */
@@ -1826,8 +1830,9 @@ export async function probeDevApiHealth(): Promise<boolean> {
     markDevApiReachable(true);
 
     return true;
-  } catch {
-    markDevApiReachable(false);
+  } catch (e: any) {
+    // The status tells a person with no access (403) from a service that is not there or not answering.
+    markDevApiReachable(false, Number(e?.status) || 0);
 
     return false;
   }
@@ -2144,18 +2149,29 @@ let secretOwner = '';
  */
 const sanitiseOwner = uiAggOwnerName;
 
-/** Who is asking, from Rancher's own answer, cached for the life of the page. */
+/**
+ * The read of who is asking while it is out, shared by everybody who asks meanwhile: a page load asked
+ * fourteen times at once before the first answer came back (2026-11-27), and each was its own request.
+ */
+let secretOwnerReading: Promise<string> | null = null;
+
+/** Who is asking, from Rancher's own answer, cached for the life of the page; an empty answer is read again next time. */
 export async function currentOwner(): Promise<string> {
   if (secretOwner) {
     return secretOwner;
   }
 
-  const me = await devFetch('/v3/users?me=true').catch(() => null);
-  const principal = me?.data?.[0]?.principalIds?.[0] || me?.data?.[0]?.id || '';
+  secretOwnerReading ||= devFetch('/v3/users?me=true').catch(() => null).then((me) => {
+    const principal = me?.data?.[0]?.principalIds?.[0] || me?.data?.[0]?.id || '';
 
-  secretOwner = sanitiseOwner(principal);
+    secretOwner = sanitiseOwner(principal);
 
-  return secretOwner;
+    return secretOwner;
+  }).finally(() => {
+    secretOwnerReading = null;
+  });
+
+  return secretOwnerReading;
 }
 
 async function secretStoreName(): Promise<string> {
@@ -2511,6 +2527,13 @@ async function rollDeployment(namespace: string, name: string, base = BASE): Pro
   }).then(() => true).catch(() => false);
 
   if (rolled) {
+    // The one moment "Updating cluster services" is true; the readiness reads clear it when the roll is done.
+    // Only on the local cluster, whose rows those reads are.
+    if (base === clusterBase(DEFAULT_CLUSTER)) {
+      markInstallWriting(name);
+      verifyInstallNow();
+    }
+
     return;
   }
 

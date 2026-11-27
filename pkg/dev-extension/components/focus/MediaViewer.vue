@@ -24,7 +24,7 @@ import ArtifactThumb from '../pr/ArtifactThumb.vue';
 import { highlight } from '../../highlight';
 import { artifactLanguage } from '../../artifact-kind';
 import IconButton from './IconButton.vue';
-import DevModal from '../DevModal.vue';
+import { UiModal as DevModal } from '../../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
 import VideoPlayer from '../VideoPlayer.vue';
 import { firstFrame, still } from './media';
 import '../hljs-theme.scss';

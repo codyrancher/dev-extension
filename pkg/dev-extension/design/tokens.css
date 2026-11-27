@@ -47,11 +47,60 @@
   --dev-card-radius: var(--r-md);
 
   /*
+   * ── Type (the designer's desktop audit, 2026-11-27): one size and line height per step ──
+   * Every font size in the product is one of these eight, and each has its own line height, so text
+   * set in two places at the same step sits on the same rhythm. 11 is the floor: nothing smaller.
+   */
+  --dev-font-xs:    11px;
+  --dev-font-xs-lh: 16px;
+  --dev-font-sm:    12px;
+  --dev-font-sm-lh: 16px;
+  --dev-font-md:    13px;
+  --dev-font-md-lh: 18px;
+  --dev-font-base:    14px;
+  --dev-font-base-lh: 20px;
+  --dev-font-lg:    15px;
+  --dev-font-lg-lh: 20px;
+  --dev-font-xl:    16px;
+  --dev-font-xl-lh: 22px;
+  --dev-font-2xl:    18px;
+  --dev-font-2xl-lh: 24px;
+  --dev-font-3xl:    20px;
+  --dev-font-3xl-lh: 26px;
+
+  /*
+   * One heading ladder, Section's (the most used), which UiHeading follows too: h1 20, h2 18, h3 15,
+   * h4 13, h5 12 uppercase, h6 11 uppercase. A level is the same size wherever it is drawn.
+   */
+  --dev-h1: var(--dev-font-3xl);
+  --dev-h1-lh: var(--dev-font-3xl-lh);
+  --dev-h2: var(--dev-font-2xl);
+  --dev-h2-lh: var(--dev-font-2xl-lh);
+  --dev-h3: var(--dev-font-lg);
+  --dev-h3-lh: var(--dev-font-lg-lh);
+  --dev-h4: var(--dev-font-md);
+  --dev-h4-lh: var(--dev-font-md-lh);
+  --dev-h5: var(--dev-font-sm);
+  --dev-h5-lh: var(--dev-font-sm-lh);
+  --dev-h6: var(--dev-font-xs);
+  --dev-h6-lh: var(--dev-font-xs-lh);
+
+  /* The page's one column (the audit's §1): left-aligned at the inset beside the sidebar, never centered. */
+  --dev-content-max: 1200px;
+  /* ── end of type ── */
+
+  /* Prose at most this wide - about 110 characters at 13 px - in the chat and a description alike; code, tables and diffs are not prose. */
+  --dev-prose-max: 720px;
+  /* Where a conversation's text starts inside its box, on every screen: one rail for the transcript, its rows and the composer. */
+  --dev-transcript-inset: 16px;
+
+  /*
    * Control heights: a row in a list, a compact control, and a control on a toolbar. The shell's
    * own buttons are 24px (small) and 30px (default), and neither is a size these rows want,
    * which is why they are written down rather than inherited.
    */
-  --dev-control-row: 22px;
+  /* ── workspace design ── 24, not 22: the smallest target WCAG 2.2 allows (2.5.8). */
+  --dev-control-row: 24px;
   --dev-control-sm:  28px;
   --dev-control:     32px;
 
@@ -174,13 +223,44 @@
  * inherits these, which is everywhere this product draws.
  */
 body.theme-light {
-  /* --status-asking on white: the dark theme's orange is 2.8:1 there, this is 5:1. */
-  --status-asking: #c2410c;
+  /* --status-asking on white: the dark theme's orange is 2.8:1 there; this one is 4.5:1 on the bubble too. */
+  --status-asking: #b63e03;
+  /* "Dev Live" on the light bar: 6.32:1 on white (measured). */
+  --dev-live: #a21caf;
+  /* The inbox's count badges, measured: white on these is 6.47:1 and 7.09:1, and each is the same against the white bar. */
+  --dev-badge-error-bg:      #b91c1c;
+  --dev-badge-error-text:    #ffffff;
+  --dev-badge-attention-bg:  #92400e;
+  --dev-badge-attention-text: #ffffff;
+  /* A state that is on, in the Dev bar (UiBarPill, interrupt duty): accent ink on an accent wash, 5.82:1. */
+  --dev-pill-on-bg:          #ebeef6;
+  --dev-pill-on-border:      #aebcdc;
+  --dev-pill-on-ink:         #3458a8;
+  /* News only: slate, no status colour. White on it is 7.58:1, and it is 7.58:1 on the white bar (measured). */
+  --dev-badge-neutral-bg:    #475569;
+  --dev-badge-neutral-text:  #ffffff;
 }
 
 body {
   --dev-accent:    var(--link);
   --dev-on-accent: var(--body-bg);
+  /*
+   * The live build's own colour (the person, 2026-11-27: "Dev Live" with a different colour), the
+   * magenta of the old Live pill, lightened for the dark bar: 8.39:1 on the dark bar (measured). None of
+   * the accent, error, attention or info tones, and the word "Live" carries the meaning.
+   */
+  --dev-live: #f0abfc;
+  /* The inbox's count badges on the dark bar, measured: text 8.68, 11.43 and 11.10:1; against the bar 7.77, 10.23 and 9.94:1. */
+  --dev-badge-error-bg:       #fca5a5;
+  --dev-badge-error-text:     #1f1f1f;
+  --dev-badge-attention-bg:   #fcd34d;
+  --dev-badge-attention-text: #1f1f1f;
+  --dev-badge-neutral-bg:     #cbd5e1;
+  --dev-badge-neutral-text:   #1f1f1f;
+  /* UiBarPill on the dark bar: 5.84:1. */
+  --dev-pill-on-bg:           #363d4c;
+  --dev-pill-on-border:       #5a6c8c;
+  --dev-pill-on-ink:          #9bbffd;
 
   /*
    * The status palette: one softened set for every status disc and the label beside it, so the
@@ -242,6 +322,152 @@ body {
 }
 
 /*
+ * ── Light and dark (2026-11-27) ─────────────────────────────────────────────────────────────────
+ *
+ * Which theme is drawn is Rancher's decision (its `ui-theme` setting, then the person's theme pref,
+ * and for `auto` the system's scheme) and arrives as `theme-light` or `theme-dark` on the body. Every
+ * color below is a token of one or the other, so a switch restyles every surface at once, open
+ * dialogs and the terminal included (terminal-theme.mjs).
+ *
+ * The values are the design consult's palette (2026-11-27, approved by the person). Hex rather than
+ * formulas, so tests/theme-tokens.test.mjs can hold each one to its contrast on every ground it is
+ * drawn on; only dark's status colors stay formulas (above), because the person likes them as they
+ * are. e2e/theme-contrast.mjs measures the pages themselves.
+ */
+body {
+  /* Text a step quieter than the body's: excerpts, descriptions, an agent's last words. */
+  --dev-text-secondary: #d3d1d8;
+
+  /*
+   * The boundary of a control - an input, a chip, an outlined button - at 3:1 against what it sits on
+   * (WCAG 1.4.11), on the current row and a chat turn too. Rancher's `--border` is a divider's color,
+   * 1.3-1.6:1, and stays the divider's. Dark's is Rancher's own slate, raised just enough to pass.
+   */
+  --dev-control-border: #747e8f;
+
+  /*
+   * Rows and tints. A hovered row (`--nav-hover` inside Dev), the current row (with a 3px accent bar,
+   * so "current" is not told by color alone), the Next up hero card, and a selected option or chip.
+   * Dark's current row is quieter than Rancher's #3b404c, on which muted text and the done, error and
+   * asking statuses were under AA.
+   */
+  --dev-row-hover:     #2b2f37;
+  --dev-row-current:   #2f333b;
+  --dev-tint-hero:     #2d333d;
+  --dev-tint-selected: #363d4c;
+
+  /*
+   * A label in a status color on a fill of that color (a badge, a tab's count): the color at this much
+   * over the page, opaque, so the label's ground is the same on a card, a hovered row or a tinted one.
+   */
+  --dev-badge-fill: 10%;
+
+  /*
+   * A chip in a color somebody chose (a Strata label): how far its text is pulled toward the page's text,
+   * and how much of the color its edge carries, so any of the label palette reads at 4.5:1 and its edge
+   * at 3:1. Light needs the text much deeper: a pastel on white is not text.
+   */
+  --dev-tint-ink-mix: 25%;
+  --dev-tint-edge:    55%;
+
+  /*
+   * Something not yet seen (UiNavItem and the Dev switcher's `pulse`): how many times its tint and halo
+   * breathe. Until it is seen, as the person asked (2026-11-27); under reduced motion it is the steady
+   * tint and dot alone. A number here makes it rest after that many cycles.
+   */
+  --dev-unseen-cycles: infinite;
+
+  /*
+   * The floating Live badge the gate draws on Rancher's own pages in a live tab (channel.ts): a fill and its
+   * ink, the same in both themes because the badge sits on the header's own ground. 6.3:1 and 6.2:1.
+   */
+  --dev-live-fill:   #a21caf;
+  --dev-failed-fill: #b13333;
+  --dev-on-fill:     #ffffff;
+
+  /* The one focus ring: the accent, offset so it sits on the page rather than on the control's own fill. */
+  --dev-focus-ring:   2px solid var(--dev-accent);
+  --dev-focus-offset: 2px;
+
+  /* Elevation. In dark it reads by surface and border; the shadows are as they were. */
+  --dev-shadow-card:          none;
+  --dev-shadow-popover:       0 8px 24px rgba(0, 0, 0, .3);
+  --dev-shadow-popover-above: 0 -8px 24px rgba(0, 0, 0, .3);
+  --dev-shadow-modal:         0 10px 40px rgba(0, 0, 0, .4);
+  --dev-shadow-toast:         0 8px 24px rgba(0, 0, 0, .5);
+  --dev-scrim:                rgba(0, 0, 0, .6);
+  /* The older name for the scrim, which some surfaces still use. */
+  --dev-veil:                 var(--dev-scrim);
+  --dev-veil-deck:            rgba(6, 8, 14, .62);
+  --dev-veil-full:            rgba(0, 0, 0, .86);
+
+  /* The terminal's grounds and cursor; its 16 ANSI colors are in terminal-theme.mjs. */
+  --dev-terminal-bg:        var(--terminal-bg);
+  --dev-terminal-fg:        var(--terminal-text);
+  --dev-terminal-cursor:    var(--dev-accent);
+  --dev-terminal-selection: #3c4a5f;
+}
+
+body.theme-light {
+  /*
+   * The status palette on white: one family at one perceived lightness (OKLCH L 0.51), each at its dark
+   * twin's hue, soft by being less saturated rather than paler, and 4.5:1 or more on every light ground
+   * Dev uses, the bubble and the current row included. The disc and its label share one token.
+   */
+  --status-working: #4e6694;
+  --status-input:   #8a620c;
+  --status-info:    #3b6998;
+  --status-done:    #317652;
+  --status-idle:    #646573;
+  --status-error:   #a14445;
+  --status-waiting: #795689;
+
+  --dev-text-secondary: #3f4050;
+  --dev-control-border: #82838a;
+  --dev-row-hover:      #f2f3f7;
+  --dev-row-current:    #eef0f4;
+  --dev-tint-hero:      #f5f7fb;
+  --dev-tint-selected:  #ebeef6;
+
+  --dev-tint-ink-mix: 58%;
+  --dev-tint-edge:    12%;
+
+  /* Crisper on white, without the grey halo black shadows leave. */
+  --dev-shadow-card:          0 1px 2px rgba(20, 20, 25, .06);
+  --dev-shadow-popover:       0 8px 24px rgba(20, 20, 25, .12), 0 1px 3px rgba(20, 20, 25, .08);
+  --dev-shadow-popover-above: 0 -8px 24px rgba(20, 20, 25, .12), 0 -1px 3px rgba(20, 20, 25, .08);
+  --dev-shadow-modal:         0 10px 40px rgba(20, 20, 25, .18), 0 2px 8px rgba(20, 20, 25, .06);
+  --dev-shadow-toast:         0 8px 24px rgba(20, 20, 25, .16);
+  --dev-scrim:                rgba(20, 20, 25, .45);
+
+  --dev-terminal-selection: #d6deee;
+}
+
+/*
+ * The unseen pulse (UiNavItem, the Dev switcher): a breathing tint and halo behind what has not been
+ * seen. Never its opacity, so its words keep their full contrast in every frame.
+ */
+@keyframes dev-unseen {
+  0%,
+  100% {
+    background-color: color-mix(in srgb, var(--dev-accent) 4%, transparent);
+    box-shadow:       0 0 0 0 color-mix(in srgb, var(--dev-accent) 0%, transparent);
+  }
+
+  50% {
+    background-color: color-mix(in srgb, var(--dev-accent) 12%, transparent);
+    box-shadow:       0 0 0 3px color-mix(in srgb, var(--dev-accent) 22%, transparent);
+  }
+}
+
+/* The same halo alone, for a dot (the unseen dot, an activity dot): it stays solid, only its ring breathes. */
+@keyframes dev-halo {
+  0%,
+  100% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 40%, transparent); }
+  50%  { box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 0%, transparent); }
+}
+
+/*
  * Align Rancher's primary/secondary button and control tokens to `--dev-accent` inside every Dev
  * surface (pages, teleported modals/popovers, and the global agent drawer) without affecting
  * Rancher's own pages outside Dev. Eliminates the bright royal-blue `--primary` inconsistency on
@@ -261,6 +487,63 @@ body {
   --on-secondary:       var(--dev-accent);
   --secondary-border:   var(--dev-accent);
   --active:             var(--dev-accent);
+}
+
+/*
+ * Secondary text and control boundaries inside Dev (2026-11-27). Rancher's `--muted` was a hair under AA
+ * on most of what Dev draws: 4.46:1 on a light card, 4.06:1 on a chat turn of yours, 3.25:1 on dark's
+ * current row. Inside Dev it is a step stronger in each theme; Rancher's own pages keep Rancher's.
+ * Rancher's form controls take the control boundary, and its row hover is Dev's.
+ */
+.dev-root,
+.dev-modal,
+.dev-popover,
+.mc-agent {
+  --muted:        #a0a0ad;
+  --input-border: var(--dev-control-border);
+  --nav-hover:    var(--dev-row-hover);
+  /*
+   * Rancher's own components inside Dev ring in Dev's accent: their `--outline` and keyboard-focus blue
+   * (#2f68df) is 2.9:1 on dark's page.
+   */
+  --outline:                var(--dev-accent);
+  --primary-keyboard-focus: var(--dev-accent);
+  /*
+   * Rancher's banners color their own text, and its light theme's warning text is white (its `BODY`
+   * block sets it for both themes), 1.1:1 on the pale warning wash. A Dev banner's words are the text.
+   */
+  --warning-banner-text: var(--body-text);
+  --error-banner-text:   var(--body-text);
+}
+
+body.theme-light .dev-root,
+body.theme-light .dev-modal,
+body.theme-light .dev-popover,
+body.theme-light .mc-agent {
+  --muted: #61617a;
+}
+
+/*
+ * An outlined button that cannot be pressed yet keeps a control's edge: Rancher draws a disabled secondary
+ * button with its disabled grey for both fill and edge, which is the divider's color (1.2:1 on a light card).
+ */
+.dev-root .rc-button.btn.variant-secondary:disabled,
+.dev-modal .rc-button.btn.variant-secondary:disabled,
+.dev-popover .rc-button.btn.variant-secondary:disabled {
+  border-color: var(--dev-control-border);
+}
+
+/*
+ * A borderless textarea is a field whose edge its container draws (a chat composer): that edge is the
+ * field's boundary, so it is a control's, 3:1 (WCAG 1.4.11), rather than a card's divider. Its focused
+ * ring (`focus-ring`) is left as it is.
+ */
+.ui-box--bordered:not(.ui-box--focus-ring):has(> .ui-textarea--borderless),
+.ui-box--bordered:not(.ui-box--focus-ring):has(> * > .ui-textarea--borderless),
+.ui-box--bordered:not(.ui-box--focus-ring):has(> * > * > .ui-textarea--borderless),
+.dev-card:has(.ui-textarea--borderless.ui-textarea--single) {
+  /* The last: a card that is one line to type into (the Focus bar, shut) is that field's edge. */
+  border-color: var(--dev-control-border);
 }
 
 /* Consistent active tab and clean borderless tab container across every Dev page (desktop and mobile):

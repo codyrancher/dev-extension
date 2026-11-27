@@ -157,6 +157,20 @@ async function agy(home) {
   }
 }
 
+/**
+ * Whose Claude account the shared login is, as the CLI recorded it at sign-in (`oauthAccount` in
+ * ~/.claude.json), so the setup page can say whose login everybody's conversations run on; '' unknown.
+ */
+function claudeAccount(home) {
+  try {
+    const account = JSON.parse(fs.readFileSync(`${ home }/.claude.json`, 'utf8')).oauthAccount;
+
+    return String(account?.emailAddress || account?.displayName || '').slice(0, 200);
+  } catch {
+    return '';
+  }
+}
+
 async function claude(home) {
   let login;
 
@@ -181,7 +195,9 @@ async function claude(home) {
       return { error: `Anthropic answered ${ answer.status }` };
     }
 
-    return usageFrom(await answer.json(), login.subscriptionType);
+    const account = claudeAccount(home);
+
+    return { ...usageFrom(await answer.json(), login.subscriptionType), ...(account ? { account } : {}) };
   } catch (e) {
     return { error: `Anthropic could not be reached: ${ String(e?.message || e).slice(0, 120) }` };
   }

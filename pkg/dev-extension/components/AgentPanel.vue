@@ -41,7 +41,7 @@ import { isAdminUser } from '@shell/store/type-map';
 // else, so carrying it on every page changes the look of none of them.
 import '../design/studio';
 import PodTerminal from './PodTerminal';
-import SplitButton from './SplitButton.vue';
+import { UiSplitButton as SplitButton } from '../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
 import { CLI_CHOICES, NEW_CONVERSATION_CHOICES } from '../agent-clis.mjs';
 import NewConversationModal from './NewConversationModal.vue';
 import { focusConversation } from '../chat-focus';
@@ -53,7 +53,7 @@ import { readPrefs } from '../prefs';
 import SIcon from './ui/SIcon.vue';
 import SMenu from './ui/SMenu.vue';
 import {
-  Box, DockPanel, Row, Spacer, UiEmptyState, UiText
+  Box, DockPanel, Row, Spacer, UiBanner, UiEmptyState, UiText
 } from '../ui';
 import {
   // `agentSessions` as well as `panelSessions`: `pollStates` has always called it and it has
@@ -67,6 +67,7 @@ import {
 // `agent-`" is no longer the ordinal and would have put the whole id on the tab.
 import { conversationLabel } from '../conversation-id.mjs';
 import { ensureAgentCredential } from '../credential';
+import { requireSetup } from '../setup-status';
 import {
   readDrawerState, writeDrawerState, arrange, PLACEMENTS, DEFAULT_PLACEMENT, MIN_SIZE, VIEWPORT_MARGIN,
 } from '../drawer';
@@ -125,7 +126,7 @@ export default {
   name: 'AgentPanel',
 
   components: {
-    Box, DockPanel, Row, Spacer, UiEmptyState, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal
+    Box, DockPanel, Row, Spacer, UiBanner, UiEmptyState, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal
   },
 
   data() {
@@ -584,6 +585,11 @@ export default {
         return;
       }
       this.error = '';
+      // ── onboarding: the coding agent, asked for here if it is not set up (on a Dev page; elsewhere it goes ahead) ──
+      if (!await requireSetup(['agent'], 'A new conversation starts with your coding agent.')) {
+        return;
+      }
+      // ── end onboarding ──
 
       try {
         // The CLI goes in when it is made, so Settings' model, effort and mode for that CLI are this one's.
@@ -632,6 +638,7 @@ export default {
       this.error = '';
 
       try {
+        // Not gated on setup: a fork continues a conversation whose CLI already ran (see WorkspaceRail's fork).
         const forked = await forkAgentSession(source);
 
         await this.refresh();
@@ -809,13 +816,6 @@ export default {
           >
             Reading the pod
           </UiText>
-          <UiText
-            v-else-if="error"
-            size="sm"
-            tone="error"
-          >
-            {{ error }}
-          </UiText>
 
           <SMenu
             :items="menuItems"
@@ -833,6 +833,24 @@ export default {
         :label="session.title || 'Conversation'"
         :weight="orderedSessions.length - i"
       >
+        <!--
+          What went wrong, at the top of the conversation and closable: it was a red sentence wrapping
+          over two lines in the tab bar, which holds tabs only (design consult, section 6, D4).
+        -->
+        <Box
+          v-if="error && session.id === active"
+          gutter
+          pad="1"
+          compact
+        >
+          <UiBanner
+            color="error"
+            :label="error"
+            closable
+            data-testid="agent-panel-error"
+            @close="error = ''"
+          />
+        </Box>
         <PodTerminal
           v-if="seen.includes(session.id)"
           :session="session.id"
@@ -840,6 +858,14 @@ export default {
         />
       </Tab>
     </ConversationTabbed>
+    <UiBanner
+      v-if="error && !orderedSessions.length"
+      color="error"
+      :label="error"
+      closable
+      data-testid="agent-panel-error"
+      @close="error = ''"
+    />
     <UiEmptyState
       v-if="!loading && !sessions.length"
       title="No conversations"

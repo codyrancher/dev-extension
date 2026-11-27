@@ -1,0 +1,49 @@
+/*
+ * One syntax palette, per theme, for every place this product colors code (2026-11-27): the diff and
+ * file views (ui/code/UiCodeLines.vue), highlight.js in the chat, the file viewer and artifacts
+ * (components/hljs-theme.scss), and Strata's notes (strata/strata.css). There were three, so the same
+ * line read in three colorings, and two of them missed 4.5:1 on white.
+ *
+ * One Dark's hue roles in both themes, as the design consult set them and the person chose ("One Dark
+ * everywhere"): purple keywords, green strings, orange numbers, blue titles, red variables, cyan meta.
+ * Dark is the chat's One Dark with keyword and attribute a step lighter; light keeps the same hues at AA
+ * strength. Every ink is 4.5:1 or more on the code ground (`--box-bg`), the page, both diff rows and the
+ * highlighted line, in its theme: tests/theme-tokens.test.mjs evaluates them.
+ *
+ * On `body`, where Rancher sets its theme variables (see design/tokens.css).
+ */
+body {
+  --dev-code-bg:      var(--box-bg);
+  --dev-code-text:    #fffafa;
+  --dev-code-comment: #a0a0ad;
+  --dev-code-keyword: #cb84e1;
+  --dev-code-string:  #98c379;
+  --dev-code-number:  #d19a66;
+  --dev-code-title:   #61afef;
+  --dev-code-attr:    #e88288;
+  --dev-code-meta:    #56b6c2;
+  --dev-code-lineno:  #a0a0ad;
+
+  /* A diff's added and removed rows (opaque), the line picked or highlighted, and the +/- signs. */
+  --dev-code-add-bg: #142924;
+  --dev-code-del-bg: #2e1f25;
+  --dev-code-hl-bg:  #293341;
+  --dev-code-add-ink: var(--dev-code-string);
+  --dev-code-del-ink: var(--dev-code-attr);
+}
+
+body.theme-light {
+  --dev-code-text:    #141419;
+  --dev-code-comment: #61617a;
+  --dev-code-keyword: #83349a;
+  --dev-code-string:  #2f6e1f;
+  --dev-code-number:  #925000;
+  --dev-code-title:   #145cb0;
+  --dev-code-attr:    #a12f35;
+  --dev-code-meta:    #006c76;
+  --dev-code-lineno:  #61617a;
+
+  --dev-code-add-bg: #dce8e6;
+  --dev-code-del-bg: #ede2e6;
+  --dev-code-hl-bg:  #dde2f0;
+}

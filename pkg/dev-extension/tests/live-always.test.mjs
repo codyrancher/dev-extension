@@ -131,10 +131,16 @@ test('the badge: "Live" in the top-right corner of a live tab, nothing in a stab
   const draw = channel.slice(channel.indexOf('function drawPill('), channel.indexOf('/**\n * After the shell\'s router'));
 
   assert.match(channel, /const LIVE_STATES: PillState\[\] = \['live', 'waiting', 'signin', 'stuck'\];/);
-  assert.match(draw, /if \(!LIVE_STATES\.includes\(pill\)\) \{\n\s+el\?\.remove\(\);\n\s+return;/, 'a stable state draws nothing, and takes a badge away');
+  // Since the notifications work also nothing on a Dev page, where the switcher reads "Dev Live" (pillWanted).
+  assert.match(draw, /if \(!pillWanted\(pill, path \|\| currentPath\(\)\)\) \{\n\s+el\?\.remove\(\);\n\s+return;/, 'a stable state draws nothing, and takes a badge away');
+  assert.match(channel, /return \(LIVE_STATES as string\[\]\)\.includes\(pill\) && !DEV_PAGE\.test\(String\(path \|\| ''\)\);/);
   assert.match(draw, /el\.textContent = 'Live';/);
   // On the header's middle line (2026-11-17), measured when there is a header and a 55px one's when not.
-  assert.match(draw, /`top:\$\{ pillTop\(\) \}px`, 'right:8px'/);
+  // Just left of Rancher's own header controls since the notifications work (criterion 39), 8px in where there are none.
+  // Left of Rancher's controls when that spot is empty, else just under the header (criterion 39).
+  assert.match(draw, /`top:\$\{ pillSpot\(\)\.top \}px`, `right:\$\{ pillSpot\(\)\.right \}px`/);
+  assert.match(channel, /if \(right === 8 \|\| headerFree\(right, top, width\)\) \{\n\s+return \{ top, right \};/);
+  assert.match(channel, /return controls\?\.width \? Math\.ceil\(window\.innerWidth - controls\.left \+ 8\) : 8;/);
   assert.match(channel, /return Math\.floor\(box\?\.height \? box\.top \+ \(box\.height - PILL_HEIGHT\) \/ 2 : \(PILL_HEADER - PILL_HEIGHT\) \/ 2\);/);
   assert.ok(!/left:8px|bottom:8px/.test(draw), 'not the bottom-left any more');
   assert.match(draw, /el\.addEventListener\('click', \(\) => backToStable\(\)\);/);

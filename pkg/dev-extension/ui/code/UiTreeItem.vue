@@ -117,13 +117,15 @@ export default {
 
   &--muted { color: var(--muted); }
 
+  // The current row: its ground, its accent bar and its weight (design/tokens.css). A status color written
+  // on it (a file's +/- counts) reads at 4.5:1; on the 16% accent wash it had, it was 3.9-4.4:1.
   &--current {
-    background:  color-mix(in srgb, var(--dev-accent) 16%, transparent);
+    background:  var(--dev-row-current);
     color:       var(--body-text);
     font-weight: 600;
     box-shadow:  inset 3px 0 0 var(--dev-accent);
 
-    &:hover { background: color-mix(in srgb, var(--dev-accent) 22%, transparent); }
+    &:hover { background: var(--dev-row-current); }
 
     &:focus-visible { box-shadow: inset 3px 0 0 var(--dev-accent), inset 0 0 0 2px var(--dev-accent); }
   }

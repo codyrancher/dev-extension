@@ -19,16 +19,14 @@
 import {
   computed, nextTick, ref
 } from 'vue';
-import { Banner } from '@components/Banner';
 import {
-  Box, Card, Row, Spacer, Stack, UiBadge, UiButton, UiIcon, UiIconButton, UiLink, UiRichText, UiText, UiTextarea
+  Box, Card, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiIcon, UiIconButton, UiLink, UiRichText, UiText, UiTextarea
 } from '../../ui';
 import { UiPath } from '../../ui/code';
 import CodeView from '../code/CodeView.vue';
 import { fromRailRows } from '../code/rows';
-import DevDialog from '../DevDialog.vue';
+import { UiDialog as DevDialog } from '../../ui'; // ── workspace design ── from the library, not by file
 import { useAsk } from '../ask';
-import PrButton from './PrButton.vue';
 import CommentDiscussion from './CommentDiscussion.vue';
 import CommentAttachments from './CommentAttachments.vue';
 import { ago, contextRows } from '../../workspace-rail';
@@ -36,6 +34,7 @@ import {
   prFile, replyToComment, commentOnPr, quoted, editReviewComment, deleteReviewComment, amendPrReviewComment, markReplyDraft, updateReplyDraft, discardReplyDraft
 } from '../../reviews';
 import { commentStyleProblems } from '../../comment-style.mjs';
+import { requireSetup } from '../../setup-status';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -61,8 +60,13 @@ const props = withDefaults(defineProps<{
   inDiff?: boolean;
   /** Which discussions were opened by a press (CommentDiscussion's `raise`); without it, guessed. */
   raised?: Record<string, boolean> | null;
+  /**
+   * Only the messages: replies drafted to what has no thread - a review's own summary - drawn under it
+   * with the same Mark good, Edit, Discuss and Discard, and without a place, code or a Reply of its own.
+   */
+  bare?: boolean;
 }>(), {
-  commentStyle: null, discussing: () => ({}), sessions: () => ({}), selected: false, state: null, code: true, inDiff: false, raised: null,
+  commentStyle: null, discussing: () => ({}), sessions: () => ({}), selected: false, state: null, code: true, inDiff: false, raised: null, bare: false,
 });
 
 const emit = defineEmits<{
@@ -81,7 +85,7 @@ const root = ref<Json>(null);
 
 const c = computed(() => props.thread || {});
 /** Whether a reply can be written here: a thread on GitHub, on a pull request this page knows. */
-const replyable = computed(() => !c.value.local && !!props.pr);
+const replyable = computed(() => !c.value.local && !!props.pr && !props.bare);
 
 /**
  * The card's messages, with the replies an agent drafted into it on the end as messages too.
@@ -223,6 +227,9 @@ async function sendReply() {
   if (!body || replySending.value) {
     return;
   }
+  if (!await requireSetup(['github'], 'A reply is posted on GitHub as you.')) {
+    return;
+  }
   replySending.value = true;
   try {
     if (c.value.where === 'discussion') {
@@ -273,6 +280,9 @@ async function saveMsgEdit(t: Json) {
   if (!body || msgBusy.value) {
     return;
   }
+  if (!await requireSetup(['github'], 'Your pending reply is changed on GitHub as you.')) {
+    return;
+  }
   msgBusy.value = t.id;
   try {
     await editReviewComment(t.id, body, props.repo, props.pr);
@@ -293,6 +303,9 @@ async function dropMsg(t: Json) {
   // Before the question, not after it: a confirmed delete that does nothing is the one outcome a
   // confirmation is supposed to make impossible.
   if (msgBusy.value) {
+    return;
+  }
+  if (!await requireSetup(['github'], 'Your pending reply is deleted on GitHub as you.')) {
     return;
   }
   if (!await ask({
@@ -401,14 +414,17 @@ defineExpose({ quoteReply });
 </script>
 
 <template>
+  <!-- ── workspace design ── a row of the conversation, not a box inside a boxed column. -->
   <Card
     ref="root"
     as="article"
     pad="3"
+    flat
     :selected="selected"
   >
     <Stack gap="3">
       <Box
+        v-if="!bare"
         pad="2"
         tone="raised"
         bordered
@@ -531,6 +547,34 @@ defineExpose({ quoteReply });
         </Stack>
       </Box>
 
+      <!-- A card of drafts alone says what they answer, since it has no place or code to say it. -->
+      <Row
+        v-if="bare && c.label"
+        gap="2"
+        align="center"
+      >
+        <UiText
+          size="xs"
+          weight="semibold"
+        >
+          {{ c.label }}
+        </UiText>
+        <Spacer />
+        <UiLink
+          v-if="c.url"
+          :href="c.url"
+          external
+          tone="muted"
+        >
+          <UiText
+            size="xs"
+            tone="muted"
+            nowrap
+          >
+            on GitHub
+          </UiText>
+        </UiLink>
+      </Row>
       <Stack gap="2">
         <Box
           v-for="(t, k) in messages"
@@ -622,21 +666,21 @@ defineExpose({ quoteReply });
                 @keydown.esc.prevent="cancelMsgEdit"
               />
               <Row gap="2">
-                <PrButton
-                  size="sm"
+                <UiButton
+                  size="small"
                   variant="primary"
                   :disabled="!editMsgDraft.trim() || msgBusy === t.id"
                   @click="t.rd ? saveDraftEdit(t) : saveMsgEdit(t)"
                 >
                   Save
-                </PrButton>
-                <PrButton
-                  size="sm"
+                </UiButton>
+                <UiButton
+                  size="small"
                   :disabled="msgBusy === t.id"
                   @click="cancelMsgEdit"
                 >
                   Cancel
-                </PrButton>
+                </UiButton>
               </Row>
             </Stack>
             <UiRichText
@@ -668,39 +712,39 @@ defineExpose({ quoteReply });
               gap="2"
               wrap
             >
-              <PrButton
-                size="sm"
-                :variant="t.rd.status === 'approved' ? 'success' : 'primary'"
+              <UiButton
+                size="small"
+                :variant="t.rd.status === 'approved' ? 'secondary' : 'primary'"
                 data-testid="dev-draft-good"
                 :disabled="msgBusy === t.id"
                 @click="markDraft(t)"
               >
                 {{ t.rd.status === 'approved' ? 'Marked good' : 'Mark good' }}
-              </PrButton>
-              <PrButton
-                size="sm"
+              </UiButton>
+              <UiButton
+                size="small"
                 :disabled="msgBusy === t.id"
                 @click="startMsgEdit(t)"
               >
                 Edit
-              </PrButton>
-              <PrButton
-                size="sm"
-                :variant="discussing[msgKey(t)] ? 'accent' : 'default'"
+              </UiButton>
+              <UiButton
+                size="small"
+                variant="secondary"
                 @click="setDiscussing(msgKey(t), !discussing[msgKey(t)])"
               >
                 {{ discussing[msgKey(t)] ? 'Discussing' : 'Discuss' }}
-              </PrButton>
-              <PrButton
-                size="sm"
+              </UiButton>
+              <UiButton
+                size="small"
                 variant="danger"
                 :disabled="msgBusy === t.id"
                 @click="dropDraft(t)"
               >
                 Discard
-              </PrButton>
+              </UiButton>
             </Row>
-            <Banner
+            <UiBanner
               v-if="t.rd && draftErrors[t.id]"
               color="error"
               data-testid="dev-draft-error"
@@ -713,28 +757,28 @@ defineExpose({ quoteReply });
               gap="2"
               wrap
             >
-              <PrButton
-                size="sm"
+              <UiButton
+                size="small"
                 :disabled="msgBusy === t.id"
                 @click="startMsgEdit(t)"
               >
                 Edit
-              </PrButton>
-              <PrButton
-                size="sm"
-                :variant="discussing[msgKey(t)] ? 'accent' : 'default'"
+              </UiButton>
+              <UiButton
+                size="small"
+                variant="secondary"
                 @click="setDiscussing(msgKey(t), !discussing[msgKey(t)])"
               >
                 {{ discussing[msgKey(t)] ? 'Discussing' : 'Discuss' }}
-              </PrButton>
-              <PrButton
-                size="sm"
+              </UiButton>
+              <UiButton
+                size="small"
                 variant="danger"
                 :disabled="msgBusy === t.id"
                 @click="dropMsg(t)"
               >
                 Delete
-              </PrButton>
+              </UiButton>
             </Row>
             <CommentDiscussion
               v-if="(t.pending || t.rd) && discussing[msgKey(t)]"
@@ -764,20 +808,20 @@ defineExpose({ quoteReply });
           gap="2"
           wrap
         >
-          <PrButton
-            size="sm"
+          <UiButton
+            size="small"
             @click="toggleReply"
           >
             {{ c.where === 'discussion' ? 'Comment' : 'Reply' }}
-          </PrButton>
-          <PrButton
-            size="sm"
-            :variant="discussing[threadKey] ? 'accent' : 'default'"
+          </UiButton>
+          <UiButton
+            size="small"
+            variant="secondary"
             data-testid="dev-thread-discuss"
             @click="setDiscussing(threadKey, !discussing[threadKey])"
           >
             {{ discussing[threadKey] ? 'Discussing' : 'Discuss' }}
-          </PrButton>
+          </UiButton>
         </Row>
         <Stack
           v-else
@@ -792,21 +836,21 @@ defineExpose({ quoteReply });
             @keydown.esc.prevent="toggleReply"
           />
           <Row gap="2">
-            <PrButton
-              size="sm"
+            <UiButton
+              size="small"
               variant="primary"
               :disabled="!replyDraft.trim() || replySending"
               @click="sendReply"
             >
               {{ replySending ? 'Posting…' : 'Post' }}
-            </PrButton>
-            <PrButton
-              size="sm"
+            </UiButton>
+            <UiButton
+              size="small"
               :disabled="replySending"
               @click="toggleReply"
             >
               Cancel
-            </PrButton>
+            </UiButton>
           </Row>
         </Stack>
       </template>

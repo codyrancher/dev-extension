@@ -21,6 +21,45 @@ export default {
       type:    Boolean,
       default: true,
     },
+
+    /**
+     * Something not yet seen: an accent dot at the mark's corner whose halo breathes slowly (one cycle every
+     * 2.4s, well under three a second), still where the person asked for reduced motion. Pair it with an
+     * accessible label that says why; a pulse alone says nothing to a screen reader.
+     */
+    pulse: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /**
+     * The live build's look: the label in the live colour (`--dev-live`), for a switcher that names the live mode in
+     * words ("Dev Live"). Never animated: a pulse is for drawing someone toward live, not for being on it.
+     */
+    live: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /**
+     * What the live build has to say, with `live` (channel.ts noteOnBadge): a newer build waiting, shown as "↻" and
+     * the unseen dot, or a failed one, as "⚠" with the label in the error color. The note itself is the tooltip.
+     */
+    liveNote: {
+      type:    String,
+      default: '',
+    },
+  },
+
+  computed: {
+    /** '', 'waiting' or 'failed': the live note's state, on a live switcher only. */
+    liveState() {
+      if (!this.live || !this.liveNote) {
+        return '';
+      }
+
+      return /\bfailed\b/i.test(this.liveNote) ? 'failed' : 'waiting';
+    },
   },
 };
 </script>
@@ -29,7 +68,8 @@ export default {
   <button
     type="button"
     class="ui-brand-button"
-    :class="{ 'ui-brand-button--open': open }"
+    :class="{ 'ui-brand-button--open': open, 'ui-brand-button--pulse': pulse && !live, 'ui-brand-button--live': live, 'ui-brand-button--waiting': liveState === 'waiting', 'ui-brand-button--failed': liveState === 'failed' }"
+    :title="liveState ? liveNote : undefined"
     :aria-expanded="showChevron ? (open ? 'true' : 'false') : undefined"
     :aria-haspopup="showChevron ? 'true' : undefined"
   >
@@ -41,6 +81,15 @@ export default {
     </span>
     <span class="ui-brand-button__label">
       <slot>{{ label }}</slot>
+      <span
+        v-if="liveState"
+        class="ui-brand-button__state"
+        aria-hidden="true"
+      >{{ liveState === 'failed' ? '⚠' : '↻' }}</span>
+      <span
+        v-if="liveState"
+        class="ui-brand-button__sr"
+      >{{ liveNote }}</span>
     </span>
     <i
       v-if="showChevron"
@@ -56,7 +105,11 @@ export default {
   display:         inline-flex;
   align-items:     center;
   gap:             8px;
-  padding:         var(--dev-space-2) 8px;
+  // ── workspace design ── a bar control's height (34, as the bell beside it; 44 on a phone), not the
+  // 40px floor Rancher gives every button.
+  min-height:      34px;
+  height:          34px;
+  padding:         0 8px;
   border:          0;
   border-radius:   var(--dev-r-ctl);
   background:      transparent;
@@ -106,6 +159,66 @@ export default {
   &__chevron {
     font-size: 12px;
     color:     var(--muted);
+  }
+
+  &--live &__label {
+    color: var(--dev-live);
+  }
+
+  // A failed live build: the label says so in the error color, with "⚠"; no pill, no fill.
+  &--failed &__label {
+    color: var(--status-error);
+  }
+
+  &__state {
+    margin-left: var(--dev-space-2);
+  }
+
+  // The note, for a screen reader: the glyph alone says nothing.
+  &__sr {
+    position:    absolute;
+    width:       1px;
+    height:      1px;
+    overflow:    hidden;
+    clip:        rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  // Something not yet seen: a 6px accent dot at the icon's top-right, its halo breathing (`dev-halo`,
+  // design/tokens.css). The mark and the label keep their own colors and are never dimmed: faded, the label
+  // was 2.1:1 on white and 2.8:1 on dark twice a cycle (2026-11-27).
+  // A newer live build waiting is something unseen too (the design consult, section 6): the same dot.
+  &--pulse &__icon,
+  &--waiting &__icon {
+    position: relative;
+
+    &::after {
+      content:       '';
+      position:      absolute;
+      top:           -2px;
+      right:         -2px;
+      width:         6px;
+      height:        6px;
+      border-radius: 50%;
+      background:    var(--dev-accent);
+      color:         var(--dev-accent);
+      animation:     dev-halo 2.4s ease-in-out var(--dev-unseen-cycles);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-brand-button--pulse .ui-brand-button__icon::after,
+  .ui-brand-button--waiting .ui-brand-button__icon::after {
+    animation: none;
+  }
+}
+
+/* ── workspace design ── a bar control on a phone is a finger's height. */
+@media (max-width: 760px) {
+  .ui-brand-button {
+    min-height: 44px;
+    height:     44px;
   }
 }
 </style>

@@ -504,7 +504,8 @@ test('the section is in the Dev dropdown, drawn by LiveMenu for an admin; no pag
   const shellVue = read('pages/DevShell.vue');
   const popover = shellVue.slice(shellVue.indexOf('<UiPopover'), shellVue.indexOf('</UiPopover>'));
 
-  assert.match(popover, /<LiveMenu @close="menu = false" \/>/);
+  // Since the onboarding work it is also told whether live differs from stable, which DevShell follows (live-differs.mjs).
+  assert.match(popover, /<LiveMenu\s+:live-diff="liveDiff"\s+@close="menu = false"\s+\/>/);
   assert.ok(popover.indexOf('<LiveMenu') > popover.indexOf('Focus') && popover.indexOf('<LiveMenu') < popover.indexOf('Back to Rancher'), 'after Focus, before the way back to Rancher');
   const menuScript = scriptOf(read('components/LiveMenu.vue'));
 

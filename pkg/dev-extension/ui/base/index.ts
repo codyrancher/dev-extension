@@ -17,6 +17,9 @@ export { default as UiField } from './UiField.vue';
 export { default as UiInput } from './UiInput.vue';
 export { default as UiTextarea } from './UiTextarea.vue';
 export { default as UiCheckbox } from './UiCheckbox.vue';
+export { default as UiSwitch } from './UiSwitch.vue';
+export { default as UiBarPill } from './UiBarPill.vue';
+export { default as UiNoticeRow } from './UiNoticeRow.vue';
 export { default as UiTabs } from './UiTabs.vue';
 export { default as UiTab } from './UiTab.vue';
 export { default as UiTabBar } from './UiTabBar.vue';
@@ -34,6 +37,15 @@ export { default as UiStepper } from './UiStepper.vue';
 export { default as UiDisclosure } from './UiDisclosure.vue';
 export { default as UiMenuItem } from './UiMenuItem.vue';
 export { default as UiBrandButton } from './UiBrandButton.vue';
+export { default as UiList } from './UiList.vue';
+export { default as UiListRow } from './UiListRow.vue';
+export { default as UiItemCard } from './UiItemCard.vue';
+export { default as UiActionSheet } from './UiActionSheet.vue';
+export { default as UiSkeleton } from './UiSkeleton.vue';
+export { default as UiLinkAction } from './UiLinkAction.vue';
+export { default as UiModalHead } from './UiModalHead.vue';
+export { default as UiQuote } from './UiQuote.vue';
+export { default as UiDecisionStack } from './UiDecisionStack.vue';
 
 // General-purpose data, overlay, and action primitives already battle-tested in the extension.
 export { default as UiTable } from '../../components/ui/DevTable.vue';

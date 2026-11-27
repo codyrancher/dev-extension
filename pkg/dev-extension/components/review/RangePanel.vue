@@ -8,9 +8,8 @@
  * mouse can use is half a picker. Radio buttons are one tab stop a list, with the arrows to choose.
  */
 import {
-  Box, Grid, Row, Spacer, Stack, UiRadioGroup, UiText,
+  Box, Grid, Row, Spacer, Stack, UiButton, UiRadioGroup, UiText,
 } from '../../ui';
-import PrButton from '../pr/PrButton.vue';
 
 interface RangeOption { id: string; label: string; note?: string }
 
@@ -95,12 +94,12 @@ const radios = (options: RangeOption[]) => options.map((option) => ({ value: opt
           From "Last commit" to "Working tree" is only what is not committed yet.
         </UiText>
         <Spacer />
-        <PrButton
-          size="sm"
+        <UiButton
+          size="small"
           @click="emit('done')"
         >
           Done
-        </PrButton>
+        </UiButton>
       </Row>
     </Stack>
   </Box>

@@ -22,7 +22,7 @@ export default {
     tone: {
       type:      String,
       default:   'transparent',
-      validator: (v) => ['transparent', 'surface', 'raised', 'sunk', 'accent', 'subtle', 'warning', 'terminal'].includes(v),
+      validator: (v) => ['transparent', 'surface', 'raised', 'sunk', 'accent', 'subtle', 'warning', 'terminal', 'band'].includes(v),
     },
 
     bordered: {
@@ -65,15 +65,39 @@ export default {
       default: false,
     },
 
+    /** Omit bottom padding: a pinned footer inside it then meets the edge it is pinned to (Next up's findings sheet). */
+    flushBottom: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Pad the bottom by the device's safe area (the home bar), so a footer's controls stay clear of it. */
+    safeBottom: {
+      type:    Boolean,
+      default: false,
+    },
+
     /** Apply standard page inset padding (`var(--dev-inset)`). */
     inset: {
       type:    Boolean,
       default: false,
     },
 
-    /** Apply standard horizontal content gutter (`true` = 10px, `'wide'` = 18px desktop / 10px mobile). */
+    /**
+     * Apply standard horizontal content gutter (`true` = 10px, `'wide'` = 18px desktop / 10px mobile,
+     * `'transcript'` = `--dev-transcript-inset`, 16px on every screen: a conversation's one text rail).
+     */
     gutter: {
       type:    [Boolean, String],
+      default: false,
+    },
+
+    /**
+     * Pulled out sideways by its own padding and border, so what is inside it starts where the text
+     * around it does: a message's box in a transcript whose text is on one rail.
+     */
+    bleed: {
+      type:    Boolean,
       default: false,
     },
 
@@ -202,18 +226,29 @@ export default {
       if (this.inset) {
         style.padding = 'var(--dev-page-top, var(--dev-space-2)) var(--dev-inset) var(--dev-inset)';
       } else if (this.gutter) {
-        const px = this.gutter === 'wide' ? 'var(--dev-gutter-wide, 18px)' : 'var(--dev-space-4)';
+        const px = this.gutter === 'wide' ? 'var(--dev-gutter-wide, 18px)' : this.gutter === 'transcript' ? 'var(--dev-transcript-inset, 16px)' : 'var(--dev-space-4)';
         const py = Number(this.pad) > 0 ? spaceVar(this.pad) : '0px';
 
         style.padding = `${ py } ${ px }`;
       } else if (Number(this.pad) > 0) {
         style.padding = spaceVar(this.pad);
       }
+      if (this.bleed && !this.inset) {
+        const px = this.gutter === 'wide' ? 'var(--dev-gutter-wide, 18px)' : this.gutter === 'transcript' ? 'var(--dev-transcript-inset, 16px)' : this.gutter ? 'var(--dev-space-4)' : Number(this.pad) > 0 ? spaceVar(this.pad) : '0px';
+
+        style.marginInline = `calc(-1 * (${ px } + ${ this.bordered ? '1px' : '0px' }))`;
+      }
       if (this.clearance) {
         style.paddingTop = '32px';
       }
       if (this.flushTop) {
         style.paddingTop = '0px';
+      }
+      if (this.flushBottom) {
+        style.paddingBottom = '0px';
+      }
+      if (this.safeBottom) {
+        style.paddingBottom = 'env(safe-area-inset-bottom, 0px)';
       }
       if (this.maxWidth) {
         style.maxWidth = this.maxWidth;
@@ -279,6 +314,12 @@ export default {
   &--tone-surface     { background: var(--body-bg); }
   &--tone-raised      { background: var(--dev-card-bg); }
   &--tone-sunk        { background: var(--sortable-table-header-bg); }
+  /*
+   * `band`: kept as a name so a host that asks for it still draws, but it draws nothing of its own (the
+   * person, 2026-11-27: Next up looks like every other widget). `pad` is an inline style, so only
+   * `!important` takes it away.
+   */
+  &--tone-band        { background: transparent; padding: 0 !important; }
   &--tone-terminal    { background: var(--terminal-bg, var(--body-bg)); }
   &--tone-accent      { background: color-mix(in srgb, var(--dev-accent) 12%, transparent); }
   &--tone-subtle      { background: color-mix(in srgb, var(--body-text) 4%, transparent); }
@@ -402,10 +443,14 @@ export default {
     box-shadow: 0 0 0 2px var(--dev-accent);
   }
 
+  // Over the page and its shell header (z-index 100, which held the sheet's back button under it),
+  // and under the drawer panel and modals (--dev-z-panel, --dev-z-modal), so a dialog opened from a
+  // sheet still comes up over it. 200 is what the rail's phone conversation sheet had before the
+  // 0.3.861 migration.
   &--sheet {
     position:       fixed;
     inset:          0;
-    z-index:        60;
+    z-index:        200;
     display:        flex;
     flex-direction: column;
     height:         auto;

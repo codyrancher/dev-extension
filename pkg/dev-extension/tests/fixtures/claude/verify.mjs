@@ -94,7 +94,7 @@ export const TRANSCRIPTS = {
   'interrupts.jsonl':                  { drawn: ['user: Please do the thing.', 'assistant: ', 'note: Interrupted'], phase: 'idle' },
   'queued-command.jsonl':              { drawn: ['user: Please do the thing.', 'assistant: ', 'user: also check the tests'], phase: 'working' },
   'todo-and-tasks.jsonl':              { drawn: ['user: Please do the thing.', 'assistant: '], phase: 'working', tools: ['TodoWrite', 'TaskCreate', 'ScheduleWakeup', 'Monitor'] },
-  'usage-limit-auto-resume.jsonl':     { drawn: ['user: Please do the thing.', 'assistant: ', 'note/warning: Usage limit reached · continuing automatically at', 'note/warning: Usage limit reset · continuing automatically'], phase: 'working', limit: null },
+  'usage-limit-auto-resume.jsonl':     { drawn: ['user: Please do the thing.', 'assistant: ', 'note/warning: Usage limit reached · continuing automatically at', 'note/info: Usage limit reset · continuing automatically'], phase: 'working', limit: null },
   'user-image.jsonl':                  { drawn: ['user: What is wrong here?'], phase: 'working' },
   'api-error-connection.jsonl':        { drawn: ['user: Please do the thing.', 'assistant: Partial answer', 'note/error: API Error: Connection lost mid-response.'] },
   'api-error-usage-limit.jsonl':       { drawn: ['user: Please do the thing.', 'note/error: You\'ve hit your session limit'], limit: { auto: false } },
@@ -106,16 +106,18 @@ export const TRANSCRIPTS = {
   'local-command-system-2.1.328.jsonl': { drawn: ['note: /model sonnet', 'note: Set model to `claude-sonnet-5-5`'], pendingModel: 'claude-sonnet-5-5' },
   'local-command-user-2.1.317.jsonl':  { drawn: ['note: /model sonnet', 'note: Set model to `claude-sonnet-5-5`'], pendingModel: 'claude-sonnet-5-5' },
   'local-shell-and-effort.jsonl':      { drawn: ['note: Ran `git status` in the terminal', 'note: Output', 'note: /effort high', 'note: Set effort level to high', 'note/info: This conversation continued in another session'], pendingEffort: 'high' },
-  'meta-notices.jsonl':                { drawn: ['note/info: "dashboard-e1", which you asked to be notified about, is idle now'] },
+  'meta-notices.jsonl':                { drawn: ['note/quiet: "dashboard-e1", which you asked to be notified about, is idle now'] },
+  'model-only-messages.jsonl':         { drawn: ['user: Coordinate the two implementers, please.', 'assistant: ', 'note/quiet: Claude received a message from pr-implementer', 'assistant: Both are on it.', 'note/quiet: Claude received a message from pr-implementer', 'assistant: Noted.', 'note/quiet: Claude received a message from reviewer', 'note/quiet: Claude received a message from dashboard-e1', 'user: Why did the chat show an <agent-message> block as mine?'], phase: 'working' },
   'model-fallback.jsonl':              { drawn: ['user: Please do the thing.', 'note/warning: Opus declined; retried with Sonnet', 'assistant: Answer'] },
-  'peer-messages.jsonl':               { drawn: ['user: Please do the thing.', 'assistant: ', 'note/info: Message from dashboard-e1: The review is posted.', 'note/info: From the parent agent: Check the second file too.', 'assistant: Done.', 'note/info: Message from dashboard-e1: Can you look at PR 12?'], phase: 'working' },
+  'peer-messages.jsonl':               { drawn: ['user: Please do the thing.', 'assistant: ', 'note/quiet: Claude received a message from dashboard-e1', 'note/quiet: Claude received instructions from the agent that started it', 'assistant: Done.', 'note/quiet: Claude received a message from dashboard-e1'], phase: 'working' },
   'rewind.jsonl':                      { drawn: ['user: Please do the thing.', 'note/info: Rewound', 'user: A different question after /rewind', 'assistant: Second answer'] },
-  'scheduled-wakeup.jsonl':            { drawn: ['note: Woke on schedule: check CI'], phase: 'working' },
-  'task-notifications.jsonl':          { drawn: ['note/info: Background task completed: Wait for the pod', 'note/info: Monitor · watch CI: job e2e failed', 'note/info: Background task completed: Agent "Review the diff" finished'], detail: 'Found 3 problems' },
+  'scheduled-wakeup.jsonl':            { drawn: ['note/quiet: Woke on schedule: check CI'], phase: 'working' },
+  // A subagent's ending is one line pointing at its launch row, which holds the report (subagents.mjs): not said twice.
+  'task-notifications.jsonl':          { drawn: ['note/quiet: Background task completed: Wait for the pod', 'note/quiet: Monitor · watch CI: job e2e failed', 'note/quiet: Review the diff finished'] },
   'permission-denied-safety.jsonl':    { drawn: ['user: Please do the thing.', 'assistant: ', 'note/warning: Blocked by Claude Code\'s safety check, not by you', 'assistant: Done.'] },
   'tool-results-media.jsonl':          { drawn: ['user: Please do the thing.', 'assistant: '], results: ['[image]', 'Loaded tools: WebFetch'] },
   'usage-limit-waiting.jsonl':         { drawn: ['user: Please do the thing.', 'note/error: You\'ve hit your session limit', 'note/warning: Usage limit reached · continuing automatically at 7:20pm'], phase: 'idle', limit: { auto: true, resumeAt: '7:20pm' } },
-  'usage-limit-resumed.jsonl':         { drawn: ['user: Please do the thing.', 'note/error: You\'ve hit your session limit', 'note/warning: Usage limit reached', 'note/warning: Usage limit reset', 'note/info: Usage limit reset: continuing the task', 'assistant: '], phase: 'working', limit: null },
+  'usage-limit-resumed.jsonl':         { drawn: ['user: Please do the thing.', 'note/error: You\'ve hit your session limit', 'note/warning: Usage limit reached', 'note/info: Usage limit reset', 'assistant: '], phase: 'working', limit: null },
 };
 
 /**

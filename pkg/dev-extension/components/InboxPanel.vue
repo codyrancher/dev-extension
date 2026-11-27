@@ -1,0 +1,269 @@
+<script>
+// The inbox's list (the notifications spec, 3.2; the designer's notifications-v2.md): what is wrong or new, Blocking
+// first, then Needs you, then For your information, with no group headers. Each item is one UiNoticeRow: a severity
+// icon, one sentence, and under it at most one action and the word "Dismiss" (Blocking items have none: they leave
+// when fixed). Severity and when it began are said, not drawn. A desktop popover has no visible header or close; a
+// phone's sheet has its title and one close (`sheet`). Empty, it says "Nothing new." A fix that works says "Done" on
+// its action before the item goes.
+// "Show dismissed" lists the last 30 days of dismissals, each with Restore. Drawn in the bell's popover on a desktop,
+// with its own heading and Close, and in a full-screen dialog on a phone (`sheet`), whose title and close are the
+// dialog's (InboxBell.vue).
+import {
+  Box, Row, Spacer, Stack, UiHeading, UiIconButton, UiList, UiNoticeRow, UiText,
+} from '../ui';
+import {
+  inboxState, dismissInboxItem, restoreInboxItem, runInboxAction,
+} from '../inbox';
+import { inboxRelative, INBOX_GROUP_LABEL } from '../inbox-items.mjs';
+
+/** Severity, as the 16px leading icon and the words a screen reader hears before the sentence. */
+const SEVERITY = {
+  blocking: { icon: 'icon-error', tone: 'error', label: INBOX_GROUP_LABEL.blocking },
+  needs:    { icon: 'icon-warning', tone: 'attention', label: INBOX_GROUP_LABEL.needs },
+  fyi:      { icon: 'icon-info', tone: 'muted', label: INBOX_GROUP_LABEL.fyi },
+};
+
+
+export default {
+  name: 'InboxPanel',
+
+  components: {
+    Box, Row, Spacer, Stack, UiHeading, UiIconButton, UiList, UiNoticeRow, UiText,
+  },
+
+  props: {
+    /** In the phone's full-screen dialog, which has the title and the close already. */
+    sheet: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Opened from the keyboard: the heading it focuses shows a ring. After a mouse press it does not. */
+    ring: {
+      type:    Boolean,
+      default: false,
+    },
+  },
+
+  emits: ['close'],
+
+  data() {
+    return {
+      inbox: inboxState, showDismissed: false, busy: '', done: {}, errors: {}, now: Date.now(), timer: null, expanded: {}, severity: SEVERITY,
+    };
+  },
+
+  computed: {
+    view() {
+      return this.inbox.view;
+    },
+
+  },
+
+  mounted() {
+    this.timer = setInterval(() => {
+      this.now = Date.now();
+    }, 30_000);
+    this.$nextTick(() => {
+      this.focusHeading(10);
+      if (this.inbox.focusId) {
+        this.$el?.querySelector?.(`[data-inbox-item="${ this.inbox.focusId }"]`)?.scrollIntoView?.({ block: 'nearest' });
+      }
+    });
+  },
+
+  beforeUnmount() {
+    clearInterval(this.timer);
+  },
+
+  methods: {
+    /**
+     * Focus in on open. The popover hides its panel for the frame it measures it in, and a hidden element takes no
+     * focus, so this tries again on the next frames until the heading has it.
+     */
+    focusHeading(tries) {
+      const heading = this.$refs.heading;
+
+      if (!heading) {
+        return;
+      }
+      if (!heading.focus({ ring: this.ring }) && tries > 0) {
+        requestAnimationFrame(() => this.focusHeading(tries - 1));
+      }
+    },
+
+    /** When it began, said and not drawn (notifications-v2.md, rule 5): "Since 3 minutes ago", or "Ends in 2 hours". */
+    since(item) {
+      const at = Date.parse(item.at || '');
+
+      if (!at) {
+        return '';
+      }
+
+      return at > this.now ? `Ends ${ inboxRelative(item.at, this.now) }` : `Since ${ inboxRelative(item.at, this.now) }`;
+    },
+
+    async act(item) {
+      if (item.action?.id === 'notes') {
+        this.expanded = { ...this.expanded, [item.id]: !this.expanded[item.id] };
+
+        return;
+      }
+      this.busy = item.id;
+      this.errors = { ...this.errors, [item.id]: '' };
+      try {
+        if (await runInboxAction(item)) {
+          this.done = { ...this.done, [item.id]: true };
+          setTimeout(() => {
+            const { [item.id]: _gone, ...rest } = this.done;
+
+            this.done = rest;
+          }, 2000);
+        }
+      } catch (e) {
+        this.errors = { ...this.errors, [item.id]: e?.message || String(e) };
+      } finally {
+        this.busy = '';
+      }
+    },
+
+    dismiss(item) {
+      dismissInboxItem(item);
+    },
+
+    restore(item) {
+      restoreInboxItem(item);
+    },
+  },
+};
+</script>
+
+<template>
+  <Stack
+    gap="1"
+    data-testid="dev-inbox-panel"
+  >
+    <!-- A phone's sheet: its title and its one close. -->
+    <Row
+      v-if="sheet"
+      gap="2"
+      align="center"
+    >
+      <Box gutter="wide">
+        <UiHeading
+          ref="heading"
+          :level="3"
+          focus-target
+          data-testid="dev-inbox-heading"
+        >
+          Notifications
+        </UiHeading>
+      </Box>
+      <Spacer />
+      <UiIconButton
+        icon="icon-close"
+        size="bar"
+        aria-label="Close notifications"
+        data-testid="dev-inbox-close"
+        @click="$emit('close')"
+      />
+    </Row>
+    <!-- A desktop popover has no visible header or close: Escape, a press outside and the bell close it. The heading
+         stays, unseen, as where focus goes on open. -->
+    <UiText
+      v-else
+      sr-only
+      as="div"
+    >
+      <UiHeading
+        ref="heading"
+        :level="2"
+        focus-target
+        data-testid="dev-inbox-heading"
+      >
+        Notifications
+      </UiHeading>
+    </UiText>
+
+    <UiNoticeRow
+      v-if="!view.shown.length"
+      as="div"
+      icon="icon-checkmark"
+      tone="done"
+      message="Nothing new."
+      quiet-message
+      data-testid="dev-inbox-empty"
+    />
+    <UiList
+      v-else
+      label="Notifications"
+    >
+      <UiNoticeRow
+        v-for="item in view.shown"
+        :key="item.id"
+        :icon="severity[item.group].icon"
+        :tone="severity[item.group].tone"
+        :label="severity[item.group].label"
+        :message="item.title"
+        :description="since(item)"
+        :unread="item.group === 'fyi' && item.unread"
+        :action="item.action ? item.action.label : ''"
+        :action-expanded="item.action && item.action.id === 'notes' ? !!expanded[item.id] : null"
+        :busy="busy === item.id"
+        :done="!!done[item.id]"
+        :dismiss="item.dismissible ? 'Dismiss' : ''"
+        :action-testid="`dev-inbox-action-${ item.id }`"
+        :dismiss-testid="`dev-inbox-dismiss-${ item.id }`"
+        :data-inbox-item="item.id"
+        :data-testid="`dev-inbox-item-${ item.id }`"
+        @action="act(item)"
+        @dismiss="dismiss(item)"
+      >
+        <UiText
+          v-if="item.action && item.action.id === 'notes' && expanded[item.id]"
+          as="p"
+          size="sm"
+          tone="secondary"
+          data-testid="dev-inbox-notes"
+        >
+          {{ item.notes }}
+        </UiText>
+        <UiText
+          v-if="errors[item.id]"
+          size="sm"
+          tone="error"
+          role="alert"
+        >
+          {{ errors[item.id] }}
+        </UiText>
+      </UiNoticeRow>
+    </UiList>
+
+    <UiNoticeRow
+      v-if="view.dismissed.length"
+      as="div"
+      :action="showDismissed ? 'Hide dismissed' : `Show dismissed (${ view.dismissed.length })`"
+      quiet-action
+      :action-expanded="showDismissed"
+      data-testid="dev-inbox-show-dismissed"
+      @action="showDismissed = !showDismissed"
+    />
+    <UiList
+      v-if="showDismissed && view.dismissed.length"
+      label="Dismissed"
+    >
+      <UiNoticeRow
+        v-for="item in view.dismissed"
+        :key="item.id"
+        :icon="severity[item.group].icon"
+        :tone="severity[item.group].tone"
+        :label="severity[item.group].label"
+        :message="item.title"
+        quiet-message
+        action="Restore"
+        :data-testid="`dev-inbox-dismissed-${ item.id }`"
+        @action="restore(item)"
+      />
+    </UiList>
+  </Stack>
+</template>

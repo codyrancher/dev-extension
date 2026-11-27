@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openCdpBrowser } from './lib/cdp-driver.mjs';
 import { authenticateRancher } from './lib/rancher-auth.mjs';
+import { holdPreferenceWrites } from './lib/hold-prefs.mjs';
 import { writeReport } from './lib/report.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -76,6 +77,9 @@ export async function runSuite(opts) {
   const startedAt = new Date().toISOString();
   const { page, close } = await openCdpBrowser({ cdpUrl: opts.cdp, width: 1440, height: 900 });
   const results = [];
+  // Rancher saves the whole userpreferences document on every fresh load; held here so a run never moves
+  // where the person lands after login.
+  const heldPrefs = await holdPreferenceWrites(page);
 
   try {
     console.log(`[e2e] authenticating against ${ opts.url } (channel=${ opts.channel || 'release' })...`);
@@ -153,6 +157,7 @@ export async function runSuite(opts) {
       }
     }
   } finally {
+    console.log(`[e2e] preference writes held in the tab (never sent): ${ heldPrefs.length }`);
     await close();
   }
 

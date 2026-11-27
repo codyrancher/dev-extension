@@ -40,30 +40,32 @@ export default {
   line-height:   1.2;
   white-space:   nowrap;
 
-  &--size-xs { font-size: 10px; padding: 2px 6px; }
+  &--size-xs { font-size: var(--dev-font-xs, 11px); padding: 2px 6px; } /* 11px, the type floor (desktop.md §7) */
   &--size-sm { font-size: 11px; padding: 2px 8px; }
   &--size-md { font-size: 12px; padding: 4px 10px; }
 
   &--tone-default   { color: var(--body-text);        background: var(--sortable-table-header-bg); }
   &--tone-muted     { color: var(--muted);            background: var(--sortable-table-header-bg); }
-  &--tone-accent    { color: var(--dev-accent);       background: color-mix(in srgb, var(--dev-accent) 14%, transparent); }
-  &--tone-done      { color: var(--status-done);      background: color-mix(in srgb, var(--status-done) 14%, transparent); }
-  &--tone-working   { color: var(--status-working);   background: color-mix(in srgb, var(--status-working) 14%, transparent); }
-  &--tone-attention { color: var(--status-attention); background: color-mix(in srgb, var(--status-attention) 16%, transparent); }
-  &--tone-asking    { color: var(--status-asking);    background: color-mix(in srgb, var(--status-asking) 16%, transparent); }
-  &--tone-waiting   { color: var(--status-waiting);   background: color-mix(in srgb, var(--status-waiting) 14%, transparent); }
-  &--tone-error     { color: var(--status-error);     background: color-mix(in srgb, var(--status-error) 14%, transparent); }
-}
+  // The tone's own color on an opaque fill of it (`--dev-badge-fill`, design/tokens.css): one known ground
+  // wherever the badge sits, so the word is 4.5:1 on a card, a hovered row or a tinted one alike. A
+  // transparent wash took on what was behind it, and passed on one ground and failed on the next.
+  &--tone-accent,
+  &--tone-done,
+  &--tone-working,
+  &--tone-attention,
+  &--tone-asking,
+  &--tone-waiting,
+  &--tone-error {
+    color:      var(--ui-badge-tint);
+    background: color-mix(in srgb, var(--ui-badge-tint) var(--dev-badge-fill), var(--body-bg));
+  }
 
-// On white the softened status colours are pale for text this small: an amber badge measured 2.6:1
-// on its own wash, where 10px text needs 4.5:1. The light theme's badges take their tone's colour
-// deeper toward the text, so the word reads and the hue still says which state it is; the dark
-// theme's are already light enough.
-// A plain descendant selector: scoped styles mark only the badge, so `body.theme-light` matches as it
-// is (`:global()` here would have dropped the badge half of the selector).
-body.theme-light .ui-badge--tone-done      { color: color-mix(in srgb, var(--status-done), var(--body-text) 45%); }
-body.theme-light .ui-badge--tone-working   { color: color-mix(in srgb, var(--status-working), var(--body-text) 40%); }
-body.theme-light .ui-badge--tone-attention { color: color-mix(in srgb, var(--status-attention), var(--body-text) 55%); }
-body.theme-light .ui-badge--tone-waiting   { color: color-mix(in srgb, var(--status-waiting), var(--body-text) 40%); }
-body.theme-light .ui-badge--tone-error     { color: color-mix(in srgb, var(--status-error), var(--body-text) 35%); }
+  &--tone-accent    { --ui-badge-tint: var(--dev-accent); }
+  &--tone-done      { --ui-badge-tint: var(--status-done); }
+  &--tone-working   { --ui-badge-tint: var(--status-working); }
+  &--tone-attention { --ui-badge-tint: var(--status-attention); }
+  &--tone-asking    { --ui-badge-tint: var(--status-asking); }
+  &--tone-waiting   { --ui-badge-tint: var(--status-waiting); }
+  &--tone-error     { --ui-badge-tint: var(--status-error); }
+}
 </style>

@@ -1,8 +1,7 @@
 <script>
 import ResourceTabs from '@shell/components/form/ResourceTabs';
 import Tab from '@shell/components/Tabbed/Tab';
-import { Banner } from '@components/Banner';
-import { RcButton } from '@components/RcButton';
+import { UiBanner as Banner, UiButton as RcButton } from '../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
 import { APP_INSTANCE } from '../config/types';
 import { undeclaredWarnings } from '../render';
 import ValuesTable from '../components/ValuesTable.vue';

@@ -71,6 +71,8 @@ export function agentsListingRow(record) {
     cost:         Number.isFinite(cost) && cost >= 0 ? cost : null,
     // Which CLI its pane runs, off the pane's own record: what a chat is drawn as, whoever opened it.
     cli:          record.cli === 'agy' || record.cli === 'claude' ? record.cli : '',
+    // Subagents writing now (agent-conversations.mjs), 0 from an agents-api older than the count.
+    subagents:    Math.max(0, Math.floor(Number(record.subagents) || 0)),
   };
 }
 

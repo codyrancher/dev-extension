@@ -108,9 +108,46 @@ export default {
       default:   '',
       validator: (v) => ['', 'primary', 'secondary'].includes(v),
     },
+    /** As wide as its container: the main half takes the room, the caret keeps its size (a card's action row on a phone). */
+    block: {
+      type:    Boolean,
+      default: false,
+    },
+    /** The work the press started is running: a spinner in the main half, both halves aria-disabled and deaf to presses, never drawn disabled (criterion 22). */
+    busy: {
+      type:    Boolean,
+      default: false,
+    },
+    /** The work finished: a check, and `doneLabel` in place of the label while the caller keeps it set (UiButton's `done`). */
+    done: {
+      type:    Boolean,
+      default: false,
+    },
+    doneLabel: {
+      type:    String,
+      default: '',
+    },
+    /**
+     * The caret opens a sheet the host draws (UiActionSheet on a phone) instead of this menu: it emits
+     * `more` with itself, so the host can give focus back to it when the sheet closes.
+     */
+    moreSheet: {
+      type:    Boolean,
+      default: false,
+    },
+    /** The caret's accessible name, when the host can say more than "other options" ("More for <subject>"). */
+    moreLabel: {
+      type:    String,
+      default: '',
+    },
+    /** ── workspace design ── A toolbar's height, 28 (`--dev-control-sm`), for a variant; 32 otherwise. */
+    small: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
-  emits: ['pick'],
+  emits: ['pick', 'more'],
 
   computed: {
     /**
@@ -141,28 +178,65 @@ export default {
 
   methods: {
     pick(id) {
+      // Busy is not disabled (a row's primary is never drawn disabled, criterion 22): a press while
+      // the work runs is heard and does nothing.
+      if (this.busy) {
+        return;
+      }
       this.$emit('pick', id);
+    },
+
+    more(event) {
+      if (this.busy) {
+        return;
+      }
+      this.$emit('more', event?.currentTarget || null);
     },
   },
 };
 </script>
 
 <template>
-  <div class="split-btn">
+  <div
+    class="split-btn"
+    :class="{ 'split-btn--block': block, 'split-btn--small': small }"
+  >
     <button
       type="button"
       class="split-btn__main"
       :class="[mainClass, look]"
       :disabled="disabled"
+      :aria-disabled="busy ? 'true' : undefined"
       :aria-label="label || chosen.label"
+      :aria-busy="busy ? 'true' : undefined"
       :title="chosen.what || chosen.label"
       :data-testid="testid || null"
       @click="pick(chosen.id)"
     >
-      <slot>+</slot>
+      <i
+        v-if="busy || done"
+        :class="busy ? 'icon icon-spinner icon-spin' : 'icon icon-checkmark'"
+        aria-hidden="true"
+      />
+      <span v-if="done && !busy && doneLabel">{{ doneLabel }}</span>
+      <slot v-else>+</slot>
+    </button>
+    <button
+      v-if="moreSheet && choices.length > 1"
+      type="button"
+      class="split-btn__more"
+      :class="[moreClass, look]"
+      :disabled="disabled"
+      :aria-disabled="busy ? 'true' : undefined"
+      :aria-label="moreLabel || `${ label || 'More' }: other options`"
+      :data-testid="testid ? `${ testid }-more` : null"
+      aria-haspopup="dialog"
+      @click="more"
+    >
+      <i class="icon icon-chevron-down" />
     </button>
     <SMenu
-      v-if="choices.length > 1"
+      v-else-if="choices.length > 1"
       :items="rows"
       :value="chosen.id"
       @select="pick"
@@ -173,11 +247,12 @@ export default {
           class="split-btn__more"
           :class="[moreClass, look]"
           :disabled="disabled"
-          :aria-label="`${ label || 'More' }: other options`"
+          :aria-disabled="busy ? 'true' : undefined"
+          :aria-label="moreLabel || `${ label || 'More' }: other options`"
           :aria-expanded="open ? 'true' : 'false'"
           :data-testid="testid ? `${ testid }-more` : null"
           aria-haspopup="menu"
-          @click="toggle"
+          @click="!busy && toggle()"
         >
           <i :class="open ? 'icon icon-chevron-up' : 'icon icon-chevron-down'" />
         </button>
@@ -193,12 +268,45 @@ export default {
   align-items: stretch;
 }
 
+/* `block`: the whole width, the main half growing and wrapping its words rather than spilling. */
+.split-btn--block {
+  display: flex;
+  width:   100%;
+
+  /* A filled button's halves get a divider (the consult's §4): the on-accent ink at 35%. */
+  .split-btn__more.split-btn__primary { border-left: 1px solid color-mix(in srgb, var(--primary-text) 35%, transparent); }
+
+  .split-btn__main {
+    flex:        1 1 auto;
+    min-width:   0;
+    // ── workspace design ── an icon and its word apart ("+ New conversation", not "+New conversation").
+    gap:         var(--dev-space-3);
+    white-space: normal;
+  }
+}
+
+/* ── workspace design ── a toolbar's split: 28 tall, 13/18. */
+.split-btn--small {
+  .split-btn__primary,
+  .split-btn__secondary {
+    min-height:  var(--dev-control-sm);
+    font-size:   var(--dev-font-md);
+    line-height: var(--dev-font-md-lh);
+    padding:     0 10px;
+  }
+
+  .split-btn__more.split-btn__primary,
+  .split-btn__more.split-btn__secondary { min-width: 28px; padding: 0 6px; }
+}
+
 /* The shape of the halves, which is this component's whatever is drawing them. */
 .split-btn__main,
 .split-btn__more {
   display:         inline-flex;
   align-items:     center;
   justify-content: center;
+  // ── workspace design ── a glyph and its word apart, whatever the look ("+ New conversation").
+  gap:             var(--dev-space-3);
   min-height:      0;
   padding:         0 var(--dev-space-2);
   font:            inherit;
@@ -206,6 +314,7 @@ export default {
   cursor:          pointer;
 
   &:disabled { opacity: .5; cursor: default; }
+  &[aria-disabled="true"] { cursor: progress; }
 }
 
 /*
@@ -255,7 +364,8 @@ export default {
 }
 
 .split-btn__plain {
-  border:     1px solid var(--border);
+  // A control's edge, 3:1 on what it sits on (WCAG 1.4.11, design/tokens.css); `--border` is a divider's.
+  border:     1px solid var(--dev-control-border);
   background: transparent;
   color:      var(--muted);
 

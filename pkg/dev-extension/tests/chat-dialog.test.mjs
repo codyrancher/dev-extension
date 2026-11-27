@@ -359,3 +359,14 @@ test('the fullscreen margin does not join a plan\'s own numbered list to its cho
   assert.deepEqual(list.rows.map((r) => r.key), ['1', '2', '3', '4', '5']);
   assert.match(list.rows[0].label, /^Yes, clear context/);
 });
+
+test('a preview drawn beside the options is not part of any option\'s label: no chip wider than a phone', () => {
+  const read = optionRows([
+    '❯ 1. Cards on desktop too ┌──────────────┐',
+    '     Use cards  │ preview      │',
+    '  2. Keep desktop rows   ├──── x ──────┤',
+    '                        └──────────────┘',
+  ]);
+
+  assert.deepEqual(read.rows.map((r) => [r.label, r.description]), [['Cards on desktop too', 'Use cards'], ['Keep desktop rows', '']]);
+});

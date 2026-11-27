@@ -18,6 +18,16 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /**
+     * Something not yet seen, as a nav row's `pulse` shows it: the row's words in the accent, and a tint and halo
+     * breathing behind them every 2.4s, never dimming them; steady under reduced motion. Pair it with an
+     * accessible label that says why.
+     */
+    pulse: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   computed: {
@@ -34,7 +44,7 @@ export default {
     :to="to || undefined"
     :type="tag === 'button' ? 'button' : undefined"
     class="ui-menu-item"
-    :class="{ 'ui-menu-item--selected': selected }"
+    :class="{ 'ui-menu-item--selected': selected, 'ui-menu-item--pulse': pulse }"
     :data-selected="selected ? 'true' : undefined"
     :disabled="tag === 'button' ? disabled : undefined"
   >
@@ -72,6 +82,12 @@ export default {
   box-shadow:      none;
   box-sizing:      border-box;
   cursor:          pointer;
+
+  // The ring inside the row: a menu's list scrolls and clips what crosses its edge (as a nav row's does).
+  &:focus-visible {
+    outline:        var(--dev-focus-ring);
+    outline-offset: -2px;
+  }
 
   &__icon {
     display:         inline-flex;
@@ -111,6 +127,31 @@ export default {
   &:disabled {
     opacity: 0.5;
     cursor:  default;
+  }
+
+  // Not yet seen: a resting tint with the tint and halo breathing over it (`dev-unseen`, design/tokens.css),
+  // and the row's words in the accent at full opacity, as a nav row's are.
+  &--pulse {
+    background-color: color-mix(in srgb, var(--dev-accent) 8%, transparent);
+    animation:        dev-unseen 2.4s ease-in-out var(--dev-unseen-cycles);
+  }
+
+  &--pulse &__icon,
+  &--pulse &__content {
+    color:       var(--dev-accent);
+    font-weight: 600;
+  }
+
+  // An icon inside a pulsing row takes the row's accent rather than its own muted tone.
+  &--pulse &__icon :deep(.icon) {
+    color: var(--dev-accent);
+  }
+}
+
+// Under reduced motion: the resting tint, still.
+@media (prefers-reduced-motion: reduce) {
+  .ui-menu-item--pulse {
+    animation: none;
   }
 }
 </style>

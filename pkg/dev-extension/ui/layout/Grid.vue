@@ -18,6 +18,15 @@ export default {
       default: '',
     },
 
+    /**
+     * With `minColWidth`: at most this many columns, however wide, so the items grow instead (the person,
+     * 2026-11-27: "no more than 3 per row"). 0 is no cap.
+     */
+    maxCols: {
+      type:    Number,
+      default: 0,
+    },
+
     gap: {
       type:      [String, Number],
       default:   4,
@@ -43,7 +52,10 @@ export default {
         alignItems: this.align === 'start' ? 'flex-start' : this.align === 'end' ? 'flex-end' : this.align,
       };
 
-      if (this.minColWidth) {
+      if (this.minColWidth && this.maxCols > 0) {
+        // A column is at least a 1/maxCols share of the row less the gaps, so no more than maxCols fit.
+        style.gridTemplateColumns = `repeat(auto-fill, minmax(max(min(${ this.minColWidth }, 100%), calc((100% - ${ this.maxCols - 1 } * ${ spaceVar(this.gap) }) / ${ this.maxCols })), 1fr))`;
+      } else if (this.minColWidth) {
         style.gridTemplateColumns = `repeat(auto-fill, minmax(${ this.minColWidth }, 1fr))`;
       } else if (Number(this.cols) > 0) {
         style.gridTemplateColumns = `repeat(${ Number(this.cols) }, minmax(0, 1fr))`;
